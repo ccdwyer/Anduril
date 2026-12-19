@@ -123,6 +123,7 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
   const prDelivery = Layer.succeed(
     GitHubPrDeliveryService.GitHubPrDeliveryService,
     GitHubPrDeliveryService.GitHubPrDeliveryService.of({
+      observationFor: () => undefined,
       verifyDeliveryEligibility: () => Effect.die("unused"),
       checkPr: (input) => {
         reviewed.push(input.expectedPrNumber);

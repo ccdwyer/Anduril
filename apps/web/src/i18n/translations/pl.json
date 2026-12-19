@@ -29408,5 +29408,19 @@
     ["platform"],
     ". Odśwież stronę lub skontaktuj się z administratorem serwera."
   ],
-  "abd1c6d9a023e2ba": "Sprawdź, czy w zapisanych ustawieniach nie ma braków lub błędów."
+  "abd1c6d9a023e2ba": "Sprawdź, czy w zapisanych ustawieniach nie ma braków lub błędów.",
+  "e5928447e9b22d0d": "Zainstaluj GitHub CLI (gh) na komputerze, na którym działa Anduril. Uruchom Anduril ponownie i spróbuj jeszcze raz.",
+  "b5020880a1c5b57a": "Na komputerze z uruchomionym Andurilem wpisz w terminalu gh auth login. Zaloguj się do GitHub i spróbuj ponownie.",
+  "a18ff7b63ccc4945": "GitHub odrzucił przesyłanie. Poproś właściciela projektu o prawo zapisu dla konta Git na komputerze, na którym działa Anduril.",
+  "2b34b95fead295c8": "GitHub odrzucił prośbę o scalenie. Poproś właściciela o nadanie kontu lub tokenowi GitHub na komputerze z Andurilem uprawnień do otwierania próśb o scalenie.",
+  "6df3e4a6d1ac2a9f": "Ta nazwa gałęzi jest zajęta. Poproś właściciela o sprawdzenie gałęzi w GitHub, zanim spróbujesz ponownie na komputerze z Andurilem.",
+  "4dc14fd668c2bfb4": "Scalono w GitHub, dostarczenie niepotwierdzone",
+  "61eccb126155a9d5": "Historia w GitHub nie odpowiada zatwierdzonej kompilacji. Przed kolejną próbą poproś właściciela o porównanie zmian.",
+  "f445ed2fb29a946d": "Anduril nie mógł odczytać scalonych zmian. Sprawdź dostęp do GitHub na komputerze z Andurilem i ponów sprawdzanie.",
+  "873a5f92a08bd096": "Ta kompilacja wymaga zatwierdzenia przez recenzenta i pomyślnej kontroli automatycznej. Sprawdź ponownie, gdy oba kroki zakończą się w GitHub.",
+  "b529d5da581f3ee7": "Oczekujące kontrole",
+  "f04db45f20a53392": "Poproszeni recenzenci",
+  "98f343b0268cedb6": "Ostatnie udane sprawdzenie GitHub",
+  "46e793891788e97d": "Od ponownego uruchomienia serwera nie udało się sprawdzić wyniku.",
+  "d22e062e911c73ff": "Ostatnie sprawdzenie nie potwierdziło wyniku. Sprawdź ponownie."
 }

@@ -5,6 +5,7 @@ import {
   FactoryRequestId,
   ProjectId,
   ThreadId,
+  type FactoryGitHubObservation,
   type FactoryCandidateReverifyReason,
   type FactoryBugfixProofView,
 } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ const state = vi.hoisted(() => ({
   allowed: true,
   merged: null as string | null,
   missingMethod: false,
+  observation: undefined as FactoryGitHubObservation | undefined,
   remoteStatus: null as
     | "merged"
     | "remote_unknown_parked"
@@ -252,6 +254,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                   interpretedRunId: "run",
                   updatedAtMs: state.updatedAtMs,
                   pmThreadId: state.chat ? "thread" : null,
+                  githubObservation: state.observation,
                   prHeadSha: state.prHead,
                   prDecisionId: state.prDecision,
                   ...(state.pendingMerge ? { pendingDelivery: "merge" } : {}),
@@ -449,6 +452,7 @@ describe("Candidate review from chat", () => {
     state.approved = true;
     state.merged = null;
     state.missingMethod = false;
+    state.observation = undefined;
     state.remoteStatus = null;
     state.chat = false;
     state.prHead = null;
@@ -1477,8 +1481,13 @@ describe("Candidate review from chat", () => {
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
     expect(screen.container.textContent).toContain(label);
+    expect(screen.container.textContent).toContain(
+      "No successful check since the server restarted.",
+    );
     expect(screen.container.textContent).toContain("Owner · Project manager");
-    expect(screen.container.textContent).toContain("Check again when GitHub review and CI finish.");
+    expect(screen.container.textContent).toContain(
+      "This build needs an approving review and a successful automated check. Check again after both finish on GitHub.",
+    );
     await expect.element(screen.getByRole("button", { name: "Check pull request" })).toBeVisible();
     expect(state.deliver).not.toHaveBeenCalled();
   });
@@ -1608,7 +1617,7 @@ describe("Candidate review from chat", () => {
     [
       "pr_pending_review",
       "waiting for approving review on the verified head",
-      "Check again when GitHub review and CI finish.",
+      "This build needs an approving review and a successful automated check. Check again after both finish on GitHub.",
     ],
     [
       "pr_closed",
@@ -1641,6 +1650,76 @@ describe("Candidate review from chat", () => {
       await expect.element(screen.getByText(next, { exact: false })).toBeVisible();
       expect(screen.container.textContent).not.toContain(message);
       expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+    },
+  );
+  it.each(["tool", "login", "push", "create", "branch"] as const)(
+    "gives a next step for %s without exposing diagnostics",
+    async (kind) => {
+      reset();
+      state.open.mockResolvedValueOnce(
+        AsyncResult.failure(
+          Cause.fail(
+            new FactoryExecutionError({
+              reason: "execution_failed",
+              message: "raw failure",
+              githubIssue: { kind, detail: "tool diagnostic" },
+            }),
+          ),
+        ),
+      );
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      await userEvent.click(screen.getByRole("button", { name: "Open a pull request" }));
+      await userEvent.click(screen.getByRole("button", { name: "Confirm", exact: true }));
+      await expect
+        .element(
+          screen
+            .getByText(
+              {
+                tool: /Install GitHub CLI/,
+                login: /gh auth login/,
+                push: /write access/,
+                create: /open pull requests/,
+                branch: /already in use/,
+              }[kind],
+            )
+            .last(),
+        )
+        .toBeVisible();
+      await expect.element(screen.getByText("tool diagnostic")).not.toBeVisible();
+      await userEvent.click(screen.getByTestId("candidate-review").getByText("Technical details"));
+      await expect.element(screen.getByText("tool diagnostic")).toBeVisible();
+    },
+  );
+  it.each(["waiting", "history", "unavailable"] as const)(
+    "shows the last GitHub observation for %s",
+    async (mode) => {
+      reset();
+      state.opened = true;
+      state.prHead = "abc";
+      state.prDecision = "gate:run:approve_pr:decision-7";
+      state.remoteStatus = mode === "waiting" ? "pr_pending_review" : "remote_unknown_parked";
+      state.observation = {
+        checkedAt: 1700000000000,
+        failed: true,
+        checks: ["Tests <img>"],
+        reviewers: ["alex"],
+        ...(mode === "waiting" ? {} : { landing: mode }),
+      };
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      await expect.element(screen.getByRole("link", { name: "Pull request #8" })).toBeVisible();
+      await expect
+        .element(screen.getByText("Last successful check of GitHub", { exact: false }))
+        .toBeVisible();
+      expect(screen.container.textContent).toContain("The latest check could not confirm");
+      expect(screen.container.textContent).toContain("Tests <img>");
+      expect(screen.container.textContent).toContain("alex");
+      if (mode !== "waiting") {
+        expect(screen.container.textContent).toContain("Merged on GitHub, delivery unconfirmed");
+        expect(screen.container.textContent).not.toContain("Remote outcome unconfirmed");
+      }
+      expect(state.deliver).not.toHaveBeenCalled();
     },
   );
   it("keeps a refusal that is not GitHub's hold beside the explained state", async () => {

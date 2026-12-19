@@ -207,6 +207,7 @@ export function CandidateReview({
     candidateId: string;
     message: string;
     held: boolean;
+    detail?: string;
   } | null>(null);
   const refresh = () => {
     setConfirmation(null);
@@ -599,6 +600,21 @@ export function CandidateReview({
           (prNumber == null && !run.pendingDelivery))
       ? deliveryError.message
       : null;
+  const technical =
+    shownError &&
+    deliveryError?.candidateId === candidate.candidateId &&
+    deliveryError.message === shownError
+      ? deliveryError.detail
+      : null;
+  const observation =
+    !conflictingPr &&
+    trustedLink &&
+    run.prHeadSha === candidate.headSha &&
+    run.prNumber === prNumber &&
+    run.status === remote.status
+      ? run.githubObservation
+      : undefined;
+  const landing = observation?.landing;
   const canVerifyAgain =
     rerunAllowed &&
     !stale &&
@@ -725,9 +741,14 @@ export function CandidateReview({
     setConfirmation(null);
     setActivity(checking ? "checking" : "busy");
     setDeliveryError(null);
-    const fail = (error: string, held = false) => {
+    const fail = (error: string, held = false, detail?: string) => {
       setResult({ ...lastPr, retry: true, error, held });
-      setDeliveryError({ candidateId: candidate.candidateId, message: error, held });
+      setDeliveryError({
+        candidateId: candidate.candidateId,
+        message: error,
+        held,
+        ...(detail ? { detail } : {}),
+      });
     };
     const { repo, baseBranch } = run;
     const submit = async () => {
@@ -807,6 +828,18 @@ export function CandidateReview({
         } else setResult({ key, delivery, updatedAtMs: run.updatedAtMs });
       } else {
         const failure = response._tag === "Failure" ? Cause.squash(response.cause) : null;
+        if (isExecutionError(failure) && failure.githubIssue) {
+          const { kind, detail } = failure.githubIssue;
+          const help = {
+            tool: gt`Install GitHub CLI (gh) on the computer running Anduril. Restart Anduril and try again.`,
+            login: gt`On the computer running Anduril, run gh auth login in a terminal. Sign in to GitHub and try again.`,
+            push: gt`GitHub refused the upload. Ask the project owner for write access for the Git account on the computer running Anduril.`,
+            create: gt`GitHub refused the pull request. Ask the owner to let the GitHub account or token on the computer running Anduril open pull requests.`,
+            branch: gt`This branch name is already in use. Ask the owner to check that branch on GitHub before trying again on the computer running Anduril.`,
+          };
+          fail(help[kind], false, detail);
+          return;
+        }
         const refusal = isExecutionError(failure) ? failure.reviewRequirement : undefined;
         fail(
           refusal
@@ -988,7 +1021,17 @@ export function CandidateReview({
           ) : null}
         </div>
       ) : null}
-      {parked || incompleteMerge || (!stale && (blocked || closed || waiting)) ? (
+      {landing && !merged ? (
+        <div role="status">
+          <strong>{gt`Merged on GitHub, delivery unconfirmed`}</strong>
+          <p>
+            {landing === "history"
+              ? gt`The GitHub history does not match the approved build. Ask the owner to compare the changes before trying again.`
+              : gt`Anduril could not read the merged changes. Check GitHub access on the computer running Anduril and check again.`}
+          </p>
+        </div>
+      ) : !technical &&
+        (parked || incompleteMerge || (!stale && (blocked || closed || waiting))) ? (
         <div role="status">
           {checkOnly ? (
             <strong>GitHub · {gt`Remote outcome unconfirmed`}</strong>
@@ -1000,7 +1043,7 @@ export function CandidateReview({
           </p>
           <p>
             {waiting
-              ? gt`Check again when GitHub review and CI finish.`
+              ? gt`This build needs an approving review and a successful automated check. Check again after both finish on GitHub.`
               : closed
                 ? gt`Reopen this pull request on GitHub before retrying delivery.`
                 : blocked || checkOnly
@@ -1009,6 +1052,35 @@ export function CandidateReview({
                     ? gt`GitHub has not confirmed the result, and no pull request is recorded for this build. Open a pull request to try again.`
                     : gt`GitHub has not confirmed the result. Check the pull request before retrying. A retry can merge it.`}
           </p>
+        </div>
+      ) : null}
+      {!merged &&
+      !stale &&
+      !conflictingPr &&
+      trustedLink &&
+      (waiting || blocked || parked || observation?.failed) ? (
+        <div className="space-y-1 wrap-anywhere">
+          {observation?.checks.length ? (
+            <p>
+              {gt`Pending checks`} · <bdi>{observation.checks.join(", ")}</bdi>
+            </p>
+          ) : null}
+          {observation?.reviewers.length ? (
+            <p>
+              {gt`Requested reviewers`} · <bdi>{observation.reviewers.join(", ")}</bdi>
+            </p>
+          ) : null}
+          {observation?.checkedAt != null ? (
+            <p>
+              {gt`Last successful check of GitHub`} ·{" "}
+              {new Date(observation.checkedAt).toLocaleString()}
+            </p>
+          ) : (
+            <p>{gt`No successful check since the server restarted.`}</p>
+          )}
+          {observation?.failed ? (
+            <p>{gt`The latest check could not confirm the result. Check again.`}</p>
+          ) : null}
         </div>
       ) : null}
       {merged && conflictingPr ? (
@@ -1032,10 +1104,16 @@ export function CandidateReview({
           persisted={runs.data?.revert ?? null}
         />
       ) : null}
-      {shownError || run.localDeliveryIssue ? (
+      {(!landing && shownError) || run.localDeliveryIssue ? (
         <p role="alert" className="wrap-anywhere text-destructive">
           {shownError ?? run.localDeliveryIssue}
         </p>
+      ) : null}
+      {technical ? (
+        <details>
+          <summary>{gt`Technical details`}</summary>
+          <code className="wrap-anywhere">{technical}</code>
+        </details>
       ) : null}
       {ready && receipt?.checked ? (
         <p role="status">{gt`Checks and reviews passed for this build.`}</p>

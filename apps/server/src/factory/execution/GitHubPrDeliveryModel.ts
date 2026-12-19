@@ -1,4 +1,6 @@
 import {
+  FactoryGitHubIssue,
+  type FactoryGitHubObservation,
   FactoryExecutionReviewRequirementRefusal,
   type FactoryIntentRevision,
   type SteeringAuthorId,
@@ -69,6 +71,17 @@ export class GitHubPrTransportError extends Schema.TaggedError<GitHubPrTransport
       "rate_limited",
     ]),
     message: Schema.String,
+    githubIssue: Schema.optional(FactoryGitHubIssue),
+    checks: Schema.optional(Schema.Array(Schema.String)),
+    reviewers: Schema.optional(Schema.Array(Schema.String)),
+    landing: Schema.optional(
+      Schema.Struct({
+        number: Schema.Number,
+        url: Schema.String,
+        head: Schema.String,
+        reason: Schema.Literals(["history", "unavailable"]),
+      }),
+    ),
     feedback: Schema.optional(Schema.Literals(["changes_requested", "ci_failed"])),
   },
 ) {}
@@ -349,6 +362,7 @@ export class GitHubPrDeliveryError extends Schema.TaggedError<GitHubPrDeliveryEr
     message: Schema.String,
     blockingReasons: Schema.optional(Schema.Array(Schema.String)),
     /** The branch now requires fewer approvals than when the PR opened, or cannot say. */
+    githubIssue: Schema.optional(FactoryGitHubIssue),
     reviewRequirement: Schema.optional(FactoryExecutionReviewRequirementRefusal),
   },
 ) {}
@@ -413,6 +427,9 @@ export interface EligibilityCheckResult {
 export class GitHubPrDeliveryService extends Context.Service<
   GitHubPrDeliveryService,
   {
+    readonly observationFor: (
+      row: ExecutionCorrelationRecord,
+    ) => FactoryGitHubObservation | undefined;
     readonly verifyDeliveryEligibility: (input: {
       readonly correlationId: string;
       readonly decisionId: SteeringDecisionId;

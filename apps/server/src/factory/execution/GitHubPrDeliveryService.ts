@@ -44,6 +44,7 @@ export type { ReviewRequirement } from "./GitHubPrDeliveryModel.ts";
 
 import { GitHubPrDeliveryService, GitHubPrTransportPort } from "./GitHubPrDeliveryModel.ts";
 import { makeEligibility } from "./GitHubPrEligibility.ts";
+import { makeGitHubObservations } from "./GitHubObservations.ts";
 import { makePreparePr } from "./GitHubPrPrepare.ts";
 
 const make = Effect.gen(function* () {
@@ -65,7 +66,8 @@ const make = Effect.gen(function* () {
     artifacts,
     constructedFeatureGate,
   });
-  const preparePr = makePreparePr({ ledger, transport, sqlOpt }, assertEligible);
+  const observations = makeGitHubObservations();
+  const preparePr = makePreparePr({ ledger, transport, sqlOpt, observations }, assertEligible);
   return GitHubPrDeliveryService.of({
     addLocal: Effect.fn("GitHubPrDeliveryService.addLocal")((input) => {
       const unavailable = new GitHubPrDeliveryError({
@@ -81,6 +83,7 @@ const make = Effect.gen(function* () {
           )
         : Effect.fail(unavailable);
     }),
+    observationFor: observations.read,
     verifyDeliveryEligibility,
     checkPr: Effect.fn("GitHubPrDeliveryService.checkPr")((input) =>
       preparePr(input, input).pipe(Effect.map((pr) => pr.correlation)),

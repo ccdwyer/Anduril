@@ -51,6 +51,7 @@ import { makeLiveGitHubPrTransport } from "./ExecutionRuntime.ts";
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 import { FeatureApprovalGate, type FeatureApproval } from "../features/FeatureScheduler.ts";
 import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
+import { githubProblem, pendingGitHubNames } from "./LiveGitHubPrTransport.ts";
 import { makePrReviewScan } from "./GitHubPrReviewWorker.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../../config.ts";
@@ -583,6 +584,8 @@ const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
           if (state.pending)
             return yield* new GitHubPrDeliveryService.GitHubPrTransportError({
               reason: state.pending,
+              checks: ["lint"],
+              reviewers: ["reviewer"],
               message: "Waiting on GitHub.",
             });
           if (state.conflict) {
@@ -3071,6 +3074,34 @@ describe("GitHubPrDeliveryService", () => {
       }),
   );
 
+  it.each([
+    ["read", "spawn gh ENOENT", "tool"],
+    ["read", "To get started with GitHub CLI, please run: gh auth login", "login"],
+    ["push", "remote: Write access to repository not granted.", "push"],
+    ["push", "[rejected] main (stale info)", "branch"],
+    ["create", "GraphQL: Resource not accessible by integration (createPullRequest)", "create"],
+  ] as const)("classifies %s diagnostics for %s", (source, line, kind) => {
+    const issue = githubProblem(line + " private suffix", source)?.githubIssue;
+    assert.strictEqual(issue?.kind, kind);
+    assert.notInclude(issue?.detail ?? "", "private suffix");
+  });
+  it("limits pending GitHub names and ignores completed checks", () => {
+    const names = pendingGitHubNames({
+      statusCheckRollup: [
+        { __typename: "CheckRun", name: "done", status: "COMPLETED" },
+        { __typename: "StatusContext", state: "PENDING", context: "lint" },
+        { __typename: "CheckRun", status: "QUEUED", name: "x".repeat(120) },
+      ],
+      reviewRequests: [
+        { slug: "team" },
+        ...Array.from({ length: 10 }, (_, i) => ({ login: "user-" + i })),
+      ],
+    });
+    assert.deepStrictEqual(names.checks, ["lint", "x".repeat(80)]);
+    assert.strictEqual(names.reviewers.length, 6);
+    assert.strictEqual(names.reviewers[0], "team");
+  });
+
   it.effect.each([
     [
       "validation",
@@ -4114,6 +4145,37 @@ describe("GitHubPrDeliveryService", () => {
           state.closedDuringReview = true;
         }
         assert.strictEqual((yield* Effect.flip(deliver(1))).reason, "transport_error");
+        if (state.pending) {
+          const service = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+          const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const current = () =>
+            ledger.getCorrelationById(correlationId).pipe(Effect.map(Option.getOrThrow));
+          const held = yield* current();
+          const seen = service.observationFor(held);
+          assert.deepStrictEqual(seen?.checks, ["lint"]);
+          for (const change of [
+            { projectId: "another" },
+            { requestId: "another" },
+            { prNumber: 888 },
+            { prHeadSha: "changed" },
+          ]) {
+            assert.isUndefined(service.observationFor({ ...held, ...change }));
+          }
+          state.lookupUnavailable = true;
+          yield* Effect.flip(deliver(1));
+          const failed = yield* current();
+          assert.deepStrictEqual(service.observationFor(failed), { ...seen, failed: true });
+          delete state.lookupUnavailable;
+          // Despite a saved observation, a new delivery must read the live hold.
+          state.pending =
+            state.pending === "pr_pending_review" ? "pr_pending_checks" : "pr_pending_review";
+          yield* Effect.flip(deliver(1));
+          assert.strictEqual((yield* current()).status, state.pending);
+          assert.strictEqual(state.mergeCalls, 0);
+          state.pending =
+            feedback === "pr_pending_review" ? "pr_pending_review" : "pr_pending_checks";
+          yield* Effect.flip(deliver(1));
+        }
       }).pipe(Effect.provide(layer()));
       yield* Effect.gen(function* () {
         const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
@@ -4163,6 +4225,7 @@ describe("GitHubPrDeliveryService", () => {
           const expectedStatus = feedback === "branch protection" ? "pr_blocked" : feedback;
           assert.strictEqual(held.status, expectedStatus);
           const service = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+          assert.isUndefined(service.observationFor(held));
           const reopened = yield* service.openPr(request(1));
           assert.strictEqual(reopened.status, expectedStatus);
           assert.strictEqual((yield* read()).status, expectedStatus);

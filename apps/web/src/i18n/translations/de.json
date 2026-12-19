@@ -27768,5 +27768,19 @@
     ["platform"],
     " konnten nicht geprüft werden. Aktualisiere die Seite oder wende dich an die Serveradministration."
   ],
-  "abd1c6d9a023e2ba": "Prüfe die gespeicherten Einstellungen auf fehlende oder falsche Angaben."
+  "abd1c6d9a023e2ba": "Prüfe die gespeicherten Einstellungen auf fehlende oder falsche Angaben.",
+  "e5928447e9b22d0d": "Installiere GitHub CLI (gh) auf dem Computer, auf dem Anduril läuft. Starte Anduril neu und versuche es erneut.",
+  "b5020880a1c5b57a": "Führe auf dem Computer mit Anduril im Terminal gh auth login aus. Melde dich bei GitHub an und versuche es erneut.",
+  "a18ff7b63ccc4945": "GitHub hat den Upload abgelehnt. Bitte den Projektinhaber um Schreibzugriff für das Git-Konto auf dem Computer mit Anduril.",
+  "2b34b95fead295c8": "GitHub hat den Pull Request abgelehnt. Bitte den Inhaber, dem GitHub-Konto oder Token auf dem Computer mit Anduril das Öffnen von Pull Requests zu erlauben.",
+  "6df3e4a6d1ac2a9f": "Dieser Branchname ist bereits vergeben. Bitte den Inhaber, den Branch auf GitHub zu prüfen, bevor du es auf dem Computer mit Anduril erneut versuchst.",
+  "4dc14fd668c2bfb4": "Auf GitHub zusammengeführt, Übernahme unbestätigt",
+  "61eccb126155a9d5": "Der GitHub-Verlauf stimmt nicht mit dem freigegebenen Build überein. Bitte den Inhaber, vor einem neuen Versuch die Änderungen zu vergleichen.",
+  "f445ed2fb29a946d": "Anduril konnte die zusammengeführten Änderungen nicht lesen. Prüfe den GitHub-Zugriff auf dem Computer mit Anduril und starte die Prüfung erneut.",
+  "873a5f92a08bd096": "Dieser Build braucht eine Freigabe und eine erfolgreiche automatische Prüfung. Prüfe erneut, wenn beides auf GitHub abgeschlossen ist.",
+  "b529d5da581f3ee7": "Ausstehende Prüfungen",
+  "f04db45f20a53392": "Um Prüfung gebeten",
+  "98f343b0268cedb6": "Letzte erfolgreiche Abfrage von GitHub",
+  "46e793891788e97d": "Seit dem Serverneustart war keine Abfrage erfolgreich.",
+  "d22e062e911c73ff": "Die letzte Abfrage konnte das Ergebnis nicht bestätigen. Prüfe erneut."
 }

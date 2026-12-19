@@ -1,3 +1,4 @@
+import type { makeGitHubObservations } from "./GitHubObservations.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
@@ -41,13 +42,14 @@ import { recordRepairFindings } from "./RepairRounds.ts";
 
 export const makePreparePr = (
   deps: {
+    readonly observations: ReturnType<typeof makeGitHubObservations>;
     readonly ledger: ExecutionLedgerStore["Service"];
     readonly transport: GitHubPrTransportPort["Service"];
     readonly sqlOpt: Option.Option<SqlClient.SqlClient>;
   },
   assertEligible: ReturnType<typeof makeEligibility>["assertEligible"],
 ) => {
-  const { ledger, transport, sqlOpt } = deps;
+  const { ledger, transport, sqlOpt, observations } = deps;
   const preparePr = Effect.fn("GitHubPrDeliveryService.preparePr")(function* (
     input: DeliverMergedPrInput,
     check?: { readonly expectedPrNumber: number | null; readonly automatic?: boolean },
@@ -66,6 +68,7 @@ export const makePreparePr = (
     const recordDelivery = Effect.fn("GitHubPrDeliveryService.recordDelivery")(function* (
       patch: UpdateCorrelationPatch,
     ) {
+      const previous = recorded;
       recorded = yield* ledger
         .updateCorrelation(input.correlationId, {
           prDecisionId: input.decisionId,
@@ -109,6 +112,7 @@ export const makePreparePr = (
               }),
           ),
         );
+      observations.change(previous, recorded);
     });
 
     // Transport reads can block for a long time. Recheck the exact candidate before
@@ -167,6 +171,15 @@ export const makePreparePr = (
           message: err.message,
         });
       }
+      const last = observations.read(recorded);
+      const landing =
+        err.landing &&
+        err.landing.number === recorded.prNumber &&
+        err.landing.head === recorded.prHeadSha &&
+        err.landing.url.toLowerCase() === recorded.prUrl?.toLowerCase()
+          ? err.landing.reason
+          : undefined;
+      const issue = err.githubIssue ? { githubIssue: err.githubIssue } : {};
       const confirmed =
         recorded.status === "merged" &&
         recorded.prNumber !== null &&
@@ -184,13 +197,16 @@ export const makePreparePr = (
       ) {
         yield* recheck("pre_pr_open");
         yield* recordDelivery({ expectedCandidateId: manifest.candidateId, status: "pr_blocked" });
+        observations.failed(recorded, last, landing);
         return yield* new GitHubPrDeliveryError({
+          ...issue,
           reason: "transport_error",
           message: err.message,
         });
       }
       if (
         recorded.pendingDelivery ||
+        (err.reason === "push_failed" && !!err.githubIssue) ||
         err.reason === "ambiguous_readback" ||
         (err.reason === "readback_failed" && !confirmed)
       ) {
@@ -208,6 +224,8 @@ export const makePreparePr = (
             status: "remote_unknown_parked",
           });
         }
+        if (operation === "findPullRequests" || landing)
+          observations.failed(recorded, last, landing);
         if (operation === "reconcilePullRequest")
           return yield* new GitHubPrDeliveryError({
             reason: "remote_unknown_parked",
@@ -222,6 +240,7 @@ export const makePreparePr = (
         });
         return yield* new GitHubPrDeliveryError({
           reason: "remote_unknown_parked",
+          ...issue,
           message: unconfirmedOutcome[operation],
         });
       }
@@ -603,7 +622,9 @@ export const makePreparePr = (
         .pipe(
           Effect.catchTags({
             GitHubPrTransportError: (err) =>
-              recorded.status === "remote_unknown_parked" && err.reason === "push_failed"
+              recorded.status === "remote_unknown_parked" &&
+              err.reason === "push_failed" &&
+              !err.githubIssue
                 ? park(
                     "The branch update is unconfirmed. Check the remote branch and pull request before retrying.",
                   )
@@ -689,6 +710,7 @@ export const makePreparePr = (
                   recordDelivery({ pendingDelivery: null, status: correlation.status }).pipe(
                     Effect.andThen(
                       new GitHubPrDeliveryError({
+                        ...(err.githubIssue ? { githubIssue: err.githubIssue } : {}),
                         reason: "transport_error",
                         message: `GitHub did not open the pull request: ${err.message}. Fix the cause, then open it again.`,
                       }),
@@ -736,6 +758,7 @@ export const makePreparePr = (
       yield* recheck(check ? "pre_pr_open" : "pre_merge");
       if (err.reason !== "pr_closed") yield* confirmReopen();
       // The PR lookup confirmed this head even if reading its checks failed.
+      const last = observations.read(recorded);
       const blocked = err.reason === "merge_blocked" || err.reason === "readback_failed";
       if (
         err.reason === "pr_pending_review" ||
@@ -749,11 +772,16 @@ export const makePreparePr = (
           status: blocked ? "pr_blocked" : err.reason,
           repairReason: null,
         });
-        if (err.reason === "readback_failed")
+        if (err.reason === "readback_failed") {
+          observations.failed(recorded, last);
           return yield* new GitHubPrDeliveryError({
+            ...(err.githubIssue ? { githubIssue: err.githubIssue } : {}),
             reason: "transport_error",
             message: err.message,
           });
+        }
+        if (err.reason !== "pr_closed")
+          observations.success(recorded, yield* Clock.currentTimeMillis, err);
       } else if (err.feedback || err.reason === "pr_conflict") {
         yield* recordDelivery({
           expectedCandidateId: manifest.candidateId,
@@ -835,6 +863,7 @@ export const makePreparePr = (
           : "pr_opened",
     });
 
+    if (check?.expectedPrNumber) observations.success(recorded, yield* Clock.currentTimeMillis);
     const merge = Effect.gen(function* () {
       const baselineFindings = candidateBaselineFindings(manifest);
       if (baselineFindings.length > 0) {
