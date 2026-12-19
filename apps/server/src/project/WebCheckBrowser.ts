@@ -52,24 +52,31 @@ export function makeBrowserChecks(launch: Effect.Effect<boolean>) {
     // Keep the member list usable while a slow launch finishes in the server scope.
     return yield* Fiber.join(pending).pipe(
       Effect.timeoutOption("750 millis"),
-      Effect.map(Option.getOrElse(() => false)),
+      Effect.map(Option.getOrNull),
     );
   });
   return { fresh, board };
 }
 
 const checks = new WeakMap<ServerConfig["Service"], ReturnType<typeof makeBrowserChecks>>();
-export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* (
-  boardScope?: Scope.Scope,
-) {
+const serverChecks = Effect.gen(function* () {
   const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-  if (!config) return yield* probe;
+  if (!config) return makeBrowserChecks(probe);
   let server = checks.get(config);
   if (!server) {
     server = makeBrowserChecks(probe);
     checks.set(config, server);
   }
-  return yield* boardScope ? server.board(boardScope) : server.fresh;
+  return server;
+});
+
+export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* () {
+  return yield* (yield* serverChecks).fresh;
+});
+
+export const makeBoardBrowserCheck = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
+  return (yield* serverChecks).board(scope);
 });
 
 export const installWebBrowser = Effect.fn("WebCheckBrowser.install")(

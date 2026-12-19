@@ -4816,6 +4816,7 @@
   "972da296e49d88a9": "Använd en absolut sökväg till en särskild katalog utanför lagringsplatsen.",
   "eed2bef4cba03d4e": "Inställningen worktreeRoot i ANDURIL_FACTORY_PROJECT_REPOS_JSON har företräde framför serverns standardvärde.",
   "f9389191daa3f51c": "Factory bygger appen och öppnar den i en webbläsare för att kontrollera varje ändring innan du ser den.",
+  "c0e605149d43a7ed": "Kontrollerar webbläsaren…",
   "88869483ede9bd18": "Standardarbetsflöde",
   "d9233f120a2555cc": "Stegen som varje förfrågan går igenom, från plan till bygge och granskning.",
   "4a9d7ec12f0cb749": "Be en projektägare att publicera det rekommenderade arbetsflödet.",

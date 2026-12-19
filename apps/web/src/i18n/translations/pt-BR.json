@@ -4911,6 +4911,7 @@
   "972da296e49d88a9": "Use um caminho absoluto para um diretório exclusivo fora do repositório.",
   "eed2bef4cba03d4e": "A configuração worktreeRoot em ANDURIL_FACTORY_PROJECT_REPOS_JSON tem prioridade sobre o padrão do servidor.",
   "f9389191daa3f51c": "O Factory faz o build do app e o abre em um navegador para verificar cada alteração antes de você ver.",
+  "c0e605149d43a7ed": "Verificando o navegador…",
   "88869483ede9bd18": "Fluxo de trabalho padrão",
   "d9233f120a2555cc": "As etapas que toda solicitação segue, do plano ao build e à revisão.",
   "4a9d7ec12f0cb749": "Peça a um proprietário do projeto para publicar o fluxo de trabalho recomendado.",

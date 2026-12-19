@@ -21,7 +21,7 @@ it.effect(
       const read = checks.board(scope);
       const requests = yield* Effect.forkChild(Effect.all([read, read], { concurrency: 2 }));
       yield* TestClock.adjust("1 second");
-      assert.deepStrictEqual(yield* Fiber.join(requests), [false, false]);
+      assert.deepStrictEqual(yield* Fiber.join(requests), [null, null]);
       assert.strictEqual(attempts, 1);
       yield* TestClock.adjust("20 seconds");
       assert.isFalse(yield* read);
@@ -29,7 +29,7 @@ it.effect(
       yield* TestClock.adjust("2 seconds");
       const retry = yield* Effect.forkChild(read);
       yield* TestClock.adjust("1 second");
-      assert.isFalse(yield* Fiber.join(retry));
+      assert.isNull(yield* Fiber.join(retry));
       assert.strictEqual(attempts, 2);
     }),
 );
