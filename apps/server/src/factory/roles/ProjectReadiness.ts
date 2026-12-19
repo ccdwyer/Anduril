@@ -224,6 +224,11 @@ const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
   } as const;
 });
 
+export function webToolStatus(problem: string | undefined) {
+  if (problem === isolationProblem) return { isolationProblem };
+  return problem ? { webToolProblem: problem } : {};
+}
+
 export const checkProjectBuildTool = Effect.fn("ProjectReadiness.checkProjectBuildTool")(function* (
   projectId: ProjectId,
   sql: SqlClient.SqlClient,
@@ -404,12 +409,13 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const tool = !disabledBy && (command ?? webBuildCommand);
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
-    : undefined;
+    : (yield* Effect.promise(isolationAvailable))
+      ? undefined
+      : isolationProblem;
   return {
     actorId,
     projectId,
-    ...(problem ? { webToolProblem: problem } : {}),
-    ...(tool || (yield* Effect.promise(isolationAvailable)) ? {} : { isolationProblem }),
+    ...webToolStatus(problem),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     ...(remoteBuilder ? { remoteBuilder } : {}),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),

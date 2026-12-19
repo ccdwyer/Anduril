@@ -30,6 +30,7 @@ import {
 } from "../../workflows/WorkflowStarterPort.ts";
 
 import { DEFAULT_WORKFLOW_NAME, IntakeStorePort } from "../core/IntakeStorePort.ts";
+import { isolationProblem } from "../../verification/CandidateIsolation.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { repositoryDigest, repositoryReady } from "../core/RepositorySetup.ts";
@@ -187,6 +188,7 @@ export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobi
 );
 
 export const webVerifierRefusals = {
+  isolation: isolationProblem,
   tool: "This computer couldn’t start the web build tools. Open Computer setup, fix the reported tool and check again. The build will retry automatically.",
   browser:
     "The browser for web checks could not start. Ask a project owner to open Computer setup and install the browser, then retry.",

@@ -18,6 +18,7 @@ import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
 import {
   checkProjectBuildTool,
+  webToolStatus,
   webVerifierEnabled,
   webChecksOptIn,
 } from "../factory/roles/ProjectReadiness.ts";
@@ -79,7 +80,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     ).pipe(Effect.orElseSucceed(() => []));
     return {
       tools,
-      ...(problem ? { webToolProblem: problem } : {}),
+      ...webToolStatus(problem),
       ...(web
         ? {
             browserReady: cmd.action === "install-browser" || (yield* checkWebBrowser()),

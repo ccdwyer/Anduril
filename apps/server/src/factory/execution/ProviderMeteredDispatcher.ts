@@ -1795,11 +1795,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           const tool = Option.isSome(sql)
             ? yield* checkProjectBuildTool(projectId, sql.value)
             : "node";
-          const message = tool
-            ? webVerifierRefusals.tool
-            : !(yield* checkWebBrowser())
-              ? webVerifierRefusals.browser
-              : undefined;
+          const message =
+            tool === webVerifierRefusals.isolation
+              ? tool
+              : tool
+                ? webVerifierRefusals.tool
+                : !(yield* checkWebBrowser())
+                  ? webVerifierRefusals.browser
+                  : undefined;
           if (message)
             return yield* VerifierSetupHold.fromRefusal(
               new FactoryIntakeError({
