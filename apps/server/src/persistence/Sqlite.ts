@@ -13,7 +13,7 @@ import {
   BUILD_MIGRATION_HEAD,
   checkMigrations,
   checkDatabaseFile,
-  hasPendingFactoryLedgerMigrations,
+  hasPendingForkLedgerMigrations,
   isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
@@ -97,8 +97,8 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      // Anduril's factory ledgers can be behind while core is current.
-      if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingFactoryLedgerMigrations())) {
+      // Anduril's ledgers can be behind while core is current.
+      if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkLedgerMigrations())) {
         // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
         yield* sql`PRAGMA temp_store = FILE;`;
         yield* migrate;

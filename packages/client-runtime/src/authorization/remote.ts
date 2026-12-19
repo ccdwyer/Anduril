@@ -176,7 +176,7 @@ export const fetchRemoteSessionState = Effect.fn(
   "clientRuntime.authorization.fetchRemoteSessionState",
 )(function* (input: {
   readonly httpBaseUrl: string;
-  readonly bearerToken: string;
+  readonly bearerToken: string | null;
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
@@ -184,9 +184,7 @@ export const fetchRemoteSessionState = Effect.fn(
     environmentEndpointUrl(input.httpBaseUrl, "/api/auth/session"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
     client.session({
-      headers: {
-        authorization: `Bearer ${input.bearerToken}`,
-      },
+      headers: input.bearerToken === null ? {} : { authorization: `Bearer ${input.bearerToken}` },
     }),
   );
 });
@@ -219,13 +217,12 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   "clientRuntime.authorization.issueRemoteWebSocketTicket",
 )(function* (input: {
   readonly httpBaseUrl: string;
-  readonly bearerToken: string | null;
+  readonly bearerToken: string;
   readonly use?: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
-  const headers =
-    input.bearerToken === null ? {} : { authorization: `Bearer ${input.bearerToken}` };
+  const headers = { authorization: `Bearer ${input.bearerToken}` };
   return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
     executeEnvironmentHttpRequest(
       environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),

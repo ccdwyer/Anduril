@@ -305,6 +305,7 @@ export interface FakeHostOptions {
 }
 
 export interface FakeSessionOverride {
+  readonly revocationReason?: string;
   readonly authenticated: boolean;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly permissions?: ReadonlyArray<string> | undefined;
@@ -751,6 +752,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         if (sessionOverride !== null) {
           return Response.json({
             authenticated: sessionOverride.authenticated,
+            revocationReason: sessionOverride.revocationReason,
             auth: serverConfig.auth,
             sessionMethod:
               sessionOverride.sessionMethod ??
