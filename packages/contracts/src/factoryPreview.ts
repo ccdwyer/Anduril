@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -103,7 +103,35 @@ export const PreviewPublishCommand = Schema.Union([
 ]);
 export type PreviewPublishCommand = typeof PreviewPublishCommand.Type;
 
+export const OpenVerifiedBuild = Schema.Struct({
+  platform: Schema.optionalKey(Schema.Literals(["ios", "android"])),
+  requestId: FactoryRequestId,
+  candidateId: TrimmedNonEmptyString,
+  reproduce: Schema.optionalKey(Schema.Literal(true)),
+});
+export type OpenVerifiedBuild = typeof OpenVerifiedBuild.Type;
+export const OpenBuildResult = Schema.Union([
+  Schema.Struct({ localhostPort: PositiveInt.check(Schema.isLessThanOrEqualTo(65535)) }),
+  Schema.Literals([
+    "revealed",
+    "app_missing",
+    "file_manager",
+    "app_large",
+    "too_large",
+    "opened",
+    "remote",
+    "stale",
+    "missing",
+    "different",
+    "browser",
+    "busy",
+    "unavailable",
+  ]),
+]);
+export type OpenBuildResult = typeof OpenBuildResult.Type;
+
 export const FACTORY_PREVIEW_WS_METHODS = {
+  openBuild: "factory.preview.openBuild",
   listByRequest: "factory.preview.listByRequest",
   publish: "factory.preview.publish",
   reconcile: "factory.preview.reconcile",

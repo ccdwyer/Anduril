@@ -1,3 +1,4 @@
+import { retainBuild } from "../preview/BuildFiles.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
   type CriterionPlatform,
@@ -77,6 +78,7 @@ import { makeLiveEasPreviewTransport } from "../preview/LiveEasPreviewTransport.
 import {
   makeConfiguredWebPreviewTransport,
   stageVerifiedWebBuild,
+  type VerifiedWebBuild,
 } from "../preview/LiveWebPreviewTransport.ts";
 import * as NativeChangeDetector from "../preview/NativeChangeDetector.ts";
 import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";
@@ -178,6 +180,7 @@ const layerRpcGateway = Layer.effect(
       setModelPrice: plugins.setModelPrice,
       setBuilds: plugins.setBuilds,
       listPreviewsByRequest: previews.listByRequest,
+      openBuild: previews.openBuild,
       publishPreview: previews.publish,
       reconcilePreview: previews.reconcile,
       listDecisionsForRequest: decisions.listDecisionsForRequest,
@@ -290,6 +293,7 @@ export const productionVerifierRunnersOptions = (input: {
   readonly enableIos: boolean;
   readonly enableAndroid: boolean;
   readonly previewDir: string | undefined;
+  readonly localBuildDir?: string | undefined;
   readonly mobileToolCacheDir?: string | undefined;
   readonly deviceBaseDir?: string | undefined;
 }): ProductionVerifierRunnersOptions => {
@@ -304,8 +308,15 @@ export const productionVerifierRunnersOptions = (input: {
     ...(input.mobileToolCacheDir ? { mobileToolCacheDir: input.mobileToolCacheDir } : {}),
     ...(input.deviceBaseDir ? { deviceBaseDir: input.deviceBaseDir } : {}),
     web: {
-      ...(previewDir
-        ? { onVerifiedBuild: (build) => stageVerifiedWebBuild(previewDir, build) }
+      ...(previewDir || input.localBuildDir
+        ? {
+            onVerifiedBuild: Effect.fn("VerificationRuntime.onVerifiedBuild")(function* (
+              build: VerifiedWebBuild,
+            ) {
+              if (previewDir) yield* stageVerifiedWebBuild(previewDir, build);
+              if (input.localBuildDir) yield* retainBuild(input.localBuildDir, build);
+            }),
+          }
         : {}),
       serveImmutableBuildDir: true,
       runPresetBuildCommand: true,
@@ -645,6 +656,9 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                   enableIos: iosVerifierFlag === "1",
                   enableAndroid: androidVerifierFlag === "1",
                   previewDir,
+                  localBuildDir: Option.isSome(serverConfig)
+                    ? serverConfig.value.providerStatusCacheDir
+                    : undefined,
                   mobileToolCacheDir,
                   deviceBaseDir,
                 }),
@@ -1131,6 +1145,8 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     Layer.provide(
       Layer.mergeAll(
         layerPreviewPublisher,
+        layerArtifacts,
+        layerVerdicts,
         forwardAmbientFactoryCoordinator,
         forwardAmbientExecutionLedger,
         forwardAmbientLeases,

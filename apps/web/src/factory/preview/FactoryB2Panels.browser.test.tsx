@@ -40,6 +40,7 @@ const fixture = vi.hoisted(() => ({
   annotationError: null as string | null,
   setCapture: vi.fn(),
   decide: vi.fn(),
+  openBuild: vi.fn(),
   reconcile: vi.fn(),
   access: null as unknown,
   accessError: null as string | null,
@@ -112,9 +113,11 @@ vi.mock(import("./previewRpc"), async (original) => {
   const allowed = Atom.make(true);
   return {
     ...rpc,
+    openFactoryBuild: fixture.openBuild,
     reconcileFactoryPreview: fixture.reconcile,
     factoryPreviewEnvironment: {
       ...rpc.factoryPreviewEnvironment,
+      openBuild: { ...rpc.factoryPreviewEnvironment.openBuild, permissionAtom: () => allowed },
       publish: { ...rpc.factoryPreviewEnvironment.publish, permissionAtom: () => allowed },
       reconcile: { ...rpc.factoryPreviewEnvironment.reconcile, permissionAtom: () => allowed },
       listByRequest: (() => "previews") as never,
@@ -1121,6 +1124,28 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(screen.container.textContent).toContain(
       "The project’s own checks passed. Factory has not verified this build.",
     );
+    fixture.candidate = {
+      ...projectOnly,
+      manifest: {
+        ...candidate.manifest,
+        headSha: "a".repeat(40),
+        baseSha: "b".repeat(40),
+        workspacePath: "/work/shop's demo",
+      },
+    };
+    await screen.rerender(panel());
+    await userEvent.click(screen.getByText("Run the project checks yourself"));
+    const line = screen.getByText(/factory try-check/).element().textContent;
+    expect(line).toBe(
+      "anduril factory try-check --repo '/work/shop'\\''s demo' --base '" +
+        "b".repeat(40) +
+        "' --head '" +
+        "a".repeat(40) +
+        "' --script 'test'",
+    );
+    await expect.element(screen.getByRole("button", { name: "Copy commands" })).toBeVisible();
+    fixture.candidate = projectOnly;
+    await screen.rerender(panel());
     expect(screen.getByText("Not checked").all()).toHaveLength(2);
     await userEvent.click(screen.getByRole("checkbox", { name: /Show usage/ }));
     expect(screen.getByText("Confirmed by you").all()).toHaveLength(1);
@@ -1174,6 +1199,59 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await expect.element(screen.getByText(opinion)).toBeVisible();
     await expect.element(approve).toBeVisible();
     await expect.element(link).toBeVisible();
+    expect(screen.getByText(/factory try-check/).query()).toBeNull();
+    for (const platform of ["android", "ios"]) {
+      const current = report(true, "current");
+      fixture.report = {
+        ...current,
+        criteria: current.criteria.map((criterion) => ({ ...criterion, platform })),
+      };
+      await screen.rerender(panel());
+      fixture.openBuild.mockResolvedValueOnce(AsyncResult.success("app_missing"));
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: platform === "ios" ? "Show iOS app" : "Show Android app",
+        }),
+      );
+      expect(fixture.openBuild.mock.lastCall?.[2]).toEqual({
+        requestId,
+        candidateId: "candidate",
+        platform,
+      });
+      await expect.element(screen.getByText(/app file is no longer saved/)).toBeVisible();
+      await expect
+        .element(
+          screen.getByText(
+            platform === "ios" ? /cannot run on a real iPhone/ : /checked only on an emulator/,
+          ),
+        )
+        .toBeVisible();
+    }
+    fixture.report = report(true, "current");
+    await screen.rerender(panel());
+    const decisions = fixture.decide.mock.calls.length;
+    const opens = fixture.openBuild.mock.calls.length;
+    const works = screen.getByRole("button", { name: "Works", exact: true });
+    await userEvent.click(works);
+    await expect.element(works).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Something’s wrong" }));
+    await expect.element(works).toHaveAttribute("aria-pressed", "false");
+    expect(fixture.openBuild).toHaveBeenCalledTimes(opens);
+    const openBuild = screen.getByRole("button", { name: "Open this build" });
+    fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
+    await userEvent.click(openBuild);
+    await expect.element(screen.getByText("http://localhost:9123")).toBeVisible();
+    expect(fixture.decide).toHaveBeenCalledTimes(decisions);
+    expect(fixture.openBuild).toHaveBeenCalledTimes(opens + 1);
+    expect(screen.getByText(opinion).all()).toHaveLength(1);
+    expect(
+      screen.getByText(opinion).element().closest("section")?.querySelector("h3")?.textContent,
+    ).toBe("Second model’s opinion");
+    await expect.element(approve).toBeVisible();
+    fixture.openBuild.mockResolvedValueOnce(AsyncResult.success("too_large"));
+    await userEvent.click(openBuild);
+    await expect.element(screen.getByText(/This site is too large/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Rebuild and open" }).query()).toBeNull();
     for (const unavailable of [
       access("role_required"),
       access("read_only"),

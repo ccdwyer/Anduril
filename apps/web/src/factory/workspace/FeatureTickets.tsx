@@ -16,9 +16,11 @@ export function FeatureTickets({
   environmentId,
   refresh,
   restart = restartIntakeWorkItem,
+  report,
   renderBuild,
 }: {
   operation: FactoryWorkItemOperation;
+  report?: { ticketId: string; note: string; close: () => void; unavailable: boolean };
   renderBuild?: (requestId: string, candidateId: string) => React.ReactNode;
   environmentId?: EnvironmentId | undefined;
   refresh?: (() => void) | undefined;
@@ -26,8 +28,8 @@ export function FeatureTickets({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const [selected, setSelected] = useState("");
-  const [note, setNote] = useState("");
+  const [selected, setSelected] = useState(report?.ticketId ?? "");
+  const [note, setNote] = useState(report?.note ?? "");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const feature = operation.feature;
@@ -117,7 +119,8 @@ export function FeatureTickets({
     setNote("");
   }
   async function rebuild() {
-    if (!environmentId || !feature?.canRebuild || !selected || pending) return;
+    if (!environmentId || !feature?.canRebuild || !selected || pending || report?.unavailable)
+      return;
     setPending(true);
     const result = await restart(registry, environmentId, {
       projectId: operation.projectId,
@@ -131,23 +134,25 @@ export function FeatureTickets({
     }).catch(() => undefined);
     setFailed(!result || !AsyncResult.isSuccess(result));
     setPending(false);
-    setSelected("");
-    setNote("");
+    if (!report) {
+      setSelected("");
+      setNote("");
+    }
     refresh?.();
+    if (result && AsyncResult.isSuccess(result)) report?.close();
   }
+  const tickets = report
+    ? feature.tickets.filter((t) => t.id === report.ticketId)
+    : feature.tickets;
   return (
     <section className="w-full space-y-2 rounded-lg border p-3 text-xs">
-      <h4 className="font-semibold">{gt`Ticket details`}</h4>
+      {!report && <h4 className="font-semibold">{gt`Ticket details`}</h4>}
       <ul className="space-y-2">
-        {feature.tickets.map((t) => (
+        {tickets.map((t) => (
           <li key={t.id} className="space-y-1 wrap-anywhere">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="font-medium">{t.title}</span>
               <span className="text-muted-foreground">{status(t)}</span>
-              {t.state === "verified" &&
-                t.requestId &&
-                t.candidateId &&
-                renderBuild?.(t.requestId, t.candidateId)}
               {eligible(t) && selected !== t.id && (
                 <Button
                   size="compact"
@@ -161,6 +166,10 @@ export function FeatureTickets({
                 >{gt`Rebuild ticket`}</Button>
               )}
             </div>
+            {t.state === "verified" &&
+              t.requestId &&
+              t.candidateId &&
+              renderBuild?.(t.requestId, t.candidateId)}
             {t.checks?.map((check) => (
               <p key={check.criterionId} className="text-muted-foreground">
                 {check.expectation} ·{" "}
@@ -212,14 +221,14 @@ export function FeatureTickets({
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="compact"
-                    disabled={pending}
+                    disabled={pending || report?.unavailable}
                     onClick={() => void rebuild()}
                   >{gt`Confirm rebuild`}</Button>
                   <Button
                     size="compact"
                     variant="outline"
                     disabled={pending}
-                    onClick={() => setSelected("")}
+                    onClick={() => (report ? report.close() : setSelected(""))}
                   >{gt`Cancel`}</Button>
                 </div>
               </div>
@@ -227,7 +236,9 @@ export function FeatureTickets({
           </li>
         ))}
       </ul>
-      {notice && !operation.stoppedStartAction && <p className="wrap-anywhere">{guidance()}</p>}
+      {!report && notice && !operation.stoppedStartAction && (
+        <p className="wrap-anywhere">{guidance()}</p>
+      )}
       {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
     </section>
   );

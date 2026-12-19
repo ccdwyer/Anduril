@@ -64,6 +64,7 @@ import {
   configureIosDebugBundle,
   keepReusableBuild,
   makeMobileBuildReuse,
+  mobileProjectKey,
   mobileBuildReuseKey,
   type MobileBuildReuse,
   parseMobileBuildCommand,
@@ -851,7 +852,13 @@ const isUnusedOutputDir = (root: string, buildDir: string) =>
 
 // Builds the preset in a throwaway checkout of revision and discards the output.
 export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPresetBuildAtRevision")(
-  function* (repoPath: string, revision: string, buildCommand: string, outputDir: string) {
+  function* (
+    repoPath: string,
+    revision: string,
+    buildCommand: string,
+    outputDir: string,
+    inspect?: (dir: string) => Effect.Effect<void>,
+  ) {
     const snapshot = yield* snapshotCandidate(repoPath, revision).pipe(
       Effect.orElseSucceed(() => null),
     );
@@ -866,11 +873,15 @@ export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPres
       return blockedStep(
         "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
       );
-    return (
-      (yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir)) ?? {
-        status: "passed" as const,
-      }
-    );
+    const failure = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir);
+    if (failure) return failure;
+    if (
+      inspect &&
+      (yield* Effect.promise(() => NodeFS.promises.realpath(buildDir).catch(() => null))) ===
+        buildDir
+    )
+      yield* inspect(buildDir);
+    return { status: "passed" as const };
   },
   Effect.scoped,
 );
@@ -1432,10 +1443,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     reuse && toolCacheDir
       ? yield* Effect.tryPromise({
           try: async () => {
-            const key = NodeCrypto.createHash("sha256")
-              .update(runInput.projectId)
-              .digest("hex")
-              .slice(0, 16);
+            const key = mobileProjectKey(runInput.projectId);
             await NodeFS.promises.mkdir(toolCacheDir, { recursive: true, mode: 0o700 });
             const root = await NodeFS.promises.realpath(toolCacheDir);
             const project = NodePath.join(root, key);
@@ -1833,8 +1841,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
   if (mismatch) return failed(mismatch, "build_mismatch");
   if (gradleStore && !reused)
     yield* Effect.promise(() => gradleStore.learn(toolCache.GRADLE_USER_HOME));
+  let artifactDigest = reused?.digest;
   if (keptAt && reuse && reuseKey && !reused) {
     const digest = yield* Effect.promise(() => keepReusableBuild(realArtifact, keptAt));
+    artifactDigest = digest ?? undefined;
     if (digest)
       reuse.set(keptAt, {
         key: reuseKey,
@@ -1850,7 +1860,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     freshBuild: {
       artifactPath: realArtifact,
       headRevision: head,
-      recipe,
+      recipe: artifactDigest ? { ...recipe, artifactDigest } : recipe,
       ...(wdaListener === undefined ? {} : { wdaListenerPid: wdaListener }),
     } satisfies FreshMobileBuild,
     log: scrubbedLog(),

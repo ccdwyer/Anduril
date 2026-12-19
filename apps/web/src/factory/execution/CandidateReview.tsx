@@ -54,6 +54,7 @@ interface CandidateReviewProps {
   requestId: FactoryRequestId;
   drawer: DecisionRecordDrawerProps;
   evidence: ReactNode;
+  tryBuild?: ReactNode;
   building: boolean;
   canOpen: boolean;
   canDeliverFor: (role: "owner" | "gate_approver") => boolean;
@@ -94,6 +95,7 @@ export function CandidateReview({
   requestId,
   drawer,
   evidence,
+  tryBuild,
   building,
   canOpen,
   canDeliverFor,
@@ -913,6 +915,7 @@ export function CandidateReview({
         </span>
         {refreshButton}
       </div>
+      {!stale && verification?.status === "verified" && tryBuild}
       {!!candidates.data?.projectChecks?.length && (
         <ProjectCheckResults
           key={candidate.candidateId}

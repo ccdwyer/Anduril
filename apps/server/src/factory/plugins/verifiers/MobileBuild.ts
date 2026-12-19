@@ -17,6 +17,7 @@ import { parse as parseYaml } from "yaml";
  * It names the inputs; it does not prove the bytes came from the head's sources.
  */
 export const MobileBuildRecipe = Schema.Struct({
+  artifactDigest: Schema.optional(Schema.String),
   command: Schema.String,
   isolation: Schema.optional(Schema.Array(Schema.String)),
   restore: Schema.optional(Schema.Array(Schema.String)),
@@ -723,6 +724,8 @@ export interface ReusableBuild {
  * on disk, so a later build that rewrites the kept copy cannot pass it off as the verifier's own.
  */
 export const makeMobileBuildReuse = () => new Map<string, ReusableBuild>();
+export const mobileProjectKey = (projectId: string) =>
+  NodeCrypto.createHash("sha256").update(projectId).digest("hex").slice(0, 16);
 export type MobileBuildReuse = ReturnType<typeof makeMobileBuildReuse>;
 
 /** Everything that decides what a build makes, besides the toolchain. */
@@ -753,10 +756,13 @@ export const mobileBuildReuseKey = (input: {
     .digest("hex");
 
 /** A digest of an APK, or of every file, folder and link in an app bundle. */
-const mobileArtifactDigest = async (path: string): Promise<string> => {
+export const mobileArtifactDigest = async (path: string, maxBytes = Infinity): Promise<string> => {
+  let remaining = maxBytes;
   const hash = NodeCrypto.createHash("sha256");
   const walk = async (current: string, relative: string): Promise<void> => {
     const stat = await NodeFS.promises.lstat(current);
+    remaining -= stat.size + 1024;
+    if (remaining < 0) throw new RangeError("App exceeds review size limit");
     if (stat.isSymbolicLink()) {
       const link = await NodeFS.promises.readlink(current);
       // A framework's relative links must still resolve inside the bundle after it moves.

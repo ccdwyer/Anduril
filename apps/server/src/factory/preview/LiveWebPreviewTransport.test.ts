@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs/os/path for temp candidate build and staging preview dirs.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -14,6 +15,7 @@ import {
   SteeringEffectKey,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -22,9 +24,15 @@ import * as Fiber from "effect/Fiber";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Scope from "effect/Scope";
+import { chromium } from "playwright-core";
+import { makeAppReviews, mobileProofDigest, revealCommand } from "./AppReview.ts";
+import { mobileArtifactDigest } from "../plugins/verifiers/MobileBuild.ts";
+import { showBuild } from "./BuildWindow.ts";
 import { vi } from "vite-plus/test";
 
+import { loadBuild, pruneBuilds, retainBuild } from "./BuildFiles.ts";
 import * as ServerConfig from "../../config.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
@@ -635,6 +643,21 @@ it.live(
           buildDigest: digest,
           route: "/checkout/?plan=trial#payment",
         };
+        yield* retainBuild(root, build);
+        const local = yield* loadBuild(root, build);
+        assert(local && local !== "too_large");
+        assert.strictEqual(local.route, build.route);
+        assert.strictEqual(
+          local.files.get("checkout/index.html")?.toString(),
+          "<h1>Accepted banner</h1>",
+        );
+        assert.isUndefined(yield* loadBuild(root, { ...build, requestId: "another-request" }));
+        const next = { ...build, headRevision: "replacement" };
+        yield* retainBuild(root, next);
+        assert.isUndefined(yield* loadBuild(root, build));
+        assert.isDefined(yield* loadBuild(root, next));
+        yield* Effect.promise(() => pruneBuilds(root, Number.MAX_SAFE_INTEGER));
+        assert.isUndefined(yield* loadBuild(root, next));
         const interrupted = vi
           .mocked(NodeFSP.writeFile)
           .mockImplementationOnce(async (path, _, options) => {
@@ -871,6 +894,247 @@ it.live(
             assert.strictEqual((yield* get(nextUrl)).status, 500);
           }),
         );
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.live("remembers oversized builds and evicts the oldest files above 512 MiB", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-review-limit-"));
+    try {
+      const dist = NodePath.join(root, "dist");
+      NodeFS.mkdirSync(dist);
+      for (let i = 0; i < 4097; i++) NodeFS.writeFileSync(NodePath.join(dist, String(i)), "");
+      const info = yield* Effect.promise(() => computeBuildDirectoryDigest(dist));
+      assert(info);
+      const { requestId, runId, buildId, testedHead } = makePayload(dist);
+      const build = {
+        requestId,
+        runId,
+        headRevision: testedHead,
+        buildId,
+        buildDir: dist,
+        buildDigest: info.digest,
+        route: "/",
+      };
+      yield* retainBuild(root, build);
+      assert.strictEqual(yield* loadBuild(root, build), "too_large");
+      const cache = NodePath.join(root, "review-builds");
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(NodePath.join(cache, NodeFS.readdirSync(cache)[0]!)),
+        [".size"],
+      );
+      const entries = [32, 128, 96, 128, 128, 128].map((size, i) => {
+        const dir = NodePath.join(cache, String(i).repeat(64) + "-" + "a".repeat(64));
+        NodeFS.mkdirSync(dir);
+        NodeFS.writeFileSync(NodePath.join(dir, ".size"), String(size * 1024 * 1024));
+        NodeFS.utimesSync(dir, i + 1, i + 1);
+        return dir;
+      });
+      yield* Effect.promise(() => pruneBuilds(root, 6000));
+      assert.deepStrictEqual(
+        entries.map((dir) => NodeFS.existsSync(dir)),
+        [true, false, true, true, true, true],
+      );
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  }),
+);
+
+it.live("opens only the verified site's files and withdraws a replaced build", () =>
+  Effect.promise(async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext({
+        offline: true,
+        serviceWorkers: "block",
+        acceptDownloads: false,
+      });
+      const page = await context.newPage();
+      let current = true;
+      const body = Buffer.from(`<button onclick="localStorage.setItem('ok','yes')">Save</button>
+        <script>document.title=localStorage.getItem("ok") || "empty";</script>`);
+      assert.isTrue(
+        await showBuild(
+          context,
+          {
+            route: "/checkout/?one#total",
+            files: new Map([
+              ["checkout/index.html", body],
+              ["frame.html", Buffer.from("<p>Inside frame</p>")],
+              [
+                "worker.js",
+                Buffer.from(`
+              onmessage = async () => {
+                const outside = "https://outside.invalid/";
+                const blocked = async (action) => {
+                  const violation = new Promise(resolve => {
+                    self.addEventListener("securitypolicyviolation", event =>
+                      resolve(event.effectiveDirective === "connect-src"), { once: true });
+                  });
+                  try { await action(); return false; } catch { return violation; }
+                };
+                postMessage([
+                  await blocked(() => fetch(outside)),
+                  typeof WebTransport === "function" && await blocked(() => new WebTransport(outside).ready)
+                ]);
+              };`),
+              ],
+            ]),
+          },
+          async () => current,
+        ),
+      );
+      assert.match(page.url(), /^https:\/\/[a-f0-9-]+\.invalid\/checkout\/\?one#total$/);
+      assert.strictEqual(await page.title(), "empty");
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.reload();
+      assert.strictEqual(await page.title(), "yes");
+      assert.deepStrictEqual(await context.cookies(), []);
+      assert.deepStrictEqual(
+        await page.evaluate(`(async()=>[
+        typeof RTCPeerConnection,typeof showOpenFilePicker,window.open("about:blank")===null,
+        await fetch("/other").then(r=>r.status),
+        await fetch("https://outside.invalid/").then(()=>false,()=>true)
+      ])()`),
+        ["undefined", "undefined", true, 404, true],
+      );
+      assert.deepStrictEqual(
+        await page.evaluate(`(async () => {
+        const frame = document.createElement("iframe");
+        frame.src = "/frame.html";
+        await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+        const worker = new Worker("/worker.js");
+        const result = await new Promise((resolve, reject) => {
+          worker.onmessage = e => resolve(e.data);
+          worker.onerror = () => reject(new Error("Worker did not load"));
+          worker.postMessage("check");
+        });
+        worker.terminate();
+        return [frame.contentDocument.body.textContent,
+          await frame.contentWindow.fetch("https://outside.invalid/").then(()=>false,()=>true), result];
+      })()`),
+        ["Inside frame", true, [true, true]],
+      );
+      current = false;
+      await page
+        .getByText("This build is no longer current. Refresh the board.")
+        .waitFor({ timeout: 12000 });
+      assert.strictEqual(page.url(), "about:blank");
+    } finally {
+      await browser.close();
+    }
+  }),
+);
+
+it.effect(
+  "reveals only matching phone proof, discards stale copies and never launches the app",
+  () =>
+    Effect.gen(function* () {
+      const root = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review phone's files-")),
+      );
+      try {
+        const key = NodeCrypto.createHash("sha256").update("project").digest("hex").slice(0, 16);
+        const cache = NodePath.join(root, "verifier-mobile-builds", key, "builds");
+        NodeFS.mkdirSync(cache, { recursive: true });
+        const shown: string[] = [];
+        const show = async (file: string) => {
+          shown.push(file);
+          return true;
+        };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const windows = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+            const { open, prune } = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "linux"),
+            );
+            for (const platform of ["android", "ios"] as const) {
+              const path = NodePath.join(cache, platform);
+              if (platform === "ios") NodeFS.mkdirSync(path);
+              const data = platform === "ios" ? NodePath.join(path, "Info.plist") : path;
+              NodeFS.writeFileSync(data, "checked");
+              const digest = yield* Effect.promise(() => mobileArtifactDigest(path));
+              const proof = (artifactDigest?: string) =>
+                Buffer.from(
+                  JSON.stringify({
+                    binaryKind: platform === "ios" ? "ios_simulator_build" : "android_emulator_apk",
+                    headRevision: "head",
+                    buildRecipe: { artifactDigest },
+                  }),
+                );
+              assert.isUndefined(mobileProofDigest(proof(), platform, "head"));
+              assert.isUndefined(mobileProofDigest(proof(digest), platform, "other"));
+              assert.isUndefined(
+                mobileProofDigest(proof(digest), platform === "ios" ? "android" : "ios", "head"),
+              );
+              assert.strictEqual(mobileProofDigest(proof(digest), platform, "head"), digest);
+              const review = (current = true) =>
+                open(root, "project", "reviewer", platform, digest, async () => current, show);
+              assert.strictEqual(yield* review(false), "stale");
+              assert.strictEqual(yield* review(), "revealed");
+              const file = shown.at(-1)!;
+              assert.notEqual(file, path);
+              assert.deepStrictEqual(revealCommand(file, "darwin"), [
+                "/usr/bin/open",
+                ["-R", file],
+              ]);
+              assert.deepStrictEqual(revealCommand(file, "linux"), [
+                "/usr/bin/xdg-open",
+                [NodePath.dirname(file)],
+              ]);
+              assert.strictEqual(yield* Effect.promise(() => mobileArtifactDigest(file)), digest);
+              NodeFS.writeFileSync(data, "replacement");
+              assert.strictEqual(yield* review(), "app_missing");
+              assert.isFalse(NodeFS.existsSync(file));
+            }
+            assert.strictEqual(shown.length, 2);
+            const digest = yield* Effect.promise(() =>
+              mobileArtifactDigest(NodePath.join(cache, "android")),
+            );
+            assert.isUndefined(revealCommand("Review.apk", "win32"));
+            assert.strictEqual(
+              yield* windows.open(
+                root,
+                "project",
+                "windows",
+                "android",
+                digest,
+                async () => true,
+                show,
+              ),
+              "file_manager",
+            );
+            assert.strictEqual(shown.length, 2);
+            const copy = (actor: string) =>
+              open(root, "project", actor, "android", digest, async () => true, show);
+            for (const actor of ["one", "two", "three"])
+              assert.strictEqual(yield* copy(actor), "revealed");
+            assert.strictEqual(yield* copy("four"), "busy");
+            const previous = shown.at(-3)!;
+            const removal = vi.spyOn(NodeFSP, "rm").mockRejectedValueOnce(new Error("in use"));
+            try {
+              assert.strictEqual(yield* copy("one"), "busy");
+              assert.isTrue(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "busy");
+              yield* prune;
+              assert.isFalse(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "revealed");
+            } finally {
+              removal.mockRestore();
+            }
+            yield* TestClock.adjust("15 minutes");
+            yield* prune;
+            assert.isTrue(shown.every((path) => !NodeFS.existsSync(path)));
+            assert.strictEqual(yield* copy("four"), "revealed");
+          }),
+        );
+        assert.deepStrictEqual(NodeFS.readdirSync(NodePath.join(root, "review-profiles")), []);
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
