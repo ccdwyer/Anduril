@@ -25,6 +25,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { readProjectJudgment } from "../../execution/ProjectJudgment.ts";
+import * as Clock from "effect/Clock";
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { checkCandidateProof, hasLostProof, LOST_PROOF_DETAIL } from "../checkCandidateProof.ts";
 import { mobileCoverage } from "../mobileCoverage.ts";
@@ -165,6 +167,7 @@ const makeDecisionReadPort = Effect.gen(function* () {
 /** Live Wave 0 `DecisionReadPort` layer backed by `SteeringDecisions`. */
 export const decisionReadPortLayer = Layer.effect(DecisionReadPort, makeDecisionReadPort);
 
+const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isProjectRole = Schema.is(FactoryProjectRole);
 
 const featureRefusal = (approval: Extract<FeatureApproval, { readonly approvable: false }>) => {
@@ -296,7 +299,7 @@ const makeRpc = Effect.gen(function* () {
     },
   );
 
-  const requireVerifiedRelease = Effect.fn("DecisionRpc.requireVerifiedRelease")(function* (
+  const requireReleaseProof = Effect.fn("DecisionRpc.requireReleaseProof")(function* (
     input: FactoryDecisionsDecideInput,
     viewerActorId: SteeringAuthorId,
   ) {
@@ -356,7 +359,7 @@ const makeRpc = Effect.gen(function* () {
         reason: "store",
         message: error.message,
       });
-    // Every origin approves only a verified build; only the release gate's identity is PM-specific.
+    // Only the PM release gate can carry a person’s judgment of unchecked criteria.
     const ledger = Option.getOrUndefined(yield* resolveExecutionLedger());
     if (!ledger) return yield* stale();
     const corr = Option.getOrUndefined(
@@ -392,7 +395,7 @@ const makeRpc = Effect.gen(function* () {
     const job = yield* ledger
       .getCandidateVerification(candidate.candidateId)
       .pipe(Effect.mapError(storeError));
-    if (job?.status !== "verified")
+    if (job?.status !== "verified" && job?.status !== "project_checks_passed")
       return yield* new FactoryDecisionError({
         decisionId: input.decisionId,
         reason: "stale_binding",
@@ -452,6 +455,30 @@ const makeRpc = Effect.gen(function* () {
         message:
           "The request changed after this build was made, so it cannot be approved. Review the current request.",
       });
+    if (job.status === "project_checks_passed") {
+      const judgment = yield* readProjectJudgment(sql, candidate);
+      const confirmation = input.projectJudgment;
+      const ids = judgment?.criteria.map((c) => c.id) ?? [];
+      const selected = new Set(confirmation?.criterionIds);
+      if (
+        !namedRelease ||
+        !pmOrigin ||
+        Option.isNone(yield* resolveProjectRoles()) ||
+        !judgment?.passed ||
+        !confirmation ||
+        confirmation.candidateId !== candidate.candidateId ||
+        !ids.length ||
+        selected.size !== ids.length ||
+        confirmation.criterionIds.length !== ids.length ||
+        !ids.every((id) => selected.has(id))
+      )
+        return yield* new FactoryDecisionError({
+          decisionId: input.decisionId,
+          reason: "stale_binding",
+          message: "Review this build and confirm each unchecked criterion individually.",
+        });
+      return { candidateId: candidate.candidateId, ids };
+    }
     if (Option.isNone(artifacts) || Option.isNone(verdicts)) return yield* stale();
     const { required } = yield* mobileCoverage(
       sql,
@@ -650,6 +677,7 @@ const makeRpc = Effect.gen(function* () {
         actor,
         action: input.action,
         seenBinding: input.seenBinding,
+        ...(input.projectJudgment ? { projectJudgment: input.projectJudgment } : {}),
         rationale: input.rationale,
         alternativesConsidered: input.alternativesConsidered,
       };
@@ -676,9 +704,13 @@ const makeRpc = Effect.gen(function* () {
       const { result, projectId } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            if (input.action === "approve") yield* requireVerifiedRelease(input, actor);
+            const judgment =
+              input.action === "approve" ? yield* requireReleaseProof(input, actor) : undefined;
             const result = yield* settle;
             if (result.duplicate) return { result, projectId: null };
+            if (judgment)
+              yield* sql`INSERT INTO factory_project_judgments(decision_id,candidate_id,actor,at_ms,criteria)
+              VALUES(${input.decisionId},${judgment.candidateId},${actor},${yield* Clock.currentTimeMillis},${encodeIds(judgment.ids)})`;
             const correlation =
               ledger &&
               Option.getOrUndefined(

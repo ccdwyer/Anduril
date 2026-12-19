@@ -106,6 +106,29 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
         return;
       }
       assert.equal(result.status, "passed", encode(result));
+      const required = yield* runProjectCheck(
+        scratch,
+        repo,
+        base,
+        { script: "test", head },
+        { requiredCommand: "exit 1" },
+      );
+      assert.equal(required.status, "failed", "A candidate cannot replace the base command");
+      assert.include(required.changed, "package.json");
+      assert.include(required.changed, "package-lock.json");
+      assert.include(required.changed, "run.test.cjs");
+      assert.include(required.changed, "vitest.config.ts");
+      const frozen = (candidate: string, timeoutMs?: number) =>
+        runProjectCheck(
+          scratch,
+          repo,
+          head,
+          { script: "test", head: candidate },
+          { requiredCommand: "node run.test.cjs", ...(timeoutMs ? { timeoutMs } : {}) },
+        );
+      write("package.json", encode({ scripts: {} }));
+      assert.equal((yield* frozen(commit())).status, "missing");
+      git("restore", "--source=" + head, "package.json");
       assert.match(result.log, /before[\s\S]*offline[\s\S]*after/);
       write(
         "run.test.cjs",
@@ -119,7 +142,9 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
       write("run.test.cjs", 'process.stdout.write("x".repeat(8192))');
       assert.equal((yield* run(commit(), { outputBytes: 4096 })).status, "limit");
       write("run.test.cjs", "setInterval(()=>{},1000)");
-      assert.equal((yield* run(commit(), { timeoutMs: 100 })).status, "limit");
+      const stalled = commit();
+      assert.equal((yield* run(stalled, { timeoutMs: 100 })).status, "limit");
+      assert.equal((yield* frozen(stalled, 100)).status, "limit");
       assert.deepEqual(NodeFS.readdirSync(scratch), []);
     } finally {
       listener.close();

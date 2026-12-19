@@ -1,3 +1,4 @@
+import { projectAdmissionBase } from "../execution/ProjectJudgment.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUIDs for in-process workflow run IDs.
 import * as NodeCrypto from "node:crypto";
 
@@ -546,7 +547,16 @@ export const makeInProcessWorkflowStarterLayer = (
                         ({ message }) => new WorkflowStarterError({ reason: "engine", message }),
                       ),
                     );
-                  if (webBuild)
+                  if (
+                    webBuild &&
+                    !(yield* projectAdmissionBase(
+                      sqlOpt.value,
+                      input.projectId,
+                      pmThreadId,
+                      approved.intentRevision,
+                      approved.criteriaHash,
+                    ))
+                  )
                     yield* ManualPmPushPlugin.requireWebVerifier(input.projectId, sqlOpt).pipe(
                       Effect.mapError(
                         ({ message }) => new WorkflowStarterError({ reason: "engine", message }),
