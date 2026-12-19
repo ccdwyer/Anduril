@@ -627,18 +627,24 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
         context,
       );
     if (gate) return noCheck(criterion, gate);
+    const coverReason = (matches: (text: string) => boolean) =>
+      mobileCoverReason(
+        observation.uiHierarchy.filter(
+          (node) => node.cover && node.visible && matches(`${node.text} ${node.contentDesc ?? ""}`),
+        ),
+      );
     const undecided = assertion
       ? checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
           unjudged,
           screen: true,
-          coverReason: mobileCoverReason(observation.uiHierarchy),
+          coverReason,
           unreadSurface: coveringWindow(observation),
         })
       : back?.present
         ? checkVisibleText({ present: back.present }, visible, failures, [], {
             unjudged,
             screen: true,
-            coverReason: mobileCoverReason(observation.uiHierarchy),
+            coverReason,
           })
         : [];
     if (failures.length === 0 && undecided.length > 0)

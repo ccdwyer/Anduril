@@ -1131,6 +1131,18 @@ const describeMarker = (marker: MobileScreenMarker) =>
 const shownIds = (tree: ReadonlyArray<IosAccessibilityNode>) =>
   tree.flatMap((node) => (node.visible && !node.underLayer && node.testId ? [node.testId] : []));
 
+const launchCover = (tree: ReadonlyArray<IosAccessibilityNode>) =>
+  tree.some(
+    (node) =>
+      node.visible &&
+      !node.underLayer &&
+      !APPLICATION_ROLE.test(node.role) &&
+      (node.label.trim() || node.value?.trim()) &&
+      !/(?:ActivityIndicator|ProgressIndicator)$/i.test(node.role),
+  )
+    ? undefined
+    : mobileCoverReason(tree);
+
 /** Why a screen read is not yet the app's started screen, or undefined once it is. */
 const notStarted = (parsed: ParsedAxSnapshot, marker: MobileScreenMarker | undefined) => {
   const launchScreen = launchScreenOnly(parsed.accessibilityTree);
@@ -1687,6 +1699,7 @@ export const makeSimctlIosSimulatorDriver = (
         let latest: string | null = null;
         let landed = opened === undefined;
         let steady = false;
+        let checked: ParsedAxSnapshot | undefined;
         let front: WdaActiveApp = { bundleId: null, pid: null };
         let shown: string | null = null;
         const deadline = (yield* Clock.currentTimeMillis) + launchSettleTimeoutMs;
@@ -1723,19 +1736,21 @@ export const makeSimctlIosSimulatorDriver = (
             continue;
           }
           steady = body === previous;
+          if (!steady) checked = undefined;
           landed ||= body !== opened?.before;
           // A splash screen holds still too: the launch has settled once the app drew its own.
           if (landed && steady) {
-            let parsed = parseWdaSourceTree(body, { reactNativeDev });
-            if (parsed.accessibilityTree.some((node) => node.cover === "empty")) {
+            let parsed = checked ?? parseWdaSourceTree(body, { reactNativeDev });
+            if (!checked && parsed.accessibilityTree.some((node) => node.cover === "empty")) {
               const screenshotPng = yield* Effect.promise(() =>
                 readScreenshot(baseUrl).catch(() => undefined),
               );
               if (screenshotPng)
                 parsed = parseWdaSourceTree(body, { reactNativeDev, screenshotPng });
             }
+            checked = parsed;
             if (
-              !mobileCoverReason(parsed.accessibilityTree) &&
+              !launchCover(parsed.accessibilityTree) &&
               (opened !== undefined || notStarted(parsed, readyMarker) === undefined)
             )
               return { source: body, ours: true, landed };
@@ -2208,7 +2223,7 @@ export const makeSimctlIosSimulatorDriver = (
               ...(unsettled === undefined ? {} : { unsettled }),
               ...(stillStarting === undefined
                 ? {}
-                : { starting: mobileCoverReason(parsed.accessibilityTree) ?? stillStarting }),
+                : { starting: launchCover(parsed.accessibilityTree) ?? stillStarting }),
               inspector,
               ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
               ...(setupBlocked === undefined ? {} : { setupBlocked }),

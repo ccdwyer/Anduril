@@ -1409,6 +1409,7 @@ it("never reads text under a later overlay or window as displayed (MB-6 residual
     "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAN0lEQVR4nO3NCREAIAgAMEJo/6gYwofj3AosRpEQi8WP4rlH3CC+RywWn4uziFgsFovFYvFH8QJazxOz9AiXZAAAAABJRU5ErkJggg==",
     "base64",
   );
+  assert.strictEqual(checkCover(curtain, new Uint8Array(8)).verdict, "pass");
   assert.strictEqual(checkCover(curtain, flat).verdict, "blocked");
   assert.strictEqual(checkCover(curtain, ink).verdict, "pass");
   // Drawn last, with nothing after it, an empty full-screen view is a host that covers nothing (#51).

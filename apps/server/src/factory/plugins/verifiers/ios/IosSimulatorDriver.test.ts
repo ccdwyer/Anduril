@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { evaluateIosCriterionObservation } from "./IosVerifierPlugin.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import {
   makeSimctlIosSimulatorDriver,
@@ -1050,6 +1051,7 @@ const scriptedDevice = (script: {
     readonly pid: number;
     readonly source: string;
   };
+  readonly screenshot?: string;
   readonly scans?: Array<ReadonlyArray<string> | null>;
   readonly launchctl?: string;
   /** What a tap or typed keys do to the screen, by what WebDriverAgent was sent. */
@@ -1095,7 +1097,9 @@ const scriptedDevice = (script: {
       if (path === "/screenshot")
         return {
           status: 200,
-          body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
+          body: JSON.stringify({
+            value: script.screenshot ?? Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+          }),
         };
       const shown = script.front(state);
       if (path === "/wda/activeAppInfo")
@@ -1124,6 +1128,66 @@ const scriptedDevice = (script: {
   return { calls, taps, session };
 };
 const APP = (source: string) => ({ bundleId: BUNDLE_ID, pid: 4321, source });
+it.effect.each(["flat label", "busy page", "hoisted spinner", "clock"])(
+  "judges readable text despite a partial cover (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const rect = { x: 0, y: 0, width: 40, height: 40 };
+      const box = (y: number) => ({ x: 1, y, width: 38, height: 8 });
+      const view = (children: unknown[]) => ({ type: "Other", rect, children });
+      const prior = { type: "StaticText", label: "Previous", rect: box(29) };
+      const spinner = { type: "ActivityIndicator", rect: box(31) };
+      const device = scriptedDevice({
+        screenshot:
+          "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAALklEQVR4nO3NMQEAAAgDoIWwf1WNsUMoQKYkYrFYLBaLxY/iLRGLxWKxWCx+FB9mLxK34RnkogAAAABJRU5ErkJggg==",
+        front: ({ reads }) => {
+          const title = { type: "StaticText", label: "Item notes", rect: box(16) };
+          const field = { type: "TextField", label: "Empty field", rect: box(3) };
+          const details = {
+            type: "StaticText",
+            label: scenario === "clock" ? String(reads) : "Details",
+            rect: box(3),
+          };
+          const page =
+            scenario === "flat label"
+              ? [view([title, field]), view([])]
+              : scenario === "hoisted spinner"
+                ? [view([]), spinner, title, details]
+                : [view([spinner, title, details])];
+          return APP(
+            JSON.stringify({
+              value: { type: "Application", label: "Fixture", rect, children: [prior, ...page] },
+            }),
+          );
+        },
+      });
+      const observed = yield* device.session(null);
+      const check = (text: string) =>
+        evaluateIosCriterionObservation(
+          { ...makeCriterion(), expectationText: TrimmedNonEmptyString.make(`Shows "${text}"`) },
+          observed,
+        );
+      assert.isUndefined(observed.starting);
+      if (scenario === "clock") assert.include(observed.unsettled ?? "", "still changing");
+      else assert.isUndefined(observed.unsettled);
+      assert.strictEqual(check("Item notes").verdict, "pass");
+      assert.include(check("Previous").observedSummary, "under another view");
+      if (scenario === "flat label") {
+        assert.include(check("Empty field").observedSummary, "where the text should appear");
+        assert.strictEqual(device.calls.filter((c) => c === "GET /screenshot").length, 2);
+      }
+    }),
+);
+
+it.effect("samples a steady empty host once while waiting for a marker", () =>
+  Effect.gen(function* () {
+    const device = scriptedDevice({ front: () => APP(updatePromptTree()) });
+    const observation = yield* device.session(null, { readyMarker: { texts: ["Waiting"] } });
+    assert.include(observation.starting, "never appeared");
+    assert.strictEqual(device.calls.filter((call) => call === "GET /screenshot").length, 2);
+  }),
+);
+
 const SPRINGBOARD_WITH = (source: string) => ({
   bundleId: "com.apple.springboard",
   pid: 99,

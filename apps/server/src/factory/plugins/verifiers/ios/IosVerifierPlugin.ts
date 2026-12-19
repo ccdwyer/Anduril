@@ -532,7 +532,16 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
   const undecided = checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
     unjudged,
     screen: true,
-    coverReason: mobileCoverReason(observation.accessibilityTree),
+    coverReason: (matches: (text: string) => boolean) =>
+      mobileCoverReason(
+        observation.accessibilityTree.filter(
+          (node) =>
+            node.cover &&
+            node.visible &&
+            !APPLICATION_ROLE.test(node.role) &&
+            matches(`${node.label} ${node.value ?? ""}`),
+        ),
+      ),
     unreadSurface: observation.unreadSurface,
   });
   if (failures.length === 0 && undecided.length > 0) return noCheck(criterion, undecided.join(" "));

@@ -112,14 +112,14 @@ export function checkVisibleText(
     readonly drawnCanvas?: boolean;
     /** A native screen, where the hidden layer is another view. */
     readonly screen?: boolean;
-    readonly coverReason?: string | undefined;
+    readonly coverReason?: (matches: (text: string) => boolean) => string | undefined;
     /** Something on screen whose text the tree may lack, such as a web view; no text is judged absent. */
     readonly unreadSurface?: string | undefined;
   } = {},
 ): Array<string> {
   const undecided: Array<string> = [];
-  const underLayer = (text: string) =>
-    uncertain.coverReason ??
+  const underLayer = (text: string, matches: (label: string) => boolean) =>
+    uncertain.coverReason?.(matches) ??
     (uncertain.screen
       ? `"${text}" is on the screen but under another view the verifier cannot see through, so whether a person can read it was not checked.`
       : `"${text}" is on the page over an image or under a layer the verifier cannot see through, so whether a person can read it was not checked.`);
@@ -127,7 +127,7 @@ export function checkVisibleText(
     assertion.substring ? text.includes(assertion.present) : showsLabel(text, assertion.present);
   if (!shows(visible)) {
     if (uncertain.unjudged !== undefined && shows(uncertain.unjudged))
-      undecided.push(underLayer(assertion.present));
+      undecided.push(underLayer(assertion.present, shows));
     else if (uncertain.unreadSurface !== undefined)
       undecided.push(
         `The screen shows ${uncertain.unreadSurface}, so whether it shows "${assertion.present}" was not checked.`,
@@ -148,7 +148,9 @@ export function checkVisibleText(
       uncertain.unjudged !== undefined &&
       containsExcludedText(assertion.absent, uncertain.unjudged)
     )
-      undecided.push(underLayer(assertion.absent));
+      undecided.push(
+        underLayer(assertion.absent, (label) => containsExcludedText(assertion.absent!, label)),
+      );
     else if (uncertain.unreadSurface !== undefined)
       undecided.push(
         `The screen shows ${uncertain.unreadSurface}, so the absence of "${assertion.absent}" was not checked.`,
@@ -550,7 +552,7 @@ export function underLaterLayers(
 ): ReadonlyMap<number, MobileLayer> {
   const spans = (frame: ScreenFrame) =>
     screen !== undefined && overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
-  const loading = nodes.map((node) => node.visible && node.spinner);
+
   const end = nodes.map((_, index) => index);
   const shows = nodes.map((node) => node.visible && node.content);
   for (let index = nodes.length - 1; index >= 0; index--) {
@@ -558,13 +560,13 @@ export function underLaterLayers(
     if (parent < 0 || parent >= index) continue;
     end[parent] = Math.max(end[parent]!, end[index]!);
     shows[parent] = shows[parent]! || shows[index]!;
-    if (loading[index]) loading[parent] = true;
   }
-  // Whether anything from this index on shows content.
-  const contentFrom = nodes.map(() => false).concat(false);
-  for (let index = nodes.length - 1; index >= 0; index--)
-    contentFrom[index] =
-      contentFrom[index + 1]! || (nodes[index]!.visible && nodes[index]!.content);
+  // Android can hoist the children beside their container. Look through the entire
+  // remaining draw order so a busy control on a page with content is not a loading screen.
+  const lastContent = nodes.findLastIndex((node) => node.visible && node.content);
+  const lastNonSpinner = nodes.findLastIndex(
+    (node) => node.visible && node.content && !node.spinner,
+  );
   const covered = new Map<number, MobileLayer>();
   let pixels: ReturnType<typeof decodePng> | null = null;
   nodes.forEach((node, index) => {
@@ -579,16 +581,13 @@ export function underLaterLayers(
       )
         continue;
       const whole = spans(over.frame);
-      const after = end[later]! + 1;
-      if (over.devOverlay && contentFrom[after]) continue;
-      if (
-        whole &&
-        (loading[later] || (!shows[later] && nodes[after]?.spinner && nodes[after].visible))
-      ) {
+      const contentAfter = lastContent > end[later]!;
+      if (over.devOverlay && contentAfter) continue;
+      if (whole && lastContent >= later && lastNonSpinner < later) {
         covered.set(index, { underLayer: true, cover: "loading" });
         return;
       }
-      if (shows[later] || (whole && contentFrom[after])) {
+      if (shows[later] || (whole && contentAfter)) {
         covered.set(index, { underLayer: true });
         return;
       }
