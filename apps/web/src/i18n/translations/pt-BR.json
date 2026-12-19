@@ -18205,6 +18205,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "Sair deste servidor em todas as abas deste navegador? Os rascunhos salvos e as conversas em cache deste servidor serão apagados daqui. Os outros servidores e o Anduril Connect continuarão conectados.",
+  "f2133f6e6b8d14ef": "Para voltar, peça um novo link de pareamento. Se o projeto for seu, execute anduril pair --recover-owner no computador do servidor. Na pasta do código-fonte, execute node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Sair deste navegador",
+  "66c59b69aabdc5f3": "Não foi possível confirmar a saída. Recarregue a página e tente novamente.",
   "ed54c0ae91cde3e2": "Não foi possível preparar as alterações. Veja Avançado para obter ajuda.",
   "0a3b48e9d137869d": "Atalho salvo",
   "427e93936e9b1b90": ["Use ", ["shortcut"], " a partir de outro app."],

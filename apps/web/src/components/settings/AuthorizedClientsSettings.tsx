@@ -538,6 +538,7 @@ function ConnectedDurationTooltip({ lastConnectedAt }: { lastConnectedAt: string
 
 type ConnectedClientListRowProps = {
   clientSession: ServerClientSessionRecord;
+  signOutButton?: ReactNode;
   revokingClientSessionId: string | null;
   onRevokeSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
   canRevoke: boolean;
@@ -545,6 +546,7 @@ type ConnectedClientListRowProps = {
 
 const ConnectedClientListRow = memo(function ConnectedClientListRow({
   clientSession,
+  signOutButton,
   revokingClientSessionId,
   onRevokeSession,
   canRevoke,
@@ -603,7 +605,9 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
           </p>
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-          {!clientSession.current ? (
+          {clientSession.current ? (
+            signOutButton
+          ) : (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -612,7 +616,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             >
               {revokingClientSessionId === clientSession.sessionId ? gt`Revoking…` : gt`Revoke`}
             </Button>
-          ) : null}
+          )}
         </div>
       </div>
     </div>
@@ -908,6 +912,7 @@ type PairingClientsListProps = {
   revokingClientSessionId: string | null;
   onRevokePairingLink: (id: string) => void;
   onRevokeClientSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
+  signOutButton?: ReactNode;
   canRevoke: boolean;
 };
 
@@ -925,6 +930,7 @@ export const PairingClientsList = memo(function PairingClientsList({
   revokingClientSessionId,
   onRevokePairingLink,
   onRevokeClientSession,
+  signOutButton,
   canRevoke,
 }: PairingClientsListProps) {
   const broadcasting = useBroadcastModeEnabled();
@@ -951,6 +957,7 @@ export const PairingClientsList = memo(function PairingClientsList({
         <ConnectedClientListRow
           key={clientSession.sessionId}
           clientSession={clientSession}
+          signOutButton={signOutButton}
           revokingClientSessionId={revokingClientSessionId}
           onRevokeSession={onRevokeClientSession}
           canRevoke={canRevokeRow}

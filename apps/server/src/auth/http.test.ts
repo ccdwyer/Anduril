@@ -175,6 +175,45 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(restrictedCookies).toHaveLength(1);
           expect(restrictedCookies[0]).toMatch(/^t3_session_/);
           expect(restrictedCookies[0]).not.toContain("t3_dev_session_");
+          const cookie = restrictedCookies[0]!.split(";", 1)[0]!;
+          const session = async (value: string) => {
+            const response = await environmentA.handler(
+              new Request("http://127.0.0.1/api/auth/session", { headers: { cookie: value } }),
+              requestContext,
+            );
+            return (await response.json()) as {
+              authenticated: boolean;
+              sessionId: string;
+              canSignOutBrowser?: boolean;
+            };
+          };
+          const { sessionId, canSignOutBrowser } = await session(cookie);
+          expect(canSignOutBrowser).toBe(true);
+          const mixed = cookie + "; " + devCookieHeader;
+          expect((await session(mixed)).canSignOutBrowser).not.toBe(true);
+          expect(
+            (
+              await environmentA.handler(
+                postJson("/api/auth/sign-out", { expectedSessionId: sessionId }, { cookie: mixed }),
+                requestContext,
+              )
+            ).status,
+          ).toBe(403);
+          const signOut = (expectedSessionId: string) =>
+            environmentA.handler(
+              postJson("/api/auth/sign-out", { expectedSessionId }, { cookie }),
+              requestContext,
+            );
+          expect((await signOut((await session(devCookieHeader)).sessionId)).status).toBe(403);
+          expect((await session(cookie)).authenticated).toBe(true);
+          const signedOut = await signOut(sessionId);
+          expect(signedOut.status).toBe(200);
+          expect(signedOut.headers.getSetCookie()).toContainEqual(
+            expect.stringMatching(/^t3_session_[^=]*=;.*Max-Age=0/),
+          );
+          expect((await session(cookie)).authenticated).toBe(false);
+          expect((await signOut(sessionId)).status).toBe(401);
+          expect((await session(devCookieHeader)).authenticated).toBe(true);
         }),
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),

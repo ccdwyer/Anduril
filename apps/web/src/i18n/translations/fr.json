@@ -18225,6 +18225,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "Se déconnecter de ce serveur dans tous les onglets de ce navigateur ? Les brouillons et les discussions en cache de ce serveur seront effacés ici. Les autres serveurs et Anduril Connect resteront connectés.",
+  "f2133f6e6b8d14ef": "Pour revenir, demandez un nouveau lien d’association. Si le projet vous appartient, exécutez anduril pair --recover-owner sur le serveur. Depuis les sources, exécutez node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Se déconnecter de ce navigateur",
+  "66c59b69aabdc5f3": "Déconnexion non confirmée. Actualisez la page et réessayez.",
   "ed54c0ae91cde3e2": "Impossible de préparer les modifications. Consultez Avancé pour obtenir de l’aide.",
   "0a3b48e9d137869d": "Raccourci enregistré",
   "427e93936e9b1b90": ["Utilisez ", ["shortcut"], " depuis une autre app."],

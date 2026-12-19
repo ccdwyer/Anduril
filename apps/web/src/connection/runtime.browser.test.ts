@@ -13,6 +13,31 @@ function visit(path: string): Disposable {
 }
 
 describe("connectionAtomRuntime", () => {
+  it("does not reconnect after signing out", async () => {
+    using _page = visit("/pair");
+    using _session = vi.spyOn(window, "fetch").mockImplementation(async () =>
+      Response.json({
+        authenticated: false,
+        auth: {
+          policy: "loopback-browser",
+          bootstrapMethods: [],
+          sessionMethods: [],
+          sessionCookieName: "session",
+        },
+      }),
+    );
+    using socket = vi.spyOn(window, "WebSocket");
+    const registry = AtomRegistry.make();
+    using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
+    await vi.waitFor(() => {
+      const result = registry.get(connectionAtomRuntime);
+      expect(AsyncResult.isFailure(result) && String(Cause.squash(result.cause))).toContain(
+        "Signed out",
+      );
+    });
+    expect(socket).not.toHaveBeenCalled();
+  });
+
   it("connects to no environment on the guest page", async () => {
     using _page = visit("/guest?share=share-1");
     using socket = vi.spyOn(window, "WebSocket");

@@ -17903,6 +17903,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "Sign out of this server in every tab of this browser? This clears its saved drafts and cached chats here. Other servers and Anduril Connect stay connected.",
+  "f2133f6e6b8d14ef": "To return, ask for a new pairing link. If you own the project, run anduril pair --recover-owner on the server computer. From source, run node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Sign out of this browser",
+  "66c59b69aabdc5f3": "Could not confirm sign-out. Reload this page and try again.",
   "ed54c0ae91cde3e2": "Couldn't prepare the changes. Check Advanced for help.",
   "0a3b48e9d137869d": "Shortcut saved",
   "427e93936e9b1b90": ["Use ", ["shortcut"], " from another app."],

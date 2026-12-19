@@ -19565,6 +19565,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "Wylogować się z tego serwera we wszystkich kartach tej przeglądarki? Zapisane szkice i pamięć podręczna czatów tego serwera zostaną tutaj usunięte. Pozostałe serwery i Anduril Connect pozostaną połączone.",
+  "f2133f6e6b8d14ef": "Aby wrócić, poproś o nowy link do parowania. Jeśli projekt należy do Ciebie, uruchom anduril pair --recover-owner na komputerze serwera. W katalogu źródłowym uruchom node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Wyloguj z tej przeglądarki",
+  "66c59b69aabdc5f3": "Nie udało się potwierdzić wylogowania. Odśwież stronę i spróbuj ponownie.",
   "ed54c0ae91cde3e2": "Nie udało się przygotować zmian. Sprawdź sekcję Zaawansowane, aby uzyskać pomoc.",
   "0a3b48e9d137869d": "Zapisano skrót",
   "427e93936e9b1b90": ["Użyj ", ["shortcut"], " z innej aplikacji."],

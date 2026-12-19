@@ -1,3 +1,4 @@
+import { useBrowserSignOut } from "../environments/primary/browserSignOut";
 import { firstOwnerSignOut } from "@t3tools/client-runtime/connection";
 import { usePrimaryEnvironment } from "../state/environments";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
@@ -177,6 +178,7 @@ function RootRouteView() {
 
 function PrimarySessionNotice() {
   const primary = usePrimaryEnvironment();
+  useBrowserSignOut(primary?.environmentId ?? null);
   const m = useMessages();
   if (primary?.connection.revocationReason !== "first_owner_claimed") return null;
   return (

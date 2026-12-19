@@ -1,3 +1,4 @@
+import { BrowserSignOutButton } from "./BrowserSignOutButton";
 import { APP_TAILSCALE_SERVE_PORT } from "@t3tools/contracts/appIdentity";
 import { ComputerSetupButton } from "../onboarding/ComputerSetupHost";
 import { JoinProject } from "../../factory/org/ProjectInvitations";
@@ -1189,6 +1190,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
+  const session = accessSessionState.data;
+  const signOutButton =
+    !desktopBridge &&
+    isPrimaryAccess &&
+    session?.authenticated &&
+    session.canSignOutBrowser &&
+    session.sessionId ? (
+      <BrowserSignOutButton environmentId={accessEnvironmentId} sessionId={session.sessionId} />
+    ) : null;
   const renderPairingClientsList = (
     pairingLinks: typeof visibleDesktopPairingLinks,
     clientSessions: typeof desktopClientSessions,
@@ -1207,6 +1217,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       revokingClientSessionId={revokingDesktopClientSessionId}
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={requestRevokeClientSession}
+      signOutButton={signOutButton}
       canRevoke={canWriteAccess}
     />
   );
@@ -1496,6 +1507,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          {!canReadAccess && signOutButton}
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"
