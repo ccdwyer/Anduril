@@ -32,8 +32,8 @@ export const PROJECTS = {
   },
 } as const;
 
-// Files too long for one shard job: each test starts a server, and the file takes about
-// 20 minutes on a runner. Shard runs leave them out; `--part <k>/<n>` runs every n-th test
+// Files too long for one shard job: each test starts a server, and the file takes over
+// 30 minutes on a runner. Shard runs leave them out; `--part <k>/<n>` runs every n-th test
 // of them, so each part fits the job timeout.
 export const SPLIT_FILES: Record<keyof typeof PROJECTS, ReadonlyArray<string>> = {
   server: ["src/factory/execution/PublicPathAcceptance.test.ts"],
@@ -82,7 +82,52 @@ export const partPattern = (
   const picked = names
     .filter((name) => !skipped.has(name))
     .filter((_, position) => position % count === index - 1);
-  return `^(?:${picked.map(escapeRegExp).join("|")})$`;
+  if (!picked.length) throw new Error(`No tests selected for part ${index}/${count}`);
+  return { picked, pattern: `^(?:${picked.map(escapeRegExp).join("|")})$` };
+};
+
+export const listTests = (cwd: string, splitFiles: ReadonlyArray<string>, listPath: string) => {
+  // Static collection lists it.each templates, but --testNamePattern matches expanded names.
+  const listing = NodeChildProcess.spawnSync(
+    "vp",
+    ["test", "list", "--no-static-parse", "--maxWorkers=1", ...splitFiles, `--json=${listPath}`],
+    {
+      cwd,
+      stdio: "inherit",
+    },
+  );
+  if (listing.status !== 0) throw new Error("vp test list failed for the split files");
+  const listed = JSON.parse(NodeFS.readFileSync(listPath, "utf8"));
+  return (listed as ReadonlyArray<{ readonly name: string }>).map((test) => test.name);
+};
+
+interface TestReport {
+  testResults: Array<{
+    assertionResults: Array<{ ancestorTitles: string[]; title: string; status: string }>;
+  }>;
+}
+
+// The JSON reporter includes filtered-out tests too. Compare the entire inventory so
+// even a case missing from the listing cannot silently disappear from every part.
+export const verifyPart = (
+  names: readonly string[],
+  picked: readonly string[],
+  report: TestReport,
+) => {
+  const remaining = new Set(names);
+  if (remaining.size !== names.length) throw new Error("Split tests need unique full names");
+  const selected = new Set(picked);
+  for (const file of report.testResults) {
+    for (const test of file.assertionResults) {
+      const name = [...test.ancestorTitles, test.title].join(" > ");
+      if (!remaining.delete(name)) throw new Error(`Unlisted or duplicate test: ${name}`);
+      const expected = selected.has(name) ? "passed" : "skipped";
+      if (test.status !== expected) {
+        throw new Error(`Expected ${expected}, got ${test.status}: ${name}`);
+      }
+    }
+  }
+  if (remaining.size) throw new Error(`Missing test results: ${[...remaining].join(", ")}`);
 };
 
 const parsePart = (value: string | undefined) => {
@@ -114,50 +159,44 @@ const main = () => {
   );
   const reporters = process.env.CI ? CI_REPORTERS : [];
   const partAt = vitestArgs.indexOf("--part");
-  let args: ReadonlyArray<string>;
+  const run = (args: ReadonlyArray<string>) => {
+    const result = NodeChildProcess.spawnSync("vp", args, { cwd, stdio: "inherit" });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return result.status === 0;
+  };
   if (partAt === -1) {
     const pattern = skipPattern(skips, project);
-    args = [
+    run([
       ...config.args,
       ...(pattern ? ["--testNamePattern", pattern] : []),
       ...splitFiles.flatMap((file) => ["--exclude", file]),
       ...reporters,
       ...vitestArgs,
-    ];
-  } else {
-    const { index, count } = parsePart(vitestArgs[partAt + 1]);
-    // `--json <path>` would take the next argument as the file to write, so name the file
-    // with `=`; stdout also carries Vite+ notes.
-    const listPath = NodePath.join(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "split-")),
-      "list.json",
-    );
-    const listing = NodeChildProcess.spawnSync(
-      "vp",
-      ["test", "list", ...splitFiles, `--json=${listPath}`],
-      {
-        cwd,
-        stdio: "inherit",
-      },
-    );
-    if (listing.status !== 0) throw new Error("vp test list failed for the split files");
-    const listed = JSON.parse(NodeFS.readFileSync(listPath, "utf8"));
-    const names = (listed as ReadonlyArray<{ readonly name: string }>).map((test) => test.name);
-    console.log(
-      `Running part ${index}/${count} of ${names.length} tests in ${splitFiles.join(", ")}`,
-    );
-    args = [
-      ...config.args,
-      ...splitFiles,
-      "--testNamePattern",
-      partPattern(names, skips, project, index, count),
-      ...reporters,
-      ...vitestArgs.toSpliced(partAt, 2),
-    ];
+    ]);
+    return;
   }
-  const result = NodeChildProcess.spawnSync("vp", args, { cwd, stdio: "inherit" });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  const { index, count } = parsePart(vitestArgs[partAt + 1]);
+  if (!splitFiles.length) throw new Error(`No split files for ${project}`);
+  using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "split-"));
+  const names = listTests(cwd, splitFiles, NodePath.join(temp.path, "list.json"));
+  const { picked, pattern } = partPattern(names, skips, project, index, count);
+  const reportPath = NodePath.join(temp.path, "results.json");
+  console.log(
+    `Running part ${index}/${count}: ${picked.length} of ${names.length} tests in ${splitFiles.join(", ")}`,
+  );
+  const passed = run([
+    ...config.args,
+    ...splitFiles,
+    "--testNamePattern",
+    pattern,
+    ...(reporters.length ? reporters : ["--reporter", "default"]),
+    "--reporter",
+    "json",
+    `--outputFile.json=${reportPath}`,
+    ...vitestArgs.toSpliced(partAt, 2),
+  ]);
+  if (passed) verifyPart(names, picked, JSON.parse(NodeFS.readFileSync(reportPath, "utf8")));
 };
 
 if (import.meta.main) main();
