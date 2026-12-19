@@ -57,6 +57,11 @@ export const makePreparePr = (
     // Step 1: Server-side eligibility check BEFORE PR open / push
     let verified = yield* assertEligible("pre_pr_open", input, check !== undefined);
     const { correlation, manifest } = verified;
+    if (correlation.localDelivery !== undefined)
+      return yield* new GitHubPrDeliveryError({
+        reason: "eligibility_failed",
+        message: "Check the local delivery in your project before opening a pull request.",
+      });
     let recorded = correlation;
     const recordDelivery = Effect.fn("GitHubPrDeliveryService.recordDelivery")(function* (
       patch: UpdateCorrelationPatch,

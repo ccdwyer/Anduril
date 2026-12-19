@@ -410,6 +410,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       action: "read_request",
     });
 
+    // A repository linked after the build moves delivery to GitHub on the next refresh.
     const binding =
       !correlation.repo && !correlation.prNumber && options.resolveProjectWorkspace
         ? yield* options.resolveProjectWorkspace(correlation.projectId)
