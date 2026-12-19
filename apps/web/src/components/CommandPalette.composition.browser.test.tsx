@@ -184,7 +184,9 @@ vi.mock("../state/query", async (original) => ({
       scopes.hasRemote && atom === remoteBrowse("/remote/")
         ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
         : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
-          ? { parentPath: "/remote/app", entries: [] }
+          ? scopes.isBrowsePending
+            ? null
+            : { parentPath: "/remote/app", entries: [] }
           : scopes.sourceControl;
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
@@ -201,6 +203,48 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+
+it.each([
+  ["click", "/remote/app"],
+  ["keyboard", "/remote/app"],
+  ["up", "/remote"],
+  ["type", "/remote/other"],
+] as const)("uses the latest path when a folder listing is slow (%s)", async (method, expected) => {
+  setup(undefined, undefined, true);
+  scopes.hasRemote = true;
+  const listing = Promise.withResolvers<void>();
+  const browse = scopes.browse.getMockImplementation();
+  scopes.browse.mockImplementation(() => listing.promise);
+  try {
+    await using screen = await render(
+      <CommandPalette>
+        <TeamProjectSetup environmentId={EnvironmentId.make("remote")} />
+      </CommandPalette>,
+      { router: "/welcome" },
+    );
+    await screen.getByRole("button", { name: "Choose folder" }).click();
+    if (method === "keyboard") {
+      await page.getByRole("combobox").fill("/remote/a");
+      await userEvent.keyboard("{Tab}{Enter}");
+    } else {
+      await page.getByText("app", { exact: true }).click();
+      if (method === "up") await page.getByText("..", { exact: true }).click();
+      if (method === "type") await page.getByRole("combobox").fill("/remote/other");
+      if (method !== "click") {
+        await act(async () => {
+          listing.resolve();
+          await listing.promise;
+        });
+      }
+      const submit = page.getByRole("button", { name: /Use folder/ }).element();
+      (submit as HTMLButtonElement).click();
+    }
+    expect(scopes.addProject.mock.calls[0]?.[0]?.input.workspaceRoot).toBe(expected);
+  } finally {
+    listing.resolve();
+    if (browse) scopes.browse.mockImplementation(browse);
+  }
+});
 
 it("opens the picked folder on its own Board without starting a chat or adding it on another computer", async () => {
   setup();
