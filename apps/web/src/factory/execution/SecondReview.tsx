@@ -17,6 +17,8 @@ function reviewMessage(review: Reviews[number], gt: ReturnType<typeof useGT>) {
       return gt`A project owner settled this turn at its estimated cost.`;
     case "failed":
       switch (review.text) {
+        case "The second review could not start. Nothing was charged.":
+          return gt`The second review could not start. Nothing was charged.`;
         case "Claude's usage limit was reached.":
           return gt`Claude's usage limit was reached.`;
         case "Claude refused the sign-in.":
@@ -38,9 +40,10 @@ export function SecondReview({ reviews }: { reviews: Reviews }) {
   return (
     <section className="min-w-0 space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-medium">{gt`Second model’s opinion`}</h3>
-      {reviews.some((r) => r.ticket !== null) && (
+      {(!reviews.length || reviews.some((r) => r.ticket !== null)) && (
         <p>{gt`Each ticket was reviewed separately. The combined result was not reviewed by the second model.`}</p>
       )}
+      {!reviews.length && <p>{gt`The ticket reviews could not be matched to this build.`}</p>}
       {reviews.map((r) => (
         <div className="space-y-1" key={r.ticket ?? r.head}>
           {r.ticket !== null && <strong>{gt`Ticket ${{ ticket: r.ticket }}`}</strong>}

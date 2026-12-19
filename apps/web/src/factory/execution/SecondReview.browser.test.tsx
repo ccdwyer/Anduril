@@ -51,3 +51,25 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
   expect(screen.container.textContent).toContain("estimated cost");
   expect(screen.container.textContent).not.toContain("may have been charged");
 });
+
+it("explains a combined result with no matching ticket records", async () => {
+  await using screen = await render(<SecondReview reviews={[]} />);
+  expect(screen.container.textContent).toContain("Each ticket was reviewed separately.");
+  expect(screen.container.textContent).toContain(
+    "The ticket reviews could not be matched to this build.",
+  );
+  await screen.rerender(
+    <SecondReview
+      reviews={[
+        {
+          ...row,
+          status: "failed",
+          text: "The second review could not start. Nothing was charged.",
+        },
+      ]}
+    />,
+  );
+  expect(screen.container.textContent).toContain(
+    "The second review could not start. Nothing was charged.",
+  );
+});

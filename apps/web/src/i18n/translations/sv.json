@@ -27561,7 +27561,6 @@
   "82fc6512aa109bd2": "Logga in på Claude och kontrollera modellpriset i projektinställningarna.",
   "dfffc694259a66ee": "Samma modell granskar sitt eget arbete. Det är ingen oberoende bedömning.",
   "baaa98e58f371a09": "En annan Claude-modell tar en andra titt.",
-  "b71da25d0078f2fc": "Publicera ändringen av arbetsflödet",
   "996b872fa0ea25ab": "Den andra modellens bedömning",
   "37916c9779d334a8": "Varje ärende granskades separat. Den andra modellen granskade inte det sammanlagda resultatet.",
   "0323bea010f0fe23": ["Ärende ", ["ticket"]],
@@ -27583,5 +27582,7 @@
   "86ceaf8efb907da1": [
     "Vänta tills dessa byggen når godkännandet eller stoppa dem. Om ett granskningskvitto försvann kan du reglera turen på tavlan. ",
     ["requests"]
-  ]
+  ],
+  "d9dd6d1ff84bebf7": "Den andra granskningen kunde inte starta. Ingen avgift togs ut.",
+  "67f611f4927600bb": "Det gick inte att koppla ärendenas granskningar till det här bygget."
 }

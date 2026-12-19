@@ -525,6 +525,7 @@ export class AgentTurnTransportError extends Schema.TaggedError<AgentTurnTranspo
   {
     reason: Schema.Literals(["provider_error", "interrupted", "invalid_input"]),
     message: Schema.String,
+    reviewRefused: Schema.optionalKey(Schema.Literal(true)),
     rejectedBeforeLaunch: Schema.optional(
       Schema.Literals([
         "workspace_not_leased",
@@ -665,6 +666,7 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
     ]),
     message: Schema.String,
     dispatchId: Schema.optional(Schema.String),
+    reviewRefused: Schema.optionalKey(Schema.Literal(true)),
     debitPending: Schema.optional(Schema.Literal(true)),
   },
 ) {}
@@ -1269,6 +1271,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       if (!isTariff(tariff)) {
         return yield* new ProviderDispatchError({
           reason: "pricing_unknown",
+          ...(input.nodeId === REVIEW_NODE_ID ? { reviewRefused: true as const } : {}),
           message: `Factory has no price for the ${input.providerFamily} model "${input.model}", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again.`,
         });
       }
@@ -1304,6 +1307,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               (error) =>
                 new ProviderDispatchError({
                   reason: error.rejectedBeforeLaunch ?? "provider_failed",
+                  ...(error.reviewRefused ? { reviewRefused: true as const } : {}),
                   dispatchId,
                   message: nothingCharged(error.message),
                 }),
@@ -1422,6 +1426,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             ) {
               return yield* new ProviderDispatchError({
                 reason: err.rejectedBeforeLaunch,
+                ...(err.reviewRefused ? { reviewRefused: true as const } : {}),
                 dispatchId,
                 message:
                   err.rejectedBeforeLaunch === "provider_failed"
@@ -2343,6 +2348,18 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     dispatchHold: error.reason,
                     message: error.message,
                   });
+                if (error.reviewRefused && !error.debitPending) {
+                  const [existing] =
+                    yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId}`.pipe(
+                      Effect.mapError(unavailableReview),
+                    );
+                  if (existing) return yield* reviewHold(error.message);
+                  const saved = yield* record({
+                    status: "failed",
+                    text: "The second review could not start. Nothing was charged.",
+                  });
+                  return finished(saved.status);
+                }
                 const [launch] = yield* db<{
                   status: string;
                   error_message: string | null;

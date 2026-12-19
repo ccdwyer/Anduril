@@ -161,6 +161,7 @@ export function DefaultModelSetup({
               </optgroup>
             ))}
           </select>
+          <span className="w-full text-muted-foreground">{gt`Changes apply to work that hasn't started, including later tickets of a feature that is already running.`}</span>
           {efforts.length > 0 && (
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
               <label htmlFor={effortId}>{gt`Effort`}</label>
@@ -199,9 +200,6 @@ export function DefaultModelSetup({
             <span role="alert">{gt`Couldn't save the model. Someone may have just changed it. Check the choice above and try again.`}</span>
           )}
         </div>
-      )}
-      {owner && (
-        <span className="text-muted-foreground">{gt`Changes apply to work that hasn't started, including later tickets of a feature that is already running.`}</span>
       )}
       {owner && typeof setup.workflowVersion === "number" && (
         <SecondReviewSetup
@@ -342,7 +340,7 @@ function SecondReviewSetup({
           variant="outline"
           disabled={!writable || busy || (on && (!target || !effort))}
           onClick={save}
-        >{gt`Publish workflow change`}</Button>
+        >{gt`Save`}</Button>
       )}
       {error && <span role="alert">{error}</span>}
     </div>

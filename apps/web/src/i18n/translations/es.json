@@ -27841,7 +27841,6 @@
   "82fc6512aa109bd2": "Inicia sesión en Claude y comprueba el precio del modelo en la configuración del proyecto.",
   "dfffc694259a66ee": "El mismo modelo revisará su trabajo. No es una opinión independiente.",
   "baaa98e58f371a09": "Otro modelo de Claude dará una segunda opinión.",
-  "b71da25d0078f2fc": "Publicar cambio del flujo",
   "996b872fa0ea25ab": "Opinión del segundo modelo",
   "37916c9779d334a8": "Cada ticket se revisó por separado. El segundo modelo no revisó el resultado conjunto.",
   "0323bea010f0fe23": ["Ticket ", ["ticket"]],
@@ -27863,5 +27862,7 @@
   "86ceaf8efb907da1": [
     "Espera a que estas compilaciones lleguen a la aprobación o detenlas. Si se perdió el recibo de una revisión, liquida el turno en el tablero. ",
     ["requests"]
-  ]
+  ],
+  "d9dd6d1ff84bebf7": "No se pudo iniciar la segunda revisión. No se cobró nada.",
+  "67f611f4927600bb": "No se pudieron asociar las revisiones de los tickets a esta compilación."
 }

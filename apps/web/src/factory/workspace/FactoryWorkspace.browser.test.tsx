@@ -1709,7 +1709,10 @@ it("offers the isolated second review only with a priced Claude model", async ()
       }),
     ),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Publish workflow change" }));
+  expect(screen.getByLabelText("Model").element().parentElement?.textContent).toContain(
+    "Changes apply to work that hasn't started",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await expect
     .element(screen.getByText(/Wait until these builds reach approval.*Update checkout/))
     .toBeVisible();

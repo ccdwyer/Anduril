@@ -910,6 +910,11 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
           }
           state.allowed = reason !== "budget";
           const refused = yield* Effect.flip(run(reason));
+          assert.strictEqual(
+            "reviewRefused" in refused && refused.reviewRefused === true,
+            ["grant", "policy", "managed", "signed-out", "old"].includes(reason),
+            reason,
+          );
           if (reason === "signed-out") {
             assert.include(refused.message, "Sign in to Claude on this server");
             assert.notInclude(refused.message, "decoy-contact");

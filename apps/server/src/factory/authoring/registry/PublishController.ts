@@ -200,6 +200,28 @@ const make = Effect.gen(function* () {
       });
   });
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const assertChatsReady = Effect.fn("PublishController.assertChatsReady")(function* (
+    definition: WorkflowDefinitionV1,
+  ) {
+    const db = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isNone(db))
+      return yield* new FactoryAuthoringError({
+        reason: "store",
+        message: "Could not check pending requests. Try again.",
+      });
+    const pendingReviewRequests = yield* pendingChats(db.value, definition);
+    if (pendingReviewRequests.length)
+      return yield* new FactoryAuthoringError({
+        reason: "active_version_conflict",
+        pendingReviewRequests,
+        message:
+          "Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. " +
+          pendingReviewRequests.join(", "),
+      });
+  });
 
   const checkFeatures = Effect.fn("PublishController.checkFeatures")(function* (
     session: DRpcSession,
@@ -589,26 +611,7 @@ const make = Effect.gen(function* () {
               reason: "draft_conflict",
               message: "The workflow changed. Your request was blocked.",
             });
-          if (input.reviewStarterVersion) {
-            const db = Option.orElse(
-              yield* Effect.serviceOption(SqlClient.SqlClient),
-              () => constructedSql,
-            );
-            if (Option.isNone(db))
-              return yield* new FactoryAuthoringError({
-                reason: "store",
-                message: "Could not check pending requests. Try again.",
-              });
-            const pendingReviewRequests = yield* pendingChats(db.value, draft.definition);
-            if (pendingReviewRequests.length)
-              return yield* new FactoryAuthoringError({
-                reason: "active_version_conflict",
-                pendingReviewRequests,
-                message:
-                  "Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. " +
-                  pendingReviewRequests.join(", "),
-              });
-          }
+          if (input.reviewStarterVersion) yield* assertChatsReady(draft.definition);
         }
         yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
         const published = yield* definitionStore.publishDraft({
@@ -681,8 +684,10 @@ const make = Effect.gen(function* () {
           if (
             starterReview(currentActiveOpt.value.definition, canonicalDefinitionSha256) ||
             starterReview(target.definition, canonicalDefinitionSha256)
-          )
+          ) {
             yield* assertReviewOwner(session, input.projectId);
+            yield* assertChatsReady(target.definition);
+          }
           yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
           yield* checkFeatures(session, target.definition, input.confirmedFeatures);
           yield* assertApprovalGatesPermitted(

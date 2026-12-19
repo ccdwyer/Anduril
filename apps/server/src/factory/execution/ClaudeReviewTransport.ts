@@ -32,10 +32,11 @@ interface Reviewer {
   ) => Effect.Effect<boolean, AgentTurnTransportError>;
 }
 
-const refuse = (message: string) =>
+const refuse = (message: string, definite = false) =>
   new AgentTurnTransportError({
     reason: "invalid_input",
     rejectedBeforeLaunch: "provider_failed",
+    ...(definite ? { reviewRefused: true as const } : {}),
     message,
   });
 const uncertain = () =>
@@ -248,7 +249,7 @@ const decodeReceipt = Schema.decodeUnknownOption(
 );
 
 const signedIn = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Literal(true) })),
+  Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean })),
 );
 
 const decodeRefusal = Schema.decodeUnknownOption(
@@ -408,7 +409,7 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
     request: AgentTurnDispatchRequest,
   ) {
     if (!(yield* options.verifyGrant(request)) || !(yield* options.verifyPolicy(request)))
-      return yield* refuse("Check the reviewer grant and project policy in Project setup.");
+      return yield* refuse("Check the reviewer grant and project policy in Project setup.", true);
     const platform = yield* HostProcess.Platform;
     const username = yield* HostProcess.Username;
     const env = { ...base, USER: base.USER ?? username ?? undefined };
@@ -417,11 +418,12 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       !username ||
       !(yield* Effect.tryPromise({
         try: () => checkManaged(env, platform, username),
-        catch: () => false,
-      }).pipe(Effect.orElseSucceed(() => false)))
+        catch: () => refuse("Could not read managed Claude settings. Check Project setup."),
+      }))
     )
       return yield* refuse(
         "Managed Claude settings prevent an isolated review. Check Project setup.",
+        !!username,
       );
     return env;
   });
@@ -461,12 +463,19 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       );
       const installed = /^(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/.exec(version.trim())?.[1];
       if (!installed || compareSemverVersions(installed, MIN_VERSION) < 0)
-        return yield* refuse(`Update Claude Code to ${MIN_VERSION} or later for isolated reviews.`);
-      const signIn = () => refuse("Sign in to Claude on this server.");
-      const auth = yield* probe(binary, env, ["auth", "status", "--json"], "", 5000).pipe(
-        Effect.mapError(signIn),
+        return yield* refuse(
+          `Update Claude Code to ${MIN_VERSION} or later for isolated reviews.`,
+          !!installed,
+        );
+      const auth = yield* invoke(binary, env, ["auth", "status", "--json"], "", 5000).pipe(
+        Effect.mapError(unavailable),
       );
-      if (signedIn(auth)._tag === "None") return yield* signIn();
+      const status = signedIn(auth.stdout);
+      if (status._tag === "None" || !status.value.loggedIn || auth.exitCode !== 0)
+        return yield* refuse(
+          "Sign in to Claude on this server.",
+          status._tag === "Some" && !status.value.loggedIn,
+        );
       const listing = yield* probe(
         binary,
         env,

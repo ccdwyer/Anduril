@@ -106,6 +106,11 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       const stall = process.env.FIXTURE_TURN_STALL;
       const stalling = Boolean(stall && NodeFS.existsSync(stall));
       if (stalling) NodeFS.appendFileSync(stall + ".starts", params.threadId + "\n");
+      if (process.env.FIXTURE_BUILDER_INPUTS)
+        NodeFS.appendFileSync(
+          process.env.FIXTURE_BUILDER_INPUTS,
+          JSON.stringify(params.input) + "\n",
+        );
       const { threadId } = params;
       const context = params.input
         .flatMap((item) => item.text?.split("\n") ?? [])

@@ -29505,7 +29505,6 @@
   "82fc6512aa109bd2": "Zaloguj się do Claude i sprawdź cenę modelu w ustawieniach projektu.",
   "dfffc694259a66ee": "Ten sam model sprawdzi własną pracę. Nie będzie to niezależna opinia.",
   "baaa98e58f371a09": "Inny model Claude przyjrzy się zmianom ponownie.",
-  "b71da25d0078f2fc": "Opublikuj zmianę przepływu",
   "996b872fa0ea25ab": "Opinia drugiego modelu",
   "37916c9779d334a8": "Każde zgłoszenie sprawdzono osobno. Drugi model nie sprawdził łącznego wyniku.",
   "0323bea010f0fe23": ["Zgłoszenie ", ["ticket"]],
@@ -29527,5 +29526,7 @@
   "86ceaf8efb907da1": [
     "Poczekaj, aż te kompilacje trafią do zatwierdzenia, lub je zatrzymaj. Jeśli zaginęło potwierdzenie weryfikacji, rozlicz turę na tablicy. ",
     ["requests"]
-  ]
+  ],
+  "d9dd6d1ff84bebf7": "Nie udało się rozpocząć drugiej recenzji. Nie naliczono opłaty.",
+  "67f611f4927600bb": "Nie udało się powiązać recenzji zgłoszeń z tą kompilacją."
 }

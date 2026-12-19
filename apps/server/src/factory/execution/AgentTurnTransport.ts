@@ -83,6 +83,8 @@ import {
   reviewerConfig,
   selectLocalProvider,
   memberProviderPins,
+  readMemberProviderPins,
+  matchLocalProvider,
   resolveMemberProvider,
   matchesMemberThread,
   matchesMeteredModel,
@@ -1005,25 +1007,47 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         denied(
           "Check the Claude model, sign-in and permissions for the second review in Project setup.",
         );
+      const refused = () =>
+        new ProviderMeteredDispatcher.AgentTurnTransportError({
+          reason: "invalid_input",
+          rejectedBeforeLaunch: "provider_failed",
+          reviewRefused: true,
+          message: refusal().message,
+        });
       const select = Effect.fn("ExecutionRuntime.selectReviewer")(function* (
         request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
       ) {
         const catalog = yield* providers.getProviders;
-        const id = yield* selectLocalProvider(
-          yield* memberProviderPins,
-          sql,
-          request,
-          catalog,
-        ).pipe(Effect.mapError(refusal));
-        const provider = catalog.find((item) => item.instanceId === id);
+        const pins = yield* readMemberProviderPins.pipe(Effect.mapError(refusal));
+        if (pins === null || !catalog.length || (pins && !sql)) return yield* refusal();
+        const [owner] =
+          pins && sql
+            ? yield* sql<{
+                pm_actor_id: string | null;
+              }>`SELECT pm_actor_id FROM factory_execution_correlations WHERE correlation_id=${request.correlationId} AND project_id=${request.projectId} AND request_id=${request.requestId}`.pipe(
+                Effect.mapError(refusal),
+              )
+            : [];
+        if (pins && !owner) return yield* refusal();
+        const actor = owner?.pm_actor_id;
+        const checking = providers.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [];
+        if (awaitsFirstCheck(pins, actor, request, catalog, checking)) return yield* refusal();
+        const provider = matchLocalProvider(pins, actor, request, catalog);
+        if (provider === "ambiguous") return yield* refusal();
         if (
-          !provider ||
+          typeof provider === "string" ||
           provider.driver !== "claudeAgent" ||
-          provider.auth.status !== "authenticated" ||
-          !provider.models.some((m) => !m.isCustom && m.slug === request.model)
+          provider.auth.status === "unauthenticated"
         )
-          return yield* refusal();
-        yield* effortOptions(request, catalog, provider.instanceId);
+          return yield* refused();
+        if (provider.auth.status !== "authenticated" || !provider.version) return yield* refusal();
+        const model = provider.models.find((m) => !m.isCustom && m.slug === request.model);
+        if (
+          !model ||
+          (request.effort &&
+            !builderEffortDescriptor(model)?.options.some((option) => option.id === request.effort))
+        )
+          return yield* refused();
         return provider;
       });
       const policy = Effect.fn("ExecutionRuntime.reviewerPolicy")(function* (
@@ -1038,7 +1062,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
           request.model,
           settings.managedPolicy,
         );
-        if (!config) return yield* refusal();
+        if (!config) return yield* refused();
         return config;
       });
       const opinion = ProviderMeteredDispatcher.AgentTurnTransportPort.of({
@@ -1055,7 +1079,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
             expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
             { env },
           );
-          if (!binary) return yield* refusal();
+          if (!binary) return yield* refused();
           const review = makeClaudeReviewTransport({
             binary,
             instanceId: provider.instanceId,
@@ -1063,12 +1087,19 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               ? { ...env, CLAUDE_CONFIG_DIR: yield* resolveClaudeHomePath(config, env) }
               : env,
             verifyGrant: (req) =>
-              select(req).pipe(Effect.map((next) => next.instanceId === provider.instanceId)),
+              select(req).pipe(
+                Effect.flatMap((next) =>
+                  next.instanceId === provider.instanceId
+                    ? Effect.succeed(true)
+                    : Effect.fail(refusal()),
+                ),
+              ),
             verifyPolicy: (req) =>
               policy(req, provider).pipe(
-                Effect.map(
-                  (next) =>
-                    next.binaryPath === config.binaryPath && next.homePath === config.homePath,
+                Effect.flatMap((next) =>
+                  next.binaryPath === config.binaryPath && next.homePath === config.homePath
+                    ? Effect.succeed(true)
+                    : Effect.fail(refusal()),
                 ),
               ),
           });

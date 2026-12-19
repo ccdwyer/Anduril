@@ -44,7 +44,7 @@ const decodePins = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array
 });
 
 // Only an absent setting permits the legacy router. Never expose raw configuration in an error.
-export const memberProviderPins = Effect.gen(function* () {
+export const readMemberProviderPins = Effect.gen(function* () {
   const provider = yield* ConfigProvider.ConfigProvider;
   const key = "T3CODE_FACTORY_MEMBER_PROVIDERS";
   const raw = yield* provider.load([key]);
@@ -56,18 +56,22 @@ export const memberProviderPins = Effect.gen(function* () {
     const parent = yield* provider.load(["T3CODE", "FACTORY", "MEMBER"]);
     return parent?._tag === "Record" && parent.keys.has("PROVIDERS") ? [] : undefined;
   }
-  if (raw._tag !== "Value") return [];
+  if (raw._tag !== "Value") return null;
   const pins = yield* decodePins(raw.value);
   const instances = new Set<string>();
   const assignments = new Set<string>();
   for (const pin of pins) {
     const key = keyFor(pin);
-    if (instances.has(pin.instanceId) || assignments.has(key)) return [];
+    if (instances.has(pin.instanceId) || assignments.has(key)) return null;
     assignments.add(key);
     instances.add(pin.instanceId);
   }
   return pins;
-}).pipe(Effect.orElseSucceed(() => []));
+});
+export const memberProviderPins = readMemberProviderPins.pipe(
+  Effect.map((pins) => (pins === null ? [] : pins)),
+  Effect.orElseSucceed(() => []),
+);
 
 const findPin = (
   pins: readonly Pin[],

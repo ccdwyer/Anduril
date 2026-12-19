@@ -27863,7 +27863,6 @@
   "82fc6512aa109bd2": "Melde dich bei Claude an und prüfe den Modellpreis in der Projekteinrichtung.",
   "dfffc694259a66ee": "Dasselbe Modell prüft seine eigene Arbeit. Das ist keine unabhängige Einschätzung.",
   "baaa98e58f371a09": "Ein anderes Claude-Modell wirft einen zweiten Blick darauf.",
-  "b71da25d0078f2fc": "Workflow-Änderung veröffentlichen",
   "996b872fa0ea25ab": "Einschätzung des zweiten Modells",
   "37916c9779d334a8": "Jedes Ticket wurde einzeln geprüft. Das zweite Modell hat das Gesamtergebnis nicht geprüft.",
   "0323bea010f0fe23": ["Ticket ", ["ticket"]],
@@ -27885,5 +27884,7 @@
   "86ceaf8efb907da1": [
     "Warte, bis diese Builds zur Freigabe bereit sind, oder stoppe sie. Fehlt ein Prüfbeleg, rechne den Durchgang auf dem Board ab. ",
     ["requests"]
-  ]
+  ],
+  "d9dd6d1ff84bebf7": "Die zweite Prüfung konnte nicht starten. Es wurde nichts berechnet.",
+  "67f611f4927600bb": "Die Prüfungen der Tickets konnten diesem Build nicht zugeordnet werden."
 }
