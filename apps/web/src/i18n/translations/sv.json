@@ -14384,6 +14384,7 @@
   "01f7b9c38e212066": "Den här mappen har en sparad Git-historik.",
   "ddd2a892e7594eb1": "Gör en första commit i din Git-app och kontrollera igen.",
   "252e66a18b87b593": "Spara ändringarna i paketfilerna i Git och kontrollera igen.",
+  "99879b64a3f2c01e": "Git ignorerar en av projektets paketfiler, så den kommer inte att finnas i agenternas kopior. Fråga projektägaren hur projektet ska konfigureras.",
   "c6c5ea69ebae6dc6": "Välj en mapp med ett klonat Git-arkiv för att köra agenter här. Om mappen bara används för teamets tavla kan du hoppa över det här steget.",
   "84802fa067694a4b": "Inga paket som stöds behöver installeras.",
   "89af3cf6ba8fd72f": "Fortsätt bara om du litar på projektet. Anduril förbereder projektets paket här och kopierar dem till nya arbetsytor för agenter på den här datorn.",

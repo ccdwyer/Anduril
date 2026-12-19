@@ -36,7 +36,8 @@ const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
     runner
       .run({
         command,
-        args: ["-C", root, ...args],
+        // A project subfolder can hold a bare repository whose config names programs to run.
+        args: ["-c", "safe.bareRepository=explicit", "-C", root, ...args],
         timeout: "5 seconds",
         maxOutputBytes: 256 * 1024,
         env: { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
@@ -51,7 +52,7 @@ const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
   if (!(yield* probe(["rev-parse", "--verify", "HEAD^{commit}"]))) return "no-commit";
   if (!items.length) return "ready";
   // Agents start from the saved commit, so packages prepared for anything else would not match it.
-  const unsaved = yield* probe([
+  const changes = yield* probe([
     "-c",
     "core.fsmonitor=false",
     "--literal-pathspecs",
@@ -64,7 +65,10 @@ const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
     "requirements.txt",
     ...items.flatMap(({ workspaces = [] }) => workspaces),
   ]);
-  return unsaved ? "unsaved" : "ready";
+  if (changes === null) return "unchecked";
+  // An ignored file may hold a token, so it must never be reported as one to save in Git.
+  if (/^!!/m.test(changes)) return "ignored";
+  return changes ? "unsaved" : "ready";
 });
 
 const approval = Effect.fn("ComputerSetup.approval")(function* ({ id, workspaceRoot }: Target) {

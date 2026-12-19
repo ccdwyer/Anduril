@@ -224,6 +224,10 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const contents = yield* fs.readDirectory(root);
+  // Where names ignore case, tools also read "Bunfig.toml", which the checks below would miss.
+  for (const file of packageFiles)
+    if (!contents.includes(file) && (yield* fs.exists(path.join(root, file))))
+      return { state: status("unsupported") };
   if (!contents.includes("package.json")) {
     const other = unsupported.find(([pattern]) => contents.some((name) => pattern.test(name)));
     return { state: other ? status("unsupported", other[1]) : status("none") };

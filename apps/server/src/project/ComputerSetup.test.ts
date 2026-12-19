@@ -279,6 +279,19 @@ it.live("requires a working Git checkout with an initial commit before advertisi
     expect(yield* ComputerSetup.checkProjectReady(project)).toBe(false);
     expect((yield* git("add", "package.json")).code).toBe(0);
     expect((yield* commit).code).toBe(0);
+    // A subfolder laid out as a bare repository must not supply Git's configuration.
+    const nested = workspaceRoot + "/nested";
+    expect((yield* git("init", "-q", "--bare", "nested")).code).toBe(0);
+    const bare = (...args: string[]) => git("--git-dir=" + nested, ...args);
+    expect((yield* bare("config", "core.bare", "false")).code).toBe(0);
+    expect((yield* bare("config", "core.worktree", nested)).code).toBe(0);
+    expect((yield* bare("commit", "--allow-empty", "--no-gpg-sign", "-m", "nested")).code).toBe(0);
+    const nestedStatus = yield* ComputerSetup.inspectProjectSetup(
+      { id: ProjectId.make("nested"), workspaceRoot: nested },
+      version,
+    );
+    expect(nestedStatus.repository).toBe("not-repository");
+    yield* fs.remove(nested, { recursive: true });
     yield* write("notes.txt", "unrelated");
     expect((yield* inspect).repository).toBe("ready");
     yield* write("package-lock.json", "{}");
@@ -286,6 +299,20 @@ it.live("requires a working Git checkout with an initial commit before advertisi
     expect((yield* git("add", "package-lock.json")).code).toBe(0);
     expect((yield* commit).code).toBe(0);
     expect((yield* inspect).repository).toBe("ready");
+
+    yield* write(".git/info/exclude", ".npmrc");
+    yield* write(".npmrc", "save-exact=true");
+    expect((yield* inspect).repository).toBe("ignored");
+    yield* write("package.json", manifest + "\n");
+    expect((yield* inspect).repository).toBe("ignored");
+    yield* fs.remove(workspaceRoot + "/.npmrc");
+    yield* write("package.json", manifest);
+    expect((yield* inspect).repository).toBe("ready");
+
+    // Git still finds the commit but cannot compare the files with it.
+    yield* write(".git/index", "damaged");
+    expect((yield* inspect).repository).toBe("unchecked");
+    expect(yield* ComputerSetup.checkProjectReady(project)).toBe(false);
   }).pipe(
     Effect.provide(
       ProcessRunner.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, database))),

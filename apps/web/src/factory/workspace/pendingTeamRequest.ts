@@ -3,6 +3,7 @@ import {
   FactoryTeamCommand,
   type FactoryTeamRequest,
   type ProjectId,
+  type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
@@ -22,32 +23,41 @@ export interface PendingStart {
   readonly sentAt: number;
 }
 
-const keyFor = (environmentId: EnvironmentId, projectId: ProjectId) =>
-  `t3code:team-request-pending:${environmentId}:${projectId}`;
+/** People can share a browser, so each request belongs to whoever sent it. */
+export interface PendingScope {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly actorId: SteeringAuthorId;
+}
 
-export function readPendingStart(environmentId: EnvironmentId, projectId: ProjectId) {
-  const saved = readLocalStorageValue(
-    keyFor(environmentId, projectId),
-    null,
-    Schema.NullOr(Pending),
-  );
+const keyFor = ({ environmentId, projectId, actorId }: PendingScope) =>
+  `t3code:team-request-pending:${JSON.stringify([environmentId, projectId, actorId])}`;
+
+export function readPendingStart(scope: PendingScope) {
+  const saved = readLocalStorageValue(keyFor(scope), null, Schema.NullOr(Pending));
   if (saved?.command.action !== "start") return undefined;
   return { command: saved.command, sentAt: saved.sentAt } satisfies PendingStart;
 }
 
 /** Storage can be full or blocked. The open dialog still holds the request then. */
-export function savePendingStart(
-  environmentId: EnvironmentId,
-  projectId: ProjectId,
-  pending: PendingStart | undefined,
-) {
-  const key = keyFor(environmentId, projectId);
+export function savePendingStart(scope: PendingScope, pending: PendingStart | undefined) {
+  const key = keyFor(scope);
   try {
     if (pending) setLocalStorageItem(key, pending, Pending);
     else removeLocalStorageItem(key);
   } catch (error) {
     console.error("Could not save the unconfirmed team request.", error);
   }
+}
+
+/** Another tab may have saved its own request since, which this one must leave alone. */
+export function settlePendingStart(
+  scope: PendingScope,
+  settled: PendingStart,
+  next: PendingStart | undefined,
+) {
+  if (readPendingStart(scope)?.command.requestId === settled.command.requestId)
+    savePendingStart(scope, next);
 }
 
 /** Whether a fresh history settles if the server has the request, either way. */

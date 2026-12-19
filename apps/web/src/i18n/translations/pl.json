@@ -15604,6 +15604,7 @@
   "01f7b9c38e212066": "Ten folder zawiera historię zmian zapisaną w Git.",
   "ddd2a892e7594eb1": "Utwórz pierwszy commit w aplikacji do obsługi Git i sprawdź ponownie.",
   "252e66a18b87b593": "Zapisz w Git zmiany w plikach pakietów i sprawdź ponownie.",
+  "99879b64a3f2c01e": "Git ignoruje jeden z plików pakietów tego projektu, więc nie będzie go w kopiach agentów. Zapytaj właściciela projektu, jak skonfigurować ten projekt.",
   "c6c5ea69ebae6dc6": "Aby uruchamiać tu agentów, wybierz folder ze sklonowanym repozytorium Git. Jeśli folder służy tylko do obsługi tablicy zespołu, możesz pominąć ten krok.",
   "84802fa067694a4b": "Żaden z obsługiwanych pakietów nie wymaga instalacji.",
   "89af3cf6ba8fd72f": "Kontynuuj tylko wtedy, gdy ufasz temu projektowi. Anduril przygotuje tutaj jego pakiety i skopiuje je do nowych obszarów roboczych agentów na tym komputerze.",
