@@ -14,7 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
-import { workerCheckoutCommand } from "./workerCommand";
+import { workerCheckoutCommand, workerInstallCommand } from "./workerCommand";
 
 const sampleWorker: WorkerDescriptor = {
   workerId: WorkerId.make("mac-01"),
@@ -58,7 +58,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       const onEnrollWorker = vi.fn(async (input: FactoryFleetEnrollWorkerInput) => {
         sequence++;
         return {
-          localWorkerScript,
+          ...(sequence === 1 ? { localWorkerScript } : { workerInstallerAvailable: true }),
           worker: {
             ...sampleWorker,
             allowedProjectIds: input.allowedProjectIds ?? null,
@@ -88,7 +88,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         const add = screen.getByTestId("enroll-submit-button");
         await userEvent.click(add);
         expect(onEnrollWorker).toHaveBeenCalledTimes(n);
-        expect(add.element().textContent).toContain("Add worker");
+        expect(add.element().textContent).toContain("Copy setup command");
         expect(onEnrollWorker.mock.calls[n - 1]?.[0]).toMatchObject({
           oneTimeSetup: true,
           allowedProjectIds: [projectId],
@@ -99,7 +99,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         const command = screen.getByTestId("worker-setup-command").element().textContent ?? "";
         expect(write).toHaveBeenCalledTimes(n);
         expect(write).toHaveBeenLastCalledWith(command);
-        expect(add.element().textContent).toContain("copy command");
+
         expect(screen.getByTestId("enroll-token-copy-button").element().textContent).toContain(
           "Copied",
         );
@@ -108,12 +108,14 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
         // Another computer needs no checkout and no Node.js on PATH: one pasted line installs it.
         expect(command).toBe(
-          local
+          local && n === 1
             ? "FACTORY_WORKER_SETUP='" +
                 encoded +
                 "' node '/Users/worker/Mac'\\''s Factory/scripts/factory/distributed/worker.mjs' --setup" +
                 (beside ? " --on-coordinator" : "")
-            : "curl -q --globoff --proto '=https' --proto-redir '=https' --max-redirs 0 -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | FACTORY_WORKER_SETUP='" +
+            : local
+              ? workerInstallCommand(origin, encoded) + " --on-coordinator"
+              : "curl -q --globoff --proto '=https' --proto-redir '=https' --max-redirs 0 -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | FACTORY_WORKER_SETUP='" +
                 encoded +
                 "' sh -s -- 'https://factory.example.org'",
         );
@@ -490,7 +492,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       );
       await using screen = await render(panel(null));
       const row = screen.getByTestId("worker-admin-row-mac-01");
-      expect(row.element().textContent).toContain("Awaiting first check-in");
+      expect(row.element().textContent).toContain("Waiting for first check-in");
       await screen.rerender(panel(now));
       expect(row.element().textContent).toContain("Ready");
       expect(screen.getByTestId("worker-admin-controls-list").element().firstElementChild).toBe(
@@ -539,6 +541,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     );
     await userEvent.click(screen.getByTestId("enroll-submit-button"));
     const command = screen.getByTestId("worker-setup-command").element().textContent;
+    expect(command).not.toContain("curl");
+    expect(screen.container.textContent).toContain(
+      "Download the Anduril source code on the worker",
+    );
     expect(screen.container.textContent).toContain("Select the command and copy it manually");
     const manualCopy = screen.getByTestId("worker-setup-command").element();
     expect(document.activeElement === manualCopy).toBe(true);

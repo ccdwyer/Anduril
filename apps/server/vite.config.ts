@@ -2,6 +2,9 @@ import { APP_CLI_NAME } from "../../packages/contracts/src/appIdentity.ts";
 import "vite-plus/test/config";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The pack definition embeds public assets at config load.
+import * as NodeFS from "node:fs";
+import { workerInstallFiles } from "./src/factory/distributed/WorkerInstallFiles.ts";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
@@ -150,6 +153,20 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        __ANDURIL_WORKER_FILES__: JSON.stringify(
+          Object.fromEntries(
+            Object.keys(workerInstallFiles).map((name) => {
+              const file = NodePath.resolve(
+                import.meta.dirname,
+                "../../scripts/factory/distributed",
+                name,
+              );
+              if (!NodeFS.lstatSync(file).isFile())
+                throw new Error("Expected a regular worker file: " + name);
+              return [name, NodeFS.readFileSync(file, "utf8")];
+            }),
+          ),
+        ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

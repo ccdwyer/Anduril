@@ -37,16 +37,15 @@ import { getWorkerRegistryAdmin } from "./WorkerRegistry.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { C1RpcSession } from "../FleetGateways.ts";
 import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
+import { workerInstallOptions } from "../../distributed/WorkerInstall.ts";
 import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
 import { readTestQuarantine } from "../checks/TestQuarantine.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
@@ -182,22 +181,6 @@ const canManageProjectScope = (
     return roles.includes("operator") || roles.includes("owner");
   });
 };
-
-const coordinatorCheckout = Effect.gen(function* () {
-  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
-  const path = yield* Effect.serviceOption(Path.Path);
-  if (Option.isNone(fs) || Option.isNone(path)) return {};
-  // Only a source coordinator has a known checkout. The project may be an unrelated repository.
-  if (!import.meta.dirname.endsWith("/apps/server/src/factory/fleet/registry")) return {};
-  const localWorkerScript = path.value.resolve(
-    import.meta.dirname,
-    "../../../../../../scripts/factory/distributed/worker.mjs",
-  );
-  const installed = yield* fs.value
-    .exists(localWorkerScript)
-    .pipe(Effect.orElseSucceed(() => false));
-  return installed ? { localWorkerScript } : {};
-});
 
 const make = Effect.gen(function* () {
   const registry = yield* WorkerRegistryPort;
@@ -359,7 +342,7 @@ const make = Effect.gen(function* () {
       return {
         ...guidance,
         repositoryConfirmed: !!binding?.repoPath && !binding.requiresConfirmation,
-        ...(input.useCoordinatorCheckout ? yield* coordinatorCheckout : {}),
+        ...(input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
       };
     });
     const health = Effect.gen(function* () {
@@ -532,7 +515,7 @@ const make = Effect.gen(function* () {
 
     return {
       worker: enrolled.worker,
-      ...(input.oneTimeSetup && input.useCoordinatorCheckout ? yield* coordinatorCheckout : {}),
+      ...(input.oneTimeSetup && input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
       ...(enrolled.setupExpiresAtMs === undefined
         ? {}
         : { setupExpiresAtMs: enrolled.setupExpiresAtMs }),
@@ -572,7 +555,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(mapRegistryError));
     return {
       worker: reissued.worker,
-      ...(input.useCoordinatorCheckout ? yield* coordinatorCheckout : {}),
+      ...(input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
       setupExpiresAtMs: reissued.setupExpiresAtMs,
       enrollmentToken: TrimmedNonEmptyString.make(reissued.enrollmentToken),
       credentialId: reissued.credentialId,

@@ -192,7 +192,7 @@ export function WorkerHealth({
     </>
   ) : needsCheck ? (
     last === null && !thisServer ? (
-      gt`Awaiting first check-in`
+      gt`Waiting for first check-in`
     ) : (
       <>
         {poolLabel && `${poolLabel} `}
