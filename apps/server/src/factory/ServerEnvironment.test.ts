@@ -68,3 +68,31 @@ it("keeps server configuration available while an implicitly spawned build inher
     }),
   ).toBe("ok");
 });
+
+it("web checks respect administrator opt-outs and leave device verification and spending off", () => {
+  const probe = `
+    import * as Config from "effect/Config";
+    import * as ConfigProvider from "effect/ConfigProvider";
+    import * as Effect from "effect/Effect";
+    import * as Option from "effect/Option";
+    import { isolateFactoryEnvironment } from "./ServerEnvironment.ts";
+    const provider = isolateFactoryEnvironment(true);
+    for (const suffix of ["", "_VERIFIERS_ENABLED", "_WEB_VERIFIER", "_IOS_VERIFIER", "_ANDROID_VERIFIER", "_EXECUTION_ENABLED"]) {
+      const value = await Effect.runPromise(Config.option(Config.String("T3CODE_FACTORY" + suffix)).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, provider)));
+      process.stdout.write(Option.getOrElse(value, () => "-"));
+    }
+  `;
+  const read = (env: Record<string, string>) =>
+    NodeChildProcess.execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      cwd: NodeURL.fileURLToPath(new URL(".", import.meta.url)),
+      env,
+      encoding: "utf8",
+    });
+  expect(read({ T3CODE_FACTORY_IOS_VERIFIER: "1", T3CODE_FACTORY_ANDROID_VERIFIER: "1" })).toBe(
+    "11-00-",
+  );
+  expect(read({ T3CODE_FACTORY: "0" })).toBe("0-----");
+  expect(read({ T3CODE_FACTORY_VERIFIERS_ENABLED: "0" })).toBe("10----");
+  expect(read({ T3CODE_FACTORY_WEB_VERIFIER: "0" })).toBe("11000-");
+});

@@ -460,6 +460,7 @@ export function CandidateReview({
     run.repo && run.baseBranch
       ? (run.prHost ? repository : run.repo) + " → " + run.baseBranch
       : null;
+  const localBuild = !run.repo && !!run.baseBranch && !prNumber;
   const needsPermission = !incompleteMerge && !canPrepare && !canDeliver && !canCheck;
   const hold = invalidLink
     ? gt`The saved pull request link is missing or inconsistent. Check the repository and pull request number.`
@@ -468,7 +469,9 @@ export function CandidateReview({
       : !candidate.branchName?.trim() || candidate.branchName === run.baseBranch
         ? gt`Build on a separate branch before opening a pull request.`
         : !target
-          ? gt`Set a repository and target branch in project settings.`
+          ? localBuild
+            ? gt`Local builds only. Configure origin for pull requests.`
+            : gt`Set a repository and target branch in project settings.`
           : needsPermission
             ? canApprove
               ? gt`Ask a project owner to grant this permission.`
@@ -535,10 +538,11 @@ export function CandidateReview({
       };
     setBusy(true);
     setRerunError(null);
-    try {
+    const { commandId } = rerunCommand.current;
+    const submit = async () => {
       const response = await rerunFactoryCandidateVerification(registry, environmentId, {
         candidateId: candidate.candidateId,
-        commandId: rerunCommand.current.commandId,
+        commandId,
       });
       if (AsyncResult.isSuccess(response)) {
         rerunCommand.current = null;
@@ -552,22 +556,25 @@ export function CandidateReview({
             ? formatEnvironmentQueryError(response.cause, m)
             : gt`Action failed`,
         });
-    } catch (error) {
-      setRerunError({
-        candidateId: candidate.candidateId,
-        message: error instanceof Error ? error.message : gt`Action failed`,
+    };
+    await submit()
+      .catch((error: unknown) => {
+        setRerunError({
+          candidateId: candidate.candidateId,
+          message: error instanceof Error ? error.message : gt`Action failed`,
+        });
+      })
+      .finally(() => {
+        candidates.refresh();
+        refreshReview();
+        setBusy(false);
       });
-    } finally {
-      candidates.refresh();
-      refreshReview();
-      setBusy(false);
-    }
   };
   const publish = async () => {
     if (!ready || busy || !publishAllowed) return;
     setBusy(true);
     setConfirmation(null);
-    try {
+    const submit = async () => {
       const response = await publishFactoryPreview(registry, environmentId, {
         requestId,
         verifiedCandidateId: TrimmedNonEmptyString.make(candidate.candidateId),
@@ -582,12 +589,15 @@ export function CandidateReview({
             : gt`Action failed`,
         });
       }
-    } catch (error) {
-      setResult({ ...lastPr, error: error instanceof Error ? error.message : gt`Action failed` });
-    } finally {
-      refreshReview();
-      setBusy(false);
-    }
+    };
+    await submit()
+      .catch((error: unknown) => {
+        setResult({ ...lastPr, error: error instanceof Error ? error.message : gt`Action failed` });
+      })
+      .finally(() => {
+        refreshReview();
+        setBusy(false);
+      });
   };
   const deliver = async (action: "check" | "confirm") => {
     const checking = action === "check";
@@ -608,13 +618,14 @@ export function CandidateReview({
       setResult({ ...lastPr, retry: true, error, held });
       setDeliveryError({ candidateId: candidate.candidateId, message: error, held });
     };
-    try {
+    const { repo, baseBranch } = run;
+    const submit = async () => {
       const input = {
         correlationId: run.correlationId,
-        repo: run.repo,
+        repo,
         expectedPrHost: repository!.split("/")[0]!,
         ...(prNumber != null ? { expectedPrNumber: prNumber } : {}),
-        baseBranch: run.baseBranch,
+        baseBranch,
         title: approval.title,
         summary: approval.rationale?.trim() || approval.title,
         decisionId: approval.decisionId,
@@ -697,12 +708,15 @@ export function CandidateReview({
           !refusal && isExecutionError(failure) && failure.reason === "execution_failed",
         );
       }
-    } catch (error) {
-      fail(error instanceof Error ? error.message : gt`Action failed`);
-    } finally {
-      refresh();
-      setBusy(false);
-    }
+    };
+    await submit()
+      .catch((error: unknown) => {
+        fail(error instanceof Error ? error.message : gt`Action failed`);
+      })
+      .finally(() => {
+        refresh();
+        setBusy(false);
+      });
   };
   const sensitive = new Set(candidate.sensitivePaths);
   return (
@@ -732,7 +746,10 @@ export function CandidateReview({
       </div>
       {job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />}
       <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">
-        <p className="font-medium">{target ?? gt`Missing repository or target branch.`}</p>
+        <p className="font-medium">
+          {target ??
+            (localBuild ? gt`Review build & approvals` : gt`Missing repository or target branch.`)}
+        </p>
         <p>
           {gt`Source`} <code>{candidate.branchName}</code> · {gt`Build`}{" "}
           <code>{candidate.buildId}</code> · {gt`Intent revision`} {run.intentRevision}

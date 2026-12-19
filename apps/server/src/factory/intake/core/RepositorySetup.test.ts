@@ -397,3 +397,17 @@ it.effect.each([
     assert.isTrue(Option.isNone(yield* host.getBinding(projectId, pluginName)));
   }).pipe(Effect.scoped, provide, defaults),
 );
+
+it.effect("keeps a matching local origin build-only and refuses a different push URL", () =>
+  Effect.gen(function* () {
+    const { rpc, git, init, input, config } = yield* setup;
+    init();
+    git("remote", "set-url", "origin", config.repoPath + ".git");
+    const list = rpc.listPlugins({ projectId, kind: "harness" }, owner);
+    assert.deepInclude((yield* list).repositorySetup, { status: "unbound", repo: "" });
+    yield* rpc.bindPluginProject({ ...input, config: { ...config, repo: "" } }, owner);
+    assert.strictEqual((yield* list).repositorySetup?.status, "configured");
+    git("remote", "set-url", "--push", "origin", config.repoPath + "-other.git");
+    assert.strictEqual((yield* list).repositorySetup?.status, "invalid_origin");
+  }).pipe(Effect.scoped, provide, defaults),
+);
