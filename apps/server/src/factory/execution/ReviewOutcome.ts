@@ -1,4 +1,8 @@
-import { FactoryAuthoringError } from "@t3tools/contracts";
+import {
+  FactoryAuthoringError,
+  FactoryExecutionError,
+  type FactoryExecutionGetCandidateManifestResult,
+} from "@t3tools/contracts";
 import { REVIEW_NODE_ID } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -33,7 +37,7 @@ export const reviewInput = Effect.fn("ReviewOutcome.input")(function* (
     "--",
   ]).pipe(Effect.mapError(failure));
   if (Buffer.byteLength(result.stdout) > REVIEW_INPUT_BYTES) return null;
-  if (result.code !== 0 || result.stdout.includes("\uFFFD")) return yield* failure();
+  if (result.code !== 0 || result.stdout.includes("\uFFFD")) return undefined;
   const request =
     input && typeof input === "object" && !Array.isArray(input)
       ? (input as Record<string, unknown>)
@@ -74,3 +78,48 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
   if (!saved) return yield* failure();
   return saved;
 }, Effect.mapError(failure));
+
+export const SEPARATE_TICKETS =
+  "Each ticket was reviewed separately. The combined result was not reviewed by the second model.";
+type RecordedReview = NonNullable<
+  FactoryExecutionGetCandidateManifestResult["secondReviews"]
+>[number];
+
+export const candidateReviews = Effect.fn("ReviewOutcome.candidateReviews")(
+  function* (sql: SqlClient.SqlClient, manifest: CandidateManifestRecord) {
+    const [record] =
+      yield* sql<Outcome>`SELECT status,text FROM factory_second_reviews WHERE candidate_id=${manifest.candidateId}
+ AND head_sha=${manifest.headSha} AND run_id=${manifest.runId} AND node_id=${REVIEW_NODE_ID} AND attempt_id=${manifest.runId + ":" + REVIEW_NODE_ID}`;
+    if (!record) return {};
+    const combined = record.status === "skipped" && record.text === SEPARATE_TICKETS;
+    const targets = combined
+      ? sql`SELECT json_extract(s.value,'$.ticketId') AS ticket,json_extract(s.value,'$.childHead') AS head,m.candidate_id AS id
+ FROM factory_feature_runs f JOIN factory_feature_integrations i ON i.feature_id=f.feature_id AND i.project_id=f.project_id
+ JOIN json_each(i.steps_json) s
+ LEFT JOIN factory_feature_children t ON t.feature_id=f.feature_id AND t.project_id=f.project_id AND t.ticket_id=json_extract(s.value,'$.ticketId') AND t.run_id=json_extract(s.value,'$.runId') AND t.status='dispatched'
+ LEFT JOIN factory_execution_correlations c ON c.outer_run_id=t.run_id AND c.request_id=t.request_id AND c.project_id=t.project_id
+ LEFT JOIN factory_candidate_manifests m ON m.correlation_id=c.correlation_id AND m.run_id=c.interpreted_run_id AND m.head_sha=json_extract(s.value,'$.childHead') AND m.status='committed'
+ WHERE f.project_id=${manifest.projectId} AND f.request_id=${manifest.requestId} AND f.retired=0 AND f.restart_key IS NULL AND f.ready_head=${manifest.headSha} AND i.head_sha=f.ready_head AND i.verified=1`
+      : sql`SELECT NULL AS ticket,${manifest.headSha} AS head,${manifest.candidateId} AS id`;
+    const secondReviews = yield* sql<RecordedReview>`WITH targets AS (${targets})
+ SELECT t.ticket,t.head,b.model AS builder,d.model AS reviewer,
+ CASE WHEN r.status='unknown' AND x.outcome='settled_estimate' THEN 'estimated' ELSE coalesce(r.status,'missing') END AS status,coalesce(r.text,'') AS text
+ FROM targets t LEFT JOIN factory_candidate_manifests m ON m.candidate_id=t.id AND m.head_sha=t.head
+ LEFT JOIN factory_second_reviews r ON r.candidate_id=m.candidate_id AND r.run_id=m.run_id AND r.head_sha=m.head_sha AND r.node_id=${REVIEW_NODE_ID} AND r.attempt_id=m.run_id||':'||r.node_id
+ LEFT JOIN factory_dispatch_outbox b ON b.correlation_id=m.correlation_id AND b.attempt_id=m.attempt_id AND b.node_id=m.step_id AND b.status='completed' AND b.turn_id IS NOT NULL
+ LEFT JOIN factory_dispatch_outbox d ON d.correlation_id=m.correlation_id AND d.attempt_id=r.attempt_id AND d.node_id=r.node_id AND d.thread_id='factory-opinion:'||d.dispatch_id
+ LEFT JOIN factory_dispatch_resolutions x ON x.dispatch_id=d.dispatch_id`;
+    return { secondReviews };
+  },
+  Effect.catch((cause) =>
+    Effect.andThen(
+      Effect.logWarning("Failed to load review records", { cause }),
+      Effect.fail(
+        new FactoryExecutionError({
+          reason: "execution_failed",
+          message: "Could not read the recorded reviews. Refresh the build.",
+        }),
+      ),
+    ),
+  ),
+);

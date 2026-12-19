@@ -107,6 +107,7 @@ type Scenario =
   | "restart"
   | "starter"
   | "opinion"
+  | "feature-opinion"
   | "local-delivery"
   | "default"
   | "owner-selected"
@@ -271,7 +272,7 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
     source: NodeFS.readFileSync(new URL("./PublicPathCodex.fixture.mjs", import.meta.url), "utf8"),
   });
   const reviewer = NodePath.join(directory, "claude.mjs");
-  if (scenario === "opinion")
+  if (scenario.endsWith("opinion"))
     NodeFS.writeFileSync(
       reviewer,
       `#!${process.execPath}
@@ -291,6 +292,10 @@ if(prompt.trim()==="/context"){
  fs.appendFileSync(process.env.HOME+"/opinions",JSON.stringify({model,prompt,cwd:process.cwd()})+"\\n");
  fs.writeFileSync("index.html","Reviewer tried to change the build");
  if(fs.existsSync(process.env.HOME+"/crash"))process.exit(1);
+ if(fs.existsSync(process.env.HOME+"/limit")){
+ send({type:"result",subtype:"success",is_error:true,num_turns:1,api_error_status:429,total_cost_usd:0,result:"private error",usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens_details:{thinking_tokens:0},server_tool_use:{web_search_requests:0,web_fetch_requests:0},cache_creation:{ephemeral_1h_input_tokens:0,ephemeral_5m_input_tokens:0}},modelUsage:{}});
+ process.exit(1);
+ }
  send({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An opinion",total_cost_usd:0.013,
  usage:{input_tokens:5,output_tokens:9,cache_read_input_tokens:2,cache_creation_input_tokens:3},
  modelUsage:{[model]:{inputTokens:5,outputTokens:9,cacheReadInputTokens:2,cacheCreationInputTokens:3,costUSD:0.013}}});
@@ -420,7 +425,7 @@ esac
             driver,
             driver === "codex"
               ? { driver, enabled, config: { binaryPath } }
-              : driver === "claudeAgent" && scenario === "opinion"
+              : driver === "claudeAgent" && scenario.endsWith("opinion")
                 ? { driver, enabled, config: { binaryPath: reviewer } }
                 : { driver, enabled: false },
           ],
@@ -507,11 +512,13 @@ esac
     NodePath.join(repoPath, "build.mjs"),
     scenario === "feature-child"
       ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<h1>Secure checkout</h1>")?"<h1>Wrong result</h1>":html);'
-      : scenario === "feature-verification"
-        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
-        : scenario === "broken-build"
-          ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
-          : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
+      : scenario === "feature-opinion"
+        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Shipping address</p>")?html:"<h1>Wrong result</h1>");'
+        : scenario === "feature-verification"
+          ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
+          : scenario === "broken-build"
+            ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
+            : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
   );
   if (scenario === "remote-check")
     NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
@@ -672,7 +679,7 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     Object.assign(env, overrides);
     yield* active.server.kill({ killSignal: "SIGKILL" });
     yield* active.server.exitStatus;
-    if (scenario === "opinion") {
+    if (scenario.endsWith("opinion")) {
       const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
       try {
         db.prepare("UPDATE factory_intake_outbox SET claimed_at_ms=0 WHERE status='claimed'").run();
@@ -936,19 +943,14 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
 
 type PublicClient = Effect.Success<ReturnType<typeof connect>>["client"];
 
-const publishStarter = Effect.fn("PublicPath.publishStarter")(function* (
+const prepareStarterChange = Effect.fn("PublicPath.prepareStarterChange")(function* (
   admin: PublicClient,
-  server: Effect.Success<ReturnType<typeof start>>,
   actions: string[],
+  change?: { baseVersion: number; pin: { model: string; effort: string } | null },
 ) {
-  const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
-    projectId,
-    readinessFor: SteeringAuthorId.make(owner),
-  });
-  assert.strictEqual(readiness?.webBuild, "configured");
-  assert.isTrue(readiness?.webVerifier);
   const review = yield* prepareIntakeStarter({
     projectId,
+    ...(change ? { change } : {}),
     actorId: owner,
     digest: canonicalDefinitionSha256,
     validate: (input) => {
@@ -963,6 +965,21 @@ const publishStarter = Effect.fn("PublicPath.publishStarter")(function* (
       admin["factory.authoring.runDryRun"](input).pipe(Effect.map(({ report }) => report)),
   });
   if (review.status !== "review") return assert.fail(review.status);
+  return review;
+});
+
+const publishStarter = Effect.fn("PublicPath.publishStarter")(function* (
+  admin: PublicClient,
+  server: Effect.Success<ReturnType<typeof start>>,
+  actions: string[],
+) {
+  const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
+    projectId,
+    readinessFor: SteeringAuthorId.make(owner),
+  });
+  assert.strictEqual(readiness?.webBuild, "configured");
+  assert.isTrue(readiness?.webVerifier);
+  const review = yield* prepareStarterChange(admin, actions);
   assert.isEmpty((yield* admin["factory.authoring.listDefinitions"]({ projectId })).definitions);
   assert.lengthOf((yield* admin["factory.authoring.listDrafts"]({ projectId })).drafts, 1);
   assert.isEmpty(server.providerReceipts());
@@ -1265,7 +1282,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     title: "Checkout",
     workspaceRoot: server.repoPath,
   });
-  if (scenario === "opinion") {
+  if (scenario.endsWith("opinion")) {
     const { providers } = yield* admin["server.refreshProviders"]({
       instanceId: ProviderInstanceId.make("claudeAgent"),
       fresh: true,
@@ -1331,7 +1348,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     hostShellWord(host, process.execPath) +
     " " +
     hostShellWord(host, cli);
-  if (scenario === "opinion")
+  if (scenario.endsWith("opinion"))
     assert.isTrue(readiness?.modelChoices?.find((m) => m.model === "claude-opus-5-5")?.canReview);
   const restart = (platform: "android" | "ios") =>
     `${launcher} serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
@@ -1367,20 +1384,19 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     defaultProvider: enabled ? "configured" : "unsupported",
     defaultModel: { providerFamily: "codex", model: "gpt-5.4", source: "server" },
     // A builder that is turned off offers no model to choose.
-    modelChoices:
-      scenario === "opinion"
-        ? (readiness?.modelChoices ?? [])
-        : enabled
-          ? [
-              {
-                providerFamily: "codex",
-                model: "gpt-5.4",
-                label: "gpt-5.4",
-                priced: true,
-                builtInPrice: { inputUsdPer1M: 1.5, cachedInputUsdPer1M: 0.25, outputUsdPer1M: 10 },
-              },
-            ]
-          : [],
+    modelChoices: scenario.endsWith("opinion")
+      ? (readiness?.modelChoices ?? [])
+      : enabled
+        ? [
+            {
+              providerFamily: "codex",
+              model: "gpt-5.4",
+              label: "gpt-5.4",
+              priced: true,
+              builtInPrice: { inputUsdPer1M: 1.5, cachedInputUsdPer1M: 0.25, outputUsdPer1M: 10 },
+            },
+          ]
+        : [],
     defaultPricing: { inputUsdPer1M: 1.5, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.25 },
     execution: true,
     executionPinned: true,
@@ -1513,7 +1529,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
           "```",
         ].join("\n"),
       )[0]!.definition
-    : scenario === "opinion"
+    : scenario.endsWith("opinion")
       ? reviewStarter(projectId, 1, { model: "claude-opus-5-5", effort: "high" })
       : scenario === "remote-check"
         ? withRemoteCheck(createIntakeWorkflow(projectId))
@@ -1951,6 +1967,20 @@ it.live("keeps approval open after an isolated second review loses its receipt",
     );
     assert.strictEqual(trace.dispatches[1]?.status, "dispatched");
     assert.isNull(trace.dispatches[1]?.costUsd);
+    const dispatchId = trace.dispatches[1]?.unconfirmedDispatchId;
+    if (!dispatchId) return assert.fail("Missing unresolved turn");
+    const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    const read = admin["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    assert.strictEqual((yield* read).secondReviews?.[0]?.status, "unknown");
+    const { resolution } = yield* admin["factory.execution.settleUnresolvedDispatch"]({
+      projectId,
+      dispatchId,
+      reason: "No readable session",
+    });
+    assert.strictEqual(resolution.outcome, "settled_estimate");
+    assert.strictEqual((yield* read).secondReviews?.[0]?.status, "estimated");
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
@@ -1966,8 +1996,13 @@ it.live("runs an isolated second review with the pinned model", ({ task }) =>
     const original = yield* admin["factory.execution.getCandidateManifest"]({
       correlationId: before.correlationId,
     });
+    const off = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin: null });
+    const change = { ...off.publish, reviewStarterVersion: 1 };
+    const blocked = yield* Effect.flip(admin["factory.authoring.publishDraft"](change));
+    assert.include(blocked.message, "Add a checkout banner");
     NodeFS.unlinkSync(pause);
-    const { client: pm } = yield* connect(yield* server.restart(), actorId);
+    const restarted = yield* server.restart();
+    const { client: pm } = yield* connect(restarted, actorId);
     yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
     const trace = yield* pm["factory.execution.getRunTrace"]({ projectId, requestId });
     assert.deepStrictEqual(
@@ -1986,12 +2021,37 @@ it.live("runs an isolated second review with the pinned model", ({ task }) =>
     });
     assert.deepStrictEqual(checked.manifest, manifest);
     assert.deepStrictEqual(checked.manifest, original.manifest);
+    assert.deepStrictEqual(checked.secondReviews, [
+      {
+        ticket: null,
+        head: manifest.headSha,
+        builder: "gpt-5.4",
+        reviewer: "claude-opus-5-5",
+        status: "opinion",
+        text: "An opinion",
+      },
+    ]);
     assert.lengthOf(server.providerReceipts(), 1);
     assert.strictEqual(checked.verification?.status, "verified");
     const call = JSON.parse(NodeFS.readFileSync(NodePath.join(server.home, "opinions"), "utf8"));
     assert.include(call.prompt, "diff --git");
     assert.include(call.prompt, "Secure checkout");
     assert.include(call.prompt, "Add a checkout banner");
+    const { client: ownerClient } = yield* connect(restarted, owner);
+    const { published } = yield* ownerClient["factory.authoring.publishDraft"](change);
+    assert.lengthOf(published.definition.nodes, 2);
+    const pin = { model: "claude-opus-5-5", effort: "high" };
+    const on = yield* prepareStarterChange(ownerClient, [], { baseVersion: 2, pin });
+    const enabled = yield* ownerClient["factory.authoring.publishDraft"]({
+      ...on.publish,
+      reviewStarterVersion: 2,
+    });
+    assert.strictEqual(enabled.published.definition.version, 3);
+    const { readiness } = yield* ownerClient["factory.roles.listProjectMembers"]({
+      projectId,
+      readinessFor: SteeringAuthorId.make(owner),
+    });
+    assert.deepStrictEqual(readiness?.secondReview, pin);
     assert.isFalse(NodeFS.existsSync(call.cwd));
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
@@ -4748,10 +4808,20 @@ it.live.each(actionCases)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
-const correctionCases = ["Factory", "merge", "squash", "reopened", "lost readback"] as const;
+const correctionCases = [
+  "Factory",
+  "opinion",
+  "merge",
+  "squash",
+  "reopened",
+  "lost readback",
+] as const;
 it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) =>
   Effect.gen(function* () {
-    const { server, pm, admin, submit, requestId } = yield* setup("default", task.meta);
+    const { server, pm, admin, submit, requestId } = yield* setup(
+      via === "opinion" ? "opinion" : "default",
+      task.meta,
+    );
     const build = Effect.fn("PublicPath.correction")(function* (text: string, reviseFrom?: string) {
       const { accepted, digest, record } = yield* submit(text, reviseFrom);
       yield* Effect.raceFirst(
@@ -4767,7 +4837,17 @@ it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) 
         candidateId: manifest.candidateId,
       });
       assert.strictEqual(checked.verification?.status, "verified");
-      record(checked, yield* pm["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const trace = yield* pm["factory.execution.getRunTrace"]({ projectId, requestId });
+      if (via === "opinion") {
+        assert.strictEqual(checked.secondReviews?.[0]?.head, manifest.headSha);
+        assert.strictEqual(checked.secondReviews?.[0]?.reviewer, "claude-opus-5-5");
+        assert.strictEqual(checked.secondReviews?.[0]?.status, reviseFrom ? "failed" : "opinion");
+        assert.strictEqual(
+          checked.secondReviews?.[0]?.text,
+          reviseFrom ? "Claude's usage limit was reached." : "An opinion",
+        );
+        assert.notInclude(server.indexAt(manifest.headSha).toString(), "Reviewer tried");
+      } else record(checked, trace);
       const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
       const gate = decisions.find(
         (item) => item.state === "open" && item.headRevision === manifest.headSha,
@@ -4808,6 +4888,7 @@ it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) 
       (yield* Effect.flip(original.deliver())).message,
       /Resolve outstanding review conversations/,
     );
+    if (via === "opinion") NodeFS.writeFileSync(NodePath.join(server.home, "limit"), "");
     const repaired = yield* build("Secure checkout", original.digest);
     assert.notStrictEqual(repaired.input.expectedHeadSha, original.input.expectedHeadSha);
     assert.notStrictEqual(repaired.input.decisionId, original.input.decisionId);
@@ -4854,7 +4935,7 @@ it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) 
       assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
       return;
     }
-    if (via !== "Factory") {
+    if (via !== "Factory" && via !== "opinion") {
       const squash = via === "squash";
       const { correlation } = yield* admin["factory.execution.openPr"](repaired.input);
       assert.strictEqual(correlation.prNumber, 1);
@@ -6127,6 +6208,75 @@ it.live.each(["feature", "feature-clash"] as const)(
         });
         assert.include(server.indexAt(manifest.headSha).toString(), "<p>Secure checkout</p>");
       }
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "reviews each feature ticket once and only the rebuilt ticket after integration restart",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, submit, requestId } = yield* setup("feature-opinion", task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      yield* waitForCommit(server.home, "featureStarted", requestId);
+      const { client } = yield* connect(yield* server.restart(), owner);
+      const check = Effect.fn("ticket.review")(function* (count: number) {
+        yield* waitForCommit(server.home, "intake", workItemId);
+        const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+        const { manifest } = yield* client["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        const calls = NodeFS.readFileSync(NodePath.join(server.home, "opinions"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.deepStrictEqual(
+          calls.map((call) => call.model),
+          Array(count).fill("claude-opus-5-5"),
+        );
+        return yield* client["factory.execution.getCandidateManifest"]({
+          candidateId: manifest.candidateId,
+        });
+      });
+      const before = yield* check(3);
+      assert.strictEqual(before.verification?.status, "failed");
+      const { operations } = yield* client["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const feature = operations?.find((o) => o.workItemId === workItemId)?.feature;
+      assert.isDefined(feature);
+      yield* client["factory.intake.restartWorkItem"]({
+        projectId,
+        workItemId,
+        feature: {
+          id: feature.id,
+          generation: feature.generation,
+          ticketId: "C",
+          note: "Use a paragraph for the title.",
+        },
+      });
+      const after = yield* check(4);
+      assert.deepStrictEqual(after.secondReviews?.map((r) => r.ticket).toSorted(), ["A", "B", "C"]);
+      for (const ticket of ["A", "B", "C"]) {
+        const row = after.secondReviews?.find((r) => r.ticket === ticket);
+        assert.strictEqual(row?.status, "opinion");
+        assert.strictEqual(row?.builder, "gpt-5.4");
+        assert.strictEqual(row?.reviewer, "claude-opus-5-5");
+        assert.strictEqual(
+          row?.head === before.secondReviews?.find((r) => r.ticket === ticket)?.head,
+          ticket !== "C",
+        );
+      }
+      assert.strictEqual(after.verification?.status, "verified");
+      assert.deepStrictEqual(
+        server
+          .providerReceipts()
+          .map((r) => r.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "B", "C", "C"],
+      );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 

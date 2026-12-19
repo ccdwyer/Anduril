@@ -27827,5 +27827,19 @@
   "98f343b0268cedb6": "Última consulta correcta a GitHub",
   "46e793891788e97d": "Ninguna consulta ha tenido éxito desde que se reinició el servidor.",
   "d22e062e911c73ff": "La última consulta no confirmó el resultado. Vuelve a comprobarlo.",
-  "3aea9277e7dae6b2": "Detalles del error"
+  "3aea9277e7dae6b2": "Detalles del error",
+  "956121189c45e4eb": "Segunda revisión en espera",
+  "04cdd173d3984aba": "Comprueba el modelo de Claude fijado, la sesión y el precio en la configuración del proyecto. El cambio de revisor solo se aplica a solicitudes nuevas.",
+  "cab8ecef19edc155": "Los cambios afectan al trabajo que aún no ha empezado, incluidos los próximos tickets de una función en curso.",
+  "18ad498344c7689d": "Este flujo se ha personalizado. La segunda revisión solo está disponible en el flujo inicial.",
+  "01ac5d56947ddff0": "Abrir el diseñador",
+  "22077755cf5f3260": "Pedir a otro modelo que revise cada compilación",
+  "756c29ca97d00c83": "En las solicitudes nuevas se añade un segundo turno de pago por compilación. En una función se cobra una revisión por cada compilación de cada ticket.",
+  "1416f603e5cd00cd": "Por ahora solo Claude puede revisar cambios con todas las herramientas desactivadas.",
+  "88e0bee57c0e1ce8": "Modelo de revisión",
+  "96ae6672e460e753": "No hay modelos disponibles",
+  "82fc6512aa109bd2": "Inicia sesión en Claude y comprueba el precio del modelo en la configuración del proyecto.",
+  "dfffc694259a66ee": "El mismo modelo revisará su trabajo. No es una opinión independiente.",
+  "baaa98e58f371a09": "Otro modelo de Claude dará una segunda opinión.",
+  "b71da25d0078f2fc": "Publicar cambio del flujo"
 }

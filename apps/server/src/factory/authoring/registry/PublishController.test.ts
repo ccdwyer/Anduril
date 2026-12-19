@@ -173,6 +173,19 @@ describe("PublishController", () => {
       yield* publish(1, pin, 1);
       assert.strictEqual((yield* Effect.flip(publish(2, null, 1))).reason, "draft_conflict");
       yield* publish(2, null, 2);
+      const rollback = yield* Effect.flip(
+        controller.rollbackVersion(
+          {
+            projectId: PROJECT_A,
+            workflowId: reviewStarter(PROJECT_A, 2, pin).workflowId,
+            expectedActiveVersion: 3,
+            targetVersion: 2,
+            reason: "Resume reviews",
+          },
+          ADMIN_SESSION,
+        ),
+      );
+      assert.strictEqual(rollback.reason, "authoring_forbidden");
       yield* publish(3, null, undefined, OWNER_SESSION, true);
       assert.strictEqual((yield* Effect.flip(publish(4, pin, 4))).reason, "draft_conflict");
     }).pipe(

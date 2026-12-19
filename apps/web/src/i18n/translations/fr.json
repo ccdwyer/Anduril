@@ -27885,5 +27885,19 @@
   "98f343b0268cedb6": "Dernière consultation réussie de GitHub",
   "46e793891788e97d": "Aucune consultation réussie depuis le redémarrage du serveur.",
   "d22e062e911c73ff": "La dernière consultation n’a pas confirmé le résultat. Réessayez.",
-  "3aea9277e7dae6b2": "Détails de l’erreur"
+  "3aea9277e7dae6b2": "Détails de l’erreur",
+  "956121189c45e4eb": "Deuxième relecture en attente",
+  "04cdd173d3984aba": "Vérifiez le modèle Claude choisi, la connexion et le tarif dans la configuration du projet. Le changement ne vaut que pour les nouvelles demandes.",
+  "cab8ecef19edc155": "Les changements concernent les tâches non commencées, y compris les prochains tickets d’une fonctionnalité en cours.",
+  "18ad498344c7689d": "Ce flux a été personnalisé. La deuxième relecture est réservée au flux initial.",
+  "01ac5d56947ddff0": "Ouvrir le concepteur",
+  "22077755cf5f3260": "Demander à un autre modèle de relire chaque build",
+  "756c29ca97d00c83": "Pour les nouvelles demandes, chaque build ajoute un deuxième tour payant. Pour une fonctionnalité, chaque build de ticket entraîne une relecture payante.",
+  "1416f603e5cd00cd": "Pour l’instant, seul Claude peut relire les changements avec tous les outils désactivés.",
+  "88e0bee57c0e1ce8": "Modèle de relecture",
+  "96ae6672e460e753": "Aucun modèle disponible",
+  "82fc6512aa109bd2": "Connectez-vous à Claude et vérifiez le tarif du modèle dans la configuration du projet.",
+  "dfffc694259a66ee": "Le même modèle relira son propre travail. Cet avis ne sera pas indépendant.",
+  "baaa98e58f371a09": "Un autre modèle Claude donnera un deuxième avis.",
+  "b71da25d0078f2fc": "Publier la modification du flux"
 }

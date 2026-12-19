@@ -292,7 +292,7 @@ function SecondReviewSetup({
         />
         {gt`Ask another model to review each build`}
       </label>
-      <span className="text-muted-foreground">{gt`For new requests, this adds a second paid turn to every build.`}</span>
+      <span className="text-muted-foreground">{gt`For new requests, this adds a second paid turn to every build. A feature gets one paid review per ticket build.`}</span>
       {on && (
         <>
           <span>{gt`Only Claude can currently review changes with all tools turned off.`}</span>

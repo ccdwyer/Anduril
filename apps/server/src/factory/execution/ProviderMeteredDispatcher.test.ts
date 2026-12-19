@@ -4611,6 +4611,13 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
               assert.isString(input);
               assert.include(input, "Display the approved banner");
               assert.include(input, "index.html");
+              assert.isUndefined(
+                yield* reviewInput(
+                  repoPath,
+                  { ...candidate, baseSha: "0".repeat(40) },
+                  context.input,
+                ),
+              );
               assert.notInclude(input, "uncommitted decoy");
               assert.isNull(
                 yield* reviewInput(repoPath, candidate, { acceptedCriteria: ["x".repeat(65536)] }),

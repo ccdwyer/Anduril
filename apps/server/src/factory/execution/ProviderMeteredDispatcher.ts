@@ -1,4 +1,10 @@
-import { reviewInput, readReview, saveReview, type Outcome } from "./ReviewOutcome.ts";
+import {
+  SEPARATE_TICKETS,
+  reviewInput,
+  readReview,
+  saveReview,
+  type Outcome,
+} from "./ReviewOutcome.ts";
 import {
   REVIEW_NODE_ID,
   REVIEW_EDIT_WARNING,
@@ -2192,6 +2198,18 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   }
                 }),
               );
+              // Only the server-owned integration record can replace the builder turn.
+              const combinedHead =
+                (opinion ||
+                  (context.node.role === "builder" &&
+                    context.node.nodeId === context.definition.entryNodeId)) &&
+                corr.pmThreadId &&
+                corr.outerRunId &&
+                Option.isSome(sql)
+                  ? yield* readCombinedHead(sql.value, corr.outerRunId, requestId).pipe(
+                      Effect.mapError(() => leaseFailure("Could not confirm the feature build.")),
+                    )
+                  : undefined;
               const reviewHold = (message: string) =>
                 new DispatchHold({
                   reason: "store",
@@ -2199,10 +2217,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   message: message + " Check the second review in Project setup.",
                 });
               const unavailableReview = () =>
-                reviewHold(
-                  "Check the second review under Project setup. Choose a signed-in Claude model with a price.",
-                );
-              if (reviewPin && !opinion && !prior) {
+                reviewHold("Choose a signed-in Claude model with a price.");
+              if (reviewPin && !opinion && !prior && !combinedHead) {
                 if (Option.isNone(sql) || !transport.opinion?.preflight)
                   return yield* unavailableReview();
                 const prices = yield* readModelPrices(sql.value).pipe(
@@ -2255,8 +2271,36 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 });
                 const savedReview = yield* readReview(db, manifest, attemptId);
                 if (savedReview) return finished(savedReview.status);
+                if (combinedHead) {
+                  if (combinedHead !== manifest.headSha)
+                    return yield* leaseFailure(
+                      "The combined branch moved. Review the feature again.",
+                    );
+                  yield* saveReview(db, manifest, attemptId, {
+                    status: "skipped",
+                    text: SEPARATE_TICKETS,
+                  });
+                  return finished("skipped");
+                }
+                const [builder] =
+                  yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND node_id=${context.definition.entryNodeId} AND attempt_id=${manifest.attemptId} AND status='completed' AND turn_id IS NOT NULL`.pipe(
+                    Effect.mapError(unavailableReview),
+                  );
+                if (!builder)
+                  return yield* leaseFailure("No recorded builder turn for the second review.");
                 const input = yield* reviewInput(repoPath, manifest, context.input);
                 const record = (outcome: Outcome) => saveReview(db, manifest, attemptId, outcome);
+                if (input == null && prior)
+                  return yield* reviewHold(
+                    "Restore the recorded candidate to reconcile the second review.",
+                  );
+                if (input === undefined) {
+                  const saved = yield* record({
+                    status: "failed",
+                    text: "The recorded change could not be read for the second review.",
+                  });
+                  return finished(saved.status);
+                }
                 if (input === null) {
                   const saved = yield* record({
                     status: "skipped",
@@ -2334,17 +2378,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   launch.cost_usd ?? undefined,
                 );
               }
-              // Only the server-owned integration record can replace the builder turn.
-              const integrated =
-                context.node.role === "builder" &&
-                context.node.nodeId === context.definition.entryNodeId &&
-                corr.pmThreadId &&
-                corr.outerRunId &&
-                Option.isSome(sql)
-                  ? yield* readCombinedHead(sql.value, corr.outerRunId, requestId).pipe(
-                      Effect.mapError(() => leaseFailure("Could not confirm the feature build.")),
-                    )
-                  : undefined;
+              const integrated = combinedHead;
               if (
                 integrated &&
                 (yield* runGit(checkout, ["rev-parse", "HEAD"]).pipe(

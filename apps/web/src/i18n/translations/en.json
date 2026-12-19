@@ -27359,5 +27359,19 @@
   "98f343b0268cedb6": "Last successful check of GitHub",
   "46e793891788e97d": "No successful check since the server restarted.",
   "d22e062e911c73ff": "The latest check could not confirm the result. Check again.",
-  "3aea9277e7dae6b2": "Error details"
+  "3aea9277e7dae6b2": "Error details",
+  "956121189c45e4eb": "Second review on hold",
+  "04cdd173d3984aba": "Check the pinned Claude model, sign-in and price under Project setup. Changing the reviewer applies only to new requests.",
+  "cab8ecef19edc155": "Changes apply to work that hasn't started, including later tickets of a feature that is already running.",
+  "18ad498344c7689d": "This workflow has been customized. The second review is available only on the starter workflow.",
+  "01ac5d56947ddff0": "Open Designer",
+  "22077755cf5f3260": "Ask another model to review each build",
+  "756c29ca97d00c83": "For new requests, this adds a second paid turn to every build. A feature gets one paid review per ticket build.",
+  "1416f603e5cd00cd": "Only Claude can currently review changes with all tools turned off.",
+  "88e0bee57c0e1ce8": "Review model",
+  "96ae6672e460e753": "No model available",
+  "82fc6512aa109bd2": "Sign in to Claude and check the model price in Project setup.",
+  "dfffc694259a66ee": "The same model will review its own work. This isn't an independent view.",
+  "baaa98e58f371a09": "You’ll get a second look from another Claude model.",
+  "b71da25d0078f2fc": "Publish workflow change"
 }

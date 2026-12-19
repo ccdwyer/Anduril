@@ -29491,5 +29491,19 @@
   "98f343b0268cedb6": "Ostatnie udane sprawdzenie GitHub",
   "46e793891788e97d": "Od ponownego uruchomienia serwera nie udało się sprawdzić wyniku.",
   "d22e062e911c73ff": "Ostatnie sprawdzenie nie potwierdziło wyniku. Sprawdź ponownie.",
-  "3aea9277e7dae6b2": "Szczegóły błędu"
+  "3aea9277e7dae6b2": "Szczegóły błędu",
+  "956121189c45e4eb": "Druga recenzja wstrzymana",
+  "04cdd173d3984aba": "Sprawdź ustalony model Claude, logowanie i cenę w ustawieniach projektu. Zmiana recenzenta dotyczy tylko nowych zgłoszeń.",
+  "cab8ecef19edc155": "Zmiany dotyczą nierozpoczętych prac, także kolejnych zadań w ramach realizowanej już funkcji.",
+  "18ad498344c7689d": "Ten przepływ został zmieniony. Druga recenzja jest dostępna tylko w początkowym przepływie.",
+  "01ac5d56947ddff0": "Otwórz projektant",
+  "22077755cf5f3260": "Poproś inny model o recenzję każdej kompilacji",
+  "756c29ca97d00c83": "W nowych zgłoszeniach każda kompilacja obejmie drugą płatną turę. W przypadku funkcji każda kompilacja zadania oznacza jedną płatną recenzję.",
+  "1416f603e5cd00cd": "Obecnie tylko Claude może sprawdzać zmiany przy wyłączonych wszystkich narzędziach.",
+  "88e0bee57c0e1ce8": "Model recenzujący",
+  "96ae6672e460e753": "Brak dostępnych modeli",
+  "82fc6512aa109bd2": "Zaloguj się do Claude i sprawdź cenę modelu w ustawieniach projektu.",
+  "dfffc694259a66ee": "Ten sam model sprawdzi własną pracę. Nie będzie to niezależna opinia.",
+  "baaa98e58f371a09": "Inny model Claude przyjrzy się zmianom ponownie.",
+  "b71da25d0078f2fc": "Opublikuj zmianę przepływu"
 }

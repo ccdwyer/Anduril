@@ -1629,12 +1629,13 @@ it.each([
 it("offers the isolated second review only with a priced Claude model", async () => {
   setup();
   state.workflowVersion = 1;
+  state.provider = "configured";
   state.defaultModel = { providerFamily: "claude", model: "claude-opus-5-5", source: "server" };
   state.modelChoices = ["claude-opus-5-5", "claude-sonnet-4-6", "unpriced", "unavailable"].map(
     (model) => ({
       providerFamily: "claude",
       model,
-      label: model,
+      label: model === "claude-opus-5-5" ? "Claude Opus 5.5" : "Claude Sonnet 4.6",
       priced: model !== "unpriced",
       canReview: model !== "unavailable",
       efforts: [{ id: "high", label: "High", isDefault: true }],

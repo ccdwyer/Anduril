@@ -465,6 +465,25 @@ export const ProjectJudgment = Schema.Struct({
 });
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
   projectJudgment: Schema.optionalKey(ProjectJudgment),
+  secondReviews: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ticket: Schema.NullOr(Schema.String),
+        head: Schema.String,
+        builder: Schema.NullOr(Schema.String),
+        reviewer: Schema.NullOr(Schema.String),
+        status: Schema.Literals([
+          "opinion",
+          "failed",
+          "unknown",
+          "skipped",
+          "estimated",
+          "missing",
+        ]),
+        text: Schema.String.check(Schema.isMaxLength(8000)),
+      }),
+    ),
+  ),
   projectChecks: Schema.optional(Schema.Array(ProjectCheck)),
   /** A folder name, null for a closed branch, or omitted if the location is unknown. */
   checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),
