@@ -20,6 +20,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { iosDevProject } from "../apps/mobile/scripts/ios-project.mts";
+
 export type NativePlatform = "ios" | "android";
 const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: Schema.String });
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
@@ -141,13 +143,16 @@ interface ClientApp {
   readonly install: string;
   readonly next: string;
 }
-const clientApps = {
+export const expoDevClientUrl = (metro: string) =>
+  `${APP_DEV_URL_SCHEME}://expo-development-client/?url=${encodeURIComponent(metro)}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`;
+
+export const clientApps = {
   expo: {
     name: "expo",
     directory: "apps/mobile",
     packageName: "@t3tools/mobile",
     bundleId: { ios: APP_DEV_REVERSE_DNS, android: APP_DEV_REVERSE_DNS },
-    artifactNames: { ios: "T3CodeDev.app", android: "app-debug.apk" },
+    artifactNames: { ios: `${iosDevProject}.app`, android: "app-debug.apk" },
     variant: "development",
     install: "vp run mobile:install",
     next: "start Metro with vp run dev:client",
@@ -804,9 +809,9 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
     [
       "xcodebuild",
       "-workspace",
-      path.join(app, "ios/T3CodeDev.xcworkspace"),
+      path.join(app, `ios/${iosDevProject}.xcworkspace`),
       "-scheme",
-      "T3CodeDev",
+      iosDevProject,
       ...simulatorBuild,
       "-derivedDataPath",
       output,
@@ -1378,7 +1383,6 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
   });
   const artifact = fetched ? { source: "remote" as const, buildMs: 0 } : yield* installLocal;
   if (metro) {
-    const url = encodeURIComponent(metro);
     // Nitro's dev launcher reads its server from a launch argument, not a link.
     const server =
       platform === "ios" ? ["-NitroUIDevServerURL", metro] : ["--es", "NitroUIDevServerURL", metro];
@@ -1390,9 +1394,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
         bundleId,
         ...(app.name === "nitro"
           ? ["--relaunch", ...server.flatMap((argument) => ["--launch-args", argument])]
-          : [
-              `${APP_DEV_URL_SCHEME}://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
-            ]),
+          : [expoDevClientUrl(metro)]),
         ...target,
       ],
       true,

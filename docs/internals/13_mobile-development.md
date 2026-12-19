@@ -1,5 +1,7 @@
 # Mobile development lifecycle
 
+Debug iOS builds with this version of Expo require Xcode 27.1 or newer.
+
 ## Hot reload and native module traps
 
 - **HMR boundary.** The [connection runtime HMR wrapper](../../apps/mobile/src/lib/hot-swappable-atom-runtime.ts)
