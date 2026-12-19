@@ -109,6 +109,7 @@ const fileSettings = async (cwd: string) => {
     throw error;
   });
   const settings: string[] = [];
+  let attributesFile: string | undefined;
   const rows = split(stdout);
   for (let i = 0; i < rows.length; i += 2) {
     if (rows[i] !== "system" && rows[i] !== "global") continue;
@@ -118,9 +119,15 @@ const fileSettings = async (cwd: string) => {
         ? NodePath.join(NodeOS.homedir(), value.slice(2))
         : value;
       if (!file || !NodePath.isAbsolute(file)) throw refusal(unsafe);
-      settings.push("-c", "core.attributesfile=" + file);
+      attributesFile = file;
     } else settings.push("-c", key + "=" + (value ?? "true"));
   }
+  if (!attributesFile) {
+    const config = process.env.XDG_CONFIG_HOME || NodePath.join(NodeOS.homedir(), ".config");
+    const file = NodePath.join(config, "git", "attributes");
+    if (await exists(file)) attributesFile = NodePath.resolve(file);
+  }
+  if (attributesFile) settings.push("-c", "core.attributesfile=" + attributesFile);
   return settings;
 };
 
@@ -294,7 +301,9 @@ export async function prepareLocalCheckout(target: LocalTarget) {
     throw refusal(unsafe);
   const version = (await git(root, ["--version"])).match(/git version (\d+)\.(\d+)/);
   if (!version || Number(version[1]) < 2 || (version[1] === "2" && Number(version[2]) < 40))
-    throw refusal("Install Git 2.40 or newer to add this build.");
+    throw refusal(
+      "This needs Git 2.40 or newer. On a Mac, update Command Line Tools in Software Update. On Linux, update Git with your distribution’s package manager. Then try again.",
+    );
   await git(root, ["check-ref-format", ref]);
   const resolve = async (cwd: string, ...args: string[]) =>
     (await git(cwd, ["rev-parse", "--path-format=absolute", ...args])).trimEnd();
