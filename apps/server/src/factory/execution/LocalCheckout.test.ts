@@ -297,3 +297,34 @@ it("honors global line endings and refuses filters from global attributes", asyn
   await applyLocalCheckout(target);
   expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("new\r\n");
 });
+
+it.each(["xdg", "home"])(
+  "checks the default %s attributes unless explicitly overridden",
+  async (source) => {
+    const { target, git, file, write, folder } = fixture();
+    vi.stubEnv("HOME", folder);
+    vi.stubEnv("XDG_CONFIG_HOME", source === "xdg" ? NodePath.join(folder, "xdg") : "");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", NodeOS.devNull);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    const dir = NodePath.join(folder, source === "xdg" ? "xdg" : ".config", "git");
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(dir, "attributes"), "app filter=lfs\n");
+    await expect(applyLocalCheckout(target)).rejects.toThrow(/filter.*app/);
+    expect(git("rev-parse", "main")).toBe(target.baseSha);
+    expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("old");
+    write("global", "[core]\n attributesFile = " + NodeOS.devNull + "\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", file("global"));
+    expect(await applyLocalCheckout(target)).toBe("landed");
+  },
+);
+
+it("explains how to update older Git installations", async () => {
+  const { target, folder } = fixture();
+  NodeFS.writeFileSync(NodePath.join(folder, "git"), "#!/bin/sh\necho 'git version 2.39.5'\n", {
+    mode: 0o755,
+  });
+  vi.stubEnv("PATH", folder + NodePath.delimiter + process.env.PATH);
+  await expect(applyLocalCheckout(target)).rejects.toThrow(
+    /2.40.*Mac.*Software Update.*Linux.*package manager/,
+  );
+});
