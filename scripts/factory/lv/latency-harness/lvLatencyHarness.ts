@@ -428,7 +428,7 @@ export const runLvLatencyHarness = async (
     gatewaysMod,
     streamPortMod,
     policyPortMod,
-    fakeEPortsMod,
+    fakeOpsPortsMod,
   ] = await Promise.all([
     importServerModule<{
       readonly runLiveViewingAuthMigrations: () => Effect.Effect<void, FactoryLiveViewingError>;
@@ -494,7 +494,7 @@ export const runLvLatencyHarness = async (
         ) => void;
         readonly layer: DynamicServiceLayer;
       };
-    }>(["factory", "e", "fakes", "FakeEPorts.ts"]),
+    }>(["factory", "ops", "fakes", "FakeOpsPorts.ts"]),
   ]);
 
   // 1. Start the REAL HMAC-authenticated loopback relay server from LiveViewingRelayService.
@@ -509,7 +509,7 @@ export const runLvLatencyHarness = async (
   const VIEWER_ID = SteeringAuthorId.make("viewer:lv2-harness");
   const SOURCE_ID = CaptureSourceId.make("display:lv2-harness");
 
-  const orgPolicy = fakeEPortsMod.makeFakeOrgRolePolicyPort();
+  const orgPolicy = fakeOpsPortsMod.makeFakeOrgRolePolicyPort();
   orgPolicy.setActorRoles(PROJECT_ID, OWNER_ID, ["owner"]);
   orgPolicy.setActorRoles(PROJECT_ID, VIEWER_ID, ["pm"]);
 

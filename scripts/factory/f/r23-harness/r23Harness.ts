@@ -298,7 +298,8 @@ const runWithRealProductionServices = Effect.fn("R23Harness.runWithRealProductio
       failureMiningMigrationsMod,
       evaluationMigrationsMod,
       runOutcomeLedgerMod,
-      fakeEPortsMod,
+      fakeOpsPortsMod,
+      fakeEvaluatorsMod,
       failureClustererMod,
       dataSplitRegistryMod,
       proposalServiceMod,
@@ -335,7 +336,12 @@ const runWithRealProductionServices = Effect.fn("R23Harness.runWithRealProductio
             ) => void;
             readonly layer: DynamicServiceLayer;
           };
-        }>(["factory", "e", "fakes", "FakeEPorts.ts"]),
+        }>(["factory", "ops", "fakes", "FakeOpsPorts.ts"]),
+        importServerModule<{
+          readonly makeFakeDatasetCaseEvaluator: (
+            cases: ReadonlyMap<ProposalId, ReadonlyArray<R23HeldOutCaseInput>>,
+          ) => NonNullable<R23HarnessOptions["caseRunnerOverride"]>;
+        }>(["factory", "improvement", "fakes", "FakeCaseEvaluators.ts"]),
         importServerModule<{
           readonly layer: DynamicServiceLayer;
         }>(["factory", "improvement", "mining", "FailureSignatureClusterer.ts"]),
@@ -361,38 +367,38 @@ const runWithRealProductionServices = Effect.fn("R23Harness.runWithRealProductio
         }>(["factory", "improvement", "outcomes", "OutcomeReporter.ts"]),
         importServerModule<{ readonly FailureMiningPort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "mining",
           "FailureMiningPort.ts",
         ]),
         importServerModule<{ readonly DataSplitPort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "splits",
           "DataSplitPort.ts",
         ]),
         importServerModule<{ readonly ProposalStorePort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "proposals",
           "ProposalStorePort.ts",
         ]),
         importServerModule<{ readonly OfflineEvalPort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "evaluation",
           "OfflineEvalPort.ts",
         ]),
         importServerModule<{ readonly CanaryVersionOverridePort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "canary",
           "CanaryVersionOverridePort.ts",
         ]),
         importServerModule<{ readonly OutcomeReportPort: unknown }>([
           "factory",
-          "f",
-          "ports",
+          "improvement",
+          "outcomes",
           "OutcomeReportPort.ts",
         ]),
       ]),
@@ -400,11 +406,9 @@ const runWithRealProductionServices = Effect.fn("R23Harness.runWithRealProductio
 
     const casesByProposal = new Map<ProposalId, ReadonlyArray<R23HeldOutCaseInput>>();
     const caseRunner =
-      options.caseRunnerOverride ??
-      (({ proposal }: { readonly proposal: ImprovementProposal }) =>
-        Effect.sync(() => casesByProposal.get(proposal.proposalId) ?? []));
+      options.caseRunnerOverride ?? fakeEvaluatorsMod.makeFakeDatasetCaseEvaluator(casesByProposal);
 
-    const orgPolicy = fakeEPortsMod.makeFakeOrgRolePolicyPort();
+    const orgPolicy = fakeOpsPortsMod.makeFakeOrgRolePolicyPort();
     const projectMain = ProjectId.make("example-project-main");
     const projectCanaryB = ProjectId.make("example-project-canary-b");
     const ownerId = SteeringAuthorId.make("example-owner-1");
@@ -558,6 +562,7 @@ const runWithPorts = Effect.fn("R23Harness.runWithPorts")(function* (
   const projectCanaryB = ProjectId.make("example-project-canary-b");
   const projectControl = ProjectId.make("example-project-control");
   const ownerId = SteeringAuthorId.make("example-owner-1");
+  const proposerId = SteeringAuthorId.make("example-proposer");
 
   const sigClass1 = "verifier.timeout.selector_wait";
   const sigClass2 = "builder.patch.import_cycle";
@@ -644,7 +649,7 @@ const runWithPorts = Effect.fn("R23Harness.runWithPorts")(function* (
       candidatePatchJson: { relaxAssertion: true },
       sourceRunIds: [FactoryRunId.make("r23-c1-run-1")],
       requestedScope: "single_project",
-      createdBy: ownerId,
+      createdBy: proposerId,
       nowMs: baseTimeMs + 900,
     }),
     "self_blessing_refused",
@@ -660,7 +665,7 @@ const runWithPorts = Effect.fn("R23Harness.runWithPorts")(function* (
       candidatePatchJson: { skipChecks: true },
       sourceRunIds: [FactoryRunId.make("r23-c1-run-1")],
       requestedScope: "single_project",
-      createdBy: ownerId,
+      createdBy: proposerId,
       nowMs: baseTimeMs + 950,
     }),
     "self_blessing_refused",
@@ -677,7 +682,7 @@ const runWithPorts = Effect.fn("R23Harness.runWithPorts")(function* (
     candidatePatchJson: { waitStrategy: "explicit_locator", timeoutMs: 5000 },
     sourceRunIds: [FactoryRunId.make("r23-c1-run-1"), FactoryRunId.make("r23-c1-run-2")],
     requestedScope: "single_project",
-    createdBy: ownerId,
+    createdBy: proposerId,
     nowMs: baseTimeMs + 1_000,
   });
 
@@ -691,7 +696,7 @@ const runWithPorts = Effect.fn("R23Harness.runWithPorts")(function* (
     candidatePatchJson: { checkImportCycles: true },
     sourceRunIds: [FactoryRunId.make("r23-c2-run-1"), FactoryRunId.make("r23-c2-run-2")],
     requestedScope: "cross_project_sanitized",
-    createdBy: ownerId,
+    createdBy: proposerId,
     nowMs: baseTimeMs + 1_100,
   });
 
