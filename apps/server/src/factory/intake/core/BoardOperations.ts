@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
-import { canRetryFeatureParent } from "../../features/FeatureRecovery.ts";
+import { featureParentRecovery } from "../../features/FeatureRecovery.ts";
 import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import type { WorkflowExecutionDelegate } from "../../workflows/WorkflowStarterPort.ts";
@@ -478,29 +478,29 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }) {
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
-      if (op.feature && op.intake === "failed") {
-        if (
-          !op.dispatchHold &&
-          !op.budgetHold &&
-          (yield* canRetryFeatureParent(sql, op.projectId, op.workItemId, resolveWorkflow))
-        ) {
-          op.restartable = op.kindEditable ? "start" : null;
-          op.stoppedStartAction = "retry";
-          op.run = "failed";
-          op.execution = "failed";
-          return op;
-        }
+      const parent =
+        op.feature && op.intake === "failed" && !op.dispatchHold && !op.budgetHold
+          ? yield* featureParentRecovery(sql, op.projectId, op.workItemId, resolveWorkflow)
+          : null;
+      if (parent === "retry") {
+        op.restartable = op.kindEditable ? "start" : null;
+        op.stoppedStartAction = "retry";
+        op.run = "failed";
+        op.execution = "failed";
+        return op;
       }
-      if (refused && !op.dispatchHold && !op.budgetHold) {
-        // Ticket prerequisites and access can be repaired in place. Only a changed
-        // effective workflow rules out rebuilding the ticket under this approval.
+      if ((refused || parent === "workflow_changed") && !op.dispatchHold && !op.budgetHold) {
         if (op.feature) {
-          if (refused !== "ticket" || !resolveWorkflow || !op.workflow || !workflowDigest)
-            return op;
-          const active = yield* resolveWorkflow(op.projectId, WorkflowDefId.make(op.workflow)).pipe(
-            Effect.orElseSucceed(() => Option.none()),
-          );
-          if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
+          if (!op.workflow || !workflowDigest) return op;
+          // Prerequisites and access can be repaired under the same workflow.
+          if (parent !== "workflow_changed") {
+            if (refused !== "ticket" || !resolveWorkflow) return op;
+            const active = yield* resolveWorkflow(
+              op.projectId,
+              WorkflowDefId.make(op.workflow),
+            ).pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
+          }
           if (
             getVersion &&
             workflowVersion &&

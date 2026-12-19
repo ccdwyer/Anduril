@@ -21,14 +21,19 @@ const stale = () =>
 
 // The caller rechecks this inside the outbox reset transaction. Ticket progress alone
 // cannot authorize a retry: it may describe a previous generation or a stale approval.
-export const canRetryFeatureParent = Effect.fn("FeatureRecovery.canRetryFeatureParent")(
+export const featureParentRecovery = Effect.fn("FeatureRecovery.featureParentRecovery")(
   function* (
     sql: SqlClient.SqlClient,
     projectId: ProjectId,
     workItemId: string,
     resolve?: WorkflowExecutionDelegate["resolveEffectiveVersion"],
   ) {
-    if (!resolve) return false;
+    if (
+      !resolve ||
+      (yield* buildsDecision(sql, projectId)) !== null ||
+      (yield* readInstalledControlMode(sql)) !== "open"
+    )
+      return null;
     const now = yield* Clock.currentTimeMillis;
     const [row] = yield* sql<{
       request_id: string;
@@ -68,18 +73,14 @@ export const canRetryFeatureParent = Effect.fn("FeatureRecovery.canRetryFeatureP
         AND (d.debit_pending=1 OR d.settled_at_ms IS NULL))
       AND NOT EXISTS (SELECT 1 FROM factory_candidate_manifests m JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
         WHERE m.correlation_id=c.correlation_id AND j.status IN ('pending','running'))`;
-    if (!row) return false;
-    const active = yield* resolve(projectId, WorkflowDefId.make(row.workflow_id));
-    if (
-      Option.isNone(active) ||
-      active.value.canonicalSha256 !== row.workflow_digest ||
-      active.value.definition.version !== row.workflow_version
-    )
-      return false;
+    if (!row) return null;
     yield* readManualApproval(sql, projectId, row.request_id, row.pm_actor_id);
-    return true;
+    const active = yield* resolve(projectId, WorkflowDefId.make(row.workflow_id));
+    if (Option.isNone(active)) return null;
+    if (active.value.canonicalSha256 !== row.workflow_digest) return "workflow_changed" as const;
+    return active.value.definition.version === row.workflow_version ? ("retry" as const) : null;
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => null),
 );
 
 export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(function* (
