@@ -47,6 +47,7 @@ const state = vi.hoisted(() => ({
   missingMethod: false,
   observation: undefined as FactoryGitHubObservation | undefined,
   remoteStatus: null as
+    | "running"
     | "merged"
     | "remote_unknown_parked"
     | "pr_blocked"
@@ -162,7 +163,10 @@ vi.mock(import("../../state/query"), async (original) => ({
       return {
         data: null,
         error: "Candidate manifest not found.",
-        failure: null,
+        failure: new FactoryExecutionError({
+          reason: "not_found",
+          message: "Candidate manifest not found.",
+        }),
         refresh: state.refresh,
       };
     }
@@ -1353,6 +1357,23 @@ describe("Candidate review from chat", () => {
     expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
+  it("waits for the builder but reports a missing build after completion", async () => {
+    reset();
+    state.remoteStatus = "running";
+    state.status = "missing";
+    state.unreadProof = true;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("The build is still running");
+    expect(screen.container.textContent).not.toMatch(
+      /Candidate manifest not found|Run not accepted|Blocked/i,
+    );
+    state.remoteStatus = null;
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("Candidate manifest not found");
+  });
+
   it.each([
     ["failed", "Workflow failed", "Check the failed step"],
     ["budget_exceeded", "Budget reached", "review the request spend"],

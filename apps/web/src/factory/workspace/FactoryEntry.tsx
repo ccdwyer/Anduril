@@ -339,6 +339,7 @@ export function ProjectOwnerCheck({
             environmentId={environmentId}
             setup={setup}
             roster={roster.data}
+            refreshing={roster.isPending}
             startRequestId={warn ? undefined : startRequestId}
             refresh={roster.refresh}
           />
@@ -354,7 +355,7 @@ type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 interface SetupProps {
   environmentId: EnvironmentId;
   setup: Setup;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }
 
 function WebVerifierSetup({
@@ -435,13 +436,14 @@ function WebVerifierSetup({
     return (
       <>
         {gt`Add a build script to package.json or a build.mjs file at the project root, then refresh.`}
-        <Button size="xs" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
+        <Button size="xs" variant="outline" onClick={() => refresh()}>{gt`Refresh`}</Button>
       </>
     );
   const busy = status === "saving" || status === "saved";
   const enable = async () => {
     if (busy) return;
     setStatus("saving");
+    let confirmed = false;
     try {
       const result = await saveConnection(registry, environmentId, {
         projectId,
@@ -452,18 +454,16 @@ function WebVerifierSetup({
         config: webPreset(webBuildCommand),
       });
       const saved = AsyncResult.isSuccess(result) && result.value.binding;
-      setStatus(
-        saved &&
-          saved.projectId === projectId &&
-          saved.pluginName === "factory.verifier.web" &&
-          saved.enabled
-          ? "saved"
-          : "failed",
-      );
+      confirmed =
+        !!saved &&
+        saved.projectId === projectId &&
+        saved.pluginName === "factory.verifier.web" &&
+        saved.enabled;
     } catch {
-      setStatus("failed");
+      // The write may have landed even if its reply was lost.
     }
-    refresh();
+    setStatus(confirmed ? "saved" : "failed");
+    refresh(confirmed);
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -493,12 +493,14 @@ function ProjectSetup({
   compact,
   environmentId,
   setup,
-  refresh,
+  refresh: reload,
+  refreshing,
   roster,
   startRequestId,
   inChat = false,
 }: SetupProps & {
   compact?: CompactSetup | undefined;
+  refreshing?: boolean;
   roster: FactoryRolesListProjectMembersResult;
   startRequestId: string | undefined;
   /** In a request chat: shown only while unfinished setup blocks queueing, and never opened for the viewer. */
@@ -531,6 +533,15 @@ function ProjectSetup({
   const confirmFirst = gt`Confirm ownership first.`;
   const assignOwner = projectOwner ? undefined : gt`Assign a project owner first.`;
   const panel = useRef<HTMLDetailsElement>(null);
+  const activated = useRef<{ id: string; control: HTMLElement } | null>(null);
+  const finished = useRef<{ id: string; control: HTMLElement; saved: boolean } | null>(null);
+  const refresh = (saved?: boolean) => {
+    if (saved !== undefined && activated.current) {
+      finished.current = { ...activated.current, saved };
+      activated.current = null;
+    }
+    reload();
+  };
   const [showAll, setShowAll] = useState(false);
   const linked = [
     "factory-products",
@@ -928,7 +939,8 @@ function ProjectSetup({
               environmentId={environmentId}
               projectId={setup.projectId}
               actorId={setup.actorId}
-              onPublished={refresh}
+              onPublished={() => refresh(true)}
+              onFailed={() => refresh(false)}
             />
           )}
           {author && (
@@ -1127,6 +1139,28 @@ function ProjectSetup({
     !pendingOwnership &&
     remaining.find((item) => !item.responsible && !item.waiting && item.needs !== false);
   const guided = simplified && !!nextStep;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Consume only the refresh requested by this save. Disabling its button can leave focus on the document.
+  useEffect(() => {
+    if (!finished.current || refreshing) return;
+    const { control, saved, id } = finished.current;
+    finished.current = null;
+    if (
+      !panel.current?.open ||
+      (document.activeElement !== document.body && document.activeElement !== control)
+    )
+      return;
+    if (!saved || !required.some((item) => item.id === id && item.ready)) {
+      control.focus();
+      return;
+    }
+    const request =
+      !remaining.length && startRequestId
+        ? document
+            .getElementById(startRequestId)
+            ?.querySelector<HTMLButtonElement>("button:enabled")
+        : null;
+    (request || panel.current.querySelector<HTMLElement>(guided ? "h3" : "summary"))?.focus();
+  });
   const manages = owner || globalOperator;
   const startable =
     !manages &&
@@ -1207,7 +1241,13 @@ function ProjectSetup({
       </summary>
       {guideOwner && nextStep && (
         <div className="clear-both flex items-center justify-between gap-2 pt-2">
-          {guided ? <h3 className="text-sm font-semibold">{nextStep.label}</h3> : <span />}
+          {guided ? (
+            <h3 tabIndex={-1} className="text-sm font-semibold">
+              {nextStep.label}
+            </h3>
+          ) : (
+            <span />
+          )}
           <Button
             size="xs"
             variant="ghost"
@@ -1237,6 +1277,14 @@ function ProjectSetup({
             <div
               key={label}
               id={id}
+              onClickCapture={(event) => {
+                const control =
+                  event.target instanceof Element &&
+                  event.target.closest<HTMLElement>("button,[role=switch]");
+                if (guided && control) {
+                  activated.current = { id, control };
+                }
+              }}
               className={
                 guided
                   ? item === nextStep

@@ -22,6 +22,9 @@ import {
 } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { isolationAvailable, runIsolated } from "./CandidateIsolation.ts";
 
+const decodePackage = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const decodeCheck = Schema.decodeUnknownSync(
   Schema.Struct({
     ...ProjectCheck.fields,
@@ -37,18 +40,94 @@ interface Job {
 const related =
   /(^|\/)(__tests__|tests?|specs?|e2e|cypress|__snapshots__)\/|(^|\/)(package-lock\.json|npm-shrinkwrap\.json|\.npmrc|\.eslintrc.*|tsconfig.*\.json|(?:jest|vitest|vite|playwright|eslint|cypress|babel)\.config\..+)$|\.(test|spec|snap)(\.|$)/i;
 
+const npmInput = /(^|\/)(package\.json|\.npmrc)$/i;
+const dependencyFields = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+  "peerDependenciesMeta",
+  "overrides",
+];
+
+function absentFile(error: NodeJS.ErrnoException) {
+  if (error.code === "ENOENT") return null;
+  throw error;
+}
+
+// npm reads configuration during both installation and execution. Only dependency choices
+// belong to the candidate. Never write through a link in the disposable checkout.
+const prepareRequiredCheck = Effect.fn("ProjectChecks.prepareRequired")(function* (
+  repo: string,
+  base: string,
+  copy: string,
+  changed: readonly string[],
+) {
+  const configs = new Set([
+    "package.json",
+    ".npmrc",
+    ...changed.filter((name) => npmInput.test(name)),
+  ]);
+  for (const name of configs) {
+    const entry = yield* runGitChecked(
+      repo,
+      ["--literal-pathspecs", "ls-tree", base, "--", name],
+      "inspect npm configuration",
+    );
+    if (entry && !/^100(?:644|755) blob /.test(entry))
+      return yield* Effect.fail("snapshot" as const);
+    const contents = entry
+      ? yield* runGitChecked(
+          repo,
+          ["cat-file", "blob", base + ":" + name],
+          "read npm configuration",
+        )
+      : undefined;
+    yield* Effect.tryPromise({
+      try: async () => {
+        const file = NodePath.join(copy, name);
+        const parent = NodePath.dirname(file);
+        if (!parent.startsWith(copy + NodePath.sep) && parent !== copy)
+          throw new Error("Invalid config path");
+        const manifest = NodePath.basename(name).toLowerCase() === "package.json";
+        if (manifest && contents === undefined) return;
+        const real = await NodeFSP.realpath(parent).catch(absentFile);
+        if (real === null && (manifest || contents === undefined)) return;
+        if (real !== parent) throw new Error("Invalid config folder");
+        if (manifest && contents !== undefined) {
+          const stat = await NodeFSP.lstat(file).catch(absentFile);
+          if (!stat) return;
+          if (!stat.isFile()) throw new Error("Invalid package manifest");
+          const pkg = { ...decodePackage(contents) };
+          const candidate = decodePackage(await NodeFSP.readFile(file, "utf8"));
+          for (const field of dependencyFields) {
+            if (Object.hasOwn(candidate, field)) pkg[field] = candidate[field];
+            else delete pkg[field];
+          }
+          await NodeFSP.writeFile(file, encode(pkg));
+          return;
+        }
+        await NodeFSP.rm(file, { force: true });
+        if (contents !== undefined) await NodeFSP.writeFile(file, contents, { flag: "wx" });
+      },
+      catch: () => "snapshot" as const,
+    });
+  }
+});
+
 export const runProjectCheck = Effect.fn("ProjectChecks.run")(
   function* (
-    root: string,
+    root: string | undefined,
     repo: string,
     base: string,
-    { script, head }: Pick<Job, "script" | "head">,
+    { script, head }: { script: FactoryCheckScript | "check" | "build"; head: string },
     {
+      requiredCommand,
       timeoutMs = 600_000,
       outputBytes = WEB_BUILD_OUTPUT_BYTES,
-    }: { timeoutMs?: number; outputBytes?: number } = {},
+    }: { requiredCommand?: string; timeoutMs?: number; outputBytes?: number } = {},
   ) {
-    const empty = { log: "", changed: [] as string[] };
+    const empty = { log: "", changed: [] as string[], changedCount: 0 };
     if (!/^[a-f0-9]{40,64}$/.test(head) || !/^[a-f0-9]{40,64}$/.test(base))
       return { ...empty, status: "snapshot" as const };
     const paths = yield* runGitChecked(
@@ -56,19 +135,41 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
       ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
       "compare checks",
     );
-    const scripts = yield* scriptsAt(repo, head).pipe(Effect.orElseSucceed(() => ({})));
-    const original = yield* scriptsAt(repo, base).pipe(Effect.orElseSucceed(() => ({})));
-    const changed = paths.split("\0").filter((name) => related.test(name));
-    if (encode(scripts) !== encode(original)) changed.unshift("package.json");
+    const scripts: Readonly<Record<string, string>> = yield* scriptsAt(repo, head).pipe(
+      Effect.orElseSucceed(() => ({})),
+    );
+    const original: Readonly<Record<string, string>> = yield* scriptsAt(repo, base).pipe(
+      Effect.orElseSucceed(() => ({})),
+    );
+    const files = paths.split("\0");
+    // Keep all manifests and npm settings visible even when test paths fill the preview.
+    const priority =
+      requiredCommand !== undefined
+        ? files.filter((name) => npmInput.test(name) || name === "package-lock.json")
+        : encode(scripts) !== encode(original)
+          ? ["package.json"]
+          : [];
+    const unique = [...new Set([...priority, ...files.filter((name) => related.test(name))])];
     const result = (status: ProjectCheck["status"], log = "") => ({
       status,
       log,
-      changed: [...new Set(changed.slice(0, 20).map((p) => p.slice(0, 240)))],
+      changed: unique.slice(0, Math.max(20, priority.length)).map((p) => p.slice(0, 240)),
+      changedCount: unique.length,
     });
     if (!present(scripts, script)) return result("missing");
+    if (
+      requiredCommand !== undefined &&
+      (!present(original, script) || original[script] !== requiredCommand)
+    )
+      return result("missing");
     if (!(yield* Effect.promise(isolationAvailable))) return result("isolation");
     const copy = yield* snapshotCandidate(repo, head, root).pipe(Effect.orElseSucceed(() => null));
     if (!copy) return result("snapshot");
+    if (
+      requiredCommand !== undefined &&
+      !(yield* Effect.isSuccess(prepareRequiredCheck(repo, base, copy, unique)))
+    )
+      return result("snapshot");
     const failure = yield* restoreWebDependencies(copy);
     if (failure) return result(/tool|PATH|install Node/i.test(failure.detail) ? "tool" : "restore");
     const output = yield* Effect.tryPromise({
@@ -109,7 +210,12 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     );
   },
   Effect.scoped,
-  Effect.orElseSucceed(() => ({ status: "snapshot" as const, changed: [], log: "" })),
+  Effect.orElseSucceed(() => ({
+    status: "snapshot" as const,
+    changed: [],
+    changedCount: 0,
+    log: "",
+  })),
 );
 
 export const readChecks = Effect.fn("ProjectChecks.read")(

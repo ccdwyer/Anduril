@@ -1,3 +1,4 @@
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Schema from "effect/Schema";
 import {
   AuthAccessWriteScope,
@@ -31,7 +32,8 @@ export function useTeamConnection(environmentId: EnvironmentId, disabled: boolea
   const managed = managedCapabilityDenial(useManagedPolicy(environmentId), "remoteClients", m);
   const desktop = !!window.desktopBridge && !isLocalEnvironmentDisabled() && canMaintain;
   const webOrigin = !window.desktopBridge && teamOrigin(window.location.origin);
-  const eligible = primary && canShare && !managed && (desktop || !!webOrigin);
+  const localAddress = !window.desktopBridge && isLocalLoopbackHost(window.location.hostname);
+  const eligible = primary && canShare && !managed && (desktop || !!webOrigin || localAddress);
   const [allowed, setAllowed] = useState<EnvironmentId>();
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A server with SSO requires an invitation bound to the recipient's existing sign-in.
@@ -51,7 +53,7 @@ export function useTeamConnection(environmentId: EnvironmentId, disabled: boolea
       .catch(() => {});
     return () => controller.abort();
   }, [eligible, environmentId]);
-  const available = eligible && allowed === environmentId;
+  const available = eligible && allowed === environmentId && !localAddress;
   const network = useEnvironmentQuery(
     available && desktop ? desktopNetworkAccessStateAtom : null,
     m,
@@ -96,6 +98,7 @@ export function useTeamConnection(environmentId: EnvironmentId, disabled: boolea
   };
   return {
     available,
+    explainLocalAddress: localAddress && eligible && allowed === environmentId && !disabled,
     origin,
     enable,
     status,

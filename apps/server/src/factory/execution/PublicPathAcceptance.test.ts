@@ -658,6 +658,7 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     home,
     sessionFor,
     repoPath,
+    git,
     restart,
     wdaPort,
     ...active,
@@ -1270,9 +1271,15 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       times: 40,
     }),
   );
-  const home = hostShellWord(yield* HostProcess.Platform, server.home);
+  const host = yield* HostProcess.Platform;
+  const home = hostShellWord(host, server.home);
+  const launcher =
+    (host === "win32" ? "& " : "") +
+    hostShellWord(host, process.execPath) +
+    " " +
+    hostShellWord(host, cli);
   const restart = (platform: "android" | "ios") =>
-    `anduril serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
+    `${launcher} serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
   assert.deepStrictEqual(readiness, {
     projectId,
     ...(starter
@@ -3005,6 +3012,26 @@ it.live.each(["ios", "android"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+// Seed a later owner choice without exposing the fourth choice on the public binding yet.
+function changeProduct(home: string, choice: "web" | "phone" | "both" | "other") {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"), {
+    timeout: 5000,
+  });
+  try {
+    db.prepare(
+      "INSERT OR REPLACE INTO factory_plugin_project_bindings(project_id,plugin_name,config_json,secret_bindings_json,updated_at_ms) VALUES(?,?,?,'{}',1)",
+    ).run(projectId, FACTORY_PRODUCTS_PLUGIN, JSON.stringify({ choice }));
+    if (choice === "other") {
+      db.prepare(
+        "INSERT OR REPLACE INTO factory_plugin_project_bindings(project_id,plugin_name,config_json,secret_bindings_json,updated_at_ms) VALUES(?,?,?,'{}',1)",
+      ).run(projectId, "factory.project-checks", '{"test":true}');
+      assert.isEmpty(db.prepare("SELECT 1 FROM factory_project_admissions").all());
+    }
+  } finally {
+    db.close();
+  }
+}
+
 // Submits "Secure checkout" from a PM chat in an Android project and waits for its verification.
 const verifyMobile = Effect.fn("PublicPath.verifyMobile")(function* (
   scenario: Extract<Scenario, `android${string}` | `ios${string}`>,
@@ -3013,7 +3040,10 @@ const verifyMobile = Effect.fn("PublicPath.verifyMobile")(function* (
 ) {
   const context = yield* setup(scenario, meta);
   const { server, pm, submit, requestId } = context;
+  const switchProduct = scenario === "android-crash" || scenario === "android-touch";
+  if (switchProduct) changeProduct(server.home, scenario === "android-touch" ? "both" : "phone");
   const { accepted, submission } = yield* submit("Secure checkout", undefined, requestId, platform);
+  if (switchProduct) changeProduct(server.home, "other");
   assert.deepStrictEqual(submission.targetPlatforms, [platform]);
   yield* Effect.raceFirst(
     Deferred.await(server.admissionFailed),
@@ -3632,7 +3662,9 @@ it.live.each([
 ] as const)("blocks approval and preview when $reason", ({ scenario, expected }, { task }) =>
   Effect.gen(function* () {
     const { server, pm, admin, submit, requestId } = yield* setup(scenario, task.meta);
+    changeProduct(server.home, "web");
     const { accepted, record } = yield* submit("Secure checkout");
+    changeProduct(server.home, "other");
     yield* Effect.raceFirst(
       Deferred.await(server.admissionFailed),
       waitForCommit(server.home, "intake", accepted.workItem.workItemId),
@@ -6295,6 +6327,7 @@ it.live.each(["feature-unknown", "feature-conflict", "feature-prerequisites"] as
       assert.isFalse(server.hasPr());
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
+
 it.live.each(["rollback", "resubmit"] as const)(
   "reports a workflow change between feature tickets and recovers after %s",
   (recovery, { task }) =>
@@ -6420,4 +6453,217 @@ it.live.each(["rollback", "resubmit"] as const)(
       yield* completed(requestId, workItemId);
       assert.lengthOf(server.providerReceipts(), 3);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each([
+  "passed",
+  "failed",
+  "no settings",
+  "missing script",
+  "pull request",
+  "phone first",
+  "phone later",
+] as const)("uses only frozen project commands for a scripts request: %s", (outcome, { task }) =>
+  Effect.gen(function* () {
+    const remote = outcome === "pull request";
+    const { server, pm, admin, submit, requestId, bindAndroid } = yield* setup(
+      remote ? "default" : "local-delivery",
+      task.meta,
+    );
+    const write = (name: string, text: string) =>
+      NodeFS.writeFileSync(NodePath.join(server.repoPath, name), text);
+    server.git("rm", "index.html", "build.mjs");
+    write(
+      "cli.mjs",
+      outcome === "missing script" ? "// remove test script\n// output: " : "// output: ",
+    );
+    write(
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          test: outcome === "failed" ? "exit 1" : "node --check cli.mjs",
+          lint: "node --check cli.mjs",
+        },
+      }),
+    );
+    write("package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: { "": {} } }));
+    server.git("add", ".");
+    server.git("commit", "-qm", "Use a command line tool");
+    if (remote) server.git("push", "origin", "main");
+    NodeFS.symlinkSync(
+      NodeFS.realpathSync(NodePath.join(NodePath.dirname(process.execPath), "npm")),
+      NodePath.join(server.home, "bin/npm"),
+    );
+    const db = new NodeSqlite.DatabaseSync(
+      NodePath.join(server.home, "userdata", "statev2.sqlite"),
+      { timeout: 5000 },
+    );
+    try {
+      const bind = db.prepare(
+        "INSERT OR REPLACE INTO factory_plugin_project_bindings(project_id,plugin_name,config_json,secret_bindings_json,updated_at_ms) VALUES(?,?,?,'{}',1)",
+      );
+      // The public product binding remains closed until the setup screen ships.
+      const product = db.prepare(
+        "SELECT * FROM factory_plugin_project_bindings WHERE project_id=? AND plugin_name=?",
+      );
+      const before = product.get(projectId, FACTORY_PRODUCTS_PLUGIN);
+      if (outcome === "phone first") yield* bindAndroid();
+      const rejection = yield* Effect.flip(
+        admin["factory.plugins.bindProject"]({
+          projectId,
+          pluginName: FACTORY_PRODUCTS_PLUGIN,
+          config: { choice: "other" },
+          expectedUpdatedAtMs: null,
+        }),
+      );
+      assert.equal(rejection._tag, "FactoryPluginError");
+      if (rejection._tag === "FactoryPluginError") assert.equal(rejection.reason, "invalid_config");
+      assert.deepEqual(product.get(projectId, FACTORY_PRODUCTS_PLUGIN), before);
+      if (outcome === "phone first") {
+        assert.match(rejection.message, /Android verification/);
+        return;
+      }
+      assert.match(rejection.message, /choice must be one of/);
+      bind.run(projectId, "factory.project.products", '{"choice":"other"}');
+      if (outcome !== "no settings")
+        bind.run(projectId, "factory.project-checks", '{"test":true,"lint":true}');
+      db.prepare(
+        "DELETE FROM factory_plugin_project_bindings WHERE plugin_name='factory.verifier.web'",
+      ).run();
+      if (outcome === "phone later") {
+        yield* bindAndroid();
+        const refused = yield* Effect.flip(submit("Secure checkout"));
+        assert.match(String(refused), /Android verification/);
+        assert.isEmpty(server.providerReceipts());
+        assert.isEmpty(db.prepare("SELECT 1 FROM factory_project_admissions").all());
+        return;
+      }
+      if (outcome === "no settings") {
+        const error = yield* Effect.flip(submit("Secure checkout"));
+        assert.match(String(error), /project check/i);
+        assert.isEmpty(server.providerReceipts());
+        return;
+      }
+      const { accepted } = yield* submit("Secure checkout");
+      if (outcome === "passed") yield* bindAndroid();
+      bind.run(projectId, "factory.project.products", '{"choice":"web"}');
+      bind.run(projectId, "factory.project-checks", "{}");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const review = yield* admin["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(
+        review.verification?.status,
+        outcome === "failed" || outcome === "missing script" ? "blocked" : "project_checks_passed",
+        JSON.stringify(review),
+      );
+      assert.isEmpty(db.prepare("SELECT 1 FROM factory_evidence_verdicts").all());
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open")!;
+      const approval = {
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("judge"),
+        action: "approve" as const,
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Read the change",
+        alternativesConsidered: ["Hold"],
+      };
+      yield* Effect.flip(admin["factory.decisions.decide"](approval));
+      const delivery = {
+        correlationId: correlation.correlationId,
+        title: "CLI",
+        summary: "CLI",
+        decisionId: gate.decisionId,
+        expectedHeadSha: manifest.headSha,
+        expectedBuildId: manifest.buildId,
+        expectedIntentRevision: gate.intentRevision,
+        baseBranch: "main",
+      };
+      yield* Effect.flip(admin["factory.execution.addLocal"](delivery));
+      if (outcome === "failed" || outcome === "missing script") {
+        assert.deepEqual(
+          review.projectJudgment?.commands.map((c) => c.status),
+          [outcome === "failed" ? "failed" : "missing", "passed"],
+        );
+        return;
+      }
+      const judgment = review.projectJudgment!;
+      assert.deepEqual(
+        judgment.commands.map((c) => c.command),
+        ["npm test", "npm run lint"],
+      );
+      const confirmations = judgment.criteria.map((c) => c.id);
+      assert.isNotEmpty(confirmations);
+      const judge = (candidateId: string, criterionIds: string[]) =>
+        admin["factory.decisions.decide"]({
+          ...approval,
+          projectJudgment: { candidateId, criterionIds },
+        });
+      yield* Effect.flip(judge("another", confirmations));
+      yield* Effect.flip(judge(manifest.candidateId, []));
+      yield* Effect.flip(judge(manifest.candidateId, [...confirmations, ...confirmations]));
+      yield* Effect.flip(
+        pm["factory.decisions.decide"]({
+          ...approval,
+          projectJudgment: { candidateId: manifest.candidateId, criterionIds: confirmations },
+        }),
+      );
+      yield* Effect.flip(
+        admin["factory.preview.publish"]({
+          requestId,
+          verifiedCandidateId: manifest.candidateId,
+        }),
+      );
+      const replaceHead = db.prepare(
+        "UPDATE factory_project_results SET head=? WHERE candidate_id=?",
+      );
+      replaceHead.run(server.baseSha, manifest.candidateId);
+      const stale = yield* admin["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(stale.verification?.status, "stale");
+      assert.isUndefined(stale.projectJudgment);
+      yield* Effect.flip(judge(manifest.candidateId, confirmations));
+      replaceHead.run(manifest.headSha, manifest.candidateId);
+      const judged = yield* judge(manifest.candidateId, confirmations);
+      assert.strictEqual(judged.decision.decidedBy, owner);
+      assert.isTrue((yield* judge(manifest.candidateId, confirmations)).duplicate);
+      yield* Effect.flip(judge(manifest.candidateId, []));
+      const recorded = yield* admin["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(recorded.projectJudgment?.confirmed?.actor, owner);
+      assert.isAbove(recorded.projectJudgment?.confirmed?.atMs ?? 0, 0);
+      yield* waitForCommit(server.home, "approval", gate.decisionId);
+      assert.isEmpty(db.prepare("SELECT 1 FROM factory_run_outcomes").all());
+      replaceHead.run(server.baseSha, manifest.candidateId);
+      yield* Effect.flip(admin["factory.execution.addLocal"](delivery));
+      replaceHead.run(manifest.headSha, manifest.candidateId);
+      if (remote) {
+        const { correlation: opened } = yield* admin["factory.execution.openPr"]({
+          ...delivery,
+          expectedPrHost: "fixture.invalid",
+        });
+        assert.strictEqual(opened.prHeadSha, manifest.headSha);
+        const body = NodeFS.readFileSync(NodePath.join(server.home, "origin.git/pr.json"), "utf8");
+        assert.include(body, "npm test, npm run lint");
+        assert.include(body, "A person judged the criteria individually");
+        assert.notInclude(body, "Verified Evidence");
+        return;
+      }
+      const added = yield* admin["factory.execution.addLocal"](delivery);
+      assert.strictEqual(added.correlation.mergeCommitSha, manifest.headSha);
+    } finally {
+      db.close();
+    }
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

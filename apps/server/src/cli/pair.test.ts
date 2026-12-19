@@ -591,6 +591,7 @@ describe("t3 pair", () => {
           const plain = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
           assert.equal(latestPairingLink(baseDir)?.subject, "one-time-token");
           assert.include(plain, "pair --first-owner");
+          assert.include(plain, "pair --first-owner --base-dir");
           yield* captureStdout(
             runCli([
               "pair",

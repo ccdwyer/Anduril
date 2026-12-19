@@ -33,7 +33,7 @@ export interface DecisionRecordDrawerProps {
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
   readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
   /** Replaces the read-only line; null hides it while the viewer is unknown. */
-  readonly readOnlyNote?: string | null | undefined;
+  readonly readOnlyNote?: (decision: DecisionRecordView) => string | null | undefined;
 }
 
 function decisionStateLabel(decision: DecisionRecordView, gt: Translate): string {
@@ -191,6 +191,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
             const key = draftKey(decision);
             const previous = decision.supersedes ? byId.get(decision.supersedes) : undefined;
             const pending = isPending(decision);
+            const note = props.readOnlyNote?.(decision);
             const canApprove =
               pending &&
               decision.permittedActions.includes("approve") &&
@@ -323,9 +324,9 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       </div>
                     ) : null}
 
-                    {pending && !canApprove && !canReject && props.readOnlyNote !== null ? (
+                    {pending && !canApprove && !canReject && note !== null ? (
                       <p className="text-muted-foreground">
-                        {props.readOnlyNote ??
+                        {note ??
                           gt`Read only. Ask an authorized project approver to review this revision.`}
                       </p>
                     ) : null}

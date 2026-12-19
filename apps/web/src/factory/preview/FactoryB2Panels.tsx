@@ -9,6 +9,7 @@ import {
   type FactoryEvidenceGetRunReportResult,
   type FactoryRequestId,
   FactoryRunId,
+  FactoryExecutionError,
   FactorySnapshotError,
   isChatReleaseDecisionId,
   meetsGateRole,
@@ -51,6 +52,7 @@ import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot"
 import { PreviewCardList, type PreviewRevisionContext } from "./PreviewCardList";
 import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc";
 
+const isExecutionError = Schema.is(FactoryExecutionError);
 const isSnapshotError = Schema.is(FactorySnapshotError);
 
 function checkReportedProof(
@@ -191,9 +193,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     }),
   );
 
+  const decisionsQuery = useEnvironmentQuery(
+    factoryDecisionEnvironment.listForRequest({
+      environmentId,
+      input: { requestId },
+    }),
+  );
+
+  const hasDecision =
+    projectId !== null &&
+    decisionsQuery.data?.decisions.some(
+      (d) => d.state === "open" && d.requestId === requestId && d.project === projectId,
+    );
   const currentReview = props.reviewOpen && projectId !== null;
   const runs = useEnvironmentQuery(
-    currentReview
+    currentReview || hasDecision
       ? factoryExecutionEnvironment.getCorrelation({ environmentId, input: { requestId } })
       : null,
   );
@@ -209,6 +223,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       : null,
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
+  const building =
+    matchesRequest &&
+    correlation.status === "running" &&
+    !correlation.pendingDelivery &&
+    !candidate &&
+    (!candidates.error ||
+      (isExecutionError(candidates.failure) && candidates.failure.reason === "not_found"));
   const selectedRun =
     runId ??
     (matchesRequest && correlation.interpretedRunId
@@ -290,26 +311,19 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         }),
   );
 
-  const decisionsQuery = useEnvironmentQuery(
-    factoryDecisionEnvironment.listForRequest({
-      environmentId,
-      input: { requestId },
-    }),
-  );
-
   const actor = useEnvironmentQuery(
     props.reviewOpen || snapshotsQuery.data || decisionsQuery.data?.decisions.length
       ? factoryRolesEnvironment.whoami({ environmentId, input: {} })
       : null,
   );
   const viewer = actor.error ? null : actor.data?.principal;
-  const principal = props.reviewOpen ? viewer : null;
+  const principal = props.reviewOpen || hasDecision ? viewer : null;
   const snapshotAllowed = useAtomValue(
     factorySnapshotEnvironment.setProjectConfig.permissionAtom(environmentId),
   );
   const roles = projectId ? (principal?.rolesByProject[projectId] ?? []) : [];
   const projectAccess = useEnvironmentQuery(
-    props.reviewOpen && projectId && principal?.actorId
+    projectId && principal?.actorId
       ? factoryRolesEnvironment.listProjectMembers({
           environmentId,
           input: { projectId, readinessFor: principal.actorId },
@@ -337,19 +351,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       roles.includes("gate_approver") ||
       roles.includes("owner"));
 
-  const viewerRoles = projectId ? (viewer?.rolesByProject[projectId] ?? []) : [];
-  // "Read only" is a claim about this viewer, so it waits until the viewer is known.
-  const readOnlyNote = !viewer
-    ? null
-    : !props.reviewOpen &&
-        (viewer.globalOperator ||
-          viewerRoles.includes("owner") ||
-          viewerRoles.includes("pm") ||
-          viewerRoles.includes("gate_approver"))
-      ? gt`Open Review build to approve or reject this revision.`
-      : undefined;
-
-  const releaseOwner =
+  const reviewOwner =
     principal?.globalOperator ||
     (roles.includes("owner") &&
       projectAccess.data?.members?.some(
@@ -359,6 +361,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           member.roles.includes("owner"),
       ));
 
+  const releaseOwner = props.reviewOpen && reviewOwner;
   // Snapshots someone may not read are left out rather than offered for retry.
   const snapshotsRefused =
     isSnapshotError(snapshotsQuery.failure) && snapshotsQuery.failure.reason === "not_permitted";
@@ -678,7 +681,32 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
 
   const drawer: DecisionRecordDrawerProps = {
     decisions,
-    readOnlyNote,
+    readOnlyNote: (decision) => {
+      if (!viewer) return null;
+      if (props.reviewOpen) return undefined;
+      if (projectAccess.isPending || projectAccess.error) return null;
+      if (!canApprove) return undefined;
+      if (
+        isChatReleaseDecisionId(decision.decisionId) &&
+        String(decision.sourceThreadId) === String(decision.requestId) &&
+        !reviewOwner
+      )
+        return undefined;
+      if (
+        currentCandidate &&
+        job === "failed" &&
+        decision.project === projectId &&
+        decision.requestId === requestId &&
+        (!isChatReleaseDecisionId(decision.decisionId) ||
+          decision.decisionId === chatReleaseDecisionId(candidate.runId)) &&
+        decision.intentRevision === correlation.intentRevision &&
+        decision.build === candidate.buildId &&
+        decision.headRevision === candidate.headSha &&
+        decision.permittedActions.includes("reject")
+      )
+        return gt`Checks failed. Open Review build to see what failed or reject this build.`;
+      return gt`Open Review build to see the checks and available actions.`;
+    },
     canDecide: (decision, action) => {
       const namedRelease = isChatReleaseDecisionId(decision.decisionId);
       // Approving a card that binds a build approves that build; a waiver approves an exception.
@@ -693,6 +721,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         return false;
       if (action === "reject") return true;
       return (
+        !!props.reviewOpen &&
         !!verifiedReport &&
         decision.project === projectId &&
         decision.requestId === requestId &&
@@ -705,6 +734,19 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     ...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {}),
   };
 
+  // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
+  const shownReport =
+    report && proofWithdrawn && !verifiedReport
+      ? checkReportedProof(
+          {
+            ...report,
+            verdicts: report.verdicts.map((record) =>
+              record.verdict === "pass" ? { ...record, valid: false } : record,
+            ),
+          },
+          undefined,
+        )
+      : report;
   const evidence = (
     <>
       {previewsQuery.error ? (
@@ -744,17 +786,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </div>
       ) : null}
 
-      {report !== null &&
+      {shownReport !== null &&
+      !building &&
+      !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
       !(
         currentCandidate &&
-        (job === "pending" || job === "running" || (proofSettling && !report.acceptance.accepted))
+        (job === "pending" ||
+          job === "running" ||
+          (proofSettling && !shownReport.acceptance.accepted))
       ) ? (
         <VerdictSummaryTable
-          key={JSON.stringify([reviewerKey, effectiveRunId, report.acceptance.intentRevision])}
-          criteria={report.criteria}
-          verdicts={report.verdicts}
-          accounting={report.accounting}
-          acceptance={report.acceptance}
+          key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
+          criteria={shownReport.criteria}
+          verdicts={shownReport.verdicts}
+          accounting={shownReport.accounting}
+          acceptance={shownReport.acceptance}
           canGrantException={props.reviewOpen ? canApprove : canOperate}
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
@@ -817,6 +863,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           requestId={requestId}
           drawer={drawer}
           evidence={evidence}
+          building={building}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
           canDeliverFor={(role) =>
             operateAllowed &&

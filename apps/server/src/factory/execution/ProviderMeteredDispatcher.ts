@@ -46,6 +46,8 @@ import {
 import { type StepHandler, StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import { checkDetachedBudget, detachedBudgetRefusal } from "../workflows/DetachedTaskBudget.ts";
 import { checkProjectBuildTool } from "../roles/ProjectReadiness.ts";
+import { projectAdmissionBase } from "./ProjectJudgment.ts";
+import { isolationAvailable, isolationProblem } from "../verification/CandidateIsolation.ts";
 import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
 import { readSavedBuilderModel } from "./BuilderModel.ts";
 import { defaultModelUnsetMessage } from "./MemberProviders.ts";
@@ -1776,12 +1778,27 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           ).pipe(Effect.mapError(setupError)));
         // Reservation and launch both use the ledger's lease check. Retain the
         // typed refusal across that boundary for approval recovery.
+        const admittedBase =
+          candidate &&
+          corr.pmThreadId === corr.requestId &&
+          Option.isSome(sql) &&
+          (yield* projectAdmissionBase(
+            sql.value,
+            projectId,
+            requestId,
+            corr.intentRevision,
+            corr.criteriaHash,
+          ));
+        if (admittedBase && !(yield* Effect.promise(isolationAvailable)))
+          return yield* setupError({ message: isolationProblem });
         let hold: VerifierSetupHold | undefined;
         const verifyTargets = (checkComputer: boolean) =>
           candidate
             ? requireMobileVerifiers(projectId, targets, sql, checkComputer).pipe(
                 Effect.andThen(
-                  targets.includes("web") ? requireWebVerifier(projectId, sql) : Effect.void,
+                  !admittedBase && targets.includes("web")
+                    ? requireWebVerifier(projectId, sql)
+                    : Effect.void,
                 ),
                 Effect.mapError(VerifierSetupHold.fromRefusal),
                 Effect.tapError((error) =>
@@ -1795,7 +1812,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const verifySettings = verifyTargets(false);
         const verifyComputer = verifyTargets(true);
         yield* verifyComputer;
-        if (candidate && targets.includes("web")) {
+        if (candidate && !admittedBase && targets.includes("web")) {
           const tool = Option.isSome(sql)
             ? yield* checkProjectBuildTool(projectId, sql.value)
             : "node";
@@ -2062,6 +2079,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   "Missing project-bound worktree, lease service or correlation.",
                 );
               }
+              if (admittedBase && preparedBaseSha !== admittedBase)
+                return yield* leaseFailure(
+                  "The base branch changed after you chose the project checks. Start a new request.",
+                );
               // A saved path (including one recovered from a manifest) is only a hint.
               // Verify the current checkout and its private Git marker under the active lease.
               const verifyWorkspace = worktreeCoordinator

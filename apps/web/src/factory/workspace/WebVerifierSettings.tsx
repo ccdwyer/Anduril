@@ -23,7 +23,7 @@ export function WebVerifierSettings({
 }: {
   environmentId: EnvironmentId;
   setup: Setup;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -45,9 +45,9 @@ export function WebVerifierSettings({
     typeof schema?.properties === "object" &&
     schema.properties !== null &&
     "buildOutputDir" in schema.properties;
-  const reload = () => {
+  const reload = (saved?: boolean) => {
     query.refresh();
-    refresh();
+    refresh(saved);
   };
   if (query.error || !binding || binding.updatedAtMs !== setup.webBindingUpdatedAtMs)
     return query.isPending ? (
@@ -55,7 +55,7 @@ export function WebVerifierSettings({
     ) : (
       <>
         {gt`Could not check the web preset. Refresh or contact the server administrator.`}
-        <Button size="xs" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+        <Button size="xs" variant="outline" onClick={() => reload()}>{gt`Refresh`}</Button>
       </>
     );
 
@@ -104,14 +104,14 @@ export function WebVerifierSettings({
         next.updatedAtMs > updatedAtMs
       ) {
         cancel();
-        reload();
+        reload(true);
         return;
       }
     } catch {
       // Reported below; the write may still have landed, so the refresh shows what is saved.
     }
     setStatus("failed");
-    reload();
+    reload(false);
   };
   const savedRecipe = recipes.find((recipe) => recipe === savedCommand);
   return (

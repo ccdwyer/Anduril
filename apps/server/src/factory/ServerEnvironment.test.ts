@@ -40,6 +40,9 @@ it("points web checks at the same home using the server's launch mode", () => {
   ).toBe(
     "anduril serve --android-checks --web-checks --ios-checks --base-dir '/custom home' --host 127.0.0.1 --port 4532 --no-lan",
   );
+  expect(
+    checksCommand(false, "linux", undefined, "ios", ["web"], undefined, "node dist/bin.mjs"),
+  ).toBe("node dist/bin.mjs serve --ios-checks --web-checks");
   expect(checksCommand(true, "darwin", undefined, "ios", ["web"])).toBe("anduril up --ios-checks");
   expect(checksCommand(false, "linux")).toBe("anduril serve --web-checks");
   expect(checksCommand(true, "darwin", "/custom home")).toBe(

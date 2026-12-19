@@ -448,7 +448,22 @@ export const RetryProjectCheck = Schema.Struct({
   script: FactoryCheckScript,
 });
 export type RetryProjectCheck = typeof RetryProjectCheck.Type;
+export const ProjectJudgment = Schema.Struct({
+  criteria: Schema.Array(
+    Schema.Struct({ id: Schema.String, title: Schema.String, expectation: Schema.String }),
+  ),
+  commands: Schema.Array(
+    Schema.Struct({
+      command: Schema.String,
+      status: ProjectCheck.fields.status,
+      changed: Schema.Array(Schema.String),
+      changedCount: Schema.Int,
+    }),
+  ),
+  confirmed: Schema.optionalKey(Schema.Struct({ actor: Schema.String, atMs: Schema.Number })),
+});
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
+  projectJudgment: Schema.optionalKey(ProjectJudgment),
   projectChecks: Schema.optional(Schema.Array(ProjectCheck)),
   /** A folder name, null for a closed branch, or omitted if the location is unknown. */
   checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),

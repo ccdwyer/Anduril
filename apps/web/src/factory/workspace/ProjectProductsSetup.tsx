@@ -21,7 +21,7 @@ export function ProjectProductsSetup({
 }: {
   environmentId: EnvironmentId;
   roster: FactoryRolesListProjectMembersResult;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
   editable: boolean;
   webHold: boolean;
 }) {
@@ -95,7 +95,7 @@ export function ProjectProductsSetup({
       setPicked(undefined);
       setEditing(false);
     }
-    refresh();
+    refresh(saved);
   };
   return (
     <fieldset disabled={status === "saving"} className="flex flex-wrap items-center gap-2">

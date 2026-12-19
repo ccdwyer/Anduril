@@ -4554,6 +4554,7 @@ describe("GitHubPrDeliveryService", () => {
     "running",
     "failed",
     "blocked",
+    "project_checks_passed",
     "blocked: no acceptance criteria",
     "superseded",
     "verified for an older candidate",

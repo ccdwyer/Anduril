@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthStandardClientScopes,
+  AuthSessionId,
   EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
@@ -11,6 +12,8 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { BrowserSignOutButton } from "./BrowserSignOutButton";
+import { confirmDialogsFor } from "../../confirmDialog";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
@@ -150,6 +153,71 @@ describe("PairingClientsList", () => {
   );
   const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
     render(list(options));
+
+  it("offers browser sign-out only on this session without administrative revoke access", async () => {
+    const dialogs = confirmDialogsFor(window);
+    using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
+    using request = vi
+      .spyOn(window, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          authenticated: true,
+          sessionId: "current",
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "session",
+          },
+        }),
+      );
+    const props = list({ endpointUrl: null, shareOpen: false }).props;
+    const current = {
+      ...pairingLink,
+      sessionId: AuthSessionId.make("current"),
+      current: true,
+      connected: true,
+      method: "browser-session-cookie" as const,
+      client: { deviceType: "desktop" as const },
+      issuedAt: pairingLink.createdAt,
+      lastConnectedAt: null,
+    };
+    await using screen = await render(
+      <PairingClientsList
+        {...props}
+        canRevoke={false}
+        clientSessions={[
+          current,
+          { ...current, sessionId: AuthSessionId.make("other"), current: false },
+        ]}
+        signOutButton={
+          <BrowserSignOutButton environmentId={localId} sessionId={current.sessionId} />
+        }
+      />,
+    );
+    await screen.getByRole("button", { name: "Sign out of this browser" }).click();
+    expect(dialogs.read()).toMatchObject({
+      status: "confirming",
+      initialFocus: "cancel",
+      message: expect.stringContaining("pair --recover-owner"),
+    });
+    dialogs.respond(dialogs.read(), false);
+    dialogs.completeClose(dialogs.read());
+    expect(request).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Sign out of this browser" }).click();
+    dialogs.respond(dialogs.read(), true);
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Could not confirm sign-out. Reload this page and try again.");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      screen
+        .getByRole("button", { name: "Revoke", exact: true })
+        .all()
+        .every((button) => button.element().hasAttribute("disabled")),
+    ).toBe(true);
+  });
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);

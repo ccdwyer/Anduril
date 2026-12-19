@@ -87,6 +87,7 @@ const state = vi.hoisted(() => ({
   ownerId: "olivia",
   ownerDisplayName: "Olivia",
   setupActor: "alice",
+  publishStep: "",
   workflowVersion: null as number | "unavailable" | null,
   webBuild: "missing" as string,
   products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
@@ -179,6 +180,7 @@ function setup(role = "owner") {
   state.ownerId = "olivia";
   state.ownerDisplayName = "Olivia";
   state.setupActor = "alice";
+  state.publishStep = "";
   state.workflowVersion = null;
   state.webBuild = "missing";
   state.products = undefined;
@@ -232,6 +234,25 @@ function setup(role = "owner") {
   state.remoteBuilder = false;
   state.modelChoices = undefined;
 }
+vi.mock(import("../authoring/IntakeStarter"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    PublishRecommendedWorkflow: (props) =>
+      state.publishStep ? (
+        <button
+          onClick={() => {
+            state.workflowVersion = 1;
+            props.onPublished();
+          }}
+        >
+          {state.publishStep}
+        </button>
+      ) : (
+        <real.PublishRecommendedWorkflow {...props} />
+      ),
+  };
+});
 vi.mock(import("./connectionRpc"), async (original) => {
   const rpc = await original();
   const { Atom } = await import("effect/reactivity");
@@ -2866,6 +2887,93 @@ it("counts the on-demand local worker as capacity on a one-machine setup", async
   expect(row.textContent).not.toContain("Capacity is still unknown");
   expect(summary.textContent).toContain("11/11");
 });
+
+it.each([
+  ["en", "Project setup", "Turn on the browser check", "Default workflow", "browser"],
+  ["en", "Project setup", "Publish recommended workflow", "Builds switched on", "workflow"],
+  ["de", "Projekteinrichtung", "Browserprüfung einschalten", "Standardworkflow", "browser"],
+  ["ja", "プロジェクト設定", "おすすめのワークフローを公開", "ビルドがオン", "workflow"],
+] as const)(
+  "keeps keyboard focus in guided setup in %s after %s / %s",
+  async (locale, title, name, next, step) => {
+    readyProject();
+    state.maintain = true;
+    state.workflowVersion = null;
+    state.execution = false;
+    if (step === "browser") {
+      state.webBuild = "missing";
+      state.save.mockImplementationOnce((_registry, _environment, input) => {
+        state.webBuild = "configured";
+        return AsyncResult.success({ binding: input });
+      });
+    } else state.publishStep = name;
+    await using screen = await render(setupBoard(), { locale });
+    const control = screen.getByRole("button", { name });
+    await expect.element(screen.getByText(title)).toBeVisible();
+    const checklist = screen.getByText(title).element().closest("details")!;
+    if (!checklist.open) await userEvent.click(screen.getByText(title));
+    control.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(next));
+    await userEvent.keyboard("{Tab}");
+    expect(checklist.contains(document.activeElement)).toBe(true);
+  },
+);
+
+it("returns focus to a failed save and ignores a teammate completing that step", async () => {
+  readyProject();
+  state.maintain = true;
+  state.webBuild = "missing";
+  state.execution = false;
+  const pending = Promise.withResolvers<unknown>();
+  state.save.mockReturnValueOnce(pending.promise);
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup");
+  await expect.element(summary).toBeVisible();
+  if (!summary.element().closest("details")!.open) await summary.click();
+  const button = screen.getByRole("button", { name: "Turn on the browser check" });
+  button.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button).toBeDisabled();
+  pending.reject(new Error("offline"));
+  await expect.element(screen.getByText(/Save unconfirmed/)).toBeVisible();
+  await expect.element(button).toHaveFocus();
+  state.webBuild = "configured";
+  await act(state.change);
+  expect(document.activeElement?.tagName).not.toBe("H3");
+});
+
+it.each([true, false])(
+  "finishes setup at New request unless focus moved away (moved: %s)",
+  async (moved) => {
+    readyProject();
+    state.maintain = true;
+    state.execution = false;
+    const pending = Promise.withResolvers<unknown>();
+    state.save.mockReturnValueOnce(pending.promise);
+    await using screen = await render(
+      <>
+        <input aria-label="Draft" />
+        {setupBoard()}
+      </>,
+    );
+    const summary = screen.getByText("Project setup");
+    await expect.element(summary).toBeVisible();
+    if (!summary.element().closest("details")!.open) await summary.click();
+    const toggle = screen.getByRole("switch");
+    toggle.element().focus();
+    await userEvent.keyboard(" ");
+    expect(state.save).toHaveBeenCalledOnce();
+    const field = screen.getByRole("textbox", { name: "Draft" });
+    if (moved) await userEvent.fill(field, "typing");
+    state.execution = true;
+    pending.resolve(AsyncResult.success({ enabled: true, serverAllowed: true }));
+    await expect.element(screen.getByText(/Ready to build/).first()).toBeVisible();
+    const request = screen.container.querySelector("#factory-new-request button");
+    expect(request).not.toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(moved ? field.element() : request));
+  },
+);
 
 it("tells an owner how to publish the default workflow and names their next setup step", async () => {
   readyProject();

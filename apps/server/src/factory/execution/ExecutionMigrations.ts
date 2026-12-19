@@ -662,6 +662,21 @@ const FACTORY_EXECUTION_MIGRATIONS = {
  PRIMARY KEY(candidate_id,script))`;
     yield* sql`CREATE INDEX factory_project_checks_pending ON factory_project_checks(status)`;
   }),
+  "34_ProjectJudgment": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_project_admissions (
+      request_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision INTEGER NOT NULL,
+      criteria_hash TEXT NOT NULL, base_sha TEXT NOT NULL, plan TEXT NOT NULL
+    )`;
+    yield* sql`CREATE TABLE factory_project_results (
+      candidate_id TEXT PRIMARY KEY, head TEXT NOT NULL, build_id TEXT NOT NULL,
+      revision INTEGER NOT NULL, commands TEXT NOT NULL
+    )`;
+    yield* sql`CREATE TABLE factory_project_judgments (
+      decision_id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL UNIQUE, actor TEXT NOT NULL,
+      at_ms INTEGER NOT NULL, criteria TEXT NOT NULL
+    )`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

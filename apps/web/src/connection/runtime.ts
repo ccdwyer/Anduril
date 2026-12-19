@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { resolveInitialServerAuthGateState } from "../environments/primary/auth";
+import { isHostedStaticApp } from "../hostedPairing";
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
@@ -85,11 +87,23 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
 const layerForPage = Layer.unwrap(
-  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
-  ),
+  Effect.gen(function* () {
+    if (isGuestPage())
+      return yield* Effect.die(new Error("The guest page has no environment connection."));
+    // App services start before the router. Pairing reloads the page once a session exists.
+    if (
+      window.location.pathname === "/pair" &&
+      !window.location.hash &&
+      (!window.location.search || window.location.search === "?cleanup=incomplete") &&
+      !window.desktopBridge &&
+      !isHostedStaticApp() &&
+      !isLocalEnvironmentDisabled()
+    ) {
+      const gate = yield* Effect.promise(resolveInitialServerAuthGateState);
+      if (gate.status !== "authenticated") return yield* Effect.die(new Error("Signed out"));
+    }
+    return layerConnection;
+  }),
 );
 
 export const connectionAtomRuntime: Atom.AtomRuntime<

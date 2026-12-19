@@ -238,11 +238,13 @@ export function PublishRecommendedWorkflow({
   projectId,
   actorId,
   onPublished,
+  onFailed,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId: string;
   onPublished: () => void;
+  onFailed?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -256,7 +258,7 @@ export function PublishRecommendedWorkflow({
     if (busy || drafts.isPending) return;
     setBusy(true);
     setError(undefined);
-    await (async () => {
+    const published = await (async () => {
       const starter = createIntakeWorkflow(projectId);
       const digest = workflowDefinitionDigest(starter);
       const existing = (drafts.data?.drafts ?? []).filter(
@@ -307,7 +309,7 @@ export function PublishRecommendedWorkflow({
         reviewedDryRunId,
       );
       drafts.refresh();
-      if (outcome.status === "published") onPublished();
+      if (outcome.status === "published") return true;
       else if (outcome.status === "unconfirmed")
         setError(
           gt`Could not confirm the version change. Check the active version before retrying.`,
@@ -319,6 +321,8 @@ export function PublishRecommendedWorkflow({
       else setError(cause instanceof Error ? cause.message : gt`Action failed`);
     });
     setBusy(false);
+    if (published) onPublished();
+    else onFailed?.();
   };
   return (
     <span ref={mounted} className="inline-flex flex-wrap items-center gap-2">
