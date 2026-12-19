@@ -480,6 +480,7 @@ export interface LayeredNode {
   /** Has text, or draws something such as an image or a spinner. */
   readonly content: boolean;
   readonly spinner: boolean;
+  readonly foreign?: boolean | undefined;
   readonly devOverlay: boolean;
   readonly text: string;
 }
@@ -563,9 +564,9 @@ export function underLaterLayers(
   }
   // Android can hoist the children beside their container. Look through the entire
   // remaining draw order so a busy control on a page with content is not a loading screen.
-  const lastContent = nodes.findLastIndex((node) => node.visible && node.content);
+  const lastContent = nodes.findLastIndex((node) => node.visible && !node.foreign && node.content);
   const lastNonSpinner = nodes.findLastIndex(
-    (node) => node.visible && node.content && !node.spinner,
+    (node) => node.visible && !node.foreign && node.content && !node.spinner,
   );
   const covered = new Map<number, MobileLayer>();
   let pixels: ReturnType<typeof decodePng> | null = null;
@@ -583,7 +584,7 @@ export function underLaterLayers(
       const whole = spans(over.frame);
       const contentAfter = lastContent > end[later]!;
       if (over.devOverlay && contentAfter) continue;
-      if (whole && lastContent >= later && lastNonSpinner < later) {
+      if (whole && !over.foreign && lastContent >= later && lastNonSpinner < later) {
         covered.set(index, { underLayer: true, cover: "loading" });
         return;
       }
