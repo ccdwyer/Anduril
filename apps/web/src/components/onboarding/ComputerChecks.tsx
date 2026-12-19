@@ -34,6 +34,10 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
     if (controller.signal.aborted) return;
     active.current = null;
     setBusy(null);
+    if (command.action === "install-git" && reply.error === "busy") {
+      setInstaller("started");
+      return;
+    }
     setError(reply.error);
     if (reply.installer) setInstaller(reply.installer);
     if (reply.tools) {

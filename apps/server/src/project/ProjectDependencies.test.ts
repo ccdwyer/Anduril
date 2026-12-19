@@ -200,7 +200,7 @@ it.layer(
       }),
   );
 
-  it.effect("does not let a matching marker override stale package evidence", () =>
+  it.effect("rejects wrong or missing installed versions even with a matching marker", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
       yield* f.addExecutable("node");
@@ -210,20 +210,130 @@ it.layer(
       const { fingerprint } = yield* f.inspect;
       assert.isNotNull(fingerprint);
       yield* f.write("node_modules/.anduril-dependencies", fingerprint);
-      yield* (yield* FileSystem.FileSystem).utimes(f.root + "/" + packagePath, 1, 1);
+      yield* f.write(packagePath, '{"name":"example","version":"2.0.0"}');
+      expect((yield* f.inspect).kind).toBe("missing");
+      yield* f.write(packagePath, '{"name":"example"}');
       expect((yield* f.inspect).kind).toBe("missing");
     }),
   );
 
-  it.effect("checks wildcard, alias and prerelease versions and rejects unverified tags", () =>
+  it.effect("checks wildcard, workspace, alias and prerelease versions", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
       yield* f.addExecutable("node");
       yield* f.addExecutable("npm");
-      for (const range of ["2.x", "npm:other@^1", ">=2.0.0-beta.1", "latest"]) {
+      for (const range of [
+        "2.x",
+        "npm:other@^1",
+        "npm:example@^2",
+        "workspace:^2",
+        ">=2.0.0-beta.1",
+      ]) {
         yield* f.write("package.json", JSON.stringify({ dependencies: { example: range } }));
         yield* f.write(packagePath, installed);
         expect((yield* f.inspect).kind, range).not.toBe("ready");
+      }
+    }),
+  );
+
+  it.effect("installs dependencies whose source is not a version range", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("npm");
+      for (const spec of [
+        "latest",
+        "next",
+        "catalog:",
+        "catalog:example",
+        "workspace:^",
+        "workspace:~",
+        "file:./tiny",
+        "link:./tiny",
+        "github:owner/repo",
+        "owner/repo",
+        "https://example.invalid/pkg.tgz",
+        "git+https://example.invalid/pkg",
+        "patch:example@npm%3A1.2.0#./fix.patch",
+        "npm:example@next",
+      ]) {
+        yield* f.write("package.json", JSON.stringify({ dependencies: { example: spec } }));
+        const { fingerprint } = yield* f.inspect;
+        assert.isNotNull(fingerprint);
+        expect((yield* f.install(fingerprint, f.write(packagePath, installed))).kind, spec).toBe(
+          "ready",
+        );
+        expect((yield* f.inspect).kind, spec).toBe("ready");
+        yield* f.remove(packagePath);
+      }
+      for (const bad of [
+        '{"name":"other","version":"1.2.0"}',
+        '{"name":"example","version":"bad"}',
+      ]) {
+        yield* f.write(packagePath, bad);
+        expect((yield* f.inspect).kind).toBe("missing");
+      }
+      yield* f.write(
+        "package-lock.json",
+        '{"packages":{"node_modules/example":{"version":"1.0.0"}}}',
+      );
+      yield* f.write(packagePath, installed);
+      const { fingerprint } = yield* f.inspect;
+      assert.isNotNull(fingerprint);
+      expect((yield* f.install(fingerprint)).kind).toBe("failed");
+    }),
+  );
+
+  it.effect("keeps a no-op install ready after identical inputs are touched", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("npm");
+      yield* f.write("package.json", manifest);
+      yield* f.write("package-lock.json", "{}");
+      yield* f.write(packagePath, installed);
+      yield* f.write("node_modules/.package-lock.json", "{}");
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.utimes(f.root + "/node_modules/.package-lock.json", 1, 1);
+      const { fingerprint } = yield* f.inspect;
+      assert.isNotNull(fingerprint);
+      expect((yield* f.install(fingerprint)).kind).toBe("ready");
+      for (const file of ["package.json", "package-lock.json"])
+        yield* fs.utimes(f.root + "/" + file, 2000000000, 2000000000);
+      expect((yield* f.inspect).kind).toBe("ready");
+    }),
+  );
+
+  it.effect("accepts same-major tools, switching pnpm and offline Corepack shims", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const pin of ["npm@10.2.0", "bun@10.2.0", "pnpm@9.0.0", "pnpm@8.0.0", "yarn@1.0.0"]) {
+        const f = yield* fixture;
+        yield* f.addExecutable("node");
+        if (pin === "pnpm@8.0.0") yield* f.addExecutable("corepack");
+        else if (pin === "yarn@1.0.0") {
+          const dir = path.join(path.dirname(f.tool("yarn")), "corepack", "dist");
+          yield* fs.makeDirectory(dir, { recursive: true });
+          const shim = path.join(dir, "yarn.js");
+          yield* fs.writeFileString(shim, "", { mode: 0o755 });
+          yield* fs.symlink(shim, f.tool("yarn"));
+        } else yield* f.addExecutable(pin.split("@")[0]!);
+        yield* f.write(
+          "package.json",
+          JSON.stringify({ packageManager: pin, dependencies: { example: "1.x" } }),
+        );
+        const result = yield* f.inspect.pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              expect(input.env?.COREPACK_ENABLE_NETWORK).toBe("0");
+              return versionProbe.pipe(
+                Effect.map((r) => ({ ...r, stdout: pin === "pnpm@8.0.0" ? "9.0.0" : r.stdout })),
+              );
+            },
+          }),
+        );
+        expect(result.kind, pin).toBe("missing");
       }
     }),
   );
@@ -232,15 +342,14 @@ it.layer(
     Effect.gen(function* () {
       const f = yield* fixture;
       yield* f.addExecutable("node");
-      yield* f.addExecutable("pnpm");
+      yield* f.addExecutable("npm");
       yield* f.write(
         "package.json",
-        '{"packageManager":"pnpm@9.0.0","dependencies":{"example":"1.x"}}',
+        '{"packageManager":"npm@9.0.0","dependencies":{"example":"1.x"}}',
       );
       yield* f.write(packagePath, installed);
       expect(yield* f.inspect).toMatchObject({ kind: "manager-missing", requiredVersion: "9.0.0" });
       yield* f.write("package.json", manifest);
-      yield* f.addExecutable("npm");
       yield* f.write(packagePath, installed);
       expect(
         (yield* f.inspect.pipe(

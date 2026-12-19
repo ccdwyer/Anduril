@@ -87,14 +87,19 @@ const read = Effect.fn("PythonDependencies.read")(function* (file: string, limit
 // Use only the host interpreter and its libraries. Running the project's Python, importing
 // its packages or adding site-packages to sys.path would let a checkout run code during a check.
 const checkEnvironment = `
-import filecmp, os, pathlib, sys, sysconfig
+import filecmp, os, pathlib, re, sys, sysconfig
 from importlib import metadata
 try:
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 except ImportError:
-    from pip._vendor.packaging.requirements import Requirement
-    from pip._vendor.packaging.utils import canonicalize_name
+    try:
+        from pip._vendor.packaging.requirements import Requirement
+        from pip._vendor.packaging.utils import canonicalize_name
+    except ImportError:
+        Requirement = None
+        def canonicalize_name(name):
+            return re.sub(r"[-_.]+", "-", name).lower()
 exe = pathlib.Path(sys.argv[1])
 base = pathlib.Path(sys.executable)
 if os.name == "nt":
@@ -103,9 +108,16 @@ if os.name == "nt":
 if not os.access(exe, os.X_OK) or not filecmp.cmp(base, exe, shallow=False):
     sys.exit(1)
 prefix = str(exe.parent.parent)
-site = sysconfig.get_path("purelib", vars={"base":prefix, "platbase":prefix})
+scheme = "venv" if "venv" in sysconfig.get_scheme_names() else ("nt" if os.name == "nt" else "posix_prefix")
+site = sysconfig.get_path("purelib", scheme=scheme, vars={"base":prefix, "platbase":prefix})
+if exe.parent.parent not in pathlib.Path(site).resolve().parents:
+    sys.exit(1)
 installed = {canonicalize_name(pkg.metadata["Name"]):pkg.version for pkg in metadata.distributions(path=[site])}
 for spec in sys.argv[2:]:
+    if Requirement is None:
+        if not installed.get(canonicalize_name(re.match(r"[a-zA-Z0-9._-]+", spec).group())):
+            sys.exit(1)
+        continue
     req = Requirement(spec)
     if installed[canonicalize_name(req.name)] not in req.specifier:
         sys.exit(1)
