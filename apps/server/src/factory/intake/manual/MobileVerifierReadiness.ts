@@ -20,6 +20,17 @@ const enabled = (key: string) =>
     Effect.orElseSucceed(() => false),
   );
 
+export const mobileChecksEnabled = Effect.fn("Intake.mobileChecksEnabled")(function* (
+  platform: MobilePlatform,
+) {
+  return (
+    (yield* enabled("T3CODE_FACTORY_VERIFIERS_ENABLED")) &&
+    (yield* enabled(
+      platform === "ios" ? "T3CODE_FACTORY_IOS_VERIFIER" : "T3CODE_FACTORY_ANDROID_VERIFIER",
+    ))
+  );
+});
+
 const decodePreset = Schema.decodeUnknownOption(Schema.fromJsonString(VerifierPresetConfig));
 
 export const readMobileVerifierBindings = Effect.fn("Intake.readMobileVerifierBindings")(function* (
@@ -39,13 +50,7 @@ export const readMobileSetup = Effect.fn("Intake.readMobileSetup")(function* (
   platform: MobilePlatform,
   sql: SqlClient.SqlClient,
 ): Effect.fn.Return<MobileHold | ReturnType<typeof phoneInput>> {
-  if (
-    !(yield* enabled("T3CODE_FACTORY_VERIFIERS_ENABLED")) ||
-    !(yield* enabled(
-      platform === "ios" ? "T3CODE_FACTORY_IOS_VERIFIER" : "T3CODE_FACTORY_ANDROID_VERIFIER",
-    ))
-  )
-    return "server";
+  if (!(yield* mobileChecksEnabled(platform))) return "server";
   const plugin = platform === "ios" ? IOS_VERIFIER_PLUGIN_NAME : ANDROID_VERIFIER_PLUGIN_NAME;
   const rows = yield* sql<{ enabled: number; requires_review: number; config_json: string }>`
     SELECT b.enabled,b.requires_review,b.config_json FROM factory_plugin_project_bindings b

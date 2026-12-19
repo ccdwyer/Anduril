@@ -161,6 +161,36 @@ it.layer(
     readonly envAfter: string;
   }>([
     {
+      label: "enables Android checks without opening a network route",
+      installed: false,
+      env: "",
+      args: ["--android-checks"],
+      envAfter: "T3CODE_LAN=false\nT3CODE_SERVICE_ANDROID_CHECKS=true\n",
+      installs: 1,
+      restarts: 0,
+    },
+    {
+      label: "keeps web checks when adding iOS and turning off Android",
+      installed: true,
+      env: "T3CODE_LAN=false\nT3CODE_SERVICE_WEB_CHECKS=true\nT3CODE_SERVICE_ANDROID_CHECKS=true\n",
+      args: ["--ios-checks", "--no-android-checks"],
+      envAfter:
+        "T3CODE_LAN=false\nT3CODE_SERVICE_WEB_CHECKS=true\nT3CODE_SERVICE_ANDROID_CHECKS=false\nT3CODE_SERVICE_IOS_CHECKS=true\n",
+      installs: 0,
+      restarts: 1,
+    },
+    {
+      label: "restores phone settings when the restart fails",
+      installed: true,
+      restartFails: true,
+      fails: true,
+      env: "T3CODE_LAN=false\nT3CODE_SERVICE_ANDROID_CHECKS=true\n",
+      args: ["--ios-checks"],
+      envAfter: "T3CODE_LAN=false\nT3CODE_SERVICE_ANDROID_CHECKS=true\n",
+      installs: 0,
+      restarts: 2,
+    },
+    {
       label: "enables checks without opening a network route",
       installed: false,
       env: "",

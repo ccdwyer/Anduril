@@ -1,3 +1,4 @@
+import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -29,9 +30,40 @@ import {
 
 import { hostShellWord } from "./invocation.ts";
 
-export const webChecksCommand = (managed: boolean, platform: NodeJS.Platform, baseDir?: string) =>
-  `${APP_CLI_NAME} ${managed ? "up" : "serve"} --web-checks` +
-  (baseDir ? " --base-dir " + hostShellWord(platform, baseDir) : "");
+export const checksCommand = (
+  managed: boolean,
+  platform: NodeJS.Platform,
+  baseDir?: string,
+  target: "web" | "android" | "ios" = "web",
+  keep: readonly ("web" | "android" | "ios")[] = [],
+  flags?: Pick<
+    CliServerFlags,
+    "host" | "port" | "lan" | "tailscaleServeEnabled" | "tailscaleServePort"
+  >,
+) =>
+  `${APP_CLI_NAME} ${managed ? "up" : "serve"} --${target}-checks` +
+  (managed
+    ? ""
+    : keep
+        .filter((name) => name !== target)
+        .map((name) => " --" + name + "-checks")
+        .join("")) +
+  (baseDir ? " --base-dir " + hostShellWord(platform, baseDir) : "") +
+  (!managed && flags
+    ? [
+        Option.isSome(flags.host) ? " --host " + hostShellWord(platform, flags.host.value) : "",
+        Option.isSome(flags.port) ? " --port " + flags.port.value : "",
+        Option.isSome(flags.lan) ? (flags.lan.value ? " --lan" : " --no-lan") : "",
+        Option.isSome(flags.tailscaleServeEnabled)
+          ? flags.tailscaleServeEnabled.value
+            ? " --tailscale-serve"
+            : " --no-tailscale-serve"
+          : "",
+        Option.isSome(flags.tailscaleServePort)
+          ? " --tailscale-serve-port " + flags.tailscaleServePort.value
+          : "",
+      ].join("")
+    : "");
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -50,6 +82,8 @@ const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
   options?: {
     readonly webChecks?: boolean | undefined;
+    readonly androidChecks?: boolean | undefined;
+    readonly iosChecks?: boolean | undefined;
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
@@ -58,22 +92,45 @@ const runServerCommand = Effect.fnUntraced(function* (
   // Before config resolution, which claims a port and creates directories.
   // A service upgrade can swap only the child. Older launchers already pass service.env.
   const { managed } = yield* resolveServiceLauncherMode();
-  const serviceChecks =
-    managed && (yield* HostProcess.Environment).T3CODE_SERVICE_WEB_CHECKS === "true";
-  const provider = isolateFactoryEnvironment(options?.webChecks ?? serviceChecks);
+  const env = yield* HostProcess.Environment;
+  const enabled = (["web", "android", "ios"] as const).filter(
+    (name) =>
+      options?.[`${name}Checks`] ??
+      (managed && env["T3CODE_SERVICE_" + name.toUpperCase() + "_CHECKS"] === "true"),
+  );
+  const provider = isolateFactoryEnvironment(
+    enabled.includes("web"),
+    enabled.includes("android"),
+    enabled.includes("ios"),
+  );
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const platform = yield* HostProcess.Platform;
+  const home =
+    resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir;
+  const command = (name: "web" | "android" | "ios") =>
+    checksCommand(managed, platform, home, name, enabled, flags);
+  const permits = (key: string) => env[key] === undefined || env[key] === "1";
+  const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
   const config = {
     ...resolved,
-    webChecksCommand: webChecksCommand(
-      managed,
-      yield* HostProcess.Platform,
-      resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir,
-    ),
+    webChecksCommand: command("web"),
+    webChecksSuppressed:
+      enabled.length > 0 &&
+      !enabled.includes("web") &&
+      env.T3CODE_FACTORY_VERIFIERS_ENABLED === undefined &&
+      env.T3CODE_FACTORY_WEB_VERIFIER !== "0" &&
+      optIn,
+    phoneChecksCommands: {
+      ...(optIn && permits("T3CODE_FACTORY_ANDROID_VERIFIER")
+        ? { android: command("android") }
+        : {}),
+      ...(optIn && permits("T3CODE_FACTORY_IOS_VERIFIER") ? { ios: command("ios") } : {}),
+    },
   };
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
   if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
@@ -133,6 +190,7 @@ const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCom
 
 export const serveCommand = Command.make("serve", {
   ...serveCommandFlags,
+  ...phoneCheckFlags,
   webChecks: Flag.Boolean("web-checks").pipe(
     Flag.optional,
     Flag.withDescription("Allow project owners to set up browser checks for web builds."),
@@ -142,11 +200,13 @@ export const serveCommand = Command.make("serve", {
   Command.withDescription(
     `Run Anduril in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with \`${APP_CLI_NAME} pair\`. To set up access from your other devices, run \`${APP_CLI_NAME} up\`.`,
   ),
-  Command.withHandler(({ webChecks, ...flags }) =>
+  Command.withHandler(({ webChecks, androidChecks, iosChecks, ...flags }) =>
     runServerCommand(
       { ...flags, autoBootstrapProjectFromCwd: Option.none() },
       {
         webChecks: Option.getOrUndefined(webChecks),
+        androidChecks: Option.getOrUndefined(androidChecks),
+        iosChecks: Option.getOrUndefined(iosChecks),
         startupPresentation: "headless",
         forceAutoBootstrapProjectFromCwd: false,
       },

@@ -394,6 +394,7 @@ export const FACTORY_PLUGIN_WS_METHODS = {
 } as const;
 
 export const FactoryPluginsListInput = Schema.Struct({
+  phoneSetup: Schema.optionalKey(Schema.Literals(["android", "ios"])),
   projectId: Schema.optional(ProjectId),
   kind: Schema.optional(PluginKind),
 });
@@ -500,7 +501,15 @@ export const FactoryVerifierSecretStatus = Schema.Struct({
 });
 export type FactoryVerifierSecretStatus = typeof FactoryVerifierSecretStatus.Type;
 
+const phoneOptions = Schema.Array(Schema.Struct({ value: Schema.String, source: Schema.String }));
+export const PhoneSetupSuggestions = Schema.Struct({
+  commands: phoneOptions,
+  identifiers: phoneOptions,
+  devices: phoneOptions,
+});
+export type PhoneSetupSuggestions = typeof PhoneSetupSuggestions.Type;
 export const FactoryPluginsListResult = Schema.Struct({
+  phoneSetup: Schema.optionalKey(PhoneSetupSuggestions),
   repositorySetup: Schema.optional(FactoryRepositorySetup),
   projectScripts: Schema.optional(Schema.Array(FactoryCheckScript)),
   projectChecksNeedLock: Schema.optional(Schema.Boolean),

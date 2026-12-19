@@ -34,7 +34,15 @@ export function WorkerCopy({ text, subject }: { text: string; subject?: string }
         />
       ) : (
         <code className="select-all break-all" data-testid={testId}>
-          {text}
+          {Array.from(text.matchAll(/\S+|\s+/g), ({ 0: part, index }) =>
+            /^--[a-z-]{1,30}$/.test(part) ? (
+              <span className="whitespace-nowrap" key={index}>
+                {part}
+              </span>
+            ) : (
+              part
+            ),
+          )}
         </code>
       )}{" "}
       <Button

@@ -126,7 +126,7 @@ export function EnableWebChecks({
 }) {
   const gt = useGT();
   const reason = setup.webVerifierDisabledBy;
-  if (setup.webChecksOptIn && reason !== "web" && reason !== "both") {
+  if (setup.webChecksOptIn && (reason !== "web" || setup.webChecksCommand) && reason !== "both") {
     const command = setup.webChecksCommand;
     if (!command) return <span>{gt`Ask the server administrator to turn on web checks.`}</span>;
     return (

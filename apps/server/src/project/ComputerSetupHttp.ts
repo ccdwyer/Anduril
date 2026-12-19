@@ -9,6 +9,8 @@ import {
   ComputerSetupCommand,
   type ComputerSetupResponse,
 } from "@t3tools/contracts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,7 +25,7 @@ import {
   webVerifierDisabledBy,
   webChecksOptIn,
 } from "../factory/roles/ProjectReadiness.ts";
-import { readProjectProducts } from "../factory/roles/ProjectProducts.ts";
+import { readProjectProducts, suggestProducts } from "../factory/roles/ProjectProducts.ts";
 import {
   isolationAvailable,
   isolationProblem,
@@ -35,6 +37,24 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { ProjectService } from "./ProjectService.ts";
 import { checkComputerTools, installGit } from "./ComputerTools.ts";
 import { disablePreparation, inspectProjectSetup, prepareProject } from "./ComputerSetup.ts";
+
+export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function* (
+  sql: SqlClient.SqlClient,
+  project: { readonly id: string; readonly workspaceRoot: string },
+) {
+  const choice =
+    (yield* readProjectProducts(project.id, sql))?.choice ??
+    (yield* suggestProducts(
+      yield* FileSystem.FileSystem,
+      yield* Path.Path,
+      project.workspaceRoot,
+      false,
+    ));
+  const wantsWeb = choice === "web" || choice === "both";
+  const disabledBy = wantsWeb ? yield* webVerifierDisabledBy : undefined;
+  const web = wantsWeb && !disabledBy;
+  return { web, disabledBy, choice };
+});
 
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
@@ -58,12 +78,10 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;
     const project = found.value;
-    const phoneOnly = (yield* readProjectProducts(cmd.projectId, sql))?.choice === "phone";
-    const disabledBy = phoneOnly ? undefined : yield* webVerifierDisabledBy;
-    const web = !phoneOnly && !disabledBy;
+    const { web, disabledBy, choice } = yield* computerCheckTargets(sql, project);
     const problem = web
       ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
-      : phoneOnly && !(yield* Effect.promise(isolationAvailable))
+      : choice === "phone" && !(yield* Effect.promise(isolationAvailable))
         ? isolationProblem
         : undefined;
     const actor = web
@@ -99,7 +117,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           }
         : {}),
       ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
-      ...(disabledBy === "all" && (yield* webChecksOptIn)
+      ...((disabledBy === "all" && (yield* webChecksOptIn)) ||
+      (disabledBy === "web" && server?.webChecksSuppressed)
         ? {
             webChecksOptIn: true,
             ...(server?.webChecksCommand ? { webChecksCommand: server.webChecksCommand } : {}),

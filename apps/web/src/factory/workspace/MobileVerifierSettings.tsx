@@ -21,24 +21,33 @@ export function MobileVerifierSettings({
   projectId,
   platform,
   hold,
+  suggest = false,
   refresh,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   platform: Platform;
   hold: Exclude<Hold, "server" | "unavailable"> | null;
+  suggest?: boolean;
   refresh: () => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const [list] = useState(createConnectionsQuery);
+  const [mode, setMode] = useState<"view" | "edit" | "off">(hold === null ? "view" : "edit");
   const query = useEnvironmentQuery(
-    list({ environmentId, input: { projectId, kind: "verifier" } }),
+    list({
+      environmentId,
+      input: {
+        projectId,
+        kind: "verifier",
+        ...(suggest && mode === "edit" ? { phoneSetup: platform } : {}),
+      },
+    }),
   );
   const pluginName = "factory.verifier." + platform;
   const ios = platform === "ios";
   const name = ios ? gt`iOS` : gt`Android`;
-  const [mode, setMode] = useState<"view" | "edit" | "off">(hold === null ? "view" : "edit");
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const reload = () => {
@@ -77,13 +86,25 @@ export function MobileVerifierSettings({
   const savedSchemes = Array.isArray(saved.appLinkSchemes)
     ? saved.appLinkSchemes.filter((s): s is string => typeof s === "string").join(", ")
     : "";
-  const value = (key: string, fallback: string) => (edits[key] ?? fallback).trim();
+  const detected = query.data.phoneSetup;
+  const options = (key: string) =>
+    (key === "buildCommand" && !saved.buildRecipe
+      ? detected?.commands
+      : key === idKey
+        ? detected?.identifiers
+        : key === deviceKey
+          ? detected?.devices
+          : undefined) ?? [];
+  const initial = (key: string, fallback: string) =>
+    fallback || (options(key).length === 1 ? options(key)[0]!.value : "");
+  const value = (key: string, fallback: string) => (edits[key] ?? initial(key, fallback)).trim();
   const buildCommand = value("buildCommand", text(saved.buildCommand));
   // A preset may build with the verifier's Expo recipe instead of a command; a command typed here replaces it.
   const recipe =
     !buildCommand && typeof saved.buildRecipe === "object" && saved.buildRecipe !== null;
   const appId = value(idKey, text(saved[idKey]));
-  const device = value(deviceKey, text(saved[deviceKey]));
+  const savedDevice = text(saved[deviceKey]) || (ios ? "" : text(saved.deviceId));
+  const device = value(deviceKey, savedDevice);
   const savedPort = typeof saved.wdaPort === "number" ? String(saved.wdaPort) : "";
   const port = value("wdaPort", savedPort);
   const portOk =
@@ -119,16 +140,57 @@ export function MobileVerifierSettings({
   const ready =
     (!!buildCommand || recipe) && !!appId && !!device && portOk && launchOk && pathOk && foldersOk;
   const busy = status === "saving";
-  const field = (key: string, label: string, fallback: string) => (
-    <label className="flex flex-col">
-      {label}
-      <Input
-        disabled={busy}
-        value={edits[key] ?? fallback}
-        onChange={(e) => setEdits((current) => ({ ...current, [key]: e.target.value }))}
-      />
-    </label>
-  );
+  const buildLabel = gt`${{ platform: name }} build command`;
+  const idLabel = ios ? gt`Bundle ID` : gt`Package name`;
+  const deviceLabel = ios ? gt`Simulator UDID` : gt`Emulator serial`;
+  const missing = [
+    !buildCommand && !recipe && buildLabel,
+    !appId && idLabel,
+    !device && deviceLabel,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const field = (key: string, label: string, fallback: string) => {
+    const choices = options(key);
+    const current = edits[key] ?? initial(key, fallback);
+    const found = choices.find((c) => c.value === current);
+    const source = current && fallback === current ? gt`Saved settings` : found?.source;
+    return (
+      <div className="min-w-0 basis-full space-y-1">
+        <label className="flex flex-col gap-1">
+          {label}
+          <Input
+            disabled={busy}
+            value={current}
+            onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
+          />
+        </label>
+        {source && (
+          <span className="block wrap-anywhere text-xs text-muted-foreground">{gt`From ${{ source }}`}</span>
+        )}
+        {choices.length > 1 && (
+          <div className="flex flex-wrap gap-1">
+            {choices.map((choice) => (
+              <Button
+                type="button"
+                key={choice.value}
+                size="sm-multiline"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setEdits({ ...edits, [key]: choice.value })}
+              >
+                <span className="max-w-60 whitespace-normal wrap-anywhere">
+                  {ios && key === deviceKey
+                    ? choice.source + " · " + choice.value
+                    : choice.value + " · " + choice.source}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
   const save = async (enabled: boolean) => {
     if (busy || (enabled && !ready)) return;
     setStatus("saving");
@@ -223,31 +285,42 @@ export function MobileVerifierSettings({
             void save(true);
           }}
         >
-          {field("buildCommand", gt`${{ platform: name }} build command`, text(saved.buildCommand))}
-          {field(idKey, ios ? gt`Bundle ID` : gt`Package name`, text(saved[idKey]))}
-          {field(deviceKey, ios ? gt`Simulator UDID` : gt`Emulator serial`, text(saved[deviceKey]))}
+          {field("buildCommand", buildLabel, text(saved.buildCommand))}
+          {field(idKey, idLabel, text(saved[idKey]))}
+          {field(deviceKey, deviceLabel, savedDevice)}
           {ios && field("wdaPort", gt`WebDriverAgent port (optional)`, savedPort)}
           {!portOk && <span>{gt`Use a port from 1024 to 65535.`}</span>}
-          {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
-          {field("launchUrl", gt`Launch URL (optional)`, text(saved.launchUrl))}
-          {!launchOk && <span>{gt`The launch URL must use one of the app link schemes.`}</span>}
-          {field(pathKey, gt`App build path (optional)`, text(saved[pathKey]))}
-          <span className="basis-full text-muted-foreground">
-            {gt`Relative to the repository. If it is empty, the verifier uses ${{ path: defaultPath }}, and every change in the project counts as touching the app.`}
-          </span>
-          {!pathInside && <span>{gt`Use a path inside the repository, without . or ..`}</span>}
-          {pathInside && !pathOk && <span>{gt`The iOS build path must end in .app.`}</span>}
-          {pathOk && atRoot && (
-            <span>{gt`This app is at the repository root, so every change counts as touching the app.`}</span>
-          )}
-          {foldersSettable && (
-            <>
-              {field("sourcePaths", gt`Shared source folders (optional)`, savedFolders)}
-              <span className="basis-full text-muted-foreground">
-                {gt`Changes under these folders also count as touching the app.`}
-              </span>
-              {!foldersOk && <span>{gt`Use folders inside the repository, without . or ..`}</span>}
-            </>
+          <details
+            className="basis-full min-w-0 space-y-2"
+            open={binding || !detected || !launchOk || !foldersOk || !pathOk ? true : undefined}
+          >
+            <summary className="cursor-pointer text-muted-foreground">{gt`Advanced`}</summary>
+            {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
+            {field("launchUrl", gt`Launch URL (optional)`, text(saved.launchUrl))}
+            {!launchOk && <span>{gt`The launch URL must use one of the app link schemes.`}</span>}
+            {field(pathKey, gt`App build path (optional)`, text(saved[pathKey]))}
+            <span className="basis-full text-muted-foreground">
+              {gt`Relative to the repository. If it is empty, the verifier uses ${{ path: defaultPath }}, and every change in the project counts as touching the app.`}
+            </span>
+            {!pathInside && <span>{gt`Use a path inside the repository, without . or ..`}</span>}
+            {pathInside && !pathOk && <span>{gt`The iOS build path must end in .app.`}</span>}
+            {pathOk && atRoot && (
+              <span>{gt`This app is at the repository root, so every change counts as touching the app.`}</span>
+            )}
+            {foldersSettable && (
+              <>
+                {field("sourcePaths", gt`Shared source folders (optional)`, savedFolders)}
+                <span className="basis-full text-muted-foreground">
+                  {gt`Changes under these folders also count as touching the app.`}
+                </span>
+                {!foldersOk && (
+                  <span>{gt`Use folders inside the repository, without . or ..`}</span>
+                )}
+              </>
+            )}
+          </details>
+          {missing && (
+            <p className="basis-full text-muted-foreground">{gt`To save, fill in ${{ fields: missing }}.`}</p>
           )}
           <Button type="submit" size="xs" variant="outline" disabled={!ready || busy}>
             {hold === "review"
@@ -272,6 +345,7 @@ export function MobileVerifierSettings({
       )}
       <VerifierSecretsStatus
         platform={platform}
+        config={saved}
         secrets={(query.data.verifierSecrets ?? []).filter((s) => s.pluginName === pluginName)}
       />
       {status === "failed" && (

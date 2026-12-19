@@ -1,10 +1,13 @@
 import { offeredScripts } from "../../execution/ProjectCheckSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
+import { mobileChecksEnabled } from "../../intake/manual/MobileVerifierReadiness.ts";
+import { phoneSetupSuggestions } from "../verifiers/PhoneSetup.ts";
 import {
   PROJECT_CHECKS,
   projectScripts,
   AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
   FACTORY_PRODUCTS_PLUGIN,
@@ -453,13 +456,23 @@ const make = Effect.gen(function* () {
         repositorySetup && Option.isSome(sqlOpt)
           ? yield* offeredScripts(sqlOpt.value, repositorySetup.projectId)
           : undefined;
-      if (repositorySetup) {
+      const phoneSetup =
+        repositoryOwner &&
+        input.projectId &&
+        input.kind === "verifier" &&
+        input.phoneSetup &&
+        session.scopes.includes(AuthOrchestrationOperateScope) &&
+        (yield* mobileChecksEnabled(input.phoneSetup)) &&
+        Option.isSome(sqlOpt)
+          ? yield* phoneSetupSuggestions(sqlOpt.value, input.projectId, input.phoneSetup)
+          : undefined;
+      if ((repositorySetup || phoneSetup) && input.projectId) {
         // Git inspection can outlive the owner's membership or signed-in identity.
         const current = yield* readPrincipal;
         if (
           !current ||
           current.actorId !== principalActorId ||
-          !current.rolesByProject[repositorySetup.projectId]?.includes("owner")
+          !current.rolesByProject[input.projectId]?.includes("owner")
         )
           return yield* new FactoryPluginError({
             reason: "not_permitted",
@@ -493,6 +506,7 @@ const make = Effect.gen(function* () {
         ...summary,
         ...(repositorySetup ? { repositorySetup } : {}),
         ...available,
+        ...(phoneSetup ? { phoneSetup } : {}),
         ...(input.projectId && input.kind === "intake"
           ? { intakeSecretPrefix: formatProjectIntakeSecretEnvPrefix(input.projectId) }
           : {}),

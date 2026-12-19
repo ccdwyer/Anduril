@@ -3,6 +3,9 @@ import { assert, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as SqlClient from "effect/sql/SqlClient";
+import { computerCheckTargets } from "./ComputerSetupHttp.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -100,6 +103,20 @@ it.layer(
     }),
   ),
 )("ComputerSetup", (it) => {
+  it.effect("waits for web evidence before recommending a web verifier restart", () =>
+    Effect.gen(function* () {
+      const { project, fs, source } = yield* fixture;
+      const targets = computerCheckTargets(yield* SqlClient.SqlClient, project).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+      );
+      assert.deepEqual(yield* targets, { choice: null, web: false, disabledBy: undefined });
+      yield* fs.makeDirectory(source("android"));
+      assert.deepEqual(yield* targets, { choice: "phone", web: false, disabledBy: undefined });
+      yield* fs.writeFileString(source("index.html"), "");
+      assert.deepEqual(yield* targets, { choice: "both", web: false, disabledBy: "all" });
+    }),
+  );
+
   it.effect("copies approved packages after a checkout touches unchanged manifests", () =>
     Effect.gen(function* () {
       const { fs, source, target, pkg, approve, copy, environment } = yield* fixture;
