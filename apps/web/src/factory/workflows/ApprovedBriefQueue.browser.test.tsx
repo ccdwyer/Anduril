@@ -595,6 +595,7 @@ it("restores only the current author's approved receipt when the chat reopens", 
       "Approved · no merge recorded",
     ],
     [{ execution: "merged" }, "Merged"],
+    [{ execution: "merged", deliveryKind: "local" }, "Added to your project"],
     [{ execution: "merged", rollback: "merged" }, "Merge recorded · verification pending"],
     [
       { execution: "merged", rollback: "verified_restored", rollbackCheck: "skipped" },
