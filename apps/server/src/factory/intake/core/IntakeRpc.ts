@@ -766,7 +766,7 @@ const make = Effect.gen(function* () {
             yield* db`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
           if (installed && row.requestId) {
             const [live] =
-              yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND (retired=0 OR active_run_id=${row.runId})`;
+              yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND (retired=0 OR (${row.run} IN ('pending','running') AND active_run_id=${row.runId}))`;
             if (live && row.intake !== "failed")
               return yield* refuse("Open this feature on the Board to rebuild one ticket.");
             if (
