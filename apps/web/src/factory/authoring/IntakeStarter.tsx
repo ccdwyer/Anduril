@@ -265,7 +265,7 @@ export async function publishSecondReview(
   environmentId: EnvironmentId,
   gt: ReturnType<typeof useGT>,
   m: MessageResolver,
-  setup: Readiness,
+  setup: NonNullable<FactoryRolesListProjectMembersResult["readiness"]>,
   pin: ReviewPin | null,
 ) {
   const { projectId, actorId, workflowVersion } = setup;

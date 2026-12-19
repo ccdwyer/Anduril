@@ -1024,7 +1024,18 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.correlation = {
       correlation: { ...identity, interpretedRunId: runId, intentRevision: 2, baseBranch: "main" },
     };
+    const opinion = "Check the usage example for an empty argument.";
     const candidate = {
+      secondReviews: [
+        {
+          head: "head",
+          ticket: null,
+          builder: "GPT-5.4",
+          reviewer: "Claude Sonnet 4.6",
+          status: "opinion",
+          text: opinion,
+        },
+      ],
       manifest: {
         ...identity,
         runId,
@@ -1042,6 +1053,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await screen.rerender(panel());
     expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
     expect(approve.query()).toBeNull();
+    fixture.candidate = { ...candidate, manifest: { ...candidate.manifest, runId: "old" } };
+    await screen.rerender(panel());
+    expect(screen.getByText(opinion).query()).toBeNull();
     const projectOnly = {
       ...candidate,
       verification: { status: "project_checks_passed" },
@@ -1101,6 +1115,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.access = access("allowed");
     fixture.candidate = projectOnly;
     await screen.rerender(panel());
+    await expect.element(screen.getByText(opinion)).toBeVisible();
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
     expect(screen.container.textContent).toContain(
@@ -1156,6 +1171,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(approve.query()).toBeNull();
     fixture.candidate = candidate;
     await screen.rerender(panel());
+    await expect.element(screen.getByText(opinion)).toBeVisible();
     await expect.element(approve).toBeVisible();
     await expect.element(link).toBeVisible();
     for (const unavailable of [
@@ -1168,6 +1184,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     ]) {
       fixture.access = unavailable;
       await screen.rerender(panel());
+      await expect.element(screen.getByText(opinion)).toBeVisible();
       expect(approve.query()).toBeNull();
       expect(screen.getByTestId(`decision-reject-button-${decisionId}`).query()).toBeNull();
     }

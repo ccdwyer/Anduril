@@ -38,6 +38,7 @@ import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
 import { ProjectCheckDetail } from "../execution/ProjectCheckResults";
+import { SecondReview } from "../execution/SecondReview";
 import { CandidateReview } from "../execution/CandidateReview";
 import { AmbientSnapshotsStrip } from "../evidence/AmbientSnapshotsStrip";
 import {
@@ -794,6 +795,16 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
+  const withOpinion = (checks: ReactNode) =>
+    reviews ? (
+      <>
+        {checks}
+        <SecondReview reviews={reviews} />
+      </>
+    ) : (
+      checks
+    );
   const evidence = (
     <>
       {previewsQuery.error ? (
@@ -909,7 +920,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           projectId={projectId}
           requestId={requestId}
           drawer={drawer}
-          evidence={
+          evidence={withOpinion(
             judgment ? (
               <section
                 className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
@@ -995,8 +1006,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               </section>
             ) : (
               evidence
-            )
-          }
+            ),
+          )}
           building={building}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
           canDeliverFor={(role) =>
