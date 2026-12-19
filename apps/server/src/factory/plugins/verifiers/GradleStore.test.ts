@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, assert, it, vi } from "@effect/vitest";
+import { lock } from "proper-lockfile";
 import { makeGradleStore } from "./GradleStore.ts";
 
 const central = "https://repo.maven.apache.org/maven2/com/facebook/react/react-android";
@@ -32,6 +33,7 @@ const redirect = (location: string, status = 301) =>
 const roots: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   for (const root of roots.splice(0))
     await NodeFS.promises.rm(root, { force: true, recursive: true });
 });
@@ -45,7 +47,7 @@ async function fixture(wrapper = false, capacity = 1024) {
     to = NodePath.join(root, "to");
   const store = NodePath.join(root, "public-gradle");
   const calls: string[] = [];
-  const routes = new Map<string, () => Response>([
+  const routes = new Map<string, (signal: AbortSignal) => Response>([
     [
       central + "/maven-metadata.xml",
       () =>
@@ -71,7 +73,7 @@ async function fixture(wrapper = false, capacity = 1024) {
     calls.push(url);
     const respond = routes.get(url);
     if (!respond) throw new Error("Offline");
-    return respond();
+    return respond(init.signal!);
   };
   const hint = async (file: string) => {
     const dest = NodePath.join(from, file);
@@ -217,4 +219,87 @@ it("does not evict an artifact during a private copy", async () => {
   const files = await NodeFS.promises.readdir(store);
   assert.lengthOf(files, 1);
   assert.match(files[0]!, /^gradle_distribution@/);
+});
+
+it.each([false, true])(
+  "keeps a steady transfer alive and backs off after a stall (stall=%s)",
+  async (stall) => {
+    const { routes, fill, api, to, calls } = await fixture();
+    vi.useFakeTimers();
+    // Native AbortSignal.timeout uses an internal clock which fake timers cannot advance.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const ctrl = new AbortController();
+      // oxlint-disable-next-line effecttsgo/global-timers -- Advance the fetch deadline on the fake Node clock.
+      setTimeout(() => ctrl.abort(), ms);
+      return ctrl.signal;
+    });
+    routes.set(redirected, (signal) => {
+      let pos = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (pos === bytes.length) return controller.close();
+              vi.advanceTimersByTime(stall ? (pos === 1 ? 31_000 : 1) : 20_000);
+              signal.throwIfAborted();
+              controller.enqueue(Buffer.from(bytes[pos++]!));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      );
+    });
+    await fill();
+    await api.seed(to);
+    assert.equal(
+      await NodeFS.promises.readFile(NodePath.join(to, relative), "utf8").catch(() => null),
+      stall ? null : bytes,
+    );
+    if (stall) {
+      await fill();
+      assert.lengthOf(
+        calls.filter((url) => url === artifact),
+        1,
+      );
+      vi.advanceTimersByTime(4 * 60 * 60_000);
+      routes.set(redirected, () => new Response(bytes));
+      await fill();
+      await api.seed(to);
+      assert.equal(await NodeFS.promises.readFile(NodePath.join(to, relative), "utf8"), bytes);
+    }
+  },
+);
+
+it("waits for a slow seed copy instead of giving up after 280 ms", async () => {
+  const { api, fill, store, to } = await fixture();
+  await fill();
+  const release = await lock(store);
+  vi.useFakeTimers();
+  const schedule = globalThis.setTimeout;
+  let elapsed = 0;
+  const blocked = Promise.withResolvers<void>();
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((...args) => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- Observe proper-lockfile retries on the fake Node clock.
+    const timer = schedule(...args);
+    const delay = Number(args[1]);
+    if (delay <= 1000) {
+      if (elapsed >= 500) blocked.resolve();
+      else
+        queueMicrotask(() => {
+          elapsed += delay;
+          vi.advanceTimersByTime(delay);
+        });
+    }
+    return timer;
+  });
+  const seeding = api.seed(to);
+  try {
+    await Promise.race([blocked.promise, seeding]);
+    assert.isAtLeast(elapsed, 500);
+  } finally {
+    await release();
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  await seeding;
+  assert.equal(await NodeFS.promises.readFile(NodePath.join(to, relative), "utf8"), bytes);
 });

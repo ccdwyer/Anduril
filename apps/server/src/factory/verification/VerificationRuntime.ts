@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../../config.ts";
+import { isOtherServerOnBaseDir } from "../../serverOwnership.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -613,9 +614,20 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         ),
       );
       if (verifiersEnabled && !options.verifierRunners)
-        yield* Effect.promise(() =>
-          cleanAbandonedBuilds(
-            iosVerifierFlag === "1" || androidVerifierFlag === "1" ? mobileToolCacheDir : undefined,
+        yield* Effect.forkScoped(
+          Effect.promise((signal) =>
+            cleanAbandonedBuilds(
+              iosVerifierFlag === "1" || androidVerifierFlag === "1"
+                ? mobileToolCacheDir
+                : undefined,
+              undefined,
+              {
+                signal,
+                isShared: () =>
+                  Option.isSome(serverConfig) &&
+                  isOtherServerOnBaseDir(serverConfig.value.baseDir, serverConfig.value.stateDir),
+              },
+            ).catch(() => undefined),
           ),
         );
       const deviceBaseDir = Option.getOrUndefined(

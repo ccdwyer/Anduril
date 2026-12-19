@@ -661,6 +661,34 @@ it("reclaims only checkouts and staging directories whose verifier has exited", 
   }
 });
 
+it("only removes obsolete owned project tools, never links, apps or unrecognized folders", async () => {
+  if (!process.getuid) return;
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "old-tools-")),
+  );
+  try {
+    const project = NodePath.join(root, "0123456789abcdef");
+    const legacy = NodePath.join(project, "tools");
+    const builds = NodePath.join(project, "builds");
+    const linked = NodePath.join(root, "fedcba9876543210");
+    const other = NodePath.join(root, "other", "tools");
+    for (const dir of [legacy, builds, linked, other]) NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.symlinkSync(builds, NodePath.join(linked, "tools"));
+    NodeFS.symlinkSync(builds, NodePath.join(legacy, "nested"));
+    NodeFS.symlinkSync(NodePath.dirname(other), NodePath.join(root, "0000000000000000"));
+    await cleanAbandonedBuilds(root, root, { isShared: () => true });
+    await cleanAbandonedBuilds(root, root, { signal: AbortSignal.abort() });
+    assert.isTrue(NodeFS.existsSync(legacy));
+    await cleanAbandonedBuilds(root, root);
+    assert.isFalse(NodeFS.existsSync(legacy));
+    assert.isTrue(NodeFS.existsSync(builds));
+    assert.isTrue(NodeFS.existsSync(other));
+    assert.isTrue(NodeFS.lstatSync(NodePath.join(linked, "tools")).isSymbolicLink());
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("removes the SwiftPM locks a build left in the temp folder for its own checkout only", async () => {
   const base = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "spm-")));
   try {
