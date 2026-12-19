@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 import { DecisionReadPort } from "../evidence/decisions/DecisionReadPort.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
+import { localCheckoutFolder } from "./LocalCheckout.ts";
 import { ApplicationRevertService, type RevertRunResult } from "./ApplicationRevertService.ts";
 import {
   DurableApprovalResumeService,
@@ -176,6 +177,7 @@ export class ExecutionRpc extends Context.Service<
     ) => Effect.Effect<
       {
         readonly manifest: CandidateManifestRecord;
+        readonly checkoutFolder?: string | null;
         readonly verification?: {
           readonly status: string;
           readonly detail: string | null;
@@ -535,6 +537,13 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
           intentRevision: correlation.intentRevision,
         }));
       if (reverify) return { manifest, verification: { ...verification, reverify } };
+      const { repo, repoPath, baseBranch } = correlation;
+      if (!repo && repoPath && baseBranch && !correlation.prNumber && !correlation.localDelivery) {
+        const checkoutFolder = yield* Effect.promise(() =>
+          localCheckoutFolder(repoPath, baseBranch).catch(() => undefined),
+        );
+        if (checkoutFolder !== undefined) return { manifest, verification, checkoutFolder };
+      }
     }
     return { manifest, ...(verification ? { verification } : {}) };
   });

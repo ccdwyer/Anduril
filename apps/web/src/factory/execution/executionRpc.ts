@@ -46,6 +46,10 @@ export const factoryExecutionEnvironment = {
     label: "environment-data:factory:execution-revert",
     tag: FACTORY_EXECUTION_WS_METHODS.revertRun,
   }),
+  addLocal: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-add-local",
+    tag: FACTORY_EXECUTION_WS_METHODS.addLocal,
+  }),
   openPr: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-open-pr",
     tag: FACTORY_EXECUTION_WS_METHODS.openPr,
@@ -90,6 +94,18 @@ export const verifyFactoryHead = (
   runAtomCommand(
     registry,
     factoryExecutionEnvironment.verifyHead,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const addFactoryLocal = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionOpenPrInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.addLocal,
     { environmentId, input },
     { reportFailure: false },
   );

@@ -5105,6 +5105,10 @@ it.live("adds the approved local build to the project folder without a remote", 
     const context = yield* setup("local-delivery", task.meta);
     const { server, admin, pm, requestId } = context;
     const { manifest, input } = yield* approveRelease(context, "Secure checkout", requestId);
+    const review = yield* admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual(review.checkoutFolder, NodePath.basename(server.repoPath));
     const request = { ...input, baseBranch: "main" };
     yield* Effect.flip(pm["factory.execution.addLocal"](request));
     yield* Effect.flip(

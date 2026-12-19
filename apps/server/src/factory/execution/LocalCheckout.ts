@@ -166,11 +166,19 @@ async function inspectFiles(cwd: string, paths: string[], head: string, settings
     for (const part of name.split("/")) {
       const stat = await statIfPresent(dir);
       if (!stat) break;
-      if (
-        !stat.isDirectory() ||
-        (await NodeFSP.readdir(dir)).some((n) => n !== part && fold(n) === fold(part))
-      )
-        throw refusal("Check the folder or spelling of " + name + " before trying again.");
+      if (!stat.isDirectory())
+        throw refusal("Check the folder containing " + name + " before trying again.");
+      const collision = (await NodeFSP.readdir(dir)).find(
+        (n) => n !== part && fold(n) === fold(part),
+      );
+      if (collision)
+        throw refusal(
+          "Move or rename " +
+            NodePath.relative(cwd, NodePath.join(dir, collision)) +
+            " before adding " +
+            name +
+            ".",
+        );
       dir = NodePath.join(dir, part);
     }
   }
@@ -287,6 +295,23 @@ async function advance(
   }
 }
 
+async function branchFolder(root: string, ref: string) {
+  const list = await git(root, ["worktree", "list", "--porcelain", "-z"]);
+  const rows = list
+    .split("\0\0")
+    .map(split)
+    .filter((row) => row.includes("branch " + ref));
+  if (rows.length > 1 || rows[0]?.some((line) => line.startsWith("prunable")))
+    throw refusal(unsafe);
+  return rows[0]?.[0]?.slice("worktree ".length);
+}
+
+// Display only the folder name. The write path resolves and validates the checkout again.
+export async function localCheckoutFolder(repoPath: string, baseBranch: string) {
+  const dir = await branchFolder(repoPath, "refs/heads/" + baseBranch);
+  return dir ? NodePath.basename(dir) : null;
+}
+
 export async function prepareLocalCheckout(target: LocalTarget) {
   const { repoPath, baseBranch, baseSha, headSha } = target;
   const root = await NodeFSP.realpath(repoPath);
@@ -328,11 +353,6 @@ export async function prepareLocalCheckout(target: LocalTarget) {
     return true;
   };
   const tree = async () => {
-    const list = await git(root, ["worktree", "list", "--porcelain", "-z"]);
-    const rows = list
-      .split("\0\0")
-      .map(split)
-      .filter((row) => row.includes("branch " + ref));
     // A rebase detaches the branch. Stale detached worktrees may no longer have a folder.
     const worktrees = NodePath.join(common, "worktrees");
     const dirs = (await exists(worktrees))
@@ -345,9 +365,7 @@ export async function prepareLocalCheckout(target: LocalTarget) {
           throw refusal("Finish the current Git operation and try again.");
       }
     }
-    if (rows.length > 1 || rows[0]?.some((line) => line.startsWith("prunable")))
-      throw refusal(unsafe);
-    const dir = rows[0]?.[0]?.slice("worktree ".length);
+    const dir = await branchFolder(root, ref);
     if (
       dir &&
       ((await NodeFSP.realpath(dir)) !== dir ||
@@ -385,11 +403,31 @@ export async function prepareLocalCheckout(target: LocalTarget) {
     )
   )
     throw refusal(unsafe);
-  if (new Set(paths.map(fold)).size !== paths.length)
-    throw refusal("Rename files that differ only by letter case before trying again.");
-  for (const sha of [baseSha, headSha])
-    if (split(await git(root, ["ls-tree", "-rz", sha])).some((row) => row.startsWith("160000 ")))
-      throw refusal("This project uses submodules. Ask the owner to apply this build manually.");
+  const names = new Map<string, string>();
+  for (const path of paths) {
+    const key = fold(path);
+    const other = names.get(key);
+    if (other)
+      throw refusal(
+        "Ask the builder to use distinct names for " +
+          other +
+          " and " +
+          path +
+          " before trying again.",
+      );
+    names.set(key, path);
+  }
+  for (const sha of [baseSha, headSha]) {
+    const modules = split(await git(root, ["ls-tree", "-rz", sha]))
+      .filter((row) => row.startsWith("160000 "))
+      .map((row) => row.slice(row.indexOf("\t") + 1));
+    if (modules.length)
+      throw refusal(
+        "This project includes separate repositories in " +
+          modules.join(", ") +
+          ". Ask the owner to apply this build manually.",
+      );
+  }
   const dir = await tree();
   const partial =
     "Your files may hold part of the change. Nothing was deleted by recovery. Check these files before continuing: " +
