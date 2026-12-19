@@ -1148,11 +1148,12 @@ interface SequenceReceipt {
   readonly completed: readonly string[];
   readonly controlMs: number;
   readonly matched: boolean;
+  readonly failure?: string;
   readonly anchor?: string;
   readonly afterReload?: boolean;
 }
 
-async function performStep(page: Page, step: WebCheckStep, timeout: number) {
+async function findControl(page: Page, step: WebCheckStep, timeout: number) {
   const role = {
     button: "button",
     link: "link",
@@ -1162,17 +1163,34 @@ async function performStep(page: Page, step: WebCheckStep, timeout: number) {
     select: "combobox",
   } as const;
   const named = { name: step.name, exact: true };
-  const target = page.getByRole(role[step.kind], named);
-  const count = await target.count();
-  if (count !== 1)
-    throw stepError(
-      count
-        ? `Found ${count} matching controls. Give each a different name.`
-        : "No matching control was found.",
-    );
+  let target = page.getByRole(role[step.kind], named);
+  if (step.kind === "type") {
+    const fields = page
+      .getByRole("textbox")
+      .or(page.getByRole("searchbox"))
+      .or(page.getByRole("spinbutton"));
+    target = target
+      .or(page.getByRole("searchbox", named))
+      .or(page.getByRole("spinbutton", named))
+      .or(fields.and(page.getByPlaceholder(step.name, { exact: true })));
+  }
+  try {
+    await target.waitFor({ state: "visible", timeout });
+  } catch (error) {
+    if ((await target.count()) > 1)
+      throw stepError("Several controls have that name. Give each a different name.", {
+        cause: error,
+      });
+    if (error instanceof Error && error.name === "TimeoutError")
+      return "No matching control was found.";
+    throw error;
+  }
+  if (!(await target.isEnabled({ timeout }))) return "The control is disabled.";
+  return target;
+}
+
+async function performStep(target: Locator, step: WebCheckStep, timeout: number) {
   const options = { timeout };
-  if (!(await target.isVisible()) || !(await target.isEnabled(options)))
-    throw stepError("The control is hidden or disabled.");
   const valid = await target.evaluate(
     (el, kind) => {
       const view = el.ownerDocument.defaultView!;
@@ -1182,7 +1200,8 @@ async function performStep(page: Page, step: WebCheckStep, timeout: number) {
       if (kind === "type")
         return (
           el instanceof view.HTMLTextAreaElement ||
-          (el instanceof view.HTMLInputElement && ["text", "email", "tel", "url"].includes(el.type))
+          (el instanceof view.HTMLInputElement &&
+            ["text", "email", "tel", "url", "number", "search"].includes(el.type))
         );
       if (kind === "select") return el instanceof view.HTMLSelectElement && !el.multiple;
       return !el.closest("a[download]");
@@ -1208,17 +1227,26 @@ async function performStep(page: Page, step: WebCheckStep, timeout: number) {
       const native =
         el instanceof view.HTMLInputElement ||
         el instanceof view.HTMLTextAreaElement ||
-        el instanceof view.HTMLSelectElement;
+        el instanceof view.HTMLSelectElement ||
+        el instanceof view.HTMLButtonElement;
       const associated = native ? [...(el.labels ?? [])] : [el];
       for (const id of el.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
         const label = el.ownerDocument.getElementById(id);
         if (label) associated.push(label);
       }
-      return associated
+      const visible = associated
         .filter((label) =>
           label.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
         )
         .map((label) => label.innerText.replace(/\s+/g, " ").trim());
+      if (
+        (el instanceof view.HTMLInputElement || el instanceof view.HTMLTextAreaElement) &&
+        !el.value &&
+        !visible.length &&
+        !el.hasAttribute("aria-label")
+      )
+        visible.push(el.placeholder);
+      return visible;
     });
     if (!labels.includes(step.name)) throw stepError("A matching visible field label is required.");
     if (step.kind === "type") await target.fill(step.value, options);
@@ -1246,6 +1274,8 @@ async function runSequence(
   input: OpenWebBrowserSessionInput,
   screenshots: Uint8Array[],
   guard: () => void,
+  networkErrors: string[],
+  consoleErrors: string[],
 ): Promise<SequenceReceipt> {
   const {
     text,
@@ -1253,53 +1283,62 @@ async function runSequence(
   } = check;
   const wait = input.resultTimeoutMs ?? Math.min(input.timeoutMs, DEFAULT_RESULT_WAIT_MS);
   const completed: string[] = [];
-  let failedWrite = false;
+  const failed = (failure: string): SequenceReceipt => ({
+    expectation: visibleCriterion(check).expectedObservations[0]!,
+    completed,
+    controlMs: 0,
+    matched: false,
+    failure,
+  });
   const writes = new Set<Request>();
   page.on("request", (request) => {
     if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) writes.add(request);
   });
   page.on("requestfinished", (request) => writes.delete(request));
   page.on("requestfailed", (request) => {
-    if (writes.delete(request)) failedWrite = true;
+    writes.delete(request);
+    networkErrors.push(`${request.method()} ${request.failure()?.errorText ?? "failed"}`);
   });
   const settle = async () => {
     const until = performance.now() + input.timeoutMs;
     while (writes.size && performance.now() < until) await page.waitForTimeout(25);
     guard();
-    if (writes.size || failedWrite) throw stepError("The page did not finish saving.");
+    for (const request of writes) networkErrors.push(`${request.method()} timed out`);
   };
-  const read = async () => {
+  const read = async (deadline: number) => {
     guard();
+    const ready = `document.readyState === "complete" && !document.querySelector('[aria-busy="true"]')`;
+    while (!(await page.evaluate<boolean>(ready).catch(() => false))) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw stepError("Could not confirm the page finished loading.");
+      await page.waitForTimeout(Math.min(50, remaining));
+      guard();
+    }
+    if (gone && page.frames().length !== 1)
+      throw stepError("The page has embedded content that cannot be checked for missing text.");
     const [body] = await readRenderedLabels(page.locator("body"));
-    if (
-      !body?.visibleText ||
-      page.frames().length !== 1 ||
-      (await page
-        .locator("body")
-        .evaluate(
-          (el) =>
-            el.ownerDocument.readyState !== "complete" ||
-            !!el.ownerDocument.querySelector('[aria-busy="true"]'),
-        ))
-    )
-      throw stepError("Could not confirm the page finished loading.");
+    if (!body?.visibleText) throw stepError("Could not confirm the page finished loading.");
     const failures: string[] = [];
     const unclear = checkVisibleText({ present: text }, body.visibleText, failures, [], {
       unjudged: "unjudgedText" in body ? body.unjudgedText : undefined,
     });
     if (unclear.length) throw stepError(unclear.join(" "));
     const present = failures.length === 0;
-    if (
-      !present &&
-      (containsExcludedText(
-        text,
-        body.visibleText,
-        await readGeneratedLabels(page.locator("body, body *")),
-      ) ||
-        containsExcludedText(text, "", await readClosedShadowText(page)) ||
-        (await readDrawnCanvas(page)))
-    )
-      throw stepError("Could not rule out other copies of the text.");
+    if (gone && !present) {
+      const extra = [
+        ...(await readGeneratedLabels(page.locator("body, body *"))),
+        ...(await readClosedShadowText(page)),
+      ];
+      const copy = [...body.visibleText.split(/\s+/), ...extra].find((label) =>
+        containsExcludedText(text, label),
+      );
+      if (copy || containsExcludedText(text, body.visibleText, extra))
+        throw stepError(
+          `Found "${(copy ?? text).slice(0, 128)}", so "${text}" could not be confirmed gone.`,
+        );
+      if (await readDrawnCanvas(page))
+        throw stepError("The page draws on a canvas that cannot be checked for missing text.");
+    }
     return {
       present,
       labels: body.screenText.boxes
@@ -1315,7 +1354,7 @@ async function runSequence(
   let anchors: string[] = [];
   const observe = async (control: boolean) => {
     const until = performance.now() + wait;
-    let state = await read();
+    let state = await read(until);
     let left = until - performance.now();
     while (left > 0 && (control || gone || !state.present)) {
       if (control && state.present !== gone)
@@ -1323,7 +1362,7 @@ async function runSequence(
           `"${text}" was ${gone ? "missing" : "visible"} without the final step. Its effect could not be verified.`,
         );
       await page.waitForTimeout(Math.min(75, left));
-      state = await read();
+      state = await read(until);
       left = until - performance.now();
     }
     if (control && state.present !== gone)
@@ -1339,16 +1378,27 @@ async function runSequence(
   for (const [index, step] of steps.entries()) {
     try {
       guard();
+      const control = await findControl(page, step, wait);
+      if (typeof control === "string") {
+        screenshots.push(await page.screenshot({ fullPage: true }));
+        return failed(`Step ${index + 1}: ${webStepSentence(step)} ${control}`);
+      }
       if (index === steps.length - 1) {
         await observe(true);
         await settle();
         screenshots.push(await page.screenshot({ fullPage: true }));
-        if ((await read()).present !== gone)
+        if ((await read(performance.now() + wait)).present !== gone)
           throw stepError("The result changed before the final step.");
       } else screenshots.push(await page.screenshot({ fullPage: true }));
-      await performStep(page, step, input.timeoutMs);
+      if (networkErrors.length || consoleErrors.length) {
+        if (completed.length) return failed("The page reported an error.");
+        throw stepError("The page reported errors before the step could run.");
+      }
+      await performStep(control, step, input.timeoutMs);
       await settle();
       completed.push(webStepSentence(step, true));
+      if (networkErrors.length || consoleErrors.length)
+        return failed("The page reported an error.");
     } catch (error) {
       guard();
       throw stepError(
@@ -1447,9 +1497,7 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
             const check = parseWebExpectation(inspectInput.criterion.expectationText);
             const action = parseButtonAction(inspectInput.criterion.expectationText);
             const context = await browser.newContext({
-              ...(check || action
-                ? { acceptDownloads: false, serviceWorkers: "block" as const }
-                : {}),
+              ...(check ? { acceptDownloads: false, serviceWorkers: "block" as const } : {}),
               viewport: inspectInput.viewport,
               ...(inspectInput.headers !== undefined
                 ? { extraHTTPHeaders: { ...inspectInput.headers } }
@@ -1485,18 +1533,44 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 }
               });
 
+              const response = await page.goto(inspectInput.url, {
+                waitUntil: "networkidle",
+                timeout: input.timeoutMs,
+              });
+
+              if (
+                inspectInput.login?.mode === "credentials" &&
+                inspectInput.credentials !== undefined
+              ) {
+                if (inspectInput.login.usernameSelector) {
+                  await page.fill(
+                    inspectInput.login.usernameSelector,
+                    inspectInput.credentials.username,
+                  );
+                }
+                if (inspectInput.login.passwordSelector) {
+                  await page.fill(
+                    inspectInput.login.passwordSelector,
+                    inspectInput.credentials.password,
+                  );
+                }
+                if (inspectInput.login.submitSelector) {
+                  await page.click(inspectInput.login.submitSelector);
+                  await page.waitForLoadState("networkidle", { timeout: input.timeoutMs });
+                }
+              }
+
               const origin = new URL(inspectInput.url).origin;
               let violation = "";
               const guard = () => {
                 if (violation || new URL(page.url()).origin !== origin)
                   throw stepError(violation || "The page left the candidate site.");
-                if (consoleErrors.length || networkErrors.length)
-                  throw stepError("The page reported an error during the check.");
               };
-              if (check || action) {
+              if (check) {
                 await context.route("**/*", (route) => {
                   if (
                     route.request().isNavigationRequest() &&
+                    route.request().frame() === page.mainFrame() &&
                     new URL(route.request().url()).origin !== origin
                   ) {
                     violation = "Navigation outside the candidate site was blocked.";
@@ -1526,36 +1600,17 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                   violation = "The page crashed.";
                 });
               }
-              const response = await page.goto(inspectInput.url, {
-                waitUntil: "networkidle",
-                timeout: input.timeoutMs,
-              });
-
-              if (
-                inspectInput.login?.mode === "credentials" &&
-                inspectInput.credentials !== undefined
-              ) {
-                if (inspectInput.login.usernameSelector) {
-                  await page.fill(
-                    inspectInput.login.usernameSelector,
-                    inspectInput.credentials.username,
-                  );
-                }
-                if (inspectInput.login.passwordSelector) {
-                  await page.fill(
-                    inspectInput.login.passwordSelector,
-                    inspectInput.credentials.password,
-                  );
-                }
-                if (inspectInput.login.submitSelector) {
-                  await page.click(inspectInput.login.submitSelector);
-                  await page.waitForLoadState("networkidle", { timeout: input.timeoutMs });
-                }
-              }
-
               const actionScreenshots: Uint8Array[] = [];
               const sequence = check
-                ? await runSequence(page, check, input, actionScreenshots, guard)
+                ? await runSequence(
+                    page,
+                    check,
+                    input,
+                    actionScreenshots,
+                    guard,
+                    networkErrors,
+                    consoleErrors,
+                  )
                 : undefined;
               let assertionsExecuted = 0;
               let buttonAction: WebBrowserPageObservation["buttonAction"];
@@ -1749,7 +1804,7 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               const generatedLabels: string[] = [];
               let drawnCanvas = false;
               if (
-                check ||
+                check?.sequence.gone ||
                 inspectInput.hasReviewMarks ||
                 parseVisibleAssertion(inspectInput.criterion.expectationText)?.absent
               ) {
@@ -1795,7 +1850,7 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 );
               }
               const screenshotBuffer = await page.screenshot({ fullPage: true, type: "png" });
-              if (check || (action && violation)) guard();
+              if (check) guard();
               return {
                 url: page.url(),
                 ...(buttonAction ? { buttonAction, actionScreenshots, assertionsExecuted } : {}),
