@@ -1940,9 +1940,9 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
 
 it.live("holds an isolated second review before builder spend when signed out", ({ task }) =>
   Effect.gen(function* () {
-    const { server, submit, admin } = yield* setup("opinion", task.meta);
+    const { server, submit, admin, requestId } = yield* setup("opinion", task.meta);
     NodeFS.writeFileSync(NodePath.join(server.home, "out"), "");
-    yield* submit("Secure checkout");
+    const { accepted } = yield* submit("Secure checkout");
     yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
     assert.isEmpty(server.providerReceipts());
     const { operations } = yield* admin["factory.intake.listWorkItems"]({
@@ -1950,6 +1950,26 @@ it.live("holds an isolated second review before builder spend when signed out", 
       includeOperations: true,
     });
     assert.strictEqual(operations?.[0]?.dispatchHold, "second_review");
+    const off = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin: null });
+    const stopped = yield* postJson(
+      server.origin + "/api/factory/collaboration",
+      server.sessionFor(owner),
+      {
+        action: "settle",
+        projectId,
+        requestId,
+        workItemId: accepted.workItem.workItemId,
+        expectedActorId: owner,
+        revision: 0,
+      },
+    );
+    assert.strictEqual(stopped.status, 204);
+    const disabled = yield* admin["factory.authoring.publishDraft"]({
+      ...off.publish,
+      reviewStarterVersion: 1,
+    });
+    assert.strictEqual(disabled.published.definition.version, 2);
+    assert.isEmpty(server.providerReceipts());
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
@@ -4326,7 +4346,7 @@ it.live(
   "fails a turn the provider never started when the server restarts, at no charge",
   ({ task }) =>
     Effect.gen(function* () {
-      const { server, submit } = yield* setup("default", task.meta);
+      const { server, submit, admin } = yield* setup("default", task.meta);
       const hold = NodePath.join(server.home, "hold-turn");
       NodeFS.writeFileSync(hold, "");
       yield* submit("Secure checkout");
@@ -4342,6 +4362,13 @@ it.live(
         NodeFS.existsSync(hold + ".seen"),
         "The builder turn never reached the provider",
       );
+      const on = yield* prepareStarterChange(admin, [], {
+        baseVersion: 2,
+        pin: { model: "claude-opus-5-5", effort: "high" },
+      });
+      const change = { ...on.publish, reviewStarterVersion: 1 };
+      const blocked = yield* Effect.flip(admin["factory.authoring.publishDraft"](change));
+      assert.include(blocked.message, "Add a checkout banner");
       NodeFS.rmSync(hold);
       const { client: afterRestart } = yield* connect(yield* server.restart(), owner);
       const failed = yield* afterRestart["factory.intake.listWorkItems"]({
@@ -4371,6 +4398,8 @@ it.live(
       assert.strictEqual(failed?.pendingCharges, 0, shown);
       assert.strictEqual(failed?.estimatedCharges, 0, shown);
       assert.isEmpty(server.providerReceipts(), "A held turn reached the provider's work");
+      const enabled = yield* afterRestart["factory.authoring.publishDraft"](change);
+      assert.strictEqual(enabled.published.definition.version, 3);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
