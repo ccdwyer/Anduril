@@ -143,6 +143,11 @@ describe("RunOutcomeRecorder", () => {
           yield* dispatched(sql, id, 1, "codex", "gpt-6", 0.5).pipe(Effect.orDie);
           yield* dispatched(sql, id, 2, "claude", "claude-opus", 0.25).pipe(Effect.orDie);
           yield* dispatched(sql, id, 3, "claude", "claude-opus", scenario.cost).pipe(Effect.orDie);
+          if (scenario.status !== "failed")
+            yield* sql`UPDATE factory_dispatch_outbox SET tariff_json='{"effort":"high"}', turn_id=dispatch_id
+              WHERE provider_family='claude' AND (created_at_ms=2 OR ${scenario.status}='completed')`.pipe(
+              Effect.orDie,
+            );
           yield* verdict(sql, id, "list", "pass", "shown").pipe(Effect.orDie);
           yield* verdict(sql, id, "save", "pass", "shown").pipe(Effect.orDie);
           // Only the newest generation of a criterion counts.
@@ -174,7 +179,7 @@ describe("RunOutcomeRecorder", () => {
         workflowVersion: 3,
         harnessFamily: "anthropic_claude_code",
         modelId: "claude-opus",
-        effortLevel: null,
+        effortLevel: scenario.status === "completed" ? "high" : null,
         verdictCounts: { pass: 1, fail: 1, blocked: 1, exception: 0 },
         totalCostUsd: Number((0.75 + scenario.cost).toFixed(6)),
         totalDurationMs: 4000,

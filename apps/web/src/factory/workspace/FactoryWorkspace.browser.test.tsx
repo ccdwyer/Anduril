@@ -131,6 +131,7 @@ const state = vi.hoisted(() => ({
   failure: null as FactoryRolesError | null,
   rosterFailure: null as FactoryRolesError | null,
   defaultModel: undefined as object | undefined,
+  remoteBuilder: false,
   modelChoices: undefined as object[] | undefined,
 }));
 const savedPreset = {
@@ -200,6 +201,7 @@ function setup(role = "owner") {
   state.failure = null;
   state.rosterFailure = null;
   state.defaultModel = undefined;
+  state.remoteBuilder = false;
   state.modelChoices = undefined;
 }
 vi.mock(import("./connectionRpc"), async (original) => {
@@ -372,6 +374,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                             : null,
                         projectId: "alpha",
                         ...(state.defaultModel ? { defaultModel: state.defaultModel } : {}),
+                        remoteBuilder: state.remoteBuilder,
                         ...(state.modelChoices ? { modelChoices: state.modelChoices } : {}),
                         execution: state.execution,
                         ...(state.executionPinned ? { executionPinned: true } : {}),
@@ -1361,7 +1364,16 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
   setup();
   state.defaultModel = { providerFamily: "codex", model: "gpt-6.3-astra", source: "server" };
   state.modelChoices = [
-    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+    {
+      providerFamily: "codex",
+      model: "gpt-5-codex",
+      label: "GPT-5 Codex",
+      priced: true,
+      efforts: [
+        { id: "medium", label: "Medium", isDefault: true },
+        { id: "high", label: "High" },
+      ],
+    },
     { providerFamily: "codex", model: "gpt-6.3-astra", label: "GPT-6.3 Astra", priced: false },
     { providerFamily: "claude", model: "claude-opus-5-5", label: "Claude Opus 5.5", priced: true },
   ];
@@ -1384,7 +1396,15 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
   const use = screen.getByRole("button", { name: "Use this model" });
   await expect.element(use).toBeDisabled();
 
+  await userEvent.selectOptions(model, "codex:gpt-5-codex");
+  const effort = screen.getByLabelText("Effort");
+  await expect.element(effort).toHaveValue("medium");
+  await expect
+    .element(screen.getByRole("option", { name: "Medium (this model's default)" }))
+    .toBeInTheDocument();
+  await userEvent.selectOptions(effort, "high");
   await userEvent.selectOptions(model, "claude:claude-opus-5-5");
+  await expect.element(effort).not.toBeInTheDocument();
   await userEvent.click(use);
   const failed = screen.getByText(/Couldn't save the model/);
   await expect.element(failed).toHaveAttribute("role", "alert");
@@ -1400,6 +1420,42 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
   });
   await expect.element(failed).not.toBeInTheDocument();
 });
+
+it.each(["medium", "high", "remote"])(
+  "saves builder effort only for a non-default local choice (%s)",
+  async (choice) => {
+    setup();
+    state.remoteBuilder = choice === "remote";
+    state.modelChoices = [
+      {
+        providerFamily: "codex",
+        model: "gpt-5-codex",
+        label: "Codex",
+        priced: true,
+        efforts: [
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+        ],
+      },
+    ];
+    await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+    await userEvent.selectOptions(screen.getByLabelText("Model"), "codex:gpt-5-codex");
+    const effort = screen.getByLabelText("Effort");
+    if (state.remoteBuilder) {
+      await expect.element(effort).not.toBeInTheDocument();
+      await expect.element(screen.getByText(/Remote workers use/)).toBeVisible();
+    } else {
+      await userEvent.selectOptions(effort, "high");
+      if (choice === "medium") await userEvent.selectOptions(effort, choice);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Use this model" }));
+    expect(state.save.mock.calls[0]?.[2].config).toEqual({
+      providerFamily: "codex",
+      model: "gpt-5-codex",
+      ...(choice === "high" ? { effort: choice } : {}),
+    });
+  },
+);
 
 it("lets an owner switch builds once the server allows them, and does both for an administrator", async () => {
   setup();

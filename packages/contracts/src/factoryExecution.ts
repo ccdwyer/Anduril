@@ -117,6 +117,7 @@ export const FactoryExecutionGetRunTraceResult = Schema.Struct({
       ),
       provider: Schema.String,
       model: Schema.String,
+      effort: Schema.optionalKey(Schema.String),
       status: Schema.String,
       costUsd: Schema.NullOr(Schema.Number),
       pricingSource: Schema.String,

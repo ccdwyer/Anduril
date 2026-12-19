@@ -88,6 +88,7 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
           readonly provider: string;
           readonly model: string;
           readonly unconfirmedDispatchId: string | null;
+          readonly effort: string | null;
           readonly tariffJson: string | null;
           readonly resolutionActorId: string | null;
           readonly resolutionOutcome: string | null;
@@ -99,6 +100,8 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
         CASE WHEN o.debit_pending=1 THEN o.dispatch_id END AS pendingDebitDispatchId,
         CASE WHEN o.status IN ('reserved','dispatched') AND o.settled_at_ms IS NULL THEN o.dispatch_id END AS unconfirmedDispatchId,
         o.cost_usd AS costUsd,o.pricing_source AS pricingSource,o.duration_ms AS durationMs,o.updated_at_ms AS updatedAtMs,
+        CASE WHEN o.turn_id IS NOT NULL AND json_extract(o.usage_json, '$.cancelledBeforePickup') IS NOT 1
+          THEN json_extract(o.tariff_json, '$.effort') END AS effort,
         o.tariff_json AS tariffJson,r.actor_id AS resolutionActorId,r.outcome AS resolutionOutcome,
         r.cost_usd AS resolutionCostUsd,r.created_at_ms AS resolutionCreatedAtMs,
         json_extract(o.usage_json,'$.unreportedSubagentTurns') AS unreportedSubagentTurns
@@ -138,6 +141,7 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
           dispatches: dispatches.map(
             ({
               tariffJson,
+              effort,
               resolutionActorId,
               resolutionOutcome,
               resolutionCostUsd,
@@ -151,6 +155,7 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
                   : null;
               return {
                 ...row,
+                ...(effort ? { effort } : {}),
                 unconfirmedDispatchId,
                 pricingNote: unreportedSubagentTurns
                   ? `The provider did not report what its subagents used, so Factory charged an estimate for ${unreportedSubagentTurns} subagent turn${unreportedSubagentTurns === 1 ? "" : "s"}.`

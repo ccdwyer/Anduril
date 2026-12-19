@@ -212,6 +212,13 @@ export function makeReviewTransport(
         return yield* invalid("Remote agents cannot continue on a local provider.");
       return null;
     }
+    if (request.effort)
+      return yield* new AgentTurnTransportError({
+        reason: "invalid_input",
+        rejectedBeforeLaunch: "effort_unavailable",
+        message:
+          "Remote workers cannot set effort. Choose the model’s default under Board → Project setup → Default model, then retry.",
+      });
     if (
       matching.length !== 1 ||
       request.providerFamily !== "codex" ||

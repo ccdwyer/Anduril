@@ -121,6 +121,11 @@ describe("BudgetMetersPanel (E-7)", () => {
       screen.getByTestId("org-budget-request-meter-breach-badge").element().textContent ?? "";
     expect(breachText).toContain("Turn limit reached");
     await expect.element(screen.getByTestId("org-outcome-row-run-1")).toBeVisible();
+    await expect
+      .element(
+        screen.getByTestId("org-outcome-row-run-1").getByText("claude-sonnet-4-5 · Effort: high"),
+      )
+      .toBeVisible();
 
     await userEvent.clear(screen.getByTestId("org-budget-max-cost"));
     await userEvent.fill(screen.getByTestId("org-budget-max-cost"), "50");

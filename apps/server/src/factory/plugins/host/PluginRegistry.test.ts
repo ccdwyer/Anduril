@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import { PluginHostPort } from "./PluginHostPort.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -116,6 +117,76 @@ it.effect(
       );
       assert.strictEqual(badToolPath.reason, "invalid_config");
     }).pipe(Effect.provide(testLayer)),
+);
+
+const previousBuilder = {
+  ...builderModelManifest,
+  version: "1.0.0",
+  configSchema: {
+    ...builderModelManifest.configSchema,
+    properties: {
+      providerFamily: { type: "string", enum: ["claude", "codex", "grok", "gemini"] },
+      model: { type: "string", minLength: 1 },
+    },
+  },
+};
+it.effect.each(["name", "version", "old schema", "new schema", "permission"])(
+  "keeps the review requirement when the effort upgrade differs by %s",
+  (change) =>
+    Effect.gen(function* () {
+      const host = yield* PluginHostPort;
+      const name =
+        change === "name"
+          ? TrimmedNonEmptyString.make("another.builder")
+          : builderModelManifest.name;
+      yield* host.registerPlugin({
+        ...previousBuilder,
+        name,
+        ...(change === "old schema"
+          ? { configSchema: { ...previousBuilder.configSchema, title: "Other" } }
+          : {}),
+      });
+      yield* host.bindProject({
+        projectId: PROJECT_ID,
+        pluginName: name,
+        config: { providerFamily: "codex", model: "gpt-5-codex" },
+      });
+      yield* host.registerPlugin({
+        ...builderModelManifest,
+        name,
+        ...(change === "version" ? { version: "1.2.0" } : {}),
+        ...(change === "new schema"
+          ? { configSchema: { ...builderModelManifest.configSchema, title: "Other" } }
+          : {}),
+        ...(change === "permission"
+          ? { capabilities: [TrimmedNonEmptyString.make("evidence.write")] }
+          : {}),
+      });
+      assert.isFalse(yield* host.isEnabled(PROJECT_ID, name));
+      assert.match((yield* Effect.flip(host.setEnabled(PROJECT_ID, name, true))).message, /save/i);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("adding optional effort preserves the original builder binding and its revision", () =>
+  Effect.gen(function* () {
+    const host = yield* PluginHostPort;
+    yield* host.registerPlugin(previousBuilder);
+    const binding = yield* host.bindProject({
+      projectId: PROJECT_ID,
+      pluginName: previousBuilder.name,
+      config: { providerFamily: "codex", model: "gpt-5-codex" },
+    });
+    yield* host.registerPlugin(builderModelManifest);
+    assert.deepStrictEqual(
+      Option.getOrThrow(yield* host.getBinding(PROJECT_ID, previousBuilder.name)),
+      binding,
+    );
+    yield* host.bindProject({
+      projectId: PROJECT_ID,
+      pluginName: previousBuilder.name,
+      config: { ...binding.config, effort: "high" },
+    });
+  }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect(

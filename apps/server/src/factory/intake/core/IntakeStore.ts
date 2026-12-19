@@ -425,6 +425,7 @@ export const pendingLedgerBudgetRetry = (sql: SqlClient.SqlClient) =>
 
 const retryableRefusal = (sql: SqlClient.SqlClient) =>
   sql`(${refusedForSetup(sql)} OR ${refusedForMobile(sql)}
+    OR ${pendingStartError(sql)} GLOB '* failed (effort_unavailable): *'
     OR substr(${pendingStartError(sql)}, ${-budgetMarker.length})=${budgetMarker}
     OR ${ledgerBudgetRefusal(sql, pendingStartError(sql))})`;
 

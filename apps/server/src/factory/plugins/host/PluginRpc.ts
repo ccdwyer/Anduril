@@ -225,17 +225,20 @@ const make = Effect.gen(function* () {
   const offeredBuilder = Effect.fn("PluginRpc.offeredBuilder")(function* ({
     providerFamily,
     model,
+    effort,
   }: FactoryBuilderModelConfig) {
     const registry = Option.orElse(
       yield* Effect.serviceOption(ProviderRegistry),
       () => constructedRegistry,
     );
-    return (
-      Option.isNone(registry) ||
-      builderModelChoices(yield* registry.value.getProviders).some(
-        (choice) => choice.providerFamily === providerFamily && choice.model === model,
-      )
-    );
+    return Option.isNone(registry)
+      ? effort === undefined
+      : builderModelChoices(yield* registry.value.getProviders).some(
+          (choice) =>
+            choice.providerFamily === providerFamily &&
+            choice.model === model &&
+            (effort === undefined || choice.efforts?.some((level) => level.id === effort)),
+        );
   });
 
   const resolveProjectRoles = () =>

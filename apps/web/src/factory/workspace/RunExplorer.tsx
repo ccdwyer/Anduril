@@ -691,6 +691,7 @@ function LiveRun({
                       <div className="space-y-1 rounded-md bg-muted/40 p-2" key={d.attemptId}>
                         <p className="break-words font-medium">
                           {d.provider} · {d.model}
+                          {d.effort && ` · ${gt`Effort`}: ${d.effort}`}
                         </p>
                         <p className="text-muted-foreground">
                           {d.status.replaceAll("_", " ")}

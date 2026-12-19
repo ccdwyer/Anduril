@@ -1,4 +1,5 @@
 import {
+  FACTORY_BUILDER_MODEL_PLUGIN,
   PluginManifest,
   IntegrationContentCheck,
   type PluginKind,
@@ -13,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import { PluginHostError, PluginHostPort } from "./PluginHostPort.ts";
 import { isAllowedToolPath } from "../verifiers/presets/PresetLoader.ts";
 
@@ -323,8 +325,23 @@ const make = Effect.gen(function* () {
               });
             }
             if (existing.version === manifest.version) return;
+            // The builder gained one optional field. Existing choices and their revision stay valid.
+            const addsEffort =
+              manifest.name === FACTORY_BUILDER_MODEL_PLUGIN &&
+              existing.version === "1.0.0" &&
+              manifest.version === "1.1.0" &&
+              manifest.kind === "harness" &&
+              existingManifest.capabilities.length === 0 &&
+              manifest.capabilities.length === 0 &&
+              existingManifest.secretNames.length === 0 &&
+              manifest.secretNames.length === 0 &&
+              sha256Hex(canonicalJsonString(existingManifest.configSchema)) ===
+                "06ae7f5249291da050d3d4895f20f10fb7018af3d8c7d953b144c4df16bc56d7" &&
+              sha256Hex(canonicalJsonString(manifest.configSchema)) ===
+                "d2f797cc1491ba4a07cf49736badba7e0451e20292fa641320411aa57bd4fb8b";
             // Invalidate running checks even when only the executable version changed.
-            yield* sql`UPDATE factory_plugin_project_bindings
+            if (!addsEffort)
+              yield* sql`UPDATE factory_plugin_project_bindings
               SET enabled = CASE WHEN ${sameBody ? 1 : 0} THEN enabled ELSE 0 END,
                   requires_review = CASE WHEN ${sameBody ? 1 : 0} THEN requires_review ELSE 1 END,
                   updated_at_ms = MAX(updated_at_ms + 1, ${nowMs})

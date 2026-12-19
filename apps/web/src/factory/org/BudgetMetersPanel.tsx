@@ -232,18 +232,17 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
         saved.cap.maxDurationMs !== parsedDuration
       ) {
         setErrorMessage(gt`Save unconfirmed. Refresh and check your permissions before retrying.`);
-        return;
+      } else {
+        setStatusMessage(
+          saved.exceeded
+            ? gt`Saved. This scope is still at its limit.`
+            : gt`Saved limits for ${saved.scopeId}.`,
+        );
       }
-      setStatusMessage(
-        saved.exceeded
-          ? gt`Saved. This scope is still at its limit.`
-          : gt`Saved limits for ${saved.scopeId}.`,
-      );
     } catch {
       setErrorMessage(gt`Save unconfirmed. Refresh and check your connection before retrying.`);
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   return (
@@ -402,7 +401,10 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
                     {item.workflowId}@v{item.workflowVersion}
                   </span>
                   <span className="rounded bg-muted px-1.5 py-0.5">{item.harnessFamily}</span>
-                  <span className="text-muted-foreground">{item.modelId}</span>
+                  <span className="text-muted-foreground">
+                    {item.modelId}
+                    {item.effortLevel && ` · ${gt`Effort`}: ${item.effortLevel}`}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-success">{gt`Passed ${item.verdictCounts.pass}`}</span>

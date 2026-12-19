@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderOptionChoice } from "./model.ts";
 import { FactoryBuilderProvider, FactoryModelPrice } from "./factoryPlugins.ts";
 import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
@@ -144,10 +145,12 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
           Schema.Struct({ reason: Schema.Literal("not_offered"), model: Schema.String }),
         ]),
       ),
+      remoteBuilder: Schema.optionalKey(Schema.Boolean),
       defaultModel: Schema.optionalKey(
         Schema.Struct({
           providerFamily: FactoryBuilderProvider,
           model: Schema.String,
+          effort: Schema.optionalKey(TrimmedNonEmptyString),
           source: Schema.Literals(["project", "server"]),
           updatedAtMs: Schema.optionalKey(NonNegativeInt),
         }),
@@ -159,6 +162,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
             model: Schema.String,
             label: Schema.String,
             priced: Schema.Boolean,
+            efforts: Schema.optionalKey(Schema.Array(ProviderOptionChoice)),
             builtInPrice: Schema.optionalKey(FactoryModelPrice),
             suppliedPrice: Schema.optionalKey(
               Schema.Struct({

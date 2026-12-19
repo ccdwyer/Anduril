@@ -388,6 +388,8 @@ it.live(
       const { sql, request, workspacePath, revision } = yield* fixture;
       const transport = makeReviewTransport(local, sql, [], [route]);
       const build = { ...request, role: "builder" };
+      const effortError = yield* Effect.flip(transport.preflight!({ ...build, effort: "high" }));
+      assert.strictEqual(effortError.rejectedBeforeLaunch, "effort_unavailable");
       yield* Effect.flip(transport.preflight!({ ...build, model: "wrong" }));
       yield* Effect.flip(transport.preflight!(build)).pipe(
         Effect.provideService(

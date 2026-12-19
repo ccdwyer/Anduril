@@ -44,12 +44,20 @@ export function DefaultModelSetup({
   const [picked, setPicked] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const selectId = useId();
+  const effortId = useId();
+  const [pickedEffort, setPickedEffort] = useState<string | null>(null);
   const currentChoice = current && choices.find((choice) => keyOf(choice) === keyOf(current));
   const currentName = current && (currentChoice?.label ?? current.model);
   const pricing = setup.defaultPricing;
   const selected = picked ?? (current && currentChoice?.priced ? keyOf(current) : "");
   const target = choices.find((choice) => keyOf(choice) === selected && choice.priced);
-  const changed = !!target && (!current || keyOf(target) !== keyOf(current));
+  const efforts = setup.remoteBuilder ? [] : (target?.efforts ?? []);
+  const defaultEffort = efforts.find((level) => level.isDefault)?.id;
+  const selection = pickedEffort ?? (picked === null ? current?.effort : undefined);
+  const level = efforts.find((item) => item.id === selection)?.id ?? defaultEffort;
+  const effort = level === defaultEffort ? undefined : level;
+  const changed =
+    !!target && (!current || keyOf(target) !== keyOf(current) || effort !== current.effort);
 
   const save = async () => {
     if (!target || status === "saving") return;
@@ -62,7 +70,11 @@ export function DefaultModelSetup({
         enabled: true,
         expectedUpdatedAtMs: current?.source === "project" ? (current.updatedAtMs ?? null) : null,
         secretBindings: {},
-        config: { providerFamily: target.providerFamily, model: target.model },
+        config: {
+          providerFamily: target.providerFamily,
+          model: target.model,
+          ...(effort ? { effort } : {}),
+        },
       });
       const binding = AsyncResult.isSuccess(result) && result.value.binding;
       saved =
@@ -74,7 +86,10 @@ export function DefaultModelSetup({
       // Reported below; the refresh shows whatever was saved.
     }
     setStatus(saved ? "idle" : "failed");
-    if (saved) setPicked(null);
+    if (saved) {
+      setPicked(null);
+      setPickedEffort(null);
+    }
     refresh();
   };
 
@@ -84,6 +99,7 @@ export function DefaultModelSetup({
       {!owner ? null : current ? (
         <span>
           {gt`Now: ${{ model: currentName ?? current.model }} (${{ provider: PROVIDER_NAMES[current.providerFamily] }})`}
+          {current.effort && ` · ${gt`Effort`}: ${current.effort}`}
           {current.source === "server" && <> · {gt`set by the server`}</>}
         </span>
       ) : (
@@ -117,11 +133,12 @@ export function DefaultModelSetup({
           <label htmlFor={selectId}>{gt`Model`}</label>
           <select
             id={selectId}
-            className="rounded-md border bg-background px-2 py-1"
+            className="max-w-full rounded-md border bg-background px-2 py-1"
             value={selected}
             disabled={status === "saving"}
             onChange={(event) => {
               setPicked(event.target.value);
+              setPickedEffort(null);
               setStatus("idle");
             }}
           >
@@ -140,6 +157,32 @@ export function DefaultModelSetup({
               </optgroup>
             ))}
           </select>
+          {efforts.length > 0 && (
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+              <label htmlFor={effortId}>{gt`Effort`}</label>
+              <select
+                id={effortId}
+                className="max-w-full rounded-md border bg-background px-2 py-1"
+                value={level ?? ""}
+                disabled={status === "saving"}
+                onChange={(event) => {
+                  setPickedEffort(event.target.value);
+                  setStatus("idle");
+                }}
+              >
+                {!defaultEffort && <option value="">{gt`Model default`}</option>}
+                {efforts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.isDefault
+                      ? gt`${{ level: item.label }} (this model's default)`
+                      : item.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-muted-foreground">{gt`Higher effort costs more and takes longer.`}</span>
+            </div>
+          )}
+          {setup.remoteBuilder && <span>{gt`Remote workers use the model’s default effort.`}</span>}
           <Button
             size="xs"
             variant="outline"

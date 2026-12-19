@@ -69,7 +69,9 @@ import { isFactoryContinuationOf } from "../steering/SteeringMessageIds.ts";
 import { dispatchHash } from "./DispatchIdentity.ts";
 
 import {
+  awaitsFirstCheck,
   explainNoProvider,
+  builderEffortDescriptor,
   selectLocalProvider,
   memberProviderPins,
   resolveMemberProvider,
@@ -492,6 +494,14 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
           rejectedBeforeLaunch: "provider_failed",
           message,
         });
+      const effortUnavailable = (waiting: boolean) =>
+        new ProviderMeteredDispatcher.AgentTurnTransportError({
+          reason: "invalid_input",
+          rejectedBeforeLaunch: "effort_unavailable",
+          message: waiting
+            ? "The provider is still loading its models. Try again when the check finishes."
+            : "This model no longer offers the selected effort. Choose another effort under Board → Project setup → Default model, then retry this build.",
+        });
       // Names what blocks the provider, so the owner knows what to fix and where.
       const noProvider = Effect.fn("ExecutionRuntime.noProvider")(function* (
         request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
@@ -506,7 +516,36 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 WHERE correlation_id=${request.correlationId} AND project_id=${request.projectId}
                   AND request_id=${request.requestId}
               `.pipe(Effect.orElseSucceed(() => []));
+        if (request.effort) {
+          const checking = providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [];
+          const empty = catalog
+            .filter((item) => item.enabled && item.installed && !item.models.length)
+            .map((item) => item.instanceId);
+          if (
+            !catalog.length ||
+            awaitsFirstCheck(pins, owner?.pm_actor_id, request, catalog, [...checking, ...empty])
+          )
+            return effortUnavailable(true);
+        }
         return denied(explainNoProvider(pins, owner?.pm_actor_id, request, catalog) ?? undefined);
+      });
+      const effortOptions = Effect.fn("ExecutionRuntime.effortOptions")(function* (
+        request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
+        catalog: Parameters<typeof explainNoProvider>[3],
+        instanceId: string,
+      ) {
+        if (!request.effort) return {};
+        const provider = catalog.find((item) => item.instanceId === instanceId);
+        const checking = providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [];
+        if (!provider || checking.includes(provider.instanceId) || !provider.models.length)
+          return yield* effortUnavailable(true);
+        const model =
+          provider?.models.find((item) => item.slug === request.model) ??
+          provider?.models.find((item) => item.aliases?.includes(request.model));
+        const descriptor = model && builderEffortDescriptor(model);
+        if (!descriptor?.options.some((option) => option.id === request.effort))
+          return yield* effortUnavailable(false);
+        return { options: [{ id: descriptor.id, value: request.effort }] };
       });
       const local = ProviderMeteredDispatcher.AgentTurnTransportPort.of({
         preflight: Effect.fn("ExecutionRuntime.preflight")(function* (request) {
@@ -525,6 +564,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
             catalog,
           ).pipe(Effect.mapError(() => denied()));
           if (!instanceId) return yield* Effect.flip(noProvider(request, catalog));
+          yield* effortOptions(request, catalog, instanceId);
           return { providerInstanceId: instanceId };
         }),
         findReservation: Effect.fn("ExecutionRuntime.findReservation")(function* (
@@ -655,6 +695,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 (catalog = yield* providers.getProviders),
               ).pipe(Effect.mapError(() => denied())));
             if (!instanceId) return yield* Effect.flip(noProvider(request, catalog));
+            const options = yield* effortOptions(request, catalog, instanceId);
             const expected = request.providerInstanceId;
             if (expected !== undefined && expected !== instanceId)
               return yield* denied(
@@ -716,7 +757,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                   messageId,
                   text: request.prompt,
                   attachments: [],
-                  modelSelection: { instanceId, model: request.model },
+                  modelSelection: { instanceId, model: request.model, ...options },
                   mode: "queue",
                   createdBy: "system",
                   creationSource: "server",
@@ -790,6 +831,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                   modelSelection: {
                     instanceId,
                     model: request.model,
+                    ...options,
                   },
                   runtimeMode: "full-access",
                   interactionMode: "default",

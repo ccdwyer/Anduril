@@ -109,9 +109,13 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
       ? yield* sql<{
           readonly provider_family: ExecutionProviderFamily;
           readonly model: string;
+          readonly effort: string | null;
           readonly cost_usd: number | null;
         }>`
-          SELECT provider_family, model, cost_usd FROM factory_dispatch_outbox
+          SELECT provider_family, model, cost_usd,
+            CASE WHEN turn_id IS NOT NULL AND json_extract(usage_json, '$.cancelledBeforePickup') IS NOT 1
+              THEN json_extract(tariff_json, '$.effort') END AS effort
+          FROM factory_dispatch_outbox
           WHERE substr(attempt_id, 1, ${attemptPrefix.length}) = ${attemptPrefix}
           ORDER BY created_at_ms, dispatch_id
         `
@@ -167,8 +171,7 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
       workflowVersion: run.version,
       harnessFamily: harness.family,
       modelId: TrimmedNonEmptyString.make(harness.model),
-      // The dispatcher records no effort level, and a guess would skew attribution.
-      effortLevel: null,
+      effortLevel: harness.effort ? TrimmedNonEmptyString.make(harness.effort) : null,
       verdictCounts,
       totalCostUsd,
       totalDurationMs: Math.max(0, run.updated_at_ms - run.started_at_ms),
@@ -199,20 +202,24 @@ const mostUsedHarness = (
   dispatches: ReadonlyArray<{
     readonly provider_family: ExecutionProviderFamily;
     readonly model: string;
+    readonly effort: string | null;
   }>,
 ) => {
-  const counts = new Map<string, { family: ProviderFamily; model: string; count: number }>();
+  type Harness = { family: ProviderFamily; model: string; count: number; effort: string | null };
+  const counts = new Map<string, Harness>();
   for (const row of dispatches) {
     const family = HARNESS_FAMILY[row.provider_family];
     const model = row.model.trim();
     if (family === undefined || model.length === 0) continue;
     const key = `${family}\u001f${model}`;
-    const entry = counts.get(key) ?? { family, model, count: 0 };
+    const entry = counts.get(key) ?? { family, model, count: 0, effort: row.effort };
+    // One outcome cannot represent mixed or partially known efforts.
+    if (entry.effort !== row.effort) entry.effort = null;
     entry.count += 1;
     counts.set(key, entry);
   }
   // Map keeps first-dispatch order, so a tie goes to the harness that ran first.
-  let best: { family: ProviderFamily; model: string; count: number } | undefined;
+  let best: Harness | undefined;
   for (const entry of counts.values())
     if (best === undefined || entry.count > best.count) best = entry;
   return best;

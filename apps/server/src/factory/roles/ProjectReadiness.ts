@@ -25,6 +25,7 @@ import { DEFAULT_WORKFLOW_NAME } from "../intake/core/IntakeStorePort.ts";
 import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
+import { builderRoutes } from "../distributed/ReviewRouting.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
 import { readBuildsPin, readBuildsState } from "../execution/BuildsSwitch.ts";
 import {
@@ -319,6 +320,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
         )
       : undefined;
   const preview = (yield* setting("T3CODE_FACTORY_WEB_PREVIEW_DIR")).trim();
+  const remoteBuilder = (yield* builderRoutes)?.some((route) => route.projectId === projectId);
   const saved = yield* readSavedBuilderModel(sql, projectId).pipe(Effect.orElseSucceed(() => null));
   const { providerFamily, model, source } = builderDefaults(
     saved,
@@ -363,6 +365,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     projectId,
     ...((yield* Effect.promise(isolationAvailable)) ? {} : { isolationProblem }),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
+    ...(remoteBuilder ? { remoteBuilder } : {}),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),
     ...(providerFamily && model
       ? {
@@ -371,6 +374,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
             model,
             source,
             ...(saved ? { updatedAtMs: saved.updatedAtMs } : {}),
+            ...(saved?.effort ? { effort: saved.effort } : {}),
           },
         }
       : {}),
