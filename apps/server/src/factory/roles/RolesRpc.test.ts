@@ -1338,6 +1338,7 @@ it.effect(
       );
       assert.strictEqual(detached.readiness?.webBuild, "configured");
       assert.strictEqual(detached.readiness?.repository, false);
+      assert.strictEqual(detached.readiness?.localRepository, undefined);
       assert.strictEqual(detached.readiness?.worktree, false);
       assert.notInclude(JSON.stringify(detached), "/private/checkout");
       yield* sql`INSERT INTO factory_plugins VALUES ('factory.workspace.repository','1','harness','[]','[]','{}',1)`;
@@ -1352,6 +1353,7 @@ it.effect(
           VALUES ('alpha','factory.workspace.repository',1,${workspace},'{}',1,0)`;
       const confirmed = yield* inspect();
       assert.strictEqual(confirmed.readiness?.repository, true);
+      assert.strictEqual(confirmed.readiness?.localRepository, true);
       assert.strictEqual(confirmed.readiness?.worktree, true);
       assert.notInclude(JSON.stringify(confirmed), "/private/checkout");
     }).pipe(Effect.provide(makeTestLayer())),

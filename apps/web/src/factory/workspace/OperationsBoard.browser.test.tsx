@@ -291,7 +291,9 @@ describe("Factory operations board", () => {
     const actions = vi.fn();
     screen.container.addEventListener("click", actions);
     const empty = screen.getByText("No tickets yet").element().parentElement!;
-    const start = empty.querySelector("button")!;
+    await vi.waitFor(() => expect(empty.textContent).toContain("Choose “New request” above"));
+    expect(empty.querySelector("button")).toBeNull();
+    const start = screen.getByRole("button", { name: "New request" }).element();
     expect(start.textContent).toBe("New request");
     await userEvent.click(start);
     expect(actions).toHaveBeenCalledTimes(1);
@@ -314,6 +316,10 @@ describe("Factory operations board", () => {
       .mockResolvedValue(AsyncResult.success({}));
     await using screen = await render(emptyBoard("factory-new-request"));
     const empty = screen.getByText("No tickets yet").element().parentElement!;
+    const header = screen.container.querySelector<HTMLElement>("#factory-new-request")!;
+    await vi.waitFor(() => expect(empty.querySelector("button")).toBeNull());
+    header.style.transform = "translateY(-200vh)";
+    await vi.waitFor(() => expect(empty.querySelector("button")).toBeVisible());
     const link = empty.querySelector("button")!;
     link.focus();
     await userEvent.keyboard("{Enter}");
@@ -423,6 +429,7 @@ describe("Factory operations board", () => {
       await using screen = await render(emptyBoard(undefined));
       const empty = screen.getByText("No tickets yet").element().parentElement!;
       expect(empty.textContent).toContain("Confirm ownership first.");
+      expect(empty.querySelector("a")?.getAttribute("href")).toBe("#factory-confirm-owner");
       expect(empty.textContent).not.toContain("Ask a project owner");
       expect(empty.querySelector('a[href*="factory-submit-access"]')).toBeNull();
       state.offerOwnership = false;

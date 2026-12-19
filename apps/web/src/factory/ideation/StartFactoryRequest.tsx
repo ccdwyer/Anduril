@@ -14,7 +14,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { createContext, type ReactNode, useContext, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "../../components/ui/button";
 import { newThreadId, randomUUID } from "../../lib/utils";
@@ -42,6 +50,57 @@ export function StartFactoryRequestLink({
   const control = useContext(RequestControl);
   if (control?.id !== startRequestId) return null;
   return primary ? control.primary : control.link;
+}
+
+function RequestPointer({
+  anchor,
+  label,
+  children,
+}: {
+  anchor: RefObject<HTMLButtonElement | null>;
+  label: string;
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  const [visible, setVisible] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The keyboard can shrink the visual viewport without changing the layout viewport.
+  useEffect(() => {
+    const button = anchor.current;
+    if (!button) return;
+    const viewport = window.visualViewport;
+    let inView = false;
+    const update = () => {
+      const rect = button.getBoundingClientRect();
+      setVisible(
+        inView &&
+          (!viewport ||
+            (rect.top >= viewport.offsetTop &&
+              rect.bottom <= viewport.offsetTop + viewport.height &&
+              rect.left >= viewport.offsetLeft &&
+              rect.right <= viewport.offsetLeft + viewport.width)),
+      );
+    };
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry?.intersectionRatio === 1;
+        update();
+      },
+      { threshold: 1 },
+    );
+    observer.observe(button);
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+    };
+  }, [anchor]);
+  return visible ? (
+    <span>{gt`Choose “${{ action: label }}” above to describe a change.`}</span>
+  ) : (
+    children
+  );
 }
 
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
@@ -130,7 +189,11 @@ export function StartFactoryRequest({
       <RequestControl value={{ id: startRequestId, primary, link }}>{children}</RequestControl>
     );
 
-  if (!actorId) return render(null);
+  if (!actorId)
+    return render(
+      null,
+      <span>{gt`Permission check unavailable. Refresh or contact the server administrator.`}</span>,
+    );
   if (!canCreate)
     return render(
       <span className="text-xs" role="status">
@@ -196,24 +259,24 @@ export function StartFactoryRequest({
         const reason: string = error.message;
         refusal = gt`The server refused the new chat: ${reason} If this keeps happening, tell the server administrator.`;
       }
-      if (!source || source !== button.current || !AsyncResult.isSuccess(result)) return;
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(environmentId, command.input.threadId)),
-        hash: "factory-plan-change",
-      });
-      opened = true;
+      if (source && source === button.current && AsyncResult.isSuccess(result)) {
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(environmentId, command.input.threadId)),
+          hash: "factory-plan-change",
+        });
+        opened = true;
+      }
     } catch {
       // The server may already have created this chat.
-    } finally {
-      setAttempts((prior) => {
-        const next = new Map(prior);
-        if (opened) next.delete(key);
-        else next.set(key, { command, busy: false, ...(refusal ? { refusal } : {}) });
-        return next;
-      });
-      if (opened) storeCommand(key, null);
     }
+    setAttempts((prior) => {
+      const next = new Map(prior);
+      if (opened) next.delete(key);
+      else next.set(key, { command, busy: false, ...(refusal ? { refusal } : {}) });
+      return next;
+    });
+    if (opened) storeCommand(key, null);
   };
   const label = busy ? gt`Starting…` : retry ? gt`Resume request` : gt`New request`;
   return render(
@@ -233,8 +296,10 @@ export function StartFactoryRequest({
         {label}
       </Button>
     </div>,
-    <Button size="compact" variant="link" disabled={busy} onClick={() => void start()}>
-      {label}
-    </Button>,
+    <RequestPointer key={actorId} anchor={button} label={label}>
+      <Button size="compact" variant="link" disabled={busy} onClick={() => void start()}>
+        {label}
+      </Button>
+    </RequestPointer>,
   );
 }

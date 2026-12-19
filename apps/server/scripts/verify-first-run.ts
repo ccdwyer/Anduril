@@ -250,11 +250,10 @@ NodeTest.test(
         await replay.getByText(/ask the owner for a new link/).waitFor();
         await replay.close();
         enter("Select the repository and install the browser");
-        const guidance = text(
-          "This project isn’t connected to GitHub. After approval, open the build review and choose “Add to my project”.",
-        );
-        await guidance.waitFor({ state: "attached" });
+        const guidance = text("After approval, choose “Add to my project” to update this folder.");
+        NodeAssert.equal(await guidance.count(), 0);
         await text("Use this repository").click();
+        await guidance.waitFor();
         await page.locator("#factory-web-verifier").getByText("Computer setup").click();
         await text("Install browser").click();
         await page.getByText(/The browser could not start/).waitFor();

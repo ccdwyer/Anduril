@@ -45,7 +45,7 @@ Automatic installation covers supported npm, pnpm, Yarn and Bun projects and sim
 
 **Back on the coordinator**
 
-1. On the Board, open **Team request → Team projects → Link a computer**. Choose the computer if listed. Otherwise choose **Another address…** if shown and paste the entire link into **Address**. Verify the destination, keep the default approval setting or allow edits, then link. Read-only connections cannot run agents. Repeat for each computer.
+1. On the Team tab, open **Team request → Team projects → Link a computer**. Choose the computer if listed. Otherwise choose **Another address…** if shown and paste the entire link into **Address**. Verify the destination, keep the default approval setting or allow edits, then link. Read-only connections cannot run agents. Repeat for each computer.
 2. Check the computers allowed to edit each project. Add a short description of what the project handles, such as “invoices and payment history.” Select **Save**. People allowed to submit work here can request changes in every selected project.
 3. Open **Board → Project setup → Show all → Builds switched on** and turn it on when ready. Model calls and agent work may incur charges.
 
@@ -53,9 +53,9 @@ Anduril groups copies with the same recognized Git repository and subfolder. Ide
 
 ## Ask for a change across projects
 
-1. Open **Team request** on the Board. Enter a goal like “Show unpaid invoices on the account page.” Select **Suggest projects**. Anduril uses project names and descriptions to propose assignments. If the planning model is unavailable it uses word matches. Check for missing projects.
+1. Open **Team request** on the Team tab. Enter a goal like “Show unpaid invoices on the account page.” Select **Suggest projects**. Anduril uses project names and descriptions to propose assignments. If the planning model is unavailable it uses word matches. Check for missing projects.
 2. Review the assignments. Add or remove projects and adjust the instructions if needed. Select **Start agents** once. If the website is on two computers and billing is only on one, Anduril can reserve that one for billing and send the website work to the other.
-3. Open **Team request → Progress** to check each result. Use **Open chat** to review the work or answer approval prompts. **Stop agents** requests a stop. If Anduril can’t confirm that a request started, it keeps that request. Check **Progress** or select **Retry**, which won’t start it twice. You can write a new request once Anduril knows what happened, usually within a few minutes. **Unconfirmed** means Anduril lost contact with the agent, for example because its computer is asleep. The agent may still be running. If **Open chat** is shown, Anduril keeps checking and you can still select **Stop agents**. Otherwise check the computer before submitting another request. **Not started** means Anduril restarted before that agent began, so it did no work.
+3. Open **Team → Team request → Progress** to check each result. Use **Open chat** to review the work or answer approval prompts. **Stop agents** requests a stop. If Anduril can’t confirm that a request started, it keeps that request. Check **Progress** or select **Retry**, which won’t start it twice. You can write a new request once Anduril knows what happened, usually within a few minutes. **Unconfirmed** means Anduril lost contact with the agent, for example because its computer is asleep. The agent may still be running. If **Open chat** is shown, Anduril keeps checking and you can still select **Stop agents**. Otherwise check the computer before submitting another request. **Not started** means Anduril restarted before that agent began, so it did no work.
 
 Each agent receives the common request and assignments. It edits a separate working copy on its computer. Review the changes together and test how they work together before publishing them. These are regular agent chats using each computer’s own account. Factory workflow budgets, pull request automation and merge checks do not apply to these chats.
 

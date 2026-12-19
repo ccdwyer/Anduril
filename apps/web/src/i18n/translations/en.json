@@ -4806,6 +4806,7 @@
   "43d2c9324afc3433": "Set this in the server environment, then restart the server.",
   "f5a4c726c8057b7c": "Your project permissions",
   "77074a4df60371f3": "Individual requests can require further approval. GitHub access was not tested.",
+  "c06d3784f824ed33": "After approval, choose “Add to my project” to update this folder.",
   "0f145b39af636992": "Work can't be queued until setup is finished.",
   "f995564c6491f313": "Factory has no owner yet. You opened Anduril in the desktop app that runs this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.",
   "2e1a5ddb46fcca37": "Factory has no owner yet. This browser signed in with a link made on the computer running this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.",
@@ -14538,7 +14539,6 @@
   "aa04e51f972501d1": ["Use this repository and verify web builds with ", ["command"]],
   "00eec2afbfeff281": "Use this repository",
   "01ad3dc976973d78": "Use this repository without the browser check",
-  "5631df9cd596fa07": "This project isn’t connected to GitHub. After approval, open the build review and choose “Add to my project”.",
   "0396541057e1e8b0": "Use the Git checkout at the current project folder.",
   "f3eff94c0e755b22": "Choose a writable absolute worktree directory outside all Git checkouts.",
   "51bc0ea34c300f96": "Budget exceeded",
@@ -22863,6 +22863,7 @@
   "24168ec3b820f167": "Only the owning PM can choose the Short Path.",
   "63c84b830db5c602": ["Accept version ", ["version"]],
   "61f086582ad9624f": "Only the owning PM can accept this version.",
+  "1cc47b8fa4e21e42": ["Choose “", ["action"], "” above to describe a change."],
   "e1e1a83c18186492": "No chat model is available for new requests. Ask the server administrator to enable one.",
   "c452b16de2206e9c": "This connection cannot start chats. Ask the administrator for permission to operate.",
   "892d27d03a414906": [

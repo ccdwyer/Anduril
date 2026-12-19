@@ -4966,6 +4966,7 @@
   "43d2c9324afc3433": "Defina isso no ambiente do servidor e reinicie o servidor.",
   "f5a4c726c8057b7c": "Suas permissões no projeto",
   "77074a4df60371f3": "Algumas solicitações podem exigir aprovação adicional. O acesso ao GitHub não foi testado.",
+  "c06d3784f824ed33": "Após a aprovação, escolha “Adicionar ao meu projeto” para atualizar esta pasta.",
   "0f145b39af636992": "Não é possível colocar trabalho na fila até que a configuração seja concluída.",
   "f995564c6491f313": "O Factory ainda não tem proprietário. Você abriu o Anduril no app para desktop que executa este servidor, então pode assumir a propriedade. Você se tornará proprietário deste projeto e administrador deste servidor, podendo gerenciar todos os projetos nele.",
   "2e1a5ddb46fcca37": "O Factory ainda não tem proprietário. Este navegador entrou com um link criado no computador que executa este servidor, então você pode se tornar o proprietário. Você se torna proprietário deste projeto e administrador deste servidor, podendo gerenciar todos os projetos nele.",
@@ -14857,7 +14858,6 @@
   "aa04e51f972501d1": ["Usar este repositório e verificar builds web com ", ["command"]],
   "00eec2afbfeff281": "Usar este repositório",
   "01ad3dc976973d78": "Usar este repositório sem a verificação no navegador",
-  "5631df9cd596fa07": "Este projeto não está conectado ao GitHub. Após a aprovação, abra a revisão do build e escolha “Adicionar ao meu projeto”.",
   "0396541057e1e8b0": "Use a cópia de trabalho do Git na pasta atual do projeto.",
   "f3eff94c0e755b22": "Informe um caminho absoluto para um diretório de worktrees com permissão de escrita fora de todas as cópias de trabalho do Git.",
   "51bc0ea34c300f96": "Orçamento excedido",
@@ -23205,6 +23205,7 @@
   "24168ec3b820f167": "Somente o PM responsável pode escolher o Caminho curto.",
   "63c84b830db5c602": ["Aceitar versão ", ["version"]],
   "61f086582ad9624f": "Somente o gerente de projeto responsável pela solicitação pode aceitar esta versão.",
+  "1cc47b8fa4e21e42": ["Escolha “", ["action"], "” acima para descrever uma alteração."],
   "e1e1a83c18186492": "Não há um modelo de chat disponível para novas solicitações. Peça ao administrador do servidor que ative um.",
   "c452b16de2206e9c": "Esta conexão não pode iniciar chats. Peça ao administrador permissão para operar.",
   "892d27d03a414906": [
