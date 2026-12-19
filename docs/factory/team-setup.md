@@ -1,12 +1,77 @@
 # Set up a Factory team
 
-## Choose a trust boundary
+## Choose a coordinator
 
-Use a Factory server shared by trusted collaborators. A Factory invitation adds project membership to someone who already has an authenticated connection. Review the environment permissions granted by that connection separately. Expiring a Factory role does not disconnect the device, revoke terminal permissions, or isolate the host OS. Use separate environments for people who should not share a host.
+Choose one computer to coordinate requests. Keep it awake with Anduril open. People who only request changes need a browser and a connection to the coordinator. Install the desktop app on every computer that will do coding work. You can invite people before turning on builds.
+
+1. Open Anduril. Under **Set up a team project**, click **Choose folder**. Select the folder for your shared Board. This can be a code project or a dedicated folder if all the code lives on other computers. If your team keeps it on GitHub, you can use **File → Clone Repository** in GitHub Desktop to get a local copy first.
+2. If **Computer setup** opens for a folder used only for the Board, choose **Close**. Check the project name on the Board. Click **Become the first owner of this project** if prompted. The first owner administers all projects on this computer.
+3. Click **Invite a teammate → New computer**. If asked, select **Enable network access** and confirm the restart. Reopen **Invite a teammate** if needed.
+4. Choose a role and how long it should last. To let someone request changes, choose **Project manager** and leave **Can submit work to this project** checked.
+5. Select **Create invitation → Copy invitation**. Send the link privately to one person who is ready to join. Make a fresh link for each browser.
+
+**Only invite people you trust with this computer.** Anyone holding the link can connect, read chats and run agents across the computer’s projects as soon as they select **Review invitation**. The role controls their access inside Factory. The desktop network link uses unencrypted HTTP. Keep it on a trusted private network.
+
+## Join from another computer
+
+1. Open your private link in the browser you plan to use. Check the sender and the computer shown, then click **Review invitation**.
+2. Check the project and role, enter your name and click **Accept invitation**. Finish both steps within five minutes of the owner creating the link.
+3. Select **Open Factory workspace**. Bookmark the Board to come back. The invitation works once.
+
+If the page won’t open, check that the first computer is awake, Anduril is open and both computers are on the same network. If the link expired, ask for a new one. If your browser is already connected or your organization uses single sign-on, follow [the sign-in steps below](#invite-someone-already-connected).
+
+To stop an invitation, use **Pending invitations → Revoke invitation**. After someone joins, remove them in **Team → Role Policies** and check connected devices under **Settings → Sharing & access**. Revoke any remaining connection there. You can also turn off network access there.
+
+## Connect the computers that will do the work
+
+Keep invitations for people separate from links for computers. Only link computers that you trust each other to use. A computer link lets agents on the coordinator access the linked environment under the permissions you choose. The project checkboxes below limit what Team requests will send over that link.
+
+**On each computer that holds code**
+
+1. Open Anduril and choose **Add project**. Select a local copy of the project with saved Git history. **Computer setup** opens. You can return from the Board or **Settings → Sharing & access → Computer setup** as the computer administrator.
+2. If you see **Install Git**, select it. Finish the installer on that computer. Use **Get Git** if it doesn’t open. If the project needs another tool, follow its download link. Return to Anduril and choose **Check again**. If a new tool still isn’t found, reopen Anduril.
+3. For a project you trust, choose **Install dependencies** or **Use installed packages**. This lets Anduril copy the packages into each new agent’s working folder on this computer. **Stop copying packages** turns this off and leaves existing folders alone.
+4. Under **Agents**, pick one your team uses. Choose **Install** if needed, then **Sign in** and follow the account prompts. Signing in to the Board and signing in to an agent are separate steps. Choose **Refresh** if the agent status hasn’t changed.
+5. Look for **This computer is ready for this project**. Choose **Done**. Repeat for each project this computer can edit. Keep Anduril open and the computer awake.
+
+Keep project copies up to date. Agents start from the computer’s current saved commit. If the project’s package list changes, save the changes in Git and repeat **Computer setup**. A ready status checks the tools, packages and agent. Run the project’s tests to confirm it builds.
+
+Automatic installation covers supported npm, pnpm, Yarn and Bun projects and simple Python requirements with prebuilt packages. JavaScript install scripts are skipped. Python setup creates a separate environment and leaves existing ones alone. If setup flags conflicting files, an unsupported project or a missing tool without a graphical installer, ask the project owner for help. A flagged project stays unavailable for Team requests on that computer.
+
+**Link each additional computer**
+
+1. Open **Settings → Sharing & access**. Use an HTTPS connection the coordinator can reach. If your team uses Tailscale, sign into the same private network and select **Setup** by Tailscale HTTPS if prompted. A plain network link for a browser may be refused when linking computers.
+2. Under **Authorized clients**, select **Create link**. Open **Share** if needed. Choose the HTTPS address under **Reach this machine via** and **Copy link**. Transfer it privately to the coordinator. Skip this link for the coordinator itself.
+
+**Back on the coordinator**
+
+1. On the Board, open **Team request → Team projects → Link a computer**. Choose the computer if listed. Otherwise choose **Another address…** if shown and paste the entire link into **Address**. Verify the destination, keep the default approval setting or allow edits, then link. Read-only connections cannot run agents. Repeat for each computer.
+2. Check the computers allowed to edit each project. Add a short description of what the project handles, such as “invoices and payment history.” Select **Save**. People allowed to submit work here can request changes in every selected project.
+3. Open **Board → Project setup → Show all → Builds switched on** and turn it on when ready. Model calls and agent work may incur charges.
+
+Anduril groups copies with the same recognized Git repository and subfolder. Identical names alone do not group folders. The coordinator offers its own Board project and the projects on linked computers. Leave the Board folder unchecked if it holds no code. To stop sending new work to a computer, uncheck it and save. To remove the connection, revoke the coordinator under **Authorized clients** on the linked computer. Link again if access expires.
+
+## Ask for a change across projects
+
+1. Open **Team request** on the Board. Enter a goal like “Show unpaid invoices on the account page.” Select **Suggest projects**. Anduril uses project names and descriptions to propose assignments. If the planning model is unavailable it uses word matches. Check for missing projects.
+2. Review the assignments. Add or remove projects and adjust the instructions if needed. Select **Start agents** once. If the website is on two computers and billing is only on one, Anduril can reserve that one for billing and send the website work to the other.
+3. Open **Team request → Progress** to check each result. Use **Open chat** to review the work or answer approval prompts. **Stop agents** requests a stop. If a result is unconfirmed, check the computer before submitting another request.
+
+Each agent receives the common request and assignments. It edits a separate working copy on its computer. Review the changes together and test how they work together before publishing them. These are regular agent chats using each computer’s own account. Factory workflow budgets, pull request automation and merge checks do not apply to these chats.
+
+## Get ready for builds on a single project
+
+On the first computer, follow **Board → Project setup** one step at a time. Use **Show all** to see every check. If Anduril recognizes your web project, **Use this folder and check builds** saves the detected settings. Sign in to a supported AI agent, choose a model, and turn on builds only when you’re ready for agents to edit code and incur charges.
+
+The first computer needs Git, a saved version of the project, the tools the project uses to build, and a compatible browser for web checks. Anduril can use an installed Chrome or Edge. No additional worker computer is needed. See [Check project setup](#check-project-setup) for advanced options.
+
+## Managed servers and existing connections
+
+For an existing connection, an invitation tied to the recipient’s ID adds project membership. Review the environment permissions granted by that connection separately. Expiring a Factory role does not disconnect the device, revoke terminal permissions, or isolate the host OS. Use separate environments for people who should not share a host.
 
 Select **Add project → Local folder** and confirm the folder on the server, or open a new chat in an existing project. Select **Open Factory workspace** below the project name or in an existing chat’s sign-in prompt. Sign in with SSO. You can use **Back to chat** after signing in. Only the initial owner configured by the server administrator can select **Become owner of this project** on the Board, in Team or directly in Designer. Check the project name before confirming. Ownership lets you manage members and project settings. Signing in alone does not assign a role. Once the project has an owner, ask that owner to invite you.
 
-### First owner on a new server
+### First owner on a standalone server
 
 On a server without an identity provider and without a configured initial owner, open Anduril from the link the server prints when it starts, then select **Open Factory workspace** and **Become the first owner of this project**. You become the project’s owner and an administrator of the server who can manage every project on it. This works only in a browser signed in with a link made on the server’s computer, only while Factory has no members, and only once. That browser stays eligible after a server restart on the same data directory, because whoever holds such a link already administers the machine. Afterwards, on another project without an owner, the same browser offers **Become owner of this project**. Other browsers wait for an invitation.
 
@@ -16,8 +81,10 @@ To name the first owner in advance instead, the server administrator sets `ANDUR
 
 If you’re a global operator assigning the first owner to someone else, follow **Team** or **Role Policies** in the ownership notice. Select **owner**, review the member and their new permissions, then select **Grant owner**. Opening the link leaves permissions unchanged.
 
+### Invite someone already connected
+
 1. Connect both clients to the same environment using separate sign-ins. Both connections need permission to operate. If either is read-only, ask the server administrator for that permission before exchanging an invitation. The recipient selects **Join a Factory project** from the workspace access message or **Settings → Access**, then selects **Copy my invitation ID**, which copies the ID and keeps it on screen. Send the ID to the project owner. For a session-bound identity, use the same sign-in throughout.
-2. The owner opens the project’s **Team** tab, then **Project access → Invite a teammate**. Verify the ID, choose a role and duration, and review the saved permissions shown for that role in the invitation. For **Project manager**, review **Can submit work to this project**. Clear it to skip the individual grant. If the PM role already includes **Manage intake**, clearing the box leaves that permission in place. Select **Create invitation**, then **Copy invitation** and send the link or code privately to the intended recipient. If you notice a mistake, select **Revoke invitation** beside the link. **Hide invitation** leaves the link active. You can revoke it later under **Pending invitations**. If the browser blocks copying, copy the selected text manually. The link expires after 24 hours and works once. No email is sent automatically.
+2. The owner opens the project’s **Team** tab, then **Project access → Invite a teammate**. Choose **Already connected** if offered. Verify the ID, choose a role and duration, and review the saved permissions shown for that role in the invitation. For **Project manager**, review **Can submit work to this project**. Clear it to skip the individual grant. If the PM role already includes **Manage intake**, clearing the box leaves that permission in place. Select **Create invitation**, then **Copy invitation** and send the link or code privately to the intended recipient. If you notice a mistake, select **Revoke invitation** beside the link. **Hide invitation** leaves the link active. You can revoke it later under **Pending invitations**. If the browser blocks copying, copy the selected text manually. The link expires after 24 hours and works once. No email is sent automatically.
 3. The recipient reviews the project, role, submission access and duration in **Settings → Access** and accepts. Select **Open Factory workspace** on the receipt to go to the project’s Board. If acceptance is unconfirmed, use that same link to check whether you already have access before retrying. For a temporary role, the membership clock starts when the recipient accepts. In **Team**, the end time appears beside the temporary role in **Members** and in its **Role Policies** access review. Repeating a grant for the same active role keeps the original end time. To keep someone on with no end date, select **Review** next to them in **Team → Role Policies**, then **Make <role> permanent**; this works only while the temporary role is still active and leaves their submission access unchanged. To replace temporary access with a new term, revoke that role and grant it again. If the recipient already has that role, the link opens their existing workspace and leaves their permissions and expiry unchanged. The owner can change their access in Team. If the invitation is unavailable, check the machine and sign-in, then ask the owner for a new link and review it again.
 4. To remove someone, select **Remove** next to them in **Team → Role Policies** and confirm. This removes all their project roles and cancels their pending invitations to the project. To change their role instead, select **Change role** and choose one role; it replaces their current roles in one step. Review global operator rights separately. Revoke the underlying device separately in **Settings → Access** if it should no longer connect.
 

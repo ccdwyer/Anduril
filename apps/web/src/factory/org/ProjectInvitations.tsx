@@ -14,8 +14,11 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useProject } from "../../state/entities";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { teamLink, teamOrigin } from "./teamLink";
+import { useTeamConnection } from "./useTeamConnection";
 import { memberDisplayName, memberName } from "./memberName";
 import { factoryLocation } from "../workspace/factoryLocation";
 import { fetchFactoryHttp } from "../factoryHttp";
@@ -50,7 +53,13 @@ const inspect = Schema.decodeUnknownSync(
 );
 const isRolesError = Schema.is(FactoryRolesError);
 const create = Schema.decodeUnknownSync(
-  Schema.Struct({ invitation: Invitation, token: Schema.String }),
+  Schema.Struct({
+    invitation: Invitation,
+    token: Schema.String,
+    pairing: Schema.optionalKey(
+      Schema.Struct({ credential: Schema.NonEmptyString, expiresAt: Schema.String }),
+    ),
+  }),
 );
 const list = Schema.decodeUnknownSync(Schema.Struct({ invitations: Schema.Array(Invitation) }));
 const accept = Schema.decodeUnknownSync(
@@ -92,7 +101,7 @@ async function send(
   return response.json();
 }
 function invitationLink(environmentId: EnvironmentId, token: string) {
-  if (window.location.protocol !== "https:" && window.location.protocol !== "http:") return token;
+  if (!teamOrigin(window.location.origin)) return token;
   const url = new URL("/settings/access", window.location.origin);
   url.searchParams.set("machine", environmentId);
   url.hash = "factory-invite=" + token;
@@ -200,13 +209,19 @@ export function ManageProjectInvitations({
 }) {
   const gt = useGT();
   const [recipient, setRecipient] = useState("");
+  const connection = useTeamConnection(environmentId, disabled);
+  const [byId, setById] = useState(false);
+  const direct = connection.available && !byId && !recipient;
+  const linked = useLocation({ select: (location) => location.hash === "factory-invite" });
   const [role, setRole] = useState<Invitation["role"]>("developer");
   const [submitWork, setSubmitWork] = useState(true);
   const [term, setTerm] = useState("day");
   const [pending, setPending] = useState<readonly Invitation[]>();
-  const [issued, setIssued] = useState<ReturnType<typeof create>>();
+  const [issued, setIssued] = useState<ReturnType<typeof create> & { link: string }>();
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<"action" | "list" | "revoked" | "duration">();
+  const [feedback, setFeedback] = useState<
+    "action" | "list" | "revoked" | "duration" | "connect"
+  >();
   const refreshFailed = feedback === "list";
   const details = useRef<HTMLDetailsElement>(null);
   const openedForFirstTeammate = useRef(false);
@@ -217,6 +232,12 @@ export function ManageProjectInvitations({
     openedForFirstTeammate.current = true;
     details.current.open = true;
   }, [openForFirstTeammate, disabled]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The Board shortcut targets this form after the membership and policy reads finish.
+  useEffect(() => {
+    if (!linked || !details.current || disabled) return;
+    details.current.open = true;
+    details.current.scrollIntoView({ block: "start" });
+  }, [linked, disabled]);
   const issuedId = issued?.invitation.inviteId;
   const listed = pending !== undefined;
   const watchList = listed && (!disabled || pending.length > 0);
@@ -258,7 +279,7 @@ export function ManageProjectInvitations({
       window.clearInterval(timer);
     };
   }, [busy, environmentId, projectId, issuedId, watchList]);
-  const ready = /^[a-f0-9]{64}$/.test(recipient.trim());
+  const ready = direct ? !!connection.origin : /^[a-f0-9]{64}$/.test(recipient.trim());
   const invalidRecipient = !!recipient.trim() && !ready;
   const run = async (action: "create" | "list" | "revoke", inviteId?: string) => {
     if (disabled || busy || (action === "create" && !ready)) return;
@@ -267,11 +288,14 @@ export function ManageProjectInvitations({
     if (action === "create" || (action === "revoke" && issued?.invitation.inviteId === inviteId))
       setIssued(undefined);
     try {
+      const origin = action === "create" && direct ? connection.origin : null;
       const result = await send(environmentId, {
-        action,
+        action: origin ? "connect" : action,
         projectId,
         inviteId,
-        ...(action === "create" ? { recipient: recipient.trim(), role, duration: term } : {}),
+        ...(action === "create"
+          ? { ...(!origin ? { recipient: recipient.trim() } : {}), role, duration: term }
+          : {}),
         ...(action === "create" && role === "pm" ? { submitWork } : {}),
       });
       if (action === "create") {
@@ -280,7 +304,12 @@ export function ManageProjectInvitations({
           receipt.invitation.projectId !== projectId ||
           receipt.invitation.role !== role ||
           (role === "pm" && !!receipt.invitation.submitWork !== submitWork) ||
-          !recipient.trim().endsWith(receipt.invitation.recipientSuffix)
+          !/^[-_a-zA-Z0-9]{43}$/.test(receipt.token) ||
+          (origin
+            ? !receipt.pairing ||
+              !/^factory-connect-[-_a-zA-Z0-9]{43}$/.test(receipt.pairing.credential) ||
+              Date.parse(receipt.pairing.expiresAt) !== receipt.invitation.expiresAtMs
+            : !!receipt.pairing || !recipient.trim().endsWith(receipt.invitation.recipientSuffix))
         )
           throw new Error();
         setPending(undefined);
@@ -288,7 +317,13 @@ export function ManageProjectInvitations({
           setFeedback("duration");
           return;
         }
-        setIssued(receipt);
+        setIssued({
+          ...receipt,
+          link:
+            origin && receipt.pairing
+              ? teamLink(origin, receipt.pairing.credential, receipt.token)
+              : invitationLink(environmentId, receipt.token),
+        });
         setRecipient("");
       } else if (action === "list") {
         applyList(result);
@@ -300,7 +335,9 @@ export function ManageProjectInvitations({
       }
     } catch {
       if (action !== "list") setPending(undefined);
-      setFeedback(action === "list" ? "list" : "action");
+      setFeedback(
+        action === "list" ? "list" : action === "create" && direct ? "connect" : "action",
+      );
     } finally {
       setBusy(false);
     }
@@ -313,21 +350,69 @@ export function ManageProjectInvitations({
       onClick={() => void run("revoke", inviteId)}
     >{gt`Revoke invitation`}</Button>
   );
-  const link = issued ? invitationLink(environmentId, issued.token) : "";
+
   return (
-    <details ref={details} className="space-y-2 border-t border-border pt-3">
+    <details id="factory-invite" ref={details} className="space-y-2 border-t border-border pt-3">
       <summary className="cursor-pointer font-semibold">{gt`Invite a teammate`}</summary>
-      <p>{gt`Ask the recipient for their invitation ID from Settings → Access on this machine. The link is single-use and expires in 24 hours. Creating a new link replaces any pending invitation for that person and role.`}</p>
+      {connection.available && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="compact"
+            disabled={busy || disabled}
+            variant={direct ? "default" : "outline"}
+            aria-pressed={direct}
+            onClick={() => {
+              setById(false);
+              setRecipient("");
+              setFeedback(undefined);
+            }}
+          >{gt`New computer`}</Button>
+          <Button
+            size="compact"
+            disabled={busy || disabled}
+            variant={direct ? "outline" : "default"}
+            aria-pressed={!direct}
+            onClick={() => {
+              setById(true);
+              setFeedback(undefined);
+            }}
+          >{gt`Already connected`}</Button>
+        </div>
+      )}
+      {direct ? (
+        <>
+          <p>{gt`Keep Anduril open. Send one private link per person. They can join in a browser on the same trusted network.`}</p>
+          {connection.localOnly ? (
+            <Button
+              size="compact"
+              disabled={disabled || connection.status === "saving"}
+              onClick={() => void connection.enable()}
+            >
+              {connection.status === "saving" ? gt`Restarting…` : gt`Enable network access`}
+            </Button>
+          ) : !connection.origin && !connection.loading ? (
+            <p role="status">{gt`Check the network connection on this computer and try again.`}</p>
+          ) : null}
+          {connection.status === "failed" && (
+            <p role="alert">{gt`Could not update network access`}</p>
+          )}
+          <p className="text-muted-foreground">{gt`Anyone with the link can read chats and run agents across this computer's projects. Manage devices in Settings → Access.`}</p>
+        </>
+      ) : (
+        <p>{gt`Ask the recipient for their invitation ID from Settings → Access on this machine. The link is single-use and expires in 24 hours. Creating a new link replaces any pending invitation for that person and role.`}</p>
+      )}
       <fieldset disabled={busy || disabled} className="flex flex-wrap items-end gap-2">
-        <label className="min-w-0 grow basis-64">
-          {gt`Invitation ID`}
-          <Input
-            value={recipient}
-            autoComplete="off"
-            aria-invalid={invalidRecipient}
-            onChange={(e) => setRecipient(e.target.value)}
-          />
-        </label>
+        {!direct && (
+          <label className="min-w-0 grow basis-64">
+            {gt`Invitation ID`}
+            <Input
+              value={recipient}
+              autoComplete="off"
+              aria-invalid={invalidRecipient}
+              onChange={(e) => setRecipient(e.target.value)}
+            />
+          </label>
+        )}
         <label>
           {gt`Project role`}
           <select
@@ -399,7 +484,7 @@ export function ManageProjectInvitations({
           </p>
           <InvitationField
             key={issued.invitation.inviteId}
-            value={link}
+            value={issued.link}
             label={gt`Invitation link or code`}
             action={gt`Copy invitation`}
           />
@@ -409,7 +494,11 @@ export function ManageProjectInvitations({
             onClick={() => setIssued(undefined)}
           >{gt`Hide invitation`}</Button>
           {!listed && revokeButton(issued.invitation.inviteId)}
-          <p>{gt`Share privately. This is the only time the link is shown. Recipients can also paste it into Settings → Access.`}</p>
+          {issued.pairing ? (
+            <p>{gt`Open once in a browser. Finish joining before ${{ time: new Date(issued.pairing.expiresAt).toLocaleTimeString() }}.`}</p>
+          ) : (
+            <p>{gt`Share privately. This is the only time the link is shown. Recipients can also paste it into Settings → Access.`}</p>
+          )}
         </div>
       )}
       {!refreshFailed && pending?.length === 0 && (
@@ -431,6 +520,9 @@ export function ManageProjectInvitations({
       {feedback === "duration" && (
         <p role="alert">{gt`The membership duration differs from your selection. Open Pending invitations and revoke the incorrect invitation.`}</p>
       )}
+      {feedback === "connect" && (
+        <p role="alert">{gt`Could not confirm the link. Check pending invitations. For single sign-on, use Already connected.`}</p>
+      )}
       {feedback === "action" && (
         <p role="alert">{gt`Action unconfirmed. Check your project ownership and invitation ID, then refresh pending invitations.`}</p>
       )}
@@ -441,7 +533,8 @@ export function ManageProjectInvitations({
 export function JoinProject({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
   const location = useLocation();
-  const hash = location.search.machine === environmentId ? location.hash : "";
+  const primary = usePrimaryEnvironmentId();
+  const hash = (location.search.machine ?? primary) === environmentId ? location.hash : "";
   const routeKey = location.state.__TSR_key;
   const [entry, setEntry] = useState({ routeKey, hash, formKey: 0, held: false });
   if (entry.routeKey !== routeKey || entry.hash !== hash) {
@@ -509,7 +602,53 @@ function ReceiptRequest({
   return <StartFactoryRequest project={project} actorId={actorId} />;
 }
 
-function JoinProjectForm({ environmentId, hash }: { environmentId: EnvironmentId; hash: string }) {
+function TeamReview({ token }: { token: string }) {
+  const gt = useGT();
+  const environmentId = usePrimaryEnvironmentId();
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  return (
+    <section className="mx-auto mt-8 max-w-md space-y-4 rounded-xl border p-5 text-sm">
+      <h2 className="text-lg font-semibold">{gt`Join a Factory project`}</h2>
+      {environmentId && allowed ? (
+        <JoinProjectForm
+          key={environmentId}
+          environmentId={environmentId}
+          hash={"factory-invite=" + token}
+          direct
+        />
+      ) : (
+        <p role="status">
+          {denied
+            ? gt`This link didn't work. Ask the project owner for a new one.`
+            : gt`Checking access…`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function TeamInvitationReview({ children }: { children?: React.ReactNode }) {
+  const hash = useLocation({ select: (location) => location.hash });
+  const token = /^factory-team=([-a-zA-Z0-9_]{43})$/.exec(hash)?.[1];
+
+  // Removing the secret from browser history must leave the review mounted for its receipt.
+  const [review, setReview] = useState(token);
+  if (hash !== "factory-team" && review !== token) setReview(token);
+  const active = token ?? (hash === "factory-team" ? review : undefined);
+  if (active) return <TeamReview key={active} token={active} />;
+  return children;
+}
+
+function JoinProjectForm({
+  environmentId,
+  hash,
+  direct = false,
+}: {
+  environmentId: EnvironmentId;
+  hash: string;
+  direct?: boolean;
+}) {
   const gt = useGT();
   const linked = hash.startsWith("factory-invite=");
   const [value, setValue] = useState(() => (linked ? readToken("#" + hash) || "#" + hash : ""));
@@ -544,8 +683,16 @@ function JoinProjectForm({ environmentId, hash }: { environmentId: EnvironmentId
   const replaceCode = (next: string) => {
     setValue(next);
     setPreview(undefined);
-    if (linked && window.location.hash === "#" + hash)
-      window.history.replaceState(window.history.state, "", "#factory-join");
+    if (
+      linked &&
+      (window.location.hash === "#" + hash ||
+        (direct && window.location.hash === "#factory-team=" + token))
+    )
+      window.history.replaceState(
+        window.history.state,
+        "",
+        direct ? "#factory-team" : "#factory-join",
+      );
   };
   const clearAccount = () => {
     replaceCode("");
@@ -656,117 +803,127 @@ function JoinProjectForm({ environmentId, hash }: { environmentId: EnvironmentId
   useEffect(() => reviewLink(), []);
   return (
     <>
-      <p>{gt`Connect to the project’s machine first. Give the owner your invitation ID, then review the invitation here.`}</p>
-      <Button
-        size="compact"
-        disabled={busy}
-        variant="outline"
-        onClick={() => void run("identity", false, true)}
-      >{gt`Copy my invitation ID`}</Button>
-      {error === "identity" && (
-        <p role="alert">{gt`Could not load your invitation ID. Check your connection and Factory sign-in on this machine, then try again.`}</p>
-      )}
-      {profile && (
-        <div>
-          <InvitationField
-            key={profile.recipient}
-            value={profile.recipient}
-            label={gt`My invitation ID`}
-            action={gt`Copy ID`}
-            {...(idCopied === undefined ? {} : { copied: idCopied })}
-          />
-          {profile.sessionBound && (
-            <p>{gt`This ID and any membership are tied to this sign-in. Use this same session to join.`}</p>
+      {!direct && (
+        <>
+          <p>{gt`Connect to the project’s machine first. Give the owner your invitation ID, then review the invitation here.`}</p>
+          <Button
+            size="compact"
+            disabled={busy}
+            variant="outline"
+            onClick={() => void run("identity", false, true)}
+          >{gt`Copy my invitation ID`}</Button>
+          {error === "identity" && (
+            <p role="alert">{gt`Could not load your invitation ID. Check your connection and Factory sign-in on this machine, then try again.`}</p>
           )}
-          {profile.actorId && (
-            <div className="mt-3 space-y-2">
-              <p>
-                {memberName(profile, gt)} · <code>{profile.actorId}</code>
-              </p>
-              <label>
-                {gt`Factory display name`}
-                <Input
-                  maxLength={80}
-                  value={draftName}
-                  aria-invalid={invalidDraft}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setDraftName(e.target.value);
-                    setProfileStatus("");
-                  }}
-                />
-              </label>
-              {invalidDraft && <p role="alert">{nameHint}</p>}
-              <Button
-                size="compact"
-                variant="outline"
-                disabled={
-                  busy ||
-                  invalidDraft ||
-                  !draftName.trim() ||
-                  draftName.trim() === profile.displayName
-                }
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const next = identity(
-                      await send(environmentId, {
-                        action: "profile",
-                        expectedActorId: profile.actorId,
-                        previousName: profile.displayName,
-                        displayName: draftName.trim(),
-                      }),
-                    );
-                    if (next.actorId !== profile.actorId || next.displayName !== draftName.trim())
-                      throw new Error();
-                    setProfile(next);
-                    if (preview?.displayName) setName(next.displayName);
-                    setProfileStatus(gt`Display name updated across your Factory projects.`);
-                  } catch (error) {
-                    if (handleAccessDenial(error)) return;
-                    if (error instanceof Error && profileChanged(error.cause)) {
-                      await run("identity", true);
-                    } else {
-                      setProfileStatus(
-                        gt`Could not save. Reload your invitation ID and check your name.`,
-                      );
+          {profile && (
+            <div>
+              <InvitationField
+                key={profile.recipient}
+                value={profile.recipient}
+                label={gt`My invitation ID`}
+                action={gt`Copy ID`}
+                {...(idCopied === undefined ? {} : { copied: idCopied })}
+              />
+              {profile.sessionBound && (
+                <p>{gt`This ID and any membership are tied to this sign-in. Use this same session to join.`}</p>
+              )}
+              {profile.actorId && (
+                <div className="mt-3 space-y-2">
+                  <p>
+                    {memberName(profile, gt)} · <code>{profile.actorId}</code>
+                  </p>
+                  <label>
+                    {gt`Factory display name`}
+                    <Input
+                      maxLength={80}
+                      value={draftName}
+                      aria-invalid={invalidDraft}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setDraftName(e.target.value);
+                        setProfileStatus("");
+                      }}
+                    />
+                  </label>
+                  {invalidDraft && <p role="alert">{nameHint}</p>}
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={
+                      busy ||
+                      invalidDraft ||
+                      !draftName.trim() ||
+                      draftName.trim() === profile.displayName
                     }
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >{gt`Save display name`}</Button>
-              {profileStatus && <p role="status">{profileStatus}</p>}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const next = identity(
+                          await send(environmentId, {
+                            action: "profile",
+                            expectedActorId: profile.actorId,
+                            previousName: profile.displayName,
+                            displayName: draftName.trim(),
+                          }),
+                        );
+                        if (
+                          next.actorId !== profile.actorId ||
+                          next.displayName !== draftName.trim()
+                        )
+                          throw new Error();
+                        setProfile(next);
+                        if (preview?.displayName) setName(next.displayName);
+                        setProfileStatus(gt`Display name updated across your Factory projects.`);
+                      } catch (error) {
+                        if (handleAccessDenial(error)) return;
+                        if (error instanceof Error && profileChanged(error.cause)) {
+                          await run("identity", true);
+                        } else {
+                          setProfileStatus(
+                            gt`Could not save. Reload your invitation ID and check your name.`,
+                          );
+                        }
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >{gt`Save display name`}</Button>
+                  {profileStatus && <p role="status">{profileStatus}</p>}
+                </div>
+              )}
             </div>
           )}
-        </div>
+          <label className="block">
+            {gt`Invitation link or code`}
+            <Input
+              disabled={busy}
+              autoComplete="off"
+              type="password"
+              aria-invalid={invalidCode}
+              value={value}
+              onChange={(e) => {
+                replaceCode(e.target.value);
+                setError(undefined);
+                setConfirmed(undefined);
+              }}
+            />
+          </label>
+        </>
       )}
-      <label className="block">
-        {gt`Invitation link or code`}
-        <Input
-          disabled={busy}
-          autoComplete="off"
-          type="password"
-          aria-invalid={invalidCode}
-          value={value}
-          onChange={(e) => {
-            replaceCode(e.target.value);
-            setError(undefined);
-            setConfirmed(undefined);
-          }}
-        />
-      </label>
       {wrongMachine ? (
         <p role="alert">{gt`This invitation is for another machine. Select that environment in Access and paste the link again.`}</p>
       ) : invalidCode ? (
         <p role="alert">{gt`Paste the complete invitation link or code from the project owner.`}</p>
       ) : null}
+      {direct && !preview && !error && !confirmed && <p role="status">{gt`Checking access…`}</p>}
       {!preview ? (
-        <Button
-          disabled={busy || !token}
-          size="compact"
-          onClick={() => void run("inspect")}
-        >{gt`Review invitation`}</Button>
+        (!direct || (error && token)) && (
+          <Button
+            disabled={busy || !token}
+            size="compact"
+            onClick={() => void run("inspect")}
+          >{gt`Review invitation`}</Button>
+        )
       ) : (
         <div className="space-y-2">
           <p>

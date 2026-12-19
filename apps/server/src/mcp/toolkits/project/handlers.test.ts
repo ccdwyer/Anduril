@@ -41,7 +41,7 @@ import { ProjectToolkit } from "./tools.ts";
 const environmentId = EnvironmentId.make("environment");
 
 const clientLaunchHarness = (input: {
-  readonly runtimeModeCeiling: RuntimeMode;
+  readonly runtimeModeCeiling: RuntimeMode | "read-only";
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -289,6 +289,89 @@ const clientLaunchHarness = (input: {
     return { projectId, modelSelection, built, call };
   });
 };
+
+it.effect("project readiness is opt-in and only returned to a writable linked computer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      for (const [linked, runtimeModeCeiling] of [
+        [true, "approval-required"],
+        [true, "read-only"],
+        [false, "full-access"],
+      ] as const) {
+        const { call, projectId } = yield* clientLaunchHarness({
+          runtimeModeCeiling,
+          linked,
+          launched: [],
+        });
+        const plain = (yield* call("t3_project_list", {})).at(-1)?.result;
+        expect(plain).toMatchObject({ projects: [{ id: projectId }], nextCursor: null });
+        expect(plain).not.toHaveProperty("teamAgents");
+        const checked = (yield* call("t3_project_list", { checkTeamReadiness: true })).at(
+          -1,
+        )?.result;
+        expect(checked).toEqual(
+          linked && runtimeModeCeiling !== "read-only" ? { ...plain, teamAgents: [] } : plain,
+        );
+      }
+    }),
+  ),
+);
+
+it.effect("a peer checks the checkout and reports its signed-in model under the link ceiling", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-team-peer-" });
+    const instanceId = ProviderInstanceId.make("codex");
+    const { call, projectId, built } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "approval-required",
+      linked: true,
+      workspaceRoot,
+      launched: [],
+      overrideModel: { instanceId, model: "preferred" },
+      providers: [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          version: null,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00Z",
+          models: ["fallback", "preferred"].map((slug) => ({
+            slug,
+            name: slug,
+            isCustom: false,
+            capabilities: null,
+          })),
+          skills: [],
+          slashCommands: [],
+        },
+      ],
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    const list = () => call("t3_project_list", { checkTeamReadiness: true });
+    yield* git.execute({
+      operation: "test.setupRepo",
+      cwd: workspaceRoot,
+      args: ["init", "-b", "main"],
+    });
+    expect((yield* list()).at(-1)?.result).toMatchObject({ teamAgents: [] });
+    yield* git.execute({
+      operation: "test.setupRepo",
+      cwd: workspaceRoot,
+      args: ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+    });
+    expect((yield* list()).at(-1)?.result).toMatchObject({
+      teamAgents: [{ projectId, instanceId, model: "preferred", runtimeMode: "approval-required" }],
+    });
+    yield* fs.writeFileString(
+      `${workspaceRoot}/package.json`,
+      JSON.stringify({ dependencies: { example: "1.0.0" } }),
+    );
+    expect((yield* list()).at(-1)?.result).toMatchObject({ teamAgents: [] });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",

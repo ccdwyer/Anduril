@@ -107,6 +107,22 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   const send = window.fetch;
   using _http = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
     const path = new URL(url instanceof Request ? url.url : String(url), location.href).pathname;
+    if (path === "/api/factory/computer-setup") {
+      const tools = { platform: "darwin", git: "2.54.0", node: "24.0.0", npm: "11.0.0" };
+      if (!projectId) return Response.json({ tools });
+      return Response.json({
+        tools,
+        agentReady: false,
+        project: {
+          projectId,
+          repository: "ready",
+          fingerprint: "first",
+          dependencies: [],
+          approved: false,
+          copyEnabled: false,
+        },
+      });
+    }
     if (path === "/api/factory/identity") {
       const body = JSON.parse(String(init?.body));
       if (body.action === "start")
@@ -187,6 +203,12 @@ it("leads a first-time owner from an empty app to Factory through the selected p
         actorId,
         projectId,
         execution: true,
+        actions: {
+          queueBuild: "allowed",
+          publishPreview: "allowed",
+          openPr: "allowed",
+          deliverPr: "allowed",
+        },
         repository: saved(FACTORY_REPOSITORY_PLUGIN),
         worktree: saved(FACTORY_REPOSITORY_PLUGIN),
         webVerifier: true,
@@ -239,9 +261,13 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   actions++;
   await userEvent.keyboard("{Enter}");
   actions++;
+  const setup = page.getByRole("dialog", { name: "Computer setup" });
+  await expect.element(setup.getByText("This folder has a saved Git history.")).toBeVisible();
+  await click(setup.getByRole("button", { name: "Close", exact: true }).last());
+  await expect.element(setup).not.toBeInTheDocument();
   await expect.element(page.getByText("shop", { exact: true }).first()).toBeVisible();
   await click(page.getByRole("link", { name: "Open Factory workspace" }));
-  expect(actions).toBe(6);
+  expect(actions).toBe(7);
   expect(router.state.location.search).toMatchObject({
     env: ENVIRONMENT_ID,
     factoryProject: projectId,
@@ -263,14 +289,17 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   await click(consent);
   await expect.element(consent).not.toBeInTheDocument();
   expect(mutations).toEqual([{ actorId, projectId, role: "owner", becomeOwner: true }]);
-  expect(actions).toBe(8);
+  expect(actions).toBe(9);
   expect(bindings).toEqual([]);
   await expect
-    .element(page.getByRole("button", { name: "Use this repository without the browser check" }))
+    .element(page.getByRole("button", { name: "Use this folder and check builds" }))
     .toBeVisible();
+  const command = document.querySelector("#factory-repository p:last-of-type code");
+  expect(command).toBeVisible();
+  expect(command?.textContent).toBe("npm run build");
   await click(
     page.getByRole("button", {
-      name: "Use this repository and verify web builds with npm run build",
+      name: "Use this folder and check builds",
     }),
   );
   await expect.element(page.getByText("12/13", { exact: true })).toBeVisible();
@@ -288,10 +317,12 @@ it("leads a first-time owner from an empty app to Factory through the selected p
       expectedUpdatedAtMs: null,
     },
   ]);
-  expect(actions).toBe(9);
+  expect(actions).toBe(10);
   const checklist = page.getByText("Project setup").element().closest("details")!;
   expect(checklist.querySelector('a[href*="section=designer"]')).not.toBeNull();
   expect(checklist.querySelector('a[href$="#factory-workers"]')).not.toBeNull();
+  await expect.element(page.getByRole("heading", { name: "Default workflow" })).toBeVisible();
+  await click(page.getByRole("button", { name: "Show all", exact: true }));
   const ownerActions = actions;
   const { innerWidth, innerHeight } = window;
   await page.viewport(1280, 800);

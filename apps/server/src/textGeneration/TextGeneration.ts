@@ -41,13 +41,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
-type TextGenerationOp =
-  | "generateCommitMessage"
-  | "generatePrContent"
-  | "generateBranchName"
-  | "generateThreadTitle"
-  | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+type TextGenerationOp = TextGenerationOperations.Operation;
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -87,7 +81,9 @@ export const make = Effect.gen(function* () {
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
-        TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
+        TextGenerationOperations.fromRunner("TextGenerator", textGenerator, {
+          supportsToolFreeText: true,
+        }),
         selection,
       );
     }
@@ -174,6 +170,21 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generateStructuredText: Effect.fn("TextGeneration.generateStructuredText")(function (input) {
+      return generate(
+        "generateStructuredText",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) =>
+          service.generateStructuredText?.({ ...input, modelSelection }) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateStructuredText",
+              detail: "The selected provider does not support tool-free text generation.",
+            }),
+          ),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

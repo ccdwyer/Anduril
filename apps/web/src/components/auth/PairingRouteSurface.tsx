@@ -35,6 +35,59 @@ export function PairingPendingSurface() {
   );
 }
 
+export function TeamPairingSurface({ hash, connected }: { hash: string; connected: boolean }) {
+  const gt = useGT();
+  const parts = new URLSearchParams(hash);
+  const credential = parts.get("factory-connect") ?? "";
+  const invitation = parts.get("factory-invite") ?? "";
+  const valid =
+    /^factory-connect-[-_a-zA-Z0-9]{43}$/.test(credential) &&
+    /^[-_a-zA-Z0-9]{43}$/.test(invitation);
+  const [status, setStatus] = useState<"idle" | "connecting" | "failed">("idle");
+  const connect = async () => {
+    if (!valid || connected || status === "connecting") return;
+    setStatus("connecting");
+    try {
+      await submitServerAuthCredential(credential);
+      // Reload the client with the newly paired cookie before reviewing the project.
+      window.location.replace("/settings/access#factory-team=" + invitation);
+    } catch {
+      setStatus("failed");
+    }
+  };
+  return (
+    <StandalonePage>
+      <StandalonePageHeader
+        title={gt`Join a Factory project`}
+        description={
+          connected
+            ? gt`This browser is already connected. Send your invitation ID to the owner so you can keep your current access.`
+            : !valid || status === "failed"
+              ? gt`This link didn't work. Ask the project owner for a new one.`
+              : gt`Connect this browser to ${{ host: window.location.host }} to review your invitation. Continue only if you trust the sender.`
+        }
+      />
+      <div className="mt-5">
+        {connected ? (
+          <Button
+            onClick={() => window.location.replace("/settings/access#factory-join")}
+          >{gt`Join a Factory project`}</Button>
+        ) : (
+          valid && (
+            <Button disabled={status === "connecting"} onClick={() => void connect()}>
+              {status === "connecting"
+                ? gt`Connecting…`
+                : status === "failed"
+                  ? gt`Retry`
+                  : gt`Review invitation`}
+            </Button>
+          )
+        )}
+      </div>
+    </StandalonePage>
+  );
+}
+
 export function PairingRouteSurface({
   auth,
   initialErrorMessage,

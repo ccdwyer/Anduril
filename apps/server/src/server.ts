@@ -264,6 +264,8 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as TeamRequests from "./factory/features/TeamRequests.ts";
+import * as WorkflowAgentThreads from "./workflows/WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -1020,6 +1022,12 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerHttp.layerFactoryEOpsRoutes,
       ServerHttp.layerFactoryLiveViewingRoutes,
       ServerHttp.layerFactoryMemberRoutes,
+      ServerHttp.layerComputerSetupRoute,
+      ServerHttp.layerTeamRequestsRoute.pipe(
+        Layer.provide(TeamRequests.layer),
+        Layer.provide(WorkflowAgentThreads.layer),
+        Layer.provide(WorkflowForge.layer),
+      ),
       ServerHttp.layerFactoryDistributedWorkerRoutes,
     ),
     GuestHttp.layer,

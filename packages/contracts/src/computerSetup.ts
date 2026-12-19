@@ -1,0 +1,51 @@
+import * as Schema from "effect/Schema";
+import { ProjectId } from "./baseSchemas.ts";
+
+const version = Schema.NullOr(Schema.String);
+const tools = Schema.Struct({
+  platform: Schema.Literals(["darwin", "windows", "linux", "unknown"]),
+  git: version,
+  node: version,
+  npm: version,
+});
+const project = Schema.Struct({
+  projectId: ProjectId,
+  repository: Schema.Literals(["ready", "no-git", "no-commit", "not-repository"]),
+  dependencies: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals([
+        "missing",
+        "manager-missing",
+        "ambiguous",
+        "unsupported",
+        "failed",
+        "ready",
+      ]),
+      manager: Schema.NullOr(Schema.String),
+    }),
+  ),
+  fingerprint: Schema.String,
+  approved: Schema.Boolean,
+  copyEnabled: Schema.Boolean,
+});
+export const ComputerSetupCommand = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("check"), projectId: Schema.optionalKey(ProjectId) }),
+  Schema.Struct({ action: Schema.Literal("install-git") }),
+  Schema.Struct({
+    action: Schema.Literal("prepare"),
+    projectId: ProjectId,
+    fingerprint: Schema.String.check(Schema.isMaxLength(64)),
+  }),
+  Schema.Struct({ action: Schema.Literal("disable"), projectId: ProjectId }),
+]);
+export type ComputerSetupCommand = typeof ComputerSetupCommand.Type;
+export const ComputerSetupResponse = Schema.Struct({
+  tools: Schema.optionalKey(tools),
+  agentReady: Schema.optionalKey(Schema.Boolean),
+  project: Schema.optionalKey(project),
+  installer: Schema.optionalKey(Schema.Literals(["started", "manual"])),
+  error: Schema.optionalKey(
+    Schema.Literals(["invalid", "denied", "unavailable", "changed", "busy", "failed"]),
+  ),
+});
+export type ComputerSetupResponse = typeof ComputerSetupResponse.Type;

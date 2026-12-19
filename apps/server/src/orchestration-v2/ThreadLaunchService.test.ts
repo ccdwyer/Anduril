@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -24,6 +26,7 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import { launchRole } from "../factory/builder/ThreadRoles.ts";
+import * as ComputerSetup from "../project/ComputerSetup.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -219,7 +222,7 @@ function launchInput(options: {
   };
 }
 
-const preparationSettled = (threadId: ThreadId) =>
+const preparationSettled = (threadId: ThreadId, afterSequence = 0) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const initial = yield* threads.getThreadProjection(threadId);
@@ -231,7 +234,7 @@ const preparationSettled = (threadId: ThreadId) =>
     ) {
       return initial;
     }
-    yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.filter((stored) => {
         if (stored.event.type !== "run.updated") return false;
         const status = stored.event.payload.status;
@@ -576,6 +579,9 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
     const fixture = makeLaunchFixture({ workspaceRoot: repo });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
+      using prepare = vi
+        .spyOn(ComputerSetup, "prepareWorktreeDependencies")
+        .mockReturnValue(Effect.succeed(true));
       const limited = yield* launches.launch({
         ...launchInput({
           command: "launch:plain-limited",
@@ -585,13 +591,21 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
         }),
         createdBy: "agent",
         creationSource: "mcp",
+        workflowRun: {
+          environmentId: EnvironmentId.make("remote"),
+          workflow: "team-request",
+          runId: "request-1",
+          step: "project",
+        },
         linkOrigin: {
           sessionId: "mcp-session:linked",
           label: "Linked laptop",
           access: "auto-accept-edits",
         },
       });
-      assert.equal((yield* preparationSettled(limited.threadId)).runs[0]?.status, "starting");
+      const settled = yield* preparationSettled(limited.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.deepEqual(prepare.mock.calls, [[projectId, repo, settled.thread.worktreePath]]);
       assert.equal(fixture.setupCalls.length, 0);
 
       const full = yield* launches.launch({
@@ -611,6 +625,65 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
       });
       assert.equal((yield* preparationSettled(full.threadId)).runs[0]?.status, "starting");
       assert.equal(fixture.setupCalls.length, 1);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("blocks a team launch on dependency failure and retries with a fresh checkout", () =>
+  withGitRepo("launch-dependencies-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      using prepare = vi
+        .spyOn(ComputerSetup, "prepareWorktreeDependencies")
+        .mockReturnValueOnce(Effect.succeed(false))
+        .mockReturnValue(Effect.succeed(true));
+      const request = {
+        ...launchInput({
+          command: "launch:dependencies",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/dependencies" },
+        }),
+        createdBy: "system",
+        creationSource: "server",
+        runtimeMode: "approval-required",
+        workflowRun: {
+          environmentId: EnvironmentId.make("local"),
+          workflow: "team-request",
+          runId: "request-2",
+          step: "project",
+        },
+      } as const;
+      const { threadId } = yield* launches.launch(request);
+      const failed = yield* preparationSettled(threadId);
+      assert.equal(failed.runs[0]?.status, "failed");
+      assert.include((yield* tracker.get(threadId))?.error ?? "", "Check Computer setup");
+      assert.isNull(failed.thread.worktreePath);
+      assert.notInclude(yield* git.listLocalBranchNames(repo), "feature/dependencies");
+      assert.isEmpty(fixture.setupCalls);
+      assert.isEmpty(yield* outbox.listByCommandId(CommandId.make(`${request.commandId}:release`)));
+
+      const retry = yield* launches.retryPreparation({
+        commandId: CommandId.make("launch:dependencies:retry"),
+        threadId,
+        runId: failed.runs[0]!.id,
+      });
+      const started = yield* preparationSettled(threadId, retry.sequence);
+      assert.equal(started.runs[0]?.status, "starting");
+      assert.equal(fixture.setupCalls.length, 1);
+      assert.equal(prepare.mock.calls.length, 2);
+
+      const shared = yield* launches.launch(
+        launchInput({
+          command: "launch:dependencies:shared",
+          message: "Share this checkout",
+          workspace: { type: "existing_worktree", worktreePath: started.thread.worktreePath! },
+        }),
+      );
+      assert.equal((yield* preparationSettled(shared.threadId)).runs[0]?.status, "starting");
+      assert.equal(prepare.mock.calls.length, 2);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

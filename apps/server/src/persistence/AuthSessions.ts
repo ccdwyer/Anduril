@@ -8,6 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import {
+  AuthAdministrativeClientScopes,
   AuthClientMetadataDeviceType,
   AuthEnvironmentScopes,
   AuthSessionId,
@@ -426,12 +427,37 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Desktop restarts exchange a new bearer, including when the owner enables network access.
+  // Move only the previous desktop owner's binding, never bind a role to the shared subject.
+  const transferDesktopOwner = Effect.fn("AuthSessionRepository.transferDesktopOwner")(function* ({
+    session,
+    replaceSessionId,
+  }: CreateReplacingActiveAuthSessionInput) {
+    if (
+      replaceSessionId !== undefined ||
+      session.subject !== "desktop-bootstrap" ||
+      session.method !== "bearer-access-token" ||
+      !AuthAdministrativeClientScopes.every((scope) => session.scopes.includes(scope))
+    )
+      return;
+    const tables =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_project_principals'`;
+    if (!tables.length) return;
+    yield* sql`UPDATE factory_project_principals
+      SET subject=${"session:" + session.sessionId}, updated_at_ms=${session.issuedAt.epochMilliseconds}
+      WHERE global_operator=1 AND subject IN (
+        SELECT 'session:' || session_id FROM auth_sessions
+        WHERE subject=${session.subject} AND method=${session.method} AND revoked_at IS NULL
+      )`;
+  });
+
   const createReplacingActive: AuthSessionRepository["Service"]["createReplacingActive"] = (
     input,
   ) =>
     sql
       .withTransaction(
-        revokeActiveSessionsForReplacement(input).pipe(
+        transferDesktopOwner(input).pipe(
+          Effect.andThen(revokeActiveSessionsForReplacement(input)),
           Effect.flatMap((revokedRows) =>
             createSessionRow(input.session).pipe(
               Effect.as(revokedRows.map((row) => row.sessionId)),

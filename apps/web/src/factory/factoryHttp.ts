@@ -17,6 +17,8 @@ const allowed = (path: string) =>
     "/api/factory/remote-checks",
     "/api/factory/collaboration",
     "/api/factory/invitations",
+    "/api/factory/team-requests",
+    "/api/factory/computer-setup",
     "/api/factory/member-settings",
   ].includes(path);
 class FactoryTransportError extends Schema.TaggedError<FactoryTransportError>()(
@@ -52,7 +54,12 @@ export async function fetchFactoryHttp(
           url = endpoint.href;
           return url;
         },
-        timeoutMs: 15_000,
+        timeoutMs:
+          path === "/api/factory/computer-setup"
+            ? 22 * 60_000
+            : path === "/api/factory/team-requests"
+              ? 60_000
+              : 15_000,
         request: ({ headers }) =>
           Effect.flatMap(FetchHttpClient.Fetch, (send) =>
             Effect.tryPromise({

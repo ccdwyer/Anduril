@@ -26,6 +26,7 @@ interface Props {
   projectId: ProjectId;
   actorId: string;
   canManage: boolean;
+  simplified?: boolean;
   refresh: () => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
@@ -60,7 +61,7 @@ export function RepositorySetup(props: Props) {
   ) : null;
 }
 
-function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand }: Props) {
+function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simplified }: Props) {
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
@@ -124,6 +125,7 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand }: Prop
       reload={reload}
       disabled={query.isPending}
       webBuildCommand={webBuildCommand}
+      simplified={!!simplified}
     />
   );
 }
@@ -182,6 +184,7 @@ function RepositoryForm({
   reload,
   disabled,
   webBuildCommand,
+  simplified,
 }: {
   environmentId: EnvironmentId;
   setup: Checkout;
@@ -189,6 +192,7 @@ function RepositoryForm({
   reload: () => void;
   disabled: boolean;
   webBuildCommand: string | undefined;
+  simplified: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -310,20 +314,38 @@ function RepositoryForm({
     setup.status === "no_commit" ||
     !draft.baseBranch.trim() ||
     !draft.worktreeRoot.trim();
-  return (
-    <div className="space-y-2 text-xs">
-      <code className="break-all">{draft.repoPath}</code>
-      {configured && <p role="status">{gt`Configured`}</p>}
-      {managed && <p>{repositoryFix("managed", gt)}</p>}
-      {!managed && !allowed && (
-        <p>{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
+  const compact =
+    simplified &&
+    current.status === "unbound" &&
+    !message &&
+    !!current.baseBranch.trim() &&
+    !!current.worktreeRoot.trim();
+  const moreActions = (
+    <>
+      {!managed && offerWeb && (
+        <Button
+          type="button"
+          size="xs-multiline"
+          variant="outline"
+          disabled={saveDisabled}
+          onClick={() => save(false)}
+        >{gt`Use this repository without the browser check`}</Button>
       )}
-      {setup.status === "no_commit" && (
-        <p>{gt`Create the first commit in this folder, then refresh.`}</p>
-      )}
-      {current.status === "invalid_origin" && !message && <p>{repositoryFix("origin", gt)}</p>}
-      {current.status === "invalid_branch" && !message && <p>{repositoryFix("branch", gt)}</p>}
-      {current.status === "invalid_worktree" && !message && <p>{repositoryFix("worktree", gt)}</p>}
+      <Button
+        type="button"
+        size="compact"
+        variant="outline"
+        disabled={busy || disabled}
+        onClick={() => {
+          setEdit(null);
+          setMessage(null);
+          reload();
+        }}
+      >{gt`Refresh`}</Button>
+    </>
+  );
+  const advanced = (
+    <>
       {!draft.repo && <p>{gt`Local builds only. Configure origin for pull requests.`}</p>}
       {fields.map(([key, label]) => (
         <label key={key} className="block space-y-1">
@@ -340,6 +362,43 @@ function RepositoryForm({
           />
         </label>
       ))}
+    </>
+  );
+  return (
+    <div className="min-w-0 space-y-2 text-xs">
+      <code className="break-all">{draft.repoPath}</code>
+      {configured && <p role="status">{gt`Configured`}</p>}
+      {managed && <p>{repositoryFix("managed", gt)}</p>}
+      {!managed && !allowed && (
+        <p>{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
+      )}
+      {setup.status === "no_commit" && (
+        <p>{gt`Create the first commit in this folder, then refresh.`}</p>
+      )}
+      {current.status === "invalid_origin" && !message && <p>{repositoryFix("origin", gt)}</p>}
+      {current.status === "invalid_branch" && !message && <p>{repositoryFix("branch", gt)}</p>}
+      {current.status === "invalid_worktree" && !message && <p>{repositoryFix("worktree", gt)}</p>}
+      {compact ? (
+        <>
+          <p>
+            {gt`Base branch`} · <code>{draft.baseBranch}</code>
+          </p>
+          {offerWeb && (
+            <p>
+              {gt`Browser check`} · <code>{webBuildCommand}</code>
+            </p>
+          )}
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">{gt`Advanced`}</summary>
+            <div className="mt-2 space-y-2">
+              {advanced}
+              <div className="flex flex-wrap items-center gap-2">{moreActions}</div>
+            </div>
+          </details>
+        </>
+      ) : (
+        advanced
+      )}
       {message && (
         <p role="alert" className="text-destructive">
           {message}
@@ -349,35 +408,18 @@ function RepositoryForm({
         {!managed && (
           <Button
             type="button"
-            size="compact"
+            size="sm-multiline"
             disabled={saveDisabled}
             onClick={() => save(offerWeb)}
           >
             {offerWeb
-              ? gt`Use this repository and verify web builds with ${{ command: webBuildCommand }}`
+              ? compact
+                ? gt`Use this folder and check builds`
+                : gt`Use this repository and verify web builds with ${{ command: webBuildCommand }}`
               : gt`Use this repository`}
           </Button>
         )}
-        {!managed && offerWeb && (
-          <Button
-            type="button"
-            size="compact"
-            variant="outline"
-            disabled={saveDisabled}
-            onClick={() => save(false)}
-          >{gt`Use this repository without the browser check`}</Button>
-        )}
-        <Button
-          type="button"
-          size="compact"
-          variant="outline"
-          disabled={busy || disabled}
-          onClick={() => {
-            setEdit(null);
-            setMessage(null);
-            reload();
-          }}
-        >{gt`Refresh`}</Button>
+        {!compact && moreActions}
       </div>
     </div>
   );

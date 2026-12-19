@@ -4,11 +4,14 @@ import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 
 import type { CriterionSpec, VerifierLoginConfig } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Locator, Page, Request } from "playwright-core";
+import { ServerConfig } from "../../../../config.ts";
 import { inkIsReadable, isBlank } from "./InkCheck.ts";
 
 import {
@@ -1121,24 +1124,54 @@ const readRenderedLabels = async (locator: Locator) => {
   }
 };
 
-/**
- * Real local Playwright Chromium browser driver adapter (`playwright-core`).
- * Supports `http://` and `https://` URLs and falls back cleanly with typed errors if Chromium
- * is not installed on the host.
- */
 export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
   openSession: Effect.fn("WebBrowserDriver.playwright.openSession")(function* (input) {
     const redaction = input.httpRedaction ?? DEFAULT_HTTP_REDACTION;
     yield* validateBuiltinSession(input);
+    const desktop = Option.exists(
+      yield* Effect.serviceOption(ServerConfig),
+      (config) => config.mode === "desktop",
+    );
+    const env = yield* HostProcess.Environment;
+    const browserPath =
+      env.PLAYWRIGHT_BROWSERS_PATH ??
+      env.npm_config_playwright_browsers_path ??
+      env.npm_package_config_playwright_browsers_path;
     const browser = yield* Effect.tryPromise({
       try: async () => {
         const pw = await import("playwright-core");
         // timeoutMs bounds the page under test. A cold Chromium start on a busy host can
         // take longer than a short page timeout, and blocking then would blame no real fault.
-        return await pw.chromium.launch({
+        const options = {
           headless: input.headless,
           timeout: Math.max(input.timeoutMs, CHROMIUM_LAUNCH_TIMEOUT_MS),
-        });
+        };
+        try {
+          return await pw.chromium.launch(options);
+        } catch (cause) {
+          // Desktop ships Playwright without its browser. Never retry a sandbox or policy failure.
+          if (
+            !desktop ||
+            browserPath ||
+            !(cause instanceof Error) ||
+            !cause.message.startsWith("browserType.launch: Executable doesn't exist at ")
+          )
+            throw cause;
+        }
+        for (const channel of ["chrome", "msedge"]) {
+          try {
+            return await pw.chromium.launch({ ...options, channel, chromiumSandbox: true });
+          } catch (cause) {
+            if (
+              !(cause instanceof Error) ||
+              !cause.message.startsWith(
+                `browserType.launch: Chromium distribution '${channel}' is not found`,
+              )
+            )
+              throw cause;
+          }
+        }
+        return null;
       },
       catch: (cause) =>
         new WebBrowserDriverError({
@@ -1146,6 +1179,12 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
           message: `Failed to launch Chromium via playwright-core: ${String(cause)}`,
         }),
     });
+    if (!browser)
+      return yield* new WebBrowserDriverError({
+        reason: "launch_failed",
+        message:
+          "Install Google Chrome or Microsoft Edge on the computer running Anduril, then retry the browser check.",
+      });
 
     const session: WebBrowserSession = {
       inspect: Effect.fn("WebBrowserDriver.playwright.inspect")(function* (inspectInput) {

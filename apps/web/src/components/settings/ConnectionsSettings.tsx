@@ -1,4 +1,5 @@
 import { APP_TAILSCALE_SERVE_PORT } from "@t3tools/contracts/appIdentity";
+import { ComputerSetupButton } from "../onboarding/ComputerSetupHost";
 import { JoinProject } from "../../factory/org/ProjectInvitations";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -1318,6 +1319,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <>
       {accessEnvironmentPicker}
       {renameDialog}
+      {accessEnvironmentId && <ComputerSetupButton environmentId={accessEnvironmentId} />}
       {accessEnvironmentId && (
         <JoinProject key={accessEnvironmentId} environmentId={accessEnvironmentId} />
       )}

@@ -1,4 +1,4 @@
-import { APP_CLI_NAME, APP_ENV_ADOPTED } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, APP_ENV_ADOPTED, APP_HOME_DIR_NAME } from "@t3tools/contracts/appIdentity";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -137,6 +137,23 @@ const nodeBinDirOf = (nodePath: string): string => {
 
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
+
+// Make setup available on an installed desktop. Build execution still needs the owner's consent.
+const desktopFactoryEnv = (
+  env: NodeJS.ProcessEnv,
+  previewDir: string | undefined,
+): Record<string, string> => {
+  const factory = env.T3CODE_FACTORY ?? "1";
+  if (factory !== "1" && factory !== "true") return { T3CODE_FACTORY: factory };
+  return {
+    T3CODE_FACTORY: factory,
+    T3CODE_FACTORY_VERIFIERS_ENABLED: env.T3CODE_FACTORY_VERIFIERS_ENABLED ?? "1",
+    ...(env.T3CODE_FACTORY_WEB_VERIFIER !== undefined
+      ? { T3CODE_FACTORY_WEB_VERIFIER: env.T3CODE_FACTORY_WEB_VERIFIER }
+      : {}),
+    ...(previewDir !== undefined ? { T3CODE_FACTORY_WEB_PREVIEW_DIR: previewDir } : {}),
+  };
+};
 
 const getWslEnvEntryName = (entry: string): string => {
   const slashIndex = entry.indexOf("/");
@@ -536,6 +553,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
+    const env = yield* HostProcess.Environment;
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -573,6 +591,13 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
+        ...(environment.isPackaged && !environment.isDevelopment
+          ? desktopFactoryEnv(
+              env,
+              env.T3CODE_FACTORY_WEB_PREVIEW_DIR ??
+                environment.path.join(environment.stateDir, "factory", "web-previews"),
+            )
+          : {}),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
@@ -693,6 +718,29 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
   const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
   const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
+  if (environment.isPackaged && !environment.isDevelopment && preflight._tag === "Ready") {
+    // The Linux backend has its own data directory. Never put its previews in Windows state.
+    const home =
+      preflight.t3Home ??
+      Option.getOrUndefined(
+        Option.map(
+          yield* wslEnvironment.getUserHome(runningDistro),
+          (dir) => `${dir}/${APP_HOME_DIR_NAME}`,
+        ),
+      );
+    const preview = env.T3CODE_FACTORY_WEB_PREVIEW_DIR;
+    const factoryEnv = desktopFactoryEnv(
+      env,
+      preview?.startsWith("/") ||
+        env.WSLENV?.split(":").some(
+          (entry) => getWslEnvEntryName(entry) === "T3CODE_FACTORY_WEB_PREVIEW_DIR",
+        )
+        ? preview
+        : home && `${home}/userdata/factory/web-previews`,
+    );
+    Object.assign(forwardedEnv, factoryEnv);
+    forwardedEnvNames.push(...Object.keys(factoryEnv));
+  }
   for (const name of WSL_FORWARDED_ENV_NAMES) {
     const value = env[name];
     if (value !== undefined && value.length > 0) {

@@ -1,0 +1,279 @@
+import type {
+  ComputerSetupCommand,
+  ComputerSetupResponse,
+  EnvironmentId,
+  ProjectId,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ensureLocalApi } from "../../localApi";
+import { Button } from "../ui/button";
+import { computerSetup } from "./computerSetupApi";
+import { useCanSetUpComputer } from "./ComputerSetupHost";
+
+type ProjectCheck = NonNullable<ComputerSetupResponse["project"]>;
+type Command = ComputerSetupCommand["action"];
+
+export function useComputerCheck(environmentId: EnvironmentId, projectId?: ProjectId) {
+  const [info, setInfo] = useState<ComputerSetupResponse>();
+  const [busy, setBusy] = useState<Command | null>("check");
+  const [error, setError] = useState<ComputerSetupResponse["error"]>();
+  const [installer, setInstaller] = useState<ComputerSetupResponse["installer"]>();
+  const active = useRef<AbortController | null>(null);
+  const run = async (command: ComputerSetupCommand) => {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(command.action);
+    setError(undefined);
+    const reply: ComputerSetupResponse = await computerSetup(
+      environmentId,
+      command,
+      controller.signal,
+    ).catch(() => ({ error: "unavailable" as const }));
+    if (controller.signal.aborted) return;
+    active.current = null;
+    setBusy(null);
+    setError(reply.error);
+    if (reply.installer) setInstaller(reply.installer);
+    if (reply.tools) {
+      setInfo(reply);
+      if (reply.tools.git) setInstaller(undefined);
+    }
+  };
+  const check = () => run(projectId ? { action: "check", projectId } : { action: "check" });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Probe this computer on opening and discard its results on a change of project.
+  useEffect(() => {
+    const controller = new AbortController();
+    active.current = controller;
+    const request: ComputerSetupCommand = projectId
+      ? { action: "check", projectId }
+      : { action: "check" };
+    void computerSetup(environmentId, request, controller.signal)
+      .catch(() => ({ error: "unavailable" as const }))
+      .then((reply) => {
+        if (controller.signal.aborted) return;
+        active.current = null;
+        setInfo(reply);
+        setError(reply.error);
+        setBusy(null);
+      });
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [environmentId, projectId]);
+  return { info, check, run, busy, error, installer };
+}
+type Check = ReturnType<typeof useComputerCheck>;
+
+function Status({ ok, children }: { ok: boolean; children: ReactNode }) {
+  const Icon = ok ? CheckCircle2Icon : CircleAlertIcon;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-sm">
+      <Icon
+        aria-hidden
+        className={ok ? "size-4 shrink-0 text-success-foreground" : "size-4 shrink-0 text-warning"}
+      />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
+    </div>
+  );
+}
+
+function Download({ name, url }: { name: string; url: string }) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div>
+      <Button
+        size="compact"
+        variant="outline"
+        onClick={async () => {
+          try {
+            await ensureLocalApi().shell.openExternal(url);
+            setFailed(false);
+          } catch {
+            setFailed(true);
+          }
+        }}
+      >
+        {gt`Get ${{ name }}`}
+        <ExternalLinkIcon aria-hidden />
+      </Button>
+      {failed && <p className="select-text text-xs break-all">{url}</p>}
+    </div>
+  );
+}
+
+export function ToolCheck({ state }: { state: Check }) {
+  const gt = useGT();
+  const { info, installer, busy, run, error } = state;
+  const git = info?.tools?.git;
+  return (
+    <div className="space-y-2 text-sm" aria-live="polite">
+      {busy && (
+        <p role="status">
+          {busy === "prepare"
+            ? gt`Preparing project files. This may take a few minutes.`
+            : busy === "install-git"
+              ? gt`Opening the Git installer…`
+              : gt`Checking this computer…`}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error === "denied"
+            ? gt`Ask the computer administrator to finish setup.`
+            : error === "busy"
+              ? gt`Setup is already in progress. Check again when it finishes.`
+              : error === "changed"
+                ? gt`The project files changed. Check again before installing.`
+                : error === "failed"
+                  ? gt`Installation didn’t finish. Check your connection and access to the project’s packages, then try again.`
+                  : gt`Could not check this computer. Make sure Anduril is running and try again.`}
+        </p>
+      )}
+      {info?.tools && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Status ok={!!git}>
+            {git
+              ? gt`Git ${{ version: git }} is installed`
+              : gt`Git is needed to make separate working copies.`}
+          </Status>
+          {!git && !installer && (
+            <Button
+              size="compact"
+              disabled={!!busy}
+              onClick={() => void run({ action: "install-git" })}
+            >{gt`Install Git`}</Button>
+          )}
+          {!git && installer && <Download name="Git" url="https://git-scm.com/downloads" />}
+        </div>
+      )}
+      {!git && installer && (
+        <p className="text-xs text-muted-foreground">
+          {installer === "started"
+            ? gt`Finish the installer on this computer, then check again. If nothing opens, use Get Git.`
+            : gt`Download Git for this computer, finish the installer and check again.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function WelcomeGitCheck({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const state = useComputerCheck(environmentId);
+  return (
+    <div className="w-full space-y-2 border-t pt-3">
+      <ToolCheck state={state} />
+      {!state.busy && !state.info?.tools?.git && (
+        <Button
+          size="compact"
+          variant="outline"
+          onClick={() => void state.check()}
+        >{gt`Check again`}</Button>
+      )}
+    </div>
+  );
+}
+export function WelcomeTools({ environmentId }: { environmentId: EnvironmentId }) {
+  const allowed = useCanSetUpComputer(environmentId);
+  return allowed ? <WelcomeGitCheck key={environmentId} environmentId={environmentId} /> : null;
+}
+
+function DependencyRow({
+  item,
+  state,
+}: {
+  item: ProjectCheck["dependencies"][number];
+  state: Check;
+}) {
+  const gt = useGT();
+  const tools = state.info?.tools;
+  const { manager, kind } = item;
+  const name = manager ?? gt`Project packages`;
+  const missingNode =
+    manager !== "Python" &&
+    manager !== "bun" &&
+    (!tools?.node || (manager === "npm" && !tools.npm));
+  const tool = missingNode ? "Node.js" : name;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Status ok={kind === "ready"}>
+        {kind === "manager-missing"
+          ? gt`Install ${{ name: tool }} on this computer, then check again.`
+          : kind === "missing"
+            ? gt`${{ name }} dependencies need to be installed.`
+            : kind === "ready"
+              ? gt`${{ name }} dependencies are installed.`
+              : kind === "ambiguous"
+                ? gt`The project has conflicting setup files or an existing environment. Ask the project owner to check them.`
+                : kind === "unsupported"
+                  ? gt`Automatic setup is unavailable for this ${{ name }} project. Ask the project owner for help.`
+                  : gt`Could not verify the project files. Check that this folder is accessible.`}
+      </Status>
+      {kind === "manager-missing" &&
+        (missingNode ? (
+          <Download name="Node.js" url="https://nodejs.org/en/download" />
+        ) : manager === "Python" ? (
+          <Download name="Python" url="https://www.python.org/downloads/" />
+        ) : manager === "pnpm" ? (
+          <Download name="pnpm" url="https://pnpm.io/installation" />
+        ) : manager === "yarn" ? (
+          <Download name="Yarn" url="https://yarnpkg.com/getting-started/install" />
+        ) : manager === "bun" ? (
+          <Download name="Bun" url="https://bun.sh/docs/installation" />
+        ) : null)}
+    </div>
+  );
+}
+
+export function ProjectChecks({ project, state }: { project: ProjectCheck; state: Check }) {
+  const gt = useGT();
+  const { busy, run } = state;
+  const { dependencies, approved, repository, projectId, fingerprint } = project;
+  const ready = dependencies.every((item) => item.kind === "ready");
+  const supported = dependencies.every((item) => item.kind === "ready" || item.kind === "missing");
+  return (
+    <div className="space-y-3">
+      {repository !== "no-git" && (
+        <Status ok={repository === "ready"}>
+          {repository === "ready"
+            ? gt`This folder has a saved Git history.`
+            : repository === "no-commit"
+              ? gt`Save a first commit in your Git app, then check again.`
+              : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
+        </Status>
+      )}
+      {dependencies.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{gt`No supported package files need installation.`}</p>
+      ) : (
+        dependencies.map((item, i) => (
+          <DependencyRow key={item.manager ?? i} item={item} state={state} />
+        ))
+      )}
+      {!!dependencies.length && supported && (!ready || !approved) && (
+        <>
+          <p className="text-xs leading-relaxed text-muted-foreground">{gt`Only continue if you trust this project. Anduril will prepare its packages here and copy them into new agent workspaces on this computer.`}</p>
+          <Button
+            disabled={!!busy}
+            size="sm"
+            onClick={() => void run({ action: "prepare", projectId, fingerprint })}
+          >
+            {ready ? gt`Use installed packages` : gt`Install dependencies`}
+          </Button>
+        </>
+      )}
+      {project.copyEnabled && (
+        <Button
+          size="compact"
+          variant="outline"
+          disabled={!!busy}
+          onClick={() => void run({ action: "disable", projectId })}
+        >{gt`Stop copying packages`}</Button>
+      )}
+    </div>
+  );
+}

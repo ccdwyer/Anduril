@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- One-link team credentials only persist as SHA-256 digests.
+import * as NodeCrypto from "node:crypto";
 import {
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
@@ -29,6 +31,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
@@ -323,6 +326,13 @@ type ConsumeResult =
       readonly grant: BootstrapGrant;
     };
 
+// The stored digest has the same prefix so presenting the digest itself hashes it again.
+const pairingLookup = (credential: string) =>
+  credential.startsWith(AuthPairingLinks.FACTORY_PAIRING_PREFIX)
+    ? AuthPairingLinks.FACTORY_PAIRING_PREFIX +
+      NodeCrypto.createHash("sha256").update(credential).digest("hex")
+    : credential;
+
 const DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES = Duration.minutes(5);
 
 const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairingLink => ({
@@ -352,6 +362,7 @@ const PAIRING_TOKEN_PATTERN = new RegExp(
 );
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
@@ -393,13 +404,13 @@ const make = Effect.gen(function* () {
     PubSub.publish(changesPubSub, {
       type: "pairingLinkUpserted",
       pairingLink,
-    }).pipe(Effect.asVoid);
+    }).pipe(Effect.asVoid, sql.afterCommit);
 
   const emitRemoved = (id: string) =>
     PubSub.publish(changesPubSub, {
       type: "pairingLinkRemoved",
       id,
-    }).pipe(Effect.asVoid);
+    }).pipe(Effect.asVoid, sql.afterCommit);
 
   // Accept tokens derived from the rotating desktop secret; older desktops send only a token.
   const desktopBootstrapSecret = config.desktopBootstrapSecret;
@@ -466,7 +477,9 @@ const make = Effect.gen(function* () {
             new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
         ),
       );
-    const token = yield* generatePairingToken;
+    const token = input?.subject?.startsWith(AuthPairingLinks.FACTORY_PAIRING_PREFIX)
+      ? AuthPairingLinks.FACTORY_PAIRING_PREFIX + NodeCrypto.randomBytes(32).toString("base64url")
+      : yield* generatePairingToken;
     const mcpApproval = input?.mcpApproval;
     const credential = mcpApproval ? mcpApprovalCode(mcpApproval, token) : token;
     const isDevStartupToken = config.devUrl !== undefined && input?.purpose === "startup";
@@ -488,7 +501,7 @@ const make = Effect.gen(function* () {
     yield* pairingLinks
       .create({
         id,
-        credential,
+        credential: pairingLookup(credential),
         method: "one-time-token",
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
@@ -639,9 +652,11 @@ const make = Effect.gen(function* () {
       // Only credentials in the issued pairing-code formats are case-insensitive.
       // People type codes in groups such as XXXX-XXXX-XXXX.
       const compactCredential = credential.replace(/[\s-]/g, "");
-      const pairingCredential = PAIRING_TOKEN_PATTERN.test(compactCredential)
-        ? compactCredential.toUpperCase()
-        : (parseMcpApprovalCode(credential)?.code ?? credential);
+      const pairingCredential = pairingLookup(
+        PAIRING_TOKEN_PATTERN.test(compactCredential)
+          ? compactCredential.toUpperCase()
+          : (parseMcpApprovalCode(credential)?.code ?? credential),
+      );
 
       // Check scopes in the UPDATE so rejected requests cannot spend one-time links.
       const consumed = yield* pairingLinks

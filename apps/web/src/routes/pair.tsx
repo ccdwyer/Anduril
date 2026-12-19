@@ -1,13 +1,14 @@
-import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouter, useLocation } from "@tanstack/react-router";
 
 import {
   HostedPairingRouteSurface,
+  TeamPairingSurface,
   PairingPendingSurface,
   PairingRouteSurface,
 } from "../components/auth/PairingRouteSurface";
 
 export const Route = createFileRoute("/pair")({
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     const { authGateState } = context;
     if (authGateState.status === "hosted-pairing") {
       return {
@@ -15,6 +16,9 @@ export const Route = createFileRoute("/pair")({
       };
     }
 
+    if (authGateState.status === "authenticated" && location.hash.startsWith("factory-connect=")) {
+      return { authGateState };
+    }
     if (
       authGateState.status === "authenticated" ||
       authGateState.status === "hosted-static" ||
@@ -32,6 +36,7 @@ export const Route = createFileRoute("/pair")({
 
 function PairRouteView() {
   const router = useRouter();
+  const hash = useLocation({ select: (location) => location.hash });
   const { authGateState } = Route.useRouteContext();
 
   if (!authGateState) {
@@ -41,6 +46,17 @@ function PairRouteView() {
   if (authGateState.status === "hosted-pairing") {
     return <HostedPairingRouteSurface />;
   }
+
+  if (hash.startsWith("factory-connect=")) {
+    return (
+      <TeamPairingSurface
+        key={hash}
+        hash={hash}
+        connected={authGateState.status === "authenticated"}
+      />
+    );
+  }
+  if (authGateState.status === "authenticated") return null;
 
   return (
     <PairingRouteSurface

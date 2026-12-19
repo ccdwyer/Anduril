@@ -100,6 +100,41 @@ const linkInput = () =>
   (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
 
 describe("LinkEnvironmentDialog", () => {
+  it("reviews a pasted pairing link without disclosing its code or sending it to another host", async () => {
+    await using _screen = await renderDialog({ address: "" });
+    const address = page.getByPlaceholder("https://box.example.ts.net");
+    const code = page.getByPlaceholder("From Sharing & access there, or t3 pair");
+    const link = page.getByRole("button", { name: "Link", exact: true });
+    await userEvent.fill(address, "http://192.168.1.2:4773/pair#token=LAN");
+    await expect.element(link).toBeDisabled();
+    await expect.element(page.getByText(/Choose the HTTPS or Tailscale link/)).toBeVisible();
+    await userEvent.fill(address, "https://first.example/pair#token=PRIVATE");
+    await expect.element(address).toHaveValue("https://first.example");
+    await expect.element(code).toHaveAttribute("type", "password");
+    await expect.element(link).toBeEnabled();
+    await userEvent.fill(address, "https://second.example");
+    await expect.element(code).toHaveValue("");
+    await expect.element(link).toBeDisabled();
+
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/plain",
+      "https://app.example/pair?host=https%3A%2F%2Fvm.example.ts.net#token=CODE",
+    );
+    const paste = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    address.element().dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    await expect.element(address).toHaveValue("https://vm.example.ts.net");
+    expect(mocks.link).not.toHaveBeenCalled();
+    await userEvent.click(link);
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toEqual({
+      url: "https://vm.example.ts.net",
+      pairingCode: "CODE",
+      access: "approval-required",
+    });
+  });
+
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 

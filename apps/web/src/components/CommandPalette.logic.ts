@@ -92,6 +92,7 @@ export interface WorkspaceFolderPickerTarget {
 
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
+  | { readonly kind: "team-project"; readonly environmentId: EnvironmentId }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
       readonly kind: "add-project";
@@ -125,6 +126,7 @@ export type CommandPaletteUiAction =
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
+  | { readonly _tag: "OpenTeamProject"; readonly environmentId: EnvironmentId }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | {
@@ -188,6 +190,8 @@ export function reduceCommandPaletteUiState(
         kind: "add-project",
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
+    case "OpenTeamProject":
+      return openWithIntent({ kind: "team-project", environmentId: action.environmentId });
     case "OpenWorkspaceFolder":
       return openWithIntent({ kind: "change-workspace-folder", target: action.target });
     case "OpenNewThreadIn":

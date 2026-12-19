@@ -27,6 +27,7 @@ import {
   INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
+import { FACTORY_PAIRING_PREFIX } from "../../persistence/AuthPairingLinks.ts";
 import { ProjectRoleError, ProjectRolePort, type ProjectRoleSession } from "./ProjectRolePort.ts";
 import { makeMemberIdentity, type MemberIdentity } from "../identity/MemberIdentity.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -60,7 +61,8 @@ const SHARED_DEFAULT_AUTH_SUBJECTS: ReadonlySet<string> = new Set([
 ]);
 
 export const isSharedDefaultAuthSubject = (subject: string): boolean =>
-  SHARED_DEFAULT_AUTH_SUBJECTS.has(subject.trim());
+  SHARED_DEFAULT_AUTH_SUBJECTS.has(subject.trim()) ||
+  subject.trim().startsWith(FACTORY_PAIRING_PREFIX);
 
 const INITIAL_OWNER_CLAIM_SUBJECTS: ReadonlySet<string> = new Set([
   INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,

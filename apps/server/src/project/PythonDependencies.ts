@@ -1,0 +1,221 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { resolveCommandPaths } from "@t3tools/shared/shell";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Hex from "effect/encoding/Hex";
+
+import * as ProcessRunner from "../processRunner.ts";
+
+type Kind =
+  | "none"
+  | "ready"
+  | "missing"
+  | "manager-missing"
+  | "ambiguous"
+  | "unsupported"
+  | "failed";
+const status = (kind: Kind, fingerprint: string | null = null) => ({
+  kind,
+  manager: kind === "none" ? null : "Python",
+  fingerprint,
+});
+
+const name = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/iu;
+const version = /^(?:==|!=|~=|>=|<=|<|>)\s*\d[0-9a-z.+!_-]*(?:\.\*)?$/iu;
+
+// Pass individual validated names to pip. A requirements file itself can redirect
+// package sources, include other files or run installers from arbitrary URLs.
+function requirements(text: string) {
+  const packages: string[] = [];
+  for (const raw of text.split(/\r?\n/u)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.length > 512 || packages.length >= 128) return null;
+    const match = /^([a-z0-9._-]+)(?:\[([a-z0-9._, -]+)\])?\s*([^#]*?)(?:\s+#.*)?$/iu.exec(line);
+    if (!match) return null;
+    const [, project = "", extras, constraints] = match;
+    if (!name.test(project) || /\.(?:whl|zip|gz|tar|bz2|xz)$/iu.test(project)) return null;
+    if (extras && !extras.split(",").every((extra) => name.test(extra.trim()))) return null;
+    if (constraints && !constraints.split(",").every((part) => version.test(part.trim())))
+      return null;
+    packages.push(line.split(/\s+#/u)[0]!.replaceAll(/\s/gu, ""));
+  }
+  return packages;
+}
+
+const python = Effect.fn("PythonDependencies.python")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  for (const name of platform === "win32" ? ["py.exe", "python.exe"] : ["python3", "python"]) {
+    const candidate = yield* resolveCommandPaths(name, { until: path.isAbsolute }).pipe(
+      Effect.map((matches) => matches.find(path.isAbsolute)),
+      Effect.timeout("3 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!candidate || !path.isAbsolute(candidate)) continue;
+    const command = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => null));
+    if (!command || workspaceRelativeFilePath(command, root) !== null) continue;
+    if (platform === "win32" && !command.toLowerCase().endsWith(".exe")) continue;
+    return { command, args: name === "py.exe" ? ["-3"] : [] };
+  }
+  return null;
+});
+
+const stat = Effect.fn("PythonDependencies.stat")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.lstat(file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(null),
+    ),
+  );
+});
+
+const read = Effect.fn("PythonDependencies.read")(function* (file: string, limit: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* stat(file);
+  if (info?.type !== "File" || info.size > limit) return null;
+  const handle = yield* fs.open(file, { noFollow: (yield* HostProcess.Platform) !== "win32" });
+  const bytes = Option.getOrElse(yield* handle.readAlloc(limit + 1), () => new Uint8Array());
+  return bytes.length === Number(info.size) ? new TextDecoder().decode(bytes) : null;
+}, Effect.scoped);
+
+const inspect = Effect.fn("PythonDependencies.inspect")(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if ((yield* stat(folder))?.type !== "Directory") return { status: status("unsupported") };
+  const root = yield* fs.realPath(folder);
+  const manifest = path.join(root, "requirements.txt");
+  if (!(yield* stat(manifest))) return { status: status("none") };
+  const text = yield* read(manifest, 16 * 1024);
+  if (text === null) return { status: status("unsupported") };
+  const packages = requirements(text);
+  if (!packages) return { status: status("unsupported") };
+  if (!packages.length) return { status: status("ready") };
+  const digest = yield* Effect.promise(() =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode("requirements.txt\0" + text)),
+  );
+  const fingerprint = Hex.encode(new Uint8Array(digest));
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const directory = path.join(root, ".venv");
+  const bin = path.join(directory, windows ? "Scripts" : "bin");
+  const executable = path.join(bin, windows ? "python.exe" : "python");
+  const receipt = path.join(directory, ".anduril-requirements");
+  const valid = Effect.gen(function* () {
+    return (
+      (yield* stat(directory))?.type === "Directory" &&
+      (yield* stat(bin))?.type === "Directory" &&
+      (yield* stat(executable))?.type === "File" &&
+      (yield* stat(path.join(directory, "pyvenv.cfg")))?.type === "File"
+    );
+  });
+  const existing = yield* stat(directory);
+  if (existing) {
+    // An existing environment may contain arbitrary startup scripts. Never run it
+    // for detection, overwrite it or assume it satisfies a changed manifest.
+    if (existing.type !== "Directory") return { status: status("unsupported") };
+    if ((yield* valid) && (yield* read(receipt, 64)) === fingerprint)
+      return { status: status("ready", fingerprint) };
+    return { status: status("ambiguous") };
+  }
+  const host = yield* python(root);
+  if (!host) return { status: status("manager-missing") };
+  return {
+    status: status("missing", fingerprint),
+    install: { directory, executable, receipt, valid, windows, packages, host, fingerprint },
+  };
+});
+
+export const inspectPythonDependencies = Effect.fn("PythonDependencies.inspectPythonDependencies")(
+  function* (root: string) {
+    return (yield* inspect(root)).status;
+  },
+  Effect.orElseSucceed(() => status("failed")),
+);
+
+export const installPythonDependencies = Effect.fn("PythonDependencies.installPythonDependencies")(
+  function* (root: string, expectedFingerprint: string) {
+    const current = yield* inspect(root);
+    if (current.status.fingerprint !== expectedFingerprint) return status("failed");
+    if (!current.install) return current.status;
+    const { directory, executable, receipt, valid, windows, packages, host, fingerprint } =
+      current.install;
+    const fs = yield* FileSystem.FileSystem;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "anduril-python-" });
+    const run = (command: string, args: string[]) =>
+      runner
+        .run({
+          command,
+          args,
+          cwd,
+          shell: false,
+          stdin: "",
+          timeout: "3 minutes",
+          maxOutputBytes: 32 * 1024,
+          outputMode: "truncate",
+          env: { PIP_CONFIG_FILE: windows ? "nul" : "/dev/null" },
+        })
+        .pipe(Effect.map(({ code, timedOut }) => code === 0 && !timedOut));
+
+    yield* fs.makeDirectory(directory, { mode: 0o700 });
+    const created = yield* fs.lstat(directory);
+    if (created.type !== "Directory") return status("failed");
+    return yield* Effect.gen(function* () {
+      if (
+        !(yield* run(host.command, [
+          ...host.args,
+          "-I",
+          "-B",
+          "-m",
+          "venv",
+          "--copies",
+          directory,
+        ])) ||
+        !(yield* valid)
+      )
+        return status("failed");
+      const installed = yield* run(executable, [
+        "-I",
+        "-B",
+        "-m",
+        "pip",
+        "--isolated",
+        "--require-virtualenv",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--no-cache-dir",
+        "install",
+        "--only-binary=:all:",
+        "--index-url",
+        "https://pypi.org/simple",
+        "--",
+        ...packages,
+      ]);
+      if (!installed || !(yield* valid)) return status("failed");
+      yield* fs.writeFileString(receipt, fingerprint, { flag: "wx", mode: 0o600 });
+      const after = yield* inspectPythonDependencies(root);
+      return after.kind === "ready" && after.fingerprint === fingerprint ? after : status("failed");
+    }).pipe(
+      Effect.onExit((exit) => {
+        if (exit._tag === "Success" && exit.value.kind === "ready") return Effect.void;
+        return Effect.gen(function* () {
+          const now = yield* fs.lstat(directory);
+          if (
+            now.type === "Directory" &&
+            now.dev === created.dev &&
+            Option.isSome(created.ino) &&
+            Option.contains(now.ino, created.ino.value)
+          )
+            yield* fs.remove(directory, { recursive: true });
+        }).pipe(Effect.ignore);
+      }),
+    );
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => status("failed")),
+);

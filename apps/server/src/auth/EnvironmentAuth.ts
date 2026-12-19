@@ -40,6 +40,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -56,6 +57,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  FACTORY_PAIRING_PREFIX,
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
@@ -860,6 +862,7 @@ function isBrowserOriginAllowed(
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
   const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
   const sessions = yield* SessionStore.SessionStore;
@@ -1050,16 +1053,18 @@ export const make = Effect.gen(function* () {
             Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.void),
             Effect.mapError((cause) => new ServerAuthSessionCredentialValidationError({ cause })),
           );
-    const grant = yield* bootstrapCredentials
+    const teammate = credential.startsWith(FACTORY_PAIRING_PREFIX);
+    if (teammate && previousSession) return yield* new ServerAuthInvalidCredentialError({});
+    const consume = bootstrapCredentials
       .consume(credential)
       .pipe(Effect.mapError(toBootstrapExchangeError));
-    const session = yield* issueUnlessOthersRevokedSince(
-      revocationsAtStart,
+    const issue = (grant: PairingGrantStore.BootstrapGrant) =>
       sessions
         .issue({
           method: "browser-session-cookie",
           subject: grant.subject,
           scopes: grant.scopes,
+          ...(teammate ? { pendingUntil: DateTime.toUtc(grant.expiresAt) } : {}),
           ...(previousSession?.method === "browser-session-cookie"
             ? { replaceSessionId: previousSession.sessionId }
             : {}),
@@ -1068,7 +1073,18 @@ export const make = Effect.gen(function* () {
             ...(grant.label ? { label: grant.label } : {}),
           },
         })
-        .pipe(Effect.mapError((cause) => new ServerAuthAuthenticatedSessionIssueError({ cause }))),
+        .pipe(Effect.mapError((cause) => new ServerAuthAuthenticatedSessionIssueError({ cause })));
+    // Cancelling an invitation must find either the unused credential or its pending session.
+    const session = yield* issueUnlessOthersRevokedSince(
+      revocationsAtStart,
+      teammate
+        ? sql.withTransaction(consume.pipe(Effect.flatMap(issue))).pipe(
+            Effect.catchTags({
+              SqlError: (cause) =>
+                Effect.fail(new ServerAuthAuthenticatedSessionIssueError({ cause })),
+            }),
+          )
+        : issue(yield* consume),
     );
     return {
       response: {
@@ -1104,6 +1120,8 @@ export const make = Effect.gen(function* () {
     | ServerAuthScopeNotGrantedError
     | ServerAuthConnectApprovalPendingError
   > => {
+    if (credential.startsWith(FACTORY_PAIRING_PREFIX))
+      return Effect.fail(new ServerAuthInvalidCredentialError({}));
     if (!devAuth?.matches(credential)) {
       return bootstrapCredentials.consume(credential, input).pipe(
         Effect.catchTags({
@@ -1884,9 +1902,11 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
   if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
   if (disallowed.size === 0) return;
+  const blockedPairing = (subject: string) =>
+    disallowed.has(subject) || (!remoteAllowed && subject.startsWith(FACTORY_PAIRING_PREFIX));
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
-      disallowed.has(session.subject) ||
+      blockedPairing(session.subject) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
@@ -1895,7 +1915,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   );
   const links = (yield* stores.pairingLinks.listActive()).filter(
     (link) =>
-      disallowed.has(link.subject) ||
+      blockedPairing(link.subject) ||
       // Approval codes let an agent elsewhere sign in, as plain codes do.
       (!remoteAllowed && link.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)),
   );

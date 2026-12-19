@@ -5,6 +5,7 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CriterionId,
@@ -19,9 +20,13 @@ import {
   type CriterionSpec,
   type WebVerifierPresetConfig,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { chromium } from "playwright-core";
+import { vi } from "vite-plus/test";
 
+import { ServerConfig } from "../../../../config.ts";
 import { makeFakeB2Layer } from "../../../verification/fakes/FakeVerificationPorts.ts";
 import { ArtifactStorePort } from "../../../evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "../../../evidence/verdicts/VerdictPort.ts";
@@ -401,6 +406,55 @@ it.effect(
       assert.strictEqual(evaluation.accounting.failed, 1);
     }).pipe(Effect.provide(testLayer));
   },
+);
+
+it.effect("only tries an installed desktop browser for a missing, unpinned Chromium", () =>
+  Effect.gen(function* () {
+    const desktop = { ...(yield* ServerConfig), mode: "desktop" as const };
+    const open = makePlaywrightWebBrowserDriver().openSession({
+      driver: "chromium",
+      targetUrl: "http://127.0.0.1:4173",
+      headless: true,
+      timeoutMs: 15_000,
+    });
+    using launch = vi.spyOn(chromium, "launch");
+    const missing = new Error("browserType.launch: Executable doesn't exist at /browser");
+    launch.mockRejectedValue(missing);
+    yield* Effect.flip(open);
+    yield* Effect.flip(open).pipe(
+      Effect.provideService(ServerConfig, desktop),
+      Effect.provideService(HostProcess.Environment, { PLAYWRIGHT_BROWSERS_PATH: "/pinned" }),
+    );
+    assert.strictEqual(launch.mock.calls.length, 2);
+
+    launch.mockClear();
+    launch.mockRejectedValueOnce(missing).mockRejectedValueOnce(new Error("Sandbox failed"));
+    const failure = yield* Effect.flip(open).pipe(Effect.provideService(ServerConfig, desktop));
+    assert.include(failure.message, "Sandbox failed");
+    assert.deepStrictEqual(
+      launch.mock.calls.map(([options]) => options?.channel),
+      [undefined, "chrome"],
+    );
+    assert.isTrue(launch.mock.calls[1]?.[0]?.chromiumSandbox);
+
+    launch
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(
+        new Error("browserType.launch: Chromium distribution 'chrome' is not found"),
+      )
+      .mockRejectedValueOnce(
+        new Error("browserType.launch: Chromium distribution 'msedge' is not found"),
+      );
+    const absent = yield* Effect.flip(open).pipe(Effect.provideService(ServerConfig, desktop));
+    assert.include(absent.message, "Install Google Chrome or Microsoft Edge");
+  }).pipe(
+    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "anduril-browser-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  ),
 );
 
 it.effect(

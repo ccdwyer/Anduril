@@ -1,0 +1,274 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, expect, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import { runFactoryMigrations } from "../factory/FactoryMigrations.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ComputerSetup from "./ComputerSetup.ts";
+import { checkGit } from "./ComputerTools.ts";
+import { inspectPythonDependencies } from "./PythonDependencies.ts";
+
+const database = Layer.effectDiscard(runFactoryMigrations()).pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+const manifest = '{"dependencies":{"widget":"1.2.3"}}';
+const installed = '{"name":"widget","version":"1.2.3"}';
+
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const temp = yield* fs.makeTempDirectoryScoped({ prefix: "computer-setup-" });
+  const root = yield* fs.realPath(temp);
+  const project = {
+    id: ProjectId.make(path.basename(root)),
+    workspaceRoot: path.join(root, "source"),
+  };
+  const source = (...parts: string[]) => path.join(project.workspaceRoot, ...parts);
+  const target = (...parts: string[]) => path.join(root, "worktree", ...parts);
+  const tools = path.join(root, "tools");
+  yield* fs.makeDirectory(tools);
+  const windows = (yield* HostProcess.Platform) === "win32";
+  for (const name of ["node", "npm", windows ? "python" : "python3"]) {
+    yield* fs.writeFileString(path.join(tools, windows ? name + ".exe" : name), "", {
+      mode: 0o755,
+    });
+  }
+  for (const dir of [source, target]) {
+    yield* fs.makeDirectory(dir());
+    yield* fs.writeFileString(dir("package.json"), manifest);
+  }
+  yield* fs.makeDirectory(source("node_modules", "widget"), { recursive: true });
+  const pkg = path.join("node_modules", "widget", "package.json");
+  yield* fs.writeFileString(source(pkg), installed);
+  const environment = Effect.provideService(HostProcess.Environment, {
+    PATH: tools,
+    PATHEXT: ".EXE",
+  });
+  const inspect = ComputerSetup.inspectProjectSetup(project, null).pipe(environment);
+  const prepare = (fingerprint: string) =>
+    ComputerSetup.prepareProject(project, fingerprint).pipe(environment);
+  const approve = Effect.gen(function* () {
+    const status = yield* inspect;
+    expect(status.dependencies).toEqual([{ kind: "ready", manager: "npm" }]);
+    expect(yield* prepare(status.fingerprint)).toBeUndefined();
+    expect((yield* inspect).approved).toBe(true);
+  });
+  const copy = ComputerSetup.prepareWorktreeDependencies(project.id, source(), target()).pipe(
+    environment,
+  );
+  return {
+    fs,
+    project,
+    source,
+    target,
+    pkg,
+    inspect,
+    prepare,
+    approve,
+    copy,
+    environment,
+    windows,
+  };
+});
+
+it.layer(
+  Layer.mergeAll(
+    NodeServices.layer,
+    database,
+    Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: () => Effect.die("Dependency setup must not launch installers in these fixtures"),
+    }),
+  ),
+)("ComputerSetup", (it) => {
+  it.effect("copies approved packages without sharing writable files with the source", () =>
+    Effect.gen(function* () {
+      const { fs, source, target, pkg, approve, copy, windows } = yield* fixture;
+      if (!windows) yield* fs.symlink("widget", source("node_modules", "alias"));
+      yield* approve;
+      expect(yield* copy).toBe(true);
+      expect(yield* fs.readFileString(target(pkg))).toBe(installed);
+      const edit = windows ? target(pkg) : target("node_modules", "alias", "package.json");
+      yield* fs.writeFileString(edit, "worktree edit");
+      expect(yield* fs.readFileString(target(pkg))).toBe("worktree edit");
+      expect(yield* fs.readFileString(source(pkg))).toBe(installed);
+    }),
+  );
+
+  it.effect(
+    "prepares both Python and npm packages in the same worktree without running either installer",
+    () =>
+      Effect.gen(function* () {
+        const { fs, source, target, pkg, inspect, prepare, copy, environment, windows } =
+          yield* fixture;
+        for (const dir of [source, target]) {
+          yield* fs.writeFileString(dir("requirements.txt"), "requests==2.32.0");
+        }
+        const { fingerprint } = yield* inspectPythonDependencies(source()).pipe(environment);
+        assert.isNotNull(fingerprint);
+        const bin = windows ? "Scripts" : "bin";
+        yield* fs.makeDirectory(source(".venv", bin), { recursive: true });
+        yield* fs.writeFileString(source(".venv", bin, windows ? "python.exe" : "python"), "");
+        yield* fs.writeFileString(source(".venv", "pyvenv.cfg"), "home = host");
+        yield* fs.writeFileString(source(".venv", ".anduril-requirements"), fingerprint);
+        const status = yield* inspect;
+        expect(status.dependencies).toEqual([
+          { kind: "ready", manager: "npm" },
+          { kind: "ready", manager: "Python" },
+        ]);
+        expect(yield* prepare(status.fingerprint)).toBeUndefined();
+        expect(yield* copy).toBe(true);
+        expect(yield* fs.readFileString(target(pkg))).toBe(installed);
+        expect((yield* inspectPythonDependencies(target()).pipe(environment)).kind).toBe("ready");
+        yield* fs.writeFileString(target(".venv", "pyvenv.cfg"), "worktree edit");
+        expect(yield* fs.readFileString(source(".venv", "pyvenv.cfg"))).toBe("home = host");
+      }),
+  );
+
+  it.effect("does not copy packages before approval, after disabling, or for another project", () =>
+    Effect.gen(function* () {
+      const { fs, project, target, inspect, approve, copy } = yield* fixture;
+      expect((yield* inspect).approved).toBe(false);
+      expect(yield* copy).toBe(true);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+      yield* approve;
+      expect(
+        yield* ComputerSetup.prepareWorktreeDependencies(
+          ProjectId.make("other"),
+          project.workspaceRoot,
+          target(),
+        ),
+      ).toBe(true);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+      yield* ComputerSetup.disablePreparation(project);
+      expect((yield* inspect).approved).toBe(false);
+      expect(yield* copy).toBe(true);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+    }),
+  );
+
+  it.effect("keeps stale approvals revocable when a project drops its dependencies", () =>
+    Effect.gen(function* () {
+      const { fs, source, target, project, inspect, approve, copy } = yield* fixture;
+      yield* approve;
+      yield* fs.remove(source("package.json"));
+      yield* fs.writeFileString(source("requirements.txt"), "# Nothing to install");
+      expect((yield* inspect).dependencies).toHaveLength(0);
+      expect(yield* inspect).toMatchObject({ approved: false, copyEnabled: true });
+      expect(yield* copy).toBe(false);
+      yield* fs.remove(target("package.json"));
+      expect(yield* copy).toBe(true);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+      yield* ComputerSetup.disablePreparation(project);
+      expect((yield* inspect).copyEnabled).toBe(false);
+    }),
+  );
+
+  it.effect("rejects a stale approval when either checkout's manifest changes", () =>
+    Effect.gen(function* () {
+      const { fs, source, target, inspect, prepare, approve, copy } = yield* fixture;
+      yield* approve;
+      const { fingerprint } = yield* inspect;
+      yield* fs.writeFileString(target("package.json"), manifest + "\n");
+      expect(yield* copy).toBe(false);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+      yield* fs.writeFileString(source("package.json"), manifest + "\n");
+      expect(yield* prepare(fingerprint)).toBe("changed");
+      expect((yield* inspect).approved).toBe(false);
+      expect(yield* copy).toBe(false);
+      expect(yield* fs.exists(target("node_modules"))).toBe(false);
+    }),
+  );
+
+  it.effect("preserves existing destination files, directories and links", () =>
+    Effect.gen(function* () {
+      const { fs, source, target, approve, copy } = yield* fixture;
+      yield* approve;
+      const modules = target("node_modules");
+      yield* fs.writeFileString(modules, "tracked");
+      expect(yield* copy).toBe(false);
+      expect(yield* fs.readFileString(modules)).toBe("tracked");
+      yield* fs.remove(modules);
+      yield* fs.makeDirectory(modules);
+      expect(yield* copy).toBe(false);
+      expect(yield* fs.readDirectory(modules)).toEqual([]);
+      if ((yield* HostProcess.Platform) === "win32") return;
+      yield* fs.remove(modules, { recursive: true });
+      yield* fs.symlink(source(), modules);
+      expect(yield* copy).toBe(false);
+      expect((yield* fs.lstat(modules)).type).toBe("SymbolicLink");
+      expect(yield* fs.exists(source("widget"))).toBe(false);
+    }),
+  );
+
+  it.effect("rejects dependency links that escape the project", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const { fs, source, target, approve, copy } = yield* fixture;
+      yield* approve;
+      yield* fs.symlink("../../tools", source("node_modules", "external"));
+      expect(yield* copy).toBe(false);
+      expect(yield* fs.exists(target("node_modules", "external"))).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "rejects an internal dependency link redirected back to the source by the worktree",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const { fs, source, target, approve, copy } = yield* fixture;
+        yield* fs.makeDirectory(source("lib"));
+        yield* fs.writeFileString(source("lib", "index.js"), "original");
+        yield* fs.symlink("../lib", source("node_modules", "alias"));
+        yield* fs.symlink(source("lib"), target("lib"));
+        yield* approve;
+        expect(yield* copy).toBe(false);
+        expect(yield* fs.exists(target("node_modules", "alias", "index.js"))).toBe(false);
+      }),
+  );
+});
+
+it.live("requires a working Git checkout with an initial commit before advertising readiness", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "computer-setup-git-" });
+    const project = { id: ProjectId.make("git-project"), workspaceRoot };
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const version = yield* checkGit();
+    expect(version).not.toBeNull();
+    const inspect = ComputerSetup.inspectProjectSetup(project, version);
+    expect((yield* ComputerSetup.inspectProjectSetup(project, null)).repository).toBe("no-git");
+    expect((yield* inspect).repository).toBe("not-repository");
+    const git = (...args: string[]) =>
+      runner.run({
+        command: "git",
+        args: [
+          "-C",
+          workspaceRoot,
+          "-c",
+          "user.email=test@example.invalid",
+          "-c",
+          "user.name=Test",
+          "-c",
+          "core.hooksPath=.no-hooks",
+          ...args,
+        ],
+      });
+    expect((yield* git("init", "-b", "main")).code).toBe(0);
+    expect((yield* inspect).repository).toBe("no-commit");
+    expect(yield* ComputerSetup.checkProjectReady(project)).toBe(false);
+    expect((yield* git("commit", "--allow-empty", "--no-gpg-sign", "-m", "initial")).code).toBe(0);
+    expect((yield* inspect).repository).toBe("ready");
+    expect(yield* ComputerSetup.checkProjectReady(project)).toBe(true);
+  }).pipe(
+    Effect.provide(
+      ProcessRunner.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, database))),
+    ),
+  ),
+);

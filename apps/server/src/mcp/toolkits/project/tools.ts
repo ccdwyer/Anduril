@@ -13,6 +13,7 @@ import {
   OrchestrationV2RunStatus,
   RuntimeMode,
   ProviderInteractionMode,
+  ProviderInstanceId,
   Project,
   ProjectCreatePayload,
   ProjectUpdatePayload,
@@ -27,6 +28,9 @@ import {
   OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ProcessRunner } from "../../../processRunner.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -65,11 +69,30 @@ const ProjectListTool = Tool.make("t3_project_list", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
+    checkTeamReadiness: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     projects: Schema.Array(Project),
     nextCursor: Schema.NullOr(NonNegativeInt),
+    teamAgents: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          projectId: ProjectId,
+          instanceId: ProviderInstanceId,
+          model: TrimmedNonEmptyString,
+          runtimeMode: Schema.Literals(["approval-required", "auto-accept-edits"]),
+        }),
+      ),
+    ),
   }),
+  dependencies: [
+    ...shared.dependencies,
+    ProviderRegistry.ProviderRegistry,
+    FileSystem.FileSystem,
+    Path.Path,
+    SqlClient.SqlClient,
+    ProcessRunner,
+  ],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);

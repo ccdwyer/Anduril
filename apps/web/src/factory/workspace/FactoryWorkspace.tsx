@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Activity, lazy, Suspense, useState } from "react";
 
+import { ComputerSetupButton } from "../../components/onboarding/ComputerSetupHost";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Button } from "../../components/ui/button";
 import { SidebarInset, useSidebar } from "../../components/ui/sidebar";
@@ -50,6 +51,7 @@ import { useFactoryRoleChange } from "../useFactoryRoleChange";
 import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
 import { factoryLocation, isFactoryRoot, type FactoryLocation } from "./factoryLocation";
 
+const TeamRequests = lazy(async () => ({ default: (await import("./TeamRequests")).TeamRequests }));
 const OperationsBoard = lazy(async () => ({
   default: (await import("./OperationsBoard")).OperationsBoard,
 }));
@@ -348,6 +350,28 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                   {label}
                 </Link>
               ),
+          )}
+          {section === "board" && current && connected && (
+            <ComputerSetupButton environmentId={environmentId} projectId={projectId} />
+          )}
+          {section === "board" && ready && owner && canOperate && (
+            <Link
+              {...factoryLocation(environmentId, projectId, "team")}
+              hash="factory-invite"
+              className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-info hover:underline"
+            >
+              <UsersIcon aria-hidden className="size-3.5" />
+              {gt`Invite a teammate`}
+            </Link>
+          )}
+          {section === "board" && ready && canOperate && actorId && (
+            <Suspense fallback={null}>
+              <TeamRequests
+                key={JSON.stringify([environmentId, projectId, actorId])}
+                environmentId={environmentId}
+                projectId={projectId}
+              />
+            </Suspense>
           )}
           {section === "board" && current && (
             <div

@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
+import { openComputerSetup } from "../components/onboarding/ComputerSetupHost";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -79,6 +80,7 @@ function WelcomeRouteView() {
         onDone={async (projectRef) => {
           setDismissed(true);
           if (projectRef !== undefined) {
+            openComputerSetup(projectRef);
             await openNewThread(projectRef, { replace: true }).catch(() =>
               navigate({ to: "/", replace: true }),
             );
