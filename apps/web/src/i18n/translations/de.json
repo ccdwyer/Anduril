@@ -14597,6 +14597,16 @@
   "d884ad0270324bcf": "Das Bild konnte nicht in PNG umgewandelt werden.",
   "5c02c62cb17ed78a": [["name"], " herunterladen"],
   "09ebc4f86443af69": "Um Webprüfungen zu aktivieren, starte den Server neu mit",
+  "3cf07a7c669ef60f": [
+    "Bitte den Besitzer, ",
+    ["tool"],
+    " mit dem Versionsmanager des Projekts zu installieren. Wähle dann unter „Computer einrichten“ die Option „Erneut prüfen“."
+  ],
+  "aafa73cc079c3c8c": [
+    "Dieser Computer konnte ",
+    ["tool"],
+    " für Web-Builds nicht starten. Bitte den Besitzer, die Installation zu prüfen, und wähle dann unter „Computer einrichten“ die Option „Erneut prüfen“."
+  ],
   "94937009e680066b": "Der Browser für Webprüfungen wird installiert. Das kann einige Minuten dauern.",
   "f6b3dc26553528a7": "Die Projektdateien werden vorbereitet. Das kann einige Minuten dauern.",
   "b85e2eda1e6dd910": "Das Git-Installationsprogramm wird geöffnet…",

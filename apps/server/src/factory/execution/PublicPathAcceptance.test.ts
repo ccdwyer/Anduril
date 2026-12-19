@@ -105,6 +105,7 @@ type Scenario =
   | "owner-selected"
   | "findings"
   | "broken-build"
+  | "tool-at-start"
   | "browser-at-start"
   | "missing-browser"
   | "missing-runner"
@@ -363,6 +364,8 @@ esac
     { mode: 0o755 },
   );
   NodeFS.symlinkSync(process.execPath, NodePath.join(directory, "node"));
+  if (scenario === "tool-at-start")
+    NodeFS.writeFileSync(NodePath.join(directory, "vite"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   NodeFS.mkdirSync(repoPath);
   NodeFS.mkdirSync(NodePath.join(home, "userdata"));
   NodeFS.writeFileSync(
@@ -1303,7 +1306,12 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
         : {}),
       presetId: starter ? "web" : "checkout-web",
       platform: "web",
-      buildCommand: starter ? readiness?.webBuildCommand : "node build.mjs",
+      buildCommand:
+        scenario === "tool-at-start"
+          ? "vite build"
+          : starter
+            ? readiness?.webBuildCommand
+            : "node build.mjs",
       previewCommand: starter
         ? "vite preview --host 127.0.0.1 --port 4173 --strictPort"
         : "node preview.mjs",
@@ -1447,6 +1455,8 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   });
   assert.strictEqual(afterPublication.readiness?.workflowVersion, selected ? null : 1);
   assert.strictEqual(afterPublication.readiness?.webBuild, "configured");
+  if (scenario === "tool-at-start")
+    assert.strictEqual(afterPublication.readiness?.webToolProblem, "vite");
   if (prompt) {
     const later = yield* admin["factory.templates.createTemplateVersion"]({
       projectId,
@@ -3415,6 +3425,36 @@ it.live(
         intake: "plugin_disabled",
         launches: 0,
       });
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "holds a web build until its configured tool can start without charging a turn",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, submit } = yield* setup("tool-at-start", task.meta);
+      const check = Effect.gen(function* () {
+        const response = yield* HttpClient.execute(
+          HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
+            HttpClientRequest.bearerToken(server.sessionFor(owner)),
+            HttpClientRequest.bodyJsonUnsafe({ action: "check", projectId }),
+          ),
+        ).pipe(Effect.provide(FetchHttpClient.layer));
+        assert.strictEqual(response.status, 200);
+        return yield* response.json;
+      });
+      assert.propertyVal(yield* check, "webToolProblem", "vite");
+      const { accepted } = yield* submit("Secure checkout");
+      yield* Deferred.await(server.admissionFailed);
+      assert.isEmpty(server.providerReceipts());
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      NodeFS.writeFileSync(
+        NodePath.join(server.home, "bin", "vite"),
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then test "$#" = 1 && test ! -e build.mjs; exit $?; fi\nexec node build.mjs\n',
+      );
+      assert.notProperty(yield* check, "webToolProblem");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      assert.lengthOf(server.providerReceipts(), 1);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 

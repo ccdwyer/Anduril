@@ -123,6 +123,8 @@ interface CandidateCommand {
   cache?: string;
   localConnections?: boolean;
   native?: boolean;
+  // Only the host resolver reads pins. Never add this directory to the child’s mounts or environment.
+  pinSource?: { root: string; missing: (tool: string, version: string) => void };
 }
 
 class IsolationError extends Schema.TaggedError<IsolationError>()("IsolationError", {
@@ -168,6 +170,27 @@ export function launchStatus(child: NodeChildProcess.ChildProcess, binary: strin
   });
   return () =>
     status === "started" ? null : status === "missing" ? toolProblem(binary) : isolationProblem;
+}
+
+// Homebrew Node reads this single file during OpenSSL startup, before the launcher can report a result.
+export function homebrewNodeAccess(node: string, prefixes = ["/opt/homebrew", "/usr/local"]) {
+  const real = NodeFS.realpathSync(node);
+  for (const prefix of prefixes) {
+    const relative = NodePath.relative(prefix, real);
+    if (!/^Cellar\/node(?:@\d+)?\/[^/]+\/bin\/node$/.test(relative)) continue;
+    const config = NodePath.join(prefix, "etc/openssl@3/openssl.cnf");
+    if (
+      NodeFS.existsSync(config) &&
+      NodeFS.realpathSync(config) === config &&
+      NodeFS.statSync(config).isFile()
+    )
+      return {
+        parameter: "OPENSSL_CONFIG=" + config,
+        profile:
+          macBase + '\n(allow file-test-existence file-read* (literal (param "OPENSSL_CONFIG")))',
+      };
+  }
+  return undefined;
 }
 
 const versionedPrefix =
@@ -222,12 +245,19 @@ function toolPin(checkout: string, cwd: string, tool: string) {
       const pin = readPinFile(dir, ".node-version").trim() || readPinFile(dir, ".nvmrc").trim();
       if (pin) return pin;
     }
-    if (dir === checkout) break;
+    if (dir === checkout || checkout === cwd || NodePath.dirname(dir) === dir) break;
   }
   return undefined;
 }
 
-function managedTool(owner: string, checkout: string, cwd: string, name: string, shim: string) {
+function managedTool(
+  owner: string,
+  checkout: string,
+  cwd: string,
+  name: string,
+  shim: string,
+  source?: CandidateCommand["pinSource"],
+) {
   const manager = shim.includes("/.volta/")
     ? ".volta/tools/image"
     : shim.includes("/.asdf/")
@@ -245,7 +275,7 @@ function managedTool(owner: string, checkout: string, cwd: string, name: string,
             : [name];
   let pin: string | undefined;
   try {
-    pin = toolPin(checkout, cwd, tools[0]!);
+    pin = toolPin(source?.root ?? checkout, source?.root ?? cwd, tools[0]!);
   } catch (error) {
     if (isIsolationError(error)) throw error;
     throw isolationError(
@@ -270,10 +300,13 @@ function managedTool(owner: string, checkout: string, cwd: string, name: string,
     })
     .sort((a, b) => b.installed.localeCompare(a.installed, undefined, { numeric: true }))[0];
   if (match) return NodePath.join(owner, match.file);
-  if (pin)
+  if (pin) {
+    if (pin.length <= 64 && /^(?:v?\d+(?:\.\d+){0,3}|lts(?:\/(?:[a-z]+|\*))?)$/.test(pin))
+      source?.missing(tools[0]!, pin);
     throw isolationError(
       `Install ${tools[0]} ${pin.slice(0, 64)} on the verification worker to run ${name}. The project's pinned version is unavailable.`,
     );
+  }
   return undefined;
 }
 
@@ -288,6 +321,7 @@ function prepareCommand({
   cache,
   localConnections,
   native,
+  pinSource,
 }: CandidateCommand) {
   if (!isolationName) throw isolationError(isolationProblem);
   const home = env.HOME!;
@@ -346,7 +380,7 @@ function prepareCommand({
       (first.includes("/shims/") || first.includes("/.volta/bin/")) &&
       /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(name)
     ) {
-      const installed = managedTool(owner, checkout, cwd, name, first);
+      const installed = managedTool(owner, checkout, cwd, name, first, pinSource);
       if (installed) return installed;
     }
     return (
@@ -486,8 +520,10 @@ function prepareCommand({
         ancestors.push('(allow file-test-existence (literal (param "' + key + '")))');
       }
     }
+    const config = homebrewNodeAccess(node);
+    if (config) params.push("-D", config.parameter);
     const profile = [
-      macBase,
+      config?.profile ?? macBase,
       ...ancestors,
       ...writable.map((dir) => rule(dir, "subpath", true)),
       ...[...files].map((file) => rule(file, "literal")),

@@ -14375,6 +14375,16 @@
   "d884ad0270324bcf": "Bilden kunde inte konverteras till PNG.",
   "5c02c62cb17ed78a": ["Ladda ned ", ["name"]],
   "09ebc4f86443af69": "Slå på webbkontroller genom att starta om servern med",
+  "3cf07a7c669ef60f": [
+    "Be ägaren installera ",
+    ["tool"],
+    " med projektets versionshanterare och välj sedan Kontrollera igen i datorinställningarna."
+  ],
+  "aafa73cc079c3c8c": [
+    "Datorn kunde inte starta ",
+    ["tool"],
+    " för webbbyggen. Be datorns ägare kontrollera installationen och välj sedan Kontrollera igen i datorinställningarna."
+  ],
   "94937009e680066b": "Installerar webbläsaren för webbkontroller. Det kan ta några minuter.",
   "f6b3dc26553528a7": "Förbereder projektfilerna. Det kan ta några minuter.",
   "b85e2eda1e6dd910": "Öppnar installationsprogrammet för Git…",

@@ -53,6 +53,7 @@ export type ComputerSetupCommand = typeof ComputerSetupCommand.Type;
 export const ComputerSetupResponse = Schema.Struct({
   tools: Schema.optionalKey(tools),
   webChecksOptIn: Schema.optionalKey(Schema.Boolean),
+  webToolProblem: Schema.optionalKey(Schema.String),
   browserReady: Schema.optionalKey(Schema.Boolean),
   canInstallBrowser: Schema.optionalKey(Schema.Boolean),
   agentReady: Schema.optionalKey(Schema.Boolean),

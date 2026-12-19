@@ -14538,6 +14538,16 @@
   "d884ad0270324bcf": "Não foi possível converter a imagem para PNG.",
   "5c02c62cb17ed78a": ["Baixar ", ["name"]],
   "09ebc4f86443af69": "Para ativar as verificações web, reinicie o servidor com",
+  "3cf07a7c669ef60f": [
+    "Peça ao proprietário que instale ",
+    ["tool"],
+    " com o gerenciador de versões do projeto e selecione Verificar novamente na configuração do computador."
+  ],
+  "aafa73cc079c3c8c": [
+    "Este computador não conseguiu iniciar ",
+    ["tool"],
+    " para compilar a versão web. Peça ao proprietário que confira a instalação e selecione Verificar novamente na configuração do computador."
+  ],
   "94937009e680066b": "Instalando o navegador para verificações web. Isso pode levar alguns minutos.",
   "f6b3dc26553528a7": "Preparando os arquivos do projeto. Isso pode levar alguns minutos.",
   "b85e2eda1e6dd910": "Abrindo o instalador do Git…",

@@ -42,7 +42,10 @@ import {
   resolveServerProjectWorkspaceBinding,
 } from "../execution/ProjectWorkspaceBinding.ts";
 import type { validateRepository } from "../intake/core/RepositorySetup.ts";
-import { parseWebBuildCommand } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import {
+  parseWebBuildCommand,
+  webBuildToolProblem,
+} from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import { sanitizeWebPreviewUrl } from "../preview/WebPreviewSender.ts";
 
@@ -178,8 +181,7 @@ const detectWebBuild = Effect.fn("ProjectReadiness.detectWebBuild")(
   Effect.orElseSucceed(() => undefined),
 );
 
-function webBuildIssue(config: string) {
-  const preset = decodeWebPreset(config);
+function webBuildIssue(preset: ReturnType<typeof decodeWebPreset>) {
   if (Option.isNone(preset)) return "preset" as const;
   const url = URL.parse(preset.value.targetUrl);
   const validUrl = url?.protocol === "http:" || url?.protocol === "https:";
@@ -201,10 +203,11 @@ const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
     SELECT enabled, requires_review, config_json, updated_at_ms FROM factory_plugin_project_bindings
     WHERE project_id = ${projectId} AND plugin_name = ${WEB_VERIFIER_PLUGIN_NAME}
   `.pipe(Effect.orElseSucceed(() => null));
-  if (!rows) return { webBuild: "unavailable" } as const;
+  if (!rows) return { webBuild: "unavailable", command: undefined } as const;
   const binding = rows[0];
-  if (!binding) return { webBuild: "missing" } as const;
-  const issue = webBuildIssue(binding.config_json);
+  if (!binding) return { webBuild: "missing", command: undefined } as const;
+  const preset = decodeWebPreset(binding.config_json);
+  const issue = webBuildIssue(preset);
   return {
     webBuild: binding.requires_review
       ? "review"
@@ -213,9 +216,39 @@ const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
         : issue
           ? "invalid"
           : "configured",
+    ...(!issue && binding.enabled && !binding.requires_review && Option.isSome(preset)
+      ? { command: preset.value.buildCommand }
+      : {}),
     webBindingUpdatedAtMs: binding.updated_at_ms,
     ...(issue ? { webBuildIssue: issue } : {}),
   } as const;
+});
+
+export const checkProjectBuildTool = Effect.fn("ProjectReadiness.checkProjectBuildTool")(function* (
+  projectId: ProjectId,
+  sql: SqlClient.SqlClient,
+  workspaceRoot?: string,
+) {
+  const binding = yield* readWebBinding(projectId, sql);
+  const configured = binding.command;
+  if (configured) {
+    const binding = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
+    return yield* Effect.promise(() =>
+      webBuildToolProblem(configured, false, binding?.repoPath ?? workspaceRoot),
+    );
+  }
+  if (!workspaceRoot) return "node";
+  if (binding.webBuild === "missing") {
+    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    if (Option.isNone(fs)) return;
+    const command = yield* detectWebBuild(
+      fs.value,
+      yield* Path.Path.pipe(Effect.provide(NodePath.layer)),
+      workspaceRoot,
+    );
+    if (command)
+      return yield* Effect.promise(() => webBuildToolProblem(command, false, workspaceRoot));
+  }
 });
 
 export const readWebBuild = Effect.fn("ProjectReadiness.readWebBuild")(function* (
@@ -360,7 +393,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       : null;
   const tariff = pricing?.tariff ?? null;
   const disabledBy = yield* webVerifierDisabledBy;
-  const web = yield* readWebBinding(projectId, sql);
+  const { command, ...web } = yield* readWebBinding(projectId, sql);
   const webBuildCommand =
     !disabledBy &&
     (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
@@ -368,10 +401,15 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     fs
       ? yield* detectWebBuild(fs, path, repo)
       : undefined;
+  const tool = !disabledBy && (command ?? webBuildCommand);
+  const problem = tool
+    ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
+    : undefined;
   return {
     actorId,
     projectId,
-    ...((yield* Effect.promise(isolationAvailable)) ? {} : { isolationProblem }),
+    ...(problem ? { webToolProblem: problem } : {}),
+    ...(tool || (yield* Effect.promise(isolationAvailable)) ? {} : { isolationProblem }),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     ...(remoteBuilder ? { remoteBuilder } : {}),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),

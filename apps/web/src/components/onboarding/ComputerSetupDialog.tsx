@@ -87,6 +87,7 @@ export function Checklist({
     agentsCurrent &&
     checkedAgents === signedIn &&
     !info.webChecksOptIn &&
+    !info.webToolProblem &&
     info.browserReady !== false &&
     info.agentReady &&
     (!project.dependencies.length ||

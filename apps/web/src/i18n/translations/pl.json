@@ -15595,6 +15595,16 @@
   "d884ad0270324bcf": "Nie udało się przekonwertować obrazu na PNG.",
   "5c02c62cb17ed78a": ["Pobierz ", ["name"]],
   "09ebc4f86443af69": "Aby włączyć testy webowe, uruchom ponownie serwer poleceniem",
+  "3cf07a7c669ef60f": [
+    "Poproś właściciela o zainstalowanie ",
+    ["tool"],
+    " za pomocą menedżera wersji projektu i wybierz Sprawdź ponownie w konfiguracji komputera."
+  ],
+  "aafa73cc079c3c8c": [
+    "Nie udało się uruchomić ",
+    ["tool"],
+    " do budowania aplikacji internetowej. Poproś właściciela komputera o sprawdzenie instalacji i wybierz Sprawdź ponownie w konfiguracji komputera."
+  ],
   "94937009e680066b": "Trwa instalowanie przeglądarki do testów webowych. Może to potrwać kilka minut.",
   "f6b3dc26553528a7": "Przygotowywanie plików projektu. Może to potrwać kilka minut.",
   "b85e2eda1e6dd910": "Otwieranie instalatora Git…",

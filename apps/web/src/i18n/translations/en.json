@@ -14219,6 +14219,16 @@
   "d884ad0270324bcf": "The image could not be converted to PNG.",
   "5c02c62cb17ed78a": ["Get ", ["name"]],
   "09ebc4f86443af69": "To enable web checks, restart the server with",
+  "3cf07a7c669ef60f": [
+    "Ask the owner to install ",
+    ["tool"],
+    " with the project’s version manager, then choose Check again in Computer setup."
+  ],
+  "aafa73cc079c3c8c": [
+    "This computer couldn’t start ",
+    ["tool"],
+    " for web builds. Ask the computer owner to check the installation, then choose Check again in Computer setup."
+  ],
   "94937009e680066b": "Installing the browser for web checks. This may take a few minutes.",
   "f6b3dc26553528a7": "Preparing project files. This may take a few minutes.",
   "b85e2eda1e6dd910": "Opening the Git installer…",
