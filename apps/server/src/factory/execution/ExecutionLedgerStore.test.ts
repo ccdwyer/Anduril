@@ -31,6 +31,7 @@ import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
+import { readChecks, retryCheck } from "../verification/ProjectChecks.ts";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 
 const makeTestLayer = () => {
@@ -421,6 +422,9 @@ describe("ExecutionLedgerStore", () => {
         nowMs: 1_000,
       });
 
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE factory_plugin_project_bindings(project_id TEXT,plugin_name TEXT,enabled INTEGER,requires_review INTEGER,config_json TEXT)`;
+      yield* sql`INSERT INTO factory_plugin_project_bindings VALUES('proj-1','factory.project-checks',1,0,'{"test":true,"lint":false,"custom":true}')`;
       const m2 = yield* store.recordCandidateManifest({
         baselineFindings: [],
         candidateId: "cand-2",
@@ -444,6 +448,20 @@ describe("ExecutionLedgerStore", () => {
         nowMs: 2_000,
       });
 
+      assert.deepEqual(yield* readChecks(sql, m1.candidateId), []);
+      assert.deepEqual(yield* readChecks(sql, m2.candidateId), [
+        {
+          script: "test",
+          command: "npm test",
+          head: "head0002",
+          status: "pending",
+          changed: [],
+          log: "",
+        },
+      ]);
+      yield* sql`UPDATE factory_project_checks SET status='restarted'`;
+      assert.lengthOf(yield* retryCheck(sql, m2.candidateId, "test"), 1);
+      assert.lengthOf(yield* retryCheck(sql, m2.candidateId, "test"), 0);
       assert.deepStrictEqual(m1.sensitivePaths, ["src/auth.ts"]);
       assert.strictEqual(m1.sensitiveClearedBy, "yolo");
       assert.deepStrictEqual(m2.testReport, { passed: 10, failed: 0 });

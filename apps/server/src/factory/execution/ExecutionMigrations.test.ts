@@ -19,6 +19,16 @@ import {
 } from "./ExecutionMigrations.ts";
 
 describe("ExecutionMigrations", () => {
+  it.effect("opens a fresh home and upgrades the same schema from 32", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryExecutionMigrations();
+      yield* sql`DROP TABLE factory_project_checks`;
+      yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id=33`;
+      assert.deepEqual(yield* runFactoryExecutionMigrations(), [[33, "ProjectChecks"]]);
+      assert.deepEqual(yield* sql`SELECT * FROM factory_project_checks`, []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect(
     "reopens v8 without choosing between duplicate run owners or dropping a crashed claim",
     () =>
@@ -67,6 +77,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN billing_actor_id`;
           yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN local_delivery`;
           yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN local_delivery_issue`;
+          yield* sql`DROP TABLE factory_project_checks`;
           yield* sql`DROP TABLE factory_model_prices`;
           yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
           yield* sql`DROP TABLE factory_builds_switches`;
@@ -104,6 +115,7 @@ describe("ExecutionMigrations", () => {
             [30, "BuildsSwitches"],
             [31, "ModelPrices"],
             [32, "LocalDelivery"],
+            [33, "ProjectChecks"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -216,6 +228,7 @@ describe("ExecutionMigrations", () => {
           [30, "BuildsSwitches"],
           [31, "ModelPrices"],
           [32, "LocalDelivery"],
+          [33, "ProjectChecks"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -245,6 +258,7 @@ describe("ExecutionMigrations", () => {
             "factory_member_cap_history",
             "factory_member_settings",
             "factory_model_prices",
+            "factory_project_checks",
             "factory_repair_findings",
             "factory_revert_operations",
             "factory_verify_head_runs",

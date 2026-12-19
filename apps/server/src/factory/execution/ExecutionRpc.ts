@@ -220,7 +220,7 @@ export class ExecutionRpc extends Context.Service<
     ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
     /** A rerun repeats a blocked candidate's checks, so it needs the right to steer its request. */
     readonly authorizeCandidateRerun: (
-      input: { readonly candidateId: string },
+      input: { readonly candidateId: string; readonly ownerOnly?: boolean },
       session: ProjectRoleSession,
     ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
     /** Verifying a head runs the project's verifiers, as a rerun does: it needs `steer`. */
@@ -1084,6 +1084,14 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         message: "Candidate manifest not found.",
       });
     }
+    if (
+      input.ownerOnly &&
+      !principal.rolesByProject[ProjectId.make(manifest.value.projectId)]?.includes("owner")
+    )
+      return yield* new ExecutionRpcError({
+        reason: "not_permitted",
+        message: "Only a project owner can restart a project check.",
+      });
     yield* assertProjectAndRequestAccess({
       session,
       projectId: manifest.value.projectId,

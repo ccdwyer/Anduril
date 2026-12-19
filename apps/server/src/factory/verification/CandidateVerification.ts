@@ -18,6 +18,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ServerConfig } from "../../config.ts";
+import { recoverChecks, nextCheck } from "./ProjectChecks.ts";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
@@ -385,6 +387,22 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
     if (!enabled) return;
+    const config = yield* Effect.serviceOption(ServerConfig);
+    if (Option.isSome(config)) {
+      const sql = yield* SqlClient.SqlClient;
+      const root = config.value.providerStatusCacheDir + "/project-checks";
+      yield* Effect.forkScoped(
+        recoverChecks(sql, root).pipe(
+          Effect.andThen(
+            nextCheck(sql, root).pipe(
+              Effect.catchCause(() => Effect.logWarning("Project check unavailable")),
+              Effect.repeat(Schedule.spaced(1000)),
+            ),
+          ),
+          Effect.catchCause(() => Effect.logWarning("Project checks could not start")),
+        ),
+      );
+    }
     yield* Effect.forkScoped(
       verifyNextCandidate().pipe(
         Effect.catchCause((cause) =>

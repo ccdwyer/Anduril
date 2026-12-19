@@ -61,6 +61,7 @@ import {
 import { ANDROID_VERIFIER_MANIFEST } from "../plugins/verifiers/android/manifest.ts";
 import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
+import { projectCheckManifest } from "../execution/ProjectCheckSettings.ts";
 import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
 import { productsManifest } from "../roles/ProjectProducts.ts";
 import { builderModelManifest } from "../execution/BuilderModel.ts";
@@ -521,6 +522,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
   const BUILTIN_VERIFIER_MANIFESTS: ReadonlyArray<PluginManifest> = [
     WEB_VERIFIER_MANIFEST,
     repositoryManifest,
+    projectCheckManifest,
     builderModelManifest,
     productsManifest,
     IOS_VERIFIER_MANIFEST,

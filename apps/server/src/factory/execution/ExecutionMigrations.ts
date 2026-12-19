@@ -653,6 +653,15 @@ const FACTORY_EXECUTION_MIGRATIONS = {
     yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery TEXT`;
     yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery_issue TEXT`;
   }),
+  "33_ProjectChecks": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_project_checks (
+ candidate_id TEXT NOT NULL, script TEXT NOT NULL CHECK(script IN ('test','lint','typecheck')),
+ command TEXT NOT NULL, head TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+ changed_json TEXT NOT NULL DEFAULT '[]', log TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(candidate_id,script))`;
+    yield* sql`CREATE INDEX factory_project_checks_pending ON factory_project_checks(status)`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

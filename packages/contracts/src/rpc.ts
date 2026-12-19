@@ -332,6 +332,7 @@ import {
   FactoryExecutionError,
   FactoryExecutionGetCandidateManifestInput,
   FactoryExecutionGetCandidateManifestResult,
+  RetryProjectCheck,
   FactoryExecutionRerunCandidateVerificationInput,
   FactoryExecutionRerunCandidateVerificationResult,
   FactoryExecutionVerifyHeadInput,
@@ -4012,6 +4013,11 @@ const WsFactoryExecutionSettleUnresolvedDispatchRpc = Rpc.make(
     error: factoryExecutionError,
   },
 );
+const WsRetryProjectCheckRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.retryProjectCheck, {
+  payload: RetryProjectCheck,
+  success: Schema.Boolean,
+  error: factoryExecutionError,
+});
 const WsFactoryExecutionRerunCandidateVerificationRpc = Rpc.make(
   FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification,
   {
@@ -4577,6 +4583,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryExecutionRevertRunRpc,
   WsFactoryExecutionResumeApprovedRunsRpc,
   WsFactoryExecutionSettleUnresolvedDispatchRpc,
+  WsRetryProjectCheckRpc,
   WsFactoryExecutionRerunCandidateVerificationRpc,
   WsFactoryExecutionVerifyHeadRpc,
   WsFactoryExecutionGetVerifyHeadRpc,

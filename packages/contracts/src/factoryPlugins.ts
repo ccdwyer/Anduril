@@ -414,6 +414,12 @@ export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.proje
 export const FactoryProducts = Schema.Literals(["web", "phone", "both"]);
 export type FactoryProducts = typeof FactoryProducts.Type;
 
+export const PROJECT_CHECKS = TrimmedNonEmptyString.make("factory.project-checks");
+export const FactoryCheckScript = Schema.Literals(["test", "lint", "typecheck"]);
+export type FactoryCheckScript = typeof FactoryCheckScript.Type;
+export const projectScripts = ["test", "lint", "typecheck"] as const;
+export const projectCommand = (script: FactoryCheckScript) =>
+  script === "test" ? "npm test" : "npm run " + script;
 export const FACTORY_BUILDER_MODEL_PLUGIN = TrimmedNonEmptyString.make("factory.builder.model");
 export const FactoryBuilderProvider = Schema.Literals(["claude", "codex", "grok", "gemini"]);
 export const FactoryBuilderModelConfig = Schema.Struct({
@@ -496,6 +502,7 @@ export type FactoryVerifierSecretStatus = typeof FactoryVerifierSecretStatus.Typ
 
 export const FactoryPluginsListResult = Schema.Struct({
   repositorySetup: Schema.optional(FactoryRepositorySetup),
+  projectScripts: Schema.optional(Schema.Array(FactoryCheckScript)),
   intakeSecretPrefix: Schema.optional(Schema.String),
   verifierSecrets: Schema.optional(Schema.Array(FactoryVerifierSecretStatus)),
   /** Whether budget breaches and blocked verifications reach any destination in this project. */

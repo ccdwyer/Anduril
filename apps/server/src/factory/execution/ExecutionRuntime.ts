@@ -66,6 +66,7 @@ import { makeRemoteResume } from "./RemoteResume.ts";
 
 import { readRunTrace } from "./RunTrace.ts";
 
+import { readChecks, retryCheck } from "../verification/ProjectChecks.ts";
 import * as ExecutionRpc from "./ExecutionRpc.ts";
 
 import * as FactoryTrustedScriptExecutor from "./FactoryTrustedScriptExecutor.ts";
@@ -421,7 +422,25 @@ export const layerWith = (
                 },
                 session,
               )
-              .pipe(Effect.mapError(mapExecutionRpcError)),
+              .pipe(
+                Effect.mapError(mapExecutionRpcError),
+                Effect.flatMap((result) =>
+                  readChecks(sql, result.manifest.candidateId).pipe(
+                    Effect.map((projectChecks) => ({ ...result, projectChecks })),
+                  ),
+                ),
+              ),
+        ),
+        retryProjectCheck: Effect.fn("ExecutionRpcGateway.retryProjectCheck")(
+          function* (input, session) {
+            yield* rpc
+              .authorizeCandidateRerun({ ...input, ownerOnly: true }, session)
+              .pipe(Effect.mapError(mapExecutionRpcError));
+            return yield* retryCheck(sql, input.candidateId, input.script).pipe(
+              Effect.map((rows) => rows.length === 1),
+              Effect.orElseSucceed(() => false),
+            );
+          },
         ),
         addLocal: Effect.fn("ExecutionRpcGateway.addLocal")((input, session) =>
           rpc

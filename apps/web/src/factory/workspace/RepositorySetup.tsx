@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   FACTORY_REPOSITORY_PLUGIN,
+  PROJECT_CHECKS,
   FactoryPluginError,
   type FactoryRepositorySetup,
   type EnvironmentId,
@@ -19,6 +20,7 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { useVcsInitAction } from "../../state/sourceControlActions";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
+import { ProjectChecks } from "./ProjectChecks";
 import { webPreset } from "./WebVerifierRepair";
 
 interface Props {
@@ -117,16 +119,29 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
       </div>
     );
   return (
-    <RepositoryForm
-      key={JSON.stringify([setup.repoPath, setup.status === "managed"])}
-      setup={setup}
-      unavailableView={query.error ? fallback : null}
-      environmentId={environmentId}
-      reload={reload}
-      disabled={query.isPending}
-      webBuildCommand={webBuildCommand}
-      simplified={!!simplified}
-    />
+    <>
+      <RepositoryForm
+        key={JSON.stringify([setup.repoPath, setup.status === "managed"])}
+        setup={setup}
+        unavailableView={query.error ? fallback : null}
+        environmentId={environmentId}
+        reload={reload}
+        disabled={query.isPending}
+        webBuildCommand={webBuildCommand}
+        simplified={!!simplified}
+      />
+      {query.data?.projectScripts && !query.error && (
+        <ProjectChecks
+          environmentId={environmentId}
+          projectId={projectId}
+          available={query.data.projectScripts}
+          binding={query.data.bindings.find(
+            (b) => b.pluginName === PROJECT_CHECKS && b.projectId === projectId,
+          )}
+          reload={reload}
+        />
+      )}
+    </>
   );
 }
 

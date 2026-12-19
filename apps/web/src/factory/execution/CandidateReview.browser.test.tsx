@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   canMerge: true,
   canRevert: true,
   canSteer: false,
+  projectChecks: [] as Array<import("@t3tools/contracts").ProjectCheck>,
+  retryCheck: vi.fn(),
   rerun: vi.fn(),
   opened: false,
   pendingCreate: false,
@@ -99,6 +101,7 @@ vi.mock(import("./executionRpc"), async (original) => {
   return {
     ...(await original()),
     factoryExecutionEnvironment: {
+      retryProjectCheck: { permissionAtom },
       addLocal: { permissionAtom },
       openPr: { permissionAtom },
       checkPr: { permissionAtom },
@@ -108,6 +111,7 @@ vi.mock(import("./executionRpc"), async (original) => {
       getCorrelation: state.correlation,
       getCandidateManifest: state.manifest,
     } as never,
+    retryProjectCheck: state.retryCheck,
     addFactoryLocal: state.addLocal,
     openFactoryPr: state.open,
     checkFactoryPr: state.check,
@@ -294,6 +298,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               }
             : query === "manifest"
               ? {
+                  projectChecks: state.projectChecks,
                   checkoutFolder: "Storefront",
                   manifest: {
                     ...(state.unnamedCandidate ? {} : { candidateId: "candidate" }),
@@ -413,6 +418,7 @@ const slot = reviewSlot();
 describe("Candidate review from chat", () => {
   function reset() {
     vi.clearAllMocks();
+    state.projectChecks = [];
     state.savedRevert = null;
     state.status = "verified";
     state.reverify = undefined;
@@ -455,6 +461,55 @@ describe("Candidate review from chat", () => {
     state.waiver = null;
     state.extraCard = "waiver";
   }
+  it("keeps a failed project check beside an independently approved build without blocking delivery", async () => {
+    reset();
+    state.repo = "";
+    state.projectChecks = [
+      {
+        script: "test",
+        command: "npm test",
+        head: "abc",
+        status: "failed",
+        changed: ["package.json", "cart.test.js"],
+        log: "expected 3",
+      },
+    ];
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    for (const text of [
+      "npm test",
+      "Failed on this build",
+      "This build changed its own checks",
+      "cart.test.js",
+      "expected 3",
+    ])
+      expect(review.element().textContent).toContain(text);
+    await expect.element(screen.getByRole("button", { name: "Add to my project" })).toBeEnabled();
+    expect(state.rerun).not.toHaveBeenCalled();
+  });
+  it("lets an owner run only the interrupted local command again", async () => {
+    reset();
+    state.projectChecks = [
+      {
+        script: "lint",
+        command: "npm run lint",
+        head: "abc",
+        status: "restarted",
+        changed: [],
+        log: "",
+      },
+    ];
+    state.retryCheck.mockResolvedValueOnce(AsyncResult.success(true));
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+    expect(state.retryCheck).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      candidateId: "candidate",
+      script: "lint",
+    });
+    expect(state.rerun).not.toHaveBeenCalled();
+  });
   it("offers to add a verified approved local build to the project", async () => {
     reset();
     state.repo = "";
