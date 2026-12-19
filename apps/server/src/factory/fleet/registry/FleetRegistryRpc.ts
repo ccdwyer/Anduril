@@ -45,6 +45,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { C1RpcSession } from "../FleetGateways.ts";
 import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
+import { checkWorkerAddress, workerPairCommand } from "../../distributed/WorkerAddress.ts";
 import { workerInstallOptions } from "../../distributed/WorkerInstall.ts";
 import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
 import { readTestQuarantine } from "../checks/TestQuarantine.ts";
@@ -280,6 +281,15 @@ const make = Effect.gen(function* () {
   )(function* (input, session) {
     yield* requireNonMcpSession(session);
 
+    if (input.checkWorkerAddress) {
+      if (!input.projectId || !session.scopes.includes(AuthOrchestrationOperateScope))
+        return yield* new FactoryFleetError({
+          reason: "not_permitted",
+          message: "Worker setup requires operator access.",
+        });
+      yield* requireOperatorForScope(session, [input.projectId]);
+      return { workers: [], workerAddress: yield* checkWorkerAddress };
+    }
     const projectRolesOpt = yield* resolveProjectRoles();
     let callerPrincipal: ProjectPrincipal | null = null;
     if (Option.isSome(projectRolesOpt)) {
@@ -342,7 +352,9 @@ const make = Effect.gen(function* () {
       return {
         ...guidance,
         repositoryConfirmed: !!binding?.repoPath && !binding.requiresConfirmation,
-        ...(input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
+        ...(input.useCoordinatorCheckout
+          ? { ...(yield* workerInstallOptions), ...(yield* workerPairCommand) }
+          : {}),
       };
     });
     const health = Effect.gen(function* () {
@@ -515,6 +527,9 @@ const make = Effect.gen(function* () {
 
     return {
       worker: enrolled.worker,
+      ...(input.expectedWorkerAddress
+        ? { verifiedWorkerAddress: input.expectedWorkerAddress }
+        : {}),
       ...(input.oneTimeSetup && input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
       ...(enrolled.setupExpiresAtMs === undefined
         ? {}
@@ -555,6 +570,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(mapRegistryError));
     return {
       worker: reissued.worker,
+      ...(input.expectedWorkerAddress
+        ? { verifiedWorkerAddress: input.expectedWorkerAddress }
+        : {}),
       ...(input.useCoordinatorCheckout ? yield* workerInstallOptions : {}),
       setupExpiresAtMs: reissued.setupExpiresAtMs,
       enrollmentToken: TrimmedNonEmptyString.make(reissued.enrollmentToken),
@@ -889,9 +907,20 @@ const make = Effect.gen(function* () {
     return { route, overriddenBySetting: yield* settingRoutes(input.projectId, input.actionId) };
   });
 
+  const verifyAddress = Effect.fn("FleetRegistryRpc.verifyAddress")(function* (expected: string) {
+    const checked = yield* checkWorkerAddress;
+    if (typeof checked === "string" || checked.origin !== expected)
+      return yield* new FactoryFleetError({
+        reason: "invalid_input",
+        workerAddressProblem: typeof checked === "string" ? checked : "different",
+        message: "Check the connection again before copying a setup command.",
+      });
+  });
+
   // Read the worker scope and caller grants in the same transaction as the write.
   function mutation<I, A>(
     run: (input: I, session: C1RpcSession) => Effect.Effect<A, FactoryFleetError>,
+    beforeWrite?: (input: I, session: C1RpcSession) => Effect.Effect<void, FactoryFleetError>,
   ) {
     return Effect.fn("FleetRegistryRpc.mutation")(function* (input: I, session: C1RpcSession) {
       yield* requireNonMcpSession(session);
@@ -901,6 +930,8 @@ const make = Effect.gen(function* () {
           message: "Fleet changes require orchestration operate access.",
         });
       }
+      // Keep the network probe outside the write transaction. Recheck grants in the transaction.
+      if (beforeWrite) yield* beforeWrite(input, session);
       const sql = yield* resolveSql();
       if (Option.isNone(sql)) return yield* run(input, session);
       return yield* sql.value
@@ -917,7 +948,13 @@ const make = Effect.gen(function* () {
 
   return FleetRegistryRpc.of({
     listWorkers,
-    enrollWorker: mutation(enrollWorker),
+    enrollWorker: mutation(enrollWorker, (input, session) =>
+      input.expectedWorkerAddress === undefined
+        ? Effect.void
+        : requireOperatorForScope(session, input.allowedProjectIds ?? null).pipe(
+            Effect.andThen(verifyAddress(input.expectedWorkerAddress)),
+          ),
+    ),
     updateLabels: mutation(updateLabels),
     drainWorker: mutation(drainWorker),
     resumeWorker: mutation(resumeWorker),
@@ -930,7 +967,13 @@ const make = Effect.gen(function* () {
       yield* requireServerOwner(session);
       return { scripts: yield* listCheckScripts(input.projectId) };
     }),
-    reissueWorkerSetup: mutation(reissueWorkerSetup),
+    reissueWorkerSetup: mutation(reissueWorkerSetup, (input, session) =>
+      input.expectedWorkerAddress === undefined
+        ? Effect.void
+        : requireWorkerOperator(session, input.workerId).pipe(
+            Effect.andThen(verifyAddress(input.expectedWorkerAddress)),
+          ),
+    ),
   });
 });
 

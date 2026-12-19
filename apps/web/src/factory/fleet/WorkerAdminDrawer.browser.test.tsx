@@ -45,6 +45,83 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     }
   });
 
+  it("keeps the owner on loopback, checks only on request and copies only a reverified address", async () => {
+    const projectId = ProjectId.make("demo");
+    const now = 1_750_000_000_000;
+    using _clock = fakeTimers({ now });
+    const origin = "https://shop.example.ts.net:9443";
+    const check = vi.fn().mockResolvedValueOnce("different").mockResolvedValue({ origin });
+    const receipt = {
+      worker: {
+        ...sampleWorker,
+        allowedProjectIds: [projectId],
+        lastCheckInAtMs: null,
+        labels: { dispatch: TrimmedNonEmptyString.make("distributed") },
+        setup: { used: false, expiresAtMs: NonNegativeInt.make(now + 300_000) },
+      },
+      enrollmentToken: "fws1_" + "a".repeat(43),
+      credentialId: "fixture",
+      setupExpiresAtMs: now + 300_000,
+      workerInstallerAvailable: true,
+      localWorkerScript: "/local/scripts/factory/distributed/worker.mjs",
+      verifiedWorkerAddress: origin,
+    };
+    const enroll = vi.fn().mockResolvedValue(receipt);
+    const reissue = vi.fn().mockResolvedValue({ ...receipt, verifiedWorkerAddress: undefined });
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await using screen = await render(
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        workers={[receipt.worker]}
+        projectId={projectId}
+        coordinatorUrl="http://127.0.0.1:4100"
+        repository="/local/project"
+        workerPairCommand="anduril pair --tailscale"
+        onCheckAddress={check}
+        onEnrollWorker={enroll}
+        onReissueSetup={reissue}
+      />,
+    );
+    const add = screen.getByTestId("enroll-submit-button");
+    const retry = screen.getByTestId("worker-reissue-button-mac-01");
+    const button = screen.getByRole("button", { name: "Check connection" });
+    expect(check).not.toHaveBeenCalled();
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(button);
+    await expect.element(screen.getByText(/doesn’t match this server/)).toBeVisible();
+    await expect.element(add).toBeDisabled();
+    await expect.element(retry).toBeDisabled();
+    expect(write).not.toHaveBeenCalled();
+    await userEvent.click(button);
+    await expect.element(screen.getByText(origin)).toBeVisible();
+    await userEvent.click(screen.getByText("How to remove the address"));
+    await expect
+      .element(screen.getByText("tailscale serve --https=9443 --set-path=/ off"))
+      .toBeVisible();
+    await userEvent.click(add);
+    expect(enroll.mock.lastCall?.[0].expectedWorkerAddress).toBe(origin);
+    const command = write.mock.lastCall?.[0] ?? "";
+    expect(command).toContain(origin + "/api/factory/worker/install.sh");
+    expect(command).not.toMatch(/on-coordinator|127\.0\.0\.1|\/local/);
+    const encoded = command.match(/FACTORY_WORKER_SETUP='([^']+)'/)?.[1] ?? "";
+    expect(JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")))).toEqual({
+      origin,
+      projectId,
+      workerId: sampleWorker.workerId,
+      code: receipt.enrollmentToken,
+    });
+    await userEvent.click(retry);
+    expect(reissue.mock.lastCall?.[0].expectedWorkerAddress).toBe(origin);
+    expect(write).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("worker-setup-command").query()).toBeNull();
+    await userEvent.click(screen.getByTestId("enroll-on-server-checkbox"));
+    await expect.element(add).toBeEnabled();
+    await userEvent.click(add);
+    expect(enroll.mock.lastCall?.[0].expectedWorkerAddress).toBeUndefined();
+    expect(write.mock.lastCall?.[0]).toContain("--on-coordinator");
+  });
+
   it.each(["http://127.0.0.1:3773", "https://factory.example.org"])(
     "adds the first and second worker with one action each at %s",
     async (origin) => {

@@ -196,7 +196,21 @@ export const FACTORY_FLEET_WS_METHODS = {
   reissueWorkerSetup: "factory.fleet.reissueWorkerSetup",
 } as const;
 
+const WorkerAddressProblem = Schema.Literals([
+  "policy",
+  "unavailable",
+  "disabled",
+  "missing",
+  "different",
+]);
+export const WorkerAddress = Schema.Union([
+  WorkerAddressProblem,
+  Schema.Struct({ origin: Schema.String }),
+]);
+export type WorkerAddress = typeof WorkerAddress.Type;
+
 export const FactoryFleetListWorkersInput = Schema.Struct({
+  checkWorkerAddress: Schema.optionalKey(Schema.Boolean),
   useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
   status: Schema.optional(WorkerStatus),
   os: Schema.optional(WorkerOs),
@@ -232,6 +246,8 @@ export const FactoryTestQuarantineStatus = Schema.Struct({
 export type FactoryTestQuarantineStatus = typeof FactoryTestQuarantineStatus.Type;
 
 export const FactoryFleetListWorkersResult = Schema.Struct({
+  workerPairCommand: Schema.optionalKey(Schema.String),
+  workerAddress: Schema.optionalKey(WorkerAddress),
   localWorkerScript: Schema.optionalKey(Schema.String),
   workerInstallerAvailable: Schema.optionalKey(Schema.Boolean),
   canManageFleet: Schema.optionalKey(Schema.Boolean),
@@ -294,6 +310,7 @@ export const FactoryFleetListWorkersResult = Schema.Struct({
 export type FactoryFleetListWorkersResult = typeof FactoryFleetListWorkersResult.Type;
 
 export const FactoryFleetEnrollWorkerInput = Schema.Struct({
+  expectedWorkerAddress: Schema.optionalKey(Schema.String),
   oneTimeSetup: Schema.optionalKey(Schema.Boolean),
   useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
   workerId: Schema.optional(WorkerId),
@@ -309,6 +326,7 @@ export const FactoryFleetEnrollWorkerInput = Schema.Struct({
 export type FactoryFleetEnrollWorkerInput = typeof FactoryFleetEnrollWorkerInput.Type;
 
 export const FactoryFleetEnrollWorkerResult = Schema.Struct({
+  verifiedWorkerAddress: Schema.optionalKey(Schema.String),
   worker: WorkerDescriptor,
   localWorkerScript: Schema.optionalKey(Schema.String),
   workerInstallerAvailable: Schema.optionalKey(Schema.Boolean),
@@ -320,6 +338,7 @@ export type FactoryFleetEnrollWorkerResult = typeof FactoryFleetEnrollWorkerResu
 
 /** A fresh setup command for a worker whose command was lost. The previous one stops working. */
 export const FactoryFleetReissueWorkerSetupInput = Schema.Struct({
+  expectedWorkerAddress: Schema.optionalKey(Schema.String),
   workerId: WorkerId,
   useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
 });
@@ -501,6 +520,7 @@ export type FactoryFleetGetRequestPlacementResult =
 export class FactoryFleetError extends Schema.TaggedError<FactoryFleetError>()(
   "FactoryFleetError",
   {
+    workerAddressProblem: Schema.optionalKey(WorkerAddressProblem),
     reason: Schema.Literals([
       "not_found",
       "not_permitted",

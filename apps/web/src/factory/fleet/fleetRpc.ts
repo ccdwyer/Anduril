@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
+  type ProjectId,
   FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
@@ -31,6 +32,10 @@ const checkpointLabel = (name: string) => `environment-data:factory:checkpoints-
 
 /** Typed WS RPC queries and commands for `FACTORY_FLEET_WS_METHODS`. */
 export const factoryFleetEnvironment = {
+  checkWorkerAddress: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("check-worker-address"),
+    tag: FACTORY_FLEET_WS_METHODS.listWorkers,
+  }),
   listWorkers: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: fleetLabel("list-workers"),
     tag: FACTORY_FLEET_WS_METHODS.listWorkers,
@@ -160,6 +165,18 @@ export const setFleetCheckRoute = (
     registry,
     factoryFleetEnvironment.setCheckRoute,
     { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const checkFleetWorkerAddress = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.checkWorkerAddress,
+    { environmentId, input: { projectId, checkWorkerAddress: true } },
     { reportFailure: false },
   );
 
