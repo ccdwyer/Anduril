@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
-import { resolveFeedbackSubject } from "./FeedbackReport.ts";
+import { FeedbackToolkit } from "../mcp/toolkits/feedback/tools.ts";
+import { FeedbackInput, resolveFeedbackSubject } from "./FeedbackReport.ts";
 
 const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArray<string> => {
   const path = prefix === "" ? command.name : `${prefix} ${command.name}`;
@@ -18,10 +21,16 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 };
 
 describe("resolveFeedbackSubject", () => {
-  it.effect("keeps every listed t3 command as the subject", () =>
+  it("names the installed CLI in both feedback instructions", () => {
+    const command = "`" + APP_CLI_NAME + "` command";
+    expect(FeedbackToolkit.tools.t3_feedback.description).toContain(command);
+    expect(Schema.resolveAnnotations(FeedbackInput.fields.subject)?.description).toContain(command);
+  });
+
+  it.effect("keeps every listed CLI command as the subject", () =>
     Effect.gen(function* () {
       const paths = listedPaths(yield* makeCli({ cloudEnabled: true }), "");
-      expect(paths).toContain("anduril thread send");
+      expect(paths).toContain(`${APP_CLI_NAME} thread send`);
       expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
     }),
   );

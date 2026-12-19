@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -24,8 +25,7 @@ const shared = {
 export const FeedbackToolkit = Toolkit.make(
   Tool.make("t3_feedback", {
     ...shared,
-    description:
-      "Send feedback to the T3 team: a T3 tool or `t3` command that misbehaved, a confusing instruction, a missing capability, or anything about Anduril the user asks you to send. Not the user's own code. Use your own words; never quote the user's messages, code, files, or names. A report the user asks for opens a card where they approve it and choose whether to include the conversation of the `turns` you set, so call this when asked without asking first, and never paste the conversation into it.",
+    description: `Send feedback to the T3 team: a T3 tool or \`${APP_CLI_NAME}\` command that misbehaved, a confusing instruction, a missing capability, or anything about ${APP_DISPLAY_NAME} the user asks you to send. Not the user's own code. Use your own words; never quote the user's messages, code, files, or names. A report the user asks for opens a card where they approve it and choose whether to include the conversation of the \`turns\` you set, so call this when asked without asking first, and never paste the conversation into it.`,
     parameters: FeedbackInput,
     success: Schema.Union([FeedbackSubmitResult, FeedbackAwaitingApproval]),
   })

@@ -19,6 +19,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -635,14 +636,15 @@ it.effect("scrubs the caller's private values and sends only the event contract"
       expect(closed.conversationTrace).toBeUndefined();
 
       yield* Ref.set(telemetry, true);
-      const sent = yield* feedback.submit({ ...input, subject: "anduril thread show" }, fromThread);
+      const command = `${APP_CLI_NAME} thread show`;
+      const sent = yield* feedback.submit({ ...input, subject: command }, fromThread);
       expect("sent" in sent && sent.sent).toBe(true);
       expect(yield* Ref.get(events)).toEqual([
         [
           "agent.feedback",
           {
             kind: "bug",
-            subject: "anduril thread show",
+            subject: command,
             userRequested: false,
             trace: null,
             source: "mcp",
@@ -683,7 +685,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
         { subject: "t3_thread_read", userRequested: false, sent: false, threadId: null },
         { subject: "t3_thread_read", userRequested: false, sent: true, threadId },
         { subject: "general", userRequested: false, sent: true, threadId: null },
-        { subject: "anduril thread show", userRequested: false, sent: true, threadId },
+        { subject: command, userRequested: false, sent: true, threadId },
         { subject: "t3_thread_read", userRequested: true, sent: false, threadId },
       ]);
     }),
