@@ -25,6 +25,7 @@ import type { environmentCommand } from "./cli/environment.ts";
 import type { factoryCommand } from "./cli/factory.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
+import { installDescription } from "./cli/installDescription.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
@@ -274,7 +275,7 @@ function makeSubcommandEntries(
     },
     {
       name: "install",
-      description: "Install this version as the `t3` command.",
+      description: installDescription,
       load: () => import("./cli/install.ts").then((m) => m.installCommand),
     },
     {

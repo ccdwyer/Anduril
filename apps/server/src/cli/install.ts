@@ -16,6 +16,7 @@ import { Command, Prompt } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { installDescription } from "./installDescription.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
@@ -257,7 +258,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription(`Install this version as the \`${APP_CLI_NAME}\` command.`),
+  Command.withDescription(installDescription),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
