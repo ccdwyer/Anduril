@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+import { makeClaudeReviewTransport, REVIEW_INPUT_BYTES } from "./ClaudeReviewTransport.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -754,6 +756,185 @@ describe("ProviderMeteredDispatcher", () => {
     }).pipe(Effect.provide(live));
   });
 
+  it.effect("meters one isolated Claude review and never repeats an uncertain launch", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review-test-"));
+      const binary = NodePath.join(dir, "claude");
+      const log = NodePath.join(dir, "calls");
+      NodeFS.writeFileSync(
+        binary,
+        `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const mode = fs.readFileSync(__dirname + "/mode", "utf8");
+if (args[0] === "--version") {
+ console.log(mode === "old" ? "2.1.1" : "2.1.350 (Claude Code)");
+ process.exit(0);
+}
+const prompt = fs.readFileSync(0,"utf8");
+if(prompt.trim()==="/context"){
+ if(mode==="hooks") console.log(JSON.stringify({type:"system",subtype:"hook_started"}));
+ if(mode==="swap")fs.appendFileSync(__filename,"\\n");
+ if(mode!=="absent")console.log(JSON.stringify({type:"system",subtype:"init",claude_code_version:"2.1.350",model:"claude-sonnet-4-6",permissionMode:"dontAsk",slash_commands:[],tools:mode==="tools"?["Read"]:[],skills:[],plugins:mode==="plugin"?[{}]:[],mcp_servers:[]}));
+ console.log(JSON.stringify({type:"result",num_turns:0,total_cost_usd:0,is_error:false,subtype:"success"}));
+ process.exit(0);
+}
+fs.appendFileSync(__dirname+"/calls",JSON.stringify({args,env:process.env,prompt,cwd:process.cwd(),files:fs.readdirSync(".")})+"\\n");
+if(mode==="crash")process.exit(1);
+if(mode==="overflow"){console.log("a".repeat(140000));process.exit(0);}
+const model = mode==="wrong"?"other":"claude-sonnet-4-6";
+console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An opinion",total_cost_usd:0.013,
+ usage:mode==="missing"?undefined:{input_tokens:5,output_tokens:9,cache_read_input_tokens:2,cache_creation_input_tokens:3},
+ modelUsage:{[model]:{inputTokens:5,outputTokens:mode==="bad"?11:9,cacheReadInputTokens:2,cacheCreationInputTokens:3,costUSD:0.013}}}));
+`,
+        { mode: 0o700 },
+      );
+      const state: MockBudgetState = { allowed: true, maxTurns: 20, recorded: [] };
+      const sqlite = NodeSqliteClient.layer({ filename: NodePath.join(dir, "ledger.db") });
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
+      let grant = true;
+      let policy = true;
+      const transport = makeClaudeReviewTransport({
+        binary,
+        instanceId: "claude",
+        environment: {
+          HOME: dir,
+          HTTPS_PROXY: "https://proxy.invalid",
+          SERVER_SECRET: "decoy",
+          ANTHROPIC_API_KEY: "decoy",
+          NODE_OPTIONS: "--invalid",
+          GITHUB_TOKEN: "decoy",
+        },
+        verifyGrant: () => Effect.succeed(grant),
+        verifyPolicy: () => Effect.succeed(policy),
+      });
+      let crash: "before" | "after" | null = null;
+      const withCrash: ProviderMeteredDispatcher.AgentTurnTransportPort["Service"] = {
+        ...transport,
+        dispatchTurn: (request) => {
+          if (!crash) return transport.dispatchTurn(request);
+          const point = crash;
+          return Effect.gen(function* () {
+            yield* request.verifyLaunch!;
+            if (point === "after") yield* request.onAccepted!("thread", "turn");
+            return yield* new ProviderMeteredDispatcher.AgentTurnTransportError({
+              reason: "provider_error",
+              message: "lost process",
+            });
+          });
+        },
+      };
+      const dispatcherLayer = ProviderMeteredDispatcher.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ledger,
+            makeMockBudgetLayer(state),
+            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, withCrash),
+          ),
+        ),
+      );
+      const run = (id: string) =>
+        Effect.gen(function* () {
+          const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+          return yield* dispatcher.dispatchStep({
+            projectId: ProjectId.make("proj"),
+            requestId: FactoryRequestId.make("req"),
+            correlationId: "corr",
+            nodeId: "opinion",
+            stepId: "opinion",
+            attemptId: id,
+            providerFamily: "claude",
+            model: "claude-sonnet-4-6",
+            effort: "high",
+            role: "reviewer",
+            prompt: id === "oversized" ? "a".repeat(REVIEW_INPUT_BYTES + 1) : "private diff",
+          });
+        }).pipe(Effect.provide(Layer.fresh(dispatcherLayer)));
+      const mode = (value: string) => NodeFS.writeFileSync(NodePath.join(dir, "mode"), value);
+      yield* Effect.gen(function* () {
+        yield* runExecutionLedgerMigrations();
+        for (const reason of [
+          "old",
+          "plugin",
+          "hooks",
+          "absent",
+          "swap",
+          "tools",
+          "budget",
+          "grant",
+          "policy",
+          "oversized",
+          "managed",
+        ]) {
+          mode(reason);
+          grant = reason !== "grant";
+          policy = reason !== "policy";
+          if (reason === "managed") {
+            NodeFS.mkdirSync(NodePath.join(dir, ".claude"));
+            NodeFS.writeFileSync(NodePath.join(dir, ".claude", "remote-settings.json"), "{}");
+          }
+          state.allowed = reason !== "budget";
+          yield* Effect.flip(run(reason));
+          assert.isFalse(NodeFS.existsSync(log));
+        }
+        NodeFS.unlinkSync(NodePath.join(dir, ".claude", "remote-settings.json"));
+        grant = true;
+        mode("ok");
+        crash = "after";
+        yield* Effect.flip(run("marker"));
+        crash = null;
+        assert.strictEqual((yield* Effect.flip(run("marker"))).reason, "outcome_unknown");
+        crash = "before";
+        yield* Effect.flip(run("ok"));
+        crash = null;
+        yield* TestClock.adjust("1 second");
+        const first = yield* run("ok");
+        assert.strictEqual(first.costUsd, 0.013);
+        assert.strictEqual(first.text, "An opinion");
+        assert.strictEqual((yield* run("ok")).dispatchId, first.dispatchId);
+        const call = JSON.parse(NodeFS.readFileSync(log, "utf8"));
+        assert.deepStrictEqual(call.files, []);
+        assert.isFalse(NodeFS.existsSync(call.cwd));
+        assert.strictEqual(call.prompt, "private diff");
+        assert.strictEqual(call.env.HTTPS_PROXY, "https://proxy.invalid");
+        assert.notInclude(JSON.stringify(call.env), "decoy");
+        assert.notInclude(call.args, "private diff");
+        for (const flag of [
+          "--safe-mode",
+          "--restricted",
+          "--strict-mcp-config",
+          "--disable-slash-commands",
+          "--no-session-persistence",
+        ])
+          assert.include(call.args, flag);
+        for (const [flag, value] of [
+          ["--tools", ""],
+          ["--setting-sources", ""],
+          ["--max-turns", "1"],
+          ["--effort", "high"],
+        ] as const)
+          assert.strictEqual(call.args[call.args.indexOf(flag) + 1], value);
+        for (const reason of ["crash", "wrong", "missing", "bad", "overflow"]) {
+          mode(reason);
+          assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
+          mode("ok");
+          assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
+        }
+        assert.lengthOf(NodeFS.readFileSync(log, "utf8").trim().split("\n"), 6);
+        assert.lengthOf(state.recorded, 1);
+        const sql = yield* SqlClient.SqlClient;
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM factory_dispatch_outbox WHERE status='dispatched' AND settled_at_ms IS NULL`,
+          6,
+        );
+      }).pipe(
+        Effect.provide(sqlite),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),
+      );
+    }),
+  );
   it.effect(
     "supports all 4 providers (claude, codex, grok, gemini) with provider & tariff pricing",
     () =>

@@ -34,6 +34,7 @@ import {
   scopeClaudeModelCatalog,
 } from "../provider/ClaudeModelCatalog.ts";
 import {
+  CLAUDE_NO_TOOLS,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
@@ -361,7 +362,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 "--disallowedTools",
                 CLAUDE_INVESTIGATION_DENIED,
               ]
-            : ["--tools", ""]),
+            : CLAUDE_NO_TOOLS),
           ...(investigate ? ["--setting-sources", ""] : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
