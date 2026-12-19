@@ -49,7 +49,18 @@ import {
   type YoloClearedEntry,
 } from "./YoloYeetModeService.ts";
 
-const isTicketPlan = Schema.is(Schema.Struct({ tickets: FactoryFeatureTickets }));
+const isTicketPlan = Schema.is(
+  Schema.Struct({
+    tickets: FactoryFeatureTickets,
+    wholeFeatureCheck: Schema.optionalKey(Schema.String),
+  }),
+);
+const wholeFeatureError = () =>
+  new IdeationError({
+    reason: "invalid_input",
+    message:
+      "Add a different check that shows how the tickets work together on the combined build.",
+  });
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export class IdeationError extends Schema.TaggedError<IdeationError>()("IdeationError", {
@@ -242,6 +253,7 @@ export interface SubmitHumanAnswersInput {
 
 export interface AcceptVersionInput {
   readonly tickets?: typeof FactoryFeatureTickets.Type;
+  readonly wholeFeatureCheck?: string;
   readonly sessionId: string;
   readonly stage: IdeationStage;
   readonly versionNumber: number;
@@ -1657,6 +1669,17 @@ const make = Effect.gen(function* () {
           input.criteria.map((c) => c.stepId.trim()),
         );
         if (message) return yield* new IdeationError({ reason: "invalid_input", message });
+        if (draft.wholeFeatureCheck !== undefined) {
+          const whole = decodeVisibleAnswer(draft.wholeFeatureCheck);
+          const combined = input.criteria.filter((c) => c.stepId.trim() === "whole-feature");
+          if (
+            !whole ||
+            combined.length !== 1 ||
+            combined[0]?.expectedObservations.join("; ") !==
+              visibleCriterion(whole).expectedObservations[0]
+          )
+            return yield* wholeFeatureError();
+        }
       }
     }
     if (input.criteria.length === 0) {
@@ -2446,7 +2469,19 @@ const make = Effect.gen(function* () {
           reason: "invalid_input",
           message: "Give each ticket a title, visible text and valid prerequisites.",
         });
+      const whole = decodeVisibleAnswer(input.wholeFeatureCheck ?? "");
+      if (
+        !whole ||
+        (change.platform !== "web" && (whole.action || whole.sequence)) ||
+        tickets.some(
+          (t) =>
+            visibleCriterion(decodeVisibleAnswer(t.text)!).expectedObservations[0] ===
+            visibleCriterion(whole).expectedObservations[0],
+        )
+      )
+        return yield* wholeFeatureError();
       const content = {
+        wholeFeatureCheck: encodeVisibleAnswer(whole),
         tickets,
         drafts: tickets.map((t) => ({ ...t, summary: describeCheck(change.platform, t.text) })),
       };
@@ -2556,14 +2591,18 @@ const make = Effect.gen(function* () {
     const approved = session.versions.find(
       (v) => v.stage === "draft" && v.versionNumber === input.versionNumber,
     );
-    const tickets = isTicketPlan(approved?.content) ? approved.content.tickets : undefined;
-    if (tickets && approved && !session.shortPathSelected) {
+    if (approved && isTicketPlan(approved.content) && !session.shortPathSelected) {
+      const { tickets, wholeFeatureCheck } = approved.content;
       const drafts = tickets.map((t) => ({
         ...t,
         summary: describeCheck(change.platform, t.text),
       }));
       if (
-        canonicalSha256({ tickets, drafts }) !== approved.contentSha256 ||
+        canonicalSha256({
+          tickets,
+          drafts,
+          ...(wholeFeatureCheck !== undefined ? { wholeFeatureCheck } : {}),
+        }) !== approved.contentSha256 ||
         canonicalSha256(approved.content) !== approved.contentSha256
       )
         return yield* new IdeationError({
@@ -2571,20 +2610,28 @@ const make = Effect.gen(function* () {
           message: "Review the current feature plan again.",
         });
       if (session.stage === "ready_for_build") return session;
+      const selected = tickets.filter((t) => session.approvedDraftIds.includes(t.id));
+      if (selected.length > 1 && wholeFeatureCheck !== undefined) {
+        if (!decodeVisibleAnswer(wholeFeatureCheck)) return yield* wholeFeatureError();
+        selected.push({
+          id: "whole-feature",
+          title: "Whole feature",
+          text: wholeFeatureCheck,
+          dependsOn: [],
+        });
+      }
       return yield* freezeScenarioCriteria({
         sessionId: session.sessionId,
         actorId: input.actorId,
         expectedIntentRevision: session.intentRevision,
-        criteria: tickets
-          .filter((t) => session.approvedDraftIds.includes(t.id))
-          .map((t) => ({
-            criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
-            platform: change.platform,
-            stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
-            title: t.title,
-            setup: "Open the candidate build.",
-            ...visibleCriterion(decodeVisibleAnswer(t.text)!),
-          })),
+        criteria: selected.map((t) => ({
+          criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
+          platform: change.platform,
+          stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
+          title: t.title,
+          setup: "Open the candidate build.",
+          ...visibleCriterion(decodeVisibleAnswer(t.text)!),
+        })),
       });
     }
     if (

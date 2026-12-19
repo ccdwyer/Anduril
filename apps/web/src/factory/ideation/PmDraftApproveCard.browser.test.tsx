@@ -20,6 +20,7 @@ it("leaves ticket scope to the server and resets exclusions for a new version", 
       />
       <PmDraftApproveCard
         versionNumber={version}
+        wholeFeatureCheck="Checkout complete"
         drafts={[
           {
             id: "copy",
@@ -41,9 +42,11 @@ it("leaves ticket scope to the server and resets exclusions for a new version", 
   await using screen = await render(review(1));
   await expect.element(screen.getByTestId("accept-version-btn")).toBeDisabled();
   await expect.element(screen.getByText(/Two tickets use the same check/)).toBeVisible();
+  await expect.element(screen.getByText(/Checkout complete/)).toBeVisible();
   await screen.getByTestId("draft-checkbox-copy").click();
   // The server names a missing prerequisite; the card keeps no copy of that check.
   expect(screen.getByRole("alert").query()).toBeNull();
+  expect(screen.getByText(/Checkout complete/).query()).toBeNull();
   await screen.getByTestId("approve-drafts-btn").click();
   expect(approve).toHaveBeenLastCalledWith(["test"], 1);
   await screen.rerender(review(2));

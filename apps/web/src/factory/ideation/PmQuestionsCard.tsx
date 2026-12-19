@@ -42,6 +42,7 @@ export interface PmQuestionsCardProps {
   readonly onSubmitAnswers: (
     answers: ReadonlyArray<{ readonly questionId: string; readonly answerText: string }>,
     tickets?: FactoryIdeationAcceptVersionInput["tickets"],
+    wholeFeatureCheck?: string,
   ) => void | Promise<void>;
   readonly onOverrideAnswer?: (questionId: string, answerText: string) => void | Promise<void>;
 }
@@ -226,6 +227,30 @@ function actionFields(raw: string, removal = false) {
   return { actionText, sequence, actionAnswer };
 }
 
+function suggestCombinedCheck(checks: FactoryVisibleCheck[]) {
+  const last = checks.at(-1);
+  if (!last || checks.length < 2) return "";
+  const steps = checks.flatMap<WebCheckStep>(
+    (check) =>
+      check.sequence?.steps ??
+      (check.action ? [{ kind: "button", name: check.action.button }] : []),
+  );
+  const text = [checks[0]!.text, last.text].join(" · ").slice(0, 256);
+  const sequence = {
+    steps,
+    gone: last.sequence?.gone ?? false,
+    reload: last.sequence?.reload ?? last.action?.reload ?? false,
+  };
+  if (steps.length && steps.length <= webStepLimit) {
+    const answer = encodeVisibleAnswer({
+      text: checks.filter((c) => c.action || c.sequence).length > 1 ? last.text : text,
+      sequence,
+    });
+    if (decodeVisibleAnswer(answer)) return answer;
+  }
+  return text;
+}
+
 function TicketCheck({
   id,
   value,
@@ -406,11 +431,26 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     filledEntries.some(({ answerText }) => decodeVisibleAnswer(answerText) === null);
   const [extra, setExtra] = useState<Array<{ id: string; text: string; dependsOn: string[] }>>([]);
   const multiple = !!oneStep && extra.length > 0;
+  const [customCheck, setCustomCheck] = useState<string>();
+  const [confirmed, setConfirmed] = useState<string>();
+  const answers = [filledEntries[0]?.answerText ?? "", ...extra.map((t) => t.text)];
+  const checks = multiple ? answers.map(decodeVisibleAnswer).filter((c) => c !== null) : [];
+  const whole = customCheck ?? suggestCombinedCheck(checks);
+  const combined = decodeVisibleAnswer(whole);
+  const duplicate =
+    combined &&
+    checks.some(
+      (c) =>
+        visibleCriterion(c).expectedObservations[0] ===
+        visibleCriterion(combined).expectedObservations[0],
+    );
+  const confirmation = multiple ? JSON.stringify([answers[0], extra, whole]) : undefined;
   const blocked =
+    (multiple && (!combined || duplicate || confirmed !== confirmation)) ||
     invalid ||
     incompleteSteps ||
     shape === null ||
-    (multiple && extra.some((t) => !decodeVisibleAnswer(t.text)));
+    (multiple && checks.length !== answers.length);
   const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
   // Exactly what the build will be checked against: the server freezes this text or nothing.
   const criterion =
@@ -440,15 +480,19 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const handleSend = () => {
     if (blocked || filledEntries.length === 0 || busy) return;
     if (multiple && check) {
-      void onSubmitAnswers(filledEntries, [
-        { id: "1", title: oneStep.title, text: encodeVisibleAnswer(check), dependsOn: [] },
-        ...extra.map((t) => ({
-          id: t.id,
-          title: decodeVisibleAnswer(t.text)!.text,
-          text: encodeVisibleAnswer(decodeVisibleAnswer(t.text)!),
-          dependsOn: t.dependsOn,
-        })),
-      ]);
+      void onSubmitAnswers(
+        filledEntries,
+        [
+          { id: "1", title: oneStep.title, text: encodeVisibleAnswer(check), dependsOn: [] },
+          ...extra.map((t) => ({
+            id: t.id,
+            title: decodeVisibleAnswer(t.text)!.text,
+            text: encodeVisibleAnswer(decodeVisibleAnswer(t.text)!),
+            dependsOn: t.dependsOn,
+          })),
+        ],
+        whole,
+      );
     } else void onSubmitAnswers(filledEntries);
   };
 
@@ -804,6 +848,33 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   </Button>
                 )}
               </div>
+              {multiple && (
+                <fieldset className="space-y-2 rounded-md border p-2" disabled={busy}>
+                  <legend>{gt`Whole feature`}</legend>
+                  <p>{gt`Edit the suggestion to check how the tickets work together. This runs only on the combined build.`}</p>
+                  <TicketCheck
+                    id="whole-feature"
+                    value={whole}
+                    web={guidedPlatform === "web"}
+                    busy={busy}
+                    onChange={setCustomCheck}
+                  />
+                  {duplicate && (
+                    <p role="alert">{gt`Choose a different check from the individual tickets.`}</p>
+                  )}
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      disabled={!combined || !!duplicate || checks.length !== answers.length}
+                      checked={confirmed === confirmation}
+                      onChange={(event) =>
+                        setConfirmed(event.currentTarget.checked ? confirmation : undefined)
+                      }
+                    />
+                    {gt`Use this check for the whole feature`}
+                  </label>
+                </fieldset>
+              )}
             </div>
           )}
           {!oneStep && (

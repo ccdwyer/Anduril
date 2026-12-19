@@ -31,6 +31,7 @@ const decodeBody = Schema.decodeUnknownEffect(
     Schema.Struct({
       drafts: Schema.Array(Schema.Json),
       tickets: Schema.optional(Schema.Array(Schema.Json)),
+      wholeFeatureCheck: Schema.optionalKey(Schema.String),
     }),
   ),
 );
@@ -155,6 +156,11 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
       scopes.map((c) => c.step),
     );
     if (message) return yield* new WorkflowStarterError({ reason: "invalid_input", message });
+    if (
+      body.wholeFeatureCheck !== undefined &&
+      scopes.filter((c) => c.step === "whole-feature").length !== 1
+    )
+      return yield* invalid();
     const def = input.published.definition;
     if (
       !def.nodes.some(

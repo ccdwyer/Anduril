@@ -475,11 +475,16 @@ esac
     scenario === "feature-child"
       ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--persist-->")?html:html.replace("localStorage.getItem","localStorage.removeItem"));'
       : scenario === "feature-verification"
-        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
+        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<p>Secure checkout</p>")?html+"<p>Checkout ready</p>":html);'
         : scenario === "broken-build"
           ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
           : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
   );
+  if (scenario.startsWith("feature") && scenario !== "feature-verification")
+    NodeFS.appendFileSync(
+      NodePath.join(repoPath, "build.mjs"),
+      'const page=fs.readFileSync("index.html","utf8");if (!page.includes("<!--A-->") && !page.includes("<!--C-->")) fs.appendFileSync("dist/index.html","<p>Checkout ready</p>");',
+    );
   if (scenario === "remote-check")
     NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
   if (android) {
@@ -1660,6 +1665,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       stage: "discuss" as const,
       ...(scenario.startsWith("feature")
         ? {
+            wholeFeatureCheck: "Checkout ready",
             tickets: [
               {
                 id: "A",
@@ -6289,6 +6295,38 @@ it.live(
         });
       const before = yield* candidate();
       assert.strictEqual(before.verification?.status, "failed");
+      const report = yield* admin["factory.evidence.getRunReport"]({
+        requestId,
+        runId: FactoryRunId.make(before.manifest.runId),
+      });
+      assert.deepStrictEqual(
+        report.verdicts
+          .filter((v) => v.verdict !== "pass")
+          .map((v) => v.criterionId.split(":").at(-1)),
+        ["whole-feature"],
+      );
+      assert.lengthOf(report.verdicts, 4);
+      const { decisions: pending } = yield* admin["factory.decisions.listForRequest"]({
+        requestId,
+      });
+      const gate = pending.find((d) => d.state === "open");
+      assert.isDefined(gate);
+      const refused = yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make("refuse-failed-whole-feature"),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Review the combined checkout.",
+          alternativesConsidered: ["Rebuild"],
+        }),
+      );
+      assert.match(refused.message, /cannot be approved/);
+      assert.isFalse(server.hasPr());
       const { operations } = yield* admin["factory.intake.listWorkItems"]({
         projectId,
         includeOperations: true,
@@ -6497,7 +6535,7 @@ it.live(
   "holds a failed ticket and its dependent until a builder requests a new revision",
   ({ task }) =>
     Effect.gen(function* () {
-      const { admin, server, submit } = yield* setup("feature-child", task.meta);
+      const { admin, server, submit, readProof } = yield* setup("feature-child", task.meta);
       const { accepted } = yield* submit("Secure checkout");
       const workItemId = accepted.workItem.workItemId;
       const feature = yield* admin["factory.intake.listWorkItems"]({
@@ -6524,6 +6562,14 @@ it.live(
       assert.strictEqual(passed?.checks?.[0]?.result, "pass");
       assert.isNotEmpty(passed?.candidateId);
       assert.isNotEmpty(passed?.requestId);
+      for (const ticket of [failed, passed]) {
+        const artifact = ticket?.checks?.[0]?.artifactId;
+        assert.isDefined(artifact);
+        const bytes = yield* readProof(
+          `/api/factory/evidence/${encodeURIComponent(artifact)}/content`,
+        );
+        assert.isAbove(bytes.byteLength, 0);
+      }
       assert.deepStrictEqual(feature.tickets.find((t) => t.id === "B")?.waitingFor, ["A"]);
       assert.lengthOf(server.providerReceipts(), 2);
       yield* admin["factory.intake.restartWorkItem"]({
@@ -6537,6 +6583,16 @@ it.live(
         },
       });
       yield* waitForCommit(server.home, "intake", workItemId);
+      const board = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const replacement = board.operations
+        ?.find((o) => o.workItemId === workItemId)
+        ?.feature?.tickets.find((t) => t.id === "A");
+      assert.strictEqual(replacement?.checks?.[0]?.result, "pass");
+      assert.notStrictEqual(replacement?.candidateId, failed?.candidateId);
+      assert.notStrictEqual(replacement?.checks?.[0]?.artifactId, failed?.checks?.[0]?.artifactId);
       assert.deepStrictEqual(
         server
           .providerReceipts()

@@ -23040,6 +23040,7 @@
   "1a07b118076237d0": "Endast projektledaren som ansvarar för förfrågan kan godkänna utkast.",
   "63f39e6dc13e98a3": "Besvara de öppna frågorna ovan innan du godkänner.",
   "bbff57c29de20751": ["Kräver · ", ["ids"]],
+  "70331d769b760885": "Hela funktionen",
   "6976b19fb624c473": "Två ärenden har samma kontroll. Ange ett resultat för varje ärende som du kan kontrollera separat.",
   "73b4eb66450b0633": "Välj minst ett ärende.",
   "0c15871b541e050d": "Godkänn utvecklaranteckningar",
@@ -27496,6 +27497,9 @@
   "d474542c17ada902": "Lägg till åsidosättning",
   "e4c172dd0f8ebf5c": "Lägg till ärende",
   "a5a4945569a1efc6": ["Ta bort ärende ", ["number"]],
+  "a0b8974f0398a3f7": "Redigera förslaget för att kontrollera hur ändringarna i ärendena fungerar tillsammans. Kontrollen körs bara på det gemensamma bygget.",
+  "c0a5985a42b82f25": "Välj en annan kontroll än de som används för enskilda ärenden.",
+  "5dec82e3355e613f": "Använd den här kontrollen för hela funktionen",
   "75c44f5680c340ef": "Be en ägare att aktivera byggen.",
   "4c1320a5dd972980": ["Be en ägare att granska ", ["names"], " i projektinställningarna."],
   "3b62592fdbacf701": [

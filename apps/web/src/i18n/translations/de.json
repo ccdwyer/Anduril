@@ -23247,6 +23247,7 @@
   "1a07b118076237d0": "Nur die zuständige Projektleitung kann Entwürfe genehmigen.",
   "63f39e6dc13e98a3": "Beantworte die offenen Fragen oben, bevor du genehmigst.",
   "bbff57c29de20751": ["Erfordert · ", ["ids"]],
+  "70331d769b760885": "Gesamte Funktion",
   "6976b19fb624c473": "Zwei Tickets verwenden dieselbe Prüfung. Gib für jedes ein Ergebnis an, das du separat prüfen kannst.",
   "73b4eb66450b0633": "Wähle mindestens ein Ticket aus.",
   "0c15871b541e050d": "Entwicklernotizen genehmigen",
@@ -27786,6 +27787,9 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "e4c172dd0f8ebf5c": "Ticket hinzufügen",
   "a5a4945569a1efc6": ["Ticket ", ["number"], " entfernen"],
+  "a0b8974f0398a3f7": "Passe den Vorschlag an, um das Zusammenspiel der Tickets zu prüfen. Diese Prüfung läuft nur im gemeinsamen Build.",
+  "c0a5985a42b82f25": "Wähle eine andere Prüfung als für die einzelnen Tickets.",
+  "5dec82e3355e613f": "Diese Prüfung für die gesamte Funktion verwenden",
   "75c44f5680c340ef": "Bitte einen Projektinhaber, Builds zu aktivieren.",
   "4c1320a5dd972980": [
     "Bitte einen Projektinhaber, ",

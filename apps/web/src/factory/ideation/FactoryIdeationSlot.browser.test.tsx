@@ -1943,15 +1943,24 @@ it("sends dependent tickets for review without queuing or approving them", async
     await using screen = await render(slot());
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
     await screen.getByRole("button", { name: "Add ticket" }).click();
-    await screen.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
-    await screen.getByRole("checkbox", { name: "After a button click" }).click();
+    const second = screen.getByRole("group", { name: "Ticket 2" });
+    await second.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    await second.getByRole("checkbox", { name: "After a button click" }).click();
     await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
     await screen.getByTestId("question-button-2").fill("Show total");
-    await screen.getByRole("checkbox", { name: "Still shows after reload" }).click();
+    await second.getByRole("checkbox", { name: "Still shows after reload" }).click();
     await screen.getByRole("checkbox", { name: "Ticket 1" }).click();
+    const whole = screen.getByRole("group", { name: "Whole feature" });
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await expect
+      .element(whole.getByRole("textbox", { name: "Exact text" }))
+      .toHaveValue("Order · Order total");
+    await whole.getByRole("textbox", { name: "Exact text" }).fill("Order ready");
+    await whole.getByRole("checkbox", { name: "Use this check for the whole feature" }).click();
     await screen.getByTestId("submit-answers-btn").click();
     await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
     expect(fixture.accept.mock.calls[0]![2]).toMatchObject({
+      wholeFeatureCheck: "Order ready\nShow total\nreload",
       tickets: [
         { id: "1", text: "Order", dependsOn: [] },
         { id: "2", text: "Order total\nShow total\nreload", dependsOn: ["1"] },

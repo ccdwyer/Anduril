@@ -24734,6 +24734,7 @@
   "1a07b118076237d0": "Tylko kierownik projektu odpowiedzialny za zgłoszenie może zatwierdzać wersje robocze.",
   "63f39e6dc13e98a3": "Przed zatwierdzeniem odpowiedz na otwarte pytania powyżej.",
   "bbff57c29de20751": ["Wymaga · ", ["ids"]],
+  "70331d769b760885": "Cała funkcja",
   "6976b19fb624c473": "Dwa zgłoszenia mają ten sam test. Dla każdego podaj wynik, który można sprawdzić osobno.",
   "73b4eb66450b0633": "Wybierz co najmniej jedno zadanie.",
   "0c15871b541e050d": "Zatwierdź notatki inżyniera",
@@ -29436,6 +29437,9 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "e4c172dd0f8ebf5c": "Dodaj zgłoszenie",
   "a5a4945569a1efc6": ["Usuń zgłoszenie ", ["number"]],
+  "a0b8974f0398a3f7": "Edytuj propozycję, aby sprawdzić, jak współdziałają zmiany ze zgłoszeń. Ten test jest wykonywany tylko w połączonej wersji.",
+  "c0a5985a42b82f25": "Wybierz inny test niż w poszczególnych zgłoszeniach.",
+  "5dec82e3355e613f": "Użyj tego testu dla całej funkcji",
   "75c44f5680c340ef": "Poproś właściciela o włączenie kompilacji.",
   "4c1320a5dd972980": ["Poproś właściciela o sprawdzenie ", ["names"], " w ustawieniach projektu."],
   "3b62592fdbacf701": [

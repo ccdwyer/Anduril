@@ -327,6 +327,7 @@ export const FactoryFeatureTickets = Schema.Array(
 
 export const FactoryIdeationAcceptVersionInput = Schema.Struct({
   tickets: Schema.optionalKey(FactoryFeatureTickets),
+  wholeFeatureCheck: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   sessionId: Schema.String,
   stage: FactoryIdeationStage,
   versionNumber: Schema.Number,

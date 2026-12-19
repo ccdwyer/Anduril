@@ -85,11 +85,21 @@ describe("IdeationEngine", () => {
         ...accept,
         sessionId: multi.sessionId,
         versionNumber: multi.currentVersion,
+        wholeFeatureCheck: "Weekdays from 9 to 5",
         tickets: [
           { id: "A", title: "Hours", text: "Open 9 to 5", dependsOn: [] },
           { id: "B", title: "Days", text: "Weekdays", dependsOn: ["A"] },
         ],
       };
+      const { wholeFeatureCheck: _whole, ...withoutWhole } = plan;
+      for (const invalid of [withoutWhole, { ...plan, wholeFeatureCheck: "Weekdays" }]) {
+        assert.match((yield* Effect.flip(engine.acceptVersion(invalid))).message, /work together/);
+      }
+      const reserved = {
+        ...plan,
+        tickets: [plan.tickets[0]!, { ...plan.tickets[1]!, id: "whole-feature" }],
+      };
+      assert.match((yield* Effect.flip(engine.acceptVersion(reserved))).message, /Days.*own check/);
       const manual = yield* answered("req:manual");
       yield* sql`UPDATE factory_ideation_questions SET text=${projectCriterionQuestion} WHERE session_id=${manual.sessionId}`;
       const unsupported = yield* Effect.flip(
@@ -127,6 +137,21 @@ describe("IdeationEngine", () => {
         }),
       );
       assert.match(shared.message, /Days.*join/i);
+      const missingCombined = yield* Effect.flip(
+        engine.freezeScenarioCriteria({
+          sessionId: direct.sessionId,
+          actorId,
+          criteria: plan.tickets.map((t) => ({
+            stepId: t.id,
+            criterionId: t.id,
+            platform: "web" as const,
+            title: t.title,
+            setup: "",
+            ...visibleCriterion({ text: t.text }),
+          })),
+        }),
+      );
+      assert.match(missingCombined.message, /work together/);
       const approve = {
         sessionId: multi.sessionId,
         actorId,

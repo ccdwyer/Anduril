@@ -23305,6 +23305,7 @@
   "1a07b118076237d0": "Seul le chef de projet chargé de la demande peut approuver les brouillons.",
   "63f39e6dc13e98a3": "Répondez aux questions ouvertes ci-dessus avant d’approuver.",
   "bbff57c29de20751": ["Nécessite · ", ["ids"]],
+  "70331d769b760885": "Fonctionnalité complète",
   "6976b19fb624c473": "Deux tickets utilisent la même vérification. Définissez pour chacun un résultat vérifiable séparément.",
   "73b4eb66450b0633": "Sélectionnez au moins un ticket.",
   "0c15871b541e050d": "Approuver les notes de l’ingénieur",
@@ -27822,6 +27823,9 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "e4c172dd0f8ebf5c": "Ajouter un ticket",
   "a5a4945569a1efc6": ["Retirer le ticket ", ["number"]],
+  "a0b8974f0398a3f7": "Modifiez la suggestion pour vérifier que les tickets fonctionnent ensemble. Ce test ne s’exécute que sur la version intégrée.",
+  "c0a5985a42b82f25": "Choisissez un test différent de ceux des tickets individuels.",
+  "5dec82e3355e613f": "Utiliser ce test pour toute la fonctionnalité",
   "75c44f5680c340ef": "Demandez à un propriétaire d’activer les compilations.",
   "4c1320a5dd972980": [
     "Demandez à un propriétaire de vérifier ",

@@ -7,6 +7,7 @@ import type { IdeationDraftItem } from "./ideationTypes";
 
 export interface PmDraftApproveCardProps {
   readonly versionNumber: number;
+  readonly wholeFeatureCheck?: string;
   readonly drafts: ReadonlyArray<IdeationDraftItem>;
   readonly isOwner: boolean;
   readonly busy?: boolean;
@@ -106,6 +107,11 @@ function DraftSelection(props: PmDraftApproveCardProps) {
         </ul>
       )}
 
+      {selectedIds.length > 1 && props.wholeFeatureCheck && (
+        <p className="wrap-anywhere">
+          <strong>{gt`Whole feature`}</strong> · {props.wholeFeatureCheck}
+        </p>
+      )}
       {new Set(summaries).size < summaries.length && (
         <p role="alert">{gt`Two tickets use the same check. Give each one a result you can verify separately.`}</p>
       )}

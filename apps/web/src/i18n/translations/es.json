@@ -23213,6 +23213,7 @@
   "1a07b118076237d0": "Solo el responsable de proyecto a cargo de la solicitud puede aprobar borradores.",
   "63f39e6dc13e98a3": "Responde las preguntas abiertas de arriba antes de aprobar.",
   "bbff57c29de20751": ["Requiere · ", ["ids"]],
+  "70331d769b760885": "Función completa",
   "6976b19fb624c473": "Dos tareas usan la misma comprobación. Define para cada una un resultado que puedas verificar por separado.",
   "73b4eb66450b0633": "Elige una o más tareas.",
   "0c15871b541e050d": "Aprobar las notas del ingeniero",
@@ -27768,6 +27769,9 @@
   "d474542c17ada902": "Añadir anulación",
   "e4c172dd0f8ebf5c": "Añadir ticket",
   "a5a4945569a1efc6": ["Quitar el ticket ", ["number"]],
+  "a0b8974f0398a3f7": "Edita la sugerencia para comprobar cómo funcionan juntas las tareas. Esta prueba solo se ejecuta en la compilación conjunta.",
+  "c0a5985a42b82f25": "Elige una comprobación distinta de las de las tareas individuales.",
+  "5dec82e3355e613f": "Usar esta comprobación para la función completa",
   "75c44f5680c340ef": "Pide a un propietario que active las compilaciones.",
   "4c1320a5dd972980": [
     "Pide a un propietario que revise ",
