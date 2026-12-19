@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -19,7 +20,7 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("The t3 command is unavailable.")];
+    return [msg`The ${{ cli: APP_CLI_NAME }} command is unavailable.`];
   }
 }
 
@@ -32,7 +33,7 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Failed to load the t3 command state.")];
+    return [msg`Failed to load the ${{ cli: APP_CLI_NAME }} command state.`];
   }
 }
 

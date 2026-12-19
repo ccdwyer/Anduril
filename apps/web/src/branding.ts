@@ -1,5 +1,8 @@
 import type { DesktopAppBranding } from "@t3tools/contracts";
-import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
+import {
+  APP_DISPLAY_NAME as DEFAULT_APP_NAME,
+  APP_REPOSITORY_URL,
+} from "@t3tools/contracts/appIdentity";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
@@ -20,7 +23,7 @@ const hostedAppChannel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLower
 export const HOSTED_APP_CHANNEL =
   hostedAppChannel === "latest" || hostedAppChannel === "nightly" ? hostedAppChannel : null;
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
-export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "Anduril";
+export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? DEFAULT_APP_NAME;
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({
@@ -35,3 +38,6 @@ export const DESKTOP_DOWNLOAD_URL =
   import.meta.env.VITE_DOWNLOAD_URL?.trim() || `${APP_REPOSITORY_URL}/releases`;
 // A page that redirects to the App Store or Google Play; the QR code is hidden without one.
 export const MOBILE_APP_URL = import.meta.env.VITE_MOBILE_APP_URL?.trim() || undefined;
+
+export const APP_STORE_URL = import.meta.env.VITE_APP_STORE_URL?.trim() || undefined;
+export const GOOGLE_PLAY_URL = import.meta.env.VITE_GOOGLE_PLAY_URL?.trim() || undefined;

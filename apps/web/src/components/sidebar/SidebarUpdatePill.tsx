@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
@@ -503,7 +504,9 @@ function SidebarUpdateControl() {
       rows={everything.rows}
       notes={
         manualVersion
-          ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
+          ? [
+              gt`Update ${{ product: APP_BASE_NAME }} to ${{ version: manualVersion }} manually on this machine.`,
+            ]
           : []
       }
       restarts={everything.restarts}

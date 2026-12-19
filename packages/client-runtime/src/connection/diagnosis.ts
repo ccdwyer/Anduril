@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   t3ConnectTroubleshootingUrl,
   type T3ConnectTroubleshootingSection,
@@ -114,7 +115,7 @@ function headline(
     case "approval_pending":
       return resolve(msg`${{ host }} is waiting for someone to approve this device`);
     case "outdated":
-      return resolve(msg`${{ host }} runs an older Anduril`);
+      return resolve(msg`${{ host }} runs an older server version`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "session_expired":
@@ -188,7 +189,7 @@ function steps(
   resolve: M,
 ): string[] {
   const checkHost = resolve(
-    msg`On ${{ host }}, check Settings > Sharing & access or run \`t3 connect status\`.`,
+    msg`On ${{ host }}, check Settings > Sharing & access or run \`${{ command: `${APP_CLI_NAME} connect status` }}\`.`,
   );
   switch (located.cause) {
     case "offline":
@@ -210,12 +211,12 @@ function steps(
               msg`On a device already connected to ${{ host }}, open Settings > Sharing & access and approve this device.`,
             ),
         resolve(
-          msg`Or run \`t3 auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
+          msg`Or run \`${{ cli: APP_CLI_NAME }} auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
         ),
       ];
     }
     case "outdated":
-      return [resolve(msg`Update Anduril on ${{ host }}.`)];
+      return [resolve(msg`Update the server on ${{ host }}.`)];
     case "clock_skew":
       return [
         resolve(

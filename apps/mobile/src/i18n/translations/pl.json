@@ -3882,7 +3882,6 @@
   "08ace06c89b1257e": "Dokończ logowanie",
   "702686f194689cec": "Nie pytaj ponownie",
   "688280f8a1e75025": "Wyłącz",
-  "6a8ce5846e51d3bd": ["Wyłącz ", ["server"], " dla agentów w T3 Code"],
   "2f534072153fe558": "Wyłączony",
   "a10f79215faceff5": [["preview"], ", wyłączony"],
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
@@ -8081,15 +8080,15 @@
     ["host"],
     "."
   ],
-  "70bcd54b91f545ae": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj Anduril na ",
+  "4de409d91b9258a2": [
+    "Ten klient wymaga nowszego serwera. Aby się połączyć, zaktualizuj serwer na urządzeniu ",
     ["host"],
-    ", aby się połączyć."
+    "."
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "a7221d05fa1cb0e9": "To urządzenie nadal wczytuje swoje logowanie Anduril Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
-  "100f3bd7bfebf3f8": [["host"], " uruchamia starszy Anduril"],
+  "73ca815495572e08": ["Na urządzeniu ", ["host"], " działa starsza wersja serwera."],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
   "a06a861bb8156c21": [["host"], " nie jest połączony z Twoim kontem Anduril Connect"],
   "32b13a3fdd8310c9": "Anduril Connect zwrócił błąd",
@@ -8109,10 +8108,12 @@
   "2daa38951e5baf89": ["Anduril Connect nie mógł połączyć się z tunelem ", ["host"]],
   "99aabf15947e1740": ["Anduril na ", ["host"], " nie zaakceptował tego urządzenia"],
   "34bfb2491eed1f5e": ["Anduril na ", ["host"], " nie odpowiedział"],
-  "bb54c41bcdcd711b": [
+  "b65d672d52972261": [
     "Na ",
     ["host"],
-    " sprawdź Ustawienia > Udostępnianie i dostęp lub uruchom `t3 connect status`."
+    " sprawdź Ustawienia > Udostępnianie i dostęp lub uruchom `",
+    ["command"],
+    "`."
   ],
   "dda803d08e0762b0": "Połącz to urządzenie z internetem. Anduril połączy się ponownie sam.",
   "1a1a2a8ee9271832": "Odczekaj chwilę. Anduril ponowi próbę sam.",
@@ -8129,14 +8130,16 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+  "169f081fe19e5de4": [
+    "Albo uruchom `",
+    ["cli"],
+    " auth connect-device approve ",
     ["code"],
     "` na ",
     ["host"],
     "."
   ],
-  "06c2af977fb712e9": ["Zaktualizuj Anduril na ", ["host"], "."],
+  "621f106afd0d9f74": ["Zaktualizuj serwer na urządzeniu ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -8245,12 +8248,16 @@
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
-  "0d1f4fefc7b7ecd4": [
-    "Zaktualizuj Anduril na ",
+  "bb200c27c23af4cf": [
+    "Zaktualizuj ręcznie serwer na urządzeniu ",
     ["host"],
-    " ręcznie; nie może zaktualizować się sam."
+    ". Nie obsługuje on automatycznych aktualizacji."
   ],
-  "77e07a32963f52d5": [["host"], " nie wrócił na zgodnej wersji Anduril."],
+  "0f5224c28b939fa4": [
+    "Urządzenie ",
+    ["host"],
+    " nie połączyło się ponownie ze zgodną wersją serwera."
+  ],
   "967e098b5f1cd486": "Dostępny",
   "e5178e2feb17b236": "Łączenie...",
   "fc6c336587b4276a": "Oczekiwanie na zatwierdzenie na hoście",
@@ -8801,20 +8808,20 @@
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "a73d2c3ed489108b": ["Środowisko ", ["environmentId"], " jest zablokowane."],
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],
-  "90164b8a5bf68c9f": [
-    "Nie udało się potwierdzić, że serwer wznowił działanie na t3@",
+  "458b17e0379dd518": [
+    "Nie udało się potwierdzić, że serwer wznowił działanie na ",
     ["version"],
     ". Połącz się ponownie, aby sprawdzić wynik aktualizacji."
   ],
-  "0c081aa150cccda2": [
-    "Aktualizacja t3@",
+  "ec702819ec8ef535": [
+    "Aktualizacja ",
     ["version"],
     " zakończyła się, zanim serwer przyjął ponowne uruchomienie."
   ],
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
-  "a39fc2719a7760d6": ["Aktualizacja t3@", ["version"], " została zacommitowana."],
-  "94a4108f41bb9fa7": ["Aktualizacja t3@", ["version"], " została wycofana."],
-  "b0e78051d0f50f7d": ["Aktualizacja t3@", ["version"], " nie powiodła się."],
+  "f2da61d1fb73f39c": ["Aktualizacja ", ["version"], " została zacommitowana."],
+  "55d27923b23439d8": ["Aktualizacja ", ["version"], " została wycofana."],
+  "838dc2485333a4dd": ["Aktualizacja ", ["version"], " nie powiodła się."],
   "271334d88b8554f9": "Aktualizacja serwera nie powiodła się.",
   "65a0c52354e19a48": [
     "Ten build ",
@@ -8856,7 +8863,7 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
-  "806f44c2bf6a1aa6": "Narzędzia T3 Code",
+  "6456d1db93b042c8": ["Narzędzia ", ["product"]],
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
@@ -12299,6 +12306,7 @@
     }
   },
   "e9689e8a27784443": "Pomaga zespołowi Anduril naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O Anduril > Diagnostyka.",
+  "3e6d6a342ef1a56a": ["Zgłoszone: ", ["platform"], " ", ["arch"], ", ", ["version"]],
   "303f9e0e53a6ce33": ["Akcje dla ", ["environment"]],
   "380ac33a4ff9f22e": "Wczytywanie środowisk",
   "5db99c0d6e154509": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
@@ -12344,10 +12352,12 @@
   "ce40c21be0818962": "Kopiuje identyfikator trace'a",
   "c084c4ddc415080e": ["Skopiuj identyfikator trace'a ", ["traceId"]],
   "5cfe84c84ebab779": ["Połącz z ", ["environment"]],
-  "063bcb497a48e505": [
+  "2a0e6dc7115bfc34": [
     "Utwórz kod parowania na ",
     ["environment"],
-    ", w jego Ustawieniach → Udostępnianie i dostęp albo poleceniem `t3 auth pairing create`, i wpisz go tutaj."
+    ", w jego Ustawieniach → Udostępnianie i dostęp albo poleceniem `",
+    ["command"],
+    "`, i wpisz go tutaj."
   ],
   "7faad0b047fe4aa9": "Zeskanuj kod QR",
   "5aecefdf7630f733": "Dotknij, aby zeskanować",
@@ -13777,6 +13787,7 @@
     " na tym urządzeniu"
   ],
   "22061afc7cad5f74": "Adres strony, którą otworzyła przeglądarka",
+  "11050ed33fde7474": ["Wyłącz ", ["server"], " dla agentów w ", ["product"]],
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą odbierać wiadomości.",
   "5a0125dd9241cdec": "Ładowanie…",
@@ -15050,7 +15061,11 @@
   "06159fe223ae0433": "Pomijaj bloki kodu",
   "95be9183d2878d55": "Zatrzymaj podgląd",
   "92d17671e6a4dff8": "Odtwórz podgląd",
-  "184c28e16922152d": "To jest T3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "9c399b96aecb4e80": [
+    "To jest ",
+    ["product"],
+    ". Odpowiedź Twojego agenta jest gotowa do przeczytania na głos."
+  ],
   "8ed56457c94b3078": "Działa w wybranym środowisku, więc odpowiedzi są czytane bez opuszczania go.",
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "f3df412f1662e110": ["Pobrano ", ["percent"], "%"],
@@ -15327,7 +15342,6 @@
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
   "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
-  "19ec7f443ee94399": "Zaktualizuj T3 Code w tym środowisku, aby sparować bezpośrednio.",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "515cd49a93147b17": "To urządzenie nie mogło podpisać żądania parowania.",
@@ -15335,6 +15349,7 @@
   "ef47854ab3206640": "Parowanie…",
   "38d7dab5d4d934bd": "Sparuj bezpośrednio",
   "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
+  "786e01f369049080": "Zaktualizuj serwer w tym środowisku, aby sparować bezpośrednio.",
   "392aee0f679754d8": "Wylogowano z T3 Connect podczas parowania.",
   "7277ba8fdbec9bf4": "sparowano bezpośrednio",
   "e5b172ccc7d67441": "Sparowano bezpośrednio",
@@ -15466,8 +15481,8 @@
   "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "f5641ef89841a8bf": [["target"], " nie jest online."],
+  "d195d9429578f527": "Uruchom tam serwer, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
   "c484a6192b725afd": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
   "733b1f24386eec96": "Nie udało się zaktualizować powiadomień",

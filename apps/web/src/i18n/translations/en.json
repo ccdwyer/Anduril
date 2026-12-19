@@ -2696,15 +2696,15 @@
     ["host"],
     "."
   ],
-  "70bcd54b91f545ae": [
-    "This client requires a newer server. Update Anduril on ",
+  "4de409d91b9258a2": [
+    "This client requires a newer server. Update the server on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
   "a7221d05fa1cb0e9": "This device is still loading its Anduril Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
-  "100f3bd7bfebf3f8": [["host"], " runs an older Anduril"],
+  "73ca815495572e08": [["host"], " runs an older server version"],
   "1264a8595d7f54c0": "This device's clock is off",
   "a06a861bb8156c21": [["host"], " is not linked to your Anduril Connect account"],
   "32b13a3fdd8310c9": "Anduril Connect returned an error",
@@ -2724,10 +2724,12 @@
   "2daa38951e5baf89": ["Anduril Connect could not reach ", ["host"], "'s tunnel"],
   "99aabf15947e1740": ["Anduril on ", ["host"], " did not accept this device"],
   "34bfb2491eed1f5e": ["Anduril on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
+  "b65d672d52972261": [
     "On ",
     ["host"],
-    ", check Settings > Sharing & access or run `t3 connect status`."
+    ", check Settings > Sharing & access or run `",
+    ["command"],
+    "`."
   ],
   "dda803d08e0762b0": "Connect this device to the internet. Anduril reconnects on its own.",
   "1a1a2a8ee9271832": "Wait a moment. Anduril retries on its own.",
@@ -2744,8 +2746,16 @@
     ["host"],
     ", open Settings > Sharing & access and approve this device."
   ],
-  "f3e316ff9ac84c8f": ["Or run `t3 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "06c2af977fb712e9": ["Update Anduril on ", ["host"], "."],
+  "169f081fe19e5de4": [
+    "Or run `",
+    ["cli"],
+    " auth connect-device approve ",
+    ["code"],
+    "` on ",
+    ["host"],
+    "."
+  ],
+  "621f106afd0d9f74": ["Update the server on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
     ["host"],
@@ -2853,8 +2863,8 @@
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
-  "0d1f4fefc7b7ecd4": ["Update Anduril on ", ["host"], " manually; it cannot update itself."],
-  "77e07a32963f52d5": [["host"], " did not come back on a compatible Anduril version."],
+  "bb200c27c23af4cf": ["Update the server on ", ["host"], " manually; it cannot update itself."],
+  "0f5224c28b939fa4": [["host"], " did not come back on a compatible server version."],
   "967e098b5f1cd486": "Available",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
@@ -3369,20 +3379,20 @@
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
-  "90164b8a5bf68c9f": [
-    "Could not confirm that the server resumed on t3@",
+  "458b17e0379dd518": [
+    "Could not confirm that the server resumed on ",
     ["version"],
     ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "The t3@",
+  "ec702819ec8ef535": [
+    "The ",
     ["version"],
     " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "a39fc2719a7760d6": ["The t3@", ["version"], " update committed."],
-  "94a4108f41bb9fa7": ["The t3@", ["version"], " update rolled-back."],
-  "b0e78051d0f50f7d": ["The t3@", ["version"], " update failed."],
+  "f2da61d1fb73f39c": ["The ", ["version"], " update committed."],
+  "55d27923b23439d8": ["The ", ["version"], " update rolled-back."],
+  "838dc2485333a4dd": ["The ", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
   "65a0c52354e19a48": [
     "This ",
@@ -3424,7 +3434,7 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
-  "806f44c2bf6a1aa6": "T3 Code tools",
+  "6456d1db93b042c8": [["product"], " tools"],
   "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
@@ -4864,10 +4874,12 @@
   "99ec45e08fe3fa54": ["Your project role changed to ", ["roles"], "."],
   "c3aeaa45820bf6e8": "Got it",
   "a507807979d04a54": "Loading project…",
-  "2252c6930674484e": [
+  "0c4058e2508787b3": [
     "Your sign-in to ",
     ["environment"],
-    " expired or was revoked. Ask whoever runs it for a new pairing link (they can run t3 pair on that computer), then open the link in this browser."
+    " expired or was revoked. Ask whoever runs it for a new pairing link (they can run ",
+    ["command"],
+    " on that computer), then open the link in this browser."
   ],
   "1ac56520fbdcb9f6": "Reconnect this environment or choose another project.",
   "2e61644927ade679": "Syncing projects…",
@@ -7497,7 +7509,7 @@
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
   "33097b99f6ffff3b": "The file is unavailable on this computer.",
   "5e082ee6394012c0": "Unable to drag file",
-  "ab52ae80123d1f3c": "Version mismatch. Try syncing the client and server to the same Anduril version.",
+  "54140f104e81e966": "Version mismatch. Try syncing the client and server to the same version.",
   "5a9071da109c45cb": "That theme file is not valid JSON.",
   "891e0ec4c7b45484": "VS Code theme",
   "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
@@ -8629,21 +8641,29 @@
   "bc8ab792af1d656f": "Run on your computer:",
   "0ba14e4e920cfa00": "Or download the desktop app",
   "0e79b7a6508a6286": "Then",
-  "363b9991fa23d36b": [
-    "Skip the install if you already have ",
+  "b323b2c8fdb3736c": [
+    "Skip the install if you already have",
+    " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
     ". If",
     " ",
     {
       "t": "code",
-      "i": 2,
-      "c": "t3"
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
     },
-    " is not found after installing, add the folder the installer names to your PATH."
+    " ",
+    "is not found after installing, add the folder the installer names to your PATH."
   ],
   "ba27e7c4e7a7e907": "Unable to open keybindings file",
   "36c667ef3056f8c7": "Unknown error opening file.",
@@ -9074,41 +9094,31 @@
   "ec8df24926ead85a": [["serverLabel"], " update failed"],
   "29a18fcd5f9d57b0": [["serverLabel"], " updated"],
   "4b827101f8a6eebf": ["Desktop app relaunched on ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconnected on t3@", ["version"], "."],
+  "4e62fec8eef3f9d6": ["Reconnected on ", ["version"], "."],
   "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
   "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
-  "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
-  "2bf4d5fc40e2f0fa": "Failed to copy relaunch command to the clipboard.",
-  "41c9475cf17bd7a5": [
-    "Update the Anduril desktop apps on ",
+  "bb4fbfc6229e3226": [
+    "Update the desktop apps on ",
     ["servers"],
     "? They will close and relaunch on those machines."
   ],
   "4b615738deb70c94": "Update all",
   "fcd997c4fbc229c5": "Update command copied",
-  "8b21f11b7c0996f8": "Relaunch command copied",
-  "9aebed060b7e8b35": [
+  "7c74c824ee5e7990": [
     "Run `",
     ["command"],
     "` on ",
     ["serverLabel"],
-    ", then restart t3 with your usual options."
-  ],
-  "966bdcf0e0beaf09": [
-    "Stop t3 on ",
-    ["serverLabel"],
-    ", then relaunch with `",
-    ["command"],
-    "` using the same subcommand and options. This does not update an installed t3 command."
+    ", then restart the server with your usual options."
   ],
   "bb3c0629dd10fa7b": "Could not copy update command",
-  "2cc194756cd5d010": [
-    "Update the Anduril desktop app that runs the ",
+  "f8b4c67e9440f290": [
+    "Update the desktop app that runs the ",
     ["serverLabel"],
     "? It will close and relaunch on that machine."
   ],
+  "ac329b6947fa24ff": ["Update the server on ", ["serverLabel"], " manually to ", ["version"], "."],
   "791034d8f578b489": "Copy update command",
-  "e57d9acafee56822": "Copy relaunch command",
   "bbcecf4812943489": "Update",
   "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
   "f8725d62bc72896d": "Switch tracks in About → Update track",
@@ -10428,8 +10438,8 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
-  "148bdf408bc16284": "The t3 command is unavailable.",
-  "1fd1fd941607f813": "Failed to load the t3 command state.",
+  "3163caff0164c51a": ["The ", ["cli"], " command is unavailable."],
+  "031c35d11e840309": ["Failed to load the ", ["cli"], " command state."],
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",
   "cd762e21e23327b2": "Failed to load desktop server exposure state.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",
@@ -10566,15 +10576,19 @@
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
   "e9f4b93c4ec30453": "Sign-in code",
-  "ce1f1201909ae5f1": [
+  "8e37c78b6fc166ca": [
     "Get one from Use Anduril in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
-    " on this machine."
+    " ",
+    "on this machine."
   ],
   "49e3cf16b3ac3e5f": "Access",
   "9699d255b374e215": "What it may do",
@@ -11331,10 +11345,10 @@
     },
     " app"
   ],
+  "11050ed33fde7474": ["Turn off ", ["server"], " for agents in ", ["product"]],
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "7833bb766b06f6d4": "Don't ask again",
-  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
   "34866ffe6c166212": "Turn off",
   "f43fa890850a3e27": "Turned off",
   "6e033e6754f40bdd": "Turn on",
@@ -13111,7 +13125,11 @@
   "c246e33dafd359cc": "Add",
   "6e9c8c936d00accd": "Authorization request",
   "574d77de110f6229": "This connect link is incomplete",
-  "44a4ac4b96c80f53": "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.",
+  "9b0a04a8be25a2f9": [
+    "The link is missing its authorization request. Re-run `",
+    ["command"],
+    "` in your terminal and open the freshly printed URL."
+  ],
   "07f8d431b51259fc": "Browser authorization",
   "4875506ed308b0d1": "Connecting your terminal",
   "4c96099e2e5134fe": "Redirecting to authorize Anduril Connect for your CLI…",
@@ -14994,7 +15012,7 @@
     "in this terminal."
   ],
   "9d9b9624c7bd95df": "Other folders",
-  "cf0f6af764c149e2": [
+  "cb592bc192bb067a": [
     "Added to ",
     {
       "i": 1,
@@ -15005,21 +15023,28 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
     },
     "."
   ],
-  "aa11fcec9c893353": [
-    "Use ",
+  "9d1fd2e9419d2d04": [
+    "Use",
+    " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
-    " from any terminal. Adds one line to",
     " ",
+    "from any terminal. Adds one line to ",
     {
-      "i": 2,
+      "i": 3,
       "v": "v"
     },
     "."
@@ -17398,10 +17423,12 @@
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
   "92d06a062c5b5236": "Add Environment",
   "57523972fdd8efe5": "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
-  "063bcb497a48e505": [
+  "2a0e6dc7115bfc34": [
     "Create a pairing code on ",
     ["environment"],
-    ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
+    ", in its Settings → Sharing & access or with `",
+    ["command"],
+    "`, and enter it here."
   ],
   "b8202934a70c3f04": "Pair another environment to this client.",
   "6376c778fad07067": "Enter a backend host and pairing code.",
@@ -17932,20 +17959,23 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Could not install t3",
-  "53d25c6a8148e181": "Could not remove t3",
-  "c5e4d388ae5d901d": "Could not add t3 to PATH",
-  "11a2b8bf7101b22b": [
-    "Another t3 at ",
+  "fa743ce4f7b94313": ["Could not install ", ["cli"]],
+  "4b5fe8b1fdea268a": ["Could not remove ", ["cli"]],
+  "8c572d3241edc76e": ["Could not add ", ["cli"], " to PATH"],
+  "7488e7b3c9e1e98a": [
+    "Another ",
+    ["cli"],
+    " at ",
     ["path"],
-    " runs first in a new terminal. Remove it to use Anduril's."
+    " runs first in a new terminal. Remove it to use ",
+    ["product"],
+    "'s."
   ],
   "387152643ee26003": [
     "Run Anduril's CLI as `anduril` from any terminal in WSL (",
     ["distro"],
     ")."
   ],
-  "c68c2b7b7a582f49": "Run Anduril's CLI as `t3` from any terminal.",
   "497204e7b2dfae2d": ["Installed at ", ["path"], ". Open a new terminal to use it."],
   "08a21c563e58a6e1": [
     "Installed at ",
@@ -17955,10 +17985,12 @@
     ". Open a new terminal to use it."
   ],
   "0f4950bf5da43e32": ["Installed at ", ["path"], ", which is not on your PATH yet."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installed at ",
     ["path"],
-    ", which is not on your PATH yet. Add its folder to your PATH to run `t3`."
+    ", which is not on your PATH yet. Add its folder to your PATH to run `",
+    ["cli"],
+    "`."
   ],
   "9fcba6ab75be131d": "Remove",
   "5a7141d30e272792": "Install",
@@ -19375,7 +19407,7 @@
     ["target"],
     " at full access, so it gets the pairing code. No code to paste."
   ],
-  "d7417ba9f3a49bf5": "From Sharing & access there, or t3 pair",
+  "5a4d7146e872f62b": ["From Sharing & access there, or ", ["command"]],
   "6cb06b0b48367329": ["Also link ", ["target"], " back to ", ["source"]],
   "0af6c0790a164197": ["Agents on ", ["target"], " can then work on ", ["source"], " too."],
   "390b19792f7b1601": [
@@ -20093,7 +20125,7 @@
   "e91d7f236678f00d": [["environment"], " pull request routing"],
   "ae4761ddc038b102": "Machines you trust here can read PR data through each other's source control access. Enable both machines. Read and act may use broader permissions than the machine that owns them. This applies only to this device.",
   "add9fe899cdbb545": "Connect to this environment to rename it.",
-  "b628f596e7e9e45d": "Update T3 Code on this environment to rename it.",
+  "4791b489a84f17aa": "Update the server on this environment to rename it.",
   "d9b307729a2ddeaf": "Machine name",
   "7a5b4572ef7aeae7": "Rename environment",
   "5316e9d9a5da0eb9": [["value"], "s"],
@@ -20280,7 +20312,12 @@
   "217b8df0fc8e3f8c": "Clipboard API is unavailable while copying MCP URL.",
   "1cd9f4b9279781b9": "Failed to copy MCP URL to the clipboard.",
   "874677ba5dd6e121": "MCP URL copied",
-  "1c2db511899e1153": ["Add it to an agent, e.g. claude mcp add --transport http t3 ", ["url"]],
+  "7cace2b8f314f90e": [
+    "Add it to an agent, e.g. claude mcp add --transport http ",
+    ["cli"],
+    " ",
+    ["url"]
+  ],
   "2fb402f2177b704f": "Could not copy MCP URL",
   "98bf1d8f67015315": "Could not copy trace ID",
   "5e7f506d8ccf54bb": "Restarting",
@@ -20333,12 +20370,28 @@
   "9235c2a1f01d0bb7": "Anduril Connect keeps webhook requests for up to 24 hours while this environment is offline.",
   "286fdd2dd3d73246": "Requests to an offline environment now fail. Anything already held is still delivered.",
   "464c72b6bc07e209": "Sign in to make this environment available to your other devices through Anduril Connect.",
-  "6bf84368cc43c0e6": "This environment was removed from Anduril Connect. Turn it on to link it again.",
+  "d154174c30a6be6a": [
+    "This environment was removed from ",
+    ["product"],
+    " Connect. Turn it on to link it again."
+  ],
   "67765d8e7fe141f4": "Anduril Connect is on, but other devices cannot reach this environment.",
   "9e509e99b2c67c68": "Anduril Connect is on. Reachability has not been checked yet.",
   "17802aa7f32ef44e": "Anduril Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Anduril Connect on to repair it.",
-  "b1b302d70b41a2c6": "This environment was removed from Anduril Connect. Run `t3 connect link` on the host to link it again.",
-  "214c343cb234d2a5": "Run `t3 connect link` on the host, then restart Anduril there.",
+  "cd26630fbe51eeff": [
+    "This environment was removed from ",
+    ["product"],
+    " Connect. Run `",
+    ["command"],
+    "` on the host to link it again."
+  ],
+  "694e1250e2557d16": [
+    "Run `",
+    ["command"],
+    "` on the host, then restart ",
+    ["product"],
+    " there."
+  ],
   "6e2e0ba1e1976ebf": "Sign in to send activity to mobile notifications and Live Activities.",
   "64c46ecff494a3b0": "Send activity to mobile notifications and Live Activities without Anduril Connect.",
   "d7034d415686736e": "Publish agent activity to mobile clients",
@@ -20348,7 +20401,11 @@
   "3bcb3fc1a1c35db7": "Your session does not have permission to manage access.",
   "b6d41448b00ef473": "Anduril Connect",
   "74e07ef595e2da40": "To edit these settings, pair this connection with both View relay and Manage relay permissions.",
-  "05f6516241903b2a": "Click “Add environment” to pair another environment, or connect one from Anduril Connect.",
+  "8037ce1f6935012b": [
+    "Click “Add environment” to pair another environment, or connect one from ",
+    ["product"],
+    " Connect."
+  ],
   "65bd4de1da736b95": "Click “Add environment” to pair another environment.",
   "579a261154e2db62": "Copy MCP URL",
   "4a1e6124e121d54f": "Copy trace ID",
@@ -23265,7 +23322,11 @@
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
-  "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
+  "f95fe21bb214d6bb": [
+    "beta share guest invite link teammate watch ",
+    ["product"],
+    " connect tunnel"
+  ],
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
   "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
@@ -23331,7 +23392,7 @@
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
-  "57e546f4a6e5972e": "t3 command",
+  "825ce233c804a131": [["cli"], " command"],
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
   "9fd00997254ee3c0": "phone tablet iPhone iPad iOS Android App Store Google Play QR",
@@ -23343,7 +23404,11 @@
   "0c46d104588a93ed": "telemetry analytics usage data tracking legal opt out",
   "4a235d1b7925d25e": "OTel OTLP telemetry export endpoints logs traces metrics Grafana",
   "ed563ada609c0b4a": "logs traces processes resource history failures spans cpu memory",
-  "6d39b0ef101b8992": "report bug problem t3 team send feedback agents tools automatic when i ask",
+  "f0e936e3f30e3168": [
+    "report bug problem ",
+    ["product"],
+    " team send feedback agents tools automatic when i ask"
+  ],
   "5201b8c26ff58c79": "keyboard shortcuts hotkeys commands bindings json",
   "fd99201d73f2bd1d": "window capture screenshot",
   "e3a45cb8f4591ace": "Include app text",
@@ -23405,15 +23470,22 @@
   "8e35418e7d8df684": "managed tunnel cloud other devices remote tunnels limit t3 chat",
   "cbd886a9eb4918dc": "MCP URL",
   "7d0153532b939385": "outside agents chatgpt claude codex hosted bot oauth server address copy",
-  "837fdf5088c8882a": "t3 connect devices approve deny trust revoke pairing code security account",
+  "9daa7b977f2a0e7d": [
+    ["product"],
+    " connect devices approve deny trust revoke pairing code security account"
+  ],
   "8ff171e5aaff7018": "Hold webhooks while offline",
-  "60669bf712200346": "webhook automations offline queue mailbox t3 connect",
+  "38ea082d2de54fe3": ["webhook automations offline queue mailbox ", ["product"], " connect"],
   "2871d7ead7da3488": "mobile push notifications live activities cloud tunnel",
   "918229b38ab2c831": "Preview tunnel",
   "f3ad6fb1c4a347e5": "localhost loopback port forwarding open on this device browser tabs stream security",
   "c9830652a255727f": "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
   "7a08bf5ecf7df3eb": "link peer another machine vps agents work there handoff pairing code",
-  "e20f0878193be8ee": "add pair backend host code ssh config agent tunnel saved t3 connect",
+  "8165c89c1c4f9b19": [
+    "add pair backend host code ssh config agent tunnel saved ",
+    ["product"],
+    " connect"
+  ],
   "4bfcc5874edbfbc4": "Load balancing",
   "71d313d6073a3f20": "automatic machine environment resources cpu memory capacity preference weight shared projects",
   "27c0cd860622936f": "Pull request sharing",
@@ -23697,6 +23769,7 @@
   "f2b9f0ec0a0cdd88": "Could not start update download",
   "090e7070ddac5217": "Checking for updates…",
   "8c7ca771b5379228": "Could not update everything",
+  "858f5f95a293b51e": ["Update ", ["product"], " to ", ["version"], " manually on this machine."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -23861,7 +23934,7 @@
     " has them."
   ],
   "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
-  "87bfe43f232120be": ["run `", ["command"], "` there"],
+  "10de41163135e0d6": "Switch release channels manually on that computer.",
   "57b3e781016d3dff": "runs a preview build",
   "c046472a4d7893f5": "change the update track on that machine",
   "a939bb5278f574b8": "switch the Mac app on that Mac",
@@ -24214,8 +24287,14 @@
       "v": "v"
     }
   ],
+  "aff4e92044b1de78": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here."
+  ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
-  "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
@@ -26389,7 +26468,7 @@
   "8b883c038d6b98a6": "Could not reject machine",
   "d87189f4efe88d9a": "Try again in a moment.",
   "cd54512f1e4f9f95": "Machines waiting to join",
-  "d0f0ffdbc8828415": [
+  "37c2f3f55961ca1e": [
     "Reported: ",
     {
       "i": 1,
@@ -26400,8 +26479,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code",
-    " ",
+    ", ",
     {
       "i": 3,
       "v": "v"
@@ -26646,7 +26724,7 @@
   "a7ed9f047a895afc": "Skip code blocks when reading",
   "c4bc14284dfb850e": "Preview",
   "327315889483ee44": "Play a short sample using the selected speech provider.",
-  "184c28e16922152d": "This is T3 Code. Your agent’s response is ready to read aloud.",
+  "9c399b96aecb4e80": ["This is ", ["product"], ". Your agent’s response is ready to read aloud."],
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
   "3b7e02db063aee0c": [
@@ -26679,13 +26757,13 @@
   "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
   "a00650204a67f954": "Only an address T3 Connect found can be paired directly.",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
-  "19ec7f443ee94399": "Update T3 Code on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "515cd49a93147b17": "This device could not sign the pairing request.",
   "1ed563e1ec14a8ef": "Pair this address so it keeps working without T3 Connect. The host lists this device under Sharing & access.",
   "621b9cb6cfa5b290": "Pair directly",
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
+  "786e01f369049080": "Update the server on this environment to pair directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
@@ -26806,8 +26884,8 @@
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
-  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "f5641ef89841a8bf": [["target"], " is not online."],
+  "d195d9429578f527": "Start the server there, then reconnect to link without a pairing code.",
   "fa895ba7c209a3e5": [
     "Your session on ",
     {
@@ -26871,7 +26949,6 @@
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
-  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
   "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
@@ -27024,7 +27101,15 @@
     ]
   ],
   "c9dfe145a351c5d0": "Home Screen widget",
-  "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
+  "12ab8a15e4601d28": [
+    "Home Screen widgets aren't supported on this platform. The next version of the",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "phone app can add this widget."
+  ],
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
@@ -27086,6 +27171,7 @@
     ["path"],
     ", which is not on your PATH yet. Add its folder to your PATH to run `anduril`."
   ],
+  "51331bcb4a3ef5ea": ["Run ", ["product"], "'s CLI as `", ["cli"], "` from any terminal."],
   "5941295d99a5750d": [["count"], " machines have disk I/O waits"],
   "761dcc4ab9495a43": "Disk I/O waits",
   "7a223883fd320bba": ["Disk I/O waits on ", ["name"]],

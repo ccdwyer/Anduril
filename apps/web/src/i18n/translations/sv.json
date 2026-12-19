@@ -2733,15 +2733,15 @@
     ["host"],
     "."
   ],
-  "70bcd54b91f545ae": [
-    "Den här klienten kräver en nyare server. Uppdatera Anduril på ",
+  "4de409d91b9258a2": [
+    "Den här klienten kräver en nyare server. Uppdatera servern på ",
     ["host"],
     " för att ansluta."
   ],
   "061db4286660c980": "Den här enheten är offline",
   "a7221d05fa1cb0e9": "Den här enheten läser fortfarande in sin Anduril Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "100f3bd7bfebf3f8": [["host"], " kör en äldre Anduril"],
+  "73ca815495572e08": [["host"], " kör en äldre serverversion."],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "a06a861bb8156c21": [["host"], " är inte länkad till ditt Anduril Connect-konto"],
   "32b13a3fdd8310c9": "Anduril Connect returnerade ett fel",
@@ -2761,10 +2761,12 @@
   "2daa38951e5baf89": ["Anduril Connect kunde inte nå tunneln för ", ["host"]],
   "99aabf15947e1740": ["Anduril på ", ["host"], " godtog inte den här enheten"],
   "34bfb2491eed1f5e": ["Anduril på ", ["host"], " svarade inte"],
-  "bb54c41bcdcd711b": [
+  "b65d672d52972261": [
     "Öppna Inställningar > Delning och åtkomst på ",
     ["host"],
-    " eller kör `t3 connect status`."
+    " eller kör `",
+    ["command"],
+    "`."
   ],
   "dda803d08e0762b0": "Anslut den här enheten till internet. Anduril återansluter av sig själv.",
   "1a1a2a8ee9271832": "Vänta en stund. Anduril försöker igen av sig själv.",
@@ -2781,14 +2783,16 @@
     ["host"],
     " och godkänn den här enheten."
   ],
-  "f3e316ff9ac84c8f": [
-    "Eller kör `t3 auth connect-device approve ",
+  "169f081fe19e5de4": [
+    "Eller kör `",
+    ["cli"],
+    " auth connect-device approve ",
     ["code"],
     "` på ",
     ["host"],
     "."
   ],
-  "06c2af977fb712e9": ["Uppdatera Anduril på ", ["host"], "."],
+  "621f106afd0d9f74": ["Uppdatera servern på ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
@@ -2900,12 +2904,12 @@
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "0d1f4fefc7b7ecd4": [
-    "Uppdatera Anduril på ",
+  "bb200c27c23af4cf": [
+    "Uppdatera servern på ",
     ["host"],
-    " manuellt; det kan inte uppdatera sig självt."
+    " manuellt. Den kan inte uppdatera sig själv."
   ],
-  "77e07a32963f52d5": [["host"], " kom inte tillbaka med en kompatibel version av Anduril."],
+  "0f5224c28b939fa4": [["host"], " återanslöt inte med en kompatibel serverversion."],
   "967e098b5f1cd486": "Tillgänglig",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Ansluter...",
@@ -3425,20 +3429,20 @@
   "bc5b3e98befaf0e5": ["Miljön ", ["environmentId"], " är offline."],
   "a73d2c3ed489108b": ["Miljön ", ["environmentId"], " är blockerad."],
   "c1600e511e771dce": ["Miljön ", ["environmentId"], " är inte ansluten."],
-  "90164b8a5bf68c9f": [
-    "Kunde inte bekräfta att servern startade igen på t3@",
+  "458b17e0379dd518": [
+    "Kunde inte bekräfta att servern startade igen på ",
     ["version"],
     ". Anslut igen för att kontrollera resultatet av uppdateringen."
   ],
-  "0c081aa150cccda2": [
-    "Uppdateringen till t3@",
+  "ec702819ec8ef535": [
+    "Uppdateringen till ",
     ["version"],
     " avslutades innan servern godkände omstarten."
   ],
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "a39fc2719a7760d6": ["Uppdateringen till t3@", ["version"], " genomfördes."],
-  "94a4108f41bb9fa7": ["Uppdateringen till t3@", ["version"], " återställdes."],
-  "b0e78051d0f50f7d": ["Uppdateringen till t3@", ["version"], " misslyckades."],
+  "f2da61d1fb73f39c": ["Uppdateringen till ", ["version"], " genomfördes."],
+  "55d27923b23439d8": ["Uppdateringen till ", ["version"], " återställdes."],
+  "838dc2485333a4dd": ["Uppdateringen till ", ["version"], " misslyckades."],
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
   "65a0c52354e19a48": [
     "Den här ",
@@ -3480,7 +3484,7 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
-  "806f44c2bf6a1aa6": "T3 Code-verktyg",
+  "6456d1db93b042c8": [["product"], "-verktyg"],
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
@@ -4929,10 +4933,12 @@
   "99ec45e08fe3fa54": ["Din projektroll är nu ", ["roles"], "."],
   "c3aeaa45820bf6e8": "Uppfattat",
   "a507807979d04a54": "Läser in projektet…",
-  "2252c6930674484e": [
+  "0c4058e2508787b3": [
     "Din inloggning till ",
     ["environment"],
-    " har gått ut eller återkallats. Be den som driver den om en ny parkopplingslänk (hen kan köra t3 pair på den datorn) och öppna sedan länken i den här webbläsaren."
+    " har gått ut eller återkallats. Be den som driver den om en ny parkopplingslänk (hen kan köra ",
+    ["command"],
+    " på den datorn) och öppna sedan länken i den här webbläsaren."
   ],
   "1ac56520fbdcb9f6": "Anslut till den här miljön igen eller välj ett annat projekt.",
   "2e61644927ade679": "Synkroniserar projekt…",
@@ -7575,7 +7581,7 @@
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "33097b99f6ffff3b": "Filen är inte tillgänglig på den här datorn.",
   "5e082ee6394012c0": "Det gick inte att dra filen",
-  "ab52ae80123d1f3c": "Versionerna matchar inte. Försök synka klienten och servern till samma Anduril-version.",
+  "54140f104e81e966": "Versionerna skiljer sig. Försök använda samma version på klienten och servern.",
   "5a9071da109c45cb": "Temafilen är inte giltig JSON.",
   "891e0ec4c7b45484": "VS Code-tema",
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
@@ -8707,19 +8713,25 @@
   "bc8ab792af1d656f": "Kör på din dator:",
   "0ba14e4e920cfa00": "Eller ladda ned skrivbordsappen",
   "0e79b7a6508a6286": "Sedan",
-  "363b9991fa23d36b": [
+  "b323b2c8fdb3736c": [
     "Hoppa över installationen om du redan har ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
     ". Om",
     " ",
     {
       "t": "code",
-      "i": 2,
-      "c": "t3"
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
     },
     " inte hittas efter installationen, lägg till mappen som installationsprogrammet anger i din PATH."
   ],
@@ -9156,41 +9168,37 @@
   "ec8df24926ead85a": ["Uppdateringen av ", ["serverLabel"], " misslyckades"],
   "29a18fcd5f9d57b0": [["serverLabel"], " uppdaterad"],
   "4b827101f8a6eebf": ["Skrivbordsappen startades om med ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Återansluten med t3@", ["version"], "."],
+  "4e62fec8eef3f9d6": ["Återansluten med ", ["version"], "."],
   "90d7f42565532a9d": "Urklipps-API:t är inte tillgängligt vid kopiering av uppdateringskommandot.",
   "a44c52a5872e5f6a": "Kunde inte kopiera uppdateringskommandot till urklipp.",
-  "d301890d58e8e79d": "Urklipps-API:t är inte tillgängligt vid kopiering av omstartskommandot.",
-  "2bf4d5fc40e2f0fa": "Kunde inte kopiera omstartskommandot till urklipp.",
-  "41c9475cf17bd7a5": [
-    "Uppdatera Anduril-skrivbordsapparna på ",
+  "bb4fbfc6229e3226": [
+    "Uppdatera skrivbordsapparna på ",
     ["servers"],
     "? De stängs och startas om på de datorerna."
   ],
   "4b615738deb70c94": "Uppdatera alla",
   "fcd997c4fbc229c5": "Uppdateringskommandot kopierades",
-  "8b21f11b7c0996f8": "Omstartskommandot kopierades",
-  "9aebed060b7e8b35": [
+  "7c74c824ee5e7990": [
     "Kör `",
     ["command"],
     "` på ",
     ["serverLabel"],
-    " och starta sedan om t3 med dina vanliga alternativ."
-  ],
-  "966bdcf0e0beaf09": [
-    "Stoppa t3 på ",
-    ["serverLabel"],
-    " och starta sedan om med `",
-    ["command"],
-    "` med samma underkommando och alternativ. Det här uppdaterar inte ett installerat t3-kommando."
+    " och starta sedan om servern med dina vanliga alternativ."
   ],
   "bb3c0629dd10fa7b": "Kunde inte kopiera uppdateringskommandot",
-  "2cc194756cd5d010": [
-    "Uppdatera Anduril-skrivbordsappen som kör ",
+  "f8b4c67e9440f290": [
+    "Uppdatera skrivbordsappen som kör ",
     ["serverLabel"],
     "? Den stängs och startas om på den datorn."
   ],
+  "ac329b6947fa24ff": [
+    "Uppdatera servern på ",
+    ["serverLabel"],
+    " manuellt till ",
+    ["version"],
+    "."
+  ],
   "791034d8f578b489": "Kopiera uppdateringskommando",
-  "e57d9acafee56822": "Kopiera omstartskommando",
   "bbcecf4812943489": "Uppdatera",
   "0f653542ff9c0cae": [["action"], " för ", ["serverLabel"]],
   "f8725d62bc72896d": "Byt spår under Om → Uppdateringsspår",
@@ -10532,8 +10540,8 @@
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "1db011556ef33d67": "Den ursprungliga transkriptionen lades till.",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
-  "148bdf408bc16284": "Kommandot t3 är inte tillgängligt.",
-  "1fd1fd941607f813": "Det gick inte att läsa in statusen för kommandot t3.",
+  "3163caff0164c51a": ["Kommandot ", ["cli"], " är inte tillgängligt."],
+  "031c35d11e840309": ["Det gick inte att läsa in statusen för kommandot ", ["cli"], "."],
   "9b0bc9933df21dd0": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "cd762e21e23327b2": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "fdc822182cb2f080": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -10670,13 +10678,16 @@
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
   "e9f4b93c4ec30453": "Inloggningskod",
-  "ce1f1201909ae5f1": [
+  "8e37c78b6fc166ca": [
     "Hämta en från Använd Anduril i en annan app (MCP), Inställningar → Delning och åtkomst eller",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
     " på den här datorn."
   ],
@@ -11450,10 +11461,10 @@
       "v": "v"
     }
   ],
+  "11050ed33fde7474": ["Stäng av ", ["server"], " för agenter i ", ["product"]],
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "7833bb766b06f6d4": "Fråga inte igen",
-  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
   "34866ffe6c166212": "Stäng av",
   "f43fa890850a3e27": "Avstängd",
   "6e033e6754f40bdd": "Slå på",
@@ -13254,7 +13265,11 @@
   "c246e33dafd359cc": "Lägg till",
   "6e9c8c936d00accd": "Auktoriseringsbegäran",
   "574d77de110f6229": "Den här anslutningslänken är ofullständig",
-  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `t3 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "9b0a04a8be25a2f9": [
+    "Länken saknar sin auktoriseringsbegäran. Kör `",
+    ["command"],
+    "` igen i terminalen och öppna den nyutskrivna URL:en."
+  ],
   "07f8d431b51259fc": "Auktorisering i webbläsaren",
   "4875506ed308b0d1": "Ansluter din terminal",
   "4c96099e2e5134fe": "Omdirigerar för att auktorisera Anduril Connect för ditt CLI…",
@@ -15154,7 +15169,7 @@
     "i den här terminalen."
   ],
   "9d9b9624c7bd95df": "Andra mappar",
-  "cf0f6af764c149e2": [
+  "cb592bc192bb067a": [
     "Tillagd i ",
     {
       "i": 1,
@@ -15165,21 +15180,27 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
     },
     "."
   ],
-  "aa11fcec9c893353": [
+  "9d1fd2e9419d2d04": [
     "Använd ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
     " från valfri terminal. Lägger till en rad i",
     " ",
     {
-      "i": 2,
+      "i": 3,
       "v": "v"
     },
     "."
@@ -17523,10 +17544,12 @@
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
   "92d06a062c5b5236": "Lägg till miljö",
   "57523972fdd8efe5": "Parkoppla den här datorn igen via en annan adress, till exempel dess Tailscale-namn. Den ansluter till de befintliga rutterna i stället för att lägga till en andra dator.",
-  "063bcb497a48e505": [
+  "2a0e6dc7115bfc34": [
     "Skapa en parkopplingskod på ",
     ["environment"],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    ", i dess Inställningar → Delning och åtkomst eller med `",
+    ["command"],
+    "`, och ange den här."
   ],
   "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
   "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
@@ -18056,20 +18079,23 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Kunde inte installera t3",
-  "53d25c6a8148e181": "Kunde inte ta bort t3",
-  "c5e4d388ae5d901d": "Kunde inte lägga till t3 i PATH",
-  "11a2b8bf7101b22b": [
-    "En annan t3 i ",
+  "fa743ce4f7b94313": ["Kunde inte installera ", ["cli"]],
+  "4b5fe8b1fdea268a": ["Kunde inte ta bort ", ["cli"]],
+  "8c572d3241edc76e": ["Kunde inte lägga till ", ["cli"], " i PATH"],
+  "7488e7b3c9e1e98a": [
+    "En annan ",
+    ["cli"],
+    " i ",
     ["path"],
-    " körs först i en ny terminal. Ta bort den för att använda Andurils."
+    " körs först i en ny terminal. Ta bort den för att använda ",
+    ["product"],
+    "s."
   ],
   "387152643ee26003": [
     "Kör Andurils CLI som `anduril` från valfri terminal i WSL (",
     ["distro"],
     ")."
   ],
-  "c68c2b7b7a582f49": "Kör Andurils CLI som `t3` från valfri terminal.",
   "497204e7b2dfae2d": ["Installerad i ", ["path"], ". Öppna en ny terminal för att använda den."],
   "08a21c563e58a6e1": [
     "Installerad i ",
@@ -18079,10 +18105,12 @@
     ". Öppna en ny terminal för att använda den."
   ],
   "0f4950bf5da43e32": ["Installerad i ", ["path"], ", som inte finns i din PATH än."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installerad i ",
     ["path"],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `",
+    ["cli"],
+    "`."
   ],
   "9fcba6ab75be131d": "Ta bort",
   "5a7141d30e272792": "Installera",
@@ -19495,7 +19523,7 @@
     ["target"],
     " med full åtkomst och hämtar därför parkopplingskoden. Ingen kod att klistra in."
   ],
-  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller t3 pair",
+  "5a4d7146e872f62b": ["Från Delning och åtkomst där, eller ", ["command"]],
   "6cb06b0b48367329": ["Länka även ", ["target"], " tillbaka till ", ["source"]],
   "0af6c0790a164197": ["Agenter på ", ["target"], " kan då också arbeta på ", ["source"], "."],
   "390b19792f7b1601": [
@@ -20219,7 +20247,7 @@
   "e91d7f236678f00d": ["Routning av pull requests för ", ["environment"]],
   "ae4761ddc038b102": "Datorer du litar på här kan läsa PR-data via varandras åtkomst till versionshantering. Aktivera på båda datorerna. Läs och agera kan använda bredare behörigheter än den dator som äger dem. Gäller bara den här enheten.",
   "add9fe899cdbb545": "Anslut till den här miljön för att byta namn på den.",
-  "b628f596e7e9e45d": "Uppdatera T3 Code i den här miljön för att byta namn på den.",
+  "4791b489a84f17aa": "Uppdatera servern i den här miljön för att byta namn på den.",
   "d9b307729a2ddeaf": "Datornamn",
   "7a5b4572ef7aeae7": "Byt namn på miljö",
   "5316e9d9a5da0eb9": [["value"], " s"],
@@ -20400,8 +20428,10 @@
   "217b8df0fc8e3f8c": "Urklipps-API:t är inte tillgängligt vid kopiering av MCP-URL:en.",
   "1cd9f4b9279781b9": "Kunde inte kopiera MCP-URL:en till urklipp.",
   "874677ba5dd6e121": "MCP-URL kopierad",
-  "1c2db511899e1153": [
-    "Lägg till den i en agent, t.ex. claude mcp add --transport http t3 ",
+  "7cace2b8f314f90e": [
+    "Lägg till den i en agent, t.ex. claude mcp add --transport http ",
+    ["cli"],
+    " ",
     ["url"]
   ],
   "2fb402f2177b704f": "Kunde inte kopiera MCP-URL",
@@ -20456,12 +20486,28 @@
   "9235c2a1f01d0bb7": "Anduril Connect behåller webhook-begäranden i upp till 24 timmar medan miljön är offline.",
   "286fdd2dd3d73246": "Begäranden till en miljö som är offline misslyckas nu. Det som redan hålls kvar levereras ändå.",
   "464c72b6bc07e209": "Logga in för att göra miljön tillgänglig för dina andra enheter via Anduril Connect.",
-  "6bf84368cc43c0e6": "Miljön togs bort från Anduril Connect. Slå på den för att länka den igen.",
+  "d154174c30a6be6a": [
+    "Miljön togs bort från ",
+    ["product"],
+    " Connect. Slå på den för att länka den igen."
+  ],
   "67765d8e7fe141f4": "Anduril Connect är på, men andra enheter kan inte nå den här miljön.",
   "9e509e99b2c67c68": "Anduril Connect är på. Nåbarheten har inte kontrollerats än.",
   "17802aa7f32ef44e": "Anduril Connect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på Anduril Connect för att reparera det.",
-  "b1b302d70b41a2c6": "Miljön togs bort från Anduril Connect. Kör `t3 connect link` på värden för att länka den igen.",
-  "214c343cb234d2a5": "Kör `t3 connect link` på värden och starta sedan om Anduril där.",
+  "cd26630fbe51eeff": [
+    "Miljön togs bort från ",
+    ["product"],
+    " Connect. Kör `",
+    ["command"],
+    "` på värden för att länka den igen."
+  ],
+  "694e1250e2557d16": [
+    "Kör `",
+    ["command"],
+    "` på värden och starta sedan om ",
+    ["product"],
+    " där."
+  ],
   "6e2e0ba1e1976ebf": "Logga in för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "64c46ecff494a3b0": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan Anduril Connect.",
   "d7034d415686736e": "Publicera agentaktivitet till mobilklienter",
@@ -20471,7 +20517,11 @@
   "3bcb3fc1a1c35db7": "Din session har inte behörighet att hantera åtkomst.",
   "b6d41448b00ef473": "Anduril Connect",
   "74e07ef595e2da40": "Parkoppla den här anslutningen med både behörigheterna Visa relä och Hantera relä för att redigera de här inställningarna.",
-  "05f6516241903b2a": "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö, eller anslut en från Anduril Connect.",
+  "8037ce1f6935012b": [
+    "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö, eller anslut en från ",
+    ["product"],
+    " Connect."
+  ],
   "65bd4de1da736b95": "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö.",
   "579a261154e2db62": "Kopiera MCP-URL",
   "4a1e6124e121d54f": "Kopiera spårnings-ID",
@@ -23432,7 +23482,11 @@
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
-  "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
+  "f95fe21bb214d6bb": [
+    "beta dela gäst bjud in länk kollega titta ",
+    ["product"],
+    " connect tunnel"
+  ],
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
@@ -23498,7 +23552,7 @@
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
-  "57e546f4a6e5972e": "Kommandot t3",
+  "825ce233c804a131": ["Kommandot ", ["cli"]],
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
   "91b2507cf21becbe": "Mobilapp",
   "9fd00997254ee3c0": "telefon surfplatta iPhone iPad iOS Android App Store Google Play QR",
@@ -23510,7 +23564,11 @@
   "0c46d104588a93ed": "telemetri analys användningsdata spårning juridiskt avböj",
   "4a235d1b7925d25e": "OTel OTLP telemetri export slutpunkter loggar spår mätvärden Grafana",
   "ed563ada609c0b4a": "loggar spår processer resurshistorik fel spans cpu minne",
-  "6d39b0ef101b8992": "rapport bugg problem t3 team skicka återkoppling agenter verktyg automatiskt när jag ber om det",
+  "f0e936e3f30e3168": [
+    "rapport bugg problem ",
+    ["product"],
+    " team skicka återkoppling agenter verktyg automatiskt när jag ber om det"
+  ],
   "5201b8c26ff58c79": "kortkommandon snabbtangenter kommandon tangentbindningar json",
   "fd99201d73f2bd1d": "fönster fånga skärmbild",
   "e3a45cb8f4591ace": "Ta med apptext",
@@ -23572,15 +23630,22 @@
   "8e35418e7d8df684": "hanterad tunnel moln andra enheter fjärr tunnlar gräns t3 chat",
   "cbd886a9eb4918dc": "MCP-URL",
   "7d0153532b939385": "externa agenter chatgpt claude codex molnbaserad bot oauth server adress kopiera",
-  "837fdf5088c8882a": "t3 connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto",
+  "9daa7b977f2a0e7d": [
+    ["product"],
+    " connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto"
+  ],
   "8ff171e5aaff7018": "Håll kvar webhooks i offlineläge",
-  "60669bf712200346": "webhook automatiseringar offline kö brevlåda t3 connect",
+  "38ea082d2de54fe3": ["webhook automatiseringar offline kö brevlåda ", ["product"], " connect"],
   "2871d7ead7da3488": "mobil pushaviseringar liveaktiviteter live activities moln tunnel",
   "918229b38ab2c831": "Förhandsgranskningstunnel",
   "f3ad6fb1c4a347e5": "localhost loopback portvidarebefordran öppna på den här enheten webbläsarflikar strömma säkerhet port forwarding",
   "c9830652a255727f": "anslutningar server backend lokal fjärråtkomst administrativa behörigheter omfång parkopplingslänkar qr-kod auktoriserade klienter sessioner återkalla slutpunkt",
   "7a08bf5ecf7df3eb": "länka peer annan dator vps agenter arbetar där överlämning parkopplingskod",
-  "e20f0878193be8ee": "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad t3 connect",
+  "8165c89c1c4f9b19": [
+    "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad ",
+    ["product"],
+    " connect"
+  ],
   "4bfcc5874edbfbc4": "Lastbalansering",
   "71d313d6073a3f20": "automatisk dator miljö resurser cpu minne kapacitet preferens vikt delade projekt",
   "27c0cd860622936f": "Delning av pull requests",
@@ -23870,6 +23935,13 @@
   "f2b9f0ec0a0cdd88": "Kunde inte starta nedladdningen av uppdateringen",
   "090e7070ddac5217": "Söker efter uppdateringar…",
   "8c7ca771b5379228": "Kunde inte uppdatera allt",
+  "858f5f95a293b51e": [
+    "Uppdatera ",
+    ["product"],
+    " till ",
+    ["version"],
+    " manuellt på den här datorn."
+  ],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionsinformation för uppdateringen",
   "9dd53d8800e2c835": "Intel-version på Apple Silicon",
@@ -24035,7 +24107,7 @@
     " har dem."
   ],
   "95e8a42009e3e264": "Den här appen kan inte byta: dess server är inte ansluten, så dess databas kan inte kontrolleras.",
-  "87bfe43f232120be": ["kör `", ["command"], "` där"],
+  "10de41163135e0d6": "Byt utgivningskanal manuellt på den datorn.",
   "57b3e781016d3dff": "kör en förhandsversion",
   "c046472a4d7893f5": "byt uppdateringsspår på den datorn",
   "a939bb5278f574b8": "byt Mac-appen på den Macen",
@@ -24388,8 +24460,14 @@
       "v": "v"
     }
   ],
+  "aff4e92044b1de78": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här."
+  ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
@@ -26573,7 +26651,7 @@
   "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
   "d87189f4efe88d9a": "Försök igen om en stund.",
   "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
-  "d0f0ffdbc8828415": [
+  "37c2f3f55961ca1e": [
     "Rapporterat: ",
     {
       "i": 1,
@@ -26584,7 +26662,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", ",
     {
       "i": 3,
       "v": "v"
@@ -26825,7 +26903,7 @@
   "a7ed9f047a895afc": "Hoppa över kodblock vid uppläsning",
   "c4bc14284dfb850e": "Förhandsvisning",
   "327315889483ee44": "Spelar upp ett kort exempel med den valda talleverantören.",
-  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "9c399b96aecb4e80": ["Det här är ", ["product"], ". Agentens svar är redo att läsas upp."],
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
   "3b7e02db063aee0c": [
@@ -26857,13 +26935,13 @@
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
   "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
-  "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
   "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
   "621b9cb6cfa5b290": "Parkoppla direkt",
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
+  "786e01f369049080": "Uppdatera servern i den här miljön för att parkoppla direkt.",
   "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
   "7277ba8fdbec9bf4": "parkopplad direkt",
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
@@ -26991,8 +27069,8 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "f5641ef89841a8bf": [["target"], " är inte online."],
+  "d195d9429578f527": "Starta servern där och återanslut sedan för att länka utan parkopplingskod.",
   "fa895ba7c209a3e5": [
     "Din session på ",
     {
@@ -27056,7 +27134,6 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
   "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
@@ -27209,7 +27286,14 @@
     ]
   ],
   "c9dfe145a351c5d0": "Hemskärmswidget",
-  "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
+  "12ab8a15e4601d28": [
+    "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "-appen för telefonen kan lägga till den här widgeten."
+  ],
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
@@ -27269,6 +27353,7 @@
     ["path"],
     ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `anduril`."
   ],
+  "51331bcb4a3ef5ea": ["Kör ", ["product"], "s CLI som `", ["cli"], "` från valfri terminal."],
   "5941295d99a5750d": ["Väntan på disk-I/O på ", ["count"], " datorer"],
   "761dcc4ab9495a43": "Väntan på disk-I/O",
   "7a223883fd320bba": ["Väntan på disk-I/O på ", ["name"]],

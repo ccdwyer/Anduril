@@ -3727,7 +3727,6 @@
   "08ace06c89b1257e": "Slutför inloggningen",
   "702686f194689cec": "Fråga inte igen",
   "688280f8a1e75025": "Stäng av",
-  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
   "2f534072153fe558": "Avstängd",
   "a10f79215faceff5": [["preview"], ", avstängd"],
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
@@ -7310,15 +7309,15 @@
     ["host"],
     "."
   ],
-  "70bcd54b91f545ae": [
-    "Den här klienten kräver en nyare server. Uppdatera Anduril på ",
+  "4de409d91b9258a2": [
+    "Den här klienten kräver en nyare server. Uppdatera servern på ",
     ["host"],
     " för att ansluta."
   ],
   "061db4286660c980": "Den här enheten är offline",
   "a7221d05fa1cb0e9": "Den här enheten läser fortfarande in sin Anduril Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "100f3bd7bfebf3f8": [["host"], " kör en äldre Anduril"],
+  "73ca815495572e08": [["host"], " kör en äldre serverversion."],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "a06a861bb8156c21": [["host"], " är inte länkad till ditt Anduril Connect-konto"],
   "32b13a3fdd8310c9": "Anduril Connect returnerade ett fel",
@@ -7338,10 +7337,12 @@
   "2daa38951e5baf89": ["Anduril Connect kunde inte nå tunneln för ", ["host"]],
   "99aabf15947e1740": ["Anduril på ", ["host"], " godtog inte den här enheten"],
   "34bfb2491eed1f5e": ["Anduril på ", ["host"], " svarade inte"],
-  "bb54c41bcdcd711b": [
+  "b65d672d52972261": [
     "Öppna Inställningar > Delning och åtkomst på ",
     ["host"],
-    " eller kör `t3 connect status`."
+    " eller kör `",
+    ["command"],
+    "`."
   ],
   "dda803d08e0762b0": "Anslut den här enheten till internet. Anduril återansluter av sig själv.",
   "1a1a2a8ee9271832": "Vänta en stund. Anduril försöker igen av sig själv.",
@@ -7358,14 +7359,16 @@
     ["host"],
     " och godkänn den här enheten."
   ],
-  "f3e316ff9ac84c8f": [
-    "Eller kör `t3 auth connect-device approve ",
+  "169f081fe19e5de4": [
+    "Eller kör `",
+    ["cli"],
+    " auth connect-device approve ",
     ["code"],
     "` på ",
     ["host"],
     "."
   ],
-  "06c2af977fb712e9": ["Uppdatera Anduril på ", ["host"], "."],
+  "621f106afd0d9f74": ["Uppdatera servern på ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
@@ -7476,12 +7479,12 @@
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "0d1f4fefc7b7ecd4": [
-    "Uppdatera Anduril på ",
+  "bb200c27c23af4cf": [
+    "Uppdatera servern på ",
     ["host"],
-    " manuellt; det kan inte uppdatera sig självt."
+    " manuellt. Den kan inte uppdatera sig själv."
   ],
-  "77e07a32963f52d5": [["host"], " kom inte tillbaka med en kompatibel version av Anduril."],
+  "0f5224c28b939fa4": [["host"], " återanslöt inte med en kompatibel serverversion."],
   "967e098b5f1cd486": "Tillgänglig",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
@@ -7995,20 +7998,20 @@
   "bc5b3e98befaf0e5": ["Miljön ", ["environmentId"], " är offline."],
   "a73d2c3ed489108b": ["Miljön ", ["environmentId"], " är blockerad."],
   "c1600e511e771dce": ["Miljön ", ["environmentId"], " är inte ansluten."],
-  "90164b8a5bf68c9f": [
-    "Kunde inte bekräfta att servern startade igen på t3@",
+  "458b17e0379dd518": [
+    "Kunde inte bekräfta att servern startade igen på ",
     ["version"],
     ". Anslut igen för att kontrollera resultatet av uppdateringen."
   ],
-  "0c081aa150cccda2": [
-    "Uppdateringen till t3@",
+  "ec702819ec8ef535": [
+    "Uppdateringen till ",
     ["version"],
     " avslutades innan servern godkände omstarten."
   ],
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "a39fc2719a7760d6": ["Uppdateringen till t3@", ["version"], " genomfördes."],
-  "94a4108f41bb9fa7": ["Uppdateringen till t3@", ["version"], " återställdes."],
-  "b0e78051d0f50f7d": ["Uppdateringen till t3@", ["version"], " misslyckades."],
+  "f2da61d1fb73f39c": ["Uppdateringen till ", ["version"], " genomfördes."],
+  "55d27923b23439d8": ["Uppdateringen till ", ["version"], " återställdes."],
+  "838dc2485333a4dd": ["Uppdateringen till ", ["version"], " misslyckades."],
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
   "65a0c52354e19a48": [
     "Den här ",
@@ -8050,7 +8053,7 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
-  "806f44c2bf6a1aa6": "T3 Code-verktyg",
+  "6456d1db93b042c8": [["product"], "-verktyg"],
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
@@ -11229,6 +11232,7 @@
     }
   },
   "e9689e8a27784443": "Hjälper Anduril-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om Anduril > Diagnostik.",
+  "3e6d6a342ef1a56a": ["Rapporterat: ", ["platform"], " ", ["arch"], ", ", ["version"]],
   "303f9e0e53a6ce33": ["Åtgärder för ", ["environment"]],
   "380ac33a4ff9f22e": "Läser in miljöer",
   "5db99c0d6e154509": "Anslutningar på den här enheten hanteras i Inställningar.",
@@ -11275,10 +11279,12 @@
   "ce40c21be0818962": "Kopierar spårnings-id:t",
   "c084c4ddc415080e": ["Kopiera spårnings-id ", ["traceId"]],
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
-  "063bcb497a48e505": [
+  "2a0e6dc7115bfc34": [
     "Skapa en parkopplingskod på ",
     ["environment"],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    ", i dess Inställningar → Delning och åtkomst eller med `",
+    ["command"],
+    "`, och ange den här."
   ],
   "7faad0b047fe4aa9": "Skanna QR-kod",
   "5aecefdf7630f733": "Tryck för att skanna",
@@ -12647,6 +12653,7 @@
     }
   ],
   "22061afc7cad5f74": "Adressen till sidan som webbläsaren öppnade",
+  "11050ed33fde7474": ["Stäng av ", ["server"], " för agenter i ", ["product"]],
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
   "5a0125dd9241cdec": "Läser in…",
@@ -13855,7 +13862,7 @@
   "06159fe223ae0433": "Hoppa över kodblock",
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
-  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "9c399b96aecb4e80": ["Det här är ", ["product"], ". Agentens svar är redo att läsas upp."],
   "8ed56457c94b3078": "Körs på den valda miljön, så svar läses upp utan att lämna den.",
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "f3df412f1662e110": [["percent"], " % nedladdat"],
@@ -14090,7 +14097,6 @@
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
   "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
-  "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
@@ -14098,6 +14104,7 @@
   "ef47854ab3206640": "Parkopplar…",
   "38d7dab5d4d934bd": "Parkoppla direkt",
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
+  "786e01f369049080": "Uppdatera servern i den här miljön för att parkoppla direkt.",
   "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
   "7277ba8fdbec9bf4": "parkopplad direkt",
   "e5b172ccc7d67441": "Parkopplad direkt",
@@ -14223,8 +14230,8 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "f5641ef89841a8bf": [["target"], " är inte online."],
+  "d195d9429578f527": "Starta servern där och återanslut sedan för att länka utan parkopplingskod.",
   "652e3e4292197762": "Bara när en tråd behöver dig",
   "c484a6192b725afd": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
   "733b1f24386eec96": "Det gick inte att uppdatera aviseringar",

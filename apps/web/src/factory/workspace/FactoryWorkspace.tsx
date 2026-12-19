@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { AlertChannelNotice } from "./AlertChannelNotice";
 import { FactoryIdentity } from "./FactoryIdentity";
 import { FactoryAccessIssue, JoinFactoryLink, ProjectOwnerCheck } from "./FactoryEntry";
@@ -442,7 +443,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               >
                 <p>
                   {!connected && environment && environment.refusedRouteIds.length > 0 ? (
-                    gt`Your sign-in to ${{ environment: environment.label }} expired or was revoked. Ask whoever runs it for a new pairing link (they can run t3 pair on that computer), then open the link in this browser.`
+                    gt`Your sign-in to ${{ environment: environment.label }} expired or was revoked. Ask whoever runs it for a new pairing link (they can run ${{ command: `${APP_CLI_NAME} pair` }} on that computer), then open the link in this browser.`
                   ) : !connected ? (
                     gt`Reconnect this environment or choose another project.`
                   ) : !live ? (

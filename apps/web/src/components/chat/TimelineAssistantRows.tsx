@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -12,7 +13,7 @@ import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
-import { T, useGT, useMessages } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
@@ -142,7 +143,8 @@ export function HomeWidgetTimelineRow() {
         </p>
         <p className="text-muted-foreground text-xs">
           <T>
-            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
+            Home Screen widgets aren't supported on this platform. The next version of the{" "}
+            <Var>{APP_BASE_NAME}</Var>
             phone app can add this widget.
           </T>
         </p>

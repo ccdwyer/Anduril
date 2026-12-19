@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import type {
   CodexMcpToolApproval,
   EnvironmentId,
@@ -15,7 +16,7 @@ export function supportsSharedSettingsSync(environment: {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
 }
 
-export const T3_TOOLS_TITLE = msg("T3 Code tools");
+export const T3_TOOLS_TITLE = msg`${{ product: APP_DISPLAY_NAME }} tools`;
 export const alwaysAllowedCount = (count: number) => msg`${{ count }} always allowed`;
 
 export function projectToolApprovals(

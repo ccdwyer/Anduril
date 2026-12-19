@@ -1,6 +1,11 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import {
+  APP_DISPLAY_NAME,
+  APP_RELEASE_REPOSITORY,
+  APP_REPOSITORY_URL,
+} from "../../packages/contracts/src/appIdentity.ts";
 import { defineConfig } from "blume";
 
 const DOCS_ROOT = NodePath.resolve(import.meta.dirname, "../../docs/user");
@@ -29,44 +34,25 @@ function sidebarFromReadme() {
   return ["/", ...groups];
 }
 
+const [owner, repo] = APP_RELEASE_REPOSITORY.split("/");
+
 export default defineConfig({
-  title: "T3 Code Docs",
-  description:
-    "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+  title: `${APP_DISPLAY_NAME} Docs`,
+  description: `How to install, use, and run ${APP_DISPLAY_NAME}, the open-source control plane for coding agents.`,
+  logo: { text: APP_DISPLAY_NAME, href: "/docs/" },
+  github: { owner: owner!, repo: repo!, dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
-  navigation: {
-    sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
-    // The footer lists GitHub as a text link, like t3.codes.
-    repo: false,
-  },
-  // Mirrors the t3.codes footer in apps/marketing/src/layouts/Layout.astro.
+  navigation: { sidebar: sidebarFromReadme(), repo: false },
   footer: {
-    copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
+    copyright: "T3 Code · Copyright (c) 2026 T3 Tools Inc.",
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
-      { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://t3.codes/download" },
-      {
-        label: "iOS app",
-        href: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
-      },
-      {
-        label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
-      },
-      { label: "Terms", href: "https://t3.codes/terms-of-service" },
-      { label: "Privacy", href: "https://t3.codes/privacy-policy" },
-      { label: "Security", href: "https://t3.codes/security-policy" },
+      { label: "GitHub", href: APP_REPOSITORY_URL },
+      { label: "MIT License", href: `${APP_REPOSITORY_URL}/blob/main/LICENSE` },
     ],
   },
   ai: { openInChat: false },
   feedback: false,
-  // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  deployment: { base: "/docs" },
 });

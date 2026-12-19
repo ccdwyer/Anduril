@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
@@ -337,7 +338,7 @@ export function ReadAloudSection() {
                   ? readAloudController.stop()
                   : void readAloudController.start(
                       "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                      gt`This is ${{ product: APP_DISPLAY_NAME }}. Your agent’s response is ready to read aloud.`,
                       settings,
                     )
               }

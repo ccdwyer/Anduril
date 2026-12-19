@@ -8,6 +8,8 @@ interface ImportMetaEnv {
   readonly VITE_HOSTED_APP_URL: string;
   readonly VITE_HOSTED_APP_CHANNEL: string;
   readonly VITE_DOWNLOAD_URL: string;
+  readonly VITE_APP_STORE_URL: string;
+  readonly VITE_GOOGLE_PLAY_URL: string;
   readonly VITE_MOBILE_APP_URL: string;
   readonly VITE_PRIVACY_POLICY_URL: string;
   readonly VITE_RELEASE_CHANNEL: string;

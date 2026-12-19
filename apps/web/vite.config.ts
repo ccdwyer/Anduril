@@ -501,6 +501,12 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.VITE_DOWNLOAD_URL": JSON.stringify(repoEnv.VITE_DOWNLOAD_URL?.trim() || ""),
+      "import.meta.env.VITE_APP_STORE_URL": JSON.stringify(
+        repoEnv.VITE_APP_STORE_URL?.trim() || "",
+      ),
+      "import.meta.env.VITE_GOOGLE_PLAY_URL": JSON.stringify(
+        repoEnv.VITE_GOOGLE_PLAY_URL?.trim() || "",
+      ),
       "import.meta.env.VITE_MOBILE_APP_URL": JSON.stringify(
         repoEnv.VITE_MOBILE_APP_URL?.trim() || "",
       ),

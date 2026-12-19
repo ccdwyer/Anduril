@@ -1,3 +1,5 @@
+import { APP_BASE_NAME } from "~/branding";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
@@ -15,9 +17,9 @@ import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const FAILURE_TITLES = {
-  install: msg("Could not install t3"),
-  uninstall: msg("Could not remove t3"),
-  addToPath: msg("Could not add t3 to PATH"),
+  install: msg`Could not install ${{ cli: APP_CLI_NAME }}`,
+  uninstall: msg`Could not remove ${{ cli: APP_CLI_NAME }}`,
+  addToPath: msg`Could not add ${{ cli: APP_CLI_NAME }} to PATH`,
 } as const;
 
 /** The desktop `t3` command's state, and its actions with a toast on failure. */
@@ -63,7 +65,7 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use Anduril's.`,
+        msg`Another ${{ cli: APP_CLI_NAME }} at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use ${{ product: APP_BASE_NAME }}'s.`,
       )
     : state.wslDistro !== undefined
       ? !installed
@@ -78,7 +80,9 @@ export function CliCommandSettingsRow() {
               msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`anduril\`.`,
             )
       : !installed
-        ? resolve(msg("Run Anduril's CLI as `t3` from any terminal."))
+        ? resolve(
+            msg`Run ${{ product: APP_BASE_NAME }}'s CLI as \`${{ cli: APP_CLI_NAME }}\` from any terminal.`,
+          )
         : state.onPath
           ? resolve(
               msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
@@ -92,7 +96,7 @@ export function CliCommandSettingsRow() {
                   msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
                 )
               : resolve(
-                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`t3\`.`,
+                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`${{ cli: APP_CLI_NAME }}\`.`,
                 );
 
   return (

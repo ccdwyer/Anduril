@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
@@ -70,7 +71,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
-import { APP_VERSION } from "~/branding";
+import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
@@ -147,7 +148,7 @@ function useCopyMcpUrl() {
       toastManager.add({
         type: "success",
         title: gt`MCP URL copied`,
-        description: gt`Add it to an agent, e.g. claude mcp add --transport http t3 ${{ url }}`,
+        description: gt`Add it to an agent, e.g. claude mcp add --transport http ${{ cli: APP_CLI_NAME }} ${{ url }}`,
       });
     },
     onError: (error) => {
@@ -840,7 +841,7 @@ function ConfiguredCloudLinkRow({
               : signedOut
                 ? gt`Sign in to make this environment available to your other devices through Anduril Connect.`
                 : linkRevoked
-                  ? gt`This environment was removed from Anduril Connect. Turn it on to link it again.`
+                  ? gt`This environment was removed from ${{ product: APP_BASE_NAME }} Connect. Turn it on to link it again.`
                   : managedTunnelActive
                     ? reachability?.status === "unreachable"
                       ? gt`Anduril Connect is on, but other devices cannot reach this environment.`
@@ -873,12 +874,12 @@ function ConfiguredCloudLinkRow({
       ) : linkRevoked ? (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`This environment was removed from Anduril Connect. Run \`t3 connect link\` on the host to link it again.`}
+          description={gt`This environment was removed from ${{ product: APP_BASE_NAME }} Connect. Run \`${{ command: `${APP_CLI_NAME} connect link` }}\` on the host to link it again.`}
         />
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart Anduril there.`}
+          description={gt`Run \`${{ command: `${APP_CLI_NAME} connect link` }}\` on the host, then restart ${{ product: APP_BASE_NAME }} there.`}
         />
       )}
       {signedOut && showSwitch ? null : (
@@ -996,7 +997,7 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
         </EmptyTitle>
         <EmptyDescription>
           {cloudEnabled
-            ? gt`Click “Add environment” to pair another environment, or connect one from Anduril Connect.`
+            ? gt`Click “Add environment” to pair another environment, or connect one from ${{ product: APP_BASE_NAME }} Connect.`
             : gt`Click “Add environment” to pair another environment.`}
         </EmptyDescription>
       </EmptyHeader>
