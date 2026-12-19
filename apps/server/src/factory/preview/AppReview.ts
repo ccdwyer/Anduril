@@ -39,7 +39,6 @@ export function mobileProofDigest(bytes: Uint8Array, platform: Platform, head: s
 export function revealCommand(file: string, os: NodeJS.Platform) {
   if (os === "darwin") return ["/usr/bin/open", ["-R", file]] as const;
   if (os === "linux") return ["/usr/bin/xdg-open", [NodePath.dirname(file)]] as const;
-  if (os === "win32") return ["explorer.exe", ["/select,", file]] as const;
 }
 
 const reveal = async (file: string, os: NodeJS.Platform) => {
@@ -55,23 +54,30 @@ const reveal = async (file: string, os: NodeJS.Platform) => {
 export const makeAppReviews = Effect.gen(function* () {
   const os = yield* HostProcess.Platform;
   const clock = yield* Clock.Clock;
-  const copies = new Map<string, { dir: string; until: number; current: () => Promise<boolean> }>();
-  const remove = async (actor: string, dir: string) => {
-    if (copies.get(actor)?.dir === dir) copies.delete(actor);
-    await NodeFSP.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  type Copy = { dir: string; until: number; current: () => Promise<boolean>; opening: boolean };
+  const copies = new Map<string, Copy>();
+  const remove = async (actor: string, copy: Copy) => {
+    copy.until = 0;
+    try {
+      await NodeFSP.rm(copy.dir, { recursive: true, force: true, maxRetries: 3 });
+      if (copies.get(actor) === copy) copies.delete(actor);
+    } catch {
+      // Keep the expired copy counted until the next prune can delete it.
+    }
   };
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
-      for (const [actor, copy] of copies) await remove(actor, copy.dir);
+      for (const [actor, copy] of copies) await remove(actor, copy);
     }),
   );
   const prune = Effect.promise(async () => {
     for (const [actor, copy] of copies)
       if (
-        clock.currentTimeMillisUnsafe() >= copy.until ||
-        !(await copy.current().catch(() => false))
+        !copy.opening &&
+        (clock.currentTimeMillisUnsafe() >= copy.until ||
+          !(await copy.current().catch(() => false)))
       )
-        await remove(actor, copy.dir);
+        await remove(actor, copy);
   });
   const open = (
     base: string,
@@ -83,17 +89,25 @@ export const makeAppReviews = Effect.gen(function* () {
     show = reveal,
   ) =>
     Effect.promise(async (): Promise<OpenBuildResult> => {
+      if (os !== "darwin" && os !== "linux") return "file_manager";
       const old = copies.get(actor);
-      if (!old && copies.size >= 3) return "busy";
+      if (old?.opening) return "busy";
+      if (old) await remove(actor, old);
+      if (copies.has(actor) || copies.size >= 3) return "busy";
       const dir = NodePath.join(
         base,
         "review-profiles",
         process.pid + "-" + NodeCrypto.randomUUID(),
       );
-      copies.set(actor, { dir, until: clock.currentTimeMillisUnsafe() + 15 * 60 * 1000, current });
+      const copy = {
+        dir,
+        until: clock.currentTimeMillisUnsafe() + 15 * 60 * 1000,
+        current,
+        opening: true,
+      };
+      copies.set(actor, copy);
       let shown = false;
       try {
-        if (old) await remove(actor, old.dir);
         const key = mobileProjectKey(project);
         const kept = NodePath.join(
           await NodeFSP.realpath(base),
@@ -117,7 +131,8 @@ export const makeAppReviews = Effect.gen(function* () {
       } catch (error) {
         return error instanceof RangeError ? "app_large" : "app_missing";
       } finally {
-        if (!shown) await remove(actor, dir);
+        if (!shown) await remove(actor, copy);
+        copy.opening = false;
       }
     });
   return { open, prune };

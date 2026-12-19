@@ -15,6 +15,7 @@ import {
   SteeringEffectKey,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -1047,7 +1048,12 @@ it.effect(
         };
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const { open, prune } = yield* makeAppReviews;
+            const windows = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+            const { open, prune } = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "linux"),
+            );
             for (const platform of ["android", "ios"] as const) {
               const path = NodePath.join(cache, platform);
               if (platform === "ios") NodeFS.mkdirSync(path);
@@ -1091,11 +1097,37 @@ it.effect(
             const digest = yield* Effect.promise(() =>
               mobileArtifactDigest(NodePath.join(cache, "android")),
             );
+            assert.isUndefined(revealCommand("Review.apk", "win32"));
+            assert.strictEqual(
+              yield* windows.open(
+                root,
+                "project",
+                "windows",
+                "android",
+                digest,
+                async () => true,
+                show,
+              ),
+              "file_manager",
+            );
+            assert.strictEqual(shown.length, 2);
             const copy = (actor: string) =>
               open(root, "project", actor, "android", digest, async () => true, show);
             for (const actor of ["one", "two", "three"])
               assert.strictEqual(yield* copy(actor), "revealed");
             assert.strictEqual(yield* copy("four"), "busy");
+            const previous = shown.at(-3)!;
+            const removal = vi.spyOn(NodeFSP, "rm").mockRejectedValueOnce(new Error("in use"));
+            try {
+              assert.strictEqual(yield* copy("one"), "busy");
+              assert.isTrue(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "busy");
+              yield* prune;
+              assert.isFalse(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "revealed");
+            } finally {
+              removal.mockRestore();
+            }
             yield* TestClock.adjust("15 minutes");
             yield* prune;
             assert.isTrue(shown.every((path) => !NodeFS.existsSync(path)));
