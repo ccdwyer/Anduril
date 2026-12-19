@@ -74,6 +74,42 @@ const lastFailure = new ConnectionTransientError({ reason: "transport", detail: 
 const newSession = () => Option.some({} as RpcSession.RpcSession);
 
 describe("environment catalog atoms", () => {
+  it.effect("distinguishes a failed catalog from loading and retries the failed runtime once", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const entries = yield* SubscriptionRef.make(new Map());
+      const runtime = Atom.runtime(
+        Layer.effect(
+          EnvironmentRegistry.EnvironmentRegistry,
+          Effect.suspend(() => {
+            attempts++;
+            if (attempts < 3) return Effect.fail(lastFailure);
+            return Effect.succeed({
+              entries,
+            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+          }),
+        ),
+      );
+      const catalog = createEnvironmentCatalogAtoms(runtime);
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.mount(catalog.catalogAtom);
+      yield* Effect.yieldNow;
+      expect(registry.get(catalog.catalogFailureAtom)?.error).toBe(lastFailure);
+      expect(attempts).toBe(1);
+      catalog.retryCatalog(registry);
+      yield* Effect.yieldNow;
+      expect(attempts).toBe(2);
+      expect(registry.get(catalog.catalogFailureAtom)?.error).toBe(lastFailure);
+      catalog.retryCatalog(registry);
+      yield* Effect.yieldNow;
+      expect(registry.get(catalog.catalogValueAtom).isReady).toBe(true);
+      expect(registry.get(catalog.catalogFailureAtom)).toBeNull();
+      catalog.retryCatalog(registry);
+      expect(attempts).toBe(3);
+    }),
+  );
+
   it.effect("changes the session generation only when a new session comes up", () =>
     Effect.gen(function* () {
       const { generation, generationAfter } = yield* makeCatalogHarness();

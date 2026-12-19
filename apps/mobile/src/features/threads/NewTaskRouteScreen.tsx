@@ -1,3 +1,4 @@
+import { CatalogRecovery } from "../connection/CatalogRecovery";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -460,68 +461,72 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 Platform.OS !== "android" && "rounded-[24px] bg-grouped-card",
               )}
             >
-              {projectEmptyState.loading ? (
-                <AppActivityIndicator colorClassName="accent-icon-muted" />
-              ) : null}
-              <Text className="text-center text-lg font-t3-bold text-foreground">
-                {projectEmptyState.title}
-              </Text>
-              <Text className="text-center text-sm leading-normal text-foreground-muted">
-                {projectEmptyState.detail}
-              </Text>
-              {Platform.OS === "android" ? (
-                <>
-                  <View>
-                    <Button
-                      label={
-                        catalogState.hasReadyEnvironment ? gt`Add new project` : gt`Add environment`
-                      }
-                      tone="primary"
-                      onPress={() =>
-                        catalogState.hasReadyEnvironment
-                          ? navigation.dispatch(StackActions.push("AddProject"))
-                          : navigation.navigate("ConnectionsNew")
-                      }
-                    />
-                  </View>
-                  {canStartScratch ? (
+              <CatalogRecovery>
+                {projectEmptyState.loading ? (
+                  <AppActivityIndicator colorClassName="accent-icon-muted" />
+                ) : null}
+                <Text className="text-center text-lg font-t3-bold text-foreground">
+                  {projectEmptyState.title}
+                </Text>
+                <Text className="text-center text-sm leading-normal text-foreground-muted">
+                  {projectEmptyState.detail}
+                </Text>
+                {Platform.OS === "android" ? (
+                  <>
                     <View>
                       <Button
-                        label={gt`Start without a project`}
-                        tone="secondary"
-                        onPress={() => void startScratch()}
+                        label={
+                          catalogState.hasReadyEnvironment
+                            ? gt`Add new project`
+                            : gt`Add environment`
+                        }
+                        tone="primary"
+                        onPress={() =>
+                          catalogState.hasReadyEnvironment
+                            ? navigation.dispatch(StackActions.push("AddProject"))
+                            : navigation.navigate("ConnectionsNew")
+                        }
                       />
                     </View>
-                  ) : null}
-                </>
-              ) : !catalogState.hasReadyEnvironment ? (
-                <View className="mt-1">
-                  <Button
-                    label={gt`Add environment`}
-                    tone="primary"
-                    onPress={() => navigation.navigate("ConnectionsNew")}
-                  />
-                </View>
-              ) : (
-                <>
+                    {canStartScratch ? (
+                      <View>
+                        <Button
+                          label={gt`Start without a project`}
+                          tone="secondary"
+                          onPress={() => void startScratch()}
+                        />
+                      </View>
+                    ) : null}
+                  </>
+                ) : !catalogState.hasReadyEnvironment ? (
                   <View className="mt-1">
                     <Button
-                      label={gt`Add new project`}
+                      label={gt`Add environment`}
                       tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      onPress={() => navigation.navigate("ConnectionsNew")}
                     />
                   </View>
-                  {canStartScratch ? (
-                    <View>
+                ) : (
+                  <>
+                    <View className="mt-1">
                       <Button
-                        label={gt`Start without a project`}
-                        tone="secondary"
-                        onPress={() => void startScratch()}
+                        label={gt`Add new project`}
+                        tone="primary"
+                        onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
                       />
                     </View>
-                  ) : null}
-                </>
-              )}
+                    {canStartScratch ? (
+                      <View>
+                        <Button
+                          label={gt`Start without a project`}
+                          tone="secondary"
+                          onPress={() => void startScratch()}
+                        />
+                      </View>
+                    ) : null}
+                  </>
+                )}
+              </CatalogRecovery>
             </View>
           ) : visibleScopes.length === 0 ? (
             <View className="items-center gap-2 px-6 py-8">

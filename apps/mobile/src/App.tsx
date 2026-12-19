@@ -260,6 +260,7 @@ function installForegroundReturns(): () => void {
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;
+    environmentCatalog.retryCatalog(appAtomRegistry);
     appAtomRegistry.update(foregroundReturnsAtom, (count) => count + 1);
   });
   return () => subscription.remove();

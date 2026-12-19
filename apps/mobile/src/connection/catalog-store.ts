@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { msg } from "gt-react-native";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -18,48 +19,50 @@ import { migrateLegacyConnectionCatalog } from "./migration";
 export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 
-const CATALOG_ERROR_MESSAGES = {
-  decode: ({ cause }: { cause: string }) =>
-    msg`Could not decode the local connection catalog: ${{ cause }}`,
-  encode: ({ cause }: { cause: string }) =>
-    msg`Could not encode the local connection catalog: ${{ cause }}`,
-  load: ({ cause }: { cause: string }) =>
-    msg`Could not load the local connection catalog: ${{ cause }}`,
-  save: ({ cause }: { cause: string }) =>
-    msg`Could not save the local connection catalog: ${{ cause }}`,
-  delete: ({ cause }: { cause: string }) =>
-    msg`Could not delete the local connection catalog: ${{ cause }}`,
-  migrate: ({ cause }: { cause: string }) =>
-    msg`Could not migrate the local connection catalog: ${{ cause }}`,
-};
+export const BACKUP_KEY = "t3code.connection-catalog.backup";
 
-function catalogError(operation: keyof typeof CATALOG_ERROR_MESSAGES, cause: unknown) {
-  return new ConnectionTransientError({
-    reason: "remote-unavailable",
-    ...translatableDetail(CATALOG_ERROR_MESSAGES[operation]({ cause: String(cause) })),
-  });
+// Runtime retries can briefly overlap a previous instance. Serialize migration, reset and writes.
+const lock = Semaphore.makeUnsafe(1);
+
+const failureKind = Schema.Literals(["unreadable", "damaged", "newer"]);
+export const isCatalogReadError = Schema.is(Schema.Struct({ catalogReadFailure: failureKind }));
+
+function catalogReadError(catalogReadFailure: typeof failureKind.Type) {
+  return Object.assign(
+    new ConnectionTransientError({
+      reason: "remote-unavailable",
+      ...translatableDetail(msg("Could not read saved connections.")),
+    }),
+    { catalogReadFailure },
+  );
 }
 
-const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
-const decodeConnectionCatalogDocument = Schema.decodeEffect(ConnectionCatalogDocumentJson);
-const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
+const decodeCurrent = Schema.decodeUnknownEffect(ConnectionCatalogDocument);
+const encode = Schema.encodeEffect(Schema.fromJsonString(ConnectionCatalogDocument));
+const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-const decodeCatalog = Effect.fn("mobile.connectionStorage.decodeCatalog")(function* (raw: string) {
-  return yield* decodeConnectionCatalogDocument(raw).pipe(
-    Effect.mapError((cause) => catalogError("decode", cause)),
-  );
-});
-
-const encodeCatalog = Effect.fn("mobile.connectionStorage.encodeCatalog")(function* (
-  catalog: ConnectionCatalogDocumentType,
+const decode = Effect.fn("mobile.connectionStorage.decode")(function* (
+  raw: string,
+  legacy: boolean,
 ) {
-  return yield* encodeConnectionCatalogDocument(catalog).pipe(
-    Effect.mapError((cause) => catalogError("encode", cause)),
-  );
+  const damaged = () => catalogReadError("damaged");
+  const value = yield* parse(raw).pipe(Effect.mapError(damaged));
+  if (typeof value === "object" && value !== null) {
+    const version =
+      "schemaVersion" in value
+        ? value.schemaVersion
+        : "version" in value
+          ? value.version
+          : undefined;
+    if (typeof version === "number" && version > 1) return yield* catalogReadError("newer");
+  }
+  if (legacy) return yield* migrateLegacyConnectionCatalog(value).pipe(Effect.mapError(damaged));
+  return yield* decodeCurrent(value).pipe(Effect.mapError(damaged));
 });
 
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  readonly startOver: Effect.Effect<void, ConnectionTransientError>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
   ) => Effect.Effect<void, ConnectionTransientError>;
@@ -67,72 +70,63 @@ interface CatalogStore {
 
 export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(function* () {
   const storage = yield* MobileSecureStorage.MobileSecureStorage;
-  const getItem = (key: string) =>
-    storage.getItem(key).pipe(Effect.mapError((cause) => catalogError("load", cause)));
-  const setItem = (key: string, value: string) =>
-    storage.setItem(key, value).pipe(Effect.mapError((cause) => catalogError("save", cause)));
-  const deleteItem = (key: string) =>
-    storage.removeItem(key).pipe(Effect.mapError((cause) => catalogError("delete", cause)));
+  const unreadable = () => catalogReadError("unreadable");
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
-  const lock = yield* Semaphore.make(1);
 
-  const loadLegacyCatalog = Effect.fn("mobile.connectionStorage.loadLegacyCatalog")(function* () {
-    const legacyRaw = yield* getItem(LEGACY_CONNECTIONS_KEY);
-    const catalog =
-      legacyRaw === null || legacyRaw.trim() === ""
-        ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* migrateLegacyConnectionCatalog(legacyRaw).pipe(
-            Effect.mapError((cause) => catalogError("migrate", cause)),
-            Effect.catch((error) =>
-              Effect.logWarning("Discarding corrupt legacy mobile connections", error).pipe(
-                Effect.as(EMPTY_CONNECTION_CATALOG_DOCUMENT),
-              ),
-            ),
-          );
-    if (legacyRaw !== null && legacyRaw.trim() !== "") {
-      const encoded = yield* encodeCatalog(catalog);
-      yield* setItem(CONNECTION_CATALOG_KEY, encoded);
-      yield* deleteItem(LEGACY_CONNECTIONS_KEY);
-    }
-    return catalog;
-  });
+  const source = Effect.gen(function* () {
+    const current = yield* storage.getItem(CONNECTION_CATALOG_KEY);
+    if (current !== null) return { raw: current, legacy: false };
+    return { raw: yield* storage.getItem(LEGACY_CONNECTIONS_KEY), legacy: true };
+  }).pipe(Effect.mapError(unreadable));
 
-  const loadUnlocked = Effect.fn("mobile.connectionStorage.loadCatalog")(function* () {
-    const cached = yield* Ref.get(state);
-    if (Option.isSome(cached)) {
-      return cached.value;
-    }
-    const raw = yield* getItem(CONNECTION_CATALOG_KEY);
-    let catalog: ConnectionCatalogDocumentType;
-    if (raw !== null && raw.trim() !== "") {
-      catalog = yield* decodeCatalog(raw).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
-            Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
-            Effect.andThen(loadLegacyCatalog()),
-          ),
-        ),
-      );
-    } else {
-      catalog = yield* loadLegacyCatalog();
-    }
+  const save = Effect.fn("mobile.connectionStorage.save")(function* (
+    catalog: ConnectionCatalogDocumentType,
+  ) {
+    const encoded = yield* encode(catalog).pipe(Effect.mapError(unreadable));
+    yield* storage.setItem(CONNECTION_CATALOG_KEY, encoded).pipe(Effect.mapError(unreadable));
     yield* Ref.set(state, Option.some(catalog));
-    return catalog;
   });
 
-  const read = lock.withPermits(1)(loadUnlocked());
-  const update: CatalogStore["update"] = Effect.fn("mobile.connectionStorage.updateCatalog")(
-    function* (transform) {
-      yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked());
-          const encoded = yield* encodeCatalog(next);
-          yield* setItem(CONNECTION_CATALOG_KEY, encoded);
-          yield* Ref.set(state, Option.some(next));
-        }),
-      );
-    },
+  const load = Effect.gen(function* () {
+    const { raw, legacy } = yield* source;
+    if (raw === null) return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+    const catalog = yield* decode(raw, legacy);
+    if (legacy) {
+      yield* save(catalog);
+      yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(unreadable));
+    }
+    return catalog;
+  });
+  const read = lock.withPermits(1)(
+    Effect.gen(function* () {
+      const cached = yield* Ref.get(state);
+      if (Option.isSome(cached)) return cached.value;
+      const catalog = yield* load;
+      yield* Ref.set(state, Option.some(catalog));
+      return catalog;
+    }),
   );
+  const update: CatalogStore["update"] = (transform) =>
+    lock.withPermits(1)(
+      Effect.gen(function* () {
+        // A cached read cannot establish that the device is still unlocked or the data still valid.
+        yield* save(transform(yield* load));
+      }),
+    );
 
-  return { read, update } satisfies CatalogStore;
+  const startOver = lock.withPermits(1)(
+    Effect.gen(function* () {
+      // Recheck after confirmation. A newer or newly readable catalog must never be reset.
+      const { raw, legacy } = yield* source;
+      if (raw === null) return;
+      const result = yield* Effect.result(decode(raw, legacy));
+      if (Result.isSuccess(result)) return;
+      if (result.failure.catalogReadFailure !== "damaged") return yield* result.failure;
+      yield* storage.setItem(BACKUP_KEY, raw).pipe(Effect.mapError(unreadable));
+      yield* save(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+      if (legacy)
+        yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(unreadable));
+    }),
+  );
+  return { read, update, startOver } satisfies CatalogStore;
 });

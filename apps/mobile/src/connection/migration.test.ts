@@ -9,33 +9,31 @@ describe("migrateLegacyConnectionCatalog", () => {
     Effect.gen(function* () {
       const bearerEnvironmentId = EnvironmentId.make("bearer-environment");
       const relayEnvironmentId = EnvironmentId.make("relay-environment");
-      const catalog = yield* migrateLegacyConnectionCatalog(
-        JSON.stringify({
-          connections: [
-            {
-              environmentId: bearerEnvironmentId,
-              environmentLabel: "Local Mac",
-              pairingUrl: "https://local.example.test/pair",
-              displayUrl: "https://local.example.test",
-              httpBaseUrl: "https://local.example.test",
-              wsBaseUrl: "wss://local.example.test",
-              bearerToken: "bearer-token",
-              authenticationMethod: "bearer",
-            },
-            {
-              environmentId: relayEnvironmentId,
-              environmentLabel: "Cloud Mac",
-              pairingUrl: "https://relay.example.test",
-              displayUrl: "https://relay.example.test",
-              httpBaseUrl: "https://relay.example.test",
-              wsBaseUrl: "wss://relay.example.test",
-              bearerToken: null,
-              authenticationMethod: "dpop",
-              relayManaged: true,
-            },
-          ],
-        }),
-      );
+      const catalog = yield* migrateLegacyConnectionCatalog({
+        connections: [
+          {
+            environmentId: bearerEnvironmentId,
+            environmentLabel: "Local Mac",
+            pairingUrl: "https://local.example.test/pair",
+            displayUrl: "https://local.example.test",
+            httpBaseUrl: "https://local.example.test",
+            wsBaseUrl: "wss://local.example.test",
+            bearerToken: "bearer-token",
+            authenticationMethod: "bearer",
+          },
+          {
+            environmentId: relayEnvironmentId,
+            environmentLabel: "Cloud Mac",
+            pairingUrl: "https://relay.example.test",
+            displayUrl: "https://relay.example.test",
+            httpBaseUrl: "https://relay.example.test",
+            wsBaseUrl: "wss://relay.example.test",
+            bearerToken: null,
+            authenticationMethod: "dpop",
+            relayManaged: true,
+          },
+        ],
+      });
 
       expect(catalog.targets).toHaveLength(2);
       expect(
