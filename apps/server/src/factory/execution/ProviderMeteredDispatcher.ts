@@ -577,6 +577,7 @@ export interface AgentTurnDispatchResult {
 export class AgentTurnTransportPort extends Context.Service<
   AgentTurnTransportPort,
   {
+    readonly hasRemoteReviewer?: (projectId: string) => boolean;
     /** Reject invalid routes before reserving budget. Readback bypasses new dispatch policy. */
     readonly preflight?: (
       request: AgentTurnDispatchRequest,
@@ -1719,11 +1720,13 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const stepEffort = Option.getOrUndefined(decodeStepOptions(stepOptions))?.find(
           ({ id }) => id === "reasoningEffort" || id === "effort",
         )?.value;
+        const remoteReview =
+          context.node.role === "reviewer" && transport.hasRemoteReviewer?.(corr.projectId);
         const effort = prior
           ? prior.effort
           : typeof stepEffort === "string"
             ? stepEffort
-            : !modelOverride && stepOptions === undefined
+            : !modelOverride && stepOptions === undefined && !remoteReview
               ? saved?.effort
               : undefined;
 
