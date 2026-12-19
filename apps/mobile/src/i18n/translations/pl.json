@@ -11504,6 +11504,7 @@
   "5faec3ddac1f17be": "Nie udało się wyświetlić tego ekranu",
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "7cbaaa60f257a398": "Spróbuj ponownie. Jeśli to się powtarza, skopiuj szczegóły do zgłoszenia błędu.",
+  "a6678cd534f655c2": "Nie udało się zapisać połączeń. Sprawdź pamięć urządzenia i spróbuj ponownie.",
   "e7df757c862aa2f5": "Nie udało się odczytać zapisanych połączeń.",
   "fae7a198c6fa085d": ["Nie udało się wczytać tożsamości urządzenia mobilnego: ", ["cause"]],
   "4a7775ae5fe46d1b": ["Środowiska ", ["feature"], " są dostępne tylko w aplikacji desktopowej."],

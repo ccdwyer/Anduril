@@ -45,10 +45,10 @@ function isRelayManaged(connection: typeof LegacySavedRemoteConnection.Type): bo
   return connection.relayManaged === true || connection.authenticationMethod === "dpop";
 }
 
-function* migrateConnection(
+function migrateConnection(
   document: ConnectionCatalogDocument,
   connection: typeof LegacySavedRemoteConnection.Type,
-) {
+): ConnectionCatalogDocument {
   if (isRelayManaged(connection)) {
     return registerConnectionInCatalog(
       document,
@@ -62,9 +62,7 @@ function* migrateConnection(
   }
 
   if (connection.bearerToken === null || connection.bearerToken.trim() === "") {
-    return yield* new LegacyConnectionMigrationError({
-      message: "Missing legacy connection credential.",
-    });
+    return document;
   }
 
   const connectionId = `bearer:${connection.environmentId}`;
@@ -100,9 +98,5 @@ export const migrateLegacyConnectionCatalog = Effect.fn(
     });
   }
 
-  let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
-  for (const connection of legacy.value.connections) {
-    catalog = yield* migrateConnection(catalog, connection);
-  }
-  return catalog;
+  return legacy.value.connections.reduce(migrateConnection, EMPTY_CONNECTION_CATALOG_DOCUMENT);
 });

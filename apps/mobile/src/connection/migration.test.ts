@@ -5,12 +5,22 @@ import * as Effect from "effect/Effect";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 describe("migrateLegacyConnectionCatalog", () => {
-  it.effect("migrates bearer and relay-managed connections into the new catalog", () =>
+  it.effect("keeps bearer and relay connections when a saved bearer has no credential", () =>
     Effect.gen(function* () {
       const bearerEnvironmentId = EnvironmentId.make("bearer-environment");
       const relayEnvironmentId = EnvironmentId.make("relay-environment");
       const catalog = yield* migrateLegacyConnectionCatalog({
         connections: [
+          {
+            environmentId: EnvironmentId.make("signed-out"),
+            environmentLabel: "Signed out",
+            pairingUrl: "https://old.example.test/pair",
+            displayUrl: "https://old.example.test",
+            httpBaseUrl: "https://old.example.test",
+            wsBaseUrl: "wss://old.example.test",
+            bearerToken: null,
+            authenticationMethod: "bearer",
+          },
           {
             environmentId: bearerEnvironmentId,
             environmentLabel: "Local Mac",
