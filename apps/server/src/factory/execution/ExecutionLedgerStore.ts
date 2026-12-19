@@ -1250,7 +1250,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           ORDER BY created_at_ms DESC, candidate_id DESC LIMIT 1
         )`
         : sql``;
-    return sql`AND intent_revision = ${expected.intentRevision}
+    return sql`AND local_delivery IS NULL AND intent_revision = ${expected.intentRevision}
             AND (status = ${expected.status} OR
               (pr_number IS NULL AND status IN ('running','waiting_approval','completed')))
             AND pm_thread_id IS NOT DISTINCT FROM ${expected.pmThreadId}

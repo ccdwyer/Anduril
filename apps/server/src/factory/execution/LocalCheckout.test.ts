@@ -247,3 +247,53 @@ it.effect(
     );
   },
 );
+
+it("recovers with an ignored dependency tree and unrelated new files", async () => {
+  const { target, git, write, file } = fixture();
+  write(".git/info/exclude", "node_modules/\n");
+  NodeFS.mkdirSync(file("node_modules"));
+  write("node_modules/item");
+  write("notes");
+  git("read-tree", "-m", "-u", "main", "candidate");
+  expect(await applyLocalCheckout(target, true)).toBe("landed");
+  expect(NodeFS.readFileSync(file("notes"), "utf8")).toBe("mine");
+});
+it.each(["edited", "descendant"])("recognizes an already landed build after %s", async (kind) => {
+  const { target, git, write, file } = fixture();
+  git("merge", "--ff-only", "candidate");
+  write("app", "later");
+  if (kind === "descendant") git("commit", "-qam", "later");
+  const tip = git("rev-parse", "main");
+  for (const recovery of [true, false])
+    expect(await applyLocalCheckout(target, recovery)).toBe("landed");
+  expect(git("rev-parse", "main")).toBe(tip);
+  expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("later");
+});
+it("ignores a deleted detached worktree but detects an in-progress rebase", async () => {
+  const { target, git, folder, file, write } = fixture();
+  const dir = NodePath.join(folder, "abandoned");
+  git("worktree", "add", "-q", "--detach", dir);
+  NodeFS.rmSync(dir, { recursive: true });
+  const marker = ".git/worktrees/abandoned/rebase-merge";
+  NodeFS.mkdirSync(file(marker));
+  write(marker + "/head-name", "refs/heads/main\n");
+  await expect(applyLocalCheckout(target)).rejects.toThrow(/Finish/);
+  NodeFS.rmSync(file(marker), { recursive: true });
+  expect(await applyLocalCheckout(target)).toBe("landed");
+});
+it("honors global line endings and refuses filters from global attributes", async () => {
+  const { target, git, file, write } = fixture();
+  git("switch", "-q", "candidate");
+  write("app", "new\n");
+  git("commit", "-qam", "line ending");
+  target.headSha = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  write("attributes", "app filter=lfs\n");
+  write("global", "[core]\n autocrlf = true\n attributesFile = " + file("attributes") + "\n");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", file("global"));
+  await expect(applyLocalCheckout(target)).rejects.toThrow(/filter/);
+  expect(git("rev-parse", "main")).toBe(target.baseSha);
+  write("attributes", "");
+  await applyLocalCheckout(target);
+  expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("new\r\n");
+});
