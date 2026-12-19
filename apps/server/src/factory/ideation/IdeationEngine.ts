@@ -17,6 +17,7 @@ import {
   type FactoryVisibleCheck,
   visibleCriterion,
   projectCriterionQuestion,
+  projectCriterionStep,
   projectCriterion,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -2582,7 +2583,7 @@ const make = Effect.gen(function* () {
           platform: change.platform,
           stepId: "build",
           title: change.brief,
-          setup: change.manual ? "Review the candidate change." : "Open the candidate build.",
+          setup: change.manual ? projectCriterionStep : "Open the candidate build.",
           ...(change.manual ? projectCriterion(check.text) : visibleCriterion(check)),
         },
       ],

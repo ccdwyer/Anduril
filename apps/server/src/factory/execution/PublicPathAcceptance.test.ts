@@ -1596,6 +1596,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     reviseFrom?: string,
     requestId = firstRequest,
     platform: "web" | "ios" | "android" = "web",
+    changeBeforeQueue?: { choice: "web" | "phone"; updatedAtMs: number },
   ) {
     const brief = scenario.startsWith("clear")
       ? "Clear finished removes checked items"
@@ -1754,6 +1755,15 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       criteriaSha256: digest,
     };
     revisions.push(revision);
+    if (changeBeforeQueue) {
+      assert.deepEqual(criteria[0]?.steps, ["Review the candidate change."]);
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: changeBeforeQueue.updatedAtMs,
+        config: { choice: changeBeforeQueue.choice },
+      });
+    }
     const accepted = yield* requester["factory.intake.submitManualPush"](submission).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
@@ -6336,11 +6346,12 @@ it.live.each([
   "pull request",
   "phone first",
   "phone later",
+  "no sandbox",
 ] as const)("uses only frozen project commands for a scripts request: %s", (outcome, { task }) =>
   Effect.gen(function* () {
     const remote = outcome === "pull request";
     const { server, pm, admin, submit, requestId, bindAndroid } = yield* setup(
-      remote ? "default" : "local-delivery",
+      outcome === "no sandbox" ? "isolation-at-start" : remote ? "default" : "local-delivery",
       task.meta,
     );
     const write = (name: string, text: string) =>
@@ -6417,6 +6428,16 @@ it.live.each([
       db.prepare(
         "DELETE FROM factory_plugin_project_bindings WHERE plugin_name='factory.verifier.web'",
       ).run();
+      if (outcome === "no sandbox") {
+        const computer = yield* checkComputerSetup(server);
+        assert.propertyVal(computer, "isolationProblem", isolationProblem);
+        assert.notProperty(computer, "browserReady");
+        const refused = yield* Effect.flip(submit("Secure checkout"));
+        assert.include(String(refused), isolationProblem);
+        assert.isEmpty(server.providerReceipts());
+        assert.isEmpty(db.prepare("SELECT 1 FROM factory_project_admissions").all());
+        return;
+      }
       if (outcome === "phone later") {
         yield* bindAndroid();
         const refused = yield* Effect.flip(submit("Secure checkout"));
@@ -6431,10 +6452,15 @@ it.live.each([
         assert.isEmpty(server.providerReceipts());
         return;
       }
-      const { accepted } = yield* submit("Secure checkout");
+      const { accepted, submission } = yield* submit("Secure checkout");
       if (outcome === "passed") yield* bindAndroid();
       bind.run(projectId, "factory.project.products", '{"choice":"web"}');
       bind.run(projectId, "factory.project-checks", "{}");
+      if (outcome === "passed") {
+        const replay = yield* pm["factory.intake.submitManualPush"](submission);
+        assert.isTrue(replay.deduplicated);
+        assert.equal(replay.workItem.workItemId, accepted.workItem.workItemId);
+      }
       yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
       const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
       const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
@@ -6565,4 +6591,34 @@ it.live.each([
       db.close();
     }
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["web", "phone"] as const)(
+  "refuses a human criterion switched to %s before queueing",
+  (choice, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup("default", task.meta);
+      const { binding } = yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: null,
+        config: { choice: "other", acknowledgeNoAppCheck: true },
+      });
+      const refused = yield* Effect.flip(
+        submit("Secure checkout", undefined, requestId, "web", {
+          choice,
+          updatedAtMs: binding.updatedAtMs,
+        }),
+      );
+      if (!isIntakeError(refused)) return yield* Effect.fail(refused);
+      assert.equal(refused.reason, "invalid_input");
+      assert.match(refused.message, /project type changed.*start a new request/i);
+      assert.isEmpty(server.providerReceipts());
+      const board = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      assert.isEmpty(board.workItems);
+      assert.isEmpty(board.operations ?? []);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

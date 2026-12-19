@@ -667,9 +667,10 @@ function ProjectSetup({
   const webReady =
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const checks = projectChecks(roster);
+  const commandsReady = checks.commandsReady && !setup.isolationProblem && !setup.webToolProblem;
   const workflowChecks =
     !!checks.choice &&
-    (!checks.other || checks.commandsReady) &&
+    (!checks.other || commandsReady) &&
     (!checks.web || webReady) &&
     (!checks.phone || checks.phoneReady);
   const products = (
@@ -849,10 +850,14 @@ function ProjectSetup({
             label: gt`Project checks`,
             why: gt`Factory runs the project’s commands. A person judges the criteria.`,
             blocksQueue: true,
-            ready: checks.commandsReady,
+            ready: commandsReady,
             needs: setup.repository,
             detail: checks.phones.length ? (
               <p>{gt`Choose Phone app or Both, or turn off phone verification first.`}</p>
+            ) : setup.isolationProblem ? (
+              <p role="status">{setup.isolationProblem}</p>
+            ) : setup.webToolProblem ? (
+              <WebToolProblem tool={setup.webToolProblem} />
             ) : owner ? (
               <RequiredProjectChecks
                 environmentId={environmentId}

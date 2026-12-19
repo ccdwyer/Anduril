@@ -575,8 +575,9 @@ export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null 
 }
 
 export const projectCriterionQuestion = "What result should a person look for in this build?";
+export const projectCriterionStep = "Review the candidate change.";
 export function projectCriterion(text: string) {
-  return { steps: ["Review the candidate change."], expectedObservations: [text] };
+  return { steps: [projectCriterionStep], expectedObservations: [text] };
 }
 
 export function visibleCriterion({ text, action, sequence }: FactoryVisibleCheck) {

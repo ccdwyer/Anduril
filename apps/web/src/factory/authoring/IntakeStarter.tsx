@@ -23,6 +23,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { type ReactNode, useContext, useRef, useState } from "react";
+import { webToolProblemMessage } from "../../components/onboarding/ComputerChecks";
 import { Button } from "../../components/ui/button";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
@@ -107,6 +108,8 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
   if (!setup.choice) return gt`Choose what this project makes in project setup.`;
+  if (setup.other && setup.isolationProblem) return setup.isolationProblem;
+  if (setup.other && setup.webToolProblem) return webToolProblemMessage(setup.webToolProblem, gt);
   if (setup.other && !setup.commandsReady)
     return setup.owner
       ? gt`Turn on a project command in project setup.`
