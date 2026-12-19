@@ -2854,6 +2854,7 @@
   "7ce5c72d71db3d27": "Fel",
   "66185fb44d236449": "Spårnings-ID",
   "1a0b465bc6ae14a6": [["host"], " svarade inte på någon sparad rutt."],
+  "d037f865092040e2": "Någon annan blev den första ägaren av Factory på den här servern. Därför loggades du ut. Be ägaren om en inbjudan eller en ny parkopplingslänk.",
   "f5ab5f07f6647836": ["Anslutningsprofilen ", ["connectionId"], " är inte tillgänglig."],
   "1b71a62f4551088c": [
     "Autentiseringsuppgiften för anslutningen ",
@@ -10411,6 +10412,7 @@
     ". Gå till startsidan för att välja ett projekt eller starta en tråd."
   ],
   "a76e3ae104cb075e": "Gå till startsidan",
+  "28fcb5a2eaf7c412": "Parkoppla med den här miljön",
   "32f0bf2767460473": "Läs in appen igen",
   "636ff2633ab8e813": "Använd det medföljande gränssnittet",
   "e1ee7933d7e81c9e": "Felrapport",
@@ -26343,6 +26345,7 @@
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "e38ee03daec3c8b4": "Du har loggats ut",
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
   "b89f73bc7dabcce4": ["Anduril på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "6bd586be49fea987": "Anduril Connect avvisade den här enhetens inloggningsbevis",

@@ -95,6 +95,46 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("explains a first-owner claim on cookie reconnect and mobile cold start", () => {
+    const primary = Story.Host.define("env-primary", {
+      label: "Browser",
+      httpBaseUrl: "http://127.0.0.1:3773",
+    });
+    const phone = Story.Host.define("env-phone", {
+      label: "Phone",
+      httpBaseUrl: "https://direct.example.test",
+    });
+    const fault = {
+      wsTicket: {
+        status: 401,
+        credentialFailureReason: "session_revoked",
+        revocationReason: "first_owner_claimed",
+      },
+    } as const;
+    const expected = {
+      phase: "blocked",
+      presented: {
+        error:
+          "Someone else became this server's first Factory owner, so you were signed out. Ask the owner for an invitation or a new pairing link.",
+      },
+    } as const;
+    return Story.make({ name: "first-owner-revocation", hosts: [primary, phone] })(
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Connection.setEndpoint(primary, { failSocketOpen: true }),
+      Auth.setHostFault(primary, fault),
+      Story.Host.dropSockets(primary, { code: 1012 }),
+      Story.Client.awaitPhase(primary, "backoff"),
+      Story.Client.retryNow(primary),
+      Story.Client.awaitPhase(primary, "blocked"),
+      Connection.expectState(primary, expected),
+      Auth.setHostFault(phone, fault),
+      Story.Client.registerBearer(phone),
+      Story.Client.awaitPhase(phone, "blocked"),
+      Connection.expectState(phone, expected),
+    );
+  });
+
   it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
     () => {

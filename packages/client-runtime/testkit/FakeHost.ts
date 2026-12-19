@@ -353,6 +353,7 @@ export interface FakeHost {
           readonly reason?: string;
           readonly dpopFailureReason?: string;
           readonly credentialFailureReason?: string;
+          readonly revocationReason?: string;
           readonly traceId?: string;
           readonly once?: boolean;
         },
@@ -592,6 +593,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         readonly reason?: string;
         readonly dpopFailureReason?: string;
         readonly credentialFailureReason?: string;
+        readonly revocationReason?: string;
         readonly traceId?: string;
         readonly once?: boolean;
       } = null;
@@ -712,6 +714,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
               ...(fault.credentialFailureReason === undefined
                 ? {}
                 : { credentialFailureReason: fault.credentialFailureReason }),
+              ...(fault.revocationReason ? { revocationReason: fault.revocationReason } : {}),
               traceId: fault.traceId ?? "trace-ws-ticket-auth-invalid",
             },
             { status: 401 },

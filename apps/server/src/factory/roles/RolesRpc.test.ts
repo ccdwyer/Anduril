@@ -1483,7 +1483,7 @@ it.effect(
       ["sess-cli", "cli"],
       ["sess-paired", "one-time-token"],
     ].map(([sessionId, subject]) => ({ sessionId, subject }) as unknown as AuthClientSession);
-    const signedOut: string[] = [];
+    const signedOut: Array<[string, string | undefined]> = [];
     const auth = Layer.mock(EnvironmentAuth, {
       listPairingLinks: (input) =>
         Effect.succeed(
@@ -1491,7 +1491,7 @@ it.effect(
         ),
       revokePairingLink: (id) => Effect.sync(() => revoked.push(id) > 0),
       listSessions: () => Effect.succeed(sessions),
-      revokeSession: (id) => Effect.sync(() => signedOut.push(id) > 0),
+      revokeSession: (id, reason) => Effect.sync(() => signedOut.push([id, reason]) > 0),
     });
     return Effect.gen(function* () {
       yield* runRolesMigrations();
@@ -1554,7 +1554,7 @@ it.effect(
       assert.deepStrictEqual(member.roles, ["owner"]);
       assert.deepStrictEqual(revoked, ["B"]);
       // Only the other startup-link browser is signed out: the claimer, desktop app and CLI stay.
-      assert.deepStrictEqual(signedOut, ["sess-two"]);
+      assert.deepStrictEqual(signedOut, [["sess-two", "first_owner_claimed"]]);
 
       const { principal } = yield* rpc.whoami({}, admin);
       assert.isTrue(principal.globalOperator);

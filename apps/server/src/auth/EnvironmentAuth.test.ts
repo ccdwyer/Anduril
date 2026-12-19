@@ -1168,6 +1168,47 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("only explains a bound session's sign-out to a device with a fresh proof", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const key = makeDpopKey();
+        const { access_token: token } = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          undefined,
+          requestMetadata,
+          { proofKeyThumbprint: key.thumbprint },
+        );
+        const { sessionId } = yield* sessions.verify(token);
+        yield* serverAuth.revokeSession(sessionId, "first_owner_claimed");
+        const url = "/api/auth/session";
+        const state = (headers: Record<string, string>) =>
+          serverAuth.getSessionState({
+            method: "GET",
+            url,
+            cookies: {},
+            headers: { host: "localhost:3773", ...headers },
+          } as never);
+        const proof = key.sign({
+          method: "GET",
+          url: `http://localhost:3773${url}`,
+          token,
+          iat: Math.floor((yield* DateTime.now).epochMilliseconds / 1_000),
+        });
+        const headers = { authorization: `DPoP ${token}`, dpop: proof };
+        expect(yield* state({ authorization: `Bearer ${token}` })).not.toHaveProperty(
+          "revocationReason",
+        );
+        expect(yield* state(headers)).toMatchObject({
+          authenticated: false,
+          revocationReason: "first_owner_claimed",
+        });
+        expect(yield* state(headers)).not.toHaveProperty("revocationReason");
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

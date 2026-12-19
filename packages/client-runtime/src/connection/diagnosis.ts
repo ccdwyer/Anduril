@@ -11,6 +11,7 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import { firstOwnerSignOut } from "./errors.ts";
 import { presentConnectionState } from "./presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -119,6 +120,8 @@ function headline(
     case "session_expired":
       return resolve(msg`This device's session on ${{ host }} expired`);
     case "session_revoked":
+      if (failure?.revocationReason === "first_owner_claimed")
+        return resolve(msg("You were signed out"));
       return resolve(msg`This device's access to ${{ host }} was revoked`);
     case "missing_credential":
       return resolve(msg`Anduril on ${{ host }} did not receive this device's sign-in`);
@@ -230,6 +233,7 @@ function steps(
             ),
       ];
     case "session_revoked":
+      if (failure?.revocationReason === "first_owner_claimed") return [resolve(firstOwnerSignOut)];
       return [
         relayPath
           ? resolve(

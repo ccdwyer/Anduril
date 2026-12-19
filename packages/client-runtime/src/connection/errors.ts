@@ -21,6 +21,10 @@ import {
   ConnectionTransientError,
 } from "./model.ts";
 
+export const firstOwnerSignOut = msg(
+  "Someone else became this server's first Factory owner, so you were signed out. Ask the owner for an invitation or a new pairing link.",
+);
+
 export function profileMissingError(connectionId: string): ConnectionBlockedError {
   return new ConnectionBlockedError({
     reason: "configuration",
@@ -263,7 +267,12 @@ function mapEnvironmentAuthInvalidError(
   if (error.credentialFailureReason === "session_revoked") {
     return new ConnectionBlockedError({
       reason: "authentication",
-      ...translatableDetail(msg("The environment session was revoked.")),
+      ...translatableDetail(
+        error.revocationReason === "first_owner_claimed"
+          ? firstOwnerSignOut
+          : msg("The environment session was revoked."),
+      ),
+      ...(error.revocationReason ? { revocationReason: error.revocationReason } : {}),
       traceId: error.traceId,
       hop: "server",
       via,

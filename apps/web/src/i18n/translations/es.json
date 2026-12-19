@@ -2857,6 +2857,7 @@
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "ID de traza",
   "1a0b465bc6ae14a6": [["host"], " no respondió en ninguna de las rutas guardadas."],
+  "d037f865092040e2": "Otra persona se convirtió en la primera propietaria de Factory en este servidor, por lo que se cerró tu sesión. Pídele una invitación o un nuevo enlace de vinculación.",
   "f5ab5f07f6647836": ["El perfil de conexión ", ["connectionId"], " no está disponible."],
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
   "0158302ff02506a2": [
@@ -10527,6 +10528,7 @@
     ". Vuelve al inicio para elegir un proyecto o iniciar un hilo."
   ],
   "a76e3ae104cb075e": "Ir al inicio",
+  "28fcb5a2eaf7c412": "Emparejar con este entorno",
   "32f0bf2767460473": "Recargar app",
   "636ff2633ab8e813": "Usar el frontend incluido",
   "e1ee7933d7e81c9e": "Informe de error",
@@ -26587,6 +26589,7 @@
   "36fe056f9e13d36f": ["Desfijar ", ["label"]],
   "b71568956ab7ff02": ["Fijar ", ["label"]],
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "e38ee03daec3c8b4": "Se cerró tu sesión",
   "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
   "b89f73bc7dabcce4": [
     "Anduril en ",

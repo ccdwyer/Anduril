@@ -1,4 +1,5 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import { firstOwnerSignOut } from "./errors.ts";
+import type { AuthSessionRevocationReason, ServerConfig } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -31,6 +32,7 @@ export interface EnvironmentConnectionPresentation {
   readonly awaitingApproval?: true;
   /** The host itself refused this device's credential: it was revoked or signed out there. */
   readonly credentialRefused?: true;
+  readonly revocationReason?: AuthSessionRevocationReason;
 }
 
 /**
@@ -95,7 +97,12 @@ export function presentConnectionState(
         ...(state.lastFailure?.reason === "authentication" &&
         state.lastFailure.hop === "server" &&
         state.lastFailure.failureCause !== "clock_skew"
-          ? { credentialRefused: true as const }
+          ? {
+              credentialRefused: true as const,
+              ...(state.lastFailure.revocationReason
+                ? { revocationReason: state.lastFailure.revocationReason }
+                : {}),
+            }
           : {}),
       };
   }
@@ -156,10 +163,16 @@ export function connectionStatusTitle(
 }
 
 /** What a phone shows when the computer itself refused its credential, and how to recover. */
-export function credentialRefusedNotice(resolve: M = mSource): {
+export function credentialRefusedNotice(
+  resolve: M = mSource,
+  reason?: AuthSessionRevocationReason,
+): {
   readonly title: string;
   readonly detail: string;
 } {
+  if (reason === "first_owner_claimed") {
+    return { title: resolve(msg("You were signed out")), detail: resolve(firstOwnerSignOut) };
+  }
   return {
     title: resolve(msg("This computer no longer accepts this phone")),
     detail: resolve(
@@ -175,7 +188,8 @@ export function phoneConnectionStatusText(
   connection: EnvironmentConnectionPresentation,
   resolve: M = mSource,
 ): string {
-  if (connection.credentialRefused) return credentialRefusedNotice(resolve).title;
+  if (connection.credentialRefused)
+    return credentialRefusedNotice(resolve, connection.revocationReason).title;
   const error = connectionErrorText(connection, resolve);
   return connection.phase === "unsupported" && error !== null
     ? error

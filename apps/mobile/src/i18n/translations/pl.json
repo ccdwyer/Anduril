@@ -8201,6 +8201,7 @@
   "7ce5c72d71db3d27": "Błąd",
   "66185fb44d236449": "Identyfikator trace'a",
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
+  "d037f865092040e2": "Ktoś inny został pierwszym właścicielem Factory na tym serwerze, dlatego Cię wylogowano. Poproś tę osobę o zaproszenie lub nowy link do parowania.",
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "0158302ff02506a2": [
@@ -14921,6 +14922,7 @@
   "3b4b7b3a42fdd919": ["Odepnij ", ["title"]],
   "d026e4c5624bd14c": ["Przypnij ", ["title"]],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "e38ee03daec3c8b4": "Wylogowano Cię",
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
   "b89f73bc7dabcce4": ["Anduril na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "6bd586be49fea987": "Anduril Connect odrzuciło dowód logowania tego urządzenia",

@@ -110,7 +110,9 @@ export function EnvironmentConnectionNotice(props: {
   const awaitingApproval = connection.awaitingApproval === true;
   const retrying = connection.phase === "connecting" || connection.phase === "reconnecting";
   const traceId = connection.traceId;
-  const refused = connection.credentialRefused ? credentialRefusedNotice(m) : null;
+  const refused = connection.credentialRefused
+    ? credentialRefusedNotice(m, connection.revocationReason)
+    : null;
   return (
     <View
       layout={{

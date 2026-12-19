@@ -116,7 +116,7 @@ const make = Effect.gen(function* () {
             candidate.sessionId !== claimer,
         ),
         // One session at a time: a browser's device key may also hold the claimer's session.
-        (candidate) => environmentAuth.revokeSession(candidate.sessionId),
+        (candidate) => environmentAuth.revokeSession(candidate.sessionId, "first_owner_claimed"),
         { discard: true },
       );
     },

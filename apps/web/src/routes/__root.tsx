@@ -1,3 +1,5 @@
+import { firstOwnerSignOut } from "@t3tools/client-runtime/connection";
+import { usePrimaryEnvironment } from "../state/environments";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -172,6 +174,24 @@ function RootRouteView() {
   );
 }
 
+function PrimarySessionNotice() {
+  const primary = usePrimaryEnvironment();
+  const m = useMessages();
+  if (primary?.connection.revocationReason !== "first_owner_claimed") return null;
+  return (
+    <div role="alert" className="fixed inset-x-0 top-0 z-50 flex justify-center p-4">
+      <div className="max-w-md rounded-lg border bg-background p-4 text-sm shadow-lg">
+        <p>{m(firstOwnerSignOut)}</p>
+        <div className="mt-3">
+          <Button size="sm" onClick={() => window.location.assign("/pair")}>
+            <T>Pair with this environment</T>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { authGateState } = Route.useRouteContext();
@@ -241,6 +261,7 @@ function RootRouteBranch() {
   return (
     <>
       <ChatGptWelcomeCoordinator />
+      {primaryEnvironmentAuthenticated ? <PrimarySessionNotice /> : null}
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (

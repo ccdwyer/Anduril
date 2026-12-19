@@ -7458,6 +7458,7 @@
   "7ce5c72d71db3d27": "Erro",
   "66185fb44d236449": "ID de rastreamento",
   "1a0b465bc6ae14a6": [["host"], " não respondeu em nenhuma rota salva."],
+  "d037f865092040e2": "Outra pessoa se tornou a primeira proprietária do Factory neste servidor, por isso sua sessão foi encerrada. Peça a ela um convite ou um novo link de pareamento.",
   "f5ab5f07f6647836": ["O perfil de conexão ", ["connectionId"], " não está disponível."],
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
   "0158302ff02506a2": [
@@ -13841,6 +13842,7 @@
   "3b4b7b3a42fdd919": ["Desafixar ", ["title"]],
   "d026e4c5624bd14c": ["Fixar ", ["title"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "e38ee03daec3c8b4": "Sua sessão foi encerrada",
   "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
   "b89f73bc7dabcce4": ["O Anduril em ", ["host"], " não recebeu o login deste dispositivo"],
   "6bd586be49fea987": "O Anduril Connect rejeitou a prova de login deste dispositivo",

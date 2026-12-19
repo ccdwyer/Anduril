@@ -104,7 +104,9 @@ export function EnvironmentConnectionNotice(props: {
   const m = useMessages();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
-  const refused = props.connection.credentialRefused ? credentialRefusedNotice(m) : null;
+  const refused = props.connection.credentialRefused
+    ? credentialRefusedNotice(m, props.connection.revocationReason)
+    : null;
 
   return (
     <View className="flex-1 items-center justify-center px-8">

@@ -162,6 +162,25 @@ describe("connection presentation", () => {
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
   });
 
+  it("explains a first-owner sign-out on the phone after connection is blocked", () => {
+    const connection = presentConnectionState(
+      supervisorState({
+        phase: "blocked",
+        lastFailure: new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "Session revoked",
+          hop: "server",
+          failureCause: "session_revoked",
+          revocationReason: "first_owner_claimed",
+        }),
+      }),
+    );
+    expect(phoneConnectionStatusText(connection)).toBe("You were signed out");
+    expect(credentialRefusedNotice(undefined, connection.revocationReason).detail).toContain(
+      "Ask the owner for an invitation or a new pairing link",
+    );
+  });
+
   it("marks a credential the host refused, and nothing else, as refused by the host", () => {
     const refused = presentConnectionState(
       supervisorState({

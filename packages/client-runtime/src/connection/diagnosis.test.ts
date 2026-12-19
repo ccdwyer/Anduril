@@ -151,6 +151,25 @@ describe("presentConnectionDiagnosis", () => {
     expect(revoked?.steps.join(" ")).toContain("access to Mac mini was revoked");
     expect(revoked?.facts).toContainEqual(["Cause", "session_revoked"]);
 
+    const claimed = diagnose(
+      backoff(
+        mapRemoteEnvironmentError(
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            credentialFailureReason: "session_revoked",
+            revocationReason: "first_owner_claimed",
+            traceId: "trace-claimed",
+          }),
+          "direct",
+        ),
+      ),
+      "direct",
+    );
+    expect(claimed?.headline).toBe("You were signed out");
+    expect(claimed?.steps.join(" ")).toContain("first Factory owner");
+    expect(claimed?.steps.join(" ")).toContain("invitation or a new pairing link");
+
     const missing = diagnose(
       backoff(
         mapRemoteEnvironmentError(
