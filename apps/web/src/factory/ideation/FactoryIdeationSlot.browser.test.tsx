@@ -49,6 +49,7 @@ const fixture = vi.hoisted(() => ({
   accept: vi.fn(),
   approve: vi.fn(),
   submitAccess: "role_required",
+  phones: undefined as string[] | undefined,
   mobileVerifiers: undefined as Record<"ios" | "android", string | null> | undefined,
   queue: vi.fn(),
 }));
@@ -102,6 +103,9 @@ vi.mock("../../state/query", () => ({
             access: fixture.submitAccess,
           },
           requestAccess: fixture.requestAccess,
+          ...(fixture.phones
+            ? { projectProducts: { choice: "phone", phones: fixture.phones, updatedAtMs: 1 } }
+            : {}),
           ...(fixture.mobileVerifiers ? { mobileVerifiers: fixture.mobileVerifiers } : {}),
         },
       };
@@ -1812,6 +1816,26 @@ it("sends only explicit answers and fills blanks without replacing custom wordin
   await screen.getByTestId("use-all-recommendations-btn").click();
   await expect.element(screen.getByTestId("question-input-title")).toHaveValue("My title");
   await expect.element(screen.getByTestId("question-input-subtitle")).toHaveValue("Suggested");
+});
+
+it("starts a new phone brief on the only configured app and never guesses between two", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "not_found";
+  fixture.mobileVerifiers = { ios: null, android: "missing" };
+  fixture.phones = ["ios"];
+  try {
+    await using screen = await render(slot());
+    expect(screen.getByRole("radio", { name: "iOS" }).element()).toBeChecked();
+    fixture.phones = ["ios", "android"];
+    fixture.mobileVerifiers.android = null;
+    await screen.rerender(slot());
+    for (const name of ["Web", "iOS", "Android"])
+      expect(screen.getByRole("radio", { name }).element()).not.toBeChecked();
+  } finally {
+    fixture.phones = undefined;
+    fixture.mobileVerifiers = undefined;
+    fixture.failure = "";
+  }
 });
 
 it("makes the PM choose the app when the project verifies a mobile app, never assuming web", async () => {

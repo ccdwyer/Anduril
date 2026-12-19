@@ -31,6 +31,7 @@ import {
   readMobileVerifier,
   readMobileVerifierBindings,
 } from "../intake/manual/MobileVerifierReadiness.ts";
+import { readProjectProducts } from "./ProjectProducts.ts";
 import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
 import type { C1ClaimSession, C1RpcSession } from "../fleet/FleetGateways.ts";
 import { ProjectRoleError } from "./ProjectRolePort.ts";
@@ -186,6 +187,21 @@ const make = Effect.gen(function* () {
       return principal;
     });
     const initial = yield* checkMember;
+    const projectProducts =
+      input.readinessFor !== undefined || input.submissionFor !== undefined
+        ? yield* readProjectProducts(input.projectId, sql).pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Failed to read project settings", { cause }),
+            ),
+            Effect.mapError(
+              () =>
+                new ProjectRoleError({
+                  reason: "store",
+                  message: "Could not read project settings.",
+                }),
+            ),
+          )
+        : undefined;
     const mobileVerifiers =
       input.readinessFor !== undefined || input.submissionFor !== undefined
         ? {
@@ -239,8 +255,13 @@ const make = Effect.gen(function* () {
         fs,
         validateRepository,
         providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
+        projectProducts?.choice,
+        mobileVerifierBindings.length > 0,
       );
-      const browserReady = readiness.webVerifier ? yield* checkBoardBrowser : undefined;
+      const browserReady =
+        projectProducts?.choice !== "phone" && readiness.webVerifier
+          ? yield* checkBoardBrowser
+          : undefined;
       const proofStorage = yield* checkProofStorage;
       // Workflow and storage checks can outlive the signed-in member's project role.
       const principal = yield* checkMember;
@@ -256,6 +277,7 @@ const make = Effect.gen(function* () {
         session.scopes.includes(AuthEnvironmentMaintainScope);
       return {
         members,
+        ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         requestAccess: { steer: yield* permission(principal, "steer"), approve },
         ...(submitterId !== undefined ? { submitterId } : {}),
@@ -292,6 +314,7 @@ const make = Effect.gen(function* () {
       yield* checkMember;
       return {
         members,
+        ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         requestAccess,
         submission: { actorId: initial.actorId, projectId: input.projectId, access },

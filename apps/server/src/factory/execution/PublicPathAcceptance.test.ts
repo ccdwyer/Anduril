@@ -19,6 +19,7 @@ import {
   type FactoryExecutionGetCandidateManifestResult,
   type FactoryExecutionGetRunTraceResult,
   FactoryIntakeError,
+  FACTORY_PRODUCTS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
   FactoryRequestId,
   FactoryRunId,
@@ -1258,6 +1259,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   assert.deepStrictEqual(readiness, {
     projectId,
     actorId: principal.actorId,
+    suggestedProducts: "web",
     workflowVersion: null,
     webBuild: "missing",
     ...(scenario === "isolation-at-start" ? { isolationProblem } : {}),
@@ -3450,7 +3452,7 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
   "holds a web build without charging a turn for %s",
   (scenario, { task }) =>
     Effect.gen(function* () {
-      const { server, submit } = yield* setup(scenario, task.meta);
+      const { server, submit, admin } = yield* setup(scenario, task.meta);
       const check = Effect.gen(function* () {
         const response = yield* HttpClient.execute(
           HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
@@ -3466,6 +3468,25 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
         assert.propertyVal(result, "isolationProblem", isolationProblem);
         assert.notProperty(result, "webToolProblem");
       } else assert.propertyVal(result, "webToolProblem", "vite");
+      const { binding } = yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: null,
+        config: { choice: "phone" },
+      });
+      const phone = yield* check;
+      assert.notProperty(phone, "webToolProblem");
+      assert.notProperty(phone, "browserReady");
+      const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
+        projectId,
+        readinessFor: SteeringAuthorId.make(owner),
+      });
+      assert.notProperty(readiness, "webToolProblem");
+      assert.notProperty(readiness, "browserReady");
+      if (scenario === "isolation-at-start") {
+        assert.propertyVal(phone, "isolationProblem", isolationProblem);
+        assert.strictEqual(readiness?.isolationProblem, isolationProblem);
+      }
       const { accepted } = yield* submit("Secure checkout");
       yield* Deferred.await(server.admissionFailed);
       assert.isEmpty(server.providerReceipts());
@@ -3486,6 +3507,13 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
         }
         return;
       }
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: binding.updatedAtMs,
+        config: { choice: "web" },
+      });
+      assert.propertyVal(yield* check, "webToolProblem", "vite");
       NodeFS.writeFileSync(
         NodePath.join(server.home, "bin", "vite"),
         '#!/bin/sh\nif [ "$1" = "--version" ]; then test "$#" = 1 && test ! -e build.mjs; exit $?; fi\nexec node build.mjs\n',

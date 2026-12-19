@@ -83,6 +83,8 @@ const state = vi.hoisted(() => ({
   setupActor: "alice",
   workflowVersion: null as number | "unavailable" | null,
   webBuild: "missing" as string,
+  products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
+  suggestion: undefined as string | null | undefined,
   mobileVerifierBindings: [] as string[],
   mobile: { ios: "server", android: "missing" } as Record<"ios" | "android", string | null>,
   mobileBindings: [] as object[],
@@ -168,6 +170,8 @@ function setup(role = "owner") {
   state.setupActor = "alice";
   state.workflowVersion = null;
   state.webBuild = "missing";
+  state.products = undefined;
+  state.suggestion = undefined;
   state.mobileVerifierBindings = [];
   state.mobile = { ios: "server", android: "missing" };
   state.mobileBindings = [];
@@ -340,6 +344,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               query === "workspace-submission"
             ? {
                 canBecomeOwner: state.offer,
+                projectProducts: state.products,
                 mobileVerifiers: state.mobile,
                 members: [
                   {
@@ -362,6 +367,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         actorId: state.setupActor,
                         workflowVersion: state.workflowVersion,
                         webBuild: state.webBuild,
+                        suggestedProducts: state.suggestion,
                         mobileVerifierBindings: state.mobileVerifierBindings,
                         webBindingUpdatedAtMs: state.webBuild === "missing" ? undefined : 7,
                         webBuildIssue: state.issue || undefined,
@@ -1322,6 +1328,61 @@ it("opens repository setup for the current owner from the intake link", async ()
   state.role = "pm";
   await act(state.change);
   expect(row?.textContent).not.toContain("Repository controls");
+});
+
+it("keeps an existing website setup without asking the owner to choose", async () => {
+  readyProject();
+  state.suggestion = "phone";
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  expect(screen.getByText("What does this project make?").query()).toBeNull();
+  expect(screen.container.querySelector("#factory-web-verifier")).not.toBeNull();
+  expect(screen.container.querySelector("#factory-phone-verifier")).toBeNull();
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("keeps a phone suggestion unsaved and asks for both checks only after an owner chooses Both", async () => {
+  setup();
+  state.suggestion = "phone";
+  state.mobile = { ios: null, android: "missing" };
+  state.browserReady = false;
+  state.save.mockImplementation((_registry, _environment, input) => {
+    state.products = { choice: input.config.choice, phones: ["ios"], updatedAtMs: 10 };
+    return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 10 } }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  expect(screen.getByRole("radio", { name: "Phone app" }).element()).toBeChecked();
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await screen.rerender(setupBoard());
+  expect(screen.container.querySelector("#factory-web-verifier")).toBeNull();
+  expect(screen.container.querySelector("#factory-web-preview")).toBeNull();
+  expect(screen.container.querySelector("#factory-phone-verifier")?.textContent).toContain(
+    "have not been checked",
+  );
+  expect(
+    screen.getByRole("button", { name: "Publish recommended workflow" }).query(),
+  ).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Change", exact: true }));
+  await userEvent.click(screen.getByRole("radio", { name: "Both" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await screen.rerender(setupBoard());
+  expect(state.save.mock.calls.at(-1)?.[2]).toMatchObject({
+    config: { choice: "both" },
+    expectedUpdatedAtMs: 10,
+  });
+  expect(screen.container.querySelector("#factory-web-verifier")).not.toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Finish the browser check" }).element().getAttribute("href"),
+  ).toContain("#factory-web-verifier");
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
+  state.browserReady = true;
+  state.webBuild = "configured";
+  state.mobile.ios = "disabled";
+  await act(state.change);
+  expect(
+    screen.getByRole("link", { name: "Finish the phone check" }).element().getAttribute("href"),
+  ).toContain("#factory-phone-verifier");
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
 });
 
 it.each([

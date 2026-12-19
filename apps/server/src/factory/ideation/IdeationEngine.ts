@@ -29,6 +29,7 @@ import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { describePlanProblem, validateFeaturePlan } from "../features/FeaturePlan.ts";
+import { readProjectProducts } from "../roles/ProjectProducts.ts";
 import { choosePlatformMessage, mobileChoices } from "./IdeationPlatforms.ts";
 
 import {
@@ -2113,13 +2114,28 @@ const make = Effect.gen(function* () {
       });
     }
     // A project that verifies a mobile app never gets web-only criteria by default.
-    const choices = input.platform ? [] : yield* mobileChoices(started.projectId, sql);
+    const products =
+      !input.platform &&
+      !input.reviseFrom &&
+      started.currentVersion === 0 &&
+      !started.questions.length
+        ? yield* readProjectProducts(started.projectId, sql).pipe(Effect.mapError(mapSqlError))
+        : undefined;
+    const phone = products?.choice === "phone" ? products.phones : undefined;
+    if (phone && phone.length !== 1)
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: phone.length
+          ? "Choose iOS or Android for this change."
+          : "Ask a project owner to set up an iOS or Android check on the Board.",
+      });
+    const choices = input.platform || phone ? [] : yield* mobileChoices(started.projectId, sql);
     if (choices.length > 0)
       return yield* new IdeationError({
         reason: "invalid_input",
         message: choosePlatformMessage(choices),
       });
-    const platform = input.platform ?? "web";
+    const platform = input.platform ?? phone?.[0] ?? "web";
     const sessionId = started.sessionId;
     let revision = started.intentRevision;
     if (input.reviseFrom !== undefined) {
