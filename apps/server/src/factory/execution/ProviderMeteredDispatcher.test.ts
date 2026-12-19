@@ -2130,6 +2130,95 @@ describe("ProviderMeteredDispatcher", () => {
       }),
   );
 
+  it.effect.each(
+    ["replace", "remove"].flatMap((change) =>
+      [true, false].flatMap((restart) =>
+        [true, false].map((cached) => ({ change, restart, cached })),
+      ),
+    ),
+  )(
+    "keeps the reserved administrator tariff on $change (restart=$restart, cached usage=$cached)",
+    ({ change, restart, cached }) => {
+      const recorded: MockBudgetState["recorded"] = [];
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const budget = makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 1 });
+      const receipt = {
+        threadId: "thread",
+        turnId: "turn",
+        status: "completed" as const,
+        text: "done",
+        ...(cached
+          ? { usage: { inputTokens: 100_000, cachedInputTokens: 40_000, outputTokens: 5_000 } }
+          : {}),
+      };
+      let launches = 0;
+      return Effect.gen(function* () {
+        yield* runExecutionLedgerMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO factory_model_prices VALUES ('codex','custom',4,1,20,0,7)`;
+        const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+          dispatchTurn: (request) =>
+            Effect.gen(function* () {
+              launches++;
+              yield* request.onAccepted!("thread", "turn");
+              yield* (
+                change === "remove"
+                  ? sql`DELETE FROM factory_model_prices`
+                  : sql`UPDATE factory_model_prices SET input=8,cached=2,output=40,updated_at_ms=8`
+              ).pipe(Effect.orDie);
+              if (restart) return yield* Effect.die("crash after acceptance");
+              return receipt;
+            }),
+          readAcceptedTurn: () => Effect.succeed(receipt),
+        });
+        const run = () =>
+          Effect.gen(function* () {
+            const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+            yield* dispatcher.reconcileDispatches();
+            return yield* dispatcher.dispatchStep({
+              correlationId: "corr",
+              projectId: ProjectId.make("project"),
+              requestId: FactoryRequestId.make("request"),
+              nodeId: "build",
+              stepId: "build",
+              attemptId: "attempt",
+              providerFamily: "codex",
+              model: "custom",
+              prompt: "build",
+            });
+          }).pipe(
+            Effect.provide(
+              ProviderMeteredDispatcher.layerWithState().pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+                    budget,
+                    transport,
+                  ),
+                ),
+              ),
+            ),
+          );
+        if (restart) {
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(run())));
+          assert.isEmpty(recorded);
+        }
+        const result = yield* run();
+        const expected = cached ? 0.38 : 0.25;
+        assert.strictEqual(launches, 1);
+        assert.strictEqual(result.costUsd, expected);
+        assert.deepStrictEqual(
+          recorded.map((delta) => delta.costUsdDelta),
+          [expected],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT cost_usd, debit_pending, json_extract(tariff_json,'$.tariffVersion') AS version FROM factory_dispatch_outbox`,
+          [{ cost_usd: expected, debit_pending: 0, version: "administrator-7" }],
+        );
+      }).pipe(Effect.provide(sqlite));
+    },
+  );
+
   it.effect(
     "settles an interrupted dispatch at the rate reserved before the provider accepted it",
     () => {

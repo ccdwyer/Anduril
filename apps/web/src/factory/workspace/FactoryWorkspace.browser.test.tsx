@@ -3013,6 +3013,8 @@ it("lets an administrator enter a missing server price without changing the defa
   await screen.getByLabelText("Cached input").fill("9");
   await screen.getByLabelText("Output", { exact: true }).fill("40");
   await expect.element(save).toBeDisabled();
+  await screen.getByLabelText("Cached input").fill("0.00001");
+  await expect.element(save).toBeDisabled();
   await screen.getByLabelText("Cached input").fill("0.4");
   await save.click();
   expect(state.save.mock.calls.at(-1)?.[2]).toEqual({
@@ -3023,3 +3025,44 @@ it("lets an administrator enter a missing server price without changing the defa
     price: { inputUsdPer1M: 8, cachedInputUsdPer1M: 0.4, outputUsdPer1M: 40 },
   });
 });
+
+it.each([true, false])(
+  "shows the effective price and saved override state (override=%s)",
+  async (active) => {
+    setup();
+    state.maintain = true;
+    state.modelChoices = [
+      {
+        providerFamily: "codex",
+        model: "new-model",
+        label: "New",
+        priced: true,
+        builtInPrice: { inputUsdPer1M: 8, cachedInputUsdPer1M: 0.4, outputUsdPer1M: 40 },
+        suppliedPrice: {
+          inputUsdPer1M: 2,
+          cachedInputUsdPer1M: 0.2,
+          outputUsdPer1M: 6,
+          updatedAtMs: 1,
+          overrideBuiltIn: active,
+        },
+      },
+    ];
+    await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+    await screen.getByText("Manage model prices for this server").click();
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Replace the built-in price for all projects",
+    });
+    if (active) {
+      await expect.element(checkbox).toBeChecked();
+      await expect.element(screen.getByLabelText("Input", { exact: true })).toHaveValue(2);
+      await expect.element(screen.getByRole("button", { name: "Save price" })).toBeEnabled();
+      return;
+    }
+    await expect.element(checkbox).not.toBeChecked();
+    await expect.element(screen.getByText(/Not in use/)).toBeVisible();
+    await expect.element(screen.getByLabelText("Input", { exact: true })).toHaveValue(8);
+    await expect.element(screen.getByLabelText("Cached input")).toHaveValue(0.4);
+    await expect.element(screen.getByLabelText("Output", { exact: true })).toHaveValue(40);
+    await expect.element(screen.getByRole("button", { name: "Save price" })).toBeDisabled();
+  },
+);

@@ -351,6 +351,14 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   },
 ];
 
+// Without usage, administrator rates must cover at least the highest built-in
+// estimate relative to the sum of the input and output rates.
+const fallbackRatio = Math.max(
+  ...PINNED_PROVIDER_TARIFFS.map(
+    (rate) => rate.fallbackTurnEstimateUsd / (rate.inputUsdPer1M + rate.outputUsdPer1M),
+  ),
+);
+
 type TokenCounts = {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -445,8 +453,7 @@ export const modelPricing = (
           inputUsdPer1M: row.input,
           cachedInputUsdPer1M: row.cached,
           outputUsdPer1M: row.output,
-          // Without usage, estimate one thousand input and one thousand output tokens.
-          fallbackTurnEstimateUsd: (row.input + row.output) / 1000,
+          fallbackTurnEstimateUsd: (row.input + row.output) * fallbackRatio,
         }
       : null;
   return { tariff, builtIn, supplied, version: `administrator-${supplied.updatedAtMs}` };
@@ -865,12 +872,12 @@ const unresolvedOutcome = (
       });
 
 const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
-  options: ProviderMeteredDispatcherOptions = {},
+  options: ProviderMeteredDispatcherOptions,
+  ambientSql: Option.Option<SqlClient.SqlClient>,
 ) {
   const ledger = yield* ExecutionLedgerStore;
   const budget = yield* BudgetEnforcementPort;
   const transport = yield* AgentTurnTransportPort;
-  const ambientSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const projectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const ambientWorktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
   const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
@@ -2412,13 +2419,23 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   });
 });
 
+export const layerWithState = (options: ProviderMeteredDispatcherOptions = {}) =>
+  Layer.effect(
+    ProviderMeteredDispatcher,
+    Effect.flatMap(SqlClient.SqlClient, (sql) => make(options, Option.some(sql))),
+  );
+
 export const layerWith = (
   options: ProviderMeteredDispatcherOptions = {},
 ): Layer.Layer<
   ProviderMeteredDispatcher,
   never,
   ExecutionLedgerStore | BudgetEnforcementPort | AgentTurnTransportPort
-> => Layer.effect(ProviderMeteredDispatcher, make(options));
+> =>
+  Layer.effect(
+    ProviderMeteredDispatcher,
+    Effect.flatMap(Effect.serviceOption(SqlClient.SqlClient), (sql) => make(options, sql)),
+  );
 
 export const layer: Layer.Layer<
   ProviderMeteredDispatcher,

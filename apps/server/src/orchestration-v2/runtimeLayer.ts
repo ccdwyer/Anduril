@@ -677,7 +677,7 @@ const layerFactoryWorktreeCoordinator = WorktreeSessionCoordinator.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryExecutionLedger, layerFactoryC1, layerFactoryIdeation)),
 );
 const layerFactoryExecutionDispatchers = Layer.mergeAll(
-  ProviderMeteredDispatcher.layer.pipe(
+  ProviderMeteredDispatcher.layerWithState().pipe(
     Layer.provide(
       Layer.mergeAll(
         layerFactoryExecutionLedger,

@@ -234,7 +234,7 @@ export const layerWith = (
 
   const layerMeteredDispatcher =
     options.meteredDispatcher !== undefined || options.agentTurnTransport !== undefined
-      ? ProviderMeteredDispatcher.layerWith(options.meteredDispatcher).pipe(
+      ? ProviderMeteredDispatcher.layerWithState(options.meteredDispatcher).pipe(
           Layer.provide(Layer.mergeAll(layerLedger, layerAgentTransport)),
         )
       : Layer.unwrap(
@@ -242,7 +242,7 @@ export const layerWith = (
             Effect.map((opt) =>
               Option.isSome(opt)
                 ? Layer.succeed(ProviderMeteredDispatcher.ProviderMeteredDispatcher, opt.value)
-                : ProviderMeteredDispatcher.layer.pipe(
+                : ProviderMeteredDispatcher.layerWithState().pipe(
                     Layer.provide(Layer.mergeAll(layerLedger, layerAgentTransport)),
                   ),
             ),

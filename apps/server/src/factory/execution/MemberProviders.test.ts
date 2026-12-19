@@ -49,6 +49,8 @@ import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
 import { makeLiveAgentTurnTransportLayer } from "./ExecutionRuntime.ts";
 import {
   allowsMemberProviderReservation,
+  builderModelChoices,
+  matchesMeteredModel,
   defaultModelProblem,
   explainNoProvider,
   selectLocalProvider,
@@ -143,6 +145,54 @@ const prepare = Effect.gen(function* () {
 });
 
 describe("member provider routing", () => {
+  it.effect("prices the exact Claude choice even when the receipt omits [1m]", () => {
+    const base = "claude-opus-5-5";
+    const variant = base + "[1m]";
+    const choices = builderModelChoices([
+      {
+        ...provider("claude"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        models: [base, variant].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+      },
+    ]);
+    const transport = Layer.succeed(AgentTurnTransportPort, {
+      dispatchTurn: ({ model }) =>
+        Effect.succeed({
+          threadId: model,
+          turnId: model,
+          text: "done",
+          status: "completed" as const,
+          usage: { inputTokens: 1000, outputTokens: 0 },
+        }),
+    });
+    return Effect.gen(function* () {
+      yield* runExecutionLedgerMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_model_prices VALUES ('claude',${variant},9,1,30,1,1)`;
+      const dispatcher = yield* ProviderMeteredDispatcher;
+      assert.isTrue(matchesMeteredModel(variant, base));
+      assert.deepStrictEqual(
+        choices.map((choice) => choice.model),
+        [base, variant],
+      );
+      for (const choice of choices) {
+        const result = yield* dispatcher.dispatchStep({
+          ...req,
+          projectId,
+          requestId,
+          ...choice,
+          attemptId: choice.model,
+        });
+        assert.strictEqual(result.costUsd, choice.model === variant ? 0.009 : 0.004);
+      }
+    }).pipe(Effect.provide(dispatcherLayer.pipe(Layer.provide(transport), Layer.provideMerge(db))));
+  });
+
   it.effect.each([
     "timeout",
     "stalled",
@@ -1022,7 +1072,7 @@ describe("member provider routing", () => {
         "failed queued",
       ].includes(state);
       const estimate = state === "started" || state === "failed unknown";
-      assert.strictEqual(settled.costUsd, unclaimed ? 0 : estimate ? 0.05 : 0.00015);
+      assert.strictEqual(settled.costUsd, unclaimed ? 0 : estimate ? 0.05 : 0.000125);
       if (unclaimed) {
         assert.strictEqual(settled.durationMs, 0);
         assert.include(settled.usage, { cancelledBeforePickup: true });
@@ -1198,7 +1248,7 @@ describe("member provider routing", () => {
           return;
         }
         assert.strictEqual(settled.status, "failed");
-        assert.strictEqual(settled.costUsd, 0.0006);
+        assert.strictEqual(settled.costUsd, 0.00075);
         assert.isFalse(settled.debitPending);
       }).pipe(
         Effect.provide(

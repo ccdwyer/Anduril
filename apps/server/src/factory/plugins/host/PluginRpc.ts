@@ -218,7 +218,24 @@ const make = Effect.gen(function* () {
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedRegistry = yield* Effect.serviceOption(ProviderRegistry);
   const constructedQueue = yield* Effect.serviceOption(QueueClient);
+
+  const offeredBuilder = Effect.fn("PluginRpc.offeredBuilder")(function* ({
+    providerFamily,
+    model,
+  }: FactoryBuilderModelConfig) {
+    const registry = Option.orElse(
+      yield* Effect.serviceOption(ProviderRegistry),
+      () => constructedRegistry,
+    );
+    return (
+      Option.isNone(registry) ||
+      builderModelChoices(yield* registry.value.getProviders).some(
+        (choice) => choice.providerFamily === providerFamily && choice.model === model,
+      )
+    );
+  });
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -571,8 +588,6 @@ const make = Effect.gen(function* () {
       });
     if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN) {
       const config = isBuilderModelConfig(input.config) ? input.config : null;
-      const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
-      const choices = registry ? builderModelChoices(yield* registry.getProviders) : null;
       const prices =
         config && Option.isSome(sqlOpt)
           ? yield* readModelPrices(sqlOpt.value, config).pipe(Effect.orElseSucceed(() => null))
@@ -582,11 +597,7 @@ const make = Effect.gen(function* () {
         !config ||
         !prices ||
         !modelPricing(config.providerFamily, config.model, prices).tariff ||
-        (choices &&
-          !choices.some(
-            (choice) =>
-              choice.providerFamily === config.providerFamily && choice.model === config.model,
-          ))
+        !(yield* offeredBuilder(config))
       )
         return yield* new FactoryPluginError({
           reason: "invalid_config",
@@ -801,6 +812,11 @@ const make = Effect.gen(function* () {
       });
       if (Option.isNone(audit)) return yield* failed;
       const { model, providerFamily, price, overrideBuiltIn, expectedUpdatedAtMs } = input;
+      if (price && !(yield* offeredBuilder(input)))
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "Choose a model currently offered in project setup.",
+        });
       const builtIn = lookupModelTariff(providerFamily, model);
       if (
         !isModelPriceInput(input) ||
@@ -939,6 +955,34 @@ const make = Effect.gen(function* () {
         Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
         () => sql,
       );
+      // A crash may have left recorded jobs waiting. Drain only those IDs before
+      // enabling, outside the state transaction. The version check fences stale saves.
+      const enablingServer = input.scope === "server" ? input.allowed : input.allowServer;
+      if (enablingServer || (input.scope === "project" && input.enabled)) {
+        yield* Effect.gen(function* () {
+          const waiting = yield* queuedBuildIds(enablingServer ? null : input.projectId);
+          for (let i = 0; i < waiting.length; i += 500) {
+            const recorded = yield* sql<{
+              job_id: string;
+            }>`SELECT job_id FROM factory_builds_cancelled_jobs WHERE job_id IN ${sql.in(waiting.slice(i, i + 500))}`;
+            if (recorded.length) yield* cancelQueuedBuilds(recorded.map((row) => row.job_id));
+          }
+        }).pipe(
+          Effect.provideService(SqlClient.SqlClient, queue),
+          Effect.timeout("2 seconds"),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not clear cancelled builds", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new FactoryPluginError({
+                reason: "store",
+                message:
+                  "Could not clear cancelled builds. Check the queue connection and try again.",
+              }),
+          ),
+        );
+      }
       let cancel: {
         projectId: ProjectId | null;
         reason: "server_not_allowed" | "project_off";
@@ -999,6 +1043,7 @@ const make = Effect.gen(function* () {
         const ids = cancel
           ? yield* queuedBuildIds(cancel.projectId).pipe(
               Effect.provideService(SqlClient.SqlClient, queue),
+              Effect.timeout("2 seconds"),
               Effect.catchCause((cause) =>
                 Effect.logWarning("Could not list waiting builds", { cause }).pipe(Effect.as([])),
               ),
@@ -1023,12 +1068,14 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
-      yield* cancelQueuedBuilds(result.ids).pipe(
-        Effect.provideService(SqlClient.SqlClient, queue),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to cancel waiting builds", { cause }),
-        ),
-      );
+      if (result.ids.length)
+        yield* cancelQueuedBuilds(result.ids).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.provideService(SqlClient.SqlClient, queue),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to cancel waiting builds", { cause }),
+          ),
+        );
       return { serverAllowed: result.serverAllowed, enabled: result.enabled };
     },
   );
