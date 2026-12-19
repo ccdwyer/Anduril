@@ -110,6 +110,7 @@ export interface RevertRunRpcInput {
 }
 
 export interface ServerProjectWorkspaceBinding {
+  readonly requiresConfirmation?: boolean;
   readonly repo?: string | null;
   readonly repoPath?: string | null;
   readonly worktreeRoot?: string | null;
@@ -183,6 +184,10 @@ export class ExecutionRpc extends Context.Service<
       },
       ExecutionRpcError
     >;
+    readonly addLocal: (
+      input: DeliverMergedPrRpcInput,
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly correlation: ExecutionCorrelationRecord }, ExecutionRpcError>;
     readonly openPr: (
       input: DeliverMergedPrRpcInput,
       session: ProjectRoleSession,
@@ -405,6 +410,10 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       action: "read_request",
     });
 
+    const binding =
+      !correlation.repo && !correlation.prNumber && options.resolveProjectWorkspace
+        ? yield* options.resolveProjectWorkspace(correlation.projectId)
+        : null;
     // Only a rollback of the delivery as merged now belongs to it; the board applies the same match.
     const revert =
       correlation.status === "merged" && !correlation.pendingDelivery
@@ -415,7 +424,10 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
           )
         : null;
     return {
-      correlation,
+      correlation:
+        binding?.repo && !correlation.localDelivery
+          ? { ...correlation, repo: binding.repo }
+          : correlation,
       revert:
         revert &&
         revert.sourceMergeSha === correlation.mergeCommitSha &&
@@ -730,6 +742,63 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       });
     }
   });
+
+  const addLocal: ExecutionRpc["Service"]["addLocal"] = Effect.fn("ExecutionRpc.addLocal")(
+    function* (input, session) {
+      const { correlation } = yield* getCorrelation(
+        { correlationId: input.correlationId },
+        session,
+      );
+      const principal = yield* resolveAuthenticatedActor(session);
+      const checkAccess = Effect.fn("ExecutionRpc.checkLocalAccess")(function* (
+        current: ExecutionCorrelationRecord,
+      ) {
+        const denied = new GitHubPrDeliveryError({
+          reason: "eligibility_failed",
+          message: "Access or project settings changed. Refresh the project and review the build.",
+        });
+        const binding = options.resolveProjectWorkspace
+          ? yield* options.resolveProjectWorkspace(current.projectId)
+          : null;
+        if (
+          !binding ||
+          binding.requiresConfirmation ||
+          binding.repo ||
+          current.repo ||
+          current.projectId !== correlation.projectId ||
+          current.requestId !== correlation.requestId ||
+          !current.repoPath ||
+          binding.repoPath !== current.repoPath ||
+          binding.baseBranch !== current.baseBranch ||
+          current.baseBranch !== input.baseBranch ||
+          current.repoPath !== correlation.repoPath ||
+          (current.worktreeRoot && binding.worktreeRoot !== current.worktreeRoot)
+        )
+          return yield* denied;
+        const actor = yield* assertProjectAndRequestAccess({
+          session,
+          projectId: current.projectId,
+          requestId: current.requestId,
+          action: "approve",
+        }).pipe(Effect.mapError(() => denied));
+        if (actor.actorId !== principal.actorId) return yield* denied;
+        yield* assertMergeRole(input.decisionId, actor, current.projectId).pipe(
+          Effect.mapError(() => denied),
+        );
+      });
+      yield* checkAccess(correlation).pipe(Effect.mapError(deliveryError));
+      yield* prDelivery
+        .addLocal({
+          ...input,
+          repo: "",
+          baseBranch: input.baseBranch ?? "",
+          viewerActorId: principal.actorId,
+          checkAccess,
+        })
+        .pipe(Effect.mapError(deliveryError));
+      return yield* getCorrelation({ correlationId: input.correlationId }, session);
+    },
+  );
 
   const deliverMergedPr: ExecutionRpc["Service"]["deliverMergedPr"] = Effect.fn(
     "ExecutionRpc.deliverMergedPr",
@@ -1059,6 +1128,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     getCandidateManifest,
     openPr,
     checkPr,
+    addLocal,
     deliverMergedPr,
     revertRun,
     resumeApprovedRuns,

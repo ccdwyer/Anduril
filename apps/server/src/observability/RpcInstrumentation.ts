@@ -454,6 +454,7 @@ const RPC_AGGREGATES = {
   [FACTORY_EXECUTION_WS_METHODS.getRunTrace]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.addLocal]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.openPr]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.checkPr]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: "factory",

@@ -1,3 +1,4 @@
+import { recoverLocalDeliveries } from "./LocalDelivery.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
   FactoryExecutionError,
@@ -422,6 +423,11 @@ export const layerWith = (
               )
               .pipe(Effect.mapError(mapExecutionRpcError)),
         ),
+        addLocal: Effect.fn("ExecutionRpcGateway.addLocal")((input, session) =>
+          rpc
+            .addLocal(deliveryInput(input), session)
+            .pipe(Effect.map(withPrHost), Effect.mapError(mapExecutionRpcError)),
+        ),
         openPr: Effect.fn("ExecutionRpcGateway.openPr")((input, session) =>
           rpc
             .openPr(deliveryInput(input), session)
@@ -578,6 +584,9 @@ export const layerWith = (
       const factoryEnabled = yield* readEnvFlag("T3CODE_FACTORY");
       const shouldScan = options.startupResume !== false && factoryEnabled;
       if (shouldScan) {
+        yield* recoverLocalDeliveries().pipe(
+          Effect.catchCause(() => Effect.logWarning("factory.local-delivery.scan-failed")),
+        );
         const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
         const bootTime = yield* Clock.currentTimeMillis;
         // Remote work already launched resumes unless the server switched builds off.

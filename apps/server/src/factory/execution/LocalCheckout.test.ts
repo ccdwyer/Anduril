@@ -1,0 +1,249 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise real Git worktrees in disposable folders.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { it, expect, afterEach } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
+import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
+import { recoverLocalDeliveries } from "./LocalDelivery.ts";
+import { applyLocalCheckout } from "./LocalCheckout.ts";
+
+const folders: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const folder of folders.splice(0)) NodeFS.rmSync(folder, { recursive: true, force: true });
+});
+function fixture() {
+  const folder = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "local-test-")),
+  );
+  folders.push(folder);
+  const repoPath = NodePath.join(folder, "project");
+  NodeFS.mkdirSync(repoPath);
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      {
+        cwd: repoPath,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_GLOBAL: NodeOS.devNull,
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+      },
+    ).trim();
+  const file = (name: string) => NodePath.join(repoPath, name);
+  const write = (name: string, value = "mine") => NodeFS.writeFileSync(file(name), value);
+  git("init", "-q", "-b", "main");
+  write("app", "old");
+  write("other");
+  write(".gitignore", "ignored\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const baseSha = git("rev-parse", "HEAD");
+  git("switch", "-qc", "candidate");
+  write("app", "new");
+  write("added");
+  write("ignored", "new");
+  git("add", "-f", ".");
+  git("commit", "-qm", "build");
+  const headSha = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  return { git, file, write, folder, target: { repoPath, baseBranch: "main", baseSha, headSha } };
+}
+it("adds exactly the approved build and keeps unrelated edits", async () => {
+  const { git, file, write, target } = fixture();
+  write("other", "keep");
+  write("untracked");
+  write(".git/hooks/post-merge", "#!/bin/sh\ntouch hook-ran");
+  NodeFS.chmodSync(file(".git/hooks/post-merge"), 0o755);
+  await applyLocalCheckout(target);
+  expect(git("rev-parse", "main")).toBe(target.headSha);
+  expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("new");
+  expect(NodeFS.readFileSync(file("other"), "utf8")).toBe("keep");
+  expect(NodeFS.existsSync(file("hook-ran"))).toBe(false);
+});
+it.each(["other", "none"])("finds the checkout when it is %s", async (kind) => {
+  const { git, target, folder } = fixture();
+  git("switch", "-q", "--detach");
+  const other = NodePath.join(folder, "second");
+  if (kind === "other") git("worktree", "add", "-q", other, "main");
+  await applyLocalCheckout(target);
+  expect(git("rev-parse", "main")).toBe(target.headSha);
+  expect(git("rev-parse", "HEAD")).toBe(target.baseSha);
+  if (kind === "other")
+    expect(NodeFS.readFileSync(NodePath.join(other, "app"), "utf8")).toBe("new");
+});
+it.each([
+  "app",
+  "added",
+  "ADDED",
+  "ignored",
+  ".git/MERGE_HEAD",
+  ".git/rebase-apply",
+  ".git/CHERRY_PICK_HEAD",
+  "staged",
+  "hidden",
+  "skip",
+  "filter",
+  "sparse",
+  "moved",
+  "submodule",
+  "case",
+  "symlink",
+])("refuses %s without overwriting", async (kind) => {
+  const { git, target, write, file, folder } = fixture();
+  if (kind === "staged") {
+    write("app");
+    git("add", "app");
+  } else if (kind === "hidden" || kind === "skip")
+    git("update-index", kind === "hidden" ? "--assume-unchanged" : "--skip-worktree", "app");
+  else if (kind === "filter") git("config", "filter.custom.smudge", "touch ran");
+  else if (kind === "sparse") git("config", "core.sparseCheckout", "true");
+  else if (kind === "moved") git("commit", "--allow-empty", "-qm", "other");
+  else if (["submodule", "case", "symlink"].includes(kind)) {
+    git("switch", "-q", "candidate");
+    if (kind === "submodule")
+      git("update-index", "--add", "--cacheinfo", "160000," + target.baseSha + ",module");
+    if (kind === "case") git("mv", "app", "App");
+    if (kind === "symlink") {
+      NodeFS.mkdirSync(file("dir"));
+      write("dir/item");
+      git("add", "dir");
+    }
+    git("commit", "-qm", "change");
+    target.headSha = git("rev-parse", "HEAD");
+    git("switch", "-q", "main");
+    if (kind === "symlink") NodeFS.symlinkSync(folder, file("dir"));
+  } else write(kind);
+  const before = git("rev-parse", "main");
+  await expect(applyLocalCheckout(target)).rejects.toThrow();
+  expect(git("rev-parse", "main")).toBe(before);
+  expect(NodeFS.existsSync(file("ran"))).toBe(false);
+  expect(NodeFS.existsSync(NodePath.join(folder, "item"))).toBe(false);
+});
+it("recovers before, between and after the two Git steps", async () => {
+  const { git, target } = fixture();
+  expect(await applyLocalCheckout(target, true)).toBe("cancelled");
+  git("read-tree", "-m", "-u", "main", "candidate");
+  expect(await applyLocalCheckout(target, true)).toBe("landed");
+  expect(await applyLocalCheckout(target, true)).toBe("landed");
+});
+it("allows only one concurrent delivery", async () => {
+  const { target } = fixture();
+  const results = await Promise.allSettled([
+    applyLocalCheckout(target),
+    applyLocalCheckout(target),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+});
+
+it.each(["ignored", "added"])("protects a late %s file at the Git write", async (name) => {
+  const { target, git, folder, file } = fixture();
+  const wrapper = NodePath.join(folder, "git");
+  NodeFS.writeFileSync(
+    wrapper,
+    `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--no-overwrite-ignore" ]; then printf late > "${name}"; fi
+done
+PATH="${process.env.PATH}" exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", folder + NodePath.delimiter + process.env.PATH);
+  await expect(applyLocalCheckout(target)).rejects.toThrow();
+  expect(NodeFS.readFileSync(file(name), "utf8")).toBe("late");
+  expect(git("rev-parse", "main")).toBe(target.baseSha);
+  expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("old");
+});
+it.each(["lock", "partial", "edited"])(
+  "preserves an interrupted checkout with %s",
+  async (mode) => {
+    const { target, git, write, file } = fixture();
+    if (mode === "edited") git("read-tree", "-m", "-u", "main", "candidate");
+    const name = mode === "lock" ? ".git/index.lock" : "app";
+    write(name, "mine");
+    await expect(applyLocalCheckout(target, true)).rejects.toThrow(/Nothing was deleted.*app/);
+    expect(git("rev-parse", "main")).toBe(target.baseSha);
+    expect(NodeFS.readFileSync(file(name), "utf8")).toBe("mine");
+  },
+);
+it("keeps configuration and refs intact with a clean checkout and a reflog entry", async () => {
+  const { target, git, file, write } = fixture();
+  git("config", "core.fsmonitor", file("monitor"));
+  write("monitor", "#!/bin/sh\ntouch ran");
+  NodeFS.chmodSync(file("monitor"), 0o755);
+  git("config", "core.autocrlf", "true");
+  const config = NodeFS.readFileSync(file(".git/config"));
+  const refs = git("for-each-ref", "--format=%(refname)");
+  await applyLocalCheckout(target);
+  expect(NodeFS.existsSync(file("ran"))).toBe(false);
+  expect(NodeFS.readFileSync(file(".git/config"))).toEqual(config);
+  expect(git("for-each-ref", "--format=%(refname)")).toBe(refs);
+  git("config", "--unset", "core.fsmonitor");
+  NodeFS.unlinkSync(file("monitor"));
+  expect(git("status", "--porcelain")).toBe("");
+  expect(git("log", "-1", "--format=%H")).toBe(target.headSha);
+  expect(git("reflog", "show", "-1", "--format=%gs", "main")).toContain("Add approved build");
+});
+
+it.effect(
+  "reconciles the saved intent after interruption and records the local receipt once",
+  () => {
+    const { target, git } = fixture();
+    const provider = ConfigProvider.fromUnknown({
+      T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
+        project: { repoPath: target.repoPath, baseBranch: "main" },
+      }),
+    });
+    const raw = JSON.stringify({
+      ...target,
+      decisionId: "approved",
+      candidateId: "build",
+      buildId: "verified",
+      revision: 1,
+    });
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_execution_correlations
+      (correlation_id,project_id,request_id,repo_path,base_branch,base_sha,local_delivery,status,created_at_ms,updated_at_ms)
+      VALUES ('id','project','request',${target.repoPath},'main',${target.baseSha},${raw},'completed',1,1)`;
+      const read = sql`SELECT local_delivery,status,merge_commit_sha FROM factory_execution_correlations`;
+      yield* recoverLocalDeliveries();
+      expect((yield* read)[0]?.local_delivery).toBeNull();
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${raw}`;
+      git("read-tree", "-m", "-u", "main", "candidate");
+      yield* recoverLocalDeliveries();
+      yield* recoverLocalDeliveries();
+      expect((yield* read)[0]).toMatchObject({
+        status: "merged",
+        merge_commit_sha: target.headSha,
+      });
+      expect(git("rev-parse", "main")).toBe(target.headSha);
+    }).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, provider),
+      Effect.provide([
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        makeFakeReadOnlyRecoveryGuardPort().layer,
+      ]),
+    );
+  },
+);

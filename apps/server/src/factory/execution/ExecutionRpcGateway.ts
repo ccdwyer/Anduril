@@ -56,6 +56,10 @@ export class ExecutionRpcGateway extends Context.Service<
       input: FactoryExecutionGetCandidateManifestInput,
       session: ExecutionRpcSession,
     ) => Effect.Effect<FactoryExecutionGetCandidateManifestResult, FactoryExecutionError>;
+    readonly addLocal: (
+      input: FactoryExecutionOpenPrInput,
+      session: ExecutionRpcSession,
+    ) => Effect.Effect<FactoryExecutionGetCorrelationResult, FactoryExecutionError>;
     readonly openPr: (
       input: FactoryExecutionOpenPrInput,
       session: ExecutionRpcSession,
@@ -152,6 +156,9 @@ export const layerRpcStub: Layer.Layer<ExecutionRpcGateway> = Layer.succeed(
     ),
     getCandidateManifest: Effect.fn("ExecutionRpcGateway.getCandidateManifest")(() =>
       unimplementedExecutionRpc("factory.execution.getCandidateManifest"),
+    ),
+    addLocal: Effect.fn("ExecutionRpcGateway.addLocal")(() =>
+      unimplementedExecutionRpc("factory.execution.addLocal"),
     ),
     openPr: Effect.fn("ExecutionRpcGateway.openPr")(() =>
       unimplementedExecutionRpc("factory.execution.openPr"),

@@ -140,6 +140,8 @@ export interface ExecutionCorrelationRecord {
   readonly yeetEnabled: boolean;
   readonly yoloBuilt: boolean;
   readonly yeetBuilt: boolean;
+  readonly localDelivery?: boolean;
+  readonly localDeliveryIssue?: string | null;
   readonly pendingDelivery?: "create" | "merge" | null;
   readonly pendingMergeMethod?: "squash" | "merge" | null;
   readonly pendingMergeBaseSha?: string | null;
@@ -702,6 +704,8 @@ interface CorrelationRow {
   readonly pr_url: string | null;
   readonly pr_branch: string | null;
   readonly pr_head_sha: string | null;
+  readonly local_delivery: string | null;
+  readonly local_delivery_issue: string | null;
   readonly merge_commit_sha: string | null;
   readonly merge_method: ExecutionMergeMethod | null;
   readonly landed_base_sha: string | null;
@@ -994,6 +998,9 @@ const rowToCorrelation = (row: CorrelationRow): ExecutionCorrelationRecord => ({
   prUrl: row.pr_url,
   prBranch: row.pr_branch,
   prHeadSha: row.pr_head_sha,
+  ...(row.local_delivery
+    ? { localDelivery: row.status === "merged", localDeliveryIssue: row.local_delivery_issue }
+    : {}),
   mergeCommitSha: row.merge_commit_sha,
   mergeMethod: row.merge_method,
   landedBaseSha: row.landed_base_sha,

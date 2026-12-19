@@ -303,7 +303,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         AND old.outer_run_id != COALESCE(w.workflow_run_id,s.run_id) AND o.status='dispatched'
         THEN 'superseded'
         WHEN c.pending_delivery IS NOT NULL THEN 'remote_unknown_parked'
-        WHEN c.status='merged' AND (NULLIF(TRIM(c.merge_commit_sha),'') IS NULL OR c.merge_method IS NULL)
+        WHEN c.status='merged' AND (NULLIF(TRIM(c.merge_commit_sha),'') IS NULL OR (c.merge_method IS NULL AND c.local_delivery IS NULL))
         THEN 'remote_unknown_parked'
         WHEN c.status='pr_opened' AND c.repair_reason IS NOT NULL
           AND c.intent_revision=${revision} AND ${currentBuild} AND c.pr_head_sha=m.head_sha
@@ -338,6 +338,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       (SELECT json_extract(d.card_json,'$.owner') FROM factory_steering_decisions d WHERE ${openDecision}
         ORDER BY d.opened_at,d.decision_id LIMIT 1) AS approver,
       ${assignee} AS assignee, c.pm_actor_id AS requester, m.head_sha AS head,
+      CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN 'local' END AS deliveryKind,
       m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
       CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha
         THEN 1 ELSE 0 END AS prCorrections,

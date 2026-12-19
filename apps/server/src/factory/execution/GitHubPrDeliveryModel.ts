@@ -427,6 +427,7 @@ export class GitHubPrDeliveryService extends Context.Service<
     readonly openPr: (
       input: DeliverMergedPrInput,
     ) => Effect.Effect<ExecutionCorrelationRecord, GitHubPrDeliveryError>;
+    readonly addLocal: (input: DeliverMergedPrInput) => Effect.Effect<void, GitHubPrDeliveryError>;
     readonly deliverMergedPr: (
       input: DeliverMergedPrInput,
     ) => Effect.Effect<DeliverMergedPrResult, GitHubPrDeliveryError>;
