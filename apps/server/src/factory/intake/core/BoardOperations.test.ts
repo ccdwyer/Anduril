@@ -342,8 +342,10 @@ it.effect("counts only the current verified release card and removes its owner o
     );
     yield* sql`UPDATE factory_workflow_starter_runs SET status='pending'`;
     yield* runFactoryFeatureMigrations();
-    const active = makeFakeWorkflowDefinitionStore().seedPublished(createIntakeWorkflow(projectId));
-    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=${"a".repeat(64)},interpreted_run_id='future'`;
+    const definitions = makeFakeWorkflowDefinitionStore();
+    const saved = definitions.seedPublished(createIntakeWorkflow(projectId));
+    const active = definitions.seedPublished({ ...saved.definition, version: 2 });
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=${saved.canonicalSha256},interpreted_run_id='future'`;
     yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected,progress_json)
       VALUES ('feature','alpha','root','[]','outer','base',1,'[{"id":"one","title":"One","state":"building"}]')`;
     const [parent] = yield* readBoardOperations(
@@ -365,6 +367,18 @@ it.effect("counts only the current verified release card and removes its owner o
       VALUES ('child','feature','alpha','one',1,0,'ticket-one','build',${"a".repeat(64)},'[]','{}','failed',1,1)`;
     yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
       VALUES ('child-run','build',1,'child','alpha','failed',1)`;
+    const [noneFinished] = yield* readBoardOperations(
+      sql,
+      projectId,
+      [item],
+      undefined,
+      approvalRoles,
+      () => Effect.succeedSome(active),
+      () => Effect.succeedSome(saved),
+    );
+    assert.strictEqual(noneFinished?.stoppedStartAction, "resubmit");
+    assert.isUndefined(noneFinished?.restoreWorkflow);
+    yield* sql`UPDATE factory_feature_runs SET progress_json=json_insert(progress_json,'$[#]',json_object('id','two','title','Two','state','verified'))`;
     const [missing] = yield* readBoardOperations(
       sql,
       projectId,

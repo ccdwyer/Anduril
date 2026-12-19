@@ -74,9 +74,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         'factory_feature_runs','factory_restore_recovery_state')
   `.pipe(Effect.mapError(storeError));
   const hasFeatures = tables.some((row) => row.name === "factory_feature_runs");
+  // Only unfinished starters reuse their key. A retry must never revive the retired parent under that key.
   const featureParent = hasFeatures
     ? sql`EXISTS(SELECT 1 FROM factory_feature_runs f WHERE f.project_id=w.project_id
-    AND f.request_id=w.request_id AND (f.retired=0 OR f.active_run_id=s.run_id))`
+    AND f.request_id=w.request_id AND (f.retired=0 OR (s.status IN ('pending','running') AND f.active_run_id=s.run_id)))`
     : sql`FALSE`;
   const progress = hasFeatures
     ? sql`(SELECT json_object('id',f.feature_id,'generation',f.generation,'tickets',json(f.progress_json),
@@ -319,7 +320,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           WHEN o.status='dispatched' AND s.status='failed' THEN CASE WHEN (SELECT pr.pr_number
             FROM factory_execution_correlations pr
             WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
-            THEN 'run' ELSE 'pull_request' END
+            THEN CASE WHEN NOT ${featureParent} THEN 'run' END ELSE 'pull_request' END
         END END AS restartable,
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)})) THEN 1 END
@@ -500,7 +501,11 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             Effect.orElseSucceed(() => Option.none()),
           );
           if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
-          if (getVersion && workflowVersion) {
+          if (
+            getVersion &&
+            workflowVersion &&
+            op.feature.tickets.some((t) => t.state === "verified")
+          ) {
             const saved = yield* getVersion(
               op.projectId,
               WorkflowDefId.make(op.workflow),
