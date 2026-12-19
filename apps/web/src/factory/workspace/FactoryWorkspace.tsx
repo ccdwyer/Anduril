@@ -137,8 +137,9 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
     (chatRoles?.includes("pm") || chatRoles?.includes("owner"))
       ? "factory-new-request"
       : undefined;
+  const showRoster = ready && (section === "board" || startRequestId);
   const boardRoster = useEnvironmentQuery(
-    startRequestId && actorId
+    showRoster && actorId
       ? factoryRolesEnvironment.listProjectMembers({
           environmentId,
           input: { projectId, readinessFor: actorId },
@@ -216,7 +217,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
       environmentId={environmentId}
       projectId={projectId}
       projectTitle={current.title}
-      boardRoster={startRequestId ? boardRoster : undefined}
+      boardRoster={showRoster && actorId ? boardRoster : undefined}
       showSetup={section === "board"}
       readinessFor={
         section === "board" ||
@@ -353,7 +354,11 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               ),
           )}
           {section === "board" && current && connected && (
-            <ComputerSetupButton environmentId={environmentId} projectId={projectId} />
+            <ComputerSetupButton
+              environmentId={environmentId}
+              projectId={projectId}
+              onClose={boardRoster.refresh}
+            />
           )}
           {section === "board" && ready && owner && canOperate && (
             <Link

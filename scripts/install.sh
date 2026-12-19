@@ -36,7 +36,7 @@ while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir="${bin
 case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
 
 fail() {
-  printf '\nt3 install: %s\n' "$1" >&2
+  printf '\nanduril install: %s\n' "$1" >&2
   exit 1
 }
 
@@ -61,6 +61,7 @@ if "$interactive"; then
   printf '  %s\n' '    ███    ███████▀ ' >&2
   printf '%s\n' "$reset" >&2
 fi
+guide="https://github.com/${repo}/blob/main/docs/user/install.md#build-from-source"
 step "Finding your release..."
 
 # Sleeps 1, 2, then 4 s before retrying a 408, 429, 5xx, or network error. Not curl
@@ -163,7 +164,7 @@ download() {
 case "$(uname -s)" in
   Darwin) platform="darwin" ;;
   Linux) platform="linux" ;;
-  *) fail "unsupported operating system $(uname -s); use the desktop app or npm" ;;
+  *) fail "No installer is available for $(uname -s). See the supported systems and source instructions at $guide" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch="arm64" ;;
@@ -171,7 +172,7 @@ case "$(uname -m)" in
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
 if [ "${platform}-${arch}" = darwin-x64 ]; then
-  fail "there is no anduril CLI for Intel Macs. Install the desktop app from https://github.com/ccdwyer/Anduril/releases, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#intel-macs"
+  fail "On Intel Macs, build Anduril from source by following $guide"
 fi
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -194,7 +195,13 @@ if [ -z "$version" ]; then
   if [ "$channel" = stable ]; then
     # release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
-    fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json
+    status_code=0
+    fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json || status_code=$?
+    if [ "$status_code" != 0 ] && [ "$status_code" != 44 ]; then
+      rm -f "$tmp_index"
+      fail "Could not reach GitHub. Check your connection and try again."
+    fi
+    if [ "$status_code" = 44 ]; then : > "$tmp_index"; fi
     version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
   else
     page=1
@@ -206,7 +213,7 @@ if [ -z "$version" ]; then
     done
   fi
   rm -f "$tmp_index"
-  [ -n "$version" ] || fail "could not find a ${channel} release; set ANDURIL_VERSION"
+  [ -n "$version" ] || fail "No ${channel} release of Anduril is available yet. Build from source now by following $guide"
 fi
 case "$version" in
   *-preview.*)

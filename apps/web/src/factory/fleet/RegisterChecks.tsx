@@ -1,4 +1,9 @@
-import type { EnvironmentId, FactoryFleetCheckAfterBuild, ProjectId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  FactoryFleetCheckAfterBuild,
+  ProjectId,
+  WorkerDescriptor,
+} from "@t3tools/contracts";
 import { useId, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -122,6 +127,7 @@ const nameFromScript = (path: string) =>
 
 /** Adds a check from the project's scripts, or changes where a registered one runs. No restart. */
 export function RouteCheck(props: {
+  readonly connected: readonly WorkerDescriptor[] | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly disabled: boolean;
@@ -154,7 +160,8 @@ export function RouteCheck(props: {
   const [selected, setSelected] = useState("");
   const [picked, setPicked] = useState(() => draftPaths.get(draft("path")) ?? "");
   const [typed, setTyped] = useState(() => draftPaths.get(draft("typed")) ?? "");
-  const [onWorker, setOnWorker] = useState(true);
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const setOnWorker = (value: boolean) => setChoices((prev) => new Map(prev).set(selected, value));
   const [afterBuild, setAfterBuild] = useState(true);
   const [capability, setCapability] = useState("node.build");
   const [snapshot, setSnapshot] = useState(true);
@@ -162,7 +169,8 @@ export function RouteCheck(props: {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{
     failed: boolean;
-    text: string;
+    capability?: string | null;
+    text?: string;
     overridden?: boolean;
     afterBuild?: FactoryFleetCheckAfterBuild | undefined;
   } | null>(null);
@@ -170,8 +178,16 @@ export function RouteCheck(props: {
   const typing = picked === OTHER || !found.length;
   const script = (typing ? typed : picked || (found[0] ?? "")).trim();
   const routed = capability.trim();
+  const eligible = (capability: string) =>
+    props.connected?.some(
+      (worker) =>
+        worker.headlessSlotsTotal > 0 &&
+        !worker.blockedPools?.includes("headless") &&
+        worker.capabilities.some((tag) => tag === capability),
+    );
+  const onWorker = choices.get(selected) ?? (!isNew || eligible(routed) === true);
   const ready = (!onWorker || !!routed) && (!isNew || !!nameFromScript(script));
-  const run = async (input: RouteCheckInput, done: string) => {
+  const run = async (input: RouteCheckInput) => {
     setBusy(true);
     setOutcome(null);
     const result = await props.onRoute(input);
@@ -179,7 +195,7 @@ export function RouteCheck(props: {
     if ("failure" in result) return setOutcome({ failed: true, text: result.failure });
     setOutcome({
       failed: false,
-      text: done,
+      capability: input.capability,
       overridden: result.overriddenBySetting,
       afterBuild: result.afterBuild,
     });
@@ -191,9 +207,14 @@ export function RouteCheck(props: {
   const route = onWorker
     ? { capability: routed, ...(snapshot ? { syncFromCoordinator: true } : {}) }
     : { capability: null };
-  const where = onWorker
-    ? gt`Connected workers now run this check on each change.`
-    : gt`This machine now runs this check on each change.`;
+  const where = () => {
+    if (!outcome || outcome.failed || outcome.overridden) return null;
+    if (outcome.capability === null) return gt`Check saved for this computer.`;
+    if (!props.connected) return gt`Check saved. Refresh to see which computers are connected.`;
+    if (!outcome.capability || !eligible(outcome.capability))
+      return gt`Check saved. No connected computer is ready for it. Connect one or choose “This machine” for this check.`;
+    return gt`Check saved. A connected computer has the right tools. Make sure it has approved this check.`;
+  };
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{gt`Add a check`}</summary>
@@ -206,7 +227,6 @@ export function RouteCheck(props: {
             isNew
               ? { actionId: nameFromScript(script), scriptRelPath: script, ...route, afterBuild }
               : { actionId: selected, ...route },
-            where,
           );
         }}
       >
@@ -287,6 +307,9 @@ export function RouteCheck(props: {
             ) : null}
           </>
         ) : null}
+        {props.connected?.length === 0 && (
+          <p>{gt`Builds run on this computer. Adding another computer is optional.`}</p>
+        )}
         <fieldset className="space-y-1">
           <legend className="text-2xs text-muted-foreground">{gt`Run on`}</legend>
           <label className="flex items-center gap-2">
@@ -328,7 +351,13 @@ export function RouteCheck(props: {
                 <span className="block text-2xs text-muted-foreground">
                   {gt`Only workers with this capability`}
                 </span>
-                <Input value={capability} onChange={(event) => setCapability(event.target.value)} />
+                <Input
+                  value={capability}
+                  onChange={(event) => {
+                    setOnWorker(true);
+                    setCapability(event.target.value);
+                  }}
+                />
               </label>
               <div className="space-y-0.5">
                 <label className="flex items-center gap-2">
@@ -336,7 +365,10 @@ export function RouteCheck(props: {
                     type="checkbox"
                     aria-describedby={snapshotHelp}
                     checked={snapshot}
-                    onChange={(event) => setSnapshot(event.currentTarget.checked)}
+                    onChange={(event) => {
+                      setOnWorker(true);
+                      setSnapshot(event.currentTarget.checked);
+                    }}
                   />
                   {gt`Send this server’s snapshot of each revision`}
                 </label>
@@ -356,10 +388,10 @@ export function RouteCheck(props: {
           </p>
         ) : outcome ? (
           <div role="status" className="space-y-1">
-            <p className="text-muted-foreground">{outcome.text}</p>
+            <p className="text-muted-foreground">{where()}</p>
             {outcome.afterBuild?.published.length ? (
               <p className="text-muted-foreground">
-                {gt`It now runs after every build in: ${outcome.afterBuild.published.join(", ")}.`}
+                {gt`Added after the build in: ${outcome.afterBuild.published.join(", ")}.`}
               </p>
             ) : null}
             {outcome.afterBuild?.skipped ? (

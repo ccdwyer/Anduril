@@ -1444,6 +1444,36 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(review.element().textContent).toContain("Check the verifier setup.");
     expect(review.element().textContent).not.toContain("The build review shows");
     fixture.report = report(true, "current");
+    fixture.correlation = {
+      correlation: {
+        ...identity,
+        interpretedRunId: runId,
+        intentRevision: 2,
+        status: "merged",
+        localDelivery: true,
+        mergeCommitSha: "head",
+        prNumber: null,
+      },
+    };
+    fixture.decisions = { decisions: [] };
+    fixture.previews = { cards: [] };
+    fixture.artifacts = { artifacts: [capture] };
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Added to your project");
+    expect(review.element().textContent).toContain("Verified");
+    expect(acceptance.element().textContent).toContain("Run accepted");
+    for (const artifacts of [
+      [],
+      [{ ...capture, binding: { ...capture.binding, headRevision: "another" } }],
+      [{ ...capture, valid: false, invalidatedAtMs: 1 }],
+    ]) {
+      fixture.artifacts = { artifacts };
+      await screen.rerender(panel());
+      expect(review.element().textContent).toContain("Added to your project");
+      expect(review.element().textContent).toContain("Blocked");
+      expect(acceptance.element().textContent).toContain("Run not accepted");
+    }
+    fixture.artifacts = { artifacts: [capture] };
     fixture.previews = { cards: [preview] };
     fixture.correlation = null;
     fixture.candidate = null;

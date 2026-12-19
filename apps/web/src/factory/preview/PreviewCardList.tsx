@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import type {
   FactoryIntentRevision,
   FactoryRequestId,
@@ -152,9 +153,8 @@ export function PreviewCardList(props: PreviewCardListProps) {
       await onReconcile(cardId);
     } catch {
       setFailedCard(cardId);
-    } finally {
-      setReconcilingCardId(null);
     }
+    setReconcilingCardId(null);
   };
 
   return (
@@ -250,9 +250,7 @@ export function PreviewCardList(props: PreviewCardListProps) {
                     >
                       {artifactKindLabel(card.artifactKind, gt)}
                     </span>
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-                      {gt`Revision ${{ revision: card.intentRevision }}`}
-                    </span>
+
                     <span
                       data-testid={`preview-state-${card.cardId}`}
                       className={`inline-flex items-center rounded border px-1.5 py-0.5 text-3xs font-medium ${edgeStateBadgeClass(card.state)}`}
@@ -284,40 +282,51 @@ export function PreviewCardList(props: PreviewCardListProps) {
                   </button>
                 </div>
 
-                {/* Artifact identity, head, build, and strictly separated binary provenance lines. */}
-                <dl className="grid grid-cols-1 gap-y-1 font-mono text-2xs text-muted-foreground sm:grid-cols-2 sm:gap-x-3">
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Artifact:`} </dt>
-                    <dd
-                      data-testid={`preview-artifact-identity-${card.cardId}`}
-                      className="inline text-foreground"
-                    >
-                      {card.artifactIdentity}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Tested head:`} </dt>
-                    <dd
-                      data-testid={`preview-tested-head-${card.cardId}`}
-                      className="inline text-foreground"
-                    >
-                      {card.testedHead}
-                    </dd>
-                  </div>
-                  <div
-                    className="sm:col-span-2"
-                    data-testid={`preview-verified-binary-${card.cardId}`}
-                  >
-                    <dt className="inline font-sans font-medium">
-                      {card.artifactKind === "web_preview"
-                        ? gt`Verified web build:`
-                        : gt`Evidence verified on simulator binary:`}{" "}
-                    </dt>
-                    <dd className="inline text-foreground">
-                      {card.binaryProvenance.verifiedOnBinaryId}
-                    </dd>
-                  </div>
-                  {card.artifactKind !== "web_preview" ? (
+                <TechnicalDetails>
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+                    {gt`Revision ${{ revision: card.intentRevision }}`}
+                  </span>
+                  <dl className="grid grid-cols-1 gap-y-1 font-mono text-2xs text-muted-foreground sm:grid-cols-2 sm:gap-x-3">
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Artifact:`} </dt>
+                      <dd
+                        data-testid={`preview-artifact-identity-${card.cardId}`}
+                        className="inline text-foreground"
+                      >
+                        {card.artifactIdentity}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Tested head:`} </dt>
+                      <dd
+                        data-testid={`preview-tested-head-${card.cardId}`}
+                        className="inline text-foreground"
+                      >
+                        {card.testedHead}
+                      </dd>
+                    </div>
+                  </dl>
+                  {web ? (
+                    <p className="text-muted-foreground">
+                      {gt`Run`} <code>{card.runId}</code>
+                    </p>
+                  ) : null}
+                  {card.artifactKind === "web_preview" && (
+                    <p data-testid={`preview-verified-binary-${card.cardId}`}>
+                      {gt`Verified web build:`} {card.binaryProvenance.verifiedOnBinaryId}
+                    </p>
+                  )}
+                </TechnicalDetails>
+                {card.artifactKind !== "web_preview" && (
+                  <dl className="grid gap-1 font-mono text-2xs">
+                    <div data-testid={`preview-verified-binary-${card.cardId}`}>
+                      <dt className="inline font-sans font-medium">
+                        {gt`Evidence verified on simulator binary:`}{" "}
+                      </dt>
+                      <dd className="inline text-foreground">
+                        {card.binaryProvenance.verifiedOnBinaryId}
+                      </dd>
+                    </div>
                     <div
                       className="sm:col-span-2"
                       data-testid={`preview-installable-binary-${card.cardId}`}
@@ -330,14 +339,8 @@ export function PreviewCardList(props: PreviewCardListProps) {
                           gt`None (simulator build only, not installable on device)`}
                       </dd>
                     </div>
-                  ) : null}
-                </dl>
-
-                {web ? (
-                  <p className="text-muted-foreground">
-                    {gt`Run`} <code>{card.runId}</code>
-                  </p>
-                ) : null}
+                  </dl>
+                )}
                 {/* Ready links & QR code for eligible iOS device preview */}
                 {isWebReady && safePreviewUrl !== null ? (
                   <div className="flex flex-wrap items-center gap-2 pt-1">

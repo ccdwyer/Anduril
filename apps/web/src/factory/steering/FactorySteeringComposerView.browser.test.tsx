@@ -12,7 +12,7 @@ import {
   type SteeringStopHoldView,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { FactoryComposerTarget } from "./factoryComposerModel";
@@ -205,6 +205,19 @@ describe("FactorySteeringComposerView", () => {
     await expect.element(screen.getByRole("button", { name: "Steer iOS build" })).toBeEnabled();
     await userEvent.type(screen.getByRole("textbox"), "{Enter}");
     expect(onSend).toHaveBeenCalledWith("steer");
+  });
+
+  it("numbers matching names and stops exactly the chosen step without printing ids", async () => {
+    const onStop = vi.fn();
+    const targets = [ios, android].map((item) => ({ ...item, label: "Builder" }));
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ targets, onStop })} />,
+    );
+    expect(screen.container.textContent).not.toContain("step:");
+    await userEvent.hover(screen.getByText("Builder 1", { exact: true }));
+    await expect.element(page.getByText("step:iOS", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Stop Builder 2" }));
+    expect(onStop).toHaveBeenCalledWith(android.stepId);
   });
 
   it("sends nothing until the author picks one of several children", async () => {

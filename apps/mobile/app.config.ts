@@ -1,6 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
 import {
+  APP_DISPLAY_NAME,
   APP_DEV_REVERSE_DNS,
   APP_DEV_URL_SCHEME,
   APP_PREVIEW_REVERSE_DNS,
@@ -82,21 +83,21 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "Anduril Dev",
+    appName: `${APP_DISPLAY_NAME} Dev`,
     scheme: APP_DEV_URL_SCHEME,
     iosBundleIdentifier: APP_DEV_REVERSE_DNS,
     androidPackage: APP_DEV_REVERSE_DNS,
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "Anduril Preview",
+    appName: `${APP_DISPLAY_NAME} Preview`,
     scheme: APP_PREVIEW_URL_SCHEME,
     iosBundleIdentifier: APP_PREVIEW_REVERSE_DNS,
     androidPackage: APP_PREVIEW_REVERSE_DNS,
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "Anduril",
+    appName: APP_DISPLAY_NAME,
     scheme: APP_URL_SCHEME,
     iosBundleIdentifier: APP_REVERSE_DNS,
     androidPackage: APP_REVERSE_DNS,

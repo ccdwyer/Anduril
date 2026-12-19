@@ -3,6 +3,8 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Schema from "effect/Schema";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -13,6 +15,7 @@ import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
+import { APP_CLI_NAME, cliExecutableName } from "@t3tools/contracts/appIdentity";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   ServerCliBootstrapTooLargeError,
@@ -101,6 +104,8 @@ const buildCmd = Command.make(
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 
+const encodeSeaConfig = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const buildExeCmd = Command.make(
   "build-exe",
   {
@@ -142,6 +147,29 @@ const buildExeCmd = Command.make(
       yield* pack("bundle");
       yield* pack("1");
 
+      // Node embeds the main filename verbatim. tsdown passes an absolute checkout path.
+      if (!target) {
+        const configPath = path.join(cliAssetDir, "sea.json");
+        yield* fs.writeFileString(
+          configPath,
+          yield* encodeSeaConfig({
+            main: "dist-exe/bin.mjs",
+            mainFormat: "module",
+            output: path.join("dist-exe", cliExecutableName(yield* HostProcess.Platform)),
+            disableExperimentalSEAWarning: true,
+            useCodeCache: false,
+            execArgv: ["--require-module"],
+            assets: cliAssets(cliAssetDir),
+          }),
+        );
+        yield* runCommand(
+          ChildProcess.make(process.execPath, ["--build-sea", configPath], {
+            cwd: serverDir,
+            stderr: "inherit",
+          }),
+        );
+      }
+
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
       const cliModulePaths = Object.values(cliAssets(cliAssetDir));
@@ -160,7 +188,7 @@ const buildExeCmd = Command.make(
         });
       }
       yield* Effect.log(
-        "[cli] Built dist-exe/t3 (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
+        `[cli] Built dist-exe/${APP_CLI_NAME} (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)`,
       );
     }),
 ).pipe(

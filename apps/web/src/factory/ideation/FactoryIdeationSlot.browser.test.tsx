@@ -1881,12 +1881,18 @@ it("says in plain words which platforms the brief is checked on before and after
     "What exact text should appear on the ios start screen? Enter the visible text without quotation marks.";
   try {
     await using screen = await render(slot());
-    await expect.element(screen.getByText("Checked on iOS only")).toBeVisible();
+    await expect.element(screen.getByText("Planned checks on iOS only")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Checked on");
     fixture.platform = "web";
     fixture.approved = true;
+    fixture.displayOnly = true;
     await using approved = await render(slot());
-    await expect.element(approved.getByText("Checked on Web only")).toBeVisible();
+    await expect.element(approved.getByText("Planned checks on Web only")).toBeVisible();
+    expect(approved.container.textContent).not.toContain("Checked on");
+    expect(approved.getByText("Technical details").element().closest("details")?.open).toBe(false);
+    await expect.element(approved.getByTestId("frozen-criteria-scope")).toBeVisible();
   } finally {
+    fixture.displayOnly = false;
     fixture.platform = "web";
     fixture.approved = false;
     fixture.question =

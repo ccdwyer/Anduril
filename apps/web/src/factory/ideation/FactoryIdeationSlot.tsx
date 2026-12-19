@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
@@ -110,7 +111,7 @@ const isRefusal = Schema.is(
 );
 
 /** Which platforms the brief's checks run on, so "web only" is visible before anyone approves it. */
-const checkedOn = (
+const plannedChecks = (
   covered: ReadonlyArray<string | undefined>,
   gt: ReturnType<typeof useGT>,
 ): string | null => {
@@ -119,8 +120,8 @@ const checkedOn = (
     .map((value) => (value === "web" ? gt`Web` : value === "ios" ? gt`iOS` : gt`Android`));
   if (names.length === 0) return null;
   return names.length === 1
-    ? gt`Checked on ${{ platform: names[0] }} only`
-    : gt`Checked on ${{ platforms: names.join(", ") }}`;
+    ? gt`Planned checks on ${{ platform: names[0] }} only`
+    : gt`Planned checks on ${{ platforms: names.join(", ") }}`;
 };
 
 /** A chat created while Factory was stopped is excluded for good; only a new request can queue. */
@@ -668,7 +669,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         {approved && session && !outdated ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-1">
-              <strong>{gt`Approved for build · revision ${{ revision: session.intentRevision }}`}</strong>
+              <strong>{gt`Approved for build`}</strong>
               {correctingApproval && cancel}
             </div>
             {session.frozenCriteria?.map((c) => (
@@ -677,11 +678,12 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               </p>
             ))}
             <p className="font-medium">
-              {checkedOn(session.frozenCriteria?.map((c) => c.platform) ?? [], gt)}
+              {plannedChecks(session.frozenCriteria?.map((c) => c.platform) ?? [], gt)}
             </p>
             {session.frozenCriteria?.some(isDisplayOnly) && (
               <DisplayOnlyScope testId="frozen-criteria-scope" />
             )}
+            <TechnicalDetails>{gt`Revision ${{ revision: session.intentRevision }}`}</TechnicalDetails>
             <details key={approved} className="space-y-2">
               <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
               <p>{gt`Revising this brief invalidates the previous approval.`}</p>
@@ -790,7 +792,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
       className={`${requestScroll} space-y-2.5`}
     >
       {readOnlyNotice}
-      {reviewPlatform && <p className="text-xs font-medium">{checkedOn([reviewPlatform], gt)}</p>}
+      {reviewPlatform && (
+        <p className="text-xs font-medium">{plannedChecks([reviewPlatform], gt)}</p>
+      )}
       {reviewPlatform && reviewPlatform !== "web" && (
         <MobileVerifierNotice
           environmentId={environmentId}
@@ -800,10 +804,10 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span>
-          {gt`Stage: ${{ stage: m(STAGE_LABELS[session.stage]) }}`} · v{session.currentVersion} ·{" "}
-          {gt`Intent rev ${{ rev: session.intentRevision }}`}
-        </span>
+        <span>{gt`Stage: ${{ stage: m(STAGE_LABELS[session.stage]) }}`} </span>
+        <TechnicalDetails>
+          v{session.currentVersion} · {gt`Intent rev ${{ rev: session.intentRevision }}`}
+        </TechnicalDetails>
         <div className="flex flex-wrap gap-2">
           {pendingQuestionId && requestChanges && (
             <Button

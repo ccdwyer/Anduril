@@ -1,5 +1,6 @@
 import {
   LOCAL_COORDINATOR_WORKER_ID,
+  FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryFleetError,
   NonNegativeInt,
   TrimmedNonEmptyString,
@@ -258,6 +259,18 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           ? DEFAULT_WINDOWS_CAPABILITIES
           : DEFAULT_MAC_CAPABILITIES);
   const setup = distributed ? props.checkSetup : undefined;
+  const snapshot = (props.snapshotAtMs ?? 0) + (props.serverOffsetMs ?? 0);
+  const connected = workers.filter(
+    (worker) =>
+      worker.workerId !== LOCAL_COORDINATOR_WORKER_ID &&
+      worker.labels.dispatch === "distributed" &&
+      worker.status === "active" &&
+      props.projectId &&
+      worker.allowedProjectIds?.includes(props.projectId) &&
+      worker.lastCheckInAtMs !== null &&
+      worker.lastCheckInAtMs <= snapshot &&
+      snapshot - worker.lastCheckInAtMs <= FLEET_CHECK_IN_TIMEOUT_MS,
+  );
   const requirements = setup && "capabilities" in setup ? setup.capabilities : [];
   const missingCapability =
     requirements.length > 0 &&
@@ -997,7 +1010,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           ? gt`Register the routed check below. Registered checks apply to every project on this server.`
                           : gt`Ask the server owner to register the routed check in Connections → Workers.`
                         : props.onRouteCheck
-                          ? gt`Add a check so the other computer knows what to run after each build.`
+                          ? gt`Add a check to run after each build.`
                           : gt`No remote check is set up for this project. The server owner sets one up in Connections → Workers.`}{" "}
                     {!addCheckFirst &&
                       gt`Until then, the copied command stops without using its setup code, unless this worker has its own approved manifest.`}
@@ -1019,6 +1032,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 setup &&
                 (!("reason" in setup) || setup.reason === "no_routes") ? (
                   <RouteCheck
+                    connected={props.expired || !props.snapshotAtMs ? undefined : connected}
                     environmentId={props.environmentId}
                     projectId={props.projectId}
                     disabled={mutationsDisabled}

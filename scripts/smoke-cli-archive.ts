@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cliExecutableName } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, cliExecutableName } from "@t3tools/contracts/appIdentity";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Duration from "effect/Duration";
@@ -17,6 +17,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { checkCliPayload } from "./anduril/cli-payload.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -89,14 +90,19 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
       detail: `tar exited with ${String(extract)}`,
     });
   }
-  const [root] = yield* fs.readDirectory(scratch);
-  if (root === undefined) {
+  const roots = yield* fs.readDirectory(scratch);
+  const root = roots[0];
+  if (
+    roots.length !== 1 ||
+    root !== `${APP_CLI_NAME}-${input.expectVersion}-${platform}-${yield* HostProcess.Architecture}`
+  ) {
     return yield* new CliArchiveSmokeError({
       step: "extracting the archive",
-      detail: "the archive was empty",
+      detail: "expected one directory matching the release version and host platform",
     });
   }
   const contentDir = path.join(scratch, root);
+  yield* checkCliPayload(contentDir);
   const executable = path.join(contentDir, cliExecutableName(platform));
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
   for (const required of [
@@ -130,7 +136,10 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
 
   const version = yield* runExecutable(executable, ["--version"], contentDir);
-  if (version.exitCode !== 0 || !version.stdout.includes(input.expectVersion)) {
+  if (
+    version.exitCode !== 0 ||
+    version.stdout.trim() !== `${APP_CLI_NAME} v${input.expectVersion}`
+  ) {
     return yield* new CliArchiveSmokeError({
       step: "running --version",
       detail: `exit ${String(version.exitCode)}\n${version.stdout}${version.stderr}`,

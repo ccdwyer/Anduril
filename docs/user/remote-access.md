@@ -1,10 +1,10 @@
 # Remote access
 
-Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Keep the computer running Anduril awake. If someone sent an invitation, open it in your browser. To connect to your own server, [pair over a LAN or private network](#pair-over-a-lan-or-private-network). For a [source build](./install.md#build-from-source), replace `anduril` below with `node apps/server/dist/bin.mjs` in the Anduril folder.
 
-## T3 Connect (recommended)
+## T3 Connect
 
-T3 Connect links your host to your other devices without router port-forwarding.
+This is optional. Anduril runs without a public relay. Your administrator must [configure your own relay and sign-in addresses](../self-hosting.md) before you can follow these steps.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `anduril up` (or `anduril connect` / `anduril up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `anduril status [--json]`.
@@ -30,15 +30,11 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `anduril auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `anduril auth connect-device revoke <code>`.
 
-### More machines with T3 Chat
-
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
-
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `anduril up --lan` (background service) or `anduril serve --lan` (foreground), then run `anduril pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **CLI host**: Start with `anduril serve --lan` (keep your check flags). From another terminal, run `anduril pair`. Keep the pairing URL private.
+- **Browser**: Open the direct pairing URL on a device that can reach the host. A [separate hosted web app](../self-hosting.md) needs your own HTTPS address.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
@@ -52,7 +48,7 @@ Routes T3 Code finds for a machine you added through T3 Connect still sign in th
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
-- **CLI**: Run `anduril serve --tailscale-serve` or `anduril pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+- **CLI**: Run `anduril serve --tailscale-serve` or `anduril pair --tailscale` (use `--tailscale-serve-port` if 8443 is taken; remove with `tailscale serve --https=8443 --set-path=/ off`).
 
 ### Balance new threads across machines
 
@@ -64,7 +60,7 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+Desktop-managed SSH requires a matching runtime archive for the host. Until [releases are available](./install.md#when-releases-are-available), run the [source build](./install.md#build-from-source) on the host and pair over a private network.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
@@ -80,7 +76,7 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Open on this device (mobile)**: Tap **Open on this device** on a streamed `localhost` tab or long-press a `localhost` link in chat for native touch scrolling.
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
 - **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
-- **Local servers**: T3 Code lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T3CODE_PORT_DISCOVERY=0`.
+- **Local servers**: Anduril lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `ANDURIL_PORT_DISCOVERY=0`.
 
 ### Browser host setup
 
@@ -90,7 +86,7 @@ The first server browser tab downloads ~120 MB headless Chromium (shared with [H
 sudo anduril browser setup
 ```
 
-This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the T3 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
+This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the Anduril server as root. Chrome’s sandbox rejects root. If sandboxing is impossible on your host, set `ANDURIL_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
 
 ## Link another environment
 

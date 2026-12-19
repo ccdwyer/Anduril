@@ -134,6 +134,7 @@ if ($interactive) {
   }
   [Console]::Error.WriteLine()
 }
+$guide = "https://github.com/$repo/blob/main/docs/user/install.md#build-from-source"
 Step "Finding your release..."
 
 # PROCESSOR_ARCHITEW6432 bypasses WOW64 emulation; 5.1 hosts can lack RuntimeInformation's required .NET version.
@@ -156,7 +157,12 @@ if (-not $version) {
   if ($channel -eq "stable") {
     # release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
-    $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "anduril-install"; "Accept" = "application/json" } }
+    try {
+      $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "anduril-install"; "Accept" = "application/json" } }
+    } catch {
+      if ([int]$_.Exception.Response.StatusCode -ne 404) { Fail "Could not reach GitHub. Check your connection and try again." }
+      $release = $null
+    }
     $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
   } else {
     $tag = $null
@@ -166,7 +172,7 @@ if (-not $version) {
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "could not find a $channel release; set ANDURIL_VERSION" }
+  if (-not $tag) { Fail "No $channel release of Anduril is available yet. Build from source now by following $guide" }
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {

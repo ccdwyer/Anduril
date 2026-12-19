@@ -598,6 +598,12 @@ it.effect(
         configured: false,
         undeliveredAlerts: 0,
       });
+      yield* sql`INSERT INTO factory_steering_decisions(decision_id,card_json,state,opened_at,action)
+        VALUES ('gate:one:review:release',json_object('projectId','beta','requiredRole','owner','binding',json_object('headRevision','abc','build','b')),'closed','now','approve')`;
+      assert.strictEqual((yield* readAlertChannel(sql, "beta")).hasApprovedBuild, true);
+      assert.isUndefined((yield* readAlertChannel(sql, projectId)).hasApprovedBuild);
+      yield* sql`UPDATE factory_steering_decisions SET card_json=json_remove(card_json,'$.binding.build') WHERE decision_id='gate:one:review:release'`;
+      assert.isUndefined((yield* readAlertChannel(sql, "beta")).hasApprovedBuild);
       assert.strictEqual((yield* raiseOperatorAlert(blocked)).delivery, "no_channel");
       assert.deepStrictEqual(yield* readAlertChannel(sql, projectId), {
         configured: false,

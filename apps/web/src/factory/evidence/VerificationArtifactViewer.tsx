@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import type { VerificationArtifact } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -116,9 +117,6 @@ export function VerificationArtifactViewer(props: VerificationArtifactViewerProp
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono font-medium text-foreground">
-                      {artifact.artifactId}
-                    </span>
                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs">
                       {artifact.kind}
                     </span>
@@ -199,38 +197,43 @@ export function VerificationArtifactViewer(props: VerificationArtifactViewerProp
                 {expanded ? (
                   <ProofPreview key={artifact.binding.contentSha256} artifact={artifact} />
                 ) : null}
-                <dl className="grid grid-cols-1 gap-x-3 gap-y-1 font-mono text-2xs text-muted-foreground sm:grid-cols-2">
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Head:`} </dt>
-                    <dd className="inline text-foreground">{artifact.binding.headRevision}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Build:`} </dt>
-                    <dd className="inline text-foreground">{artifact.binding.buildId}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Intent rev:`} </dt>
-                    <dd className="inline text-foreground">{artifact.binding.intentRevision}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Criterion:`} </dt>
-                    <dd className="inline text-foreground">{artifact.binding.criterionId}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Run`} </dt>
-                    <dd className="inline text-foreground">{artifact.runId}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-sans font-medium">{gt`Attempt`} </dt>
-                    <dd className="inline text-foreground">{artifact.binding.attemptId}</dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="inline font-sans font-medium">{gt`SHA-256:`} </dt>
-                    <dd className="inline break-all text-foreground">
-                      {artifact.binding.contentSha256}
-                    </dd>
-                  </div>
-                </dl>
+                <TechnicalDetails>
+                  <span className="font-mono font-medium text-foreground">
+                    {artifact.artifactId}
+                  </span>
+                  <dl className="grid grid-cols-1 gap-x-3 gap-y-1 font-mono text-2xs text-muted-foreground sm:grid-cols-2">
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Head:`} </dt>
+                      <dd className="inline text-foreground">{artifact.binding.headRevision}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Build:`} </dt>
+                      <dd className="inline text-foreground">{artifact.binding.buildId}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Intent rev:`} </dt>
+                      <dd className="inline text-foreground">{artifact.binding.intentRevision}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Criterion:`} </dt>
+                      <dd className="inline text-foreground">{artifact.binding.criterionId}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Run`} </dt>
+                      <dd className="inline text-foreground">{artifact.runId}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-sans font-medium">{gt`Attempt`} </dt>
+                      <dd className="inline text-foreground">{artifact.binding.attemptId}</dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="inline font-sans font-medium">{gt`SHA-256:`} </dt>
+                      <dd className="inline break-all text-foreground">
+                        {artifact.binding.contentSha256}
+                      </dd>
+                    </div>
+                  </dl>
+                </TechnicalDetails>
               </li>
             );
           })}

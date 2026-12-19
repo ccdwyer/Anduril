@@ -4,7 +4,7 @@ Anduril is a software factory for shipping code with coding agents. It is this r
 
 The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. Standalone servers can opt in with `anduril up --web-checks` for the background service, `anduril serve --web-checks` for a terminal session, or `ANDURIL_FACTORY=1` for custom setups.
 
-The command-line package is still named `anduril`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
+[Get started with Anduril](docs/user/install.md) by opening a team invitation or building from source. There are no downloadable releases yet. The command is `anduril`. The workspace still uses the internal package name `t3` and the `@t3tools` library scope.
 
 ## Set up your team without a terminal
 
@@ -190,20 +190,20 @@ Project roles, from weaker to stronger: `pm`, `developer`, `workflow_admin`, `op
 
 ## Prerequisites and setup
 
-For an installed app, start with [desktop team setup](docs/factory/team-setup.md). The following instructions are for building Anduril from source.
+If someone sent you an Anduril invitation, open it in a browser. To run your own server, follow [Build from source](docs/user/install.md#build-from-source).
 
 The development runbook is [docs/operations/00_development.md](docs/operations/00_development.md). Versions the factory bills of materials require:
 
 | Tool    | Version in this repo                                               |
 | ------- | ------------------------------------------------------------------ |
-| Node.js | `26.13.1` (`engines.node` in the root `package.json`)              |
-| pnpm    | `12.14.0` (`packageManager`), provided by Vite+ (`vp`)             |
+| Node.js | `26.14.0` (`engines.node` in the root `package.json`)              |
+| pnpm    | `12.26.0` (`packageManager`), provided by Vite+ (`vp`)             |
 | Git     | `>= 2.45` for isolated worktrees, per `deploy/factory/BOM-solo.md` |
 | SQLite  | Bundled with that Node through `node:sqlite`                       |
 
-`infra/factory/README.md` says its Compose helper runs on Node 24 or newer. The application itself is pinned to Node `26.13.1`.
+`infra/factory/README.md` says its Compose helper runs on Node 24 or newer. The application itself is pinned to Node `26.14.0`.
 
-Install Vite+, which supplies `vp` and the pinned Node, then install the workspace:
+Install [Vite+](https://viteplus.dev/guide/) for the `vp` command. From the cloned Anduril folder, use the Node version above and install the workspace:
 
 ```sh
 curl -fsSL https://vite.plus | bash
@@ -214,7 +214,7 @@ vp i
 On Windows, clone with long paths so `.repos/` checks out:
 
 ```powershell
-git clone -c core.longpaths=true <this-repo-url>
+git clone -c core.longpaths=true --depth 1 https://github.com/ccdwyer/Anduril.git Anduril
 ```
 
 Optional tools, depending on what you run:
@@ -231,7 +231,7 @@ A factory host that runs headed browsers or simulators needs an interactive desk
 
 ## Environment
 
-Copy what you need into a gitignored `.env` at the repo root. `.env.example` is for T3 Connect and mobile traces. It is not a factory configuration, and it says not to put server secrets in that file.
+Local use needs no `.env` file. For [self-hosted services](docs/self-hosting.md), start with the commented [template](.env.example) and fill in your own settings in a gitignored `.env` at the repo root. Keep server secrets out of client builds.
 
 ### Running beside T3 Code
 
@@ -239,7 +239,7 @@ Anduril and T3 Code can be installed and run on the same machine at the same tim
 
 |                         | T3 Code                                                           | Anduril                                                         |
 | ----------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
-| CLI                     | `anduril`                                                         | `anduril`                                                       |
+| CLI                     | `t3`                                                              | `anduril`                                                       |
 | Data folder             | `~/.t3`                                                           | `~/.anduril`                                                    |
 | Default port            | `3773`                                                            | `4773`                                                          |
 | Tailscale Serve port    | `443`                                                             | `8443`                                                          |
@@ -265,7 +265,7 @@ All of these names live in [`packages/contracts/src/appIdentity.ts`](packages/co
 | `ANDURIL_INSTALL_BIN_DIR`, `ANDURIL_VERSION`, `ANDURIL_CHANNEL` | The install scripts.                                      |
 | `ANDURIL_DEV_AUTH_TOKEN`                                        | Reusable dev pairing secret.                              |
 
-Files read at build or dev time keep the `T3CODE_*` names: the repo-root `.env` and `service.env` in the data folder.
+The repo-root `.env` for client builds and the service launcher’s `service.env` file use internal `T3CODE_*` names. See [self-hosting](docs/self-hosting.md) for the distinction.
 
 **Updates.** The CLI, the install scripts and the desktop app look for releases only in this repository, which has none yet, so they find no update and never download a T3 Code release. A desktop build takes its update feed from the repository that builds it, and a local build has none, so auto-update stays off. Mobile over-the-air updates are off unless `T3CODE_MOBILE_UPDATES_ENABLED=1` is set at build time, because the configured EAS project is T3 Code's.
 
@@ -273,26 +273,26 @@ Files read at build or dev time keep the `T3CODE_*` names: the repo-root `.env` 
 
 ### Control plane (from `.env.example`)
 
-These are the public Connect identifiers baked into upstream release builds. Remove them to build with cloud features disabled.
+These optional build settings let the clients reach your own services. The template leaves them all disabled.
 
 | Variable                                                                                                | Role                                                                   |
 | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `T3CODE_CLERK_PUBLISHABLE_KEY`                                                                          | Clerk publishable key.                                                 |
 | `T3CODE_CLERK_JWT_TEMPLATE`                                                                             | Clerk JWT template name (`t3-relay` in the example).                   |
 | `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`                                                                      | CLI OAuth client id.                                                   |
-| `T3CODE_RELAY_URL`                                                                                      | Relay origin (`https://relay.t3.codes` in the example).                |
+| `T3CODE_RELAY_URL`                                                                                      | Your own [relay address](docs/self-hosting.md). No default.            |
 | `T3CODE_HOSTED_APP_URL`                                                                                 | Optional hosted app origin for CLI OAuth and hosted links. No default. |
 | `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, `T3CODE_CLERK_PASSKEY_RP_DOMAINS`          | Optional signed macOS passkey builds.                                  |
 | `T3CODE_MOBILE_OTLP_TRACES_URL`, `T3CODE_MOBILE_OTLP_TRACES_DATASET`, `T3CODE_MOBILE_OTLP_TRACES_TOKEN` | Optional public mobile trace export.                                   |
 
 Dev-only, from the [development runbook](docs/operations/00_development.md):
 
-| Variable                                    | Role                                                                                |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `T3CODE_DEV_AUTH_TOKEN`                     | Reusable dev pairing secret. Desktop and non-dev servers ignore it.                 |
-| `T3CODE_HOME`                               | State directory override. A linked worktree uses `<worktree>/.t3/userdata` instead. |
-| `T3CODE_PORT_OFFSET`, `T3CODE_DEV_INSTANCE` | Dev port selection.                                                                 |
-| `T3CODE_DEV_SEED`                           | Set to `0` to skip seeding a worktree database.                                     |
+| Variable                                      | Role                                                                                |
+| --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `ANDURIL_DEV_AUTH_TOKEN`                      | Reusable dev pairing secret. Desktop and non-dev servers ignore it.                 |
+| `ANDURIL_HOME`                                | State directory override. A linked worktree uses `<worktree>/.t3/userdata` instead. |
+| `ANDURIL_PORT_OFFSET`, `ANDURIL_DEV_INSTANCE` | Dev port selection.                                                                 |
+| `ANDURIL_DEV_SEED`                            | Set to `0` to skip seeding a worktree database.                                     |
 
 Do not set `VITE_HTTP_URL` or `VITE_WS_URL` in dev. Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting those variables bakes a localhost origin into the bundle.
 
@@ -457,7 +457,7 @@ iOS verdicts do not satisfy Android criteria, and Android verdicts do not satisf
 
 ### EAS previews
 
-`LiveEasPreviewTransport` runs the `eas` CLI for device or update previews. Configure `T3CODE_FACTORY_EAS_PROJECT_ID`, `T3CODE_FACTORY_EAS_PROJECT_DIR`, and optionally the channel and profile. `EXPO_TOKEN` is read for that outbound call. A profile used for device builds needs `developmentClient: true` and `distribution: "internal"`. For `apps/mobile`, the transport's error text names `preview:dev` as a profile that meets that shape. Simulator `.app` verification and EAS device preview are different paths.
+`LiveEasPreviewTransport` runs the `eas` CLI for device or update previews. Configure `ANDURIL_FACTORY_EAS_PROJECT_ID`, `ANDURIL_FACTORY_EAS_PROJECT_DIR`, and optionally the channel and profile. `EXPO_TOKEN` is read for that outbound call. A profile used for device builds needs `developmentClient: true` and `distribution: "internal"`. For `apps/mobile`, the transport's error text names `preview:dev` as a profile that meets that shape. Simulator `.app` verification and EAS device preview are different paths.
 
 ## Testing and quality gates
 
@@ -541,11 +541,11 @@ How tests should be written: [docs/internals/15_testing.md](docs/internals/15_te
 
 Local development and a deployed coordinator are the same server with different flags and state directories.
 
-- **Default state.** SQLite under the server's state directory. Dev clones use `~/.t3/dev`. `T3_FACTORY_STATE_DIR` overrides the factory state root.
+- **Default state.** SQLite under the server's state directory. Dev clones use `~/.anduril/dev`. `T3_FACTORY_STATE_DIR` overrides the factory state root.
 - **Listen address.** The server default port is `3773` on loopback. The solo BOM treats `127.0.0.1:3773` as the coordinator port and says not to bind that port on a public interface without TLS and session tokens. The dev runner uses `13773` / `5733` instead, so a dev session and a default `anduril` process can run side by side.
 - **One writer.** One active coordinator owns requests, leases, and the audit log. A session lock rejects a second writer. There is no replicated failover. Restoring a coordinator means stopping the old process and starting the replacement with the same state, repository paths, secrets, and database.
-- **Queue cutover.** Set `T3CODE_FACTORY_QUEUE_POSTGRES_URL` only after a backup, on an empty dedicated database. Removing the variable later does not safely return the queue to SQLite. [infra/factory](infra/factory/README.md) is the local way to get PostgreSQL, NATS, Redis, and SeaweedFS.
-- **Identity.** Pairing is the control plane's session. Factory project membership is separate. Optional SSO is `T3CODE_FACTORY_OIDC`. The team BOM still says to terminate a proxy-style `FACTORY_OIDC_*` integration outside the server, because that prefix is not parsed.
+- **Queue cutover.** Set `ANDURIL_FACTORY_QUEUE_POSTGRES_URL` only after a backup, on an empty dedicated database. Removing the variable later does not safely return the queue to SQLite. [infra/factory](infra/factory/README.md) is the local way to get PostgreSQL, NATS, Redis, and SeaweedFS.
+- **Identity.** Pairing is the control plane's session. Factory project membership is separate. Optional SSO is `ANDURIL_FACTORY_OIDC`. The team BOM still says to terminate a proxy-style `FACTORY_OIDC_*` integration outside the server, because that prefix is not parsed.
 - **Secrets.** The file vault is `<stateDir>/factory-vault.enc.json`. Prefer `T3_FACTORY_VAULT_MASTER_KEY_HEX`. Audit HMAC and credential fingerprints have their own keys. Vault KV v2 is documented in [apps/server/src/factory/org/credentials/README.md](apps/server/src/factory/org/credentials/README.md).
 - **Workers.** Remote checks enroll with a one-time command from **Connections → Workers** and keep state under `~/.anduril-workers`. The worker script is `scripts/factory/distributed/worker.mjs`. Guide: [docs/factory/distributed-checks.md](docs/factory/distributed-checks.md).
 - **Bills of materials.** [deploy/factory/BOM-solo.md](deploy/factory/BOM-solo.md), [deploy/factory/BOM-team.md](deploy/factory/BOM-team.md), and the [clean-room install guide](docs/factory/e/deployment/clean-room-install-guide.md). The clean-room guide's `coordinator.json` is a deployment template. The variables the server reads are the ones in [Environment](#environment).
@@ -586,7 +586,7 @@ Factory operator entry points: [team setup](docs/factory/team-setup.md), [visual
 
 ## Security
 
-[SECURITY.md](SECURITY.md) describes the trust model: an environment is a server running as an OS user, pairing grants a session, and a full-scope session can do what that OS user can do. The factory does not add a sandbox around build scripts or provider turns. Report vulnerabilities the way that file says. It currently names [security@t3.codes](mailto:security@t3.codes).
+[SECURITY.md](SECURITY.md) describes the trust model: an environment is a server running as an OS user, pairing grants a session, and a full-scope session can do what that OS user can do. The factory does not add a sandbox around build scripts or provider turns. Report issues in upstream code as described in that policy. Keep private details out of public issues.
 
 ## License and trademarks
 

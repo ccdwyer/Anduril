@@ -517,7 +517,11 @@ export const FactoryPluginsListResult = Schema.Struct({
   verifierSecrets: Schema.optional(Schema.Array(FactoryVerifierSecretStatus)),
   /** Whether budget breaches and blocked verifications reach any destination in this project. */
   alertChannel: Schema.optional(
-    Schema.Struct({ configured: Schema.Boolean, undeliveredAlerts: NonNegativeInt }),
+    Schema.Struct({
+      configured: Schema.Boolean,
+      undeliveredAlerts: NonNegativeInt,
+      hasApprovedBuild: Schema.optionalKey(Schema.Boolean),
+    }),
   ),
   notificationTargets: Schema.optional(
     Schema.Array(

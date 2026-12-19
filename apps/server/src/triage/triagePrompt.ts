@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
 /** Keep TRIAGE_PLAYBOOK byte-identical to .github/triage/PLAYBOOK.md after unescaping backticks and backslashes. */
@@ -26,11 +27,10 @@ Read the triage context file before investigating. It tells you the OS, whether
 the server process is currently running, and the exact paths for state, logs, and
 the database.
 
-Its triage CLI version (called "Installed version" in older context files) is only
-the version of the \`t3\` that ran \`t3 triage\`. It is often not the build the bug
-happened on: \`npx t3 triage\` runs whatever \`t3\` npm resolves, while the user may
-run the desktop app, the background service, or a nightly. The server process line
-gives the local server's version when the server recorded one.
+The triage CLI version (called "Installed version" in older context files)
+identifies the CLI that ran \`${APP_CLI_NAME} triage\`. The user may be running another
+build in the desktop app or background service. Check the server process line
+for the local server version when available.
 
 ## 3. Check for a newer playbook
 
@@ -69,7 +69,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is Anduril running on this machine: \`npx t3 serve\` in a terminal, the
+- How is Anduril running on this machine: \`${APP_CLI_NAME} serve\` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the hosted website, the
   desktop app against a local server, the desktop app against a remote server,
@@ -166,7 +166,7 @@ user's environment and evidence instead of filing a new issue. A confirmed
 duplicate with fresh evidence is more useful than a second thread.
 `;
 
-/** Where the session started: the `t3 triage` CLI, or "Triage an issue" in a client. */
+/** Where the session started: the `anduril triage` CLI, or "Triage an issue" in a client. */
 export type TriageEntry =
   | { readonly kind: "cli"; readonly cliVersion: string; readonly launchedAs: string }
   | { readonly kind: "app"; readonly client: string };
@@ -187,7 +187,7 @@ export const buildTriageSeedPrompt = (input: {
   readonly contextFilePath: string;
   readonly entry: TriageEntry;
 }) => `An Anduril user is having a problem with their install and started this \
-session ${input.entry.kind === "cli" ? "with `t3 triage`" : "from the Anduril app"}.
+session ${input.entry.kind === "cli" ? `with \`${APP_CLI_NAME} triage\`` : "from the Anduril app"}.
 
 Machine facts (versions, OS, paths, server liveness) are in the triage context file:
 
@@ -241,8 +241,8 @@ export interface TriageContextInput {
 const entryLines = (entry: TriageEntry) =>
   entry.kind === "cli"
     ? {
-        generatedBy: "`t3 triage`",
-        before: `- Triage CLI version: ${entry.cliVersion} (the \`t3\` that ran this command; the bug may have happened on another build)`,
+        generatedBy: `\`${APP_CLI_NAME} triage\``,
+        before: `- Triage CLI version: ${entry.cliVersion} (the \`${APP_CLI_NAME}\` that ran this command; the bug may have happened on another build)`,
         after: `- CLI launched as: ${entry.launchedAs}`,
       }
     : {

@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 
 import {
+  cleanAbandonedBuilds,
   buildFailureCause,
   buildFailureHighlights,
   expoRecipeCommands,
@@ -588,18 +589,14 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
     }
     const vpHome = NodePath.join(NodeFS.realpathSync(base), "vite-plus");
     NodeFS.mkdirSync(vpHome);
-    NodeFS.writeFileSync(
-      NodePath.join(vpHome, "config.json"),
-      '{"untrusted":true,"packageManagerShimModes":{"pnpm":"managed","other":"managed"}}',
-    );
     await setViteNodeMode(vpHome, false);
     assert.deepStrictEqual(
       JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")),
       {
-        packageManagerShimModes: { pnpm: "managed" },
         nodeShimMode: "system_first",
       },
     );
+    NodeFS.unlinkSync(NodePath.join(vpHome, "config.json"));
     await setViteNodeMode(vpHome, true);
     assert.strictEqual(
       JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")).nodeShimMode,
@@ -619,6 +616,76 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
     assert.strictEqual(NodeFS.readFileSync(outside, "utf8"), "unchanged");
   } finally {
     NodeFS.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it("reclaims only checkouts and staging directories whose verifier has exited", async () => {
+  if (!process.getuid) return;
+  const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "orphan-")));
+  try {
+    const exited = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+    const store = NodePath.join(root, "store");
+    const builds = NodePath.join(store, "0123456789abcdef", "builds");
+    const retained = NodePath.join(builds, "ios");
+    const linked = NodePath.join(store, "fedcba9876543210");
+    NodeFS.mkdirSync(retained, { recursive: true });
+    NodeFS.mkdirSync(linked);
+    NodeFS.mkdirSync(NodePath.join(store, "public-gradle"));
+    NodeFS.symlinkSync(retained, NodePath.join(linked, "builds"));
+    const untouched = NodePath.join(retained, `.stage-${exited}-abcdef`);
+    NodeFS.mkdirSync(untouched);
+    for (const prefix of [
+      NodePath.join(root, "factory-web-proof-"),
+      NodePath.join(builds, ".stage-"),
+      NodePath.join(store, "public-gradle", ".stage-"),
+    ]) {
+      NodeFS.mkdirSync(`${prefix}${exited}-abcdef`);
+      NodeFS.mkdirSync(`${prefix}${process.pid}-abcdef`);
+      NodeFS.mkdirSync(`${prefix}abcdef`);
+      NodeFS.symlinkSync(retained, `${prefix}${exited}-linked`);
+    }
+    await cleanAbandonedBuilds(store, root);
+    for (const prefix of [
+      NodePath.join(root, "factory-web-proof-"),
+      NodePath.join(builds, ".stage-"),
+      NodePath.join(store, "public-gradle", ".stage-"),
+    ]) {
+      assert.isFalse(NodeFS.existsSync(`${prefix}${exited}-abcdef`));
+      assert.isTrue(NodeFS.existsSync(`${prefix}${process.pid}-abcdef`));
+      assert.isTrue(NodeFS.existsSync(`${prefix}abcdef`));
+      assert.isTrue(NodeFS.existsSync(`${prefix}${exited}-linked`));
+    }
+    assert.isTrue(NodeFS.existsSync(untouched));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("only removes obsolete owned project tools, never links, apps or unrecognized folders", async () => {
+  if (!process.getuid) return;
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "old-tools-")),
+  );
+  try {
+    const project = NodePath.join(root, "0123456789abcdef");
+    const legacy = NodePath.join(project, "tools");
+    const builds = NodePath.join(project, "builds");
+    const linked = NodePath.join(root, "fedcba9876543210");
+    const other = NodePath.join(root, "other", "tools");
+    for (const dir of [legacy, builds, linked, other]) NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.symlinkSync(builds, NodePath.join(linked, "tools"));
+    NodeFS.symlinkSync(builds, NodePath.join(legacy, "nested"));
+    NodeFS.symlinkSync(NodePath.dirname(other), NodePath.join(root, "0000000000000000"));
+    await cleanAbandonedBuilds(root, root, { isShared: () => true });
+    await cleanAbandonedBuilds(root, root, { signal: AbortSignal.abort() });
+    assert.isTrue(NodeFS.existsSync(legacy));
+    await cleanAbandonedBuilds(root, root);
+    assert.isFalse(NodeFS.existsSync(legacy));
+    assert.isTrue(NodeFS.existsSync(builds));
+    assert.isTrue(NodeFS.existsSync(other));
+    assert.isTrue(NodeFS.lstatSync(NodePath.join(linked, "tools")).isSymbolicLink());
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
 

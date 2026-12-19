@@ -58,7 +58,7 @@ import {
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
-import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
+import { resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -98,12 +98,17 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
     serverVersion: Schema.String,
     serverProtocolVersion: Schema.Number,
     pairCommand: Schema.String,
+    updateCommand: Schema.String,
   },
 ) {
   override get message(): string {
     return [
-      `The running Anduril server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
-      `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
+      `The server (${this.serverVersion}) uses protocol ${this.serverProtocolVersion}. This CLI uses protocol ${ORCHESTRATION_PROTOCOL_VERSION}.`,
+      this.serverProtocolVersion < ORCHESTRATION_PROTOCOL_VERSION
+        ? `For Anduril, update the server on the computer running it with \`${this.updateCommand}\`. Restart it if you started it in a terminal.`
+        : `For Anduril, update the CLI on this computer with \`${this.updateCommand}\`.`,
+      `If running from source, update the older checkout. Retry with the updated CLI using \`${this.pairCommand}\`.`,
+      "If the server runs T3 Code, use its matching CLI on the server computer to pair instead.",
     ].join("\n");
   }
 }
@@ -781,15 +786,11 @@ export const pairCommand = Command.make("pair", {
       // before any local layer opens (and migrates) that database.
       const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
       if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-        const platform = yield* HostProcess.Platform;
-        const baseDirArgs =
-          explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
-            ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
-            : "";
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand: yield* resolveHostCliHint("pair", flags.baseDir),
+          updateCommand: yield* resolveHostCliHint("update", flags.baseDir),
         });
       }
 

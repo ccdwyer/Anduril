@@ -1,6 +1,7 @@
 import {
   APP_CLI_NAME,
   APP_RELEASE_REPOSITORY,
+  appUserDocUrl,
   cliLauncherName,
 } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -178,7 +179,9 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           : `No preview release was found. Make sure your GitHub token has access to ${APP_RELEASE_REPOSITORY}.`,
     });
   }
-  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+  return yield* new CliUpdateError({
+    reason: `No ${channel} release is available yet. Keep using your current version or build from source by following ${appUserDocUrl("install.md#build-from-source")}`,
+  });
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */
@@ -521,7 +524,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
-        `t3@${targetVersion} is a preview build.`,
+        `${APP_CLI_NAME}@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
         `  will have to switch back to ${currentChannel} yourself with \`${APP_CLI_NAME} update --channel ${currentChannel} --allow-downgrade\`.`,
@@ -572,7 +575,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
-      reason: `t3@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
+      reason: `${APP_CLI_NAME}@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
     });
   }
 
@@ -645,7 +648,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
                 ? error
                 : new PinnedRuntimePreflightBlockedError({
                     version: targetVersion,
-                    reason: `t3@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so ${APP_CLI_NAME} did not switch to it.`,
+                    reason: `${APP_CLI_NAME}@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so ${APP_CLI_NAME} did not switch to it.`,
                   }),
             ),
         }),
@@ -666,8 +669,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       (error) =>
         Effect.fail(
           new CliUpdateError({
-            reason:
-              "GitHub rejected the provided token while downloading t3. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            reason: `GitHub rejected the provided token while downloading ${APP_CLI_NAME}. Check \`--github-token\` (or GH_TOKEN / GITHUB_TOKEN).`,
             cause: error,
           }),
         ),
@@ -676,20 +678,20 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       if (mirror !== undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
+            reason: `${mirror.organization}'s update mirror has no ${APP_CLI_NAME}@${targetVersion} for this machine.`,
           }),
         );
       }
       if (githubToken === undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
+            reason: `No release archive was found for ${APP_CLI_NAME}@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to ${APP_RELEASE_REPOSITORY}.`,
+          reason: `No release archive was found for ${APP_CLI_NAME}@${targetVersion}. Make sure the release exists and your GitHub token has access to ${APP_RELEASE_REPOSITORY}.`,
         }),
       );
     }),
@@ -725,7 +727,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `${APP_CLI_NAME}@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
     );

@@ -96,6 +96,23 @@ const unusedProcessRunnerLayer = Layer.succeed(
   }),
 );
 
+it.effect("points to source installation when no release exists", () =>
+  Effect.gen(function* () {
+    const error = yield* resolveNewestVersion("stable").pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
+        ),
+      ),
+      Effect.flip,
+    );
+    assert.include(error.reason, "No stable release is available yet");
+    assert.include(error.reason, "docs/user/install.md#build-from-source");
+  }),
+);
+
 it.effect("authenticates each release page until the requested channel is found", () =>
   Effect.gen(function* () {
     const pages: string[] = [];
@@ -618,7 +635,8 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that t3@0.1.8 does not know: 79_example.";
+  const blockedReason =
+    "This database has migrations that anduril@0.1.8 does not know: 79_example.";
 
   it.effect.each([
     {
@@ -645,7 +663,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so anduril did not switch to it.",
+        "anduril@0.1.8 could not confirm it supports this database (its check exited with code 1), so anduril did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.

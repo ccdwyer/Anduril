@@ -300,12 +300,15 @@ NodeTest.test(
         await text("Passed: 1").waitFor();
         const review = page.getByTestId("candidate-review");
         await review.getByText(/Approve this build in Decisions before adding it/).waitFor();
+        const details = review.getByText("Technical details", { exact: true }).first();
+        await details.click();
         const approvedHead = await review
           .locator("p")
           .filter({ hasText: /^Head / })
           .locator("code")
           .innerText();
         NodeAssert.notEqual(approvedHead, base);
+        await details.click();
         enter("Check phone approval controls and provider receipts");
         await page.setViewportSize({ width: 390, height: 844 });
         NodeAssert.equal(await text("No messages yet").count(), 0);

@@ -2360,10 +2360,10 @@ it.effect(
         "env.mjs": `import * as fs from "node:fs";
 fs.writeFileSync("env.json", JSON.stringify(process.env));
 fs.writeFileSync("gradle.properties", fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
-fs.writeFileSync("init-scripts.json", JSON.stringify(["init.d", "init.gradle", "init.gradle.kts"].filter((name) => fs.existsSync(process.env.GRADLE_USER_HOME + "/" + name))));
-fs.mkdirSync(process.env.GRADLE_USER_HOME + "/init.d", { recursive: true });
-fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.d/planted.gradle", "");
-fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.gradle", "");
+for (const folder of [process.env.GRADLE_USER_HOME + "/caches/modules-2/files-2.1", process.env.GRADLE_USER_HOME + "/caches/build-cache-1", process.env.CP_CACHE_DIR + "/Pods/External/Fixture"]) {
+  fs.mkdirSync(folder, {recursive:true});
+  fs.writeFileSync(folder + "/fixture.txt", "from a previous build", {flag:"wx"});
+}
 fs.mkdirSync("android/app/build/outputs/apk/release", { recursive: true });
 fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk");
 `,
@@ -2374,7 +2374,6 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
             NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
-      let snapshot = "";
       const build = (toolCacheDir?: string, projectId = "proj:one") =>
         buildMobileAtHead(
           { ...androidPreset(repo, "node env.mjs"), projectId: ProjectId.make(projectId) },
@@ -2387,25 +2386,31 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.map((built) => {
             if (!("repoPath" in built)) throw new Error(built.detail);
-            snapshot = built.repoPath;
+            const snapshot = built.repoPath;
+            assert.strictEqual(
+              NodeFS.readFileSync(NodePath.join(snapshot, "gradle.properties"), "utf8"),
+              "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n",
+            );
             return JSON.parse(
               NodeFS.readFileSync(NodePath.join(snapshot, "env.json"), "utf8"),
             ) as NodeJS.ProcessEnv;
           }),
         );
 
-      const env = yield* build(cache);
+      const [left, right] = yield* Effect.all([build(cache), build(cache)], { concurrency: 2 });
+      assert.notStrictEqual(left.GRADLE_USER_HOME, right.GRADLE_USER_HOME);
+      assert.isTrue(NodeFS.existsSync(left.GRADLE_USER_HOME!));
+      assert.isTrue(NodeFS.existsSync(right.GRADLE_USER_HOME!));
+      const env = yield* Effect.scoped(build(cache));
+      const next = yield* Effect.scoped(build(cache));
+      assert.notStrictEqual(next.GRADLE_USER_HOME, env.GRADLE_USER_HOME);
+      assert.isFalse(NodeFS.existsSync(env.GRADLE_USER_HOME!));
       assert.strictEqual(env.LANG, "en_US.UTF-8");
       assert.strictEqual(env.LC_ALL, "en_US.UTF-8");
       assert.strictEqual(env.ANDROID_HOME, NodePath.join(server.home, "Library/Android/sdk"));
       assert.strictEqual(env.ANDROID_SDK_ROOT, env.ANDROID_HOME);
-      // Each build has a throwaway HOME and reuses only its project’s tool cache.
       assert.notInclude([server.home, cache], env.HOME);
-      const projectCache = NodePath.dirname(env.GRADLE_USER_HOME ?? "");
-      assert.strictEqual(
-        NodePath.dirname(NodePath.dirname(projectCache)),
-        NodeFS.realpathSync(cache),
-      );
+      const projectCache = NodePath.join(NodePath.dirname(env.HOME!), "tools");
       assert.deepStrictEqual(
         [
           env.GRADLE_USER_HOME,
@@ -2418,27 +2423,12 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
           NodePath.join(projectCache, name),
         ),
       );
-      // What one build leaves for Gradle to run at startup never reaches the next build.
-      assert.strictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
-      assert.deepStrictEqual(
-        JSON.parse(NodeFS.readFileSync(NodePath.join(snapshot, "init-scripts.json"), "utf8")),
-        [],
-      );
-      // Another project never shares this project's cache.
-      const other = yield* build(cache, "proj:two");
-      assert.strictEqual(
-        NodePath.dirname(NodePath.dirname(NodePath.dirname(other.GRADLE_USER_HOME ?? ""))),
-        NodeFS.realpathSync(cache),
-      );
-      assert.notStrictEqual(other.GRADLE_USER_HOME, env.GRADLE_USER_HOME);
-      assert.strictEqual(
-        NodeFS.readFileSync(NodePath.join(snapshot, "gradle.properties"), "utf8"),
-        "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n",
-      );
       assert.notInclude(Object.values(env), FAKE.envValue);
-      // Without a factory cache, Gradle still never shares the server user's ~/.gradle.
       const cold = yield* build();
-      assert.strictEqual(cold.GRADLE_USER_HOME, NodePath.join(cold.HOME ?? "", "gradle"));
+      assert.strictEqual(
+        cold.GRADLE_USER_HOME,
+        NodePath.join(NodePath.dirname(cold.HOME!), "tools", "gradle"),
+      );
     }).pipe(Effect.scoped),
 );
 

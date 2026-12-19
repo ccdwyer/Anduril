@@ -16,6 +16,7 @@ import { Command, Prompt } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { installDescription } from "./installDescription.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
@@ -27,7 +28,7 @@ import {
 import {
   detectCliRunner,
   hostShellWord,
-  resolveCliCommand,
+  resolveHostCliCommand,
   resolveEntryPath,
 } from "./invocation.ts";
 
@@ -74,7 +75,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `A t3.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t3.`,
+      reason: `The ${APP_CLI_NAME}.cmd launcher cannot use a path with % or non-ASCII characters. In PowerShell, run & ${hostShellWord(platform, executable)} directly.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
@@ -230,31 +231,34 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
   yield* Console.log(`Installed ${APP_CLI_NAME} ${packageJson.version} at ${installed.link}.`);
   if (installed.shadowedBy !== undefined) {
     const platform = yield* HostProcess.Platform;
-    // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const launcher =
-      platform === "win32" ? installed.link : hostShellWord(platform, installed.link);
+      (platform === "win32" ? "in PowerShell: & " : "") + hostShellWord(platform, installed.link);
     return yield* Console.log(
       `Another ${APP_CLI_NAME} at ${installed.shadowedBy} runs first, so run ${launcher} to use this one.`,
     );
   }
-  if (installed.onPath) return yield* Console.log("Run `t3` to get started.");
+  if (installed.onPath) return yield* Console.log(`Run \`${APP_CLI_NAME}\` to get started.`);
   if (installed.pathCommand === undefined) {
-    return yield* Console.log(`Add ${installed.binDir} to your PATH, then run \`t3\`.`);
+    return yield* Console.log(
+      `Add ${installed.binDir} to your PATH, then run \`${APP_CLI_NAME}\`.`,
+    );
   }
   if ((yield* HostProcess.Platform) === "win32") {
     yield* Console.log(
       `${installed.binDir} is not on your PATH yet. In this PowerShell window, run:`,
     );
     yield* Console.log(`  ${installed.pathCommand}`);
-    return yield* Console.log("Then run `t3`. For new windows, add the folder to your PATH.");
+    return yield* Console.log(
+      `Then run \`${APP_CLI_NAME}\`. For new windows, add the folder to your PATH.`,
+    );
   }
   yield* Console.log(`${installed.binDir} is not on your PATH yet. Add it with:`);
   yield* Console.log(`  ${installed.pathCommand}`);
-  yield* Console.log("Then open a new terminal and run `t3`.");
+  yield* Console.log(`Then open a new terminal and run \`${APP_CLI_NAME}\`.`);
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription("Install this version as the `t3` command."),
+  Command.withDescription(installDescription),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
@@ -301,7 +305,7 @@ const isForegroundPs = (output: string) => {
 };
 
 /**
- * A background job (`npx t3 serve &`) that reads the terminal is stopped by the shell, so only
+ * A background job (`anduril serve &`) that reads the terminal is stopped by the shell, so only
  * the terminal's foreground process group may prompt. Unknown counts as background.
  */
 export const inTerminalForeground = Effect.gen(function* () {
@@ -383,7 +387,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (declined.trim() === minor) return true;
   if (!(yield* input.foreground)) return true;
 
-  const installHint = `Run \`${yield* resolveCliCommand("install")}\` any time.`;
+  const installHint = `Run \`${(yield* resolveHostCliCommand("install")).command}\` any time.`;
   const saveDecline = fs.writeFileString(declinedFile, `${minor}\n`).pipe(Effect.ignore);
   const answer = yield* input.confirm.pipe(Effect.timeoutOption(PROMPT_TIMEOUT));
   if (Option.isNone(answer)) {
@@ -400,7 +404,10 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   yield* installCli().pipe(
     Effect.flatMap(reportInstalled),
     Effect.catch((error) =>
-      Effect.andThen(saveDecline, Console.error(`Could not install t3: ${error.message}`)),
+      Effect.andThen(
+        saveDecline,
+        Console.error(`Could not install ${APP_CLI_NAME}: ${error.message}`),
+      ),
     ),
   );
   yield* Console.log("");

@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import type {
   CriterionId,
   CriterionSpec,
@@ -144,9 +145,8 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
       setAlternativesText("");
     } catch {
       setWaiverFailed(true);
-    } finally {
-      setSubmitting(false);
     }
+    setSubmitting(false);
   };
 
   return (
@@ -177,9 +177,11 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                   )}`
                 : gt`Run accepted`}
           </span>
-          <span className="text-2xs opacity-85">
-            {gt`Intent rev ${{ rev: acceptance.intentRevision }}`}
-          </span>
+          <TechnicalDetails>
+            <span className="text-2xs opacity-85">
+              {gt`Intent rev ${{ rev: acceptance.intentRevision }}`}
+            </span>
+          </TechnicalDetails>
         </div>
         {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
           <details className="mt-1">
@@ -280,9 +282,8 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                           await props.onRequestWaiver?.(criterion.criterionId);
                         } catch {
                           setFailedRequest(record.verdictId);
-                        } finally {
-                          setSubmitting(false);
                         }
+                        setSubmitting(false);
                       }}
                     >{gt`Request waiver approval`}</Button>
                   ) : null}
@@ -333,7 +334,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                 {record ? (
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
                     <span>{gt`Verifier ${{ name: record.pluginName }} · ${{ version: record.pluginVersion }}`}</span>
-                    <span>{gt`Attempt ${{ id: record.attemptId }}`}</span>
+                    <TechnicalDetails>{gt`Attempt ${{ id: record.attemptId }}`}</TechnicalDetails>
                     {record.artifactIds.length > 0 ? (
                       <details>
                         <summary className="cursor-pointer font-medium text-foreground">{gt`Proof references (${{ count: record.artifactIds.length }})`}</summary>

@@ -338,6 +338,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       (SELECT json_extract(d.card_json,'$.owner') FROM factory_steering_decisions d WHERE ${openDecision}
         ORDER BY d.opened_at,d.decision_id LIMIT 1) AS approver,
       ${assignee} AS assignee, c.pm_actor_id AS requester, m.head_sha AS head,
+      CASE WHEN NULLIF(c.base_branch,'') IS NOT NULL THEN
+        CASE WHEN NULLIF(c.repo,'') IS NULL THEN 'local' ELSE 'github' END END AS deliveryTarget,
       CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN 'local' END AS deliveryKind,
       m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
       CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha

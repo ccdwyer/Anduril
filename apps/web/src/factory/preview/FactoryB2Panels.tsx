@@ -11,6 +11,7 @@ import {
   FactoryRunId,
   FactorySnapshotError,
   isChatReleaseDecisionId,
+  meetsGateRole,
   type PreviewCardId,
   type ProjectId,
   type ThreadId,
@@ -27,7 +28,11 @@ import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
 import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { randomUUID } from "../../lib/utils";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { DecisionRecordDrawer, type DecisionActionDraft } from "../decisions/DecisionRecordDrawer";
+import {
+  DecisionRecordDrawer,
+  type DecisionActionDraft,
+  type DecisionRecordDrawerProps,
+} from "../decisions/DecisionRecordDrawer";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
@@ -671,85 +676,37 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ? permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"
       : canOperate);
 
-  return (
-    <div
-      data-testid="factory-b2-panels"
-      aria-label={gt`Verification and preview panels`}
-      className="mb-2 space-y-2"
-    >
-      {props.reviewOpen && projectId ? (
-        <CandidateReview
-          key={principal?.actorId}
-          environmentId={environmentId}
-          projectId={projectId}
-          requestId={requestId}
-          decisions={decisions}
-          isOwner={roles.includes("owner")}
-          canOpen={openAllowed && permissions?.openPr === "allowed"}
-          canApprove={operateAllowed && permissions?.deliverPr === "allowed"}
-          canPublish={canPublish}
-          proofBlock={(candidate, revision) => {
-            if (effectiveRunId !== candidate.runId)
-              return {
-                detail: gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`,
-              };
-            const checks = report?.verdicts.filter(
-              (record) =>
-                record.requestId === candidate.requestId &&
-                record.runId === candidate.runId &&
-                record.intentRevision === revision &&
-                record.attemptId === candidate.attemptId,
-            );
-            if (proofUnavailable(candidate.runId, revision, candidate.headSha, candidate.buildId))
-              return { status: "blocked", detail: proofAction, proofUnavailable: true };
-            if (
-              !report?.verdicts.length ||
-              proofWithdrawn ||
-              checks?.some(
-                (record) =>
-                  record.verdict === "blocked" && record.blockedCause === "missing_artifact",
-              )
-            )
-              return { status: "blocked", detail: proofAction };
-            if (checks?.some((record) => record.verdict === "blocked"))
-              return {
-                status: "blocked",
-                detail: gt`Check the verifier setup.`,
-              };
-            if (
-              checks?.some(
-                (record) =>
-                  record.verdict === "fail" &&
-                  record.executed &&
-                  record.valid &&
-                  record.headRevision === candidate.headSha &&
-                  record.buildId === candidate.buildId,
-              )
-            )
-              return {
-                status: "failed",
-                detail: gt`Check the failed step and its evidence before retrying.`,
-              };
-            // A previous attempt or a cached pass cannot replace the current job's failure.
-            if (!checks?.length || candidates.data?.verification?.status === "failed")
-              return { detail: proofAction };
-            if (!acceptedBuild(revision, candidate.headSha, candidate.buildId))
-              return { status: "blocked", detail: proofAction };
-            return null;
-          }}
-          canRevert={permissions?.revertRun === "allowed"}
-          canRerun={permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"}
-          refreshReview={() => {
-            actor.refresh();
-            projectAccess.refresh();
-            previewsQuery.refresh();
-            decisionsQuery.refresh();
-            artifactsQuery.refresh();
-            reportQuery.refresh();
-          }}
-          proofRefreshing={proofSettling}
-        />
-      ) : null}
+  const drawer: DecisionRecordDrawerProps = {
+    decisions,
+    readOnlyNote,
+    canDecide: (decision, action) => {
+      const namedRelease = isChatReleaseDecisionId(decision.decisionId);
+      // Approving a card that binds a build approves that build; a waiver approves an exception.
+      if (decision.decisionId.startsWith("waiver-") || (!namedRelease && decision.build === null))
+        return true;
+      // Only a PM-chat release is reserved for an owner.
+      if (
+        namedRelease &&
+        String(decision.sourceThreadId) === String(decision.requestId) &&
+        !releaseOwner
+      )
+        return false;
+      if (action === "reject") return true;
+      return (
+        !!verifiedReport &&
+        decision.project === projectId &&
+        decision.requestId === requestId &&
+        (!namedRelease ||
+          (effectiveRunId !== null &&
+            decision.decisionId === chatReleaseDecisionId(effectiveRunId))) &&
+        acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
+      );
+    },
+    ...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {}),
+  };
+
+  const evidence = (
+    <>
       {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
           {gt`Preview access could not be confirmed. Links are hidden.`}
@@ -843,41 +800,99 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           {...(canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
         />
       ) : null}
+    </>
+  );
 
-      {decisions.length > 0 ? (
-        <DecisionRecordDrawer
+  return (
+    <div
+      data-testid="factory-b2-panels"
+      aria-label={gt`Verification and preview panels`}
+      className="mb-2 space-y-2"
+    >
+      {props.reviewOpen && projectId ? (
+        <CandidateReview
           key={reviewerKey}
-          decisions={decisions}
-          readOnlyNote={readOnlyNote}
-          canDecide={(decision, action) => {
-            const namedRelease = isChatReleaseDecisionId(decision.decisionId);
-            // Approving a card that binds a build approves that build; a waiver approves an exception.
-            if (
-              decision.decisionId.startsWith("waiver-") ||
-              (!namedRelease && decision.build === null)
-            )
-              return true;
-            // Only a PM-chat release is reserved for an owner.
-            if (
-              namedRelease &&
-              String(decision.sourceThreadId) === String(decision.requestId) &&
-              !releaseOwner
-            )
-              return false;
-            if (action === "reject") return true;
-            return (
-              !!verifiedReport &&
-              decision.project === projectId &&
-              decision.requestId === requestId &&
-              (!namedRelease ||
-                (effectiveRunId !== null &&
-                  decision.decisionId === chatReleaseDecisionId(effectiveRunId))) &&
-              acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
+          environmentId={environmentId}
+          projectId={projectId}
+          requestId={requestId}
+          drawer={drawer}
+          evidence={evidence}
+          canOpen={openAllowed && permissions?.openPr === "allowed"}
+          canDeliverFor={(role) =>
+            operateAllowed &&
+            permissions?.deliverPr === "allowed" &&
+            (projectAccess.data?.requestAccess?.approve ?? "allowed") === "allowed" &&
+            (principal?.globalOperator || meetsGateRole(roles, role))
+          }
+          isOwner={roles.includes("owner")}
+          canPublish={canPublish}
+          proofBlock={(candidate, revision) => {
+            if (effectiveRunId !== candidate.runId)
+              return {
+                detail: gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`,
+              };
+            const checks = report?.verdicts.filter(
+              (record) =>
+                record.requestId === candidate.requestId &&
+                record.runId === candidate.runId &&
+                record.intentRevision === revision &&
+                record.attemptId === candidate.attemptId,
             );
+            if (proofUnavailable(candidate.runId, revision, candidate.headSha, candidate.buildId))
+              return { status: "blocked", detail: proofAction, proofUnavailable: true };
+            if (
+              !report?.verdicts.length ||
+              proofWithdrawn ||
+              checks?.some(
+                (record) =>
+                  record.verdict === "blocked" && record.blockedCause === "missing_artifact",
+              )
+            )
+              return { status: "blocked", detail: proofAction };
+            if (checks?.some((record) => record.verdict === "blocked"))
+              return {
+                status: "blocked",
+                detail: gt`Check the verifier setup.`,
+              };
+            if (
+              checks?.some(
+                (record) =>
+                  record.verdict === "fail" &&
+                  record.executed &&
+                  record.valid &&
+                  record.headRevision === candidate.headSha &&
+                  record.buildId === candidate.buildId,
+              )
+            )
+              return {
+                status: "failed",
+                detail: gt`Check the failed step and its evidence before retrying.`,
+              };
+            // A previous attempt or a cached pass cannot replace the current job's failure.
+            if (!checks?.length || candidates.data?.verification?.status === "failed")
+              return { detail: proofAction };
+            if (!acceptedBuild(revision, candidate.headSha, candidate.buildId))
+              return { status: "blocked", detail: proofAction };
+            return null;
           }}
-          {...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {})}
+          canRevert={permissions?.revertRun === "allowed"}
+          canRerun={permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"}
+          refreshReview={() => {
+            actor.refresh();
+            projectAccess.refresh();
+            previewsQuery.refresh();
+            decisionsQuery.refresh();
+            artifactsQuery.refresh();
+            reportQuery.refresh();
+          }}
+          proofRefreshing={proofSettling}
         />
-      ) : null}
+      ) : (
+        <>
+          {evidence}
+          {decisions.length ? <DecisionRecordDrawer key={reviewerKey} {...drawer} /> : null}
+        </>
+      )}
     </div>
   );
 }

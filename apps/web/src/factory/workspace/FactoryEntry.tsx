@@ -477,7 +477,14 @@ function WebVerifierSetup({
   );
 }
 
+type CompactSetup = (step?: {
+  id: string;
+  label: string;
+  responsible?: string | undefined;
+}) => React.ReactNode;
+
 function ProjectSetup({
+  compact,
   environmentId,
   setup,
   refresh,
@@ -485,6 +492,7 @@ function ProjectSetup({
   startRequestId,
   inChat = false,
 }: SetupProps & {
+  compact?: CompactSetup | undefined;
   roster: FactoryRolesListProjectMembersResult;
   startRequestId: string | undefined;
   /** In a request chat: shown only while unfinished setup blocks queueing, and never opened for the viewer. */
@@ -1145,6 +1153,27 @@ function ProjectSetup({
       "ANDURIL_FACTORY_PROJECT_REPOS_JSON · repo = owner/repository",
     ],
   ] as const;
+  if (compact) {
+    if (!projectOwner)
+      return compact({ id: "", label: gt`Ask a global operator to assign a project owner.` });
+    const step = nextStep || remaining.find((item) => !item.waiting) || remaining[0];
+    if (step)
+      return compact({
+        id: step.id,
+        label: step.label,
+        responsible: step.responsible ?? (!owner ? gt`Project owner` : undefined),
+      });
+    if (
+      setup.actions?.queueBuild === "role_required" ||
+      roster.requestAccess?.steer === "role_required" ||
+      roster.requestAccess?.approve === "role_required"
+    )
+      return compact({
+        id: "",
+        label: gt`You can draft a brief. Ask a project owner for permission to submit work.`,
+      });
+    return compact();
+  }
   if (inChat && (!projectOwner || remaining.every((item) => item.waiting))) return null;
   const checklist = (
     <details ref={panel} className="group/setup leading-5 wrap-anywhere">
@@ -1316,7 +1345,8 @@ function ProjectSetup({
 }
 
 /** The setup checklist in a request chat, so a member learns what blocks queueing before writing a brief. */
-function ChatProjectSetup({
+export function ChatProjectSetup({
+  compact,
   environmentId,
   projectId,
   actorId,
@@ -1324,7 +1354,9 @@ function ChatProjectSetup({
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId: SteeringAuthorId;
+  compact?: CompactSetup | undefined;
 }) {
+  const gt = useGT();
   const roster = useEnvironmentQuery(
     factoryRolesEnvironment.listProjectMembers({
       environmentId,
@@ -1333,9 +1365,17 @@ function ChatProjectSetup({
   );
   const setup = roster.error ? undefined : roster.data?.readiness;
   if (!roster.data || !setup || setup.actorId !== actorId || setup.projectId !== projectId)
-    return null;
+    return compact
+      ? compact({
+          id: "",
+          label: roster.isPending
+            ? gt`Checking project access…`
+            : gt`Project setup unavailable. Refresh or check the server version.`,
+        })
+      : null;
   return (
     <ProjectSetup
+      compact={compact}
       key={JSON.stringify([environmentId, projectId, actorId])}
       environmentId={environmentId}
       setup={setup}

@@ -1,8 +1,8 @@
 # CLI reference (`anduril`)
 
-The `anduril` command runs and manages T3 Code servers, background services, remote access, threads, workflows, and diagnostics. Run `anduril --help` or `t3 <command> --help` for full flags.
+The `anduril` command runs and manages Anduril servers, background services, remote access, threads, workflows, and diagnostics. Run `anduril --help` or `anduril <command> --help` for full flags.
 
-See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL https://t3.codes/install.sh | sh`, `irm https://t3.codes/install.ps1 | iex`, or `npx t3@latest`).
+[Build Anduril from source](./install.md#build-from-source). In that folder, replace `anduril` in examples with `node apps/server/dist/bin.mjs`. For example, run `node apps/server/dist/bin.mjs --help`. Background service and release commands require a packaged build. T3 Connect requires [your own relay and sign-in service](../self-hosting.md).
 
 ## Running and connecting
 
@@ -39,15 +39,15 @@ Start the Android emulator or make an iOS simulator available in Xcode. Review t
 | `anduril service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
 | `anduril update [version]` | Update `anduril` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                               |
 | `anduril install`          | Install this version as the `anduril` command. To install the background service, run `anduril service install`.                                    |
-| `anduril uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.t3/userdata` and `service.env`).                                        |
+| `anduril uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.anduril/userdata` and `service.env`).                                   |
 
 ## Threads, projects, and workflows
 
-| Command            | Description                                                                                                                                                                                                                |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `anduril thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `anduril project`  | Manage projects on the host (e.g. `anduril project add <path> --track <folder>`).                                                                                                                                          |
-| `anduril workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                     |
+| Command            | Description                                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `anduril thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-anduril-thread). |
+| `anduril project`  | Manage projects on the host (e.g. `anduril project add <path> --track <folder>`).                                                                                                                                               |
+| `anduril workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                          |
 
 ## Environments, auth, themes, and policy
 

@@ -1,6 +1,19 @@
-# Updating T3 Code
+# Updating Anduril
 
-T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
+## Update a source build
+
+Wait for active work to finish. Stop the server with **Ctrl+C**. From your Anduril folder, run each command in order.
+
+```sh
+git pull --ff-only
+vp i
+vp run --filter t3 build
+node apps/server/dist/bin.mjs serve --web-checks
+```
+
+Keep any extra flags you used when you [started the server](./install.md#build-from-source). If Git reports conflicting local changes, keep your edits and ask the project owner for help before updating.
+
+The desktop, service and release commands below apply to packaged builds once matching releases exist. They cannot update a source checkout.
 
 ## Update everything at once
 
@@ -33,10 +46,6 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).                  |
 | Installed `anduril` CLI             | Run `anduril update <version>` on the host (then `anduril service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t3@<version>` and your usual flags.                                      |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                                |
-
-Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
 ## Update providers
 
@@ -44,14 +53,8 @@ Open **Settings → Providers** and click **Update now** on individual providers
 
 Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
 
-## Mobile updates
-
-- Update connected environments and providers from **Settings → Environments** on mobile.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
-
 ## Troubleshooting
 
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the T3 home directory.
-- **macOS Alpha → Beta**: Open `/Applications/T3 Code (Beta).app` manually and re-pin it to the Dock.
 - **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.

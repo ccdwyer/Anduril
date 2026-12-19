@@ -122,8 +122,16 @@ export const readAlertChannel = Effect.fn("OperatorAlerts.readAlertChannel")(fun
 ) {
   const usable = yield* usableTargets(projectId);
   const since = (yield* Clock.currentTimeMillis) - recentMs;
-  const [channel] = yield* sql<{ configured: number; undelivered: number }>`
+  const [channel] = yield* sql<{ configured: number; undelivered: number; approved: number }>`
     SELECT EXISTS (SELECT 1 ${unfilteredBlockedRules(sql, projectId, usable)}) AS configured,
+      EXISTS (SELECT 1 FROM factory_steering_decisions d
+        WHERE d.state='closed' AND d.action='approve' AND d.decision_id GLOB 'gate:*'
+          AND CASE WHEN json_valid(d.card_json) THEN
+            json_extract(d.card_json,'$.projectId')=${projectId}
+            AND json_extract(d.card_json,'$.binding.build') IS NOT NULL
+            AND json_extract(d.card_json,'$.binding.headRevision') IS NOT NULL
+            AND COALESCE(json_extract(d.card_json,'$.requiredRole'),substr(json_extract(d.card_json,'$.owner'),6)) IN ('gate_approver','owner')
+          END) AS approved,
       (SELECT COUNT(*) FROM factory_operator_alerts a
         WHERE a.project_id=${projectId} AND a.at_ms>=${since} AND (a.delivery='no_channel'
           OR (a.delivery='queued' AND NOT EXISTS (SELECT 1 FROM factory_notification_events q
@@ -131,6 +139,7 @@ export const readAlertChannel = Effect.fn("OperatorAlerts.readAlertChannel")(fun
       ) AS undelivered`;
   return {
     configured: channel?.configured === 1,
+    ...(channel?.approved === 1 ? { hasApprovedBuild: true } : {}),
     undeliveredAlerts: channel?.undelivered ?? 0,
   };
 });
