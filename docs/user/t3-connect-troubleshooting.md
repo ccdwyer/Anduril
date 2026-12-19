@@ -1,6 +1,6 @@
 # T3 Connect troubleshooting
 
-A T3 Connect connection passes through four stages:
+These steps apply only if your team [configured its own relay and sign-in service](../self-hosting.md). A T3 Connect connection passes through four stages.
 
 1. **This device** reaches T3 Connect over the internet.
 2. **T3 Connect** verifies your sign-in and host link.
@@ -26,7 +26,7 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 
 ## The tunnel works, but T3 Code does not answer
 
-The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
+The tunnel is up, but Anduril didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `ANDURIL_HOST` bound only a non-loopback IP).
 
 Restart T3 Code on the host (`anduril service restart` for a background service) and run `anduril connect status`.
 
@@ -53,7 +53,7 @@ The issue is on the client device's network:
 - **Link not yet applied**: Restart T3 Code on the host (`anduril service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `anduril auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Machine limit reached**: Remove an unused host or ask your relay administrator about limits.
 
 ## The clock is off
 
@@ -67,7 +67,7 @@ Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
 
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
+| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or ask your relay administrator about limits, then restart the host.                                |
 | `auth_invalid` / `invalid_bearer`                | Run `anduril connect login` (or `anduril connect logout && anduril connect`), then restart the server.                        |
 | Expired or invalid link proof                    | Sync system clock, update T3 Code, and restart.                                                                               |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
@@ -77,9 +77,9 @@ After fixing a permanent error, restart the host (`anduril service restart` or r
 
 ## Report a problem
 
-Open an issue on [GitHub](https://github.com/pingdotgg/t3code/issues) with:
+Report Anduril issues on [GitHub](https://github.com/ccdwyer/Anduril/issues) with the following details.
 
 - **Copy diagnostics** from the environment's **Details**
 - Output of `anduril connect status` on the host
 - Trace ID (if shown)
-- `~/.t3/userdata/logs/relay-client.ndjson` (tunnel tokens are already stripped)
+- `~/.anduril/userdata/logs/relay-client.ndjson` (tunnel tokens are already stripped)

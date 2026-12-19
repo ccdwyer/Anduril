@@ -1,15 +1,14 @@
 ---
-# Publishes this page at t3.codes/docs.
 slug: index
 ---
 
-# T3 Code User Guide
+# Anduril user guide
 
-Welcome to T3 Code. This guide explains how T3 Code works, what you need before starting, what to expect, and where to find documentation for every feature.
+[Get started](./install.md) with an invitation or run your own server.
 
-## How T3 Code works
+## How Anduril works
 
-T3 Code is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (`app.t3.codes` or local), and **mobile** (iOS and Android).
+Anduril runs coding agents on your computer or server. You can use the browser on that computer or connect from another device.
 
 ![Desktop, web, and phone clients connect to the T3 Code server on your host, which drives the coding agents installed there; agents talk directly to your provider](./images/how-it-works.svg)
 
@@ -25,17 +24,17 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 
 - **Bring your own subscription or API keys**: T3 Code does not resell tokens. You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from T3 Code).
 - **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider—never through T3 Code servers.
-- **Your host must stay awake**: Your phone and `app.t3.codes` are remote controls. If the host machine sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for always-on hosts.
+- **Keep the host awake.** Your phone and browser control work on the host. If it sleeps, agents pause until it wakes.
 - **Git is optional but unlocks the best features**: Branching, isolated worktrees, turn diffs, and one-click PRs require a Git repository (and a signed-in host CLI or token for PRs/issues).
 - **No local-model focus**: T3 Code is designed for frontier coding agents (though OpenAI-compatible local endpoints like Ollama can be used for lightweight [text generation](./text-generation.md) like thread titles).
 - **Device vs. server settings**: Appearance, keybinding preferences, and saved PR views live per device; provider configs, thread rules, worktree cleanup, and scheduled tasks live on each server environment (with per-project overrides).
 
 ## Quickstart
 
-1. **Install T3 Code** on the machine where your agents will run ([Install T3 Code](./install.md)).
+1. [Open an invitation or build Anduril from source](./install.md).
 2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`).
 3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
-4. **Optional — connect your phone or another computer**: Run `anduril up` on the host or enable **T3 Connect** in **Settings → Sharing & access** ([Remote access](./remote-access.md)).
+4. To work from another device, [pair over your network](./remote-access.md#pair-over-a-lan-or-private-network).
 
 ---
 
@@ -43,7 +42,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 
 ### Getting started
 
-- [Install T3 Code](./install.md) — Desktop app, `anduril` CLI, mobile app, WSL, and provider setup.
+- [Get started with Anduril](./install.md) — Invitations, source builds and provider setup.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on pricing, subscriptions, privacy, limits, and troubleshooting.
 - [Threads from older T3 Code versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.

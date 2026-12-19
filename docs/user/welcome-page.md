@@ -2,10 +2,9 @@
 
 The Welcome page runs on a fresh local installation to help you verify an agent, optionally import existing projects and conversations, and connect the mobile app. Only one ready agent is required to start.
 
-- On a fresh desktop install, it first offers an optional sign-in to T3 Connect. Signing in opens T3 Connect setup, where you choose what to share. **Skip for now** goes straight to agent setup, and you can sign in later from the bottom of the Settings sidebar.
+- If your team [configured sign-in and a relay](../self-hosting.md), you can sign in to T3 Connect or choose **Skip for now** to go straight to agent setup.
 - Reopen it anytime from **Settings → About → Welcome page → Open**.
 - To import more projects later, open **Settings → Projects → Import projects and their threads**. It scans the environment shown there and opens the full project list; pick another environment in Settings to import from it.
-- Hosted `app.t3.codes` skips this page and prompts you to sign in to T3 Connect and run `anduril connect` on your computer instead.
 
 ## Agents
 
@@ -29,7 +28,7 @@ Projects and the phone open once one agent is ready. Click **Start** then, or **
 
 ## Phone
 
-Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
+Open the invitation on your phone or [pair with your server](./remote-access.md). A mobile app download QR code only appears if your team [configured a mobile app address](../self-hosting.md).
 
 ## Projects and conversation import
 

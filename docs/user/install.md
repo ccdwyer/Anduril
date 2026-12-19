@@ -1,84 +1,109 @@
-# Install T3 Code
+# Get started with Anduril
 
-T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first.
+## Join by invitation
 
-## Requirements
+If someone already runs Anduril, open the invitation they sent you in your browser. There’s nothing to install. If the page won’t load, ask them to check that their computer is awake and reachable from your network. If the invitation expired, ask for a new one.
 
-You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch T3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
+## Build from source
 
-## Command line
+**There are no downloadable Anduril releases yet.** To run it yourself, download the source code and turn it into a server that opens in your browser. You can keep this server on your own computer. No hosted account is required.
 
-Install the `anduril` command to `~/.local/bin`:
+### Before you start
 
-```bash
-# macOS / Linux
-curl -fsSL https://t3.codes/install.sh | sh
+Allow about **15 GB of free space** and **3 to 5 minutes on a fast connection** for the first build, after installing the tools. Open Terminal on macOS or Linux, or PowerShell on Windows. Run one command at a time and wait for it to finish.
+
+1. **Git** downloads the code. [Choose your operating system on Git’s install page](https://git-scm.com/install/) and follow the instructions. Open a new terminal and run `git --version`. Look for version 2.45 or newer.
+2. **Node.js** runs the server. Choose [Node.js 26.14.0](https://nodejs.org/en/download/archive/v26.14.0). Run the macOS installer (`.pkg`) or Windows installer (`.msi`), or follow the Linux instructions for your system. Open a new terminal and run `node --version`. Look for `v26.14.0`.
+3. **Vite+** installs the project’s dependencies and builds the app. Follow the [Vite+ installation guide](https://viteplus.dev/guide/) or run the command below for your system. Reopen the terminal and run `vp --version`. You should see a version number.
+
+**macOS or Linux**
+
+```sh
+curl -fsSL https://vite.plus | bash
 ```
+
+**Windows PowerShell**
 
 ```powershell
-# Windows (PowerShell)
-irm https://t3.codes/install.ps1 | iex
+irm https://vite.plus/ps1 | iex
 ```
 
-Set `T3CODE_CHANNEL=nightly` for nightly builds or `T3CODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx t3@latest` (requires Node.js; always runs the latest stable release).
+If any command is missing, close and reopen your terminal. If it’s still missing, repeat the installation for that tool and check that its installer added it to your PATH.
 
-| Task                          | Command                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| Start server and open web app | `anduril` (or `t3 ./my-project`)                                             |
-| Start server without browser  | `anduril serve`                                                              |
-| Set up remote access          | `anduril up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `anduril service install` ([Background service](./background-service.md))    |
-| Update                        | `anduril update`                                                             |
-| Reclaim database space        | `anduril doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `anduril uninstall`                                                          |
+You also need **one coding agent installed and signed in** on this computer before Anduril can build changes for you. You can [set it up](#providers) after opening Anduril. Your provider may charge for agent work.
 
-If `anduril` reports a server is already running, connect with `anduril pair` or pass a separate `--base-dir`. Run `anduril --help` for all commands.
+### Download the code
+
+Start in a folder where you want to keep Anduril. On macOS or Linux, run this command.
+
+```sh
+git clone --depth 1 https://github.com/ccdwyer/Anduril.git Anduril
+```
+
+On Windows, use this version to allow long file paths.
+
+```powershell
+git clone -c core.longpaths=true --depth 1 https://github.com/ccdwyer/Anduril.git Anduril
+```
+
+Git prints `Cloning into 'Anduril'` and creates a folder. If the download fails, check that you can open [the repository](https://github.com/ccdwyer/Anduril) in your browser. If an Anduril folder already exists, use a different parent folder to keep the existing copy safe.
+
+### Install and build
+
+Enter the folder you just downloaded.
+
+```sh
+cd Anduril
+```
+
+You should now be in the Anduril folder. If the terminal can’t find it, go back to the folder where you ran Git. Then download the project dependencies.
+
+```sh
+vp i
+```
+
+Wait for `Done`. You may see an engine warning if Vite+ uses a different Node version internally. If installation finishes, continue. If it stops, check `node --version`, your connection and free space, then repeat `vp i`.
+
+Build the server and its web page. Here `t3` selects the server folder inside this checkout.
+
+```sh
+vp run --filter t3 build
+```
+
+Look for `Bundled web app into dist/client` and a successful build. If it fails, check that `vp i` finished in this folder. Run it again before retrying the build.
+
+### Start and open Anduril
+
+```sh
+node apps/server/dist/bin.mjs serve --web-checks
+```
+
+This starts the server and enables checks that run project code on this computer. Only add projects you trust.
+
+1. Wait for **Anduril server is ready**. Keep this terminal open.
+2. Open the **Pairing URL** yourself in a browser on this computer. **Keep the link, token and QR code private.** The link works once and expires in a few minutes. To invite a teammate, use **Invite a teammate** on the Board.
+3. If the link expired, leave the server running. Open a second terminal in the same Anduril folder. For the first owner, run `node apps/server/dist/bin.mjs pair --first-owner`. If you already have an owner, run `node apps/server/dist/bin.mjs pair`. Open the new pairing URL.
+4. Choose **Set up a team project → Choose folder** and follow the steps on the Board. See [team setup](../factory/team-setup.md) for help.
+
+If Node can’t find `bin.mjs`, check that you’re in the Anduril folder and that the build succeeded. If Anduril says a server is already running, use its terminal or the pairing command above.
+
+**Stop** the server by pressing **Ctrl+C** in its terminal. Wait for active work to finish first. **Start again** by opening a terminal in the Anduril folder and repeating the start command. You only need to rebuild when [updating the code](./updating.md).
+
+The source steps were tested on macOS with Git, Node.js and Vite+ already installed. The tool installers, Windows and Linux steps, and agent sign-in were not tested in that walkthrough.
 
 ### Intel Macs
 
-There is no standalone `anduril` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/t3code/blob/main/docs/operations/00_development.md#first-checkout)):
-
-```bash
-git clone https://github.com/pingdotgg/t3code
-cd t3code && vp i && vp run build:desktop
-node apps/server/dist/bin.mjs
-```
-
-## Desktop app
-
-Choose your installer on the [download page](https://t3.codes/download) or install via a package manager:
-
-| Platform                | Command                                                          |
-| ----------------------- | ---------------------------------------------------------------- |
-| macOS                   | `brew install --cask t3-code`                                    |
-| Windows                 | `winget install T3Tools.T3Code` or `scoop install extras/t3code` |
-| Debian / Ubuntu         | `sudo apt install ./T3-Code-*.deb`                               |
-| Arch Linux              | `yay -S t3code-bin` (or `yay -S t3code-nightly-bin`)             |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`     |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-- **Ubuntu and Debian**: Install the `.deb` package. T3 Code asks for your password when it installs an update.
-- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
-- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `anduril` is included). Update via Nix rather than the in-app updater.
-
-### The `anduril` command
-
-The desktop app bundles `anduril` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.
-
-- **Open a folder in the running desktop app**: Run `anduril app` (or `anduril app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
-
-### Windows Subsystem for Linux
-
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). T3 Code manages its own server runtime inside WSL automatically. With **WSL only** on, the `anduril` command installs inside that distro, where it uses the same server and data as the app.
+There is no standalone Intel Mac archive. Use the [source steps](#build-from-source) or join by invitation.
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+Open the invitation in your phone’s browser or [connect to your own server](./remote-access.md). No Anduril phone app is published in the stores yet.
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/t3code/releases?q=android-beta-).
-- If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
+## When releases are available
+
+Check [Anduril releases](https://github.com/ccdwyer/Anduril/releases) for a matching platform archive and `SHA256SUMS`. The [macOS and Linux installer](../../scripts/install.sh) expects a `.tar.gz` archive and the [Windows installer](../../scripts/install.ps1) expects a `.zip`. Both check the download against the published checksum.
+
+The default channel is stable. Set `ANDURIL_CHANNEL=nightly` for published nightly builds or `ANDURIL_VERSION` to pin an exact version. Preview builds are for release testing. For an installed CLI, use `anduril update` to update it. See the [CLI reference](./cli.md).
 
 ## Providers
 
@@ -103,29 +128,29 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 
 ### Provider check timeouts
 
-If a working CLI times out during T3 Code's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
+If a working CLI times out during Anduril's readiness check, increase its probe deadline (in milliseconds) in the terminal that starts the server and restart it. For example, on macOS or Linux run the following command.
 
 ```bash
-T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 anduril serve
+ANDURIL_CODEX_PROBE_TIMEOUT_MS=60000 ANDURIL_CLAUDE_PROBE_TIMEOUT_MS=60000 node apps/server/dist/bin.mjs serve --web-checks
 ```
 
-| Provider     | Environment variable                   |
-| ------------ | -------------------------------------- |
-| Codex        | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude       | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Grok Build   | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity  | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Kiro         | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx           | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi           | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code    | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode     | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Provider     | Environment variable                    |
+| ------------ | --------------------------------------- |
+| Codex        | `ANDURIL_CODEX_PROBE_TIMEOUT_MS`        |
+| Claude       | `ANDURIL_CLAUDE_PROBE_TIMEOUT_MS`       |
+| Grok Build   | `ANDURIL_CURSOR_PROBE_TIMEOUT_MS`       |
+| Antigravity  | `ANDURIL_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
+| Kiro         | `ANDURIL_KIRO_PROBE_TIMEOUT_MS`         |
+| fx           | `ANDURIL_FX_PROBE_TIMEOUT_MS`           |
+| Pi           | `ANDURIL_PI_PROBE_TIMEOUT_MS`           |
+| Muse Code    | `ANDURIL_MUSE_PROBE_TIMEOUT_MS`         |
+| OpenCode     | `ANDURIL_OPENCODE_PROBE_TIMEOUT_MS`     |
+| ACP Registry | `ANDURIL_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 
 ## Next steps
 
-- [User guide index](./README.md): overview of how T3 Code works.
+- [User guide index](./README.md): overview of how Anduril works.
 - [Working with threads](./thread-sidebar.md): start tasks and organize parallel work.
 - [Permission modes](./permission-modes.md): control when agents ask before acting.
 - [Remote access](./remote-access.md): connect from another device.
-- [Updating T3 Code](./updating.md): keep apps, servers, and providers up to date.
+- [Updating Anduril](./updating.md): keep apps, servers, and providers up to date.
