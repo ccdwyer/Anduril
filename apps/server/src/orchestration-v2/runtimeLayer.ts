@@ -612,6 +612,7 @@ const layerFactoryTrustedActions = TrustedActionRegistry.layerWith({ workspaceDi
 const layerFactoryB2 = B2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerFactoryAuditLog,
       layerFactoryC1,
       layerFactoryCoordinator,
       layerFactoryCoordinatorGuards,

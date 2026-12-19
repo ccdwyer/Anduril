@@ -2115,6 +2115,20 @@ it.live(
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const openInput = {
+        requestId,
+        candidateId: TrimmedNonEmptyString.make(manifest.candidateId),
+      };
+      const { client: denied } = yield* connect(server, outsider);
+      const refused = yield* Effect.flip(denied["factory.preview.openBuild"](openInput));
+      assert.isTrue("reason" in refused && refused.reason === "not_permitted");
+      assert.strictEqual(
+        yield* pm["factory.preview.openBuild"]({
+          ...openInput,
+          candidateId: TrimmedNonEmptyString.make("replaced"),
+        }),
+        "stale",
+      );
       const previewInput = { requestId, verifiedCandidateId: manifest.candidateId };
       const { card } = yield* pm["factory.preview.publish"](previewInput);
       assert.strictEqual(card.state, "ready", card.edgeDetail ?? "");
@@ -2133,6 +2147,19 @@ it.live(
       });
       assert.strictEqual(verified.verification?.status, "verified");
       record(verified, yield* restored["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const cache = NodePath.join(server.home, "caches");
+      const reviews = NodePath.join(cache, "review-builds");
+      const [saved] = NodeFS.readdirSync(reviews);
+      assert(saved);
+      NodeFS.writeFileSync(NodePath.join(reviews, saved, ".size"), "too_large");
+      assert.strictEqual(yield* restored["factory.preview.openBuild"](openInput), "too_large");
+      assert.strictEqual(
+        yield* restored["factory.preview.openBuild"]({ ...openInput, reproduce: true }),
+        "too_large",
+      );
+      NodeFS.rmSync(reviews, { recursive: true });
+      assert.strictEqual(yield* restored["factory.preview.openBuild"](openInput), "missing");
+      assert.isFalse(NodeFS.existsSync(NodePath.join(cache, "review-builds")));
       const { cards } = yield* restored["factory.preview.listByRequest"]({ requestId });
       assert.lengthOf(cards, 1);
       const [visible] = cards;
@@ -6297,6 +6324,7 @@ it.live.each(["feature", "feature-clash"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- Two complete feature builds and their verification can exceed 120s even with commit notifications.
 it.live(
   "replaces the failed combined candidate and gate while reusing the independent ticket",
   ({ task }) =>
@@ -6426,6 +6454,7 @@ it.live(
       assert.isTrue(stale?.canRebuild);
       assert.lengthOf(server.providerReceipts(), 5);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+  240_000,
 );
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
@@ -6597,6 +6626,21 @@ it.live(
       assert.strictEqual(passed?.checks?.[0]?.result, "pass");
       assert.isNotEmpty(passed?.candidateId);
       assert.isNotEmpty(passed?.requestId);
+      assert(passed?.requestId && passed.candidateId && failed?.candidateId);
+      const open = {
+        requestId: FactoryRequestId.make(passed.requestId),
+        candidateId: TrimmedNonEmptyString.make(passed.candidateId),
+      };
+      assert.strictEqual(
+        yield* admin["factory.preview.openBuild"]({
+          ...open,
+          candidateId: TrimmedNonEmptyString.make(failed.candidateId),
+        }),
+        "stale",
+      );
+      const saved = NodePath.join(server.home, "caches", "review-builds");
+      NodeFS.rmSync(saved, { recursive: true, force: true });
+      assert.strictEqual(yield* admin["factory.preview.openBuild"](open), "missing");
       for (const ticket of [failed, passed]) {
         const artifact = ticket?.checks?.[0]?.artifactId;
         assert.isDefined(artifact);

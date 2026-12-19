@@ -33,6 +33,8 @@ import {
   type FactoryPreviewListByRequestInput,
   type FactoryPreviewListByRequestResult,
   type FactoryPreviewPublishResult,
+  type OpenBuildResult,
+  type OpenVerifiedBuild,
   type FactoryPreviewReconcileInput,
   type FactoryPreviewReconcileResult,
   FactorySnapshotError,
@@ -109,6 +111,11 @@ export class B2RpcGateway extends Context.Service<
       input: FactoryPreviewListByRequestInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPreviewListByRequestResult, FactoryPreviewError>;
+    readonly openBuild: (
+      input: OpenVerifiedBuild,
+      session: B2RpcSession,
+      localViewer: boolean,
+    ) => Effect.Effect<OpenBuildResult, FactoryPreviewError>;
     readonly publishPreview: (
       input: PreviewPublishCommand,
       session: B2RpcSession,

@@ -390,7 +390,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentCredential, failEnvironmentInternal } from "./auth/http.ts";
-import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
+import { isLocalBuildViewer, isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -3532,7 +3532,10 @@ export const subscribeFactoryActivityAuthorized = (
     }),
   );
 /** Factory RPCs act as the authenticated session; an actor named in a payload is never read. */
-const layerFactoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+const layerFactoryWsRpc = (
+  currentSession: EnvironmentAuth.AuthenticatedSession,
+  localViewer: boolean,
+) =>
   FactoryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
@@ -3610,6 +3613,8 @@ const layerFactoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
         [FACTORY_PLUGIN_WS_METHODS.setBuilds]: (input) => b2Rpc.setBuilds(input, currentSession),
         [FACTORY_PREVIEW_WS_METHODS.listByRequest]: (input) =>
           b2Rpc.listPreviewsByRequest(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.openBuild]: (input) =>
+          b2Rpc.openBuild(input, currentSession, localViewer),
         [FACTORY_PREVIEW_WS_METHODS.publish]: (input) =>
           b2Rpc.publishPreview(input, currentSession),
         [FACTORY_PREVIEW_WS_METHODS.reconcile]: (input) =>
@@ -3930,9 +3935,12 @@ export const layerFactoryErrorWatchWsRpc = (currentSession: EnvironmentAuth.Auth
     }),
   );
 
-const layerFactoryWsRpcs = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+const layerFactoryWsRpcs = (
+  currentSession: EnvironmentAuth.AuthenticatedSession,
+  localViewer: boolean,
+) =>
   Layer.mergeAll(
-    layerFactoryWsRpc(currentSession),
+    layerFactoryWsRpc(currentSession, localViewer),
     layerFactoryOpsWsRpc(currentSession),
     layerFactoryMemoryWsRpc(currentSession),
     layerFactoryLiveViewingWsRpc(currentSession),
@@ -3946,6 +3954,7 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  localViewer: boolean,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
@@ -3964,7 +3973,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
-    layerFactoryWsRpcs(currentSession),
+    layerFactoryWsRpcs(currentSession, localViewer),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -5661,6 +5670,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 } as const;
 
 export interface WsConnectionContext {
+  readonly localViewer: boolean;
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
@@ -5735,6 +5745,7 @@ export const makeWsRoute = <E, R>(
         }),
       );
       const connection: WsConnectionContext = {
+        localViewer: isLocalBuildViewer(request),
         session,
         clientAnalyticsProps,
         settingsClient: readSettingsClient(url.value),
@@ -5822,6 +5833,7 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
+                  connection.localViewer,
                   connection.directFileAttachments,
                 ),
               ),

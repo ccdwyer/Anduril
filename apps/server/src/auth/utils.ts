@@ -187,6 +187,16 @@ export function isLocalSocketRequest(request: HttpServerRequest.HttpServerReques
   );
 }
 
+export function isLocalBuildViewer(request: HttpServerRequest.HttpServerRequest): boolean {
+  if (!isLocalSocketRequest(request)) return false;
+  const socket = (request.source as { socket?: { localPort?: number } }).socket;
+  const port = socket?.localPort;
+  return (
+    !!port &&
+    ["localhost", "127.0.0.1", "[::1]"].some((host) => request.headers.host === `${host}:${port}`)
+  );
+}
+
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
 function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
   const peer = readRemoteAddressFromSource(request.source);

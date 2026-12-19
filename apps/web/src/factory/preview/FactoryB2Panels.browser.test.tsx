@@ -40,6 +40,7 @@ const fixture = vi.hoisted(() => ({
   annotationError: null as string | null,
   setCapture: vi.fn(),
   decide: vi.fn(),
+  openBuild: vi.fn(),
   reconcile: vi.fn(),
   access: null as unknown,
   accessError: null as string | null,
@@ -112,9 +113,11 @@ vi.mock(import("./previewRpc"), async (original) => {
   const allowed = Atom.make(true);
   return {
     ...rpc,
+    openFactoryBuild: fixture.openBuild,
     reconcileFactoryPreview: fixture.reconcile,
     factoryPreviewEnvironment: {
       ...rpc.factoryPreviewEnvironment,
+      openBuild: { ...rpc.factoryPreviewEnvironment.openBuild, permissionAtom: () => allowed },
       publish: { ...rpc.factoryPreviewEnvironment.publish, permissionAtom: () => allowed },
       reconcile: { ...rpc.factoryPreviewEnvironment.reconcile, permissionAtom: () => allowed },
       listByRequest: (() => "previews") as never,
@@ -1158,6 +1161,14 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await screen.rerender(panel());
     await expect.element(approve).toBeVisible();
     await expect.element(link).toBeVisible();
+    const openBuild = screen.getByRole("button", { name: "Open this build" });
+    fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
+    await userEvent.click(openBuild);
+    await expect.element(screen.getByText("http://localhost:9123")).toBeVisible();
+    fixture.openBuild.mockResolvedValueOnce(AsyncResult.success("too_large"));
+    await userEvent.click(openBuild);
+    await expect.element(screen.getByText(/This site is too large/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Rebuild and open" }).query()).toBeNull();
     for (const unavailable of [
       access("role_required"),
       access("read_only"),

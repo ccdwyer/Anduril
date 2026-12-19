@@ -237,6 +237,18 @@ it.effect(
         scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
       };
 
+      const build = { requestId, candidateId: TrimmedNonEmptyString.make("verified") };
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.openBuild(build, betaSession, true))).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.openBuild(build, unmappedSession, true))).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(yield* rpc.openBuild(build, alphaSession, false), "remote");
+      assert.strictEqual(yield* rpc.openBuild(build, alphaSession, true), "unavailable");
+
       // Unmapped session and project-beta PM cannot list or publish project-alpha previews.
       const unmappedListErr = yield* Effect.flip(rpc.listByRequest({ requestId }, unmappedSession));
       assert.strictEqual(unmappedListErr.reason, "not_permitted");

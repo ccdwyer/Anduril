@@ -50,6 +50,7 @@ import {
 import { VerdictSummaryTable, type GrantExceptionDraft } from "../evidence/VerdictSummaryTable";
 import { VerificationArtifactViewer } from "../evidence/VerificationArtifactViewer";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
+import { TryBuild } from "./TryBuild";
 import { PreviewCardList, type PreviewRevisionContext } from "./PreviewCardList";
 import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc";
 
@@ -794,6 +795,39 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const trialCard =
+    currentReview &&
+    verifiedReport &&
+    report?.acceptance.accepted &&
+    !proofWithdrawn &&
+    !previewsQuery.error &&
+    candidate
+      ? reviewedCards.find(
+          (card) =>
+            card.state === "ready" &&
+            card.artifactKind === "web_preview" &&
+            card.stepId === `preview:${candidate.candidateId}` &&
+            card.testedHead === candidate.headSha &&
+            card.buildId === candidate.buildId,
+        )
+      : undefined;
+  const otherCards = reviewedCards.filter((card) => card !== trialCard);
+  const renderPreviews = (items: typeof reviewedCards) => (
+    <PreviewCardList
+      key={JSON.stringify([reviewerKey, effectiveRunId])}
+      cards={items}
+      localHost={localHost}
+      onRefresh={() => {
+        if (currentReview) runs.refresh();
+        if (matchesRequest) candidates.refresh();
+        previewsQuery.refresh();
+        artifactsQuery.refresh();
+        reportQuery.refresh();
+      }}
+      onRequestRevision={handleRequestRevision}
+      {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
+    />
+  );
   const evidence = (
     <>
       {previewsQuery.error ? (
@@ -805,21 +839,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             onClick={() => previewsQuery.refresh()}
           >{gt`Retry`}</Button>
         </div>
-      ) : cards.length > 0 ? (
-        <PreviewCardList
-          key={JSON.stringify([reviewerKey, effectiveRunId])}
-          cards={reviewedCards}
-          localHost={localHost}
-          onRefresh={() => {
-            if (currentReview) runs.refresh();
-            if (matchesRequest) candidates.refresh();
-            previewsQuery.refresh();
-            artifactsQuery.refresh();
-            reportQuery.refresh();
-          }}
-          onRequestRevision={handleRequestRevision}
-          {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
-        />
+      ) : otherCards.length > 0 ? (
+        renderPreviews(otherCards)
       ) : null}
 
       {failedQueries.length > 0 ? (
@@ -909,6 +930,24 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           projectId={projectId}
           requestId={requestId}
           drawer={drawer}
+          tryBuild={
+            verifiedReport &&
+            report?.acceptance.accepted &&
+            report.criteria.some(({ platform }) => platform === "web") &&
+            !proofWithdrawn &&
+            candidate &&
+            projectId ? (
+              <TryBuild
+                key={JSON.stringify([reviewerKey, candidate.candidateId])}
+                environmentId={environmentId}
+                projectId={projectId}
+                requestId={requestId}
+                candidate={candidate}
+                criteria={report.criteria}
+                preview={trialCard && renderPreviews([trialCard])}
+              />
+            ) : null
+          }
           evidence={
             judgment ? (
               <section

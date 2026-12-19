@@ -29,6 +29,7 @@ export const checkCandidateProof = Effect.fn("checkCandidateProof")(function* <E
   >,
   input: {
     viewerActorId: SteeringAuthorId;
+    onConsoleProof?: (bytes: Uint8Array) => void;
     expectedIntentRevision: FactoryIntentRevision;
     disallowExceptions?: boolean;
     /** Every listed platform needs at least one criterion in the proof. */
@@ -134,7 +135,7 @@ export const checkCandidateProof = Effect.fn("checkCandidateProof")(function* <E
         artifact.binding.intentRevision !== input.expectedIntentRevision
       ) {
         blockingReasons.push(`artifact_unretrievable_or_invalid:${artId}`);
-      }
+      } else if (artifact.kind === "console_log") input.onConsoleProof?.(proof.success.bytes);
     }
   }
   if (

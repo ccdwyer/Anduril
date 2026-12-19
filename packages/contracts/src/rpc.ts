@@ -83,6 +83,8 @@ import {
   FactoryPreviewListByRequestInput,
   FactoryPreviewListByRequestResult,
   FactoryPreviewPublishResult,
+  OpenVerifiedBuild,
+  OpenBuildResult,
   FactoryPreviewReconcileInput,
   FactoryPreviewReconcileResult,
   PreviewPublishCommand,
@@ -3317,6 +3319,11 @@ const WsFactoryPreviewListByRequestRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.lis
   success: FactoryPreviewListByRequestResult,
   error: factoryPreviewError,
 });
+const WsFactoryOpenBuildRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.openBuild, {
+  payload: OpenVerifiedBuild,
+  success: OpenBuildResult,
+  error: FactoryPreviewError,
+});
 const WsFactoryPreviewPublishRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.publish, {
   payload: PreviewPublishCommand,
   success: FactoryPreviewPublishResult,
@@ -4473,6 +4480,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryPluginsSetModelPriceRpc,
   WsFactoryPluginsSetBuildsRpc,
   WsFactoryPreviewListByRequestRpc,
+  WsFactoryOpenBuildRpc,
   WsFactoryPreviewPublishRpc,
   WsFactoryPreviewReconcileRpc,
   WsFactoryDecisionsListForRequestRpc,

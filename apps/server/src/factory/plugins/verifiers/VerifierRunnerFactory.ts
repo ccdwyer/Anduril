@@ -851,7 +851,13 @@ const isUnusedOutputDir = (root: string, buildDir: string) =>
 
 // Builds the preset in a throwaway checkout of revision and discards the output.
 export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPresetBuildAtRevision")(
-  function* (repoPath: string, revision: string, buildCommand: string, outputDir: string) {
+  function* (
+    repoPath: string,
+    revision: string,
+    buildCommand: string,
+    outputDir: string,
+    inspect?: (dir: string) => Effect.Effect<void>,
+  ) {
     const snapshot = yield* snapshotCandidate(repoPath, revision).pipe(
       Effect.orElseSucceed(() => null),
     );
@@ -866,11 +872,15 @@ export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPres
       return blockedStep(
         "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
       );
-    return (
-      (yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir)) ?? {
-        status: "passed" as const,
-      }
-    );
+    const failure = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir);
+    if (failure) return failure;
+    if (
+      inspect &&
+      (yield* Effect.promise(() => NodeFS.promises.realpath(buildDir).catch(() => null))) ===
+        buildDir
+    )
+      yield* inspect(buildDir);
+    return { status: "passed" as const };
   },
   Effect.scoped,
 );
