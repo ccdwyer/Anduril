@@ -371,7 +371,7 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
       case "committed":
         return [msg`The ${{ version }} update committed.`];
       case "rolled-back":
-        return [msg`The ${{ version }} update rolled-back.`];
+        return [msg`The ${{ version }} update rolled back.`];
       case "failed":
         return [msg`The ${{ version }} update failed.`];
     }

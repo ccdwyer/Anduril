@@ -42,6 +42,7 @@ import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
+import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
@@ -374,8 +375,29 @@ export function ServerUpdateAction({
   const manualCommand =
     selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
   if (selfUpdate === null && manualCommand === null) {
+    const guidance = gt`Update the server on ${{ serverLabel }} manually to ${{ version: targetVersion }}.`;
+    if (appearance !== "icon")
+      return <span className="text-xs text-muted-foreground">{guidance}</span>;
     return (
-      <span className="text-xs text-muted-foreground">{gt`Update the server on ${{ serverLabel }} manually to ${{ version: targetVersion }}.`}</span>
+      <Popover>
+        <PopoverTrigger
+          openOnHover
+          render={
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost-muted"
+              className={className}
+              aria-label={gt`Manual update required`}
+            />
+          }
+        >
+          <CircleArrowUpIcon className="size-3.5" />
+        </PopoverTrigger>
+        <PopoverPopup tooltipStyle width="sm" align="end">
+          {guidance}
+        </PopoverPopup>
+      </Popover>
     );
   }
   const actionLabel =

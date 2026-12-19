@@ -3475,7 +3475,7 @@
   ],
   "a21dc78925a16ea3": "O app para desktop voltou sem instalar a atualização preparada.",
   "f2da61d1fb73f39c": ["A atualização ", ["version"], " foi aplicada."],
-  "55d27923b23439d8": ["A atualização ", ["version"], " foi revertida."],
+  "fdfd076afd8d34b0": ["A atualização ", ["version"], " foi revertida."],
   "838dc2485333a4dd": ["A atualização ", ["version"], " falhou."],
   "271334d88b8554f9": "Falha ao atualizar o servidor.",
   "65a0c52354e19a48": [
@@ -27545,7 +27545,7 @@
     ]
   ],
   "c9dfe145a351c5d0": "Widget da Tela de Início",
-  "12ab8a15e4601d28": [
+  "c9cc7633e1fc6a08": [
     "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app ",
     {
       "i": 1,

@@ -144,8 +144,7 @@ export function HomeWidgetTimelineRow() {
         <p className="text-muted-foreground text-xs">
           <T>
             Home Screen widgets aren't supported on this platform. The next version of the{" "}
-            <Var>{APP_BASE_NAME}</Var>
-            phone app can add this widget.
+            <Var>{APP_BASE_NAME}</Var> phone app can add this widget.
           </T>
         </p>
       </div>

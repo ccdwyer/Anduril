@@ -3473,7 +3473,7 @@
   ],
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
   "f2da61d1fb73f39c": ["La actualización a ", ["version"], " se aplicó."],
-  "55d27923b23439d8": ["La actualización a ", ["version"], " se revirtió."],
+  "fdfd076afd8d34b0": ["La actualización a ", ["version"], " se revirtió."],
   "838dc2485333a4dd": ["La actualización a ", ["version"], " falló."],
   "271334d88b8554f9": "Falló la actualización del servidor.",
   "65a0c52354e19a48": [
@@ -27558,7 +27558,7 @@
     ]
   ],
   "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
-  "12ab8a15e4601d28": [
+  "c9cc7633e1fc6a08": [
     "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de ",
     {
       "i": 1,

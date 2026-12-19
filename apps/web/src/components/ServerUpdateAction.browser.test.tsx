@@ -6,6 +6,9 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+import { page, userEvent } from "vite-plus/test/browser";
+import { EnvironmentRow } from "./settings/EnvironmentRow";
 import { act, render, type Screen } from "../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
@@ -132,6 +135,44 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 }
 
 describe("ServerUpdateAction", () => {
+  it("keeps manual update help compact and accessible on a narrow German row", async () => {
+    using _state = setup();
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(390, 844);
+    try {
+      await using screen = await render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <EnvironmentRow kind="server" label="Arbeitsrechner" subtitle="Linux">
+            <ServerUpdateAction
+              environmentId={"env-test" as EnvironmentId}
+              serverLabel="Arbeitsrechner"
+              selfUpdate={null}
+              targetVersion="0.0.31"
+              appearance="icon"
+            />
+            <span className="w-24" aria-hidden />
+          </EnvironmentRow>
+        </RegistryContext.Provider>,
+        { locale: "de" },
+      );
+      const label = screen.getByText("Arbeitsrechner").element();
+      expect(label.clientWidth).toBeGreaterThanOrEqual(label.scrollWidth);
+      const trigger = page.getByRole("button", { name: "Manuelles Update erforderlich" });
+      const help = page.getByText("Aktualisiere den Server auf Arbeitsrechner manuell auf 0.0.31.");
+      await userEvent.tab();
+      await expect.element(trigger).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(help).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(help).not.toBeInTheDocument();
+      await userEvent.click(trigger);
+      await expect.element(help).toBeVisible();
+      expect(testState.updateServer).not.toHaveBeenCalled();
+    } finally {
+      await page.viewport(innerWidth, innerHeight);
+    }
+  });
+
   it.each([
     { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
     {
