@@ -503,6 +503,7 @@ export type FactoryVerifierSecretStatus = typeof FactoryVerifierSecretStatus.Typ
 export const FactoryPluginsListResult = Schema.Struct({
   repositorySetup: Schema.optional(FactoryRepositorySetup),
   projectScripts: Schema.optional(Schema.Array(FactoryCheckScript)),
+  projectChecksNeedLock: Schema.optional(Schema.Boolean),
   intakeSecretPrefix: Schema.optional(Schema.String),
   verifierSecrets: Schema.optional(Schema.Array(FactoryVerifierSecretStatus)),
   /** Whether budget breaches and blocked verifications reach any destination in this project. */

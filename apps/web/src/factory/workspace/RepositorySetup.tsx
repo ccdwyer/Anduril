@@ -135,6 +135,7 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
           environmentId={environmentId}
           projectId={projectId}
           available={query.data.projectScripts}
+          needsLock={!!query.data.projectChecksNeedLock}
           binding={query.data.bindings.find(
             (b) => b.pluginName === PROJECT_CHECKS && b.projectId === projectId,
           )}

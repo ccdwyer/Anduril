@@ -492,7 +492,7 @@ const make = Effect.gen(function* () {
       return {
         ...summary,
         ...(repositorySetup ? { repositorySetup } : {}),
-        ...(available ? { projectScripts: available } : {}),
+        ...available,
         ...(input.projectId && input.kind === "intake"
           ? { intakeSecretPrefix: formatProjectIntakeSecretEnvPrefix(input.projectId) }
           : {}),
@@ -584,13 +584,11 @@ const make = Effect.gen(function* () {
           reason: "not_permitted",
           message: "Only a project owner can choose project checks.",
         });
-      const available = yield* offeredScripts(sqlOpt.value, input.projectId);
-      if (projectScripts.some((name) => input.config[name] === true && !available.includes(name)))
-        return yield* new FactoryPluginError({
-          reason: "invalid_config",
-          message: "The project scripts changed. Refresh project setup.",
-        });
     }
+    const offered =
+      checks && Option.isSome(sqlOpt)
+        ? yield* offeredScripts(sqlOpt.value, input.projectId)
+        : undefined;
     if (input.pluginName === FACTORY_REPOSITORY_PLUGIN) {
       if (!auth.projectOwner || Option.isNone(sqlOpt))
         return yield* new FactoryPluginError({
@@ -713,6 +711,20 @@ const make = Effect.gen(function* () {
               "Only a project owner can choose what this project makes. Refresh and try again.",
           });
       }
+      if (
+        offered &&
+        input.enabled !== false &&
+        projectScripts.some(
+          (name) =>
+            input.config[name] === true &&
+            !(current?.enabled && current.config[name] === true) &&
+            !offered.projectScripts.includes(name),
+        )
+      )
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "The project scripts or npm lockfile changed. Refresh project setup.",
+        });
       if (checks && !(yield* requireOperator(session, input.projectId)).projectOwner)
         return yield* new FactoryPluginError({
           reason: "not_permitted",

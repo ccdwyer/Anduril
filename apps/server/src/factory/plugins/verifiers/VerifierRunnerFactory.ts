@@ -533,6 +533,7 @@ export interface ProductionVerifierRunners {
 
 const ALLOWED_WEB_BUILD_BINARIES = new Set(["pnpm", "npm", "yarn", "bun", "node", "vite"]);
 const SHELL_META_RE = /[\0;&|`$<>()\\\n\r]/;
+export const WEB_BUILD_OUTPUT_BYTES = 8 * 1024 * 1024;
 const WEB_BUILD_TIMEOUT_MS = 180_000;
 
 export const parseWebBuildCommand = (
@@ -735,7 +736,7 @@ const runBuildStep = (
         env: buildWebBuildEnv(NodePath.join(NodePath.dirname(repoPath), "home")),
       },
       restoring ? 60_000 : WEB_BUILD_TIMEOUT_MS,
-      8 * 1024 * 1024,
+      WEB_BUILD_OUTPUT_BYTES,
       signal,
     ).catch((error: unknown) => ({ problem: isolationFailure(error) }));
     if ("problem" in result) return blockedStep(result.problem);

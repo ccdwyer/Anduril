@@ -63,7 +63,8 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
       git("init", "-q");
       write("package.json", encode({ scripts: { test: "exit 1" } }));
       const base = commit();
-      const run = (head: string) => runProjectCheck(scratch, repo, base, { script: "test", head });
+      const run = (head: string, limits?: { timeoutMs?: number; outputBytes?: number }) =>
+        runProjectCheck(scratch, repo, base, { script: "test", head }, limits);
       const isolated = yield* Effect.promise(isolationAvailable);
       assert.equal((yield* run(base)).status, isolated ? "restore" : "isolation");
       write(
@@ -108,14 +109,17 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
       assert.match(result.log, /before[\s\S]*offline[\s\S]*after/);
       write(
         "run.test.cjs",
-        'console.log("x".repeat(4000));console.log("Authorization: Bearer disposable-token-value");process.exit(1)',
+        'console.log("界".repeat(4000));console.log("Authorization: Bearer disposable-token-value");process.exit(1)',
       );
       const failure = yield* run(commit());
       assert.equal(failure.status, "failed");
-      assert.isAtMost(failure.log.length, 2048);
+      assert.isAtMost(Buffer.byteLength(failure.log), 2048);
+      assert.include(failure.log, "界");
       assert.notInclude(failure.log, "disposable-token-value");
-      write("run.test.cjs", 'process.stdout.write("x".repeat(1100000))');
-      assert.equal((yield* run(commit())).status, "limit");
+      write("run.test.cjs", 'process.stdout.write("x".repeat(8192))');
+      assert.equal((yield* run(commit(), { outputBytes: 4096 })).status, "limit");
+      write("run.test.cjs", "setInterval(()=>{},1000)");
+      assert.equal((yield* run(commit(), { timeoutMs: 100 })).status, "limit");
       assert.deepEqual(NodeFS.readdirSync(scratch), []);
     } finally {
       listener.close();

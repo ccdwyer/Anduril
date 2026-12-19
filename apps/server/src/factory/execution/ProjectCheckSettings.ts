@@ -44,13 +44,23 @@ export function present(scripts: Readonly<Record<string, string>>, script: Facto
   const value = scripts[script]?.trim();
   return !!value && !(script === "test" && /no test specified/i.test(value));
 }
+const none = { projectScripts: [] as FactoryCheckScript[] };
 export const offeredScripts = Effect.fn("ProjectChecks.offered")(
   function* (sql: SqlClient.SqlClient, project: string) {
     const binding = yield* resolveServerProjectWorkspaceBinding(project, Option.some(sql));
-    if (!binding?.repoPath || !binding.baseBranch || binding.requiresConfirmation) return [];
+    if (!binding?.repoPath || !binding.baseBranch || binding.requiresConfirmation) return none;
     const base = yield* resolveWorktreeBase(binding.repoPath, "refs/heads/" + binding.baseBranch);
     const scripts = yield* scriptsAt(binding.repoPath, base);
-    return projectScripts.filter((name) => present(scripts, name));
+    const names = projectScripts.filter((name) => present(scripts, name));
+    if (!names.length) return none;
+    const entry = yield* runGitChecked(
+      binding.repoPath,
+      ["ls-tree", base, "--", "package-lock.json"],
+      "inspect committed npm lock",
+    );
+    return /^100(?:644|755) blob /.test(entry)
+      ? { projectScripts: names }
+      : { ...none, projectChecksNeedLock: true };
   },
-  Effect.orElseSucceed(() => [] as FactoryCheckScript[]),
+  Effect.orElseSucceed(() => none),
 );

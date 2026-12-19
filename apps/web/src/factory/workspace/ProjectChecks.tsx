@@ -18,11 +18,13 @@ export function ProjectChecks({
   environmentId,
   projectId,
   available,
+  needsLock,
   binding,
   reload,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  needsLock: boolean;
   available: readonly FactoryCheckScript[];
   binding: PluginProjectBinding | undefined;
   reload: () => void;
@@ -34,7 +36,7 @@ export function ProjectChecks({
   const [error, setError] = useState(false);
   const active = (name: FactoryCheckScript) => binding?.enabled && binding.config[name] === true;
   const names = projectScripts.filter((name) => available.includes(name) || active(name));
-  if (!names.length) return null;
+  if (!names.length && !needsLock) return null;
   const labels = {
     test: gt`Run your tests`,
     lint: gt`Check code style`,
@@ -44,10 +46,7 @@ export function ProjectChecks({
     setBusy(true);
     setError(false);
     const config = Object.fromEntries(
-      names.map((name) => [
-        name,
-        name === script ? !active(name) : available.includes(name) && !!active(name),
-      ]),
+      names.map((name) => [name, name === script ? !active(name) : !!active(name)]),
     );
     try {
       const saved = await saveConnection(registry, environmentId, {
@@ -67,7 +66,11 @@ export function ProjectChecks({
   return (
     <section className="space-y-2 border-t pt-3 text-sm">
       <h4 className="font-medium">{gt`Project checks`}</h4>
-      <p className="text-muted-foreground">{gt`Runs code from each build on this computer. Results are for information only.`}</p>
+      <p className="text-muted-foreground">
+        {needsLock
+          ? gt`Project checks currently need npm with a committed package-lock.json.`
+          : gt`Runs code from each build on this computer. Results are for information only.`}
+      </p>
       {names.map((name) => (
         <div key={name} className="flex flex-wrap items-center justify-between gap-2">
           <div>
