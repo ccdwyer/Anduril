@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-// Upstream credit, legal references, and the remote used to follow upstream development.
+// Upstream credit and legal references.
 const allowed = new Map([
   [
     "README.md",
@@ -19,13 +19,6 @@ const allowed = new Map([
     [
       "https://github.com/pingdotgg/t3code/blob/main/LICENSE",
       "https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md",
-    ],
-  ],
-  [
-    "docs/user/custom-frontends.md",
-    [
-      "https://github.com/pingdotgg/t3code.git` as the `upstream` remote",
-      "https://t3.codes/terms-of-service#liability",
     ],
   ],
 ]);
