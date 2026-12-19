@@ -3644,7 +3644,7 @@
   "42336ac20df57f1f": "Mais de 200 solicitações estão aguardando. Algumas não estão listadas.",
   "4b675e2ae3437447": "Mais de 200 solicitações abertas. Compilações bloqueadas além das primeiras 200 não são listadas.",
   "c3b74ba91e0e8485": "Status indisponível",
-  "d2001a50967b7838": "Não há alertas abertos. Confira no quadro as alterações aprovadas que aguardam entrega.",
+  "849d6d1d19aa399c": "Não há alertas abertos.",
   "0278219e38ead5a6": "Nenhuma solicitação precisa da sua atenção.",
   "613af07c8a76e2ec": "Horário de silêncio",
   "55738a58537a14d1": "Aguardando",
@@ -26195,6 +26195,7 @@
   "747615d8ceee3d92": "Esta compilação passou nas verificações e revisões.",
   "69c23d5648f14514": "Publicar pré-visualização",
   "d634d718033870af": "Aprovado · nenhuma mesclagem registrada",
+  "f31b9cc6f5971730": ["Quando quiser, mescle ", ["branch"], " em ", ["base"], "."],
   "8f42a21587923029": [
     "Peça a um proprietário do projeto para mesclar ",
     ["branch"],

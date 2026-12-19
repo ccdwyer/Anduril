@@ -3667,7 +3667,7 @@
   "42336ac20df57f1f": "Plus de 200 demandes sont en attente. Certaines ne sont pas répertoriées.",
   "4b675e2ae3437447": "Plus de 200 demandes ouvertes. Les compilations bloquées au-delà des 200 premières ne sont pas listées.",
   "c3b74ba91e0e8485": "Statut indisponible",
-  "d2001a50967b7838": "Aucune alerte en cours. Consultez le tableau pour voir les modifications approuvées en attente de livraison.",
+  "849d6d1d19aa399c": "Aucune alerte en cours.",
   "0278219e38ead5a6": "Aucune demande ne requiert votre attention.",
   "613af07c8a76e2ec": "Heures silencieuses",
   "55738a58537a14d1": "En attente de",
@@ -26262,6 +26262,7 @@
   "747615d8ceee3d92": "Les vérifications et les revues ont été validées pour cette version.",
   "69c23d5648f14514": "Publier l’aperçu",
   "d634d718033870af": "Approuvé · aucune fusion enregistrée",
+  "f31b9cc6f5971730": ["Fusionnez ", ["branch"], " dans ", ["base"], " quand vous êtes prêt."],
   "8f42a21587923029": [
     "Demandez à un propriétaire du projet de fusionner ",
     ["branch"],
