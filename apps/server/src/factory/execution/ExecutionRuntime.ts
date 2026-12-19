@@ -1,3 +1,4 @@
+import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
   FactoryExecutionError,
   type FactoryExecutionDeliverMergedPrInput,
@@ -225,7 +226,13 @@ export const layerWith = (
   );
 
   const layerPrDelivery = GitHubPrDeliveryService.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerLedger, layerGitHubTransport)),
+    Layer.provide(
+      Layer.mergeAll(
+        FeatureApprovalGateLive.pipe(Layer.provide(layerLedger)),
+        layerLedger,
+        layerGitHubTransport,
+      ),
+    ),
   );
 
   const layerRevert = ApplicationRevertService.layer.pipe(

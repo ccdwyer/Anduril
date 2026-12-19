@@ -1,3 +1,4 @@
+import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
   type CriterionPlatform,
   type CriterionSpec,
@@ -1118,6 +1119,16 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
   const layerDecisionRpc = DecisionRpc.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        FeatureApprovalGateLive.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerArtifacts,
+              layerVerdicts,
+              forwardAmbientExecutionLedger,
+              forwardAmbientFactoryCoordinator,
+            ),
+          ),
+        ),
         layerDecisionReadPort,
         layerArtifacts,
         layerVerdicts,

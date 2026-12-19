@@ -189,7 +189,11 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       }
       if (role === "builder") {
         const original = NodeFS.readFileSync(page, "utf8");
-        NodeFS.writeFileSync(page, original.replace(/(?:<h1>[a-zA-Z ]+<\/h1>)?$/, banner));
+        if (input.ticketId) {
+          if (input.ticketId === "B" && !original.includes("<h1>Secure checkout</h1>"))
+            throw Error("Missing prerequisite");
+          NodeFS.writeFileSync(page, original.replace("<!--" + input.ticketId + "-->", banner));
+        } else NodeFS.writeFileSync(page, original.replace(/(?:<h1>[a-zA-Z ]+<\/h1>)?$/, banner));
         // FIXTURE_TOUCH_MOBILE=1: the builder also changes the Android app's strings.
         const mobile = "apps/mobile/android/app/src/main/res/values/strings.xml";
         if (process.env.FIXTURE_TOUCH_MOBILE === "1") {

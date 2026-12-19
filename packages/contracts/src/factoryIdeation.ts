@@ -314,7 +314,18 @@ export const FactoryIdeationShownCriterion = Schema.Struct({
 });
 export type FactoryIdeationShownCriterion = typeof FactoryIdeationShownCriterion.Type;
 
+export const FactoryFeatureTickets = Schema.Array(
+  Schema.Struct({
+    id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
+    title: Schema.String.check(Schema.isMaxLength(256)),
+    text: Schema.String.check(Schema.isMaxLength(256)),
+    dependsOn: Schema.Array(Schema.String),
+    paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+).check(Schema.isMinLength(2), Schema.isMaxLength(32));
+
 export const FactoryIdeationAcceptVersionInput = Schema.Struct({
+  tickets: Schema.optionalKey(FactoryFeatureTickets),
   sessionId: Schema.String,
   stage: FactoryIdeationStage,
   versionNumber: Schema.Number,

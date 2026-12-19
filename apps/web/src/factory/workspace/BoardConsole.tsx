@@ -132,6 +132,20 @@ export function BoardConsole({
         <p className="wrap-anywhere">
           {gt`Ticket`} · {current.item.workItemId}
         </p>
+        {op?.feature && (
+          <section className="space-y-2 rounded-lg border p-3">
+            <h4 className="font-semibold">{gt`Ticket details`}</h4>
+            <ul className="space-y-1">
+              {op.feature.tickets.map(({ ticket, state }) => (
+                <li key={ticket} className="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
+                  <span className="font-medium">{ticket}</span>
+                  <span className="text-muted-foreground">{state}</span>
+                </li>
+              ))}
+            </ul>
+            {op.feature.notice && <p className="wrap-anywhere">{op.feature.notice}</p>}
+          </section>
+        )}
         {current.reason === "unknown" ? (
           <p role="status">
             {gt`Refresh the board. If status stays unavailable, give the ticket ID to a project operator.`}

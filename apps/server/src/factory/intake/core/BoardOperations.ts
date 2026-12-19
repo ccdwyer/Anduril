@@ -1,6 +1,7 @@
 import {
   CHAT_RELEASE_DECISION_SUFFIX,
   FactoryIntakeError,
+  FactoryFeatureProgress,
   type FactoryRunId,
   type FactoryProjectRole,
   type FactoryWorkItem,
@@ -32,6 +33,7 @@ import {
   unstartedBriefChanged,
 } from "./IntakeStore.ts";
 
+const decodeProgress = Schema.decodeEffect(Schema.fromJsonString(FactoryFeatureProgress));
 const encodeIds = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
 );
@@ -63,8 +65,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     SELECT name FROM sqlite_schema WHERE type='table'
       AND name IN ('factory_requests','factory_collab_shared','factory_project_memberships',
         'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
-        'factory_restore_recovery_state')
+        'factory_feature_runs','factory_restore_recovery_state')
   `.pipe(Effect.mapError(storeError));
+  const progress = tables.some((row) => row.name === "factory_feature_runs")
+    ? sql`(SELECT json_object('tickets',json(f.progress_json),'notice',CASE WHEN f.ready_head IS NULL OR j.status IS NOT 'verified' THEN f.notice END)
+    FROM factory_feature_runs f WHERE f.feature_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id AND f.retired=0)`
+    : sql`NULL`;
   const hasCoordinator = tables.some((row) => row.name === "factory_requests");
   const mode = yield* readInstalledControlMode(sql).pipe(Effect.mapError(storeError));
   const stepsLeft = yield* stepsLeftAfterPr(sql).pipe(Effect.mapError(storeError));
@@ -229,6 +235,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       FactoryWorkItemOperation,
       "workerPaused" | "stepsLeftAfterPr" | "deferral" | "kindEditable"
     > & {
+      featureJson: string | null;
       workerPaused: number | null;
       kindEditable: number | null;
       stepsLeftAfterPr: "review" | "merged" | null;
@@ -240,6 +247,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
+      ${progress} AS featureJson,
       w.work_item_id AS workItemId, w.project_id AS projectId,
       COALESCE(c.request_id,t.thread_id,${heldRequest}) AS requestId, t.thread_id AS chatId,
       COALESCE(c.workflow_id,o.workflow_name) AS workflow,
@@ -400,7 +408,9 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   // Only a recorded budget refusal warrants a live ledger read. Keep other turns' IDs private.
   return yield* Effect.forEach(
     rows,
-    Effect.fnUntraced(function* ({ budgetRetryRun, ...op }) {
+    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, ...op }) {
+      if (featureJson)
+        op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
       if (!budgetRetryRun || !op.requestId || op.budgetHold) return op;
       const [scope] = yield* sql<{
         projectCap: number;

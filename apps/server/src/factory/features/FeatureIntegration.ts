@@ -35,6 +35,7 @@ export interface IntegrateFeatureInput {
   readonly steps: ReadonlyArray<IntegrationStepInput>;
   /** Where the owned branch was left last time, or null when it should not exist yet. */
   readonly expectedHead: string | null;
+  readonly prepareOnly?: boolean;
   /** The project's preset checks, run on the merged tree after every child, clean merges included. */
   readonly contentChecks?: ReadonlyArray<IntegrationContentCheck>;
 }
@@ -400,6 +401,8 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
   }
 
   const branch = integrationBranchOf(input.projectId, input.featureId);
+  if (input.prepareOnly)
+    return { ok: true, branch, baseSha, head, steps: integrated } as IntegrationResult;
   const ref = `refs/heads/${branch}`;
   const expected = input.expectedHead ?? "0".repeat(head.length);
   const moved = yield* git(repoPath, [

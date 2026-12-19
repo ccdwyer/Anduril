@@ -96,7 +96,26 @@ const migration0004 = Effect.gen(function* () {
   `;
 });
 
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE factory_feature_runs (
+    feature_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_json TEXT NOT NULL CHECK(json_valid(plan_json)),
+    base_sha TEXT NOT NULL,
+    selected INTEGER NOT NULL,
+    progress_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(progress_json)),
+    notice TEXT,
+    ready_head TEXT,
+    failed_inputs TEXT,
+    retired INTEGER NOT NULL DEFAULT 0
+  )`;
+  yield* sql`CREATE INDEX factory_feature_owner ON factory_feature_runs(project_id, request_id)`;
+});
+
 const FEATURE_MIGRATIONS = {
+  "5_FeatureRuns": migration0005,
   "1_FeatureChildren": migration0001,
   "2_FeatureChildOwnerAndRebuildReason": migration0002,
   "3_FeatureIntegrations": migration0003,

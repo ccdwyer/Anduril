@@ -1836,3 +1836,34 @@ it("says in plain words which platforms the brief is checked on before and after
       "What exact text should appear on the web start screen? Enter the visible text without quotation marks.";
   }
 });
+
+it("sends dependent tickets for review without queuing or approving them", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.unanswered = true;
+  fixture.submit
+    .mockClear()
+    .mockResolvedValueOnce(AsyncResult.success({ session: { currentVersion: 1 } }));
+  fixture.accept.mockClear().mockResolvedValueOnce(AsyncResult.success({ session: {} }));
+  fixture.approve.mockClear();
+  fixture.queue.mockClear();
+  try {
+    await using screen = await render(slot());
+    await screen.getByTestId("question-input-visible-web-1").fill("Order");
+    await screen.getByRole("button", { name: "Add · Ticket" }).click();
+    await screen.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    await screen.getByRole("checkbox", { name: "Ticket 1" }).click();
+    await screen.getByTestId("submit-answers-btn").click();
+    await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
+    expect(fixture.accept.mock.calls[0]![2]).toMatchObject({
+      tickets: [
+        { id: "1", text: "Order", dependsOn: [] },
+        { id: "2", text: "Order total", dependsOn: ["1"] },
+      ],
+    });
+    expect(fixture.approve).not.toHaveBeenCalled();
+    expect(fixture.queue).not.toHaveBeenCalled();
+  } finally {
+    fixture.unanswered = false;
+  }
+});
