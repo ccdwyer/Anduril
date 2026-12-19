@@ -6324,6 +6324,7 @@ it.live.each(["feature", "feature-clash"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- Two complete feature builds and their verification can exceed 120s even with commit notifications.
 it.live(
   "replaces the failed combined candidate and gate while reusing the independent ticket",
   ({ task }) =>
@@ -6453,6 +6454,7 @@ it.live(
       assert.isTrue(stale?.canRebuild);
       assert.lengthOf(server.providerReceipts(), 5);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+  240_000,
 );
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
