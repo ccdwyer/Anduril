@@ -308,6 +308,28 @@ describe("headlessServeOutput", () => {
   // Only a server that can take a first owner suggests `pair --first-owner`.
   const factoryOn = ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_FACTORY: "true" }));
 
+  it.effect("prints only one expiring link when stdout is redirected", () => {
+    const issued: string[] = [];
+    return Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const printed = yield* Deferred.make<string>();
+      const text = yield* headlessServeOutput({
+        serviceManaged: false,
+        stdoutIsTTY: false,
+        printRenewal: (output) => Deferred.succeed(printed, output).pipe(Effect.asVoid),
+      });
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issued);
+      yield* TestClock.adjust("11 minutes");
+      expect(issued).toHaveLength(1);
+      expect(yield* Deferred.isDone(printed)).toBe(false);
+      expect(yield* auth.listPairingLinks({ excludeSubjects: [] })).toHaveLength(0);
+    }).pipe(
+      Effect.provide(
+        layerHeadlessServe({ onCredentialIssued: (value) => void issued.push(value) }),
+      ),
+    );
+  });
+
   it.effect("renews only the unused terminal link and stops after pairing", () => {
     const issued: string[] = [];
     return Effect.gen(function* () {
@@ -315,6 +337,7 @@ describe("headlessServeOutput", () => {
       const printed = yield* Deferred.make<string>();
       yield* headlessServeOutput({
         serviceManaged: false,
+        stdoutIsTTY: true,
         printRenewal: (output) => Deferred.succeed(printed, output).pipe(Effect.asVoid),
       });
       yield* TestClock.adjust("299 seconds");
@@ -340,7 +363,11 @@ describe("headlessServeOutput", () => {
     return Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       const manual = yield* auth.createPairingLink();
-      const start = headlessServeOutput({ serviceManaged: false, printRenewal: () => Effect.void });
+      const start = headlessServeOutput({
+        serviceManaged: false,
+        stdoutIsTTY: true,
+        printRenewal: () => Effect.void,
+      });
       yield* start;
       yield* start;
       expect(issued).toHaveLength(2);
@@ -362,6 +389,7 @@ describe("headlessServeOutput", () => {
       const printed = yield* Deferred.make<string>();
       yield* headlessServeOutput({
         serviceManaged: false,
+        stdoutIsTTY: true,
         printRenewal: (text) => Deferred.succeed(printed, text).pipe(Effect.asVoid),
       });
       const manual = yield* auth.createPairingLink();

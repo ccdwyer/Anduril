@@ -400,6 +400,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
+  readonly stdoutIsTTY?: boolean;
   readonly printRenewal?: (output: string) => Effect.Effect<void>;
   /** Ends with whether Tailscale Serve setup published this server. */
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
@@ -412,7 +413,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
     return formatHeadlessServeOutput(
       yield* issueHeadlessServeAccessInfo(
         options.awaitTailscaleServePublished ?? Effect.succeed(true),
-        options.printRenewal,
+        options.stdoutIsTTY ? options.printRenewal : undefined,
       ),
       firstOwnerPairable,
     );

@@ -3,20 +3,16 @@ import * as NodeURL from "node:url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import type * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
 import { makePlaywrightWebBrowserDriver } from "../factory/plugins/verifiers/web/WebBrowserDriver.ts";
 import { projectExecutable } from "./ComputerTools.ts";
 import { ProcessRunner } from "../processRunner.ts";
 
-const lastSuccess = new WeakMap<ServerConfig["Service"], number>();
-
-// Only Board refreshes reuse a successful probe. Before spending, start the actual driver again.
-export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* (cached = false) {
-  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-  const now = yield* Clock.currentTimeMillis;
-  if (cached && config && (lastSuccess.get(config) ?? -Infinity) > now - 60_000) return true;
-  const ready = yield* Effect.acquireUseRelease(
+const probe = Effect.suspend(() =>
+  Effect.acquireUseRelease(
     makePlaywrightWebBrowserDriver().openSession({
       headless: true,
       driver: "playwright",
@@ -25,12 +21,55 @@ export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* (cac
     }),
     () => Effect.succeed(true),
     (session) => session.close(),
-  ).pipe(Effect.orElseSucceed(() => false));
-  if (config) {
-    if (ready) lastSuccess.set(config, now);
-    else lastSuccess.delete(config);
+  ).pipe(Effect.orElseSucceed(() => false)),
+);
+
+export function makeBrowserChecks(launch: Effect.Effect<boolean>) {
+  let last: { ready: boolean; expires: number } | undefined;
+  let pending: Fiber.Fiber<boolean> | undefined;
+  let generation = 0;
+  const fresh = Effect.gen(function* () {
+    const attempt = ++generation;
+    const ready = yield* launch;
+    const now = yield* Clock.currentTimeMillis;
+    // A slow Board refresh must not overwrite a newer install or manual check.
+    if (attempt === generation) last = { ready, expires: now + (ready ? 60_000 : 12_000) };
+    return ready;
+  });
+  const board = Effect.fn("WebCheckBrowser.board")(function* (scope: Scope.Scope) {
+    const now = yield* Clock.currentTimeMillis;
+    if (last && now < last.expires) return last.ready;
+    pending ??= yield* Effect.forkIn(
+      fresh.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending = undefined;
+          }),
+        ),
+      ),
+      scope,
+    );
+    // Keep the member list usable while a slow launch finishes in the server scope.
+    return yield* Fiber.join(pending).pipe(
+      Effect.timeoutOption("750 millis"),
+      Effect.map(Option.getOrElse(() => false)),
+    );
+  });
+  return { fresh, board };
+}
+
+const checks = new WeakMap<ServerConfig["Service"], ReturnType<typeof makeBrowserChecks>>();
+export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* (
+  boardScope?: Scope.Scope,
+) {
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+  if (!config) return yield* probe;
+  let server = checks.get(config);
+  if (!server) {
+    server = makeBrowserChecks(probe);
+    checks.set(config, server);
   }
-  return ready;
+  return yield* boardScope ? server.board(boardScope) : server.fresh;
 });
 
 export const installWebBrowser = Effect.fn("WebCheckBrowser.install")(
