@@ -1,3 +1,6 @@
+import { deliverLocal } from "./LocalDelivery.ts";
+import { GitHubPrDeliveryError } from "./GitHubPrDeliveryModel.ts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 
 import * as Layer from "effect/Layer";
@@ -64,6 +67,20 @@ const make = Effect.gen(function* () {
   });
   const preparePr = makePreparePr({ ledger, transport, sqlOpt }, assertEligible);
   return GitHubPrDeliveryService.of({
+    addLocal: Effect.fn("GitHubPrDeliveryService.addLocal")((input) => {
+      const unavailable = new GitHubPrDeliveryError({
+        reason: "ledger_error",
+        message: "Delivery is unavailable. Refresh the project and try again.",
+      });
+      return Option.isSome(sqlOpt)
+        ? deliverLocal(sqlOpt.value, input, assertEligible("pre_merge", input)).pipe(
+            Effect.mapError((error) =>
+              error._tag === "GitHubPrDeliveryError" ? error : unavailable,
+            ),
+            Effect.uninterruptible,
+          )
+        : Effect.fail(unavailable);
+    }),
     verifyDeliveryEligibility,
     checkPr: Effect.fn("GitHubPrDeliveryService.checkPr")((input) =>
       preparePr(input, input).pipe(Effect.map((pr) => pr.correlation)),

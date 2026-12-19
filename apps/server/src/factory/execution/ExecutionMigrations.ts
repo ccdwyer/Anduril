@@ -640,6 +640,11 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "28_RepairFindings": migration0028RepairFindings,
   "29_BaselineFindings": migration0029BaselineFindings,
   "30_BuildsSwitches": migration0030BuildsSwitches,
+  "32_LocalDelivery": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery TEXT`;
+    yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery_issue TEXT`;
+  }),
   "31_ModelPrices": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE factory_model_prices (

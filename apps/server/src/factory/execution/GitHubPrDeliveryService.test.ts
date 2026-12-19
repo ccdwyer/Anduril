@@ -5207,6 +5207,119 @@ describe("GitHubPrDeliveryService", () => {
     },
   );
 
+  it.effect.each(["approval withdrawn", "candidate replaced"])(
+    "stops local delivery before Git when %s",
+    (reason) => {
+      const state: MockEnvState = {
+        decisionApproved: true,
+        verdictAccepted: true,
+        executedCount: 1,
+        artifactValid: true,
+        remotePrs: [],
+        createCalls: 0,
+        mergeCalls: 0,
+        failReadbackAmbiguous: false,
+      };
+      return Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+        const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "local-proof-"));
+        try {
+          const git = (...args: string[]) =>
+            NodeChildProcess.execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
+          git("init", "-q", "-b", "main");
+          git(
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+          );
+          const baseSha = git("rev-parse", "main");
+          const correlationId = "corr-local";
+          yield* ledger.createCorrelation({
+            correlationId,
+            projectId: "proj-1",
+            requestId: "req-pr-1",
+            intentRevision: 1,
+            repoPath: folder,
+            baseBranch: "main",
+            baseSha,
+          });
+          const candidate = {
+            baselineFindings: [],
+            candidateId: "cand-local",
+            correlationId,
+            projectId: "proj-1",
+            requestId: "req-pr-1",
+            runId: "run-1",
+            stepId: "step-build",
+            attemptId: "att-1",
+            workerId: "w-1",
+            leaseId: "lease-1",
+            leaseFence: 1,
+            baseSha,
+            headSha: "head-sha-1",
+            branchName: "factory/local",
+            workspacePath: folder,
+            buildId: "build-1",
+            buildDigest: "b".repeat(64),
+            changedPaths: ["a.ts"],
+          };
+          yield* ledger.recordCandidateManifest(candidate);
+          let reads = 0;
+          const result = yield* Effect.flip(
+            delivery.addLocal({
+              correlationId,
+              repo: "",
+              baseBranch: "main",
+              title: "Add",
+              summary: "Verified",
+              decisionId: SteeringDecisionId.make("gate:run-1:approve:dec-1"),
+              viewerActorId: SteeringAuthorId.make("pm-1"),
+              expectedHeadSha: "head-sha-1",
+              expectedBuildId: "build-1",
+              expectedIntentRevision: FactoryIntentRevision.make(1),
+              checkAccess: () =>
+                Effect.gen(function* () {
+                  if (++reads !== 2) return;
+                  if (reason === "approval withdrawn") state.decisionApproved = false;
+                  else
+                    yield* ledger
+                      .recordCandidateManifest({
+                        ...candidate,
+                        candidateId: "new",
+                        attemptId: "att-2",
+                        headSha: "new-head",
+                        buildId: "new-build",
+                      })
+                      .pipe(Effect.orDie);
+                }),
+            }),
+          );
+          assert.strictEqual(
+            result.message,
+            "This build or its approval changed. Refresh and review the latest build.",
+          );
+          assert.strictEqual(git("rev-parse", "main"), baseSha);
+          assert.isNull(
+            (yield* sql`SELECT local_delivery FROM factory_execution_correlations`)[0]
+              ?.local_delivery,
+          );
+        } finally {
+          NodeFS.rmSync(folder, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(makeTestLayer(state)));
+    },
+  );
+
   it.effect(
     "refuses delivery when verdict is unexecuted/blocked or approval invalid, and parks on unknown readback",
     () => {

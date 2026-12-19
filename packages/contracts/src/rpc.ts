@@ -3962,6 +3962,11 @@ const WsFactoryExecutionGetCandidateManifestRpc = Rpc.make(
     error: factoryExecutionError,
   },
 );
+const WsFactoryExecutionAddLocalRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.addLocal, {
+  payload: FactoryExecutionOpenPrInput,
+  success: FactoryExecutionGetCorrelationResult,
+  error: factoryExecutionError,
+});
 const WsFactoryExecutionOpenPrRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.openPr, {
   payload: FactoryExecutionOpenPrInput,
   success: FactoryExecutionGetCorrelationResult,
@@ -4559,6 +4564,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryExecutionGetRunTraceRpc,
   WsFactoryExecutionGetCorrelationRpc,
   WsFactoryExecutionGetCandidateManifestRpc,
+  WsFactoryExecutionAddLocalRpc,
   WsFactoryExecutionOpenPrRpc,
   WsFactoryExecutionCheckPrRpc,
   WsFactoryExecutionDeliverMergedPrRpc,
