@@ -135,6 +135,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
     Schema.Struct({
       actorId: SteeringAuthorId,
       projectId: ProjectId,
+      projectCommandsReady: Schema.optionalKey(Schema.Boolean),
       suggestedProducts: Schema.optionalKey(Schema.NullOr(FactoryProducts)),
       mobileVerifierBindings: Schema.optionalKey(Schema.Array(Schema.Literals(["ios", "android"]))),
       workflowVersion: Schema.optionalKey(

@@ -1432,6 +1432,49 @@ it("keeps an existing website setup without asking the owner to choose", async (
   expect(state.save).not.toHaveBeenCalled();
 });
 
+it("requires an explicit product choice and acknowledgement before showing the project command step", async () => {
+  setup();
+  state.suggestion = "other";
+  state.save.mockImplementation((_registry, _environment, input) => {
+    state.products = { choice: input.config.choice, phones: [], updatedAtMs: 10 };
+    return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 10 } }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  const other = screen.getByRole("radio", { name: /Something else/ });
+  await expect.element(other).not.toBeChecked();
+  await userEvent.click(other);
+  const save = screen.getByRole("button", { name: "Save", exact: true });
+  await expect.element(save).toBeDisabled();
+  expect(screen.container.textContent).toContain("Factory won’t open or test the project itself");
+  expect(screen.container.textContent).not.toContain("The website won’t be checked");
+  await userEvent.click(screen.getByRole("checkbox", { name: /I understand/ }));
+  await userEvent.click(save);
+  await screen.rerender(setupBoard());
+  expect(state.save.mock.calls.at(-1)?.[2].config).toEqual({
+    choice: "other",
+    acknowledgeNoAppCheck: true,
+  });
+  expect(screen.container.querySelector("#factory-web-verifier")).toBeNull();
+  expect(screen.container.querySelector("#factory-phone-verifier")).toBeNull();
+  expect(screen.container.querySelector("#factory-project-checks")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
+});
+
+it.each(["phone", "both"])(
+  "names the app checks skipped when overriding %s",
+  async (suggestion) => {
+    setup();
+    state.suggestion = suggestion;
+    await using screen = await render(setupBoard(), { router: "/#factory-products" });
+    await userEvent.click(screen.getByRole("radio", { name: /Something else/ }));
+    expect(screen.container.textContent).toContain("The phone app won’t be checked");
+    expect(screen.container.textContent?.includes("The website won’t be checked")).toBe(
+      suggestion === "both",
+    );
+    await expect.element(screen.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  },
+);
+
 it("keeps a phone suggestion unsaved and asks for both checks only after an owner chooses Both", async () => {
   setup();
   state.suggestion = "phone";

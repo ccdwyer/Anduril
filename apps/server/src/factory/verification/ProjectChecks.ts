@@ -120,7 +120,7 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     root: string | undefined,
     repo: string,
     base: string,
-    { script, head }: { script: FactoryCheckScript | "check" | "build"; head: string },
+    { script, head }: { script: FactoryCheckScript; head: string },
     {
       requiredCommand,
       timeoutMs = 600_000,

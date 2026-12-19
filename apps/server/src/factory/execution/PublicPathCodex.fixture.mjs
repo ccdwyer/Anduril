@@ -126,7 +126,9 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         observation === 'Displays "Clear finished"';
       const title = clear
         ? "Clear finished"
-        : (action?.[2] ?? /^Displays "([a-zA-Z ]+)"$/.exec(observation)?.[1]);
+        : observation === "Secure checkout"
+          ? observation
+          : (action?.[2] ?? /^Displays "([a-zA-Z ]+)"$/.exec(observation)?.[1]);
       if (!title) throw Error("No approved checkout text");
       const scope = "Confirmed banner: " + title;
       const instructions = params.input.map((item) => item.text).join("\n");

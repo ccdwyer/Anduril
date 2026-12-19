@@ -7,6 +7,8 @@ import {
   FactoryIdeationStoppedChat,
   SteeringAuthorId,
   visibleCriterion,
+  projectCriterionQuestion,
+  projectCriterion,
 } from "@t3tools/contracts";
 import type {
   EnvironmentId,
@@ -457,22 +459,28 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
       ),
     );
   const products = freshBrief && verifiers ? roster.data?.projectProducts : undefined;
+  const manual = visibleQuestion
+    ? visibleQuestion.text === projectCriterionQuestion
+    : products?.choice === "other";
   const phones = products?.choice === "phone" ? products.phones : undefined;
   const choosePlatform = !!phones || mobileChoices.length > 0;
-  const platform =
-    selectedPlatform ??
-    session?.frozenCriteria?.[0]?.platform ??
-    markedPlatform ??
-    (phones?.length === 1 ? phones[0] : choosePlatform ? undefined : "web");
-  const offeredPlatforms = choosePlatform
-    ? platforms.filter(
-        (value) =>
-          value === "web" ||
-          value === platform ||
-          phones?.includes(value) ||
-          mobileChoices.some((choice) => choice === value),
-      )
-    : platforms;
+  const platform = manual
+    ? "web"
+    : (selectedPlatform ??
+      session?.frozenCriteria?.[0]?.platform ??
+      markedPlatform ??
+      (phones?.length === 1 ? phones[0] : choosePlatform ? undefined : "web"));
+  const offeredPlatforms = manual
+    ? []
+    : choosePlatform
+      ? platforms.filter(
+          (value) =>
+            value === "web" ||
+            value === platform ||
+            phones?.includes(value) ||
+            mobileChoices.some((choice) => choice === value),
+        )
+      : platforms;
   const version = session ? currentVersion(session) : undefined;
   const pendingQuestionId =
     session?.stage === "discuss" &&
@@ -557,18 +565,28 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             {gt`Shorten the brief to 2,048 characters or fewer.`}
           </p>
         ) : !approved ? (
-          <p className="text-muted-foreground">{gt`Choose a platform and describe the change. Next, confirm the exact wording and review the draft before approving it.`}</p>
+          <p className="text-muted-foreground">
+            {manual
+              ? gt`Factory runs the project’s commands. A person judges the criteria.`
+              : gt`Choose a platform and describe the change. Next, confirm the exact wording and review the draft before approving it.`}
+          </p>
         ) : null}
         <label className="block space-y-1">
           <span>
             {reviseFrom
               ? gt`Describe the correction`
-              : gt`Describe one visible text change on the start screen`}
+              : manual
+                ? gt`Describe the change`
+                : gt`Describe one visible text change on the start screen`}
           </span>
           <Textarea
             data-testid="factory-ideation-brief"
             autoFocus={props.focusBrief && (!session || editing)}
-            placeholder={gt`Example: Add a welcome message above the sign-in button.`}
+            placeholder={
+              manual
+                ? gt`Example: Show usage when I run the tool without arguments.`
+                : gt`Example: Add a welcome message above the sign-in button.`
+            }
             rows={2}
             size="sm"
             disabled={busy}
@@ -674,11 +692,13 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             </div>
             {session.frozenCriteria?.map((c) => (
               <p className="wrap-anywhere" key={c.criterionId}>
-                {c.title} · {c.platform} · {c.expectedObservations.join(" · ")}
+                {c.title} · {!manual && c.platform + " · "} {c.expectedObservations.join(" · ")}
               </p>
             ))}
             <p className="font-medium">
-              {plannedChecks(session.frozenCriteria?.map((c) => c.platform) ?? [], gt)}
+              {manual
+                ? gt`Factory runs the project’s commands. A person judges the criteria.`
+                : plannedChecks(session.frozenCriteria?.map((c) => c.platform) ?? [], gt)}
             </p>
             {session.frozenCriteria?.some(isDisplayOnly) && (
               <DisplayOnlyScope testId="frozen-criteria-scope" />
@@ -793,7 +813,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     >
       {readOnlyNotice}
       {reviewPlatform && (
-        <p className="text-xs font-medium">{plannedChecks([reviewPlatform], gt)}</p>
+        <p className="text-xs font-medium">
+          {manual
+            ? gt`Factory runs the project’s commands. A person judges the criteria.`
+            : plannedChecks([reviewPlatform], gt)}
+        </p>
       )}
       {reviewPlatform && reviewPlatform !== "web" && (
         <MobileVerifierNotice
@@ -913,7 +937,10 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                   sessionId: session.sessionId,
                   stage: "discuss",
                   versionNumber: result.value.session.currentVersion,
-                  shownCriterion: { ...oneStepCriterion, ...visibleCriterion(check) },
+                  shownCriterion: {
+                    ...oneStepCriterion,
+                    ...(manual ? projectCriterion(check.text) : visibleCriterion(check)),
+                  },
                 });
                 const frozen =
                   AsyncResult.isAsyncResult(accepted) && AsyncResult.isSuccess(accepted)

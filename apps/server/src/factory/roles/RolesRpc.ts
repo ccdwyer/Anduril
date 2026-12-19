@@ -263,11 +263,16 @@ const make = Effect.gen(function* () {
         mobileVerifierBindings.length > 0,
       );
       const browserReady =
-        projectProducts?.choice !== "phone" && readiness.webVerifier
+        projectProducts?.choice !== "phone" &&
+        projectProducts?.choice !== "other" &&
+        readiness.webVerifier
           ? yield* checkBoardBrowser
           : undefined;
       const phoneChecks =
-        mobile && projectProducts && projectProducts.choice !== "web"
+        mobile &&
+        projectProducts &&
+        projectProducts.choice !== "web" &&
+        projectProducts.choice !== "other"
           ? yield* Effect.all(
               {
                 ...(typeof mobile.ios === "string" ? {} : { ios: checkPhone(mobile.ios) }),

@@ -1042,6 +1042,47 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await screen.rerender(panel());
     expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
     expect(approve.query()).toBeNull();
+    const projectOnly = {
+      ...candidate,
+      verification: { status: "project_checks_passed" },
+      projectJudgment: {
+        commands: [
+          { command: "npm test", status: "passed", changed: ["w/package.json"], changedCount: 3 },
+        ],
+        criteria: [
+          { id: "one", title: "Command line help", expectation: "Show usage" },
+          { id: "two", title: "Error exit", expectation: "Return a nonzero code" },
+        ],
+      },
+    };
+    fixture.candidate = projectOnly;
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    expect(screen.container.textContent).toContain(
+      "The project’s own checks passed. Factory has not verified this build.",
+    );
+    expect(screen.getByText("Not checked").all()).toHaveLength(2);
+    await userEvent.click(screen.getByRole("checkbox", { name: /Show usage/ }));
+    expect(approve.query()).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /Return a nonzero code/ }));
+    await expect.element(approve).toBeVisible();
+    const reason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+    await userEvent.type(reason, "Reviewed");
+    fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
+    await userEvent.click(approve);
+    expect(fixture.decide.mock.lastCall?.[2]).toMatchObject({
+      decisionId,
+      projectJudgment: { candidateId: "candidate", criterionIds: ["one", "two"] },
+    });
+    await userEvent.clear(reason);
+    fixture.candidate = {
+      ...projectOnly,
+      manifest: { ...candidate.manifest, candidateId: "another" },
+    };
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    await expect.element(screen.getByRole("checkbox", { name: /Show usage/ })).not.toBeChecked();
     fixture.candidate = candidate;
     await screen.rerender(panel());
     await expect.element(approve).toBeVisible();

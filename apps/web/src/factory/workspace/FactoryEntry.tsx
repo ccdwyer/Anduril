@@ -48,6 +48,7 @@ import { RepositorySetup } from "./RepositorySetup";
 import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
 import { WebVerifierSettings } from "./WebVerifierSettings";
 import { phoneCheckMessage, projectChecks } from "./projectChecks";
+import { RequiredProjectChecks } from "./ProjectCheckSettings";
 import { ProjectProductsSetup } from "./ProjectProductsSetup";
 import { WorkerCopy } from "../fleet/WorkerCopy";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
@@ -545,6 +546,7 @@ function ProjectSetup({
   const [showAll, setShowAll] = useState(false);
   const linked = [
     "factory-products",
+    "factory-project-checks",
     "factory-phone-verifier",
     "factory-web-verifier",
     "factory-ios-verifier",
@@ -666,7 +668,10 @@ function ProjectSetup({
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const checks = projectChecks(roster);
   const workflowChecks =
-    !!checks.choice && (!checks.web || webReady) && (!checks.phone || checks.phoneReady);
+    !!checks.choice &&
+    (!checks.other || checks.commandsReady) &&
+    (!checks.web || webReady) &&
+    (!checks.phone || checks.phoneReady);
   const products = (
     <ProjectProductsSetup
       environmentId={environmentId}
@@ -775,6 +780,7 @@ function ProjectSetup({
             projectId={setup.projectId}
             actorId={setup.actorId}
             canManage={owner}
+            requiredChecks={checks.other}
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
@@ -833,6 +839,31 @@ function ProjectSetup({
             why: gt`This decides which checks to set up. Existing requests stay the same.`,
             ready: false,
             detail: products,
+          },
+        ]
+      : []),
+    ...(checks.other
+      ? [
+          {
+            id: "factory-project-checks",
+            label: gt`Project checks`,
+            why: gt`Factory runs the project’s commands. A person judges the criteria.`,
+            blocksQueue: true,
+            ready: checks.commandsReady,
+            needs: setup.repository,
+            detail: checks.phones.length ? (
+              <p>{gt`Choose Phone app or Both, or turn off phone verification first.`}</p>
+            ) : owner ? (
+              <RequiredProjectChecks
+                environmentId={environmentId}
+                projectId={setup.projectId}
+                refresh={refresh}
+              />
+            ) : checks.commandsReady ? (
+              configured
+            ) : (
+              gt`Ask a project owner to choose a project command.`
+            ),
           },
         ]
       : []),
@@ -1343,7 +1374,7 @@ function ProjectSetup({
                 </dd>
               </div>
             ))}
-          {!checks.phone && mobileRows}
+          {!checks.phone && (!checks.other || checks.phones.length > 0) && mobileRows}
           {optional.map(([label, enabled, fix]) => (
             <div key={fix} className="flex flex-wrap justify-between gap-x-3 py-1">
               <dt>{label}</dt>

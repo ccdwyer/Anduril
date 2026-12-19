@@ -6375,7 +6375,7 @@ it.live.each([
       const bind = db.prepare(
         "INSERT OR REPLACE INTO factory_plugin_project_bindings(project_id,plugin_name,config_json,secret_bindings_json,updated_at_ms) VALUES(?,?,?,'{}',1)",
       );
-      // The public product binding remains closed until the setup screen ships.
+      // The owner must acknowledge that there will be no app check.
       const product = db.prepare(
         "SELECT * FROM factory_plugin_project_bindings WHERE project_id=? AND plugin_name=?",
       );
@@ -6396,10 +6396,23 @@ it.live.each([
         assert.match(rejection.message, /Android verification/);
         return;
       }
-      assert.match(rejection.message, /choice must be one of/);
-      bind.run(projectId, "factory.project.products", '{"choice":"other"}');
+      assert.match(rejection.message, /no app check/i);
+      const choose = {
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        config: { choice: "other", acknowledgeNoAppCheck: true },
+        expectedUpdatedAtMs: null,
+      };
+      yield* Effect.flip(pm["factory.plugins.bindProject"](choose));
+      yield* admin["factory.plugins.bindProject"](choose);
       if (outcome !== "no settings")
-        bind.run(projectId, "factory.project-checks", '{"test":true,"lint":true}');
+        yield* admin["factory.plugins.bindProject"]({
+          projectId,
+          pluginName: "factory.project-checks",
+          config: { test: true, lint: true },
+          enabled: true,
+          expectedUpdatedAtMs: null,
+        });
       db.prepare(
         "DELETE FROM factory_plugin_project_bindings WHERE plugin_name='factory.verifier.web'",
       ).run();
@@ -6470,6 +6483,7 @@ it.live.each([
         return;
       }
       const judgment = review.projectJudgment!;
+      assert.equal(judgment.criteria[0]?.expectation, "Secure checkout");
       assert.deepEqual(
         judgment.commands.map((c) => c.command),
         ["npm test", "npm run lint"],

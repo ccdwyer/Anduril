@@ -16,6 +16,8 @@ import {
   type CriterionSpec,
   type FactoryVisibleCheck,
   visibleCriterion,
+  projectCriterionQuestion,
+  projectCriterion,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -2096,7 +2098,13 @@ const make = Effect.gen(function* () {
       const question = session.questions.find(
         (q) => q.questionId === `visible-${platform}-${session.intentRevision}`,
       );
-      if (question?.whyItMatters) return { platform, question, brief: question.whyItMatters };
+      if (question?.whyItMatters)
+        return {
+          platform,
+          question,
+          brief: question.whyItMatters,
+          manual: question.text === projectCriterionQuestion,
+        };
     }
     return null;
   };
@@ -2115,13 +2123,13 @@ const make = Effect.gen(function* () {
     }
     // A project that verifies a mobile app never gets web-only criteria by default.
     const products =
-      !input.platform &&
-      !input.reviseFrom &&
-      started.currentVersion === 0 &&
-      !started.questions.length
+      !input.reviseFrom && started.currentVersion === 0 && !started.questions.length
         ? yield* readProjectProducts(started.projectId, sql).pipe(Effect.mapError(mapSqlError))
         : undefined;
-    const phone = products?.choice === "phone" ? products.phones : undefined;
+    const manual =
+      (input.reviseFrom ? visibleChange(started)?.manual : products?.choice === "other") &&
+      (!input.platform || input.platform === "web");
+    const phone = !input.platform && products?.choice === "phone" ? products.phones : undefined;
     if (phone && phone.length !== 1)
       return yield* new IdeationError({
         reason: "invalid_input",
@@ -2210,8 +2218,10 @@ const make = Effect.gen(function* () {
           questionId: `visible-${platform}-${revision}`,
           audience: "product",
           ownerDecides: true,
-          text: `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
-          recommended: quotedVisibleText(brief),
+          text: manual
+            ? projectCriterionQuestion
+            : `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
+          recommended: manual ? null : quotedVisibleText(brief),
           whyItMatters: brief,
         },
       ],
@@ -2237,6 +2247,7 @@ const make = Effect.gen(function* () {
         previousRevision = revision;
       }
     }
+    if (change.manual) return { summary: change.brief + " · " + text };
     const proposed = `${change.brief} · ${describeCheck(change.platform, text)}.`;
     const summary =
       previous?.answerText && previous.whyItMatters
@@ -2288,7 +2299,7 @@ const make = Effect.gen(function* () {
           "Use one line of plain text, up to 256 characters, without double quotes or backslashes.",
       });
     }
-    if ((check.action || check.sequence) && change.platform !== "web") {
+    if ((check.action || check.sequence) && (change.manual || change.platform !== "web")) {
       return yield* new IdeationError({
         reason: "invalid_input",
         message:
@@ -2304,7 +2315,12 @@ const make = Effect.gen(function* () {
       sessionId: input.sessionId,
       stage: "discuss",
       content: visibleDiscussion(current, change, text),
-      shortPathOffer: { offer: true, reason: "One visible text change on the initial screen." },
+      shortPathOffer: {
+        offer: true,
+        reason: change.manual
+          ? "One result for a person to judge."
+          : "One visible text change on the initial screen.",
+      },
     });
     return result.session;
   });
@@ -2314,7 +2330,9 @@ const make = Effect.gen(function* () {
       {
         id: "change",
         title: change.brief,
-        summary: `Verify that ${describeCheck(change.platform, change.question.answerText ?? "")}.`,
+        summary: change.manual
+          ? (change.question.answerText ?? "")
+          : `Verify that ${describeCheck(change.platform, change.question.answerText ?? "")}.`,
       },
     ],
   });
@@ -2443,7 +2461,8 @@ const make = Effect.gen(function* () {
     }
     const shown = input.shownCriterion;
     const check = decodeVisibleAnswer(change.question.answerText ?? "");
-    const expected = check && visibleCriterion(check);
+    const expected =
+      check && (change.manual ? projectCriterion(check.text) : visibleCriterion(check));
     const same = (
       criterion:
         | {
@@ -2563,8 +2582,8 @@ const make = Effect.gen(function* () {
           platform: change.platform,
           stepId: "build",
           title: change.brief,
-          setup: "Open the candidate build.",
-          ...visibleCriterion(check),
+          setup: change.manual ? "Review the candidate change." : "Open the candidate build.",
+          ...(change.manual ? projectCriterion(check.text) : visibleCriterion(check)),
         },
       ],
     });

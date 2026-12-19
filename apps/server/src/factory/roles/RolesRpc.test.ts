@@ -1213,7 +1213,7 @@ it.effect(
       const suggestion = inspectProject.pipe(
         Effect.map((result) => result.readiness?.suggestedProducts),
       );
-      assert.isNull(yield* suggestion);
+      assert.strictEqual(yield* suggestion, "other");
       const entry = path.join(repoPath, "index.html");
       yield* fs.writeFileString(entry, "");
       assert.strictEqual(yield* suggestion, "web");
