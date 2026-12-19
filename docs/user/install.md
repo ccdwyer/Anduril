@@ -82,8 +82,10 @@ This starts the server and enables checks that run project code on this computer
 
 1. Wait for **Anduril server is ready**. Keep this terminal open.
 2. Open the **Pairing URL** yourself in a browser on this computer. **Keep the link, token and QR code private.** The link works once and expires in a few minutes. To invite a teammate, use **Invite a teammate** on the Board.
-3. If the link expired, leave the server running. Open a second terminal in the same Anduril folder. For the first owner, run `node apps/server/dist/bin.mjs pair --first-owner`. If you already have an owner, run `node apps/server/dist/bin.mjs pair`. Open the new pairing URL.
+3. If the link expired, leave the server running. Open a second terminal in the same Anduril folder. For the first owner, run `node apps/server/dist/bin.mjs pair --first-owner`. To connect another browser, run `node apps/server/dist/bin.mjs pair`. Open the new pairing URL. If you lost the browser you used as owner, [recover your existing owner access](../factory/team-setup.md#recover-owner-access-after-losing-a-browser) instead.
 4. Choose **Set up a team project → Choose folder** and follow the steps on the Board. See [team setup](../factory/team-setup.md) for help.
+
+When Anduril shows a command starting with `anduril`, replace that word with `node apps/server/dist/bin.mjs` in this folder. Keep the rest of the command unchanged.
 
 If Node can’t find `bin.mjs`, check that you’re in the Anduril folder and that the build succeeded. If Anduril says a server is already running, use its terminal or the pairing command above.
 

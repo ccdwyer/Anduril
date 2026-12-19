@@ -6,11 +6,19 @@ Choose one computer to coordinate requests. Keep it awake with Anduril open. Peo
 
 1. Open Anduril. Under **Set up a team project**, click **Choose folder**. Select the folder for your shared Board. This can be a code project or a dedicated folder if all the code lives on other computers. If your team keeps it on GitHub, you can use **File → Clone Repository** in GitHub Desktop to get a local copy first.
 2. If **Computer setup** opens for a folder used only for the Board, choose **Close**. Check the project name on the Board. Click **Become the first owner of this project** if prompted. The first owner administers all projects on this computer.
-3. Click **Invite a teammate → New computer**. If asked, select **Enable network access** and confirm the restart. Reopen **Invite a teammate** if needed.
+3. Click **Invite a teammate → New computer**. In the desktop app, if asked, select **Enable network access** and confirm the restart. Reopen **Invite a teammate** if needed. In a browser, if you only see **Invitation ID**, check [which address you opened](#invite-from-a-browser).
 4. Choose a role and how long it should last. To let someone request changes, choose **Project manager** and leave **Can submit work to this project** checked.
 5. Select **Create invitation → Copy invitation**. Send the link privately to one person who is ready to join. Make a fresh link for each browser.
 
 **Only invite people you trust with this computer.** Anyone holding the link can connect, read chats and run agents across the computer’s projects as soon as they select **Review invitation**. The role controls their access inside Factory. The desktop network link uses unencrypted HTTP. Keep it on a trusted private network.
+
+### Invite from a browser
+
+An address starting with `localhost` or `127.0.0.1` works only on this computer. Open the Board at the server’s private network or HTTPS address. If your team uses single sign-on, [invite someone already connected](#invite-someone-already-connected) instead.
+
+If you started the server in a terminal and need to enable access on a trusted private network, wait for builds to finish and stop it with **Ctrl+C**. Add `--lan` to the same start command, keeping your check flags and data folder. For the [source install](../user/install.md), run `node apps/server/dist/bin.mjs serve --web-checks --lan`. With the installed command, run `anduril serve --web-checks --lan`. This makes the server reachable on your network over unencrypted HTTP.
+
+If the new address asks you to sign in again as the existing owner, [recover owner access](#recover-owner-access-after-losing-a-browser) and open the link marked **On your trusted network** yourself. Return to **Invite a teammate**. Share only the invitation you create there.
 
 ## Join from another computer
 
@@ -85,7 +93,7 @@ If you’re a global operator assigning the first owner to someone else, follow 
 
 If this is your own standalone server and you cleared your cookies or lost a device, keep Anduril running. On the server’s computer, open your own terminal as the user who runs Anduril.
 
-1. Run `anduril pair --recover-owner`. If there are several owners, choose your name. Check the name and type `RECOVER`.
+1. From the source folder, run `node apps/server/dist/bin.mjs pair --recover-owner`. With the installed command, run `anduril pair --recover-owner`. If you started the server with `--base-dir`, include the same option and folder. If there are several owners, choose your name. Check the name and type `RECOVER`.
 2. Open the private link in the browser you want to use within five minutes. Only the newest link works. Anyone with the link can take over your access, so keep it out of chats and screenshots.
 3. Check the name on the page before confirming. This replaces the current browser’s sign-in and signs out your previous session. Opening the page alone changes nothing. Your projects, permissions, history and previous approvals stay with you. Other owners can see the recovery in the role audit.
 

@@ -278,6 +278,7 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
 const formatHeadlessServeOutput = (
   accessInfo: HeadlessServeAccessInfo,
   firstOwnerPairable: boolean,
+  pairCommand: string,
 ): string =>
   [
     "Anduril server is ready.",
@@ -286,8 +287,8 @@ const formatHeadlessServeOutput = (
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
     firstOwnerPairable
-      ? `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair --first-owner\` on this machine to set up Factory, or \`${APP_CLI_NAME} pair\` to connect a device.`
-      : `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair\` on this machine.`,
+      ? `This link works once and expires in a few minutes. For a new one, run \`${pairCommand} --first-owner\` on this machine to set up Factory, or \`${pairCommand}\` to connect a device.`
+      : `This link works once and expires in a few minutes. For a new one, run \`${pairCommand}\` on this machine.`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -344,6 +345,7 @@ const resolveTailscaleServeConnectionString = Effect.fn("resolveTailscaleServeCo
 
 const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
   awaitTailscaleServePublished: Effect.Effect<boolean>,
+  pairCommand: string,
   printRenewal?: (output: string) => Effect.Effect<void>,
 ) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -392,7 +394,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
           );
           if (!next) return;
           current = next;
-          yield* renew(formatHeadlessServeOutput(info(next.credential), false));
+          yield* renew(formatHeadlessServeOutput(info(next.credential), false, pairCommand));
         }
       }),
     );
@@ -415,20 +417,23 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   const firstOwnerPairable =
     (yield* readFirstOwnerSetup) === "eligible" &&
     (yield* readOwnerTable().pipe(Effect.orElseSucceed(() => "owned" as const))) !== "owned";
+  const { baseDir, cliLauncher = APP_CLI_NAME } = yield* ServerConfig.ServerConfig;
+  const pairCommand =
+    `${cliLauncher} pair` +
+    (baseDir === (yield* resolveBaseDir(undefined))
+      ? ""
+      : ` --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`);
   if (!options.serviceManaged) {
     return formatHeadlessServeOutput(
       yield* issueHeadlessServeAccessInfo(
         options.awaitTailscaleServePublished ?? Effect.succeed(true),
+        pairCommand,
         options.stdoutIsTTY ? options.printRenewal : undefined,
       ),
       firstOwnerPairable,
+      pairCommand,
     );
   }
-  const { baseDir } = yield* ServerConfig.ServerConfig;
-  const pairCommand =
-    baseDir === (yield* resolveBaseDir(undefined))
-      ? `${APP_CLI_NAME} pair`
-      : `${APP_CLI_NAME} pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
     "Anduril server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
