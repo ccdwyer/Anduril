@@ -948,6 +948,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                             gt`Your organization blocks remote access. Ask your administrator for help.`
                           ) : connection === "disabled" ? (
                             gt`Ask your Tailscale administrator to enable MagicDNS and HTTPS certificates.`
+                          ) : connection === "starting" ? (
+                            gt`The address isn’t answering yet. Wait a minute and check again.`
                           ) : connection === "different" ? (
                             gt`This address doesn’t match this server. Ask the server owner to check the address in Tailscale.`
                           ) : connection === "missing" ? (

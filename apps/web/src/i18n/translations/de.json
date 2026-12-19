@@ -23016,6 +23016,7 @@
   "3ab31a0f85df9efb": "Verbindung prüfen",
   "c67a92b9f26221ec": "Deine Organisation blockiert den Fernzugriff. Bitte die Administration um Hilfe.",
   "ff25969e2baa929c": "Bitte deine Tailscale-Administration, MagicDNS und HTTPS-Zertifikate zu aktivieren.",
+  "4596168bc7c118c1": "Die Adresse antwortet noch nicht. Warte eine Minute und prüfe die Verbindung erneut.",
   "da863382293a2aab": "Diese Adresse passt nicht zu diesem Server. Bitte den Serverinhaber, die Adresse in Tailscale zu prüfen.",
   "48d2dea0bd5c8f17": "Noch keine Adresse. Führe den obigen Befehl aus und prüfe erneut.",
   "2094558cbaabd5f5": "Tailscale ist noch nicht bereit. Installiere es auf diesem Computer und melde dich an.",

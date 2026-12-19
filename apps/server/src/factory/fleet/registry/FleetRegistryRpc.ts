@@ -288,7 +288,7 @@ const make = Effect.gen(function* () {
           message: "Worker setup requires operator access.",
         });
       yield* requireOperatorForScope(session, [input.projectId]);
-      return { workers: [], workerAddress: yield* checkWorkerAddress };
+      return { workers: [], workerAddress: yield* checkWorkerAddress(undefined) };
     }
     const projectRolesOpt = yield* resolveProjectRoles();
     let callerPrincipal: ProjectPrincipal | null = null;
@@ -908,7 +908,7 @@ const make = Effect.gen(function* () {
   });
 
   const verifyAddress = Effect.fn("FleetRegistryRpc.verifyAddress")(function* (expected: string) {
-    const checked = yield* checkWorkerAddress;
+    const checked = yield* checkWorkerAddress(expected);
     if (typeof checked === "string" || checked.origin !== expected)
       return yield* new FactoryFleetError({
         reason: "invalid_input",
