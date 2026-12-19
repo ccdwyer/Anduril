@@ -1393,6 +1393,8 @@ const withBuildFixture = <A, E, R>(
         "build.mjs":
           'import * as fs from "node:fs"; fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/index.html", "ok");',
         "fail.mjs": "process.exit(3);",
+        "command.mjs": 'console.error("missing: not found"); process.exitCode=127;',
+        "prefix.mjs": 'console.error("bwrap: x"); process.exitCode=1;',
         "dependency.mjs": 'await import("not-installed-anywhere");',
         "package.json": '{"name":"fixture","scripts":{"build":"node build.mjs"}}',
       };
@@ -1446,6 +1448,17 @@ it.effect("a preset build at a revision passes when the build succeeds", () =>
 it.effect("a preset build at a revision fails only when the build process exits non-zero", () =>
   withBuildFixture(({ root, head }) =>
     Effect.gen(function* () {
+      for (const [file, exit, output] of [
+        ["command.mjs", 127, "missing: not found"],
+        ["prefix.mjs", 1, "bwrap: x"],
+      ] as const) {
+        const failed = yield* runPresetBuildAtRevision(root, head, "node " + file, "dist");
+        assert.strictEqual(failed.status, "failed");
+        if (failed.status === "failed") {
+          assert.include(failed.detail, `exit ${exit}`);
+          assert.include(failed.detail, output);
+        }
+      }
       assert.deepStrictEqual(yield* runPresetBuildAtRevision(root, head, "node fail.mjs", "dist"), {
         status: "failed",
         detail:
@@ -2369,7 +2382,7 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
       assert.strictEqual(env.LC_ALL, "en_US.UTF-8");
       assert.strictEqual(env.ANDROID_HOME, NodePath.join(server.home, "Library/Android/sdk"));
       assert.strictEqual(env.ANDROID_SDK_ROOT, env.ANDROID_HOME);
-      // The build keeps its own throwaway HOME; no other build can write to its cache.
+      // Each build has a throwaway HOME and reuses only its project’s tool cache.
       assert.notInclude([server.home, cache], env.HOME);
       const projectCache = NodePath.dirname(env.GRADLE_USER_HOME ?? "");
       assert.strictEqual(
@@ -2435,6 +2448,8 @@ process.stderr.write(${JSON.stringify(printed.join("\n") + "\n")});
 process.exitCode = 1;
 `,
         "quiet.mjs": "process.exitCode = 2;\n",
+        "command.mjs": 'console.error("missing: not found"); process.exitCode=127;',
+        "prefix.mjs": 'console.error("sandbox-exec: x"); process.exitCode=1;',
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -2453,6 +2468,8 @@ process.exitCode = 1;
           Effect.map((built) => ("detail" in built ? built.detail : "built")),
         );
 
+      assert.include(yield* detail("node command.mjs"), "The build failed (exit 127)");
+      assert.include(yield* detail("node prefix.mjs"), "sandbox-exec: x");
       const noisy = yield* detail("node noisy.mjs");
       assert.include(
         noisy,
@@ -2615,7 +2632,7 @@ it.effect(
       // the token is readable.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > registry-dir; cp "$npm_config_userconfig" "$HOME/token-copy"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] && [ "$pnpm_config_runtime" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat registry-dir)" ]; then exit 9; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > registry-dir; cp "$npm_config_userconfig" "$HOME/token-copy"; [ "$GIT_ALLOW_PROTOCOL" = "https:ssh:git" ] || exit 14; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] && [ "$pnpm_config_runtime" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat registry-dir)" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -3142,6 +3159,7 @@ it("isolates candidate files, network and children while allowing an explicit re
       Isolation.ensureCandidateDirectory(checkout, NodePath.join(checkout, "link", "new")),
     ).rejects.toThrow(/Unsafe/);
     assert.isFalse(NodeFS.existsSync(NodePath.join(fakeHome, "new")));
+    assert.isTrue(await Isolation.isolationAvailable());
     assert.strictEqual(Isolation.isolationAvailable(), Isolation.isolationAvailable());
     await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
     const port = (listener.address() as NodeNet.AddressInfo).port;
@@ -3154,7 +3172,10 @@ it("isolates candidate files, network and children while allowing an explicit re
       for(const read of [${JSON.stringify(canary)},"link/canary"]) {
         try {fs.readFileSync(read);process.exit(10);} catch {}
       }
-      try {fs.writeFileSync(${JSON.stringify(outside)},"bad");process.exit(11);} catch {}
+      try {fs.writeFileSync(${JSON.stringify(outside)},"bad");if(process.platform!=="linux")process.exit(11);} catch {}
+      if (process.platform==="linux") {
+        try { fs.writeFileSync(${JSON.stringify(NodePath.join(NodeOS.homedir(), NodePath.basename(root)))},"bad",{flag:"wx"}); process.exit(13); } catch {}
+      }
       const socket=net.connect(${port},"127.0.0.1");
       socket.on("connect",()=>{console.log("online");socket.end();});
       socket.on("error",()=>console.log("offline"));
@@ -3182,6 +3203,10 @@ it("isolates candidate files, network and children while allowing an explicit re
       assert.strictEqual(result.code, 0, result.output);
       assert.include(result.output, install ? "online" : "offline");
       assert.isFalse(NodeFS.existsSync(outside));
+      if (Isolation.isolationName === "bwrap") {
+        assert.isFalse(NodeFS.existsSync("/tmp/private-file"));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(NodeOS.homedir(), NodePath.basename(root))));
+      }
       const pid = Number(result.output.split("\n")[0]);
       assert.isAbove(pid, 0);
       assert.isFalse(result.limited, "the child kept the output pipes open");
@@ -3222,13 +3247,22 @@ it("runs PATH tools under an Electron host without exposing their credentials or
       args: [NodePath.join(shared, "lib")],
     };
     for (const path of ["/", NodeOS.homedir(), NodePath.dirname(NodeOS.homedir())]) {
-      assert.isNull(
-        Isolation.isolatedCommand({ ...input, env: { ...input.env, JAVA_HOME: path } }),
+      assert.match(
+        JSON.stringify(
+          Isolation.isolatedCommand({ ...input, env: { ...input.env, JAVA_HOME: path } }),
+        ),
+        /JAVA_HOME points to an unsafe folder/,
       );
     }
     vi.stubEnv("ANDURIL_HOME", shared);
     vi.stubEnv("ANDURIL_VERIFIER_READ_ONLY_PATHS", shared);
-    assert.isNull(Isolation.isolatedCommand(input));
+    assert.match(
+      JSON.stringify(Isolation.isolatedCommand(input)),
+      /unsafe folder from ANDURIL_VERIFIER_READ_ONLY_PATHS/,
+    );
+    await expect(
+      Isolation.runIsolated({ ...input, cwd: shared }, 5000, 4096, new AbortController().signal),
+    ).rejects.toThrow(/checkout, home or cache path/);
     vi.stubEnv("ANDURIL_HOME", undefined);
     process.execPath = NodePath.join(root, "Electron");
     for (const command of [
@@ -3251,6 +3285,108 @@ it("runs PATH tools under an Electron host without exposing their credentials or
     );
   } finally {
     process.execPath = old;
+    vi.unstubAllEnvs();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("limits personal PATH and absolute tools to the executable during restore", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "personal-tool-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const owner = NodePath.join(root, "owner");
+  const bin = NodePath.join(owner, ".local/bin");
+  const share = NodePath.join(owner, ".local/share");
+  try {
+    for (const dir of [checkout, bin, share]) NodeFS.mkdirSync(dir, { recursive: true });
+    vi.stubEnv("HOME", owner);
+    assert.strictEqual(NodeOS.homedir(), owner);
+    const file = NodePath.join(bin, "sample-tool");
+    NodeFS.writeFileSync(NodePath.join(share, "x"), "secret");
+    NodeFS.writeFileSync(NodePath.join(bin, "sibling"), "secret");
+    NodeFS.writeFileSync(
+      file,
+      '#!/bin/sh\nif cat "$1" 2>/dev/null || cat "$2" 2>/dev/null; then exit 7; fi\necho ok\n',
+      { mode: 0o755 },
+    );
+    for (const binary of ["sample-tool", file]) {
+      const result = await Isolation.runIsolated(
+        {
+          checkout,
+          cwd: checkout,
+          binary,
+          install: true,
+          args: [NodePath.join(share, "x"), NodePath.join(bin, "sibling")],
+          env: {
+            HOME: checkout,
+            TMPDIR: checkout,
+            PATH: (binary === file ? "" : bin + ":") + process.env.PATH,
+          },
+        },
+        5000,
+        4096,
+        new AbortController().signal,
+      );
+      assert.strictEqual(result.code, 0, result.output);
+      assert.strictEqual(result.output.trim(), "ok");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("honors installed project pins before a newer managed Node and reports missing versions", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "managed-tool-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const owner = NodePath.join(root, "owner");
+  try {
+    NodeFS.mkdirSync(checkout);
+    vi.stubEnv("HOME", owner);
+    for (const [shim, install, pin, body] of [
+      [".asdf/shims", ".asdf/installs/nodejs", ".tool-versions", "nodejs 20.1.0"],
+      [
+        ".local/share/mise/shims",
+        ".local/share/mise/installs/node",
+        "mise.toml",
+        '[tools]\nnode="20.1.0"',
+      ],
+      [".volta/bin", ".volta/tools/image/node", "package.json", '{"volta":{"node":"20.1.0"}}'],
+    ] as const) {
+      const bin = NodePath.join(owner, shim);
+      NodeFS.mkdirSync(bin, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(bin, "node"), "#!/bin/sh\nexit 8\n", { mode: 0o755 });
+      for (const version of ["20.1.0", "22.1.0"]) {
+        const path = NodePath.join(owner, install, version, "bin");
+        NodeFS.mkdirSync(path, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(path, "node"), "#!/bin/sh\necho " + version + "\n", {
+          mode: 0o755,
+        });
+      }
+      const config = NodePath.join(checkout, pin);
+      const run = () =>
+        Isolation.runIsolated(
+          {
+            checkout,
+            cwd: checkout,
+            binary: "node",
+            args: [],
+            env: { HOME: checkout, TMPDIR: checkout, PATH: bin + ":" + process.env.PATH },
+          },
+          5000,
+          4096,
+          new AbortController().signal,
+        );
+      NodeFS.writeFileSync(config, body);
+      assert.strictEqual((await run()).output.trim(), "20.1.0");
+      NodeFS.writeFileSync(config, body.replace("20.1.0", "21.9.0"));
+      await expect(run()).rejects.toThrow(/node 21.9.0/);
+      NodeFS.unlinkSync(config);
+    }
+  } finally {
     vi.unstubAllEnvs();
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
