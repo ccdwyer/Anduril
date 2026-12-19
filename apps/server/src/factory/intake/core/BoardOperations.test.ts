@@ -11,6 +11,9 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeFakeWorkflowDefinitionStore } from "../../authoring/fakes/FakeAuthoringPorts.ts";
+import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
+import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
+import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
 import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
 import { IntakeStorePort } from "./IntakeStorePort.ts";
@@ -342,8 +345,10 @@ it.effect("counts only the current verified release card and removes its owner o
     );
     yield* sql`UPDATE factory_workflow_starter_runs SET status='pending'`;
     yield* runFactoryFeatureMigrations();
-    const active = makeFakeWorkflowDefinitionStore().seedPublished(createIntakeWorkflow(projectId));
-    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=${"a".repeat(64)},interpreted_run_id='future'`;
+    const definitions = makeFakeWorkflowDefinitionStore();
+    const saved = definitions.seedPublished(createIntakeWorkflow(projectId));
+    const active = definitions.seedPublished({ ...saved.definition, version: 2 });
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=${saved.canonicalSha256},interpreted_run_id='future'`;
     yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected,progress_json)
       VALUES ('feature','alpha','root','[]','outer','base',1,'[{"id":"one","title":"One","state":"building"}]')`;
     const [parent] = yield* readBoardOperations(
@@ -357,8 +362,93 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isUndefined(parent?.stoppedStartAction);
     assert.strictEqual(parent?.execution, "running");
     assert.strictEqual(parent?.feature?.tickets[0]?.state, "building");
+    assert.isNull(parent?.restartable);
+    yield* sql`UPDATE factory_feature_runs SET progress_json='[{"id":"one","title":"One","state":"failed","revision":1}]'`;
+    yield* sql`UPDATE factory_execution_correlations SET workflow_version=1`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,created_at_ms,updated_at_ms)
+      VALUES ('child','feature','alpha','one',1,0,'ticket-one','build',${"a".repeat(64)},'[]','{}','failed',1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('child-run','build',1,'child','alpha','failed',1)`;
+    const [noneFinished] = yield* readBoardOperations(
+      sql,
+      projectId,
+      [item],
+      undefined,
+      approvalRoles,
+      () => Effect.succeedSome(active),
+      () => Effect.succeedSome(saved),
+    );
+    assert.strictEqual(noneFinished?.stoppedStartAction, "resubmit");
+    assert.isUndefined(noneFinished?.restoreWorkflow);
+    yield* sql`UPDATE factory_feature_runs SET progress_json=json_insert(progress_json,'$[#]',json_object('id','two','title','Two','state','verified'))`;
+    const [missing] = yield* readBoardOperations(
+      sql,
+      projectId,
+      [item],
+      undefined,
+      approvalRoles,
+      () => Effect.succeedSome(active),
+      () => Effect.succeedNone,
+    );
+    assert.strictEqual(missing?.stoppedStartAction, "resubmit");
+    assert.isUndefined(missing?.restoreWorkflow);
+    yield* runFactoryEvidenceMigrations();
+    yield* runFactoryIdeationMigrations();
+    const frozen = JSON.stringify([
+      {
+        criterionId: "checkout",
+        expectedObservations: ["Checkout is visible"],
+        platform: "web",
+        setup: "Open the candidate",
+        stepId: "build",
+        steps: ["Open the cart"],
+        title: "Checkout",
+      },
+    ]);
+    const criteriaHash = sha256Hex(frozen);
+    const result = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='prior'`;
+          yield* sql`INSERT INTO factory_ideation_sessions
+      (session_id,project_id,request_id,owner_actor_id,stage,created_at_ms,updated_at_ms,frozen_criteria_json,frozen_criteria_sha256)
+      VALUES ('session','alpha','root','alice','ready_for_build',1,1,${frozen},${criteriaHash})`;
+          yield* sql`INSERT INTO factory_evidence_criteria
+      (criterion_id,request_id,intent_revision,platform,title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES ('checkout','root',0,'web','Checkout','Checkout is visible',${sha256Hex("Checkout is visible")},'["build"]',1)`;
+          yield* sql`UPDATE factory_execution_correlations SET workflow_id='build',pm_actor_id='alice',spec_id='session',criteria_hash=${criteriaHash}`;
+          yield* sql`UPDATE factory_intake_outbox SET payload_json=${JSON.stringify({ projectId: "alpha", requestId: "root", pmThreadId: "root", pmActorId: "alice", specId: "session", criteriaHash, intentRevision: 0, defaultWorkflowSha: saved.canonicalSha256, defaultWorkflowVersion: 1 })}`;
+          yield* sql`UPDATE factory_feature_runs SET plan_json='[{"id":"one"}]',progress_json='[{"id":"one","title":"One","state":"verified","revision":1}]'`;
+          yield* sql`UPDATE factory_feature_children SET status='dispatched',run_id='child-run'`;
+          yield* sql`UPDATE factory_workflow_starter_runs SET status='completed' WHERE run_id='child-run'`;
+          const [operation] = yield* readBoardOperations(
+            sql,
+            projectId,
+            [item],
+            undefined,
+            approvalRoles,
+            () => Effect.succeedSome(active),
+            () => Effect.succeedSome(saved),
+          ).pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+            ),
+          );
+          assert.deepInclude(operation, {
+            stoppedStartAction: "resubmit",
+            restoreWorkflow: "owner",
+            restartable: null,
+          });
+          return yield* Effect.fail("rollback fixture" as const);
+        }),
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(result, "rollback fixture");
+    yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='child-run'`;
     yield* sql`DELETE FROM factory_feature_runs`;
-    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,interpreted_run_id='run'`;
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,workflow_version=NULL,interpreted_run_id='run'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
     assert.deepInclude((yield* board)[0], {
       run: "failed",

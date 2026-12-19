@@ -104,6 +104,7 @@ export interface IdeationRpcOverrideAnswerInput {
 
 export interface IdeationRpcAcceptVersionInput {
   readonly tickets?: NonNullable<AcceptVersionInput["tickets"]>;
+  readonly wholeFeatureCheck?: string;
   readonly sessionId: string;
   readonly stage: IdeationStage;
   readonly versionNumber: number;
@@ -604,6 +605,9 @@ const make = Effect.gen(function* () {
           : { carryRecommended: input.carryRecommended }),
         ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
         ...(input.tickets ? { tickets: input.tickets } : {}),
+        ...(input.wholeFeatureCheck !== undefined
+          ? { wholeFeatureCheck: input.wholeFeatureCheck }
+          : {}),
         ...(input.shownCriterion === undefined ? {} : { shownCriterion: input.shownCriterion }),
       })
       .pipe(Effect.mapError(mapIdeationError));

@@ -111,11 +111,7 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
         break;
       case "failed":
       case "blocked":
-        return {
-          state: "unverified",
-          verificationFailed: true,
-          detail: job.detail ?? `Verification ${job.status}.`,
-        } as const;
+        break;
       case "superseded":
         return proof("superseded", "The child's build was replaced before it was verified.");
       default:
@@ -135,6 +131,23 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
       expectedBuildId: candidate.buildId,
       disallowExceptions: true,
     });
+    const current = evaluation.verdicts.filter(
+      (v) =>
+        v.valid &&
+        v.invalidatedAtMs === null &&
+        v.attemptId === candidate.attemptId &&
+        v.buildId === candidate.buildId &&
+        v.headRevision === candidate.headSha &&
+        v.intentRevision === revision,
+    );
+    if (job.status !== "verified")
+      return {
+        state: "unverified",
+        verificationFailed: true,
+        candidateId: candidate.candidateId,
+        verdicts: current,
+        detail: job.detail ?? `Verification ${job.status}.`,
+      } as const;
     if (!evaluation.acceptance.accepted)
       return evaluation.accounting.excepted > 0
         ? proof("waived", "The child passed only because some criteria were waived.")
@@ -168,6 +181,7 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
     }
     return {
       state: "verified",
+      ...(current.length ? { verdicts: current } : {}),
       runId: child.runId,
       candidateId: candidate.candidateId,
       headSha: candidate.headSha,

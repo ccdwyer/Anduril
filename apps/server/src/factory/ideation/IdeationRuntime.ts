@@ -228,6 +228,9 @@ const layerGateway = Layer.effect(
                 : {}),
               ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
               ...(input.tickets ? { tickets: input.tickets } : {}),
+              ...(input.wholeFeatureCheck !== undefined
+                ? { wholeFeatureCheck: input.wholeFeatureCheck }
+                : {}),
               ...(input.shownCriterion !== undefined
                 ? { shownCriterion: input.shownCriterion }
                 : {}),

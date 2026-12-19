@@ -22,6 +22,18 @@ import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { FeatureTickets } from "../workspace/FeatureTickets";
 import { factoryPreviewEnvironment, openFactoryBuild } from "./previewRpc";
 
+export function ticketBuildRenderer(environmentId: EnvironmentId | undefined) {
+  return (requestId: string, candidateId: string) =>
+    environmentId && (
+      <OpenBuild
+        key={JSON.stringify([environmentId, requestId, candidateId])}
+        environmentId={environmentId}
+        requestId={requestId}
+        candidateId={candidateId}
+      />
+    );
+}
+
 function OpenBuild({
   environmentId,
   requestId,
@@ -119,7 +131,7 @@ export function TryBuild({
   environmentId: EnvironmentId;
   projectId: ProjectId;
   requestId: FactoryRequestId;
-  candidate: FactoryExecutionCandidateManifestView;
+  candidate: Pick<FactoryExecutionCandidateManifestView, "runId" | "candidateId">;
   criteria: readonly CriterionSpec[];
   preview: React.ReactNode;
 }) {
@@ -137,7 +149,7 @@ export function TryBuild({
       );
   return (
     <TrySteps
-      key={JSON.stringify([operation?.feature?.id, operation?.feature?.generation])}
+      unavailable={!query.isSuccess}
       environmentId={environmentId}
       operation={operation}
       refresh={query.refresh}
@@ -157,13 +169,9 @@ export function TryBuild({
   );
 }
 
-export function TrySteps({
-  environmentId,
-  operation,
-  refresh,
-  criteria,
-  children,
-}: {
+interface TryStepsProps {
+  unavailable?: boolean;
+  restart?: React.ComponentProps<typeof FeatureTickets>["restart"];
   environmentId: EnvironmentId;
   operation: FactoryWorkItemOperation | undefined;
   refresh: () => void;
@@ -173,7 +181,30 @@ export function TrySteps({
     expectationText: string;
   }[];
   children: React.ReactNode;
-}) {
+}
+
+export function TrySteps(props: TryStepsProps) {
+  const [previous, setPrevious] = useState(props.operation);
+  if (!props.unavailable && previous !== props.operation) setPrevious(props.operation);
+  const operation = props.unavailable ? previous : props.operation;
+  return (
+    <Checklist
+      {...props}
+      key={JSON.stringify([operation?.feature?.id, operation?.feature?.generation])}
+      operation={operation}
+    />
+  );
+}
+
+function Checklist({
+  environmentId,
+  operation,
+  refresh,
+  criteria,
+  children,
+  unavailable = false,
+  restart,
+}: TryStepsProps) {
   const gt = useGT();
   const feature = operation?.feature;
   const [done, setDone] = useState<string[]>([]);
@@ -191,6 +222,12 @@ export function TrySteps({
     <section className="space-y-3 rounded-lg border p-3 text-sm wrap-anywhere">
       <h4 className="font-semibold">{feature ? gt`Try the whole feature` : gt`Try this build`}</h4>
       {children}
+      {unavailable && feature && (
+        <div role="status">
+          {gt`Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.`}{" "}
+          <Button size="compact" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
       <ol className="list-decimal space-y-3 pl-5">
         {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
@@ -205,7 +242,11 @@ export function TrySteps({
             ["verified", "failed", "proof"].includes(ticket.state);
           return (
             <li key={id} className="space-y-2">
-              {scoped.length === 1 && <strong>{scoped[0]?.title}</strong>}
+              {feature && scopeStepIds.includes("whole-feature") ? (
+                <strong>{gt`Whole feature`}</strong>
+              ) : (
+                scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
+              )}
               <p>{expectationText}</p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -237,7 +278,8 @@ export function TrySteps({
                     environmentId={environmentId}
                     operation={operation}
                     refresh={refresh}
-                    report={{ ticketId: ticket.id, note, close: () => edit("") }}
+                    restart={restart}
+                    report={{ ticketId: ticket.id, note, close: () => edit(""), unavailable }}
                   />
                 ) : (
                   <div className="space-y-2">
@@ -268,6 +310,7 @@ export function TrySteps({
                     {canRebuild && note.trim() && (
                       <Button
                         size="compact"
+                        disabled={unavailable}
                         onClick={() => setConfirm(true)}
                       >{gt`Review rebuild`}</Button>
                     )}

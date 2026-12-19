@@ -191,6 +191,18 @@ export const FactoryFeatureProgress = Schema.Struct({
         "building",
         "proof",
       ]),
+      requestId: Schema.optionalKey(Schema.String),
+      candidateId: Schema.optionalKey(Schema.String),
+      checks: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            criterionId: Schema.String,
+            expectation: Schema.String,
+            result: Schema.optionalKey(Schema.Literals(["pass", "fail", "blocked"])),
+            artifactId: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
       workflowChangedFrom: Schema.optionalKey(PositiveInt),
       waitingFor: Schema.optionalKey(Schema.Array(Schema.String)),
       revision: Schema.optionalKey(NonNegativeInt),
@@ -224,6 +236,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   /** Whether the build needs the bug-fix proof and why; null when it does not. */
   bugTicket: Schema.optionalKey(Schema.NullOr(FactoryBugTicketReason)),
   /** A refused continuation can leave a running interpreter cursor behind. */
+  restoreWorkflow: Schema.optionalKey(Schema.Literals(["owner", "ask"])),
   stoppedStartAction: Schema.optionalKey(Schema.Literals(["retry", "resubmit"])),
   /** Why the latest start failed. Sent to project owners only. */
   startError: Schema.optionalKey(Schema.NullOr(Schema.String)),

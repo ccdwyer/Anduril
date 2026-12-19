@@ -52,8 +52,8 @@ export const pruneBuilds = async (base: string, now: number, newest?: string) =>
     const bytes = entry.size === "too_large" ? 0 : entry.size;
     const eligible = now - entry.mtime < lifetime && kept.size < 16 && !kept.has(entry.request);
     if (eligible && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= maxBuildBytes) {
-      total += bytes;
-      if (total <= maxTotalBytes) {
+      if (total + bytes <= maxTotalBytes) {
+        total += bytes;
         kept.add(entry.request);
         continue;
       }
