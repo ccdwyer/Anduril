@@ -99,7 +99,7 @@ export function TryBuild({
   environmentId: EnvironmentId;
   projectId: ProjectId;
   requestId: FactoryRequestId;
-  candidate: FactoryExecutionCandidateManifestView;
+  candidate: Pick<FactoryExecutionCandidateManifestView, "runId" | "candidateId">;
   criteria: readonly CriterionSpec[];
   preview: React.ReactNode;
 }) {
@@ -117,7 +117,7 @@ export function TryBuild({
       );
   return (
     <TrySteps
-      unavailable={!query.isSuccess || query.isPending}
+      unavailable={!query.isSuccess}
       environmentId={environmentId}
       operation={operation}
       refresh={query.refresh}

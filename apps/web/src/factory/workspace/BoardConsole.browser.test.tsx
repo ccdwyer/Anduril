@@ -1,21 +1,32 @@
 import "~/index.css";
-import { EnvironmentId, FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  CriterionSpec,
+  FactoryRequestId,
+  FactoryRunId,
+  EnvironmentId,
+  FactoryIntakeListWorkItemsResult,
+  ProjectId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
-import { TrySteps } from "../preview/TryBuild";
+import { act, render } from "../../../test/render";
+import { factoryIntakeEnvironment } from "../intake/intakeRpc";
+import { TryBuild, TrySteps } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { BoardConsole } from "./BoardConsole";
 import { projectTickets } from "./operationsModel";
 
+const decodeCriterion = Schema.decodeSync(CriterionSpec);
 const decodeBoard = Schema.decodeSync(FactoryIntakeListWorkItemsResult);
 
-it("shows recovery guidance for the selected unavailable, stale, waiting or budget-held ticket", async () => {
-  const projectId = ProjectId.make("alpha");
+function sampleBoard(projectId: ProjectId) {
   const ids = ["Outdated", "Capped", "After approval", "Mobile", "Waiting", "Healthy"];
-  const data = decodeBoard({
+  return decodeBoard({
     workItems: ["Missing", ...ids].map((workItemId) => ({
       workItemId,
       projectId,
@@ -117,6 +128,11 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       updatedAtMs: 3,
     })),
   });
+}
+
+it("shows recovery guidance for the selected unavailable, stale, waiting or budget-held ticket", async () => {
+  const projectId = ProjectId.make("alpha");
+  const data = sampleBoard(projectId);
   const restart = vi.fn();
   const view = (board: typeof data) => (
     <BoardConsole
@@ -375,4 +391,70 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   await expect
     .element(screen.getByRole("button", { name: "Works" }).first())
     .toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps rebuild available during a successful board poll and blocks it after a failed refresh", async () => {
+  const projectId = ProjectId.make("alpha");
+  const data = sampleBoard(projectId);
+  const operation = data.operations?.find((op) => op.feature);
+  if (!operation) throw new Error("Missing feature");
+  const environmentId = EnvironmentId.make("local");
+  const requestId = FactoryRequestId.make("checkout");
+  const runId = FactoryRunId.make("combined");
+  const board = factoryIntakeEnvironment.listWorkItems({
+    environmentId,
+    input: { projectId, includeOperations: true },
+  });
+  const success = AsyncResult.success({
+    ...data,
+    operations: [{ ...operation, requestId, runId }],
+  });
+  const registry = AtomRegistry.make({
+    initialValues: [[board, success, { skipInitialRun: true }]],
+  });
+  const criterion = decodeCriterion({
+    requestId,
+    criterionId: "total",
+    intentRevision: 1,
+    platform: "web",
+    title: "Billing",
+    expectationText: "Displays the total",
+    scopeStepIds: ["B"],
+    textSha256: "a".repeat(64),
+    createdAtMs: 1,
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <TryBuild
+        environmentId={environmentId}
+        requestId={requestId}
+        projectId={projectId}
+        candidate={{ runId, candidateId: "combined" }}
+        criteria={[criterion]}
+        preview={null}
+      />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Something’s wrong" }));
+  await userEvent.fill(screen.getByLabelText("What happened?"), "Total excludes tax");
+  await userEvent.click(screen.getByRole("button", { name: "Review rebuild" }));
+  const confirm = screen.getByRole("button", { name: "Confirm rebuild" });
+  await expect.element(confirm).toBeEnabled();
+  const node = registry.ensureNode(board);
+  const notice = screen.getByText(/Refresh the board. If status stays unavailable/);
+  await act(() => node.setInitialValue(AsyncResult.waiting(success)));
+  expect(notice.query()).toBeNull();
+  await expect.element(confirm).toBeEnabled();
+  await act(() =>
+    node.setInitialValue(
+      AsyncResult.failure(Cause.die("offline"), { previousSuccess: Option.some(success) }),
+    ),
+  );
+  await expect.element(notice).toBeVisible();
+  await expect.element(confirm).toBeDisabled();
+  await expect
+    .element(screen.getByLabelText("Note for the builder (optional)"))
+    .toHaveValue("Total excludes tax");
+  await screen.unmount();
+  registry.dispose();
 });
