@@ -8,7 +8,7 @@ import {
   threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -1467,8 +1467,7 @@ function ThreadListRowView(props: ThreadRowData) {
     const canMoveWorkspace =
       moveWorkspacePermitted &&
       config?.environment.capabilities.threadWorkspaceMoves === true &&
-      thread.lineage.relationshipToParent !== "subagent" &&
-      threadCanStartHandoff(thread.handoff) &&
+      threadCanChangeProject(thread) &&
       thread.archivedAt === null;
     const canContinueElsewhere =
       handoffPermitted &&
@@ -1494,6 +1493,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canMoveWorkspace,
       canContinueElsewhere,
       canTurnIntoProject:
+        thread.lineage.sideChat !== true &&
         thread.worktreePath !== null &&
         project?.isScratch === true &&
         config?.environment.capabilities.threadProjectFromScratch === true,

@@ -25,10 +25,9 @@ const creationPathOf = (
 ): string => `${thread.creationSource}/${thread.lineage.relationshipToParent ?? "root"}`;
 
 /**
- * The closed mapping (rule 6). Every factory creation path is `builder`: in the pilot the root's
- * agent is itself a working agent with a shell, which the PM steers through the composer, so no
- * path produces a `pm` thread whose agent keeps the server user's environment (Fable 16:25 UTC).
- * `sideChat` and `workflowStep` do not change the role; a test pins the lineage fields.
+ * The closed mapping (rule 6). Every path is `builder`: the root's agent has a shell too, so none
+ * may yield a `pm` thread that keeps the server user's environment (Fable 16:25 UTC). The other
+ * lineage fields do not change the role; a test pins them.
  */
 export const THREAD_CREATION_ROLES: Readonly<
   Record<OrchestrationV2CreationSource, Readonly<Record<string, FactoryThreadRole>>>
