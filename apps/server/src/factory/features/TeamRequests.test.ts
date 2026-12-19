@@ -15,6 +15,8 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
@@ -23,9 +25,11 @@ import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import * as Guard from "../roles/ProjectAccessGuard.ts";
 import * as Store from "../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../roles/RolesMigrations.ts";
+import { WorkflowAgentError } from "../../workflows/WorkflowAgents.ts";
 import type { ComputerCheckout } from "./TeamComputers.ts";
 import { placeTeamTasks, teamInventory } from "./TeamPlacement.ts";
 import { makeTeamRequests } from "./TeamRequests.ts";
+import { makeTeamStore } from "./TeamStore.ts";
 
 const db = NodeSqliteClient.layer({ filename: ":memory:" });
 const roles = Store.layer.pipe(Layer.provide(db));
@@ -138,6 +142,7 @@ const setup = Effect.gen(function* () {
     copy("Windows", "Private"),
   ];
   const launches: string[] = [];
+  const permissions: Effect.Effect<boolean>[] = [];
   const watching: string[] = [];
   const interrupted: string[] = [];
   const bothLaunching = yield* Deferred.make<void>();
@@ -155,10 +160,11 @@ const setup = Effect.gen(function* () {
     },
     computers: {
       discover: () => Effect.succeed(available),
-      start: ({ checkout, prompt: assignment }) =>
+      start: ({ checkout, prompt: assignment, allowed }) =>
         Effect.gen(function* () {
           assert.include(assignment, `Update ${checkout.title}`);
           launches.push(checkout.projectId);
+          permissions.push(allowed);
           if (launches.length === 2) yield* Deferred.succeed(bothLaunching, undefined);
           yield* Deferred.await(releaseReceipts);
           return {
@@ -220,8 +226,10 @@ const setup = Effect.gen(function* () {
     stop,
     available,
     launches,
+    permissions,
     interrupted,
     bothLaunching,
+    releaseReceipts,
     acceptBoth,
   };
 });
@@ -326,4 +334,105 @@ it.effect(
       assert.deepStrictEqual((yield* execute(history, member)).requests, []);
       assert.deepStrictEqual(launches, []);
     }).pipe(Effect.provide(services), enabled),
+);
+
+// The coordinator of one agent whose computer is asleep until a result is offered.
+const coordinator = Effect.gen(function* () {
+  const asked = yield* Queue.unbounded<string>();
+  const answers = { awake: false, stopWorks: false };
+  const interrupted: string[] = [];
+  const { execute } = yield* makeTeamRequests({
+    sessionActive: () => Effect.succeed(true),
+    plan: () => Effect.die("No plan is needed"),
+    computers: {
+      discover: () => Effect.succeed([]),
+      start: () => Effect.die("A started agent must not be started again"),
+      result: ({ threadId }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(asked, threadId);
+          if (!answers.awake) return yield* new WorkflowAgentError({ reason: "asleep" });
+          return { ending: "stopped" as const, detail: "interrupted", reply: "" };
+        }),
+      interrupt: ({ threadId }) =>
+        Effect.gen(function* () {
+          if (!answers.stopWorks) return yield* new WorkflowAgentError({ reason: "asleep" });
+          interrupted.push(threadId);
+          answers.awake = true;
+          return "stopped" as const;
+        }),
+    },
+  });
+  const child = execute(history, member).pipe(
+    Effect.map(({ requests }) => requests?.[0]?.children[0]),
+  );
+  return { execute, asked, answers, interrupted, child };
+});
+
+it.effect("keeps asking a sleeping computer, resumes after a restart and can still stop it", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const store = yield* makeTeamStore;
+    const request = { projectId, actorId: SteeringAuthorId.make("alex"), requestId: "asleep" };
+    const checkout = copy("Laptop", "Web");
+    yield* store.submit({ ...request, prompt, children: [{ key: "web", task: "Go", checkout }] });
+    yield* store.claim({ ...request, key: "web" });
+    const receipt = { environment: "Laptop", threadId: "chat", turnId: "first" };
+    yield* store.recordLaunch({ ...request, key: "web", receipt });
+
+    yield* Effect.gen(function* () {
+      const { asked, child } = yield* coordinator;
+      yield* Queue.take(asked);
+      yield* TestClock.adjust("30 seconds");
+      yield* Queue.take(asked);
+      // The second wait is longer.
+      yield* TestClock.adjust("59 seconds");
+      assert.strictEqual(yield* Queue.size(asked), 0);
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(asked);
+      assert.deepInclude(yield* child, { status: "unknown", threadId: ThreadId.make("chat") });
+    }).pipe(Effect.scoped);
+
+    const { execute, asked, answers, interrupted, child } = yield* coordinator;
+    yield* Queue.take(asked);
+    yield* TestClock.adjust("1 second");
+    const stop = { action: "stop", projectId, requestId: request.requestId } as const;
+    assert.strictEqual((yield* execute(stop, member)).error, "unavailable");
+    yield* Queue.take(asked);
+    assert.strictEqual((yield* child)?.status, "unknown");
+    yield* TestClock.adjust("1 second");
+    answers.stopWorks = true;
+    // Stopping asks for the result at once instead of waiting for the next try.
+    assert.isUndefined((yield* execute(stop, member)).error);
+    yield* Queue.take(asked);
+    yield* TestClock.adjust("1 second");
+    assert.deepInclude(yield* child, { status: "stopped", result: "interrupted" });
+    assert.include(interrupted, "chat");
+    yield* TestClock.adjust("1 hour");
+    assert.strictEqual(yield* Queue.size(asked), 0);
+  }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("withdraws permission to start when the sender loses access during the checks", () =>
+  Effect.gen(function* () {
+    const { execute, start, permissions, launches, bothLaunching, releaseReceipts } = yield* setup;
+    assert.isUndefined((yield* execute(start, member)).error);
+    yield* Deferred.await(bothLaunching);
+    const [allowed] = permissions;
+    assert.isDefined(allowed);
+    assert.isTrue(yield* allowed);
+    const roles = yield* Store.ProjectRoleStore;
+    const alex = { projectId, actorId: SteeringAuthorId.make("alex"), role: "pm" } as const;
+    yield* roles.setRole({ ...alex, submitWork: false });
+    assert.isFalse(yield* allowed);
+    yield* roles.setRole({ ...alex, submitWork: true });
+    assert.isTrue(yield* allowed);
+    const off = ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
+    assert.isFalse(yield* allowed.pipe(Effect.provideService(ConfigProvider.ConfigProvider, off)));
+    assert.isUndefined(
+      (yield* execute({ action: "stop", projectId, requestId: start.requestId }, member)).error,
+    );
+    assert.isFalse(yield* allowed);
+    yield* Deferred.succeed(releaseReceipts, undefined);
+    assert.lengthOf(launches, 2);
+  }).pipe(Effect.provide(services), enabled),
 );

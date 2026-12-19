@@ -63,7 +63,7 @@ export interface TeamSubmission extends RequestKey {
 }
 type Ending = "completed" | "failed" | "stopped" | "unknown";
 interface TeamChild extends TeamTask {
-  readonly status: "pending" | "launching" | "running" | Ending;
+  readonly status: "pending" | "launching" | "running" | "not-started" | Ending;
   readonly receipt: AgentTurn | null;
   readonly result: string | null;
 }
@@ -96,14 +96,14 @@ export const teamMigration = Effect.gen(function* () {
     task TEXT NOT NULL,
     checkout TEXT NOT NULL CHECK (json_valid(checkout)),
     status TEXT NOT NULL DEFAULT 'pending'
-      CHECK (status IN ('pending','launching','running','completed','failed','stopped','unknown')),
+      CHECK (status IN ('pending','launching','running','completed','failed','stopped','not-started','unknown')),
     receipt TEXT CHECK (receipt IS NULL OR json_valid(receipt)),
     result TEXT,
     PRIMARY KEY (parent, key),
     CHECK (status NOT IN ('running','completed') OR receipt IS NOT NULL)
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX factory_team_active ON factory_team_tasks(status)
-    WHERE status IN ('pending','launching','running')`;
+    WHERE status IN ('pending','launching','running','unknown')`;
 });
 
 export const makeTeamStore = Effect.gen(function* () {
@@ -152,15 +152,15 @@ export const makeTeamStore = Effect.gen(function* () {
     return true;
   }, sql.withTransaction);
 
-  const read = Effect.fn("TeamStore.read")(function* (owner: Owner | null, requestId?: string) {
+  // An agent with a receipt can still be asked about, even after its status went unconfirmed.
+  const reachable = sql`status IN ('running','unknown') AND receipt IS NOT NULL`;
+  const read = Effect.fn("TeamStore.read")(function* (owner: Owner, requestId?: string) {
     const filter =
-      owner === null
-        ? sql`t.status='running'`
-        : requestId === undefined
-          ? sql`r.id IN (SELECT id FROM factory_team_requests
+      requestId === undefined
+        ? sql`r.id IN (SELECT id FROM factory_team_requests
             WHERE project_id=${owner.projectId} AND actor_id=${owner.actorId}
             ORDER BY id DESC LIMIT 50)`
-          : sql`r.project_id=${owner.projectId} AND r.actor_id=${owner.actorId} AND r.request_id=${requestId}`;
+        : sql`r.project_id=${owner.projectId} AND r.actor_id=${owner.actorId} AND r.request_id=${requestId}`;
     const rows = yield* sql<{
       id: number;
       project_id: ProjectId;
@@ -207,6 +207,47 @@ export const makeTeamStore = Effect.gen(function* () {
     return requests;
   });
 
+  // One unreadable row must not keep the other agents from being resumed or stopped.
+  const reachableAgents = Effect.fn("TeamStore.reachableAgents")(function* (request?: RequestKey) {
+    const rows = yield* sql<{
+      project_id: ProjectId;
+      actor_id: SteeringAuthorId;
+      request_id: string;
+      key: string;
+      environment: string | null;
+      receipt: string;
+    }>`SELECT r.project_id, r.actor_id, r.request_id, t.key, t.receipt,
+        json_extract(t.checkout, '$.environmentId') AS environment
+      FROM factory_team_tasks t JOIN factory_team_requests r ON t.parent=r.id
+      WHERE ${reachable} AND ${
+        request === undefined
+          ? sql`1=1`
+          : sql`r.project_id=${request.projectId} AND r.actor_id=${request.actorId}
+              AND r.request_id=${request.requestId}`
+      } ORDER BY r.id DESC, t.ordinal`;
+    const agents = yield* Effect.forEach(rows, (row) => {
+      const key: ChildKey = {
+        projectId: row.project_id,
+        actorId: row.actor_id,
+        requestId: row.request_id,
+        key: row.key,
+      };
+      return decodeReceipt(row.receipt).pipe(
+        Effect.map((receipt) => [{ key, receipt, machine: row.environment ?? "" }]),
+        Effect.catch(() =>
+          Effect.logWarning("Skipped an unreadable team agent", { key }).pipe(Effect.as([])),
+        ),
+      );
+    });
+    return agents.flat();
+  });
+  const stopRequested = Effect.fn("TeamStore.stopRequested")(function* (input: RequestKey) {
+    const [row] = yield* sql<{ stop_requested: number }>`SELECT stop_requested
+      FROM factory_team_requests WHERE project_id=${input.projectId}
+        AND actor_id=${input.actorId} AND request_id=${input.requestId}`;
+    return row?.stop_requested === 1;
+  });
+
   const childRow = (input: ChildKey) => sql`key=${input.key} AND parent=(
     SELECT id FROM factory_team_requests WHERE project_id=${input.projectId}
       AND actor_id=${input.actorId} AND request_id=${input.requestId})`;
@@ -242,15 +283,16 @@ export const makeTeamStore = Effect.gen(function* () {
   ) {
     const rows =
       yield* sql`UPDATE factory_team_tasks SET status=${input.status}, result=${input.result}
-      WHERE ${childRow(input)} AND (status='running' OR (status='launching' AND ${input.status}<>'completed'))
+      WHERE ${childRow(input)} AND ((${reachable}) OR (status='launching' AND ${input.status}<>'completed'))
       RETURNING key`;
     return rows.length === 1;
   });
 
   // Run only at coordinator startup. An interrupted provider call may already have started a turn.
   const markAbandonedLaunches = Effect.fn("TeamStore.markAbandonedLaunches")(function* () {
-    yield* sql`UPDATE factory_team_tasks SET status='unknown' WHERE status IN ('pending','launching')`;
-  });
+    yield* sql`UPDATE factory_team_tasks SET status='not-started' WHERE status='pending'`;
+    yield* sql`UPDATE factory_team_tasks SET status='unknown' WHERE status='launching'`;
+  }, sql.withTransaction);
   return {
     readConfig,
     saveConfig,
@@ -263,6 +305,7 @@ export const makeTeamStore = Effect.gen(function* () {
     getRequest: (input: RequestKey) =>
       read(input, input.requestId).pipe(Effect.map((rows) => rows[0] ?? null)),
     listRequests: (owner: Owner) => read(owner),
-    recover: () => read(null),
+    reachableAgents,
+    stopRequested,
   };
 });

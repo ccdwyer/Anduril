@@ -26,6 +26,8 @@ export interface DependencyStatus {
   readonly manager: string | null;
   readonly fingerprint: string | null;
   readonly directories?: readonly string[];
+  /** Workspace manifests the fingerprint covers, besides the files in the project folder itself. */
+  readonly workspaces?: readonly string[];
 }
 
 const locks: ReadonlyArray<readonly [string, Manager]> = [
@@ -36,6 +38,9 @@ const locks: ReadonlyArray<readonly [string, Manager]> = [
   ["bun.lock", "bun"],
   ["bun.lockb", "bun"],
 ];
+const settingsFiles = [".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"];
+/** Files in the project folder itself that decide which packages it needs. */
+export const packageFiles = ["package.json", ...locks.map(([file]) => file), ...settingsFiles];
 const unsupported: ReadonlyArray<readonly [RegExp, string]> = [
   [/\.(?:slnx?|[cf]sproj|vbproj)$/i, ".NET"],
   [/^(?:pyproject\.toml|requirements\.txt|Pipfile|setup\.py)$/, "Python"],
@@ -134,6 +139,7 @@ const executable = Effect.fn("ProjectDependencies.executable")(function* (
     }).pipe(Effect.map((matches) => matches.find(path.isAbsolute)));
     return file && outside(yield* fs.realPath(file)) ? file : null;
   });
+  const git = yield* find("git");
   const command = yield* find(manager);
   const node = manager === "bun" ? undefined : yield* find("node");
   if (manager !== "bun" && !node) return null;
@@ -141,16 +147,18 @@ const executable = Effect.fn("ProjectDependencies.executable")(function* (
     if (!node || (manager !== "pnpm" && manager !== "yarn")) return null;
     const corepack = yield* find("corepack");
     if (!corepack) return null;
-    if (!windows || /\.exe$/i.test(corepack)) return { command: corepack, args: [manager], PATH };
+    if (!windows || /\.exe$/i.test(corepack))
+      return { command: corepack, args: [manager], PATH, git };
     const cli = path.join(path.dirname(corepack), "node_modules/corepack/dist/corepack.js");
     if (!/\.exe$/i.test(node) || !(yield* fs.exists(cli)) || !outside(yield* fs.realPath(cli)))
       return null;
-    return { command: node, args: [cli, manager], PATH };
+    return { command: node, args: [cli, manager], PATH, git };
   }
-  if (!windows || /\.exe$/i.test(command)) return { command, args: [], PATH };
+  if (!windows || /\.exe$/i.test(command)) return { command, args: [], PATH, git };
   // Batch launchers require a shell. Use only known adjacent entry points from the tool installation.
   const native = npmShimExecutable(command);
-  if (native && outside(yield* fs.realPath(native))) return { command: native, args: [], PATH };
+  if (native && outside(yield* fs.realPath(native)))
+    return { command: native, args: [], PATH, git };
   if (!node || !/\.exe$/i.test(node)) return null;
   const entry = {
     npm: "npm/bin/npm-cli.js",
@@ -164,12 +172,12 @@ const executable = Effect.fn("ProjectDependencies.executable")(function* (
       (yield* fs.stat(cli).pipe(Effect.orElseSucceed(() => null)))?.type === "File" &&
       outside(yield* fs.realPath(cli))
     )
-      return { command: node, args: [cli], PATH };
+      return { command: node, args: [cli], PATH, git };
   }
   return null;
 });
 
-function installArgs(manager: Manager, locked: boolean, modernYarn: boolean) {
+function installArgs(manager: Manager, locked: boolean, modernYarn: boolean, git: string | null) {
   const frozen = locked ? "--frozen-lockfile" : "--no-lockfile";
   switch (manager) {
     case "npm":
@@ -180,6 +188,8 @@ function installArgs(manager: Manager, locked: boolean, modernYarn: boolean) {
         ...(locked ? [] : ["--package-lock=false"]),
         "--include=dev",
         "--ignore-scripts",
+        // A project's .npmrc can name any file as Git, which npm runs even without scripts.
+        git ? "--git=" + git : "--no-git",
         "--no-audit",
         "--no-fund",
       ];
@@ -256,9 +266,13 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
   const lockText = lock ? yield* read(lock) : "";
   const versions = manager === "npm" && lock ? (yield* decodeLock(lockText)).packages : undefined;
   const config = new Map<string, string>();
-  for (const file of [".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"]) {
+  for (const file of settingsFiles) {
     if (contents.includes(file)) config.set(file, yield* read(file));
   }
+  // Bun runs the scanner a project names here during an install, and has no option to turn it off.
+  // TOML can spell a key with escapes, so a file with any of those is refused too.
+  if (manager === "bun" && /security|scanner|\\/iu.test(config.get("bunfig.toml") ?? ""))
+    return { state: status("unsupported", manager) };
   const modernYarn =
     manager === "yarn" &&
     (config.has(".yarnrc.yml") ||
@@ -279,6 +293,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     workspaces =
       (yield* readSettings(config.get("pnpm-workspace.yaml") ?? "")).packages ?? workspaces;
   const manifests = new Map([["", manifest]]);
+  const covered: string[] = [];
   if (workspaces?.length) {
     // Bound traversal and refuse external roots, recursive globs and executable path syntax.
     if (
@@ -293,10 +308,11 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
       )
     )
       return { state: status("unsupported", manager) };
-    const files = yield* fs.glob(
+    // The fingerprint covers the manifests in order, and a glob's order is not stable.
+    const files = (yield* fs.glob(
       workspaces.map((glob) => glob + "/package.json"),
       { root },
-    );
+    )).toSorted();
     if (files.length > 512) return { state: status("unsupported", manager) };
     const realRoot = yield* fs.realPath(root);
     for (const file of files) {
@@ -306,6 +322,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
         file.slice(0, -"package.json".length),
         yield* decodeManifest(yield* read(file)),
       );
+      covered.push(file);
     }
   }
 
@@ -333,7 +350,10 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
   }
   if (!required.length) return { state: status("none") };
   const fingerprint = hash.digest("hex");
-  const result = (kind: DependencyStatus["kind"]) => status(kind, manager, fingerprint);
+  const result = (kind: DependencyStatus["kind"]) => ({
+    ...status(kind, manager, fingerprint),
+    ...(covered.length ? { workspaces: covered } : {}),
+  });
   if (required.length > 8192) return { state: status("unsupported", manager) };
   const tool = yield* executable(manager, root).pipe(
     Effect.timeout("5 seconds"),
@@ -345,7 +365,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     launch: {
       command: tool.command,
       PATH: tool.PATH,
-      args: [...tool.args, ...installArgs(manager, !!lock, modernYarn)],
+      args: [...tool.args, ...installArgs(manager, !!lock, modernYarn, tool.git)],
     },
   };
   if (!directories.length) return missing;
@@ -430,7 +450,11 @@ export const installDependencies = Effect.fn("ProjectDependencies.installDepende
           npm_config_ignore_scripts: "true",
           YARN_IGNORE_PATH: "1",
           YARN_ENABLE_SCRIPTS: "false",
+          // With these on, an install also runs the project's yarn.config.cjs.
+          YARN_ENABLE_CONSTRAINTS_CHECKS: "false",
           COREPACK_ENABLE_AUTO_PIN: "0",
+          // A project's .corepack.env can choose where the package manager itself comes from.
+          COREPACK_ENV_FILE: "0",
           GIT_TERMINAL_PROMPT: "0",
         },
       })

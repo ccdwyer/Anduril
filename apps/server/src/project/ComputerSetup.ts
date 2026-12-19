@@ -7,13 +7,18 @@ import * as FileSystem from "effect/FileSystem";
 import * as NodeFSP from "node:fs/promises";
 import { sha256Hex } from "../factory/authoring/registry/CanonicalSerializer.ts";
 import { ProcessRunner } from "../processRunner.ts";
-import { checkGit, computerExecutable } from "./ComputerTools.ts";
+import { checkProjectGit, projectExecutable } from "./ComputerTools.ts";
 import {
   inspectDependencies,
   installDependencies,
+  packageFiles,
   type DependencyStatus,
 } from "./ProjectDependencies.ts";
-import { inspectPythonDependencies, installPythonDependencies } from "./PythonDependencies.ts";
+import {
+  inspectPythonDependencies,
+  installPythonDependencies,
+  relocatePythonEnvironment,
+} from "./PythonDependencies.ts";
 
 type Target = Pick<Project, "id" | "workspaceRoot">;
 type ProjectStatus = NonNullable<ComputerSetupResponse["project"]>;
@@ -21,26 +26,45 @@ type ProjectStatus = NonNullable<ComputerSetupResponse["project"]>;
 const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
   root: string,
   git: string | null,
-): Effect.fn.Return<ProjectStatus["repository"], never, ProcessRunner> {
+  items: readonly DependencyStatus[],
+): Effect.fn.Return<ProjectStatus["repository"], never, ProcessRunner | FileSystem.FileSystem> {
   if (!git) return "no-git";
-  const command = yield* computerExecutable("git");
+  const command = yield* projectExecutable("git", root);
   if (!command) return "no-git";
   const runner = yield* ProcessRunner;
   const probe = (args: string[]) =>
     runner
       .run({
         command,
-        args: ["-C", root, "rev-parse", ...args],
+        args: ["-C", root, ...args],
         timeout: "5 seconds",
-        maxOutputBytes: 4096,
+        maxOutputBytes: 256 * 1024,
         env: { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
       })
       .pipe(
-        Effect.map((r) => (r.code === 0 && !r.timedOut ? r.stdout.trim() : null)),
+        Effect.map((r) =>
+          r.code === 0 && !r.timedOut && !r.stdoutTruncated ? r.stdout.trim() : null,
+        ),
         Effect.orElseSucceed(() => null),
       );
-  if ((yield* probe(["--is-inside-work-tree"])) !== "true") return "not-repository";
-  return (yield* probe(["--verify", "HEAD^{commit}"])) ? "ready" : "no-commit";
+  if ((yield* probe(["rev-parse", "--is-inside-work-tree"])) !== "true") return "not-repository";
+  if (!(yield* probe(["rev-parse", "--verify", "HEAD^{commit}"]))) return "no-commit";
+  if (!items.length) return "ready";
+  // Agents start from the saved commit, so packages prepared for anything else would not match it.
+  const unsaved = yield* probe([
+    "-c",
+    "core.fsmonitor=false",
+    "--literal-pathspecs",
+    "status",
+    "--porcelain",
+    "--ignored",
+    "--untracked-files=all",
+    "--",
+    ...packageFiles,
+    "requirements.txt",
+    ...items.flatMap(({ workspaces = [] }) => workspaces),
+  ]);
+  return unsaved ? "unsaved" : "ready";
 });
 
 const approval = Effect.fn("ComputerSetup.approval")(function* ({ id, workspaceRoot }: Target) {
@@ -72,7 +96,7 @@ export const inspectProjectSetup = Effect.fn("ComputerSetup.inspectProjectSetup"
   const saved = yield* approval(project);
   return {
     projectId: project.id,
-    repository: yield* repositoryStatus(project.workspaceRoot, git),
+    repository: yield* repositoryStatus(project.workspaceRoot, git, items),
     dependencies: items.flatMap(({ kind, manager }) =>
       kind === "none" ? [] : [{ kind, manager }],
     ),
@@ -84,7 +108,10 @@ export const inspectProjectSetup = Effect.fn("ComputerSetup.inspectProjectSetup"
 
 export const checkProjectReady = Effect.fn("ComputerSetup.checkProjectReady")(
   function* (project: Target) {
-    const status = yield* inspectProjectSetup(project, yield* checkGit());
+    const status = yield* inspectProjectSetup(
+      project,
+      yield* checkProjectGit(project.workspaceRoot),
+    );
     return (
       status.repository === "ready" &&
       (status.dependencies.length === 0 ||
@@ -184,41 +211,76 @@ const copyPackages = Effect.fn("ComputerSetup.copyPackages")(function* (
   return true;
 });
 
+/**
+ * `skipped` means this checkout does not match the approved packages and nothing was copied, so
+ * it is still usable. After `failed` it may hold a partial copy and must be discarded.
+ */
+export type WorktreeDependencies = "ready" | "skipped" | "failed";
+
+const copyPlan = Effect.fn("ComputerSetup.copyPlan")(function* (
+  approved: string,
+  source: string,
+  target: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const original = yield* packages(source);
+  const fresh = yield* packages(target);
+  if (!original.items.length && !fresh.items.length) return [];
+  if (
+    original.fingerprint !== approved ||
+    original.items.some((i) => i.kind !== "ready") ||
+    fresh.fingerprint !== approved
+  )
+    return null;
+  const folders = original.items.flatMap((item) =>
+    item.manager === "Python"
+      ? [".venv"]
+      : (item.directories ?? [""]).map((dir) => (dir ? dir + "/node_modules" : "node_modules")),
+  );
+  // The checkout may bring its own packages. Links count too, including broken ones.
+  for (const folder of folders) {
+    const existing = yield* fs.lstat(path.join(target, folder)).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (existing) return null;
+  }
+  return folders;
+});
+
 export const prepareWorktreeDependencies = Effect.fn("ComputerSetup.prepareWorktreeDependencies")(
   function* (id: ProjectId, workspaceRoot: string, worktreeRoot: string) {
     const approved = yield* approval({ id, workspaceRoot });
-    if (!approved) return true;
+    if (!approved) return "ready";
     const fs = yield* FileSystem.FileSystem;
     const source = yield* fs.realPath(workspaceRoot);
     const target = yield* fs.realPath(worktreeRoot);
-    const original = yield* packages(source);
-    if (!original.items.length) return !(yield* packages(target)).items.length;
-    if (
-      original.fingerprint !== approved ||
-      original.items.some((i) => i.kind !== "ready") ||
-      (yield* packages(target)).fingerprint !== approved
-    )
-      return false;
+    const folders = yield* copyPlan(approved, source, target);
+    if (!folders) return "skipped";
+    if (!folders.length) return "ready";
     // Linked and supervised agents may not run project setup commands. Give each an
     // independent copy of the files explicitly prepared on this computer instead.
-    const copiedLinks: { link: string; destination: string }[] = [];
-    for (const item of original.items) {
-      const folders =
-        item.manager === "Python"
-          ? [".venv"]
-          : (item.directories ?? [""]).map((dir) => (dir ? dir + "/node_modules" : "node_modules"));
+    const copy = Effect.gen(function* () {
+      const copiedLinks: { link: string; destination: string }[] = [];
       for (const folder of folders)
-        if (!(yield* copyPackages(source, target, folder, copiedLinks))) return false;
-    }
-    const path = yield* Path.Path;
-    // Recreate links only after their destinations exist in this checkout.
-    for (const { link, destination } of copiedLinks) {
-      const dest = path.join(target, destination);
-      const name = path.join(target, link);
-      if ((yield* fs.realPath(dest)) !== dest || !dest.startsWith(target + path.sep)) return false;
-      yield* fs.symlink(path.relative(path.dirname(name), dest), name);
-    }
-    return (yield* approval({ id, workspaceRoot })) === approved;
+        if (!(yield* copyPackages(source, target, folder, copiedLinks))) return "failed";
+      const path = yield* Path.Path;
+      // Recreate links only after their destinations exist in this checkout.
+      for (const { link, destination } of copiedLinks) {
+        const dest = path.join(target, destination);
+        const name = path.join(target, link);
+        if ((yield* fs.realPath(dest)) !== dest || !dest.startsWith(target + path.sep))
+          return "failed";
+        yield* fs.symlink(path.relative(path.dirname(name), dest), name);
+      }
+      if (folders.includes(".venv"))
+        yield* relocatePythonEnvironment([source, workspaceRoot], target);
+      return (yield* approval({ id, workspaceRoot })) === approved ? "ready" : "failed";
+    });
+    return yield* copy.pipe(Effect.orElseSucceed((): WorktreeDependencies => "failed"));
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed((): WorktreeDependencies => "skipped"),
 );

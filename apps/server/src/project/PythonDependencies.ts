@@ -137,6 +137,71 @@ export const inspectPythonDependencies = Effect.fn("PythonDependencies.inspectPy
   Effect.orElseSucceed(() => status("failed")),
 );
 
+/**
+ * Console scripts and activation files hold absolute paths, so in a copied environment they would
+ * still run, and change, the one they came from. Point them at the copy, and leave out any that
+ * cannot be rewritten: `python -m` does the same job.
+ */
+export const relocatePythonEnvironment = Effect.fn("PythonDependencies.relocatePythonEnvironment")(
+  function* (sources: readonly string[], target: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const windows = (yield* HostProcess.Platform) === "win32";
+    const directory = path.join(target, ".venv");
+    const bin = path.join(directory, windows ? "Scripts" : "bin");
+    const spellings = [...new Set(sources)].toSorted((a, b) => b.length - a.length);
+    const from = new RegExp(
+      `(?<![\\p{L}\\p{N}_.-])(?:${spellings
+        .map((root) => root.replaceAll(/[\\^$.*+?()[\]{}|]/gu, "\\$&"))
+        .join("|")})(?![\\p{L}\\p{N}_.-])`,
+      windows ? "giu" : "gu",
+    );
+    const rewrite = (text: string) => text.replaceAll(from, () => target);
+    const config = path.join(directory, "pyvenv.cfg");
+    yield* fs.writeFileString(config, rewrite(yield* fs.readFileString(config)));
+
+    // These are escaped differently by each shell, so a path with them cannot be swapped as text.
+    const special = windows ? /["'`$!%\n]/u : /["'`$!%\n\\]/u;
+    const swappable = ![...sources, target].some((root) => special.test(root));
+    // venv quotes a path only if it needs it, so a bare one cannot become one with spaces.
+    const bare = /^[\p{L}\p{N}_@+=:,./-]+$/u;
+    const quoted = windows || bare.test(target) || !sources.some((root) => bare.test(root));
+    const relocated = Effect.fnUntraced(function* (file: string) {
+      const bytes = yield* fs.readFile(file);
+      const original = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+        catch: () => "binary" as const,
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (original === null || original.includes("\0")) {
+        const contents = Buffer.from(bytes);
+        return spellings.some((root) => contents.includes(root)) ? null : undefined;
+      }
+      if (!swappable) return null;
+      const text = rewrite(original);
+      if (text === original) return undefined;
+      const end = text.indexOf("\n");
+      const shebang = text.slice(0, end);
+      if (windows || end < 0 || !shebang.startsWith("#!" + directory + "/"))
+        return quoted ? text : null;
+      if (bare.test(target) && shebang.length <= 127) return text;
+      // The kernel splits a shebang at spaces and cuts long ones. This is pip's own way around it.
+      const [python, ...args] = shebang.slice(2 + target.length).split(" ");
+      const command = [`"${target}${python}"`, ...args, '"$0"', '"$@"'].join(" ");
+      return `#!/bin/sh\n'''exec' ${command}\n' '''\n${text.slice(end + 1)}`;
+    });
+    for (const entry of yield* fs.readDirectory(bin)) {
+      const file = path.join(bin, entry);
+      const { type } = yield* fs.lstat(file);
+      if (type === "SymbolicLink") continue;
+      // A Windows launcher has its interpreter's path embedded in the executable.
+      const launcher = /\.exe$/iu.test(entry) && !/^pythonw?[\d.]*\.exe$/iu.test(entry);
+      const text = type !== "File" || launcher ? null : yield* relocated(file);
+      if (text === null) yield* fs.remove(file, { recursive: true });
+      else if (text !== undefined) yield* fs.writeFileString(file, text);
+    }
+  },
+);
+
 export const installPythonDependencies = Effect.fn("PythonDependencies.installPythonDependencies")(
   function* (root: string, expectedFingerprint: string) {
     const current = yield* inspect(root);

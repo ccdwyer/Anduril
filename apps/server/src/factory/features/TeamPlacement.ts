@@ -3,7 +3,7 @@ import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import type { ComputerCheckout } from "./TeamComputers.ts";
 import type { TeamBinding } from "./TeamStore.ts";
 
-export const checkoutId = (
+const checkoutId = (
   copy: Pick<TeamBinding, "environmentId" | "projectId" | "repository" | "root">,
 ): string =>
   sha256Hex(JSON.stringify([copy.environmentId, copy.projectId, copy.repository, copy.root]));

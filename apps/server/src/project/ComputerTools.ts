@@ -1,13 +1,18 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { mergePathValues, SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
 import { refreshWindowsPath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
-export const computerExecutable = Effect.fn("ComputerTools.executable")(function* (name: string) {
+export const computerExecutable = Effect.fn("ComputerTools.executable")(function* (
+  name: string,
+  excluded: readonly string[] = [],
+) {
   const resolve = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
@@ -17,6 +22,7 @@ export const computerExecutable = Effect.fn("ComputerTools.executable")(function
   const PATH = path
     .split(delimiter)
     .filter((entry) => (platform === "win32" ? /^[a-z]:[\\/]/i.test(entry) : entry.startsWith("/")))
+    .filter((entry) => excluded.every((root) => workspaceRelativeFilePath(entry, root) === null))
     .join(delimiter);
   return yield* Effect.tryPromise({
     try: async () => resolve(name, platform, { ...env, PATH }),
@@ -27,6 +33,19 @@ export const computerExecutable = Effect.fn("ComputerTools.executable")(function
   );
 });
 
+/** A tool for use on a project, which must not come from the project's own folder. */
+export const projectExecutable = Effect.fn("ComputerTools.projectExecutable")(
+  function* (name: string, root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const realRoot = yield* fs.realPath(root);
+    const file = yield* computerExecutable(name, [root, realRoot]);
+    return file && workspaceRelativeFilePath(yield* fs.realPath(file), realRoot) === null
+      ? file
+      : undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
 const versions = {
   git: /^git version (\d+\.\d+\.\d+)\b/,
   node: /^v(\d+\.\d+\.\d+)\b/,
@@ -35,8 +54,8 @@ const versions = {
 
 const checkVersion = Effect.fn("ComputerTools.checkVersion")(function* (
   tool: keyof typeof versions,
+  command: string | undefined,
 ) {
-  const command = yield* computerExecutable(tool);
   if (!command) return null;
   const runner = yield* ProcessRunner.ProcessRunner;
   const cwd = yield* HostProcess.HomeDirectory;
@@ -60,7 +79,11 @@ const checkVersion = Effect.fn("ComputerTools.checkVersion")(function* (
   return output ? (versions[tool].exec(output)?.[1] ?? null) : null;
 });
 
-export const checkGit = () => checkVersion("git");
+const checkTool = (tool: keyof typeof versions) =>
+  computerExecutable(tool).pipe(Effect.flatMap((command) => checkVersion(tool, command)));
+export const checkGit = () => checkTool("git");
+export const checkProjectGit = (root: string) =>
+  projectExecutable("git", root).pipe(Effect.flatMap((command) => checkVersion("git", command)));
 
 export const checkComputerTools = Effect.fn("ComputerTools.checkComputerTools")(function* () {
   const host = yield* HostProcess.Platform;
@@ -68,7 +91,7 @@ export const checkComputerTools = Effect.fn("ComputerTools.checkComputerTools")(
   const platform =
     host === "win32" ? "windows" : host === "linux" || host === "darwin" ? host : "unknown";
   const tools = yield* Effect.all(
-    { git: checkGit(), node: checkVersion("node"), npm: checkVersion("npm") },
+    { git: checkGit(), node: checkTool("node"), npm: checkTool("npm") },
     { concurrency: "unbounded" },
   );
   return { platform, ...tools } as const;

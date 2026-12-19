@@ -4,6 +4,7 @@ import { EnvironmentId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { makeTeamStore, type TeamSubmission } from "./TeamStore.ts";
@@ -160,7 +161,7 @@ it.effect(
           { ...app, status: "stopped", receipt: null, result: null },
         ],
       });
-      assert.strictEqual((yield* store.recover())[0]?.stopRequested, true);
+      assert.isTrue(yield* store.stopRequested(owner));
       assert.isTrue(yield* store.finish({ ...target, status: "stopped", result: "Stopped" }));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
@@ -186,23 +187,38 @@ it.effect(
         assert.deepStrictEqual(yield* runFactoryMigrations(), []);
         const store = yield* makeTeamStore;
         yield* store.markAbandonedLaunches();
-        assert.deepStrictEqual(yield* store.recover(), [
-          {
-            ...request,
-            stopRequested: false,
-            children: [{ ...api, status: "running", receipt, result: null }],
-          },
-        ]);
+        const active = [{ key: target, receipt, machine: checkout.environmentId }];
+        assert.deepStrictEqual(yield* store.reachableAgents(), active);
+        // Losing contact is not an ending: the receipt still identifies the turn.
+        assert.isTrue(yield* store.finish({ ...target, status: "unknown", result: null }));
+        assert.deepStrictEqual(yield* store.reachableAgents(owner), active);
         assert.isFalse(yield* store.submit(input));
         assert.isFalse(yield* store.recordLaunch({ ...owner, key: web.key, receipt }));
         for (const child of input.children)
           assert.isFalse(yield* store.claim({ ...owner, key: child.key }));
         assert.isTrue(yield* store.finish({ ...target, status: "completed", result: "Done" }));
-        assert.deepStrictEqual(yield* store.recover(), []);
+        assert.deepStrictEqual(yield* store.reachableAgents(), []);
         assert.deepStrictEqual(
           (yield* store.getRequest(owner))?.children.map((child) => child.status),
-          ["completed", "unknown", "unknown"],
+          ["completed", "unknown", "not-started"],
         );
       }).pipe(Effect.provide(db()));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the other agents reachable when one stored row is unreadable", () =>
+  Effect.gen(function* () {
+    yield* runFactoryMigrations();
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* makeTeamStore;
+    yield* store.submit(request);
+    for (const { key } of request.children) {
+      yield* store.claim({ ...owner, key });
+      yield* store.recordLaunch({ ...owner, key, receipt });
+    }
+    yield* sql`UPDATE factory_team_tasks SET receipt='{}', checkout='{}' WHERE key=${app.key}`;
+    const active = [{ key: target, receipt, machine: checkout.environmentId }];
+    assert.deepStrictEqual(yield* store.reachableAgents(), active);
+    assert.deepStrictEqual(yield* store.reachableAgents(owner), active);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

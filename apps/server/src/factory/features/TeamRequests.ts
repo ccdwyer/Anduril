@@ -13,7 +13,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -71,6 +73,10 @@ const publicRequest = ({ requestId, prompt, children }: TeamRequest): FactoryTea
   })),
 });
 
+// A lost computer may be asleep for hours, so keep asking, but rarely.
+const RETRY_DELAY = Duration.seconds(30);
+const MAX_RETRY_DELAY = Duration.minutes(5);
+
 const dispatchKey = (...parts: string[]) => sha256Hex(JSON.stringify(parts));
 
 function sameRequest(previous: TeamRequest, command: Command) {
@@ -114,6 +120,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
   const lock = yield* Semaphore.make(1);
   const load = new Map<string, number>();
+  const retryNow = yield* Latch.make();
   const buildsOpen = Effect.fn("TeamRequests.buildsOpen")(function* (projectId: ProjectId) {
     return (
       (yield* buildsDecision(sql, projectId)) === null &&
@@ -142,18 +149,23 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       Effect.orElseSucceed(() => null),
     );
   const watch = Effect.fn("TeamRequests.watch")(function* (key: ChildKey, receipt: AgentTurn) {
-    if ((yield* store.getRequest(key))?.stopRequested) yield* interrupt(receipt);
-    const result = yield* computers.result(receipt).pipe(Effect.result);
-    if (result._tag === "Failure") {
+    let delay = RETRY_DELAY;
+    while (true) {
+      if (yield* store.stopRequested(key)) yield* interrupt(receipt);
+      const result = yield* computers.result(receipt).pipe(Effect.result);
+      if (result._tag === "Success") {
+        const { ending, detail, reply } = result.success;
+        yield* store.finish({
+          ...key,
+          status: ending,
+          result: (reply || detail).slice(0, 4000) || null,
+        });
+        return;
+      }
       yield* store.finish({ ...key, status: "unknown", result: null });
-      return;
+      yield* retryNow.await.pipe(Effect.timeoutOption(delay));
+      delay = Duration.min(Duration.times(delay, 2), MAX_RETRY_DELAY);
     }
-    const { ending, detail, reply } = result.success;
-    yield* store.finish({
-      ...key,
-      status: ending,
-      result: (reply || detail).slice(0, 4000) || null,
-    });
   });
   const launch = Effect.fn("TeamRequests.launch")(function* (
     session: Session,
@@ -164,17 +176,20 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
     const { projectId, actorId, requestId } = submission;
     const key = { projectId, actorId, requestId, key: child.key };
     if (!(yield* store.claim(key))) return;
-    const authorized = yield* access(session, projectId).pipe(Effect.option);
-    if (
-      Option.isNone(authorized) ||
-      authorized.value.actorId !== actorId ||
-      !authorized.value.canStart ||
-      !(yield* sessionActive(session)) ||
-      !(yield* buildsOpen(projectId)) ||
-      (yield* store.readConfig(projectId)).revision !== revision ||
-      (yield* store.getRequest(key))?.stopRequested
-    ) {
-      yield* store.finish({ ...key, status: "stopped", result: null });
+    const allowed = Effect.gen(function* () {
+      const current = yield* access(session, projectId);
+      return (
+        current.actorId === actorId &&
+        current.canStart &&
+        (yield* sessionActive(session)) &&
+        (yield* buildsOpen(projectId)) &&
+        (yield* store.readConfig(projectId)).revision === revision &&
+        !(yield* store.stopRequested(key))
+      );
+    }).pipe(Effect.orElseSucceed(() => false));
+    const refuse = store.finish({ ...key, status: "stopped", result: null });
+    if (!(yield* allowed)) {
+      yield* refuse;
       return;
     }
     const runId = dispatchKey("team", projectId, actorId, requestId);
@@ -185,6 +200,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         requestId: runId,
         title: (child.checkout.title + " · " + submission.prompt).slice(0, 120).trim(),
         prompt: instructions(submission, child),
+        allowed,
       })
       .pipe(Effect.result);
     if (launched._tag === "Failure") {
@@ -197,6 +213,10 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       return;
     }
     const receipt = launched.success;
+    if (receipt === null) {
+      yield* refuse;
+      return;
+    }
     if (yield* store.recordLaunch({ ...key, receipt })) yield* watch(key, receipt);
   });
   const track = Effect.fn("TeamRequests.track")(function* <E>(
@@ -227,17 +247,10 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   });
   if (enabled) {
     const active = yield* store.markAbandonedLaunches().pipe(
-      Effect.andThen(store.recover()),
+      Effect.andThen(store.reachableAgents()),
       Effect.catch(() => Effect.logWarning("Could not resume team requests").pipe(Effect.as([]))),
     );
-    for (const request of active) {
-      const { projectId, actorId, requestId } = request;
-      for (const child of request.children) {
-        const key = { projectId, actorId, requestId, key: child.key };
-        if (child.receipt)
-          yield* track(child.checkout.environmentId, key, watch(key, child.receipt));
-      }
-    }
+    for (const { machine, key, receipt } of active) yield* track(machine, key, watch(key, receipt));
   }
   const history = Effect.fn("TeamRequests.history")(function* (
     projectId: ProjectId,
@@ -265,15 +278,12 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
     if (command.action === "stop") {
       const key = { ...owner, requestId: command.requestId };
       if (!(yield* store.requestStop(key))) return refused("denied");
-      const request = yield* store.getRequest(key);
       const stopped = yield* Effect.forEach(
-        request?.children ?? [],
-        (child) =>
-          child.status === "running" && child.receipt
-            ? interrupt(child.receipt)
-            : Effect.succeed("ended"),
+        yield* store.reachableAgents(key),
+        ({ receipt }) => interrupt(receipt),
         { concurrency: 8 },
       );
+      yield* retryNow.release;
       if (stopped.includes(null)) return refused("unavailable");
       return yield* history(projectId, actorId);
     }

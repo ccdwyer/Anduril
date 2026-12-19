@@ -581,7 +581,7 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       using prepare = vi
         .spyOn(ComputerSetup, "prepareWorktreeDependencies")
-        .mockReturnValue(Effect.succeed(true));
+        .mockReturnValue(Effect.succeed("ready"));
       const limited = yield* launches.launch({
         ...launchInput({
           command: "launch:plain-limited",
@@ -638,8 +638,8 @@ it.live("blocks a team launch on dependency failure and retries with a fresh che
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       using prepare = vi
         .spyOn(ComputerSetup, "prepareWorktreeDependencies")
-        .mockReturnValueOnce(Effect.succeed(false))
-        .mockReturnValue(Effect.succeed(true));
+        .mockReturnValueOnce(Effect.succeed("failed"))
+        .mockReturnValue(Effect.succeed("ready"));
       const request = {
         ...launchInput({
           command: "launch:dependencies",
@@ -686,6 +686,66 @@ it.live("blocks a team launch on dependency failure and retries with a fresh che
       assert.equal(prepare.mock.calls.length, 2);
     }).pipe(Effect.provide(fixture.layer));
   }),
+);
+
+it.live(
+  "starts a chat with a warning when its packages cannot be copied, but not a team agent",
+  () =>
+    withGitRepo("launch-unmatched-", ({ repo, git }) => {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        using _prepare = vi
+          .spyOn(ComputerSetup, "prepareWorktreeDependencies")
+          .mockReturnValue(Effect.succeed("skipped"));
+        const chat = yield* launches.launch(
+          launchInput({
+            command: "launch:unmatched:chat",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/chat" },
+          }),
+        );
+        assert.equal((yield* preparationSettled(chat.threadId)).runs[0]?.status, "starting");
+        assert.equal(fixture.setupCalls.length, 1);
+        const checkout = (yield* tracker.get(chat.threadId))?.stages.find(
+          (s) => s.id === "checkout",
+        );
+        assert.equal(checkout?.status, "warning");
+        assert.include(checkout?.detail ?? "", "packages were not copied");
+
+        const team = yield* launches.launch({
+          ...launchInput({
+            command: "launch:unmatched:team",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/team" },
+          }),
+          workflowRun: {
+            environmentId: EnvironmentId.make("local"),
+            workflow: "team-request",
+            runId: "request-3",
+            step: "project",
+          },
+        });
+        const refused = yield* preparationSettled(team.threadId);
+        assert.equal(refused.runs[0]?.status, "failed");
+        assert.include((yield* tracker.get(team.threadId))?.error ?? "", "repeat Computer setup");
+        // The coordinator reports the turn's own error, so that is where the advice must be.
+        const error = refused.turnItems.find((item) => item.type === "error");
+        assert.include(error?.failure.message ?? "", "Save its package changes in Git");
+        assert.notInclude(yield* git.listLocalBranchNames(repo), "feature/team");
+        assert.equal(fixture.setupCalls.length, 1);
+
+        // Retrying from the chat is still the same team agent.
+        const retry = yield* launches.retryPreparation({
+          commandId: CommandId.make("launch:unmatched:team:retry"),
+          threadId: team.threadId,
+          runId: refused.runs[0]!.id,
+        });
+        const again = yield* preparationSettled(team.threadId, retry.sequence);
+        assert.equal(again.runs[0]?.status, "failed");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );
 
 it.live(

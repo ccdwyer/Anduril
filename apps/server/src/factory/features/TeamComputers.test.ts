@@ -213,6 +213,7 @@ const task = (checkout: ComputerCheckout) => ({
   requestId: "request",
   title: "Feature",
   prompt: "Update this project.",
+  allowed: Effect.succeed(true),
 });
 
 it.effect(
@@ -237,7 +238,7 @@ it.effect(
         { concurrency: 3 },
       );
       assert.deepStrictEqual(
-        turns.map((t) => t.environment),
+        turns.map((t) => t?.environment),
         [undefined, "linux", "windows"],
       );
       for (const launch of launched) {
@@ -263,6 +264,20 @@ it.effect("won't substitute another project, host or agent after discovery", () 
     state.folder = "elsewhere";
     for (const row of [own!, linux!, windows!, broken!])
       assert.isTrue((yield* Effect.flip(computers.start(task(row)))).final);
+    assert.lengthOf(launched, 0);
+  }),
+);
+
+it.effect("asks for permission again after its own checks and starts nothing without it", () =>
+  Effect.gen(function* () {
+    const { computers, called, launched } = fixture();
+    const linux = (yield* computers.discover(projectId)).find((r) => r.environmentId === "linux")!;
+    called.clear();
+    const allowed = Effect.sync(() => {
+      assert.isTrue(called.has("linux"));
+      return false;
+    });
+    assert.isNull(yield* computers.start({ ...task(linux), allowed }));
     assert.lengthOf(launched, 0);
   }),
 );

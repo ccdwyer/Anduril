@@ -29,6 +29,7 @@ import {
   type AgentModel,
   type AgentTurn,
   isProjectPath,
+  TEAM_REQUEST_WORKFLOW,
   WorkflowAgentError,
   WorkflowAgents,
 } from "../../workflows/WorkflowAgents.ts";
@@ -333,7 +334,9 @@ export function createTeamComputers({
     readonly requestId: string;
     readonly title: string;
     readonly prompt: string;
-  }): Effect.fn.Return<AgentTurn, WorkflowAgentError> {
+    /** Asked again once the checks here are done, right before the turn starts. */
+    readonly allowed: Effect.Effect<boolean>;
+  }): Effect.fn.Return<AgentTurn | null, WorkflowAgentError> {
     const { checkout } = input;
     const localTarget = checkout.environmentId === here;
     const peer = localTarget
@@ -362,9 +365,10 @@ export function createTeamComputers({
         final: true,
       });
     }
+    if (!(yield* input.allowed)) return null;
     return yield* agents.start({
       key: input.key,
-      origin: { runId: input.requestId, workflow: "team-request", step: input.key },
+      origin: { runId: input.requestId, workflow: TEAM_REQUEST_WORKFLOW, step: input.key },
       title: input.title,
       prompt: input.prompt,
       outputSchema: undefined,

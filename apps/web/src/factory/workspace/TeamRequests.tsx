@@ -26,6 +26,13 @@ import { Textarea } from "../../components/ui/textarea";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { randomUUID } from "../../lib/utils";
 import { peerLinkEnvironment } from "../../state/peerLinks";
+import {
+  historySettles,
+  type PendingStart,
+  readPendingStart,
+  savePendingStart,
+  type StartCommand,
+} from "./pendingTeamRequest";
 import { teamRequest } from "./teamRequestApi";
 
 const LinkEnvironmentDialog = lazy(async () => ({
@@ -38,7 +45,10 @@ type Catalog = NonNullable<FactoryTeamResponse["catalog"]>;
 type Requests = NonNullable<FactoryTeamResponse["requests"]>;
 type Agent = Requests[number]["children"][number];
 type Plan = NonNullable<FactoryTeamResponse["plan"]>;
-type Send = (command: FactoryTeamCommand) => Promise<FactoryTeamResponse | null>;
+type Send = (
+  command: FactoryTeamCommand,
+  refused?: (error: FactoryTeamResponse["error"]) => void,
+) => Promise<FactoryTeamResponse | null>;
 
 function byProject(targets: Catalog["targets"]) {
   const projects = new Map<string, Catalog["targets"][number][]>();
@@ -75,11 +85,18 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
   const [plan, setPlan] = useState<Plan>();
   const [requests, setRequests] = useState<Requests>();
   const [focus, setFocus] = useState<string>();
-  const [uncertain, setUncertain] = useState(false);
+  // A start the server may or may not have. Only its own id may be sent until that is known.
+  const [pending, setPendingState] = useState<PendingStart | undefined>(() =>
+    readPendingStart(environmentId, projectId),
+  );
+  const setPending = (next: PendingStart | undefined) => {
+    setPendingState(next);
+    savePendingStart(environmentId, projectId, next);
+  };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<FactoryTeamCommand["action"] | undefined>("catalog");
   const active = useRef<AbortController | null>(null);
-  const send: Send = async (command) => {
+  const send: Send = async (command, refused) => {
     if (active.current) return null;
     const controller = new AbortController();
     active.current = controller;
@@ -89,8 +106,8 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
     if (controller.signal.aborted) return null;
     active.current = null;
     setBusy(undefined);
-    if (command.action === "start") setUncertain(!reply || reply.error === "unavailable");
     if (!reply || reply.error) {
+      refused?.(reply?.error);
       if (reply?.error === "denied") {
         setCatalog(undefined);
         setRequests(undefined);
@@ -103,7 +120,7 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
         setError(gt`Turn on builds in Project setup before starting agents.`);
       } else if (reply?.error === "offline") {
         setError(
-          gt`A computer is unavailable. Check that Anduril is open and an agent is signed in.`,
+          gt`A computer is unavailable. Check that Anduril is open, an agent is signed in and package file changes are saved in Git.`,
         );
       } else {
         setError(
@@ -116,7 +133,23 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
     }
     if (reply.catalog) setCatalog(reply.catalog);
     if (reply.requests) setRequests(reply.requests);
+    if (pending && reply.requests && historySettles(pending, reply.requests)) setPending(undefined);
     return reply;
+  };
+  const start = async (command: StartCommand) => {
+    const earlier = pending;
+    // Saved before it is sent, because closing the dialog drops the reply.
+    const sent = { command, sentAt: Date.now() };
+    setPending(sent);
+    const reply = await send(command, (error) => {
+      // A refusal settles a first try, but says nothing about an earlier one still unaccounted for.
+      if (error !== undefined && error !== "unavailable") setPending(earlier);
+    });
+    if (!reply?.requests) return;
+    setPending(undefined);
+    setFocus(command.requestId);
+    setView("history");
+    setPrompt("");
   };
 
   const load = () => send({ action: "catalog", projectId });
@@ -151,7 +184,6 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
   };
   const back = () => {
     setError("");
-    setUncertain(false);
     setView("compose");
   };
   const review = async () => {
@@ -187,16 +219,15 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
             variant="outline"
             disabled={busyNow}
             onClick={() => {
-              if (view === "history" || uncertain) {
-                setUncertain(false);
-                void history(uncertain ? undefined : focus);
+              if (view === "history" || pending) {
+                void history(pending ? undefined : focus);
               } else {
                 back();
                 void load();
               }
             }}
           >
-            {uncertain ? gt`Progress` : gt`Refresh`}
+            {pending && view !== "history" ? gt`Progress` : gt`Refresh`}
           </Button>
         </div>
       )}
@@ -224,17 +255,12 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
         <Review
           catalog={catalog}
           plan={plan}
-          uncertain={uncertain}
+          uncertain={pending !== undefined}
           prompt={prompt.trim()}
           busy={busyNow}
           projectId={projectId}
-          send={send}
+          start={start}
           back={back}
-          progress={(id) => {
-            setFocus(id);
-            setView("history");
-            setPrompt("");
-          }}
         />
       ) : (
         <>
@@ -242,7 +268,14 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
             {!catalog && busy && <p role="status">{gt`Checking computers…`}</p>}
             {catalog && (
               <div className="space-y-3 text-sm">
-                {configured && catalog.canStart ? (
+                {pending ? (
+                  <>
+                    <p role="status">{gt`We could not confirm that your last request started. Check Progress, or select Retry. Retrying won’t start it twice.`}</p>
+                    <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                      {pending.command.prompt}
+                    </p>
+                  </>
+                ) : configured && catalog.canStart ? (
                   <label className="grid gap-2 font-medium">
                     {gt`What would you like to change?`}
                     <Textarea
@@ -261,7 +294,7 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
                       : gt`Ask the project owner to set up team projects and let you submit work.`}
                   </p>
                 )}
-                {configured && catalog.canStart && (
+                {configured && catalog.canStart && !pending && (
                   <p className="text-muted-foreground">
                     {catalog.buildsEnabled
                       ? gt`AI suggestions may incur charges. You review the plan before agents start.`
@@ -287,7 +320,12 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
               <HistoryIcon aria-hidden />
               {gt`Progress`}
             </Button>
-            {configured && catalog?.canStart && (
+            {pending && catalog && (
+              <Button disabled={busyNow} onClick={() => void start(pending.command)}>
+                {busy === "start" ? gt`Starting…` : gt`Retry`}
+              </Button>
+            )}
+            {configured && catalog?.canStart && !pending && (
               <Button
                 disabled={busyNow || !prompt.trim() || !catalog.buildsEnabled}
                 onClick={() => void review()}
@@ -400,16 +438,15 @@ function Review({
   plan,
   catalog,
   busy,
-  send,
+  start,
   back,
-  progress,
   uncertain,
-}: Actions & {
+}: Omit<Actions, "send"> & {
   catalog: Catalog;
   prompt: string;
   uncertain: boolean;
   plan: Plan;
-  progress: (requestId: string) => void;
+  start: (command: StartCommand) => Promise<void>;
 }) {
   const gt = useGT();
   const [requestId] = useState(randomUUID);
@@ -422,17 +459,14 @@ function Review({
       ([key, task]) =>
         task.trim() && task.length <= 4000 && projects.get(key)?.some((t) => t.ready),
     );
-  const start = async () => {
-    const reply = await send({
-      action: "start",
-      projectId,
-      requestId,
-      prompt,
-      revision: catalog.revision,
-      tasks: Array.from(tasks, ([key, task]) => ({ key, task: task.trim() })),
-    });
-    if (reply?.requests) progress(requestId);
-  };
+  const command = {
+    action: "start",
+    projectId,
+    requestId,
+    prompt,
+    revision: catalog.revision,
+    tasks: Array.from(tasks, ([key, task]) => ({ key, task: task.trim() })),
+  } as const;
   return (
     <>
       <DialogPanel>
@@ -465,7 +499,9 @@ function Review({
                 <span>
                   <strong>{title}</strong>
                   <span className="block text-xs text-muted-foreground">
-                    {ready.length ? ready.join(" · ") : gt`No computer available`}
+                    {ready.length
+                      ? ready.join(" · ")
+                      : gt`No computer available. Open Computer setup on a computer with this project to see why.`}
                   </span>
                 </span>
               </label>
@@ -493,7 +529,7 @@ function Review({
         <Button variant="outline" disabled={busy} onClick={back}>{gt`Back`}</Button>
         <Button
           disabled={!valid || busy || !catalog.buildsEnabled || !catalog.canStart}
-          onClick={() => void start()}
+          onClick={() => void start(command)}
         >
           {busy ? gt`Starting…` : uncertain ? gt`Retry` : gt`Start agents`}
         </Button>
@@ -503,7 +539,13 @@ function Review({
 }
 
 function activeAgent(agent: Agent) {
-  return agent.status === "pending" || agent.status === "launching" || agent.status === "running";
+  return (
+    agent.status === "pending" ||
+    agent.status === "launching" ||
+    agent.status === "running" ||
+    // Its chat is known, so it may still be running on a computer that is asleep.
+    (agent.status === "unknown" && agent.threadId !== null)
+  );
 }
 
 function Progress({
@@ -531,6 +573,7 @@ function Progress({
     completed: gt`Completed`,
     failed: gt`Failed`,
     stopped: gt`Stopped`,
+    "not-started": gt`Not started`,
     unknown: gt`Unconfirmed`,
   };
   return (

@@ -69,6 +69,7 @@ export const FactoryTeamRequest = Schema.Struct({
         "completed",
         "failed",
         "stopped",
+        "not-started",
         "unknown",
       ]),
       result: Schema.NullOr(Schema.String),

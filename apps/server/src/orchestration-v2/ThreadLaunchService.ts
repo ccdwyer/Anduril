@@ -58,6 +58,7 @@ import {
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../workflows/WorkflowAgents.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ComputerSetup from "../project/ComputerSetup.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
@@ -158,6 +159,7 @@ type PreparationInput = Pick<
   | "workspaceStrategy"
   | "initialMessage"
   | "linkOrigin"
+  | "workflowRun"
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
@@ -1066,18 +1068,31 @@ const make = Effect.gen(function* () {
             "running",
             "Checking project dependencies",
           );
-          const ready = yield* ComputerSetup.prepareWorktreeDependencies(
+          const dependencies = yield* ComputerSetup.prepareWorktreeDependencies(
             input.projectId,
             project.workspaceRoot,
             worktreePath,
           ).pipe(Effect.provide(setupServices));
-          if (!ready) {
-            return yield* mapError(
-              input,
-              "run-setup-script",
-              threadId,
-            )(
+          const refuse = mapError(input, "run-setup-script", threadId);
+          if (dependencies === "failed") {
+            return yield* refuse(
               "Could not prepare project dependencies. Check Computer setup on the computer with this project.",
+            );
+          }
+          if (dependencies === "skipped") {
+            // Nobody watches a team agent start, and it may not run the setup script.
+            if (input.workflowRun?.workflow === TEAM_REQUEST_WORKFLOW) {
+              return yield* refuse(
+                "The packages prepared on this computer do not match this version of the project. Save its package changes in Git, then repeat Computer setup on the computer with this project.",
+              );
+            }
+            const detail =
+              "Installed packages were not copied because they do not match this version of the project";
+            yield* setupTracker.stageStatus(
+              threadId,
+              "checkout",
+              "warning",
+              leftOutDetail === undefined ? detail : `${leftOutDetail}. ${detail}`,
             );
           }
         }
@@ -1911,6 +1926,9 @@ const make = Effect.gen(function* () {
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
+              ...(committedThread.workflowRun === undefined
+                ? {}
+                : { workflowRun: committedThread.workflowRun }),
             },
             threadId,
             runId,
@@ -2023,6 +2041,7 @@ const make = Effect.gen(function* () {
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+        ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined
