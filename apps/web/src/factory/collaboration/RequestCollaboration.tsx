@@ -204,7 +204,7 @@ function Workspace(props: WorkspaceProps) {
       {snapshot.settledStepsLeft && (
         <p className="rounded-md border p-3 text-warning-foreground">
           {snapshot.settledStepsLeft === "merged" ? (
-            <>{gt`This build was settled after its pull request was merged, before its later workflow steps ran. Reopening keeps the merge as it is and starts no new run, so those steps will not run.`}</>
+            <>{gt`This build was settled after its changes were merged, before its later workflow steps ran. Reopening keeps the merge as it is and starts no new run, so those steps will not run.`}</>
           ) : (
             <>{gt`This build was settled after it opened its pull request, before its later workflow steps ran. Reopening sends the pull request back to review, and those steps will not run again.`}</>
           )}

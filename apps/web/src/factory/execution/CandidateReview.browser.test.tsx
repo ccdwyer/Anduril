@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   decide: vi.fn(),
   approved: true,
   deliver: vi.fn(),
+  addLocal: vi.fn(),
   check: vi.fn(),
   open: vi.fn(),
   role: "owner",
@@ -98,6 +99,7 @@ vi.mock(import("./executionRpc"), async (original) => {
   return {
     ...(await original()),
     factoryExecutionEnvironment: {
+      addLocal: { permissionAtom },
       openPr: { permissionAtom },
       checkPr: { permissionAtom },
       deliverMergedPr: { permissionAtom },
@@ -106,6 +108,7 @@ vi.mock(import("./executionRpc"), async (original) => {
       getCorrelation: state.correlation,
       getCandidateManifest: state.manifest,
     } as never,
+    addFactoryLocal: state.addLocal,
     openFactoryPr: state.open,
     checkFactoryPr: state.check,
     deliverFactoryPr: state.deliver,
@@ -283,6 +286,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                   repo: state.repo,
                   prHost: state.prHost,
                   baseBranch: "main",
+                  localDelivery: !!state.merged && !state.repo,
                   mergeCommitSha: state.merged,
                   mergeMethod: state.merged && !state.missingMethod ? "squash" : null,
                 },
@@ -290,6 +294,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               }
             : query === "manifest"
               ? {
+                  checkoutFolder: "Storefront",
                   manifest: {
                     ...(state.unnamedCandidate ? {} : { candidateId: "candidate" }),
                     attemptId: "attempt",
@@ -450,6 +455,70 @@ describe("Candidate review from chat", () => {
     state.waiver = null;
     state.extraCard = "waiver";
   }
+  it("offers to add a verified approved local build to the project", async () => {
+    reset();
+    state.repo = "";
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    expect(review.element().textContent).toContain("2 files on main");
+    expect(review.element().textContent).toContain("Storefront");
+    expect(review.element().textContent).not.toContain("no merge recorded");
+    expect(review.element().textContent).not.toContain("Merge factory/checkout");
+    expect(review.element().textContent).not.toContain("stay on their own branch");
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.success({ correlation: { localDelivery: true } }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to my project" }));
+    expect(state.addLocal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        expectedHeadSha: "abc",
+        expectedBuildId: "build",
+        baseBranch: "main",
+      }),
+    );
+  });
+  it("shows which local files to move and lets the owner retry", async () => {
+    reset();
+    state.repo = "";
+    const message = "Save or move these files before trying again: src/auth.ts";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),
+      ),
+    );
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const button = screen.getByRole("button", { name: "Add to my project" });
+    await userEvent.click(button);
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await expect.element(button).toBeEnabled();
+  });
+  it.each(["permission", "approval", "verification", "delivered"])(
+    "withholds the local project action for %s",
+    async (reason) => {
+      reset();
+      state.repo = "";
+      if (reason === "permission") state.canMerge = false;
+      if (reason === "approval") state.approved = false;
+      if (reason === "verification") state.status = "failed";
+      if (reason === "delivered") {
+        state.merged = "abc";
+        state.missingMethod = true;
+      }
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const text = screen.getByTestId("candidate-review").element().textContent;
+      expect(text).not.toContain("Add to my project");
+      if (reason === "delivered") {
+        expect(text).toContain("Added to your project");
+        expect(text).not.toContain("Remote outcome unconfirmed");
+        expect(text).not.toContain("Revert");
+      }
+    },
+  );
   it.each(["Open a pull request", "Update pull request"] as const)(
     "lets a developer %s without requesting a merge",
     async (action) => {
@@ -1949,8 +2018,8 @@ describe("Candidate review from chat", () => {
     reset();
     for (const scenario of [
       { decisionHead: "other" },
-      { repo: "", role: "owner" },
-      { repo: "", role: "pm" },
+      { repo: "", role: "owner", canMerge: false },
+      { repo: "", role: "pm", canMerge: false },
       { status: "blocked" },
       { status: "failed" },
       { requestId: "other" },
@@ -1962,6 +2031,7 @@ describe("Candidate review from chat", () => {
           repo: "org/demo",
           status: "verified",
           requestId: "root",
+          canMerge: true,
           role: "owner",
         },
         scenario,

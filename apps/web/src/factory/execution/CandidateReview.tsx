@@ -27,8 +27,10 @@ import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
 import { BugfixProofPanel } from "./BugfixProofPanel";
+import { LocalDeliveryAction } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
 import {
+  addFactoryLocal,
   checkFactoryPr,
   deliverFactoryPr,
   factoryExecutionEnvironment,
@@ -65,9 +67,15 @@ interface CandidateReviewProps {
 }
 
 function missingMergeDetails(
-  record: Pick<FactoryExecutionCorrelationView, "status" | "mergeCommitSha" | "mergeMethod">,
+  record: Pick<
+    FactoryExecutionCorrelationView,
+    "status" | "mergeCommitSha" | "mergeMethod" | "localDelivery"
+  >,
 ) {
-  return record.status === "merged" && (!record.mergeCommitSha?.trim() || !record.mergeMethod);
+  return (
+    record.status === "merged" &&
+    (!record.mergeCommitSha?.trim() || (!record.mergeMethod && !record.localDelivery))
+  );
 }
 
 export function CandidateReview({
@@ -118,6 +126,9 @@ export function CandidateReview({
         ? blockedReasons[detail]
         : gt`Verification stopped for a reason this version does not recognize. Verify again, or reject this build.`;
   const registry = useContext(RegistryContext);
+  const localAllowed = useAtomValue(
+    factoryExecutionEnvironment.addLocal.permissionAtom(environmentId),
+  );
   const checkAllowed = useAtomValue(
     factoryExecutionEnvironment.checkPr.permissionAtom(environmentId),
   );
@@ -463,28 +474,51 @@ export function CandidateReview({
       ? (run.prHost ? repository : run.repo) + " → " + run.baseBranch
       : null;
   const localBuild = !run.repo && !!run.baseBranch && !prNumber;
+  const localReady =
+    localBuild &&
+    canApprove &&
+    localAllowed &&
+    !!approval &&
+    !conflictingPr &&
+    !checkOnly &&
+    !incompleteMerge &&
+    !!candidate.branchName?.trim() &&
+    candidate.branchName !== run.baseBranch;
   const needsPermission = !incompleteMerge && !canPrepare && !canDeliver && !canCheck;
-  const hold = invalidLink
-    ? gt`The saved pull request link is missing or inconsistent. Check the repository and pull request number.`
-    : conflictingPr
-      ? gt`The recorded pull request belongs to a different change. Reconcile it before delivery.`
-      : !candidate.branchName?.trim() || candidate.branchName === run.baseBranch
-        ? gt`Build on a separate branch before opening a pull request.`
-        : !target
-          ? localBuild
-            ? gt`This project isn't connected to GitHub, so approved changes stay on their own branch.`
-            : gt`Set a repository and target branch in project settings.`
-          : needsPermission
-            ? canApprove
-              ? gt`Ask a project owner to grant this permission.`
-              : gt`A project approver must deliver this build.`
-            : !approval && pinnedGate
-              ? gt`Approval is on hold. Resolve the outstanding review before continuing.`
-              : !approval && !releaseGate && weakGateApproved
-                ? gt`This build was approved at a step that does not need a gate approver or the owner, so it cannot merge. Publish a workflow version whose step after the build needs one of them, then run it again.`
-                : !approval
-                  ? gt`Approve this build in Decisions before merging.`
-                  : null;
+  const hold = invalidLink ? (
+    gt`The saved pull request link is missing or inconsistent. Check the repository and pull request number.`
+  ) : conflictingPr ? (
+    gt`The recorded pull request belongs to a different change. Reconcile it before delivery.`
+  ) : !candidate.branchName?.trim() || candidate.branchName === run.baseBranch ? (
+    gt`Build on a separate branch before opening a pull request.`
+  ) : !target ? (
+    localBuild ? (
+      !approval ? (
+        gt`Approve this build in Decisions before adding it.`
+      ) : (
+        <>
+          <strong>{gt`Approved · no merge recorded`}</strong>{" "}
+          {isOwner
+            ? gt`Merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }} when you're ready.`
+            : gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}
+        </>
+      )
+    ) : (
+      gt`Set a repository and target branch in project settings.`
+    )
+  ) : needsPermission ? (
+    canApprove ? (
+      gt`Ask a project owner to grant this permission.`
+    ) : (
+      gt`A project approver must deliver this build.`
+    )
+  ) : !approval && pinnedGate ? (
+    gt`Approval is on hold. Resolve the outstanding review before continuing.`
+  ) : !approval && !releaseGate && weakGateApproved ? (
+    gt`This build was approved at a step that does not need a gate approver or the owner, so it cannot merge. Publish a workflow version whose step after the build needs one of them, then run it again.`
+  ) : !approval ? (
+    gt`Approve this build in Decisions before merging.`
+  ) : null;
   if (confirmation && (!ready || hold || !confirming)) setConfirmation(null);
   const holdOwner = (
     <>
@@ -600,6 +634,38 @@ export function CandidateReview({
         refreshReview();
         setBusy(false);
       });
+  };
+  const addLocal = async () => {
+    if (!ready || !localReady || busy || !approval || !run.baseBranch) return;
+    setBusy(true);
+    setDeliveryError(null);
+    try {
+      const result = await addFactoryLocal(registry, environmentId, {
+        correlationId: run.correlationId,
+        baseBranch: run.baseBranch,
+        title: approval.title,
+        summary: approval.rationale?.trim() || approval.title,
+        decisionId: approval.decisionId,
+        expectedHeadSha: candidate.headSha,
+        expectedBuildId: candidate.buildId,
+        expectedIntentRevision: approval.intentRevision,
+      });
+      if (AsyncResult.isFailure(result))
+        setDeliveryError({
+          candidateId: candidate.candidateId,
+          message: formatEnvironmentQueryError(result.cause, m),
+          held: false,
+        });
+    } catch {
+      setDeliveryError({
+        candidateId: candidate.candidateId,
+        message: gt`Refresh the project to check whether the build was added.`,
+        held: false,
+      });
+    } finally {
+      refresh();
+      setBusy(false);
+    }
   };
   const deliver = async (action: "check" | "confirm") => {
     const checking = action === "check";
@@ -891,7 +957,13 @@ export function CandidateReview({
         </p>
       ) : merged ? (
         <p role="status">
-          {gt`Merged`} <code>{merged}</code>
+          {run.localDelivery ? (
+            gt`Added to your project`
+          ) : (
+            <>
+              {gt`Merged`} <code>{merged}</code>
+            </>
+          )}
         </p>
       ) : null}
       {merged && !conflictingPr && canRevert && run.repo && run.baseBranch ? (
@@ -907,9 +979,9 @@ export function CandidateReview({
           persisted={runs.data?.revert ?? null}
         />
       ) : null}
-      {shownError ? (
-        <p role="alert" className="text-destructive">
-          {shownError}
+      {shownError || run.localDeliveryIssue ? (
+        <p role="alert" className="wrap-anywhere text-destructive">
+          {shownError ?? run.localDeliveryIssue}
         </p>
       ) : null}
       {ready && receipt?.checked ? (
@@ -925,20 +997,16 @@ export function CandidateReview({
               onClick={publish}
             >{gt`Publish preview`}</Button>
           ) : null}
-          {hold ? (
+          {localReady && run.baseBranch ? (
+            <LocalDeliveryAction
+              branch={run.baseBranch}
+              folder={candidates.data?.checkoutFolder}
+              count={candidate.changedPaths.length}
+              busy={busy}
+              onAdd={addLocal}
+            />
+          ) : hold ? (
             <p className="min-w-0 wrap-anywhere">
-              {localBuild &&
-                approval &&
-                !conflictingPr &&
-                candidate.branchName &&
-                candidate.branchName !== run.baseBranch && (
-                  <>
-                    <strong>{gt`Approved · no merge recorded`}</strong>{" "}
-                    {isOwner
-                      ? gt`Merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }} when you're ready.`
-                      : gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}{" "}
-                  </>
-                )}
               {hold}
               {!conflictingPr && !approval && pinnedGate ? (
                 <>

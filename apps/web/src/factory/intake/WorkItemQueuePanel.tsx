@@ -294,7 +294,7 @@ export function runProgress(
         ? gt`Approved · no merge recorded`
         : gt`Workflow completed`;
     case "merged":
-      return gt`Merged`;
+      return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
     case "prPendingReview":
       return "GitHub · " + gt`Awaiting review`;
     case "prPendingChecks":
