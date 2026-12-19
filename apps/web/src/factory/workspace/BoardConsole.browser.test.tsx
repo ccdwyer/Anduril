@@ -87,6 +87,13 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
                   waitingFor: [],
                 },
                 { id: "C", title: "Tax", state: "building", waitingFor: [] },
+                {
+                  id: "D",
+                  title: "Delivery",
+                  state: "failed",
+                  workflowChangedFrom: 1,
+                  rebuilds: ["D"],
+                },
                 { id: "A", title: "Address", state: "waiting", waitingFor: ["Checkout", "Tax"] },
               ],
               notice: { code: "checking" },
@@ -125,6 +132,9 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   );
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
   await expect.element(screen.getByText("Waiting for Checkout, Tax")).toBeVisible();
+  await expect
+    .element(screen.getByText(/The workflow changed after this feature started/))
+    .toBeVisible();
   await expect.element(screen.getByText("Checking the combined build.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));
   await userEvent.fill(

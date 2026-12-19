@@ -2,6 +2,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
+  FactoryAuthoringError,
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
@@ -23,6 +24,7 @@ import {
   type WorkflowExportFormat,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { intakeStarterDraftId } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -92,7 +94,10 @@ export interface FactoryDPanelsProps {
   readonly defaultOpen?: boolean;
 }
 
+const isAuthoringError = Schema.is(FactoryAuthoringError);
 const isDraftConflict = Schema.is(WorkflowDraftConflict);
+
+const loadWorkflowYaml = () => import("./workflowYaml");
 
 function mutationFailure(
   cause: Cause.Cause<unknown>,
@@ -491,6 +496,21 @@ function ActorAuthoring(
     return report;
   };
 
+  const ownerWarning = (error: unknown) =>
+    isAuthoringError(error) &&
+    error.reason === "authoring_forbidden" &&
+    error.runningFeatures !== undefined
+      ? gt`A project owner must confirm this workflow change while features are running.`
+      : null;
+  const confirmFeatures = async (error: FactoryAuthoringError) => {
+    const affected = error.runningFeatures!;
+    const features = affected.map((f) => f.title).join("\n");
+    const confirmed = await requestConfirmDialog(
+      gt`Changing the active workflow will stop the remaining tickets in these features. Continue?\n\n${{ features }}`,
+      { variant: "destructive", initialFocus: "cancel" },
+    );
+    return confirmed ? affected.map((f) => f.key) : null;
+  };
   const publishDraft = async (
     target: WorkflowDraftRecord,
     nextDefinition: WorkflowDefinitionV1,
@@ -509,14 +529,31 @@ function ActorAuthoring(
       setSelectedDraftId(null);
       setStarterAttempt({ expectedCanonicalSha256, reviewedDryRunId });
     }
-    const outcome = await publishReviewedDraft(
-      registry,
-      environmentId,
-      props.actorId,
-      target,
-      expectedCanonicalSha256,
-      reviewedDryRunId,
-    );
+    const publish = (confirmedFeatures?: readonly string[]) =>
+      publishReviewedDraft(
+        registry,
+        environmentId,
+        props.actorId,
+        target,
+        expectedCanonicalSha256,
+        reviewedDryRunId,
+        confirmedFeatures,
+      );
+    let outcome = await publish();
+    if (outcome.status === "failed" && AsyncResult.isFailure(outcome.result)) {
+      const error = Cause.squash(outcome.result.cause);
+      const warning = ownerWarning(error);
+      if (warning) throw new Error(warning);
+      if (
+        isAuthoringError(error) &&
+        error.reason === "running_features" &&
+        error.runningFeatures?.length
+      ) {
+        const confirmed = await confirmFeatures(error);
+        if (!confirmed || canvas.current !== source) return {};
+        outcome = await publish(confirmed);
+      }
+    }
     if (outcome.status === "unconfirmed") {
       refreshAuthoring();
       throw new Error(
@@ -559,13 +596,30 @@ function ActorAuthoring(
     expectedActiveVersion: number,
     targetDigest: Sha256Hex,
   ) => {
-    const result = await rollbackWorkflowVersion(registry, environmentId, {
-      projectId,
-      workflowId: activeWorkflowId,
-      expectedActiveVersion: PositiveInt.make(expectedActiveVersion),
-      targetVersion: PositiveInt.make(targetVersion),
-      reason: TrimmedNonEmptyString.make(reason),
-    });
+    const rollback = (confirmedFeatures?: readonly string[]) =>
+      rollbackWorkflowVersion(registry, environmentId, {
+        ...(confirmedFeatures ? { confirmedFeatures } : {}),
+        projectId,
+        workflowId: activeWorkflowId,
+        expectedActiveVersion: PositiveInt.make(expectedActiveVersion),
+        targetVersion: PositiveInt.make(targetVersion),
+        reason: TrimmedNonEmptyString.make(reason),
+      });
+    let result = await rollback();
+    if (AsyncResult.isFailure(result)) {
+      const error = Cause.squash(result.cause);
+      const warning = ownerWarning(error);
+      if (warning) return warning;
+      if (
+        isAuthoringError(error) &&
+        error.reason === "running_features" &&
+        error.runningFeatures?.length
+      ) {
+        const keys = await confirmFeatures(error);
+        if (!keys) return gt`The active version has not changed.`;
+        result = await rollback(keys);
+      }
+    }
     refreshAuthoring();
     if (AsyncResult.isFailure(result)) {
       const failure = Cause.squash(result.cause);
@@ -601,7 +655,7 @@ function ActorAuthoring(
     // The export buttons belong to the displayed graph, including unsaved changes.
     const content =
       format === "yaml"
-        ? (await import("./workflowYaml")).encodeYamlWorkflow(nextDefinition)
+        ? (await loadWorkflowYaml()).encodeYamlWorkflow(nextDefinition)
         : formatDefinitionExport(nextDefinition, format);
     downloadWorkflow(nextDefinition.workflowId, format, content);
     return content;

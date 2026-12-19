@@ -1,3 +1,4 @@
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   AuthOrchestrationReadScope,
   ProjectId,
@@ -540,16 +541,36 @@ describe("PublishController", () => {
         );
 
         // 3. Roll back active pointer to gated v1 (now active = v1 WITH gate, latest = v2 WITHOUT gate)
-        yield* controller.rollbackVersion(
-          {
-            projectId: PROJECT_A,
-            workflowId: WF_ID,
-            expectedActiveVersion: 2,
-            targetVersion: 1,
-            reason: "Re-enable prod approval gate",
-          },
-          OWNER_SESSION,
+        const db = yield* SqlClient.SqlClient;
+        yield* db`CREATE TABLE factory_feature_runs(active_run_id,project_id,request_id,generation,retired,ready_head)`;
+        yield* db`INSERT INTO factory_feature_runs VALUES ('A',${PROJECT_A},'A',0,0,NULL),('B',${PROJECT_A},'B',0,0,NULL)`;
+        yield* db`CREATE TABLE factory_execution_correlations(outer_run_id,project_id,request_id,workflow_id,workflow_digest,status)`;
+        yield* db`INSERT INTO factory_execution_correlations VALUES ('A',${PROJECT_A},'A',${WF_ID},${canonicalDefinitionSha256(d1.definition)},'running'),('B',${PROJECT_A},'B',${WF_ID},${canonicalDefinitionSha256(d2.definition)},'running')`;
+        yield* db`CREATE VIEW factory_workflow_starter_runs AS SELECT active_run_id AS run_id, request_id AS idempotency_key,'pending' AS status FROM factory_feature_runs`;
+        yield* db`CREATE VIEW factory_work_items AS SELECT project_id,request_id,request_id AS idempotency_key,'Feature '||request_id AS redacted_summary FROM factory_feature_runs`;
+        const input = {
+          projectId: PROJECT_A,
+          workflowId: WF_ID,
+          expectedActiveVersion: 2,
+          targetVersion: 1,
+          reason: "Re-enable prod approval gate",
+        };
+        const warning = yield* Effect.flip(controller.rollbackVersion(input, OWNER_SESSION));
+        assert.strictEqual(warning.reason, "running_features");
+        assert.deepStrictEqual(
+          warning.runningFeatures?.map((f) => f.title),
+          ["Feature B"],
         );
+        const confirmed = {
+          ...input,
+          confirmedFeatures: warning.runningFeatures!.map((f) => f.key),
+        };
+        assert.strictEqual(
+          (yield* Effect.flip(controller.rollbackVersion(confirmed, ADMIN_SESSION))).reason,
+          "authoring_forbidden",
+        );
+        yield* controller.rollbackVersion(confirmed, OWNER_SESSION);
+        yield* db`DELETE FROM factory_feature_runs`;
 
         // 4. workflow_admin CANNOT saveDraft or publishDraft a gate-less draft based on v2!
         const saveErr = yield* Effect.flip(

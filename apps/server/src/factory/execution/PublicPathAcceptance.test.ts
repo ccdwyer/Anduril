@@ -6338,6 +6338,133 @@ it.live.each(["feature-unknown", "feature-conflict", "feature-prerequisites"] as
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+it.live.each(["rollback", "resubmit"] as const)(
+  "reports a workflow change between feature tickets and recovers after %s",
+  (recovery, { task }) =>
+    Effect.gen(function* () {
+      const { admin, server, submit, published, requestId, openChat } = yield* setup(
+        "feature-budget",
+        task.meta,
+      );
+      const cap = (turns: number) =>
+        admin["factory.org.setBudgetCap"]({
+          projectId,
+          scopeKind: "project",
+          scopeId: TrimmedNonEmptyString.make(projectId),
+          cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(turns) },
+        });
+      yield* cap(2);
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      const board = (state: string, generation = 0) =>
+        admin["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+          Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)?.feature),
+          Effect.repeat({
+            until: (f) =>
+              !!f &&
+              f.generation >= generation &&
+              f.tickets.filter((t) => t.state === "verified").length === 2 &&
+              f.tickets.some((t) => t.state === state),
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Board progress arrives on scheduler ticks.
+            schedule: Schedule.spaced("500 millis"),
+            times: 60,
+          }),
+          Effect.map((f) => {
+            assert.isDefined(f);
+            assert.isAtLeast(f.generation, generation);
+            assert.lengthOf(
+              f.tickets.filter((t) => t.state === "verified"),
+              2,
+            );
+            assert.isTrue(
+              f.tickets.some((t) => t.state === state),
+              JSON.stringify(f),
+            );
+            return f;
+          }),
+        );
+      const original = yield* board("budget");
+      assert.lengthOf(server.providerReceipts(), 2);
+      const next = yield* prepareRevision(admin, published.definition, 2, "Updated workflow");
+      const warning = yield* Effect.flip(admin["factory.authoring.publishDraft"](next.publish));
+      if (warning._tag !== "FactoryAuthoringError") return assert.fail(warning.message);
+      assert.strictEqual(warning.reason, "running_features");
+      assert.isDefined(warning.runningFeatures);
+      assert.lengthOf(warning.runningFeatures, 1);
+      assert.isNotEmpty(warning.runningFeatures[0]!.title);
+      const stale = yield* Effect.flip(
+        admin["factory.authoring.publishDraft"]({
+          ...next.publish,
+          confirmedFeatures: ["another feature"],
+        }),
+      );
+      if (stale._tag !== "FactoryAuthoringError") return assert.fail(stale.message);
+      assert.strictEqual(stale.reason, "running_features");
+      yield* admin["factory.authoring.publishDraft"]({
+        ...next.publish,
+        confirmedFeatures: warning.runningFeatures.map((f) => f.key),
+      });
+      yield* cap(10);
+      const failed = yield* board("failed");
+      const ticketId = failed.tickets.find((t) => t.state === "failed")!.id;
+      assert.strictEqual(failed.tickets.find((t) => t.id === ticketId)?.workflowChangedFrom, 1);
+      const rebuild = (generation: number) =>
+        admin["factory.intake.restartWorkItem"]({
+          projectId,
+          workItemId,
+          feature: { id: original.id, generation, ticketId },
+        });
+      yield* rebuild(failed.generation);
+      const again = yield* board("failed", failed.generation + 1);
+      assert.lengthOf(server.providerReceipts(), 2);
+      const completed = Effect.fn("PublicPath.recovered")(function* (
+        id: typeof requestId,
+        item: string,
+      ) {
+        yield* waitForCommit(server.home, "intake", item);
+        const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId: id });
+        const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        assert.match(manifest.branchName, /^factory\/feature-/);
+        const tree = server.indexAt(manifest.headSha).toString();
+        for (const text of ["Secure checkout", "Order total", "Shipping address"])
+          assert.include(tree, "<h1>" + text + "</h1>");
+      });
+      if (recovery === "resubmit") {
+        const stopped = yield* postJson(
+          server.origin + "/api/factory/collaboration",
+          server.sessionFor(owner),
+          {
+            action: "settle",
+            projectId,
+            requestId,
+            workItemId,
+            expectedActorId: owner,
+            revision: 0,
+          },
+        );
+        assert.strictEqual(stopped.status, 204);
+        yield* waitForCommit(server.home, "featureRetired", requestId);
+        const other = yield* openChat(ThreadId.make("resubmitted-feature"));
+        const fresh = yield* submit("Secure checkout", undefined, other);
+        yield* completed(other, fresh.accepted.workItem.workItemId);
+        assert.lengthOf(server.providerReceipts(), 5);
+        return;
+      }
+      yield* admin["factory.authoring.rollbackVersion"]({
+        projectId,
+        workflowId: published.definition.workflowId,
+        expectedActiveVersion: 3,
+        targetVersion: 1,
+        reason: "Resume the approved feature",
+      });
+      yield* rebuild(again.generation);
+      yield* completed(requestId, workItemId);
+      assert.lengthOf(server.providerReceipts(), 3);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live.each([
   "passed",
   "failed",

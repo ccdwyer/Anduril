@@ -108,7 +108,7 @@ export const runCheckAfterBuild = Effect.fn("CheckAfterBuild.run")(function* (
     const { draft } = yield* authoring.saveDraft(
       {
         projectId,
-        draftId: WorkflowDraftId.make(`check-${check.actionId}-${latestVersion + 1}`),
+        draftId: WorkflowDraftId.make("check-" + canonicalDefinitionSha256(next)),
         expectedBaseVersion: latestVersion,
         expectedDraftRevision: 0,
         definition: next,
@@ -130,17 +130,32 @@ export const runCheckAfterBuild = Effect.fn("CheckAfterBuild.run")(function* (
       );
       continue;
     }
-    const result = yield* authoring.publishDraft(
-      {
-        projectId,
-        draftId: draft.draftId,
-        expectedBaseVersion: latestVersion,
-        expectedDraftRevision: draft.draftRevision,
-        expectedCanonicalSha256: digest,
-        reviewedDryRunId: report.dryRunId,
-      },
-      session,
-    );
+    const result = yield* authoring
+      .publishDraft(
+        {
+          projectId,
+          draftId: draft.draftId,
+          expectedBaseVersion: latestVersion,
+          expectedDraftRevision: draft.draftRevision,
+          expectedCanonicalSha256: digest,
+          reviewedDryRunId: report.dryRunId,
+        },
+        session,
+      )
+      .pipe(
+        Effect.catchIf(
+          (e) =>
+            e.reason === "running_features" ||
+            (e.reason === "authoring_forbidden" && e.runningFeatures !== undefined),
+          () => Effect.succeed(null),
+        ),
+      );
+    if (!result) {
+      skipped.push(
+        `${summary.name ?? workflowId} has features running. Its draft with the check is open in the Designer; publish it there.`,
+      );
+      continue;
+    }
     published.push(`${summary.name ?? workflowId} version ${result.published.definition.version}`);
   }
   return {

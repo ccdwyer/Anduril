@@ -25628,7 +25628,13 @@
   "0380ea52dfdc192c": "Impossible de créer le brouillon.",
   "e6ba0e862868d3da": "Impossible de confirmer la création du brouillon. Consultez la bibliothèque avant de réessayer.",
   "46f8a47cd7ac97c5": "La simulation ne correspond pas à ce workflow. Rechargez le brouillon et réessayez.",
+  "388dc159db889c5d": "Un propriétaire du projet doit confirmer ce changement de flux tant que des fonctionnalités sont en cours.",
+  "5c6461d45acd5fd3": [
+    "Changer le flux actif arrêtera les tickets restants de ces fonctionnalités. Continuer ?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "Impossible de confirmer le changement de version. Vérifiez la version active avant de réessayer.",
+  "8bcccee7a77fb7b4": "La version active n’a pas changé.",
   "48735353ef9f36dc": "La version active a changé. Comparez vos modifications avec la version active avant de réessayer.",
   "fa3f98fb2c0bdb4f": "Le workflow actif ne correspond pas à la version enregistrée. Rechargez-le avant de le modifier.",
   "87c10e48e657f65f": "Vérification de l’accès au projet…",
@@ -27847,6 +27853,11 @@
     "."
   ],
   "98a57ad0ab1a7f35": "Démarrage non confirmé. Actualisez le tableau avant de réessayer.",
+  "7b03459b1caf2c6b": [
+    "Le flux de travail a changé après le démarrage de cette fonctionnalité. Dans le concepteur, revenez à la version ",
+    ["version"],
+    ", puis relancez la compilation de ce ticket. Vous pouvez aussi arrêter la fonctionnalité et la soumettre à nouveau."
+  ],
   "9ade5ca8c034adcd": "Échec de la compilation. Recompilez ce ticket.",
   "ef97f2ef7d614864": "Recompiler le ticket",
   "9634654c2b2f5c02": "Note pour l’agent de compilation (facultatif)",

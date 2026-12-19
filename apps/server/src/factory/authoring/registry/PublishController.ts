@@ -110,6 +110,45 @@ const assertNoInlineCodeInDefinition = Effect.fn(
 
 const isFactoryAuthoringError = Schema.is(FactoryAuthoringError);
 
+const runningFeatures = Effect.fn("PublishController.runningFeatures")(
+  function* (sql: SqlClient.SqlClient, definition: WorkflowDefinitionV1) {
+    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
+    if (!installed) return [];
+    const rows = yield* sql<{ active_run_id: string; generation: number; title: string }>`
+    SELECT f.active_run_id,f.generation,coalesce(nullif(trim(w.redacted_summary),''),f.request_id) AS title
+    FROM factory_feature_runs f
+    JOIN factory_execution_correlations c ON c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+    JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
+    LEFT JOIN factory_work_items w ON w.project_id=f.project_id AND w.request_id=f.request_id AND w.idempotency_key=s.idempotency_key
+    WHERE f.project_id=${definition.projectId} AND c.workflow_id=${definition.workflowId}
+      AND f.retired=0 AND f.ready_head IS NULL AND c.status='running' AND s.status='pending'
+      AND c.workflow_digest IS NOT ${canonicalDefinitionSha256(definition)}
+    ORDER BY f.active_run_id`;
+    return rows.map((row) => ({
+      title: row.title,
+      key: sha256Hex(
+        JSON.stringify([
+          row.active_run_id,
+          row.generation,
+          row.title,
+          canonicalDefinitionSha256(definition),
+        ]),
+      ),
+    }));
+  },
+  Effect.catch((cause) =>
+    Effect.andThen(
+      Effect.logWarning("Could not check running features", { cause }),
+      Effect.fail(
+        new FactoryAuthoringError({
+          reason: "store",
+          message: "Could not check running features. Try publishing again.",
+        }),
+      ),
+    ),
+  ),
+);
+
 const make = Effect.gen(function* () {
   const acl = yield* AuthoringAclPort;
   const definitionStore = yield* WorkflowDefinitionStorePort;
@@ -118,6 +157,40 @@ const make = Effect.gen(function* () {
   const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+  const checkFeatures = Effect.fn("PublishController.checkFeatures")(function* (
+    session: DRpcSession,
+    definition: WorkflowDefinitionV1,
+    confirmedFeatures: readonly string[] | undefined,
+  ) {
+    const db = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isSome(db)) {
+      const affected = yield* runningFeatures(db.value, definition);
+      if (affected.length) {
+        const current = yield* acl.getCallerEditorAccess(session, definition.projectId);
+        if (!current.roles.includes("owner"))
+          return yield* new FactoryAuthoringError({
+            reason: "authoring_forbidden",
+            runningFeatures: [],
+            message:
+              "A project owner must confirm this workflow change while features are running.",
+          });
+        if (
+          confirmedFeatures?.length !== affected.length ||
+          affected.some((feature, i) => feature.key !== confirmedFeatures?.[i])
+        )
+          return yield* new FactoryAuthoringError({
+            reason: "running_features",
+            runningFeatures: affected,
+            message:
+              "Changing the active workflow would stop work on running features. Review the affected features and confirm.",
+          });
+      }
+    }
+  });
 
   const withPointerTransaction = Effect.fn("PublishController.withPointerTransaction")(function* <
     A,
@@ -455,6 +528,7 @@ const make = Effect.gen(function* () {
           );
         }
 
+        yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,
@@ -523,6 +597,7 @@ const make = Effect.gen(function* () {
             });
           }
           yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
+          yield* checkFeatures(session, target.definition, input.confirmedFeatures);
           yield* assertApprovalGatesPermitted(
             session,
             input.projectId,

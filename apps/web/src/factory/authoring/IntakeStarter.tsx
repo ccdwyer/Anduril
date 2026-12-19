@@ -157,8 +157,10 @@ export async function publishReviewedDraft(
   target: WorkflowDraftRecord,
   expectedCanonicalSha256: Sha256Hex,
   reviewedDryRunId: DryRunId,
+  confirmedFeatures?: readonly string[],
 ) {
   const result = await publishWorkflowDraft(registry, environmentId, {
+    ...(confirmedFeatures ? { confirmedFeatures } : {}),
     projectId: target.projectId,
     draftId: target.draftId,
     expectedBaseVersion: target.baseVersion,

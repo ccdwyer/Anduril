@@ -1,5 +1,7 @@
 import {
   AuthOrchestrationReadScope,
+  FactoryAuthoringError,
+  WorkflowDefId,
   createIntakeWorkflow,
   ProjectId,
   type Sha256Hex,
@@ -75,7 +77,7 @@ const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
   const { draft } = yield* rpc.saveDraft(
     {
       projectId: PROJECT,
-      draftId: WorkflowDraftId.make("starter"),
+      draftId: WorkflowDraftId.make("starter-" + definition.workflowId),
       expectedBaseVersion: definition.version - 1,
       expectedDraftRevision: 0,
       definition,
@@ -166,4 +168,45 @@ it.effect(
       );
       assert.match(unregistered.message, /checks-verify/);
     }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("keeps earlier publications and continues past a running feature", () =>
+  Effect.gen(function* () {
+    yield* runAuthoringMigrations();
+    const rpc = yield* DRpcGateway;
+    for (const name of ["One", "Two", "Three"])
+      yield* publish({
+        ...createIntakeWorkflow(PROJECT),
+        name,
+        workflowId: WorkflowDefId.make(name.toLowerCase()),
+      });
+    yield* (yield* TrustedActionRegistryPort).register({
+      ...check(1, "a"),
+      scriptRelPath: "checks/verify",
+    });
+    let calls = 0;
+    const result = yield* runCheckAfterBuild(
+      {
+        ...rpc,
+        publishDraft: (input, session) =>
+          ++calls === 2
+            ? Effect.fail(
+                new FactoryAuthoringError({
+                  reason: "running_features",
+                  message: "Review affected features",
+                }),
+              )
+            : rpc.publishDraft(input, session),
+      },
+      ADMIN,
+      PROJECT,
+      check(1, "a"),
+    );
+    assert.lengthOf(result.published, 2);
+    assert.strictEqual(calls, 3);
+    assert.include(
+      result.skipped ?? "",
+      "has features running. Its draft with the check is open in the Designer",
+    );
+  }).pipe(Effect.provide(testLayer())),
 );

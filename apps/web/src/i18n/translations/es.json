@@ -25542,7 +25542,13 @@
   "0380ea52dfdc192c": "No se pudo crear el borrador.",
   "e6ba0e862868d3da": "No se pudo confirmar la creación del borrador. Consulta la biblioteca antes de volver a intentarlo.",
   "46f8a47cd7ac97c5": "La simulación no corresponde a este flujo de trabajo. Vuelve a cargar el borrador e inténtalo de nuevo.",
+  "388dc159db889c5d": "Mientras haya funciones en curso, un propietario del proyecto debe confirmar este cambio de flujo de trabajo.",
+  "5c6461d45acd5fd3": [
+    "Cambiar el flujo de trabajo activo detendrá los tickets pendientes de estas funciones. ¿Continuar?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "No se pudo confirmar el cambio de versión. Comprueba la versión activa antes de volver a intentarlo.",
+  "8bcccee7a77fb7b4": "La versión activa no ha cambiado.",
   "48735353ef9f36dc": "La versión activa ha cambiado. Compara los cambios con la versión activa antes de volver a intentarlo.",
   "fa3f98fb2c0bdb4f": "El flujo de trabajo activo no coincide con la versión guardada. Vuelve a cargarlo antes de editarlo.",
   "87c10e48e657f65f": "Comprobando el acceso al proyecto…",
@@ -27789,6 +27795,11 @@
   "c995dbba7b67490a": "La compilación conjunta cambió. Pide a un propietario que revise la rama del proyecto.",
   "6a54a7d0c8388dbc": ["Esperando a que ", ["step"], " termine de editar los mismos archivos."],
   "98a57ad0ab1a7f35": "Inicio sin confirmar. Actualiza el tablero antes de volver a intentarlo.",
+  "7b03459b1caf2c6b": [
+    "El flujo de trabajo cambió después de iniciar esta función. En el diseñador, vuelve a la versión ",
+    ["version"],
+    " y vuelve a compilar este ticket. También puedes detener la función y volver a enviarla."
+  ],
   "9ade5ca8c034adcd": "Error de compilación. Vuelve a compilar este ticket.",
   "ef97f2ef7d614864": "Volver a compilar el ticket",
   "9634654c2b2f5c02": "Nota para el agente de compilación (opcional)",
