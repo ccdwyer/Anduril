@@ -158,6 +158,7 @@ const ConsoleArtifactPayload = Schema.Struct({
       completed: Schema.Array(Schema.String),
       controlMs: Schema.Number,
       matched: Schema.Boolean,
+      failure: Schema.optional(Schema.String),
       anchor: Schema.optional(Schema.String),
       afterReload: Schema.optional(Schema.Boolean),
       screenshotIds: Schema.Array(Schema.String),
@@ -663,6 +664,19 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
       sequence: { steps, gone, reload },
     } = check;
     const receipt = observation.sequence;
+    if (receipt?.failure && receipt.expectation === criterion.expectationText)
+      failures.push(receipt.failure);
+    if (receipt && failures.length) {
+      if (!observation.screenshotPng?.byteLength) return missingScreenshot(criterion);
+      return {
+        verdict: "fail",
+        executed: true,
+        assertionsExecuted: observation.assertionsExecuted,
+        expectedSummary: criterion.expectationText,
+        observedSummary: [...receipt.completed, ...failures].join(" "),
+        blockedCause: null,
+      };
+    }
     const count = steps.length + Number(reload && receipt?.matched);
     if (
       !receipt ||
@@ -683,7 +697,6 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     )
       return missingScreenshot(criterion);
     if (
-      failures.length ||
       !observation.visibleText.trim() ||
       (gone && (!receipt.anchor?.trim() || !observation.visibleText.includes(receipt.anchor)))
     )

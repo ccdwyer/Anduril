@@ -527,16 +527,35 @@ export function matchesWebSteps(
 
 // Four lines cannot be mistaken for either legacy answer shape.
 const sequencePrefix = "Web steps\n\n\n";
-export const encodeVisibleAnswer = ({ text, action, sequence }: FactoryVisibleCheck) =>
-  sequence
-    ? sequencePrefix + JSON.stringify({ text, sequence })
-    : action
-      ? [text, action.button, action.reload ? "reload" : ""].join("\n")
-      : text;
+const validatedSequence = (text: string, sequence: WebCheckSequence) => {
+  if (
+    !plainLine(text) ||
+    sequence.steps.some(
+      (step) => !plainLine(step.name) || ("value" in step && !plainLine(step.value)),
+    )
+  )
+    return null;
+  return parseWebExpectation(webExpectation(text, sequence));
+};
+
+export function encodeVisibleAnswer({ text, action, sequence }: FactoryVisibleCheck) {
+  if (sequence) {
+    // Only unfinished drafts need a representation for empty fields. Older clients print saved answers verbatim.
+    return (
+      sequencePrefix +
+      (validatedSequence(text, sequence)
+        ? webExpectation(text, sequence)
+        : JSON.stringify({ text, sequence }))
+    );
+  }
+  return action ? [text, action.button, action.reload ? "reload" : ""].join("\n") : text;
+}
 
 export function webCheckDraft(answer: string) {
   if (!answer.startsWith(sequencePrefix) || answer.length > 4096) return null;
-  const draft = Option.getOrNull(readSequence(answer.slice(sequencePrefix.length)));
+  const value = answer.slice(sequencePrefix.length);
+  if (!value.startsWith("{")) return parseWebExpectation(value);
+  const draft = Option.getOrNull(readSequence(value));
   return draft && draft.sequence.steps.length > 0 && draft.sequence.steps.length <= webStepLimit
     ? draft
     : null;
@@ -545,16 +564,7 @@ export function webCheckDraft(answer: string) {
 export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null {
   if (answer.startsWith(sequencePrefix)) {
     const draft = webCheckDraft(answer);
-    if (!draft) return null;
-    const { text, sequence } = draft;
-    if (
-      !plainLine(text) ||
-      sequence.steps.some(
-        (step) => !plainLine(step.name) || ("value" in step && !plainLine(step.value)),
-      )
-    )
-      return null;
-    return parseWebExpectation(webExpectation(text, sequence));
+    return draft && validatedSequence(draft.text, draft.sequence);
   }
   const [text = "", button, reload, ...rest] = answer.split("\n").map((line) => line.trim());
   if (!plainLine(text) || rest.length) return null;

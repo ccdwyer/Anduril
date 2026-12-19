@@ -241,7 +241,9 @@ describe("IdeationEngine", () => {
     } as const;
     const frozen = visibleCriterion(check);
     const sentence = frozen.expectedObservations[0]!;
+    assert.strictEqual(encodeVisibleAnswer(check), "Web steps\n\n\n" + sentence);
     assert.deepStrictEqual(decodeVisibleAnswer(encodeVisibleAnswer(check)), check);
+    assert.deepStrictEqual(decodeVisibleAnswer("Web steps\n\n\n" + JSON.stringify(check)), check);
     assert.deepStrictEqual(parseWebExpectation(sentence), check);
     assert.isNull(parseVisibleAssertion(sentence));
     assert.isNull(parseButtonAction(sentence));

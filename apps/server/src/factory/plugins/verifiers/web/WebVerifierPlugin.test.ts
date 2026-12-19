@@ -910,8 +910,35 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
       }
       res.setHeader("Content-Type", "text/html");
       const path = req.url;
+      const other = "http://localhost:" + req.socket.localPort;
+      const home = "http://127.0.0.1:" + req.socket.localPort;
+      if (path === "/login") return res.end(`<a href="${other}/signin">Sign in</a>`);
+      if (path === "/signin" || path === "/submit") {
+        res.writeHead(303, { Location: home + (path === "/signin" ? "/frame" : "/saved") });
+        return res.end();
+      }
+      if (path === "/saved") return res.end("<h1>Saved</h1>");
+      if (path === "/child") return res.end("Embedded");
+      if (path === "/disconnect") return req.socket.destroy();
+      if (path === "/bad") {
+        res.writeHead(503);
+        return res.end("Unavailable");
+      }
+      if (path === "/post")
+        return res.end('<form method="post" action="/submit"><button>Save</button></form>');
+      if (path === "/fields")
+        return res.end(`<input type="search" placeholder="Find"><label for="n">Count</label><input type="number" id="n">
+        <label for="check">Ready</label><button id="check" role="checkbox" aria-checked="false" onclick="this.setAttribute('aria-checked','true')"></button>
+        <button onclick="if(document.querySelector('input').value==='Milk' && n.value==='2' && check.ariaChecked==='true')this.innerText='Saved'">Save</button>`);
+      if (path === "/later")
+        return res.end(
+          `<button onclick="setTimeout(()=>dialog.showModal(),500)">Open</button><dialog id="dialog"><button onclick="this.innerText='Saved'">Save</button></dialog>`,
+        );
       const clear = '<button onclick="clearList()">Clear finished</button>';
       res.end(`<h1>Shopping list</h1>
+        ${path === "/frame" ? `<iframe src="${other}/child"></iframe>` : ""}
+        ${path === "/missing" ? "" : '<button id="save" onclick="saveItem()">Save</button>'}
+        <p>Unsaved changes</p>
         <label for="item">Item</label><input id="item" ${path === "/password" ? 'type="password" role="textbox"' : ""}>
         <button onclick="add()">Add</button>
         <label for="category">Category</label><select id="category"><option>Other</option><option>Food</option></select>
@@ -924,7 +951,21 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
         if(path==='/reload' && sessionStorage.done) setTimeout(show,650);
         else if(!['/empty','/server','/password'].includes(path)) show();
         if(path==='/timer') setTimeout(()=>rows.remove(),650);
+        if(path==="/disabled")save.disabled=true;
+        function saveItem(){
+          if(path==="/busy"){
+            document.body.ariaBusy="true";
+            setTimeout(()=>{document.body.ariaBusy="false";rows.innerText="Saved"},500);
+            return;
+          }
+          if(path==="/error")console.error("Could not save item");
+          if(path==="/network")fetch("/bad");
+          if(path==="/drop")fetch("/disconnect",{method:"POST"}).catch(()=>{});
+          if(path==="/throw")throw Error("Save crashed");
+          rows.innerText="Saved";
+        }
         function clearList(){
+          if(path==="/copy"){rows.innerText="Milkshake";return}
           if(path==='/blank'){document.body.innerHTML='';return}
           if(path==='/away'){location.href='https://outside.invalid/';return}
           if(path==='/dialog'){alert('confirm');return}
@@ -946,13 +987,28 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
         headless: true,
         driver: "chromium",
         timeoutMs: 1500,
-        resultTimeoutMs: 350,
+        resultTimeoutMs: 900,
       });
       try {
         const run = Effect.fn("test.webSteps")(function* (path: string, expectation: string) {
           const criterion = makeWebCriterion("crit:list", "Clear finished", expectation);
           return yield* session
-            .inspect({ url: targetUrl + path, criterion, viewport: { width: 800, height: 600 } })
+            .inspect({
+              url: targetUrl + path,
+              criterion,
+              viewport: { width: 800, height: 600 },
+              ...(path === "/login"
+                ? {
+                    login: {
+                      mode: "credentials" as const,
+                      usernameSecretName: TrimmedNonEmptyString.make("user"),
+                      passwordSecretName: TrimmedNonEmptyString.make("pass"),
+                      submitSelector: "a",
+                    },
+                    credentials: { username: "", password: "" },
+                  }
+                : {}),
+            })
             .pipe(
               Effect.map((obs) =>
                 WebVerifierPlugin.evaluateWebCriterionObservation(criterion, obs),
@@ -973,7 +1029,29 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
           result.observedSummary,
           'Ticked "Milk". Pressed "Clear finished". "Milk" was gone.',
         );
+        const save = 'Press button "Save". Then "Saved" is shown.';
+        const legacy = 'After clicking "Save", the page shows "Saved".';
         for (const [path, expectation, verdict, reason] of [
+          ["/frame", legacy, "pass", "Saved"],
+          ["/login", legacy, "pass", "Saved"],
+          ["/login", save, "pass", "Saved"],
+          ["/frame", clear, "blocked", "embedded content"],
+          ["/busy", save, "pass", "Saved"],
+          ["/post", save, "pass", "Saved"],
+          ["/later", 'Press button "Open". ' + save, "pass", "Saved"],
+          [
+            "/fields",
+            'Type "Milk" in "Find". Type "2" in "Count". Tick "Ready". ' + save,
+            "pass",
+            "Saved",
+          ],
+          ["/error", save, "fail", "Could not save item"],
+          ["/throw", save, "fail", "Save crashed"],
+          ["/network", save, "fail", "503"],
+          ["/drop", save, "fail", "POST net::"],
+          ["/missing", save, "fail", "No matching control"],
+          ["/disabled", save, "fail", "disabled"],
+          ["/copy", clear, "blocked", "Milkshake"],
           ["/ok", clear, "pass", "stayed visible"],
           [
             "/ok",
@@ -992,7 +1070,7 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
             "blocked",
             "2 buttons",
           ],
-          ["/empty", 'Tick "Milk". ' + clear, "blocked", "No matching control"],
+          ["/empty", 'Tick "Milk". ' + clear, "fail", "No matching control"],
           ["/password", list, "blocked", "Passwords"],
           ["/away", clear, "blocked", "candidate site"],
           ["/dialog", clear, "blocked", "dialog"],
