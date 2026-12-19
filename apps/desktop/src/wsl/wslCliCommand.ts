@@ -27,7 +27,7 @@ const LAUNCHER = [
   `export ${appEnvName("T3CODE_CLI_PATH")}="$0"`,
   // Exec the resolved folder: pruning keeps a runtime only while a process names its real path.
   `runtime_dir=$(cd -P "\${${HOME_VAR}:-$HOME/${APP_HOME_DIR_NAME}}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
-  'runtime="$runtime_dir/t3"',
+  `runtime="$runtime_dir/${APP_CLI_NAME}"`,
   'if [ -z "$runtime_dir" ] || [ ! -x "$runtime" ]; then',
   '  echo "Anduril has not started its server in WSL yet. Open the app once to set up this command." >&2',
   "  exit 127",

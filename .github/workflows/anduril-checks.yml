@@ -78,16 +78,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: node_modules/.bin/effect-tsgo vp lint
 
-      - name: Typecheck server, web and contracts
+      # Check each consumer in isolation. A combined program can hide missing
+      # declarations when another app imports a plugin that augments shared types.
+      - name: Typecheck all projects
         if: ${{ !cancelled() }}
         run: |
+          projects=$(node -p 'require("./.github/scripts/ci-changes.cjs").readWorkspace().map(p => p.dir).join("\n")')
+          test -n "$projects"
           status=0
-          for dir in packages/contracts apps/server apps/web; do
+          # Sample plugins live outside the workspace.
+          while IFS= read -r dir; do
+            [[ -f "$dir/tsconfig.json" ]] || continue
             echo "::group::$dir"
-            (cd "$dir" && ../../node_modules/.bin/effect-tsgo tsrs --noEmit --pretty false) || status=1
+            node_modules/.bin/effect-tsgo tsrs -p "$dir/tsconfig.json" --noEmit --pretty false || status=1
             echo "::endgroup::"
-          done
+          done < <(printf '%s\n' "$projects" examples/*)
           exit "$status"
+
+      - name: Typecheck Astro templates
+        if: ${{ !cancelled() }}
+        run: vp run --filter @t3tools/marketing typecheck
 
       - name: Knip
         if: ${{ !cancelled() }}
@@ -107,10 +117,46 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/anduril/marketing-quotes.ts
 
-      - name: Anduril script tests
-        if: ${{ !cancelled() }}
-        working-directory: scripts
-        run: vp test run --config ../vite.config.ts --dir . anduril
+  # Script harnesses import server source dynamically and both mobile clients share
+  # files outside workspace dependencies. Run the whole group on every change.
+  test_workspace:
+    name: Desktop, mobile, packages and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Install desktop browser secret helper build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - name: Install Electron for desktop tests
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Test workspace suites
+        # vp run stops scheduling on the first failure. Run each selected task
+        # separately so xargs finishes the others and reports any failures.
+        shell: bash
+        run: |
+          vp run --dry-run --json \
+            --filter './packages/*' --filter @t3tools/scripts \
+            --filter @t3tools/desktop --filter @t3tools/mobile --filter @t3tools/mobile-nitro \
+            test | jq -er '.plan[].package' |
+            xargs -P 2 -n 1 bash -c 'cd "$1" && vp run test --maxWorkers=2' _
 
   # apps/server runs one test file at a time (fileParallelism: false), so shards spread
   # the files over runners. Its weighted sequencer splits them by the CI time of each file in
@@ -249,7 +295,7 @@ jobs:
   checks:
     name: Anduril checks
     if: ${{ always() }}
-    needs: [workflows, static, test_server, test_web]
+    needs: [workflows, static, test_server, test_web, test_workspace]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
