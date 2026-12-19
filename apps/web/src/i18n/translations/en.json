@@ -22667,6 +22667,7 @@
   "3ab31a0f85df9efb": "Check connection",
   "c67a92b9f26221ec": "Your organization blocks remote access. Ask your administrator for help.",
   "ff25969e2baa929c": "Ask your Tailscale administrator to enable MagicDNS and HTTPS certificates.",
+  "4596168bc7c118c1": "The address isn’t answering yet. Wait a minute and check again.",
   "da863382293a2aab": "This address doesn’t match this server. Ask the server owner to check the address in Tailscale.",
   "48d2dea0bd5c8f17": "No address yet. Run the command above, then check again.",
   "2094558cbaabd5f5": "Tailscale isn’t ready. Install it and sign in on this computer.",

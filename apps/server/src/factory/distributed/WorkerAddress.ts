@@ -1,12 +1,11 @@
-import type { WorkerAddress } from "@t3tools/contracts";
 import { APP_CLI_NAME, APP_HOME_DIR_NAME } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
+import { normalizeHostname, isWildcardHost } from "@t3tools/shared/hostClassification";
 import {
   readTailscaleStatus,
-  readTailscaleRootPort,
+  readTailscaleRootPorts,
   buildTailscaleHttpsBaseUrl,
-  probeTailscaleHttpsEndpoint,
+  checkTailscaleHttpsEndpoint,
 } from "@t3tools/tailscale";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,45 +37,61 @@ export const workerPairCommand = Effect.gen(function* () {
   };
 });
 
-export const checkWorkerAddress: Effect.Effect<WorkerAddress> = Effect.gen(function* () {
-  const policy = yield* Effect.serviceOption(ManagedPolicy);
-  if (Option.isNone(policy) || !allowsRemoteClients(policy.value)) return "policy" as const;
-  const config = yield* Effect.serviceOption(ServerConfig);
-  const environment = yield* Effect.serviceOption(ServerEnvironment);
-  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-  const client = yield* Effect.serviceOption(HttpClient.HttpClient);
-  if (
-    Option.isNone(config) ||
-    Option.isNone(environment) ||
-    Option.isNone(spawner) ||
-    Option.isNone(client)
-  )
-    return "unavailable" as const;
-  const status = yield* readTailscaleStatus.pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-  );
-  if (!status.running) return "unavailable" as const;
-  const name = status.magicDnsName;
-  if (!name || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu.test(name) || status.httpsServeEnabled === false)
-    return "disabled" as const;
-  const { host, port, devUrl } = config.value;
-  const target =
-    devUrl?.origin ??
-    "http://" + (host && !isWildcardHost(host) ? formatHostForUrl(host) : "127.0.0.1") + ":" + port;
-  const servePort = yield* readTailscaleRootPort(name, target).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-  );
-  if (typeof servePort !== "number") return servePort;
-  const origin = new URL(buildTailscaleHttpsBaseUrl({ magicDnsName: name, servePort })).origin;
-  const verified = yield* probeTailscaleHttpsEndpoint({
-    baseUrl: origin,
-    environmentId: yield* environment.value.getEnvironmentId,
-  }).pipe(
-    Effect.provideService(HttpClient.HttpClient, client.value),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-  );
-  return verified ? { origin } : ("different" as const);
-}).pipe(
-  Effect.orElseSucceed(() => "unavailable" as const),
-  Effect.withTracerEnabled(false),
+export const checkWorkerAddress = Effect.fn("WorkerAddress.check")(
+  function* (expected: string | undefined) {
+    const policy = yield* Effect.serviceOption(ManagedPolicy);
+    if (Option.isNone(policy) || !allowsRemoteClients(policy.value)) return "policy" as const;
+    const config = yield* Effect.serviceOption(ServerConfig);
+    const environment = yield* Effect.serviceOption(ServerEnvironment);
+    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+    const client = yield* Effect.serviceOption(HttpClient.HttpClient);
+    if (
+      Option.isNone(config) ||
+      Option.isNone(environment) ||
+      Option.isNone(spawner) ||
+      Option.isNone(client)
+    )
+      return "unavailable" as const;
+    const status = yield* readTailscaleStatus.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+    );
+    if (!status.running) return "unavailable" as const;
+    const name = status.magicDnsName;
+    if (
+      !name ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu.test(name) ||
+      status.httpsServeEnabled === false
+    )
+      return "disabled" as const;
+    const { host, port, devUrl } = config.value;
+    const target = devUrl
+      ? {
+          host: normalizeHostname(devUrl.hostname),
+          port: Number(devUrl.port || (devUrl.protocol === "https:" ? 443 : 80)),
+        }
+      : { host: host && !isWildcardHost(host) ? normalizeHostname(host) : "127.0.0.1", port };
+    const ports = yield* readTailscaleRootPorts(name, target).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+    );
+    if (typeof ports === "string") return ports;
+    const environmentId = yield* environment.value.getEnvironmentId;
+    let problem: "missing" | "different" | "starting" = "missing";
+    for (const servePort of ports) {
+      const origin = new URL(buildTailscaleHttpsBaseUrl({ magicDnsName: name, servePort })).origin;
+      if (expected !== undefined && origin !== expected) continue;
+      const result = yield* checkTailscaleHttpsEndpoint({ baseUrl: origin, environmentId }).pipe(
+        Effect.provideService(HttpClient.HttpClient, client.value),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      );
+      if (result === "verified") return { origin };
+      if (result === "unanswered") problem = "starting";
+      else if (problem === "missing") problem = "different";
+    }
+    return problem;
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.orElseSucceed(() => "unavailable" as const),
+      Effect.withTracerEnabled(false),
+    ),
 );

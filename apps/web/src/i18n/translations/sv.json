@@ -22820,6 +22820,7 @@
   "3ab31a0f85df9efb": "Kontrollera anslutningen",
   "c67a92b9f26221ec": "Din organisation blockerar fjärråtkomst. Be administratören om hjälp.",
   "ff25969e2baa929c": "Be din Tailscale-administratör att aktivera MagicDNS och HTTPS-certifikat.",
+  "4596168bc7c118c1": "Adressen svarar inte än. Vänta en minut och kontrollera anslutningen igen.",
   "da863382293a2aab": "Adressen stämmer inte med den här servern. Be serverägaren att kontrollera adressen i Tailscale.",
   "48d2dea0bd5c8f17": "Ingen adress ännu. Kör kommandot ovan och kontrollera igen.",
   "2094558cbaabd5f5": "Tailscale är inte redo. Installera det och logga in på den här datorn.",

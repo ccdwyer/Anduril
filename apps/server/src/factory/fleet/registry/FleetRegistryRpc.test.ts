@@ -798,6 +798,8 @@ it.effect(
       let status: object = { BackendState: "NeedsLogin" };
       let routes: object = {};
       let id = "wrong";
+      const offline = new Set<string>();
+      const probes: string[] = [];
       let calls = 0;
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
@@ -870,8 +872,22 @@ it.effect(
         });
         routes = route("http://127.0.0.1:4100", "/sub");
         assert.equal(yield* check, "missing");
-        routes = route("http://127.0.0.1:4101");
+        const site = (proxy: string) => ({ Handlers: { "/": { Proxy: proxy } } });
+        routes = { Web: { [name + ":443"]: site("http://127.0.0.1:4101") } };
+        assert.equal(yield* check, "missing");
+        assert.deepEqual(probes, []);
+        routes = {
+          Web: {
+            [name + ":443"]: {
+              Handlers: {
+                "/": { Proxy: "4100" },
+                "/api": { Proxy: "4101" },
+              },
+            },
+          },
+        };
         assert.equal(yield* check, "different");
+        assert.deepEqual(probes, []);
         routes = route("http://127.0.0.1:4100");
         assert.equal(yield* check, "different");
         const request = yield* decodeEnrollment({
@@ -888,8 +904,35 @@ it.effect(
         assert.isTrue(yield* Effect.isFailure(rpc.enrollWorker(request, session)));
         assert.lengthOf((yield* rpc.listWorkers({ projectId }, session)).workers, 0);
         id = "shop";
+        offline.add(expectedWorkerAddress);
+        assert.equal(yield* check, "starting");
+        assert.isTrue(yield* Effect.isFailure(rpc.enrollWorker(request, session)));
+        assert.lengthOf((yield* rpc.listWorkers({ projectId }, session)).workers, 0);
+        offline.clear();
+        routes = route("http://localhost:4100/");
         assert.deepEqual(yield* check, { origin: expectedWorkerAddress });
+        const preferred = "https://" + name + ":8443";
+        const lowest = "https://" + name;
+        routes = {
+          Web: {
+            [name + ":9443"]: site("4100"),
+            [name + ":443"]: site("http://localhost:4100"),
+            [name + ":8443"]: site("4100"),
+          },
+        };
+        probes.length = 0;
+        assert.deepEqual(yield* check, { origin: preferred });
+        assert.deepEqual(probes, [preferred]);
+        offline.add(preferred);
+        probes.length = 0;
+        assert.deepEqual(yield* check, { origin: lowest });
+        assert.deepEqual(probes, [preferred, lowest]);
+        offline.add(lowest);
+        assert.deepEqual(yield* check, { origin: expectedWorkerAddress });
+        offline.clear();
+        probes.length = 0;
         const issued = yield* rpc.enrollWorker(request, session);
+        assert.deepEqual(probes, [expectedWorkerAddress]);
         assert.equal(issued.verifiedWorkerAddress, expectedWorkerAddress);
         const replacement = { workerId: issued.worker.workerId, expectedWorkerAddress };
         id = "wrong";
@@ -907,7 +950,11 @@ it.effect(
         }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FetchHttpClient.Fetch, async (input) => {
-          assert.equal(String(input), expectedWorkerAddress + "/.well-known/t3/environment");
+          const url = new URL(String(input));
+          assert.equal(url.pathname, "/.well-known/t3/environment");
+          assert.equal(url.hostname, name);
+          probes.push(url.origin);
+          if (offline.has(url.origin)) throw new TypeError("No connection");
           return Response.json({
             environmentId: id,
             label: "Shop",

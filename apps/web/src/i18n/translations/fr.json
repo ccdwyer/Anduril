@@ -23082,6 +23082,7 @@
   "3ab31a0f85df9efb": "Vérifier la connexion",
   "c67a92b9f26221ec": "Votre organisation bloque l’accès à distance. Contactez votre administrateur.",
   "ff25969e2baa929c": "Demandez à votre administrateur Tailscale d’activer MagicDNS et les certificats HTTPS.",
+  "4596168bc7c118c1": "L’adresse ne répond pas encore. Patientez une minute et vérifiez à nouveau la connexion.",
   "da863382293a2aab": "Cette adresse ne correspond pas à ce serveur. Demandez au propriétaire de la vérifier dans Tailscale.",
   "48d2dea0bd5c8f17": "Pas encore d’adresse. Exécutez la commande ci-dessus et réessayez.",
   "2094558cbaabd5f5": "Tailscale n’est pas prêt. Installez-le et connectez-vous sur cet ordinateur.",

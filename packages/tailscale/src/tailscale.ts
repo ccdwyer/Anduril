@@ -689,29 +689,30 @@ export const readTailscaleServeRoutesTo = (target: {
 
 /** Only the machine's own root proxy may receive a worker credential. A matching
  * port alone also matches subpaths, TCP forwards and other Tailscale services. */
-export const readTailscaleRootPort = (name: string, target: string) =>
+export const readTailscaleRootPorts = (
+  name: string,
+  target: { readonly host: string; readonly port: number },
+) =>
   readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
     Effect.map((raw) => {
       const status = decodeTailscaleServeStatusJson(raw);
       if (Option.isNone(status)) return "unavailable" as const;
       const matches: number[] = [];
-      let occupied = false;
+      let shadowed = false;
       for (const [key, site] of Object.entries(status.value?.Web ?? {})) {
         const root = site.Handlers?.["/"];
         if (!root || !key.startsWith(name + ":")) continue;
         const port = Number(key.slice(name.length + 1));
         if (!Number.isInteger(port) || port < 1 || port > 65535 || key !== name + ":" + port)
           continue;
-        if (
-          root.Proxy &&
-          expandProxy(root.Proxy).replace(/\/$/u, "") === target &&
-          Object.keys(site.Handlers ?? {}).length === 1
-        )
-          matches.push(port);
-        else occupied = true;
+        if (!root.Proxy || !reachesTarget(expandProxy(root.Proxy), target)) continue;
+        if (Object.keys(site.Handlers ?? {}).length === 1) matches.push(port);
+        else shadowed = true;
       }
-      if (matches.length === 1) return matches[0]!;
-      return occupied || matches.length ? ("different" as const) : ("missing" as const);
+      if (!matches.length) return shadowed ? ("different" as const) : ("missing" as const);
+      return matches.sort((a, b) =>
+        a === DEFAULT_TAILSCALE_SERVE_PORT ? -1 : b === DEFAULT_TAILSCALE_SERVE_PORT ? 1 : a - b,
+      );
     }),
   );
 
@@ -945,12 +946,13 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   return configured.published;
 });
 
-export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
-  function* (input: {
-    readonly baseUrl: string;
-    readonly environmentId: string;
-    readonly timeout?: Duration.Input;
-  }) {
+interface TailscaleEndpointInput {
+  readonly baseUrl: string;
+  readonly environmentId: string;
+  readonly timeout?: Duration.Input;
+}
+export const checkTailscaleHttpsEndpoint = Effect.fn("tailscale.checkTailscaleHttpsEndpoint")(
+  function* (input: TailscaleEndpointInput) {
     const client = yield* HttpClient.HttpClient;
     const descriptor = yield* Effect.gen(function* () {
       const url = new URL("/.well-known/t3/environment", input.baseUrl);
@@ -964,7 +966,13 @@ export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHt
       Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT),
     );
 
-    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId;
+    if (Option.isNone(descriptor)) return "unanswered" as const;
+    return descriptor.value.environmentId === input.environmentId
+      ? ("verified" as const)
+      : ("different" as const);
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => "unanswered" as const),
 );
+
+export const probeTailscaleHttpsEndpoint = (input: TailscaleEndpointInput) =>
+  checkTailscaleHttpsEndpoint(input).pipe(Effect.map((result) => result === "verified"));

@@ -201,6 +201,7 @@ const WorkerAddressProblem = Schema.Literals([
   "unavailable",
   "disabled",
   "missing",
+  "starting",
   "different",
 ]);
 export const WorkerAddress = Schema.Union([

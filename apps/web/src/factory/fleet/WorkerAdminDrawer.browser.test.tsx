@@ -50,7 +50,11 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     const now = 1_750_000_000_000;
     using _clock = fakeTimers({ now });
     const origin = "https://shop.example.ts.net:9443";
-    const check = vi.fn().mockResolvedValueOnce("different").mockResolvedValue({ origin });
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce("starting")
+      .mockResolvedValueOnce("different")
+      .mockResolvedValue({ origin });
     const receipt = {
       worker: {
         ...sampleWorker,
@@ -88,6 +92,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     const button = screen.getByRole("button", { name: "Check connection" });
     expect(check).not.toHaveBeenCalled();
     await expect.element(add).toBeDisabled();
+    await userEvent.click(button);
+    await expect.element(screen.getByText(/isn’t answering yet/)).toBeVisible();
+    await expect.element(add).toBeDisabled();
+    await expect.element(retry).toBeDisabled();
     await userEvent.click(button);
     await expect.element(screen.getByText(/doesn’t match this server/)).toBeVisible();
     await expect.element(add).toBeDisabled();
