@@ -3773,6 +3773,7 @@
   "309c378adb33a556": "Un propietario u operador del proyecto puede elegir Reanudar en Conexiones → Trabajadores → Este servidor.",
   "4a25f32f0c994efa": "Las comprobaciones remotas no están disponibles, así que esta compilación no se puede verificar hasta que vuelva un trabajador.",
   "ce2d651d470a534f": "Pide a un operador del proyecto que revise Conexiones → Trabajadores.",
+  "187384086b997234": "La compilación se detuvo. Revisa el flujo de trabajo y los posibles cargos y envía una nueva solicitud.",
   "f75f66bfc1fc949a": "El agente se detuvo sin guardar cambios.",
   "e14a46977af9e10f": "Nota del agente:",
   "ee80fdf23e62a5c8": "Abre la solicitud y elige «Modificar la especificación» para cambiar primero la solicitud o la comprobación.",

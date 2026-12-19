@@ -78,6 +78,7 @@ export function FeatureTickets({
   }
   function status(t: FactoryFeatureProgress["tickets"][number]) {
     const step = t.waitingFor?.map(title).join(", ") ?? "";
+    if (operation.stoppedStartAction && t.state !== "verified") return gt`Stopped`;
     switch (t.state) {
       case "waiting":
         return gt`Waiting for ${{ step }}`;
@@ -198,7 +199,7 @@ export function FeatureTickets({
           </li>
         ))}
       </ul>
-      {notice && <p className="wrap-anywhere">{guidance()}</p>}
+      {notice && !operation.stoppedStartAction && <p className="wrap-anywhere">{guidance()}</p>}
       {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
     </section>
   );

@@ -1,5 +1,6 @@
 import {
   CHAT_RELEASE_DECISION_SUFFIX,
+  WorkflowDefId,
   FactoryIntakeError,
   FactoryFeatureProgress,
   type FactoryRunId,
@@ -10,6 +11,7 @@ import {
   type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -17,6 +19,7 @@ import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import { REVIEW_SWITCH_UNREADABLE } from "../../execution/BuildsSwitch.ts";
 import { REVIEW_STARTED } from "../../execution/ReviewOutcome.ts";
+import type { WorkflowExecutionDelegate } from "../../workflows/WorkflowStarterPort.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import {
   readBudgetReservation,
@@ -52,6 +55,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   items: readonly Pick<FactoryWorkItem, "workItemId" | "projectId">[],
   viewer?: SteeringAuthorId,
   approvalRoles: readonly (readonly [ProjectId, FactoryProjectRole | ""])[] = [],
+  resolveWorkflow?: WorkflowExecutionDelegate["resolveEffectiveVersion"],
 ) {
   const scoped =
     projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
@@ -76,6 +80,23 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       ELSE COALESCE(f.notice,f.failure,f.overlap) END))
     FROM factory_feature_runs f WHERE f.active_run_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id AND f.retired=0 AND f.restart_key IS NULL)`
     : sql`NULL`;
+  // A feature's parent waits without an interpreter while tickets run. Only a
+  // permanent refusal of the current revision counts, never a pending child claim.
+  const ticketRefused = tables.some((row) => row.name === "factory_feature_runs")
+    ? sql`(s.status='pending' AND EXISTS (
+      SELECT 1 FROM factory_feature_runs f JOIN json_each(f.progress_json) t
+      JOIN factory_feature_children child ON child.feature_id=f.feature_id
+        AND child.ticket_id=t.value->>'id' AND child.revision=t.value->>'revision'
+      JOIN factory_workflow_starter_runs cs ON cs.idempotency_key=child.child_key
+        AND cs.project_id=f.project_id AND cs.workflow_name=child.workflow_name
+      WHERE f.active_run_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id
+        AND f.retired=0 AND f.restart_key IS NULL AND f.ready_head IS NULL
+        AND child.status='failed' AND cs.status='failed' AND cs.output_json IS NULL
+        AND t.value->>'state'='failed'
+        AND NOT EXISTS (SELECT 1 FROM json_each(f.progress_json) sibling
+          WHERE sibling.value->>'state' IN ('building','unknown','queued'))
+    ))`
+    : sql`FALSE`;
   const hasCoordinator = tables.some((row) => row.name === "factory_requests");
   const mode = yield* readInstalledControlMode(sql).pipe(Effect.mapError(storeError));
   const stepsLeft = yield* stepsLeftAfterPr(sql).pipe(Effect.mapError(storeError));
@@ -240,6 +261,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       FactoryWorkItemOperation,
       "workerPaused" | "stepsLeftAfterPr" | "deferral" | "kindEditable"
     > & {
+      refused: "retry" | "resubmit" | "ticket" | null;
+      workflowDigest: string | null;
       featureJson: string | null;
       workerPaused: number | null;
       kindEditable: number | null;
@@ -252,7 +275,15 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
-      ${progress} AS featureJson,
+      ${progress} AS featureJson, c.workflow_digest AS workflowDigest,
+      CASE WHEN w.source='manual' AND w.workflow_run_id IS NULL AND c.status='running'
+        AND c.pending_delivery IS NULL AND c.pr_number IS NULL
+        AND (r.status IS NULL OR r.status='running') AND (j.status IS NULL OR j.status NOT IN ('pending','running'))
+        THEN CASE
+          WHEN ${ticketRefused} THEN 'ticket'
+          WHEN o.status='failed' AND s.output_json IS NULL AND s.status IN ('pending','failed')
+            THEN CASE WHEN s.status='failed' AND r.run_id IS NOT NULL THEN 'resubmit' ELSE 'retry' END
+        END END AS refused,
       w.work_item_id AS workItemId, w.project_id AS projectId,
       COALESCE(c.request_id,t.thread_id,${heldRequest}) AS requestId, t.thread_id AS chatId,
       COALESCE(c.workflow_id,o.workflow_name) AS workflow,
@@ -274,10 +305,11 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         THEN 'retry_pending' ELSE o.status END AS intake,
       CASE WHEN o.status IN ('claimed','failed') AND (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
-        THEN o.last_error END AS startError, COALESCE(o.attempts,0) AS attempts,
+        THEN COALESCE(o.last_error, CASE WHEN o.status='failed' THEN s.error_message END) END AS startError, COALESCE(o.attempts,0) AS attempts,
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
-        THEN CASE WHEN o.status='failed' THEN 'start'
+        THEN CASE WHEN s.status='failed' AND s.output_json IS NULL AND r.status IN ('running','waiting_approval') THEN NULL
+          WHEN o.status='failed' THEN 'start'
           WHEN o.status='dispatched' AND s.status='failed' THEN CASE WHEN (SELECT pr.pr_number
             FROM factory_execution_correlations pr
             WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
@@ -429,12 +461,29 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     LEFT JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
     WHERE (w.work_item_id,w.project_id) IN (SELECT value->>0,value->>1 FROM json_each(${ids}))
   `.pipe(Effect.mapError(storeError));
-  // Only a recorded budget refusal warrants a live ledger read. Keep other turns' IDs private.
+  // Only recorded refusals need a live workflow or budget lookup.
   return yield* Effect.forEach(
     rows,
-    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, ...op }) {
+    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, refused, workflowDigest, ...op }) {
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
+      if (refused && !op.dispatchHold && !op.budgetHold) {
+        // Ticket prerequisites and access can be repaired in place. Only a changed
+        // effective workflow rules out rebuilding the ticket under this approval.
+        if (op.feature) {
+          if (refused !== "ticket" || !resolveWorkflow || !op.workflow || !workflowDigest)
+            return op;
+          const active = yield* resolveWorkflow(op.projectId, WorkflowDefId.make(op.workflow)).pipe(
+            Effect.orElseSucceed(() => Option.none()),
+          );
+          if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
+          op.startError = null;
+        }
+        op.stoppedStartAction = !op.feature && refused === "retry" ? "retry" : "resubmit";
+        op.run = "failed";
+        op.execution = "failed";
+        if (op.stoppedStartAction === "resubmit") op.restartable = null;
+      }
       if (!budgetRetryRun || !op.requestId || op.budgetHold) return op;
       const [scope] = yield* sql<{
         projectCap: number;
