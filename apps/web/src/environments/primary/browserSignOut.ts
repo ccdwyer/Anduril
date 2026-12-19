@@ -1,5 +1,7 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
 import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
@@ -8,28 +10,37 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentSessionId } from "../../state/session";
+import { fetchSessionState } from "./auth";
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 
 const channelName = (sessionId: string) => `anduril:browser-sign-out:${sessionId}`;
+
+export async function browserSignOutPath<E>(
+  clearCache: Effect.Effect<void, E>,
+  clearDrafts: Effect.Effect<void, E>,
+) {
+  const result = await Effect.all([Effect.exit(clearCache), Effect.exit(clearDrafts)], {
+    concurrency: "unbounded",
+  }).pipe(Effect.timeout("5 seconds"), Effect.runPromiseExit);
+  return Exit.isSuccess(result) && result.value.every(Exit.isSuccess)
+    ? "/pair"
+    : "/pair?cleanup=incomplete";
+}
 
 let leaving = false;
 async function leave(environmentId: EnvironmentId) {
   if (leaving) return;
   leaving = true;
-  const clear = Effect.gen(function* () {
-    const cache = yield* Persistence.EnvironmentCacheStore;
-    const owned = yield* Persistence.EnvironmentOwnedDataCleanup;
-    yield* Effect.all([cache.clear(environmentId), owned.clear(environmentId)], {
-      concurrency: "unbounded",
-    });
-  });
-  await AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime).pipe(
-    Effect.flatMap((context) => Effect.provide(clear, context)),
-    Effect.timeout("5 seconds"),
-    Effect.ignore,
-    Effect.runPromise,
+  const runtime = AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime);
+  const path = await browserSignOutPath(
+    Effect.flatMap(runtime, (context) =>
+      Context.get(context, Persistence.EnvironmentCacheStore).clear(environmentId),
+    ),
+    Effect.flatMap(runtime, (context) =>
+      Context.get(context, Persistence.EnvironmentOwnedDataCleanup).clear(environmentId),
+    ),
   );
-  window.location.replace("/pair");
+  window.location.replace(path);
 }
 
 export function useBrowserSignOut(environmentId: EnvironmentId | null) {
@@ -46,15 +57,22 @@ export function useBrowserSignOut(environmentId: EnvironmentId | null) {
 export async function signOutBrowser(
   environmentId: EnvironmentId,
   expectedSessionId: AuthSessionId,
+  leavePage = leave,
 ) {
-  await runPrimaryHttp(
-    PrimaryEnvironmentHttpClient.pipe(
-      Effect.flatMap((client) => client.auth.signOutBrowser({ payload: { expectedSessionId } })),
-    ),
-  );
+  try {
+    await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.signOutBrowser({ payload: { expectedSessionId } })),
+      ),
+    );
+  } catch (error) {
+    const session = await fetchSessionState();
+    if (session.authenticated && (!session.sessionId || session.sessionId === expectedSessionId))
+      throw error;
+  }
   const channel = new BroadcastChannel(channelName(expectedSessionId));
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin.
   channel.postMessage("signed-out");
   channel.close();
-  await leave(environmentId);
+  await leavePage(environmentId);
 }
