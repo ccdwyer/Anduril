@@ -3795,6 +3795,8 @@
   "309c378adb33a556": "Un propriétaire ou un opérateur du projet peut choisir Reprendre dans Connexions → Workers → Ce serveur.",
   "4a25f32f0c994efa": "Les vérifications à distance sont indisponibles : ce build ne pourra pas être vérifié avant le retour d’un worker.",
   "ce2d651d470a534f": "Demandez à un opérateur du projet de vérifier Connexions → Workers.",
+  "f3b1e536d34abeae": "Restaurez la version précédente du workflow pour conserver les tickets terminés ou envoyez une nouvelle demande.",
+  "258da447bc7ad9c5": "Demandez à un propriétaire du projet de restaurer la version précédente du workflow pour conserver les tickets terminés.",
   "187384086b997234": "La compilation s’est arrêtée. Vérifiez le processus et les frais éventuels, puis envoyez une nouvelle demande.",
   "f75f66bfc1fc949a": "L’agent s’est arrêté sans enregistrer de modification.",
   "e14a46977af9e10f": "Note de l’agent :",

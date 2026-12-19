@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
+import { featureParentRecovery } from "../../features/FeatureRecovery.ts";
 import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import type { WorkflowExecutionDelegate } from "../../workflows/WorkflowStarterPort.ts";
@@ -54,6 +55,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   viewer?: SteeringAuthorId,
   approvalRoles: readonly (readonly [ProjectId, FactoryProjectRole | ""])[] = [],
   resolveWorkflow?: WorkflowExecutionDelegate["resolveEffectiveVersion"],
+  getVersion?: WorkflowExecutionDelegate["getVersion"],
 ) {
   const scoped =
     projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
@@ -71,7 +73,13 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
         'factory_feature_runs','factory_restore_recovery_state')
   `.pipe(Effect.mapError(storeError));
-  const progress = tables.some((row) => row.name === "factory_feature_runs")
+  const hasFeatures = tables.some((row) => row.name === "factory_feature_runs");
+  // Only unfinished starters reuse their key. A retry must never revive the retired parent under that key.
+  const featureParent = hasFeatures
+    ? sql`EXISTS(SELECT 1 FROM factory_feature_runs f WHERE f.project_id=w.project_id
+    AND f.request_id=w.request_id AND (f.retired=0 OR (s.status IN ('pending','running') AND f.active_run_id=s.run_id)))`
+    : sql`FALSE`;
+  const progress = hasFeatures
     ? sql`(SELECT json_object('id',f.feature_id,'generation',f.generation,'tickets',json(f.progress_json),
       'notice',json(CASE WHEN f.ready_head IS NOT NULL AND j.status IN ('failed','blocked') THEN json_object('code','verification')
       WHEN f.ready_head IS NOT NULL AND j.status='verified' AND json_extract(f.notice,'$.code')='checking' THEN NULL
@@ -80,7 +88,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     : sql`NULL`;
   // A feature's parent waits without an interpreter while tickets run. Only a
   // permanent refusal of the current revision counts, never a pending child claim.
-  const ticketRefused = tables.some((row) => row.name === "factory_feature_runs")
+  const ticketRefused = hasFeatures
     ? sql`(s.status='pending' AND EXISTS (
       SELECT 1 FROM factory_feature_runs f JOIN json_each(f.progress_json) t
       JOIN factory_feature_children child ON child.feature_id=f.feature_id
@@ -261,6 +269,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     > & {
       refused: "retry" | "resubmit" | "ticket" | null;
       workflowDigest: string | null;
+      workflowVersion: number | null;
       featureJson: string | null;
       workerPaused: number | null;
       kindEditable: number | null;
@@ -273,13 +282,13 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
-      ${progress} AS featureJson, c.workflow_digest AS workflowDigest,
+      ${progress} AS featureJson, c.workflow_digest AS workflowDigest,c.workflow_version AS workflowVersion,
       CASE WHEN w.source='manual' AND w.workflow_run_id IS NULL AND c.status='running'
         AND c.pending_delivery IS NULL AND c.pr_number IS NULL
         AND (r.status IS NULL OR r.status='running') AND (j.status IS NULL OR j.status NOT IN ('pending','running'))
         THEN CASE
           WHEN ${ticketRefused} THEN 'ticket'
-          WHEN o.status='failed' AND s.output_json IS NULL AND s.status IN ('pending','failed')
+          WHEN o.status='failed' AND NOT ${featureParent} AND s.output_json IS NULL AND s.status IN ('pending','failed')
             THEN CASE WHEN s.status='failed' AND r.run_id IS NOT NULL THEN 'resubmit' ELSE 'retry' END
         END END AS refused,
       w.work_item_id AS workItemId, w.project_id AS projectId,
@@ -307,11 +316,11 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
         THEN CASE WHEN s.status='failed' AND s.output_json IS NULL AND r.status IN ('running','waiting_approval') THEN NULL
-          WHEN o.status='failed' THEN 'start'
+          WHEN o.status='failed' AND NOT ${featureParent} THEN 'start'
           WHEN o.status='dispatched' AND s.status='failed' THEN CASE WHEN (SELECT pr.pr_number
             FROM factory_execution_correlations pr
             WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
-            THEN 'run' ELSE 'pull_request' END
+            THEN CASE WHEN NOT ${featureParent} THEN 'run' END ELSE 'pull_request' END
         END END AS restartable,
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)})) THEN 1 END
@@ -459,19 +468,52 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   // Only recorded refusals need a live workflow or budget lookup.
   return yield* Effect.forEach(
     rows,
-    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, refused, workflowDigest, ...op }) {
+    Effect.fnUntraced(function* ({
+      budgetRetryRun,
+      featureJson,
+      refused,
+      workflowDigest,
+      workflowVersion,
+      ...op
+    }) {
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
-      if (refused && !op.dispatchHold && !op.budgetHold) {
-        // Ticket prerequisites and access can be repaired in place. Only a changed
-        // effective workflow rules out rebuilding the ticket under this approval.
+      const parent =
+        op.feature && op.intake === "failed" && !op.dispatchHold && !op.budgetHold
+          ? yield* featureParentRecovery(sql, op.projectId, op.workItemId, resolveWorkflow)
+          : null;
+      if (parent === "retry") {
+        op.restartable = op.kindEditable ? "start" : null;
+        op.stoppedStartAction = "retry";
+        op.run = "failed";
+        op.execution = "failed";
+        return op;
+      }
+      if ((refused || parent === "workflow_changed") && !op.dispatchHold && !op.budgetHold) {
         if (op.feature) {
-          if (refused !== "ticket" || !resolveWorkflow || !op.workflow || !workflowDigest)
-            return op;
-          const active = yield* resolveWorkflow(op.projectId, WorkflowDefId.make(op.workflow)).pipe(
-            Effect.orElseSucceed(() => Option.none()),
-          );
-          if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
+          if (!op.workflow || !workflowDigest) return op;
+          // Prerequisites and access can be repaired under the same workflow.
+          if (parent !== "workflow_changed") {
+            if (refused !== "ticket" || !resolveWorkflow) return op;
+            const active = yield* resolveWorkflow(
+              op.projectId,
+              WorkflowDefId.make(op.workflow),
+            ).pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(active) || active.value.canonicalSha256 === workflowDigest) return op;
+          }
+          if (
+            getVersion &&
+            workflowVersion &&
+            op.feature.tickets.some((t) => t.state === "verified")
+          ) {
+            const saved = yield* getVersion(
+              op.projectId,
+              WorkflowDefId.make(op.workflow),
+              workflowVersion,
+            ).pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(saved) && saved.value.canonicalSha256 === workflowDigest)
+              op.restoreWorkflow = op.kindEditable ? "owner" : "ask";
+          }
           op.startError = null;
         }
         op.stoppedStartAction = !op.feature && refused === "retry" ? "retry" : "resubmit";

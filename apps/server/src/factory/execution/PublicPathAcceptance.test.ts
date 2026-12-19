@@ -7118,3 +7118,294 @@ it.live.each(["web", "phone"] as const)(
       assert.isEmpty(board.operations ?? []);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
+
+it.live("keeps paid tickets after restoring the original workflow", ({ task }) =>
+  Effect.gen(function* () {
+    const { admin, pm, server, submit, published } = yield* setup("feature-budget", task.meta);
+    const cap = (turns: number) =>
+      admin["factory.org.setBudgetCap"]({
+        projectId,
+        scopeKind: "project",
+        scopeId: TrimmedNonEmptyString.make(projectId),
+        cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(turns) },
+      });
+    yield* cap(2);
+    const { accepted } = yield* submit("Secure checkout");
+    const workItemId = accepted.workItem.workItemId;
+    const board = admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)));
+    const progress = (state: string) =>
+      board.pipe(
+        Effect.repeat({
+          until: (op) =>
+            op?.feature?.tickets.filter((t) => t.state === "verified").length === 2 &&
+            op.feature.tickets.some((t) => t.state === state),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No stream reports feature ticket progress.
+          schedule: Schedule.spaced("500 millis"),
+          times: 100,
+        }),
+      );
+    const first = yield* progress("budget");
+    assert.isDefined(first?.feature);
+    const charges = () => {
+      const db = new NodeSqlite.DatabaseSync(
+        NodePath.join(server.home, "userdata", "statev2.sqlite"),
+        { readOnly: true },
+      );
+      try {
+        return db
+          .prepare(
+            "SELECT dispatch_id,cost_usd FROM factory_dispatch_outbox WHERE settled_at_ms IS NOT NULL AND cost_usd>0 ORDER BY dispatch_id",
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    const paid = charges();
+    assert.lengthOf(paid, 2);
+    const next = yield* prepareRevision(admin, published.definition, 2, "Updated workflow");
+    const warning = yield* Effect.flip(admin["factory.authoring.publishDraft"](next.publish));
+    if (warning._tag !== "FactoryAuthoringError") return assert.fail(warning.message);
+    assert.strictEqual(warning.reason, "running_features");
+    assert.isDefined(warning.runningFeatures);
+    assert.deepStrictEqual(
+      warning.runningFeatures.map((f) => f.title),
+      [accepted.workItem.redactedSummary],
+    );
+    yield* admin["factory.authoring.publishDraft"]({
+      ...next.publish,
+      confirmedFeatures: warning.runningFeatures.map((f) => f.key),
+    });
+    yield* cap(10);
+    const stopped = yield* progress("failed");
+    assert.strictEqual(stopped?.stoppedStartAction, "resubmit");
+    assert.strictEqual(stopped?.restoreWorkflow, "owner");
+    const member = yield* pm["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(member.operations?.[0]?.restoreWorkflow, "ask");
+    const ticketId = stopped?.feature?.tickets.find((t) => t.state === "failed")?.id;
+    assert.isDefined(ticketId);
+    yield* admin["factory.authoring.rollbackVersion"]({
+      projectId,
+      workflowId: published.definition.workflowId,
+      expectedActiveVersion: 3,
+      targetVersion: 1,
+      reason: "Restore the approved feature",
+    });
+    const restored = yield* board;
+    assert.isUndefined(restored?.stoppedStartAction);
+    assert.isTrue(restored?.feature?.canRebuild);
+    yield* admin["factory.intake.restartWorkItem"]({
+      projectId,
+      workItemId,
+      feature: { id: first.feature.id, generation: first.feature.generation, ticketId },
+    });
+    yield* waitForCommit(server.home, "intake", workItemId);
+    assert.deepEqual(
+      server
+        .providerReceipts()
+        .map((r) => r.criterionId.split(":").at(-1))
+        .toSorted(),
+      ["A", "B", "C"],
+    );
+    const final = charges();
+    assert.lengthOf(final, 3);
+    assert.deepEqual(
+      final.filter((row) => paid.some((p) => p.dispatch_id === row.dispatch_id)),
+      paid,
+    );
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["before", "after"] as const)(
+  "revives the same exhausted feature parent %s integration",
+  (stage, { task }) =>
+    Effect.gen(function* () {
+      const before = stage === "before";
+      const { server, submit, admin, pm, requestId, published } = yield* setup(
+        before ? "feature-conflict" : "feature-budget",
+        task.meta,
+      );
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new NodeSqlite.DatabaseSync(NodePath.join(server.home, "userdata", "statev2.sqlite"), {
+              timeout: 5000,
+            }),
+        ),
+        (db) => Effect.sync(() => db.close()),
+      );
+      db.exec(`CREATE TRIGGER fail_parent AFTER UPDATE OF ${before ? "failure" : "ready_head"} ON factory_feature_runs
+      WHEN ${before ? "NEW.failure IS NOT NULL" : "NEW.ready_head IS NOT NULL"}
+      BEGIN UPDATE factory_intake_outbox SET status='failed',attempts=5,last_error='Receipt storage unavailable'
+      WHERE idempotency_key=(SELECT idempotency_key FROM factory_workflow_starter_runs WHERE run_id=NEW.active_run_id); END`);
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      yield* waitForCommit(server.home, "intake", workItemId);
+      db.exec("DROP TRIGGER fail_parent");
+      const identity = () =>
+        db
+          .prepare(
+            "SELECT o.idempotency_key,o.outbox_id,f.active_run_id FROM factory_intake_outbox o JOIN factory_workflow_starter_runs s ON s.idempotency_key=o.idempotency_key JOIN factory_feature_runs f ON f.active_run_id=s.run_id WHERE o.work_item_id=?",
+          )
+          .get(workItemId);
+      const original = identity();
+      assert.isDefined(original);
+      const board = (client: typeof admin) =>
+        client["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+          Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)),
+        );
+      let currentOwner = admin;
+      const restart = { projectId, workItemId };
+      const stopped = yield* board(admin).pipe(
+        Effect.repeat({
+          until: (o) => o?.stoppedStartAction === "retry",
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The scheduler releases its advance hold after writing progress.
+          schedule: Schedule.spaced("250 millis"),
+          times: 20,
+        }),
+      );
+      assert.deepInclude(stopped, {
+        intake: "failed",
+        restartable: "start",
+        stoppedStartAction: "retry",
+        execution: "failed",
+      });
+      assert.isDefined(stopped?.feature);
+      assert.isUndefined(stopped.feature.canRebuild);
+      assert.deepInclude(yield* board(pm), { restartable: null, stoppedStartAction: "retry" });
+      assert.isTrue(yield* Effect.isFailure(pm["factory.intake.restartWorkItem"](restart)));
+      const rebuild = {
+        ...restart,
+        feature: { id: stopped.feature.id, generation: stopped.feature.generation, ticketId: "C" },
+      };
+      if (before)
+        assert.isTrue(yield* Effect.isFailure(admin["factory.intake.restartWorkItem"](rebuild)));
+      if (!before) {
+        const refused = Effect.gen(function* () {
+          assert.isNull((yield* board(admin))?.restartable);
+          const error = yield* Effect.flip(admin["factory.intake.restartWorkItem"](restart));
+          assert.strictEqual(error._tag, "FactoryIntakeError");
+          assert.deepEqual(identity(), original);
+        });
+        db.exec(
+          "INSERT INTO factory_feature_advance_holds SELECT feature_id,'owner',9000000000000,0 FROM factory_feature_runs",
+        );
+        yield* refused;
+        db.exec("DELETE FROM factory_feature_advance_holds WHERE holder='owner'");
+        for (const state of ["building", "unknown", "queued"]) {
+          db.prepare(
+            "UPDATE factory_feature_runs SET progress_json=json_set(progress_json,'$[0].state',?)",
+          ).run(state);
+          yield* refused;
+        }
+        db.exec(
+          "UPDATE factory_feature_runs SET progress_json=json_set(progress_json,'$[0].state','verified')",
+        );
+        for (const field of ["pmActorId", "specId", "criteriaHash", "intentRevision"]) {
+          db.exec("CREATE TEMP TABLE saved AS SELECT payload_json FROM factory_intake_outbox");
+          db.prepare(
+            "UPDATE factory_intake_outbox SET payload_json=json_set(payload_json,?,'stale')",
+          ).run("$." + field);
+          yield* refused;
+          db.exec(
+            "UPDATE factory_intake_outbox SET payload_json=(SELECT payload_json FROM saved); DROP TABLE saved",
+          );
+        }
+        db.exec("UPDATE factory_dispatch_outbox SET debit_pending=1");
+        yield* refused;
+        db.exec(
+          "UPDATE factory_dispatch_outbox SET debit_pending=0; CREATE TEMP TABLE settlements AS SELECT dispatch_id,settled_at_ms FROM factory_dispatch_outbox; UPDATE factory_dispatch_outbox SET settled_at_ms=NULL",
+        );
+        yield* refused;
+        db.exec(
+          "UPDATE factory_dispatch_outbox AS d SET settled_at_ms=(SELECT settled_at_ms FROM settlements s WHERE d.dispatch_id=s.dispatch_id)",
+        );
+        yield* publishVersion(admin, published.definition, 2);
+        assert.deepInclude(yield* board(admin), {
+          stoppedStartAction: "resubmit",
+          restoreWorkflow: "owner",
+        });
+        assert.deepInclude(yield* board(pm), {
+          stoppedStartAction: "resubmit",
+          restoreWorkflow: "ask",
+        });
+        db.exec("UPDATE factory_dispatch_outbox SET debit_pending=1");
+        assert.isUndefined((yield* board(admin))?.stoppedStartAction);
+        db.exec("UPDATE factory_dispatch_outbox SET debit_pending=0");
+        yield* refused;
+        yield* admin["factory.authoring.rollbackVersion"]({
+          projectId,
+          workflowId: published.definition.workflowId,
+          expectedActiveVersion: 3,
+          targetVersion: 1,
+          reason: "Restore the approved version",
+        });
+        assert.deepInclude(yield* board(admin), {
+          restartable: "start",
+          stoppedStartAction: "retry",
+        });
+        const checkBlocked = Effect.fn("test.checkBlocked")(function* (client: typeof admin) {
+          const error = yield* Effect.flip(client["factory.intake.restartWorkItem"](restart));
+          assert.strictEqual(error._tag, "FactoryIntakeError");
+          const op = yield* board(client);
+          assert.isNull(op?.restartable);
+          assert.isUndefined(op?.stoppedStartAction);
+          assert.deepEqual(
+            db
+              .prepare("SELECT attempts FROM factory_intake_outbox WHERE work_item_id=?")
+              .get(workItemId)?.attempts,
+            5,
+          );
+        });
+        yield* admin["factory.steering.setControl"]({ mode: "freeze", reason: "Hold new builds" });
+        yield* checkBlocked(admin);
+        yield* admin["factory.steering.setControl"]({ mode: "open", reason: "Resume builds" });
+        const off = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
+        yield* checkBlocked((yield* connect(off, owner)).client);
+        const on = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" });
+        currentOwner = (yield* connect(on, owner)).client;
+      }
+      const attempts = yield* Effect.forEach(
+        [1, 2],
+        () => Effect.result(currentOwner["factory.intake.restartWorkItem"](restart)),
+        { concurrency: "unbounded" },
+      );
+      assert.sameMembers(
+        attempts.map((a) => a._tag),
+        ["Success", "Failure"],
+      );
+      if (before) {
+        const revived = yield* board(currentOwner).pipe(
+          Effect.repeat({
+            until: (o) => !!o?.feature?.canRebuild,
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No stream reports rebuild availability.
+            schedule: Schedule.spaced("250 millis"),
+            times: 32,
+          }),
+        );
+        assert.isTrue(revived?.feature?.canRebuild);
+        yield* currentOwner["factory.intake.restartWorkItem"](rebuild);
+      }
+      yield* waitForCommit(server.home, "intake", workItemId);
+      assert.strictEqual((yield* board(currentOwner))?.intake, "dispatched");
+      assert.deepEqual(identity(), original);
+      assert.deepEqual(
+        server
+          .providerReceipts()
+          .map((r) => r.criterionId.split(":").at(-1))
+          .toSorted(),
+        before ? ["A", "C", "C"] : ["A", "B", "C"],
+      );
+      assert.strictEqual(
+        (yield* currentOwner["factory.execution.getCorrelation"]({ requestId })).correlation
+          .outerRunId,
+        original.active_run_id,
+      );
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
