@@ -1428,7 +1428,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
     );
   // A build kept from an earlier run of this head and these settings stands in for a new one.
-  const keptAt = NodePath.join(toolCacheDir ?? home, projectKey, "builds", platform);
+  const keptAt = NodePath.join(NodePath.dirname(cacheDir), "builds", platform);
   const reuseKey =
     reuse && toolCacheDir
       ? mobileBuildReuseKey({

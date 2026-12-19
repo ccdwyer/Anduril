@@ -757,12 +757,22 @@ const mobileArtifactDigest = async (path: string): Promise<string> => {
   const walk = async (current: string, relative: string): Promise<void> => {
     const stat = await NodeFS.promises.lstat(current);
     if (stat.isSymbolicLink()) {
-      hash.update(`link\0${relative}\0${await NodeFS.promises.readlink(current)}\0`);
+      const link = await NodeFS.promises.readlink(current);
+      // A framework's relative links must still resolve inside the bundle after it moves.
+      if (
+        !relative ||
+        NodePath.isAbsolute(link) ||
+        !isInside(path, NodePath.resolve(NodePath.dirname(current), link)) ||
+        !isInside(path, await NodeFS.promises.realpath(current))
+      )
+        throw new Error("Unsafe app bundle link");
+      hash.update(`link\0${relative}\0${link}\0`);
     } else if (stat.isDirectory()) {
       hash.update(`dir\0${relative}\0`);
       const names = (await NodeFS.promises.readdir(current)).toSorted();
       for (const name of names) await walk(NodePath.join(current, name), `${relative}/${name}`);
     } else {
+      if (!stat.isFile()) throw new Error("Unsupported app bundle entry");
       hash.update(`file\0${relative}\0${stat.mode & 0o111 ? "x" : "-"}\0${stat.size}\0`);
       hash.update(await NodeFS.promises.readFile(current));
     }
@@ -779,6 +789,7 @@ export const restoreReusableBuild = async (
   root: string,
 ): Promise<boolean> => {
   try {
+    if ((await NodeFS.promises.realpath(kept)) !== kept) return false;
     await ensureCandidateDirectory(root, NodePath.dirname(target));
   } catch {
     return false;
@@ -799,22 +810,34 @@ export const restoreReusableBuild = async (
 
 /** Keeps a finished build for reuse; returns its digest, or null if it could not be kept. */
 export const keepReusableBuild = async (artifact: string, kept: string): Promise<string | null> => {
+  const parent = NodePath.dirname(kept);
+  let staging: string | undefined;
   try {
-    await NodeFS.promises.rm(kept, { recursive: true, force: true });
-    await NodeFS.promises.mkdir(NodePath.dirname(kept), { recursive: true });
-    await NodeFS.promises.cp(artifact, kept, {
+    await ensureCandidateDirectory(NodePath.dirname(parent), parent);
+    const made = await mobileArtifactDigest(artifact);
+    staging = await NodeFS.promises.mkdtemp(NodePath.join(parent, ".stage-"));
+    const next = NodePath.join(staging, "next");
+    await NodeFS.promises.cp(artifact, next, {
       recursive: true,
       verbatimSymlinks: true,
       mode: NodeFS.constants.COPYFILE_FICLONE,
     });
-    const [made, copy] = await Promise.all([
-      mobileArtifactDigest(artifact),
-      mobileArtifactDigest(kept),
-    ]);
-    if (made === copy) return made;
-  } catch {}
-  await NodeFS.promises.rm(kept, { recursive: true, force: true }).catch(() => undefined);
-  return null;
+    if (made !== (await mobileArtifactDigest(next))) return null;
+    // Move the old tree as a unit. A concurrent reader can miss, but writers never merge trees.
+    await ensureCandidateDirectory(NodePath.dirname(parent), parent);
+    await NodeFS.promises
+      .rename(kept, NodePath.join(staging, "previous"))
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    await NodeFS.promises.rename(next, kept);
+    return made;
+  } catch {
+    return null;
+  } finally {
+    if (staging && (await NodeFS.promises.realpath(staging).catch(() => null)) === staging)
+      await NodeFS.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+  }
 };
 
 /** The kept build's log, and a line saying this run reused it. */
