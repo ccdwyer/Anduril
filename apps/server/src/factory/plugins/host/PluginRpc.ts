@@ -219,6 +219,7 @@ const make = Effect.gen(function* () {
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const constructedRegistry = yield* Effect.serviceOption(ProviderRegistry);
+  const scope = yield* Effect.scope;
   const constructedQueue = yield* Effect.serviceOption(QueueClient);
 
   const offeredBuilder = Effect.fn("PluginRpc.offeredBuilder")(function* ({
@@ -948,46 +949,52 @@ const make = Effect.gen(function* () {
         reason: "invalid_config",
         message: "Someone changed this switch first. Refresh project setup and try again.",
       });
-      // Queued remote work nobody has claimed yet is cancelled once the switch has committed, so
-      // switching back on never revives it. Best effort: the queue may be another database, and a
-      // worker's pull refuses anything left. Jobs already running are left to finish.
       const queue = Option.getOrElse(
         Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
         () => sql,
       );
-      // A crash may have left recorded jobs waiting. Drain only those IDs before
-      // enabling, outside the state transaction. The version check fences stale saves.
+      // The saved off switch is the durable instruction to drain its queue. A late
+      // snapshot must never cancel work submitted after another save turned builds on.
+      const drain = Effect.fn("PluginRpc.drainWaitingBuilds")(
+        function* (server: boolean, version: number | null) {
+          const ids = yield* queuedBuildIds(server ? null : input.projectId);
+          const state = yield* readBuildsState(sql, input.projectId);
+          const current = server ? state.server : state.project;
+          if (current?.enabled || (current?.updatedAtMs ?? null) !== version) return;
+          yield* recordBuildsCancellations(
+            sql,
+            ids,
+            server ? "server_not_allowed" : "project_off",
+            yield* Clock.currentTimeMillis,
+          );
+          if (ids.length) yield* cancelQueuedBuilds(ids);
+        },
+        Effect.provideService(SqlClient.SqlClient, queue),
+        Effect.timeout("2 seconds"),
+      );
       const enablingServer = input.scope === "server" ? input.allowed : input.allowServer;
       if (enablingServer || (input.scope === "project" && input.enabled)) {
         yield* Effect.gen(function* () {
-          const waiting = yield* queuedBuildIds(enablingServer ? null : input.projectId);
-          for (let i = 0; i < waiting.length; i += 500) {
-            const recorded = yield* sql<{
-              job_id: string;
-            }>`SELECT job_id FROM factory_builds_cancelled_jobs WHERE job_id IN ${sql.in(waiting.slice(i, i + 500))}`;
-            if (recorded.length) yield* cancelQueuedBuilds(recorded.map((row) => row.job_id));
-          }
+          const state = yield* readBuildsState(sql, input.projectId);
+          if (enablingServer && !state.server?.enabled)
+            yield* drain(true, state.server?.updatedAtMs ?? null);
+          else if (input.scope === "project" && input.enabled && !state.project?.enabled)
+            yield* drain(false, state.project?.updatedAtMs ?? null);
         }).pipe(
-          Effect.provideService(SqlClient.SqlClient, queue),
-          Effect.timeout("2 seconds"),
           Effect.tapError((cause) =>
-            Effect.logWarning("Could not clear cancelled builds", { cause }),
+            Effect.logWarning("Could not clear waiting builds", { cause }),
           ),
           Effect.mapError(
             () =>
               new FactoryPluginError({
                 reason: "store",
-                message:
-                  "Could not clear cancelled builds. Check the queue connection and try again.",
+                message: "Builds are still off. Check the job queue connection and try again.",
               }),
           ),
         );
       }
-      let cancel: {
-        projectId: ProjectId | null;
-        reason: "server_not_allowed" | "project_off";
-      } | null = null;
       const write = Effect.gen(function* () {
+        let cleanup;
         const before = yield* readBuildsState(sql, input.projectId);
         const nowMs = yield* Clock.currentTimeMillis;
         if (wantsServer) {
@@ -1004,7 +1011,7 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
-          if (!allowed) cancel = { projectId: null, reason: "server_not_allowed" };
+          if (!allowed) cleanup = drain(true, saved.updatedAtMs);
           if (before.server?.enabled !== allowed)
             yield* auditBuilds({
               actorId,
@@ -1027,8 +1034,7 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
-          if (!input.enabled && !cancel)
-            cancel = { projectId: input.projectId, reason: "project_off" };
+          if (!input.enabled) cleanup = drain(false, saved.updatedAtMs);
           if (before.project?.enabled !== input.enabled)
             yield* auditBuilds({
               actorId,
@@ -1040,19 +1046,9 @@ const make = Effect.gen(function* () {
               atMs: saved.updatedAtMs,
             });
         }
-        const ids = cancel
-          ? yield* queuedBuildIds(cancel.projectId).pipe(
-              Effect.provideService(SqlClient.SqlClient, queue),
-              Effect.timeout("2 seconds"),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Could not list waiting builds", { cause }).pipe(Effect.as([])),
-              ),
-            )
-          : [];
-        if (cancel) yield* recordBuildsCancellations(sql, ids, cancel.reason, nowMs);
         const after = yield* readBuildsState(sql, input.projectId);
         return {
-          ids,
+          cleanup,
           serverAllowed: after.server?.enabled === true,
           enabled: after.project?.enabled === true,
         };
@@ -1068,13 +1064,12 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
-      if (result.ids.length)
-        yield* cancelQueuedBuilds(result.ids).pipe(
-          Effect.timeout("2 seconds"),
-          Effect.provideService(SqlClient.SqlClient, queue),
+      if (result.cleanup)
+        yield* result.cleanup.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Failed to cancel waiting builds", { cause }),
           ),
+          Effect.forkIn(scope, { startImmediately: true }),
         );
       return { serverAllowed: result.serverAllowed, enabled: result.enabled };
     },

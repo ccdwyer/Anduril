@@ -820,25 +820,63 @@ it.effect(
         delayed.mockRestore();
       }
 
+      yield* job("unseen", projectId);
       const stalled = vi.spyOn(JobStore, "queuedBuildIds").mockReturnValueOnce(Effect.never);
       try {
-        const pending = yield* flip("user:alice", false).pipe(Effect.forkChild);
-        yield* TestClock.adjust("2 seconds");
-        assert.isFalse((yield* Fiber.join(pending)).enabled);
+        assert.isFalse((yield* flip("user:alice", false)).enabled);
         assert.strictEqual(yield* why(), "project_off");
+        assert.strictEqual(stalled.mock.calls.length, 1);
+        yield* TestClock.adjust("2 seconds");
       } finally {
         stalled.mockRestore();
       }
+      // Rebuild the RPC service over the same stores, losing any in-memory cleanup state.
+      const restartAndEnable = Effect.gen(function* () {
+        const restarted = yield* PluginRpc.PluginRpc;
+        return yield* restarted.setBuilds(
+          {
+            scope: "project",
+            projectId,
+            enabled: true,
+            expectedUpdatedAtMs: (yield* state()).project!.updatedAtMs,
+          },
+          session("user:alice"),
+        );
+      }).pipe(Effect.provide(PluginRpc.layer));
       const offline = vi.spyOn(JobStore, "queuedBuildIds").mockReturnValueOnce(Effect.never);
       try {
-        const pending = yield* Effect.flip(flip("user:alice", true)).pipe(Effect.forkChild);
+        const pending = yield* Effect.flip(restartAndEnable).pipe(Effect.forkChild);
         yield* TestClock.adjust("2 seconds");
-        assert.strictEqual((yield* Fiber.join(pending)).reason, "store");
+        const failure = yield* Fiber.join(pending);
+        assert.strictEqual(failure.reason, "store");
+        assert.include(failure.message, "try again");
         assert.strictEqual(yield* why(), "project_off");
       } finally {
         offline.mockRestore();
       }
-      yield* flip("user:alice", true);
+      yield* restartAndEnable;
+      assert.strictEqual(
+        (yield* jobs()).find((row) => row.job_id === "unseen")?.state,
+        "cancelled",
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT reason FROM factory_builds_cancelled_jobs WHERE job_id='unseen'`,
+        [{ reason: "project_off" }],
+      );
+
+      yield* job("other-unseen", "proj:other");
+      const down = vi.spyOn(JobStore, "queuedBuildIds").mockReturnValueOnce(Effect.never);
+      try {
+        assert.isFalse((yield* allow(false)).serverAllowed);
+        yield* allow(true);
+        assert.strictEqual(
+          (yield* jobs()).find((row) => row.job_id === "other-unseen")?.state,
+          "cancelled",
+        );
+        yield* TestClock.adjust("2 seconds");
+      } finally {
+        down.mockRestore();
+      }
 
       // The server setting decides for every project and the switches can't be saved under it.
       assert.isNull(
