@@ -6,6 +6,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as Isolation from "../../verification/CandidateIsolation.ts";
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1406,6 +1407,25 @@ const withBuildFixture = <A, E, R>(
     ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
   );
 
+it.effect("blocks a preset before launch when the OS sandbox cannot run", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      const probe = vi.spyOn(Isolation, "isolationAvailable").mockResolvedValue(false);
+      const launch = vi.spyOn(Isolation, "runIsolated");
+      try {
+        assert.deepStrictEqual(
+          yield* runPresetBuildAtRevision(root, head, "node build.mjs", "dist"),
+          { status: "blocked", detail: Isolation.isolationProblem },
+        );
+        assert.strictEqual(launch.mock.calls.length, 0);
+      } finally {
+        launch.mockRestore();
+        probe.mockRestore();
+      }
+    }),
+  ),
+);
+
 it.effect("a preset build at a revision passes when the build succeeds", () =>
   withBuildFixture(({ root, head }) =>
     Effect.gen(function* () {
@@ -1415,6 +1435,9 @@ it.effect("a preset build at a revision passes when the build succeeds", () =>
           status: "passed",
         },
       );
+      assert.deepStrictEqual(yield* runPresetBuildAtRevision(root, head, "npm run build", "dist"), {
+        status: "passed",
+      });
       assert.isFalse(NodeFS.existsSync(NodePath.join(root, "dist")));
     }),
   ),
@@ -1639,13 +1662,17 @@ const mobileRepo = (scripts: Readonly<Record<string, string>>) => {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, name)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dir, name), body.replaceAll("$REPO", dir));
   }
+  NodeFS.copyFileSync(
+    new URL("./android/apkFixture.ts", import.meta.url),
+    NodePath.join(dir, "apkFixture.ts"),
+  );
   git("add", ".");
   git("commit", "-qm", "head");
   return { dir, git, head: git("rev-parse", "HEAD") };
 };
 const writeApk = `import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { testApk } from ${JSON.stringify(new URL("./android/apkFixture.ts", import.meta.url).href)};
+const {testApk}=await import(process.cwd()+"/apkFixture.ts");
 const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 fs.mkdirSync("android/app/build/outputs/apk/release", { recursive: true });
 fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", testApk("com.example.mobileapp", "apk at " + head));
@@ -1813,7 +1840,18 @@ it.effect("builds the mobile app at the verified head and verifies only that bui
     );
     assert.strictEqual(stale.observations[0]?.blockedCause, "build_mismatch");
 
-    const moved = yield* android("node move.mjs");
+    const denied = yield* android("node move.mjs");
+    assert.strictEqual(denied.observations[0]?.blockedCause, "build_failed");
+    assert.strictEqual(repo.git("rev-parse", "HEAD"), repo.head);
+    // Only the host can now move the original checkout during a build.
+    const launch = Isolation.isolatedCommand;
+    const spy = vi.spyOn(Isolation, "isolatedCommand").mockImplementationOnce((input) => {
+      repo.git("commit", "-q", "--allow-empty", "-m", "moved");
+      return launch(input);
+    });
+    const moved = yield* android("node build.mjs").pipe(
+      Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+    );
     assert.strictEqual(
       moved.observations[0]?.blockedCause,
       "head_mismatch",
@@ -1909,7 +1947,7 @@ it.effect(
       // Listens on the port, retrying until it is free, and says when it holds it.
       const listen = `const net = require("node:net"); const go = () => { const s = net.createServer(); s.once("error", () => setTimeout(go, 50)); s.listen(${port}, "127.0.0.1", () => console.log("ready")); }; go(); setInterval(() => {}, 100000);`;
       const spawnChild = (name: string, code: string, options: string, after: string) =>
-        `import { spawn } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nconst child = spawn(process.execPath, ["-e", ${JSON.stringify(code)}], ${options});\nwriteFileSync(${JSON.stringify(NodePath.join(pids, name))}, String(child.pid));\n${after}`;
+        `import { spawn } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nconst child = spawn(process.execPath, ["-e", ${JSON.stringify(code)}], ${options});\nwriteFileSync(${JSON.stringify(name)}, String(child.pid));\n${after}`;
       const repo = mobileRepo({
         // A child in the build's group that keeps the build's output open.
         "linger.mjs": spawnChild(
@@ -1985,9 +2023,20 @@ it.effect(
       const lingered = yield* build("node linger.mjs");
       assert.strictEqual(detail(lingered), "built");
       assert.strictEqual("freshBuild" in lingered && lingered.freshBuild.wdaListenerPid, wda.pid);
+      assert.include(detail(yield* build("node escape.mjs")), "The build failed");
+      assert.doesNotThrow(() => process.kill(wda.pid!, 0));
+      // Simulate the device service restarting independently of the sandboxed build.
+      const launch = Isolation.isolatedCommand;
+      const spy = vi.spyOn(Isolation, "isolatedCommand").mockImplementationOnce((input) => {
+        wda.kill("SIGKILL");
+        return launch(input);
+      });
+      const changed = yield* build("node linger.mjs").pipe(
+        Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+      );
       assert.include(
-        detail(yield* build("node escape.mjs")),
-        `WebDriverAgent's listener changed during the build (process ${wda.pid} before, ${NodeFS.readFileSync(NodePath.join(pids, "escape"), "utf8")} after)`,
+        detail(changed),
+        `WebDriverAgent's listener changed during the build (process ${wda.pid} before, none or several after)`,
       );
     }).pipe(Effect.scoped),
 );
@@ -2092,7 +2141,7 @@ it.effect("a mobile restore and build never write to the server user's real home
       profiles.map((name) => NodeFS.readFileSync(NodePath.join(realHome, name), "utf8"));
     const before = snapshotHome();
     const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
-    const seen = NodePath.join(tools, "seen");
+    const seen = "seen";
     const record = (step: string) =>
       `printf '${step} %s|%s|%s\\n' "$HOME" "$ZDOTDIR" "$XDG_CONFIG_HOME" >> "${seen}"`;
     const repo = mobileRepo({
@@ -2149,7 +2198,10 @@ it.effect("a mobile restore and build never write to the server user's real home
 
     assert.isTrue("freshBuild" in built, "detail" in built ? built.detail : "");
     assert.deepStrictEqual(snapshotHome(), before);
-    const steps = NodeFS.readFileSync(seen, "utf8").trim().split("\n");
+    if (!("repoPath" in built)) throw new Error(built.detail);
+    const steps = NodeFS.readFileSync(NodePath.join(built.repoPath, seen), "utf8")
+      .trim()
+      .split("\n");
     assert.deepStrictEqual(
       steps.map((line) => line.split(" ")[0]),
       ["restore", "build"],
@@ -2267,7 +2319,7 @@ it("finds the Android SDK from the server's setting, else its standard folder in
 });
 
 it.effect(
-  "gives a mobile build a UTF-8 locale, the Android SDK and the factory's tool cache, with Gradle's daemons off",
+  "gives a mobile build a UTF-8 locale, the Android SDK and a private tool cache, with Gradle's daemons off",
   () =>
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) === "win32") return;
@@ -2276,9 +2328,9 @@ it.effect(
       const cache = NodePath.join(out, "tool-cache");
       const repo = mobileRepo({
         "env.mjs": `import * as fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(NodePath.join(out, "env.json"))}, JSON.stringify(process.env));
-fs.writeFileSync(${JSON.stringify(NodePath.join(out, "gradle.properties"))}, fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
-fs.writeFileSync(${JSON.stringify(NodePath.join(out, "init-scripts.json"))}, JSON.stringify(["init.d", "init.gradle", "init.gradle.kts"].filter((name) => fs.existsSync(process.env.GRADLE_USER_HOME + "/" + name))));
+fs.writeFileSync("env.json", JSON.stringify(process.env));
+fs.writeFileSync("gradle.properties", fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
+fs.writeFileSync("init-scripts.json", JSON.stringify(["init.d", "init.gradle", "init.gradle.kts"].filter((name) => fs.existsSync(process.env.GRADLE_USER_HOME + "/" + name))));
 fs.mkdirSync(process.env.GRADLE_USER_HOME + "/init.d", { recursive: true });
 fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.d/planted.gradle", "");
 fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.gradle", "");
@@ -2292,6 +2344,7 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
             NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
+      let snapshot = "";
       const build = (toolCacheDir?: string, projectId = "proj:one") =>
         buildMobileAtHead(
           { ...androidPreset(repo, "node env.mjs"), projectId: ProjectId.make(projectId) },
@@ -2303,9 +2356,10 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
           Effect.provideService(HostProcess.Environment, server.env),
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.map((built) => {
-            assert.notProperty(built, "detail");
+            if (!("repoPath" in built)) throw new Error(built.detail);
+            snapshot = built.repoPath;
             return JSON.parse(
-              NodeFS.readFileSync(NodePath.join(out, "env.json"), "utf8"),
+              NodeFS.readFileSync(NodePath.join(snapshot, "env.json"), "utf8"),
             ) as NodeJS.ProcessEnv;
           }),
         );
@@ -2315,10 +2369,10 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
       assert.strictEqual(env.LC_ALL, "en_US.UTF-8");
       assert.strictEqual(env.ANDROID_HOME, NodePath.join(server.home, "Library/Android/sdk"));
       assert.strictEqual(env.ANDROID_SDK_ROOT, env.ANDROID_HOME);
-      // The build keeps its own throwaway HOME; only the project's cache is shared between builds.
+      // The build keeps its own throwaway HOME; no other build can write to its cache.
       assert.notInclude([server.home, cache], env.HOME);
       const projectCache = NodePath.dirname(env.GRADLE_USER_HOME ?? "");
-      assert.strictEqual(NodePath.dirname(projectCache), cache);
+      assert.strictEqual(projectCache, env.HOME);
       assert.deepStrictEqual(
         [
           env.GRADLE_USER_HOME,
@@ -2332,17 +2386,17 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
         ),
       );
       // What one build leaves for Gradle to run at startup never reaches the next build.
-      assert.strictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
+      assert.notStrictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
       assert.deepStrictEqual(
-        JSON.parse(NodeFS.readFileSync(NodePath.join(out, "init-scripts.json"), "utf8")),
+        JSON.parse(NodeFS.readFileSync(NodePath.join(snapshot, "init-scripts.json"), "utf8")),
         [],
       );
       // Another project never shares this project's cache.
       const other = yield* build(cache, "proj:two");
-      assert.strictEqual(NodePath.dirname(NodePath.dirname(other.GRADLE_USER_HOME ?? "")), cache);
+      assert.strictEqual(NodePath.dirname(other.GRADLE_USER_HOME ?? ""), other.HOME);
       assert.notStrictEqual(other.GRADLE_USER_HOME, env.GRADLE_USER_HOME);
       assert.strictEqual(
-        NodeFS.readFileSync(NodePath.join(out, "gradle.properties"), "utf8"),
+        NodeFS.readFileSync(NodePath.join(snapshot, "gradle.properties"), "utf8"),
         "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n",
       );
       assert.notInclude(Object.values(env), FAKE.envValue);
@@ -2693,30 +2747,18 @@ it.effect(
       if ((yield* HostProcess.Platform) === "win32") return;
       const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
       const dirs: Array<string> = [tools];
-      const [calls, pids, tokens] = ["calls", "pids", "tokens"].map((name) =>
-        NodePath.join(tools, name),
-      );
+      const [calls, pids, tokens] = ["$HOME/calls", "$HOME/pids", "$HOME/tokens"];
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           vi.unstubAllEnvs();
-          for (const pid of NodeFS.readFileSync(pids ?? "", "utf8")
-            .split("\n")
-            .filter(Boolean))
-            try {
-              process.kill(Number(pid), "SIGKILL");
-            } catch {
-              // Already ended, as it should be.
-            }
           for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
-      NodeFS.writeFileSync(pids ?? "", "");
-      NodeFS.writeFileSync(tokens ?? "", "");
       // A stand-in pnpm. Every call fails if a child of an earlier step or an install's npmrc is
       // still there, then leaves a child of its own behind.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\ncase "$PWD" in */apps/mobile) at=app ;; *) at=root ;; esac\necho "$1 $at" >> "${calls}"\nfor pid in $(cat "${pids}"); do kill -0 "$pid" 2>/dev/null && exit 11; done\nfor file in $(cat "${tokens}"); do [ -e "$file" ] && exit 12; done\nif [ "$1" = install ]; then [ -f "$npm_config_userconfig" ] || exit 13; echo "$npm_config_userconfig" >> "${tokens}"; mkdir -p node_modules; fi\nsleep 300 >/dev/null 2>&1 &\necho $! >> "${pids}"\n`,
+        `#!/bin/sh\ncase "$PWD" in */apps/mobile) at=app ;; *) at=root ;; esac\ntouch "$HOME/pids" "$HOME/tokens"\necho "$1 $at" >> "${calls}"\nif [ -e /proc/self/ns/pid ]; then readlink /proc/self/ns/pid >> "$HOME/namespaces"; else for pid in $(cat "${pids}"); do kill -0 "$pid" 2>/dev/null && exit 11; done; fi\nfor file in $(cat "${tokens}"); do [ -e "$file" ] && exit 12; done\nif [ "$1" = install ]; then [ -f "$npm_config_userconfig" ] || exit 13; echo "$npm_config_userconfig" >> "${tokens}"; mkdir -p node_modules; fi\nsleep 300 >/dev/null 2>&1 &\necho $! >> "${pids}"\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2732,7 +2774,7 @@ it.effect(
         "apps/mobile/package.json": manifest,
         "apps/mobile/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
         // The build too finds no child of a restore step and no npmrc.
-        "build.mjs": `${writeApk.replaceAll("android/app/build", "apps/mobile/android/app/build")}for (const pid of fs.readFileSync(${JSON.stringify(pids)}, "utf8").split("\\n").filter(Boolean)) { try { process.kill(Number(pid), 0); process.exit(4); } catch {} }\nfor (const file of fs.readFileSync(${JSON.stringify(tokens)}, "utf8").split("\\n").filter(Boolean)) if (fs.existsSync(file)) process.exit(5);\n`,
+        "build.mjs": `${writeApk.replaceAll("android/app/build", "apps/mobile/android/app/build")}if(process.platform!=="linux")for (const pid of fs.readFileSync(process.env.HOME+"/pids", "utf8").split("\\n").filter(Boolean)) { try { process.kill(Number(pid), 0); process.exit(4); } catch {} }\nfor (const file of fs.readFileSync(process.env.HOME+"/tokens", "utf8").split("\\n").filter(Boolean)) if (fs.existsSync(file)) process.exit(5);\n`,
       });
       dirs.push(repo.dir);
       const built = yield* buildMobileAtHead(
@@ -2757,22 +2799,29 @@ it.effect(
         { registryToken: ["fake", "registry", "value", NodePath.basename(tools)].join("-") },
       );
       assert.ok("freshBuild" in built, "detail" in built ? built.detail : "");
+      const home = NodePath.join(built.repoPath, "..", "home");
       assert.deepStrictEqual(
-        NodeFS.readFileSync(calls ?? "", "utf8")
-          .trim()
-          .split("\n"),
+        NodeFS.readFileSync(NodePath.join(home, "calls"), "utf8").trim().split("\n"),
         ["install root", "install app", "rebuild root", "run root", "rebuild app", "run app"],
       );
-      const left = NodeFS.readFileSync(pids ?? "", "utf8")
+      const left = NodeFS.readFileSync(NodePath.join(home, "pids"), "utf8")
         .split("\n")
         .filter(Boolean);
       assert.lengthOf(left, 6);
-      for (const pid of left)
-        assert.throws(
-          () => process.kill(Number(pid), 0),
-          /ESRCH/,
-          `process ${pid} outlived its step`,
-        );
+      // Linux PIDs are local to each sandbox. The namespace is destroyed on exit.
+      if (Isolation.isolationName === "bwrap") {
+        const namespaces = NodeFS.readFileSync(NodePath.join(home, "namespaces"), "utf8")
+          .trim()
+          .split("\n");
+        assert.strictEqual(new Set(namespaces).size, 6);
+        assert.notInclude(namespaces, NodeFS.readlinkSync("/proc/self/ns/pid"));
+      } else
+        for (const pid of left)
+          assert.throws(
+            () => process.kill(Number(pid), 0),
+            /ESRCH/,
+            `process ${pid} outlived its step`,
+          );
     }).pipe(Effect.scoped),
 );
 
@@ -2797,7 +2846,7 @@ it.effect(
       NodeFS.writeFileSync(NodePath.join(tools, "gradlew.mjs"), gradlew);
       NodeFS.writeFileSync(
         NodePath.join(tools, "npx"),
-        `#!/bin/sh\n[ "$*" = "--no expo prebuild --platform android --no-install" ] || exit 2\nmkdir -p android\ncp "${tools}/gradlew.mjs" android/\nprintf '#!/bin/sh\\n[ "$1" = assembleDebug ] || exit 3\\ncd .. && exec node android/gradlew.mjs\\n' > android/gradlew\nchmod +x android/gradlew\n`,
+        `#!/bin/sh\n[ "$*" = "--no expo prebuild --platform android --no-install" ] || exit 2\nmkdir -p android\ncp "${NodeFS.realpathSync(tools)}/gradlew.mjs" android/\nprintf '#!/bin/sh\\n[ "$1" = assembleDebug ] || exit 3\\ncd .. && exec node android/gradlew.mjs\\n' > android/gradlew\nchmod +x android/gradlew\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2852,7 +2901,8 @@ it.effect(
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) === "win32") return;
       const cache = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-cache-"));
-      const builds = NodePath.join(cache, "builds.log");
+      const builds = "builds.log";
+      const snapshots: string[] = [];
       const repo = mobileRepo({
         "build.mjs": `${writeApk}fs.appendFileSync(process.env.BUILDS_LOG, "built\\n");\n`,
       });
@@ -2884,13 +2934,19 @@ it.effect(
           cache,
           { reuse },
         ).pipe(
+          Effect.tap((built) =>
+            Effect.sync(() => {
+              if ("repoPath" in built) snapshots.push(built.repoPath);
+            }),
+          ),
           Effect.filterOrElse(
             (built): built is Exclude<typeof built, { readonly detail: string }> =>
               "freshBuild" in built,
             (built) => Effect.die(new Error("detail" in built ? built.detail : "no build")),
           ),
         );
-      const timesBuilt = () => NodeFS.readFileSync(builds, "utf8").split("\n").length - 1;
+      const timesBuilt = () =>
+        snapshots.filter((dir) => NodeFS.existsSync(NodePath.join(dir, builds))).length;
 
       const first = yield* build({});
       assert.isUndefined(first.freshBuild.recipe?.reusedBuild);
@@ -2976,3 +3032,69 @@ it.effect("refuses a mobile preset whose build or source path is not a plain pat
     ),
   ),
 );
+
+it("isolates candidate files, network and children while allowing an explicit restore", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "candidate-check-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const home = NodePath.join(root, "home");
+  const fakeHome = NodePath.join(root, "owner");
+  const canary = NodePath.join(fakeHome, "canary");
+  const outside = NodePath.join(root, "outside");
+  const listener = NodeNet.createServer((socket) => socket.end());
+  try {
+    for (const dir of [checkout, home, fakeHome]) NodeFS.mkdirSync(dir);
+    NodeFS.writeFileSync(canary, "disposable");
+    NodeFS.symlinkSync(fakeHome, NodePath.join(checkout, "link"));
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    const port = (listener.address() as NodeNet.AddressInfo).port;
+    const script = `
+      const fs=require("node:fs"),net=require("node:net");
+      fs.writeFileSync("local","ok");
+      fs.writeFileSync(process.env.HOME+"/local","ok");
+      for(const read of [${JSON.stringify(canary)},"link/canary"]) {
+        try {fs.readFileSync(read);process.exit(10);} catch {}
+      }
+      try {fs.writeFileSync(${JSON.stringify(outside)},"bad");process.exit(11);} catch {}
+      const socket=net.connect(${port},"127.0.0.1");
+      socket.on("connect",()=>{console.log("online");socket.end();});
+      socket.on("error",()=>console.log("offline"));
+      const child=require("node:child_process").spawn(process.execPath,["-e","setInterval(()=>{},10000)"],{stdio:["ignore","inherit","inherit"]});
+      console.log(child.pid);
+      child.unref();
+    `;
+    const run = (install: boolean, code = script, timeout = 5000, limit = 4096) =>
+      Isolation.runIsolated(
+        {
+          checkout,
+          cwd: checkout,
+          env: { HOME: home, TMPDIR: home, PATH: process.env.PATH },
+          binary: process.execPath,
+          args: ["-e", code],
+          install,
+        },
+        timeout,
+        limit,
+        new AbortController().signal,
+      );
+    const children: number[] = [];
+    for (const install of [false, true]) {
+      const result = await run(install);
+      assert.strictEqual(result.code, 0, result.output);
+      assert.include(result.output, install ? "online" : "offline");
+      assert.isFalse(NodeFS.existsSync(outside));
+      const pid = Number(result.output.split("\n")[0]);
+      assert.isAbove(pid, 0);
+      assert.isFalse(result.limited, "the child kept the output pipes open");
+      children.push(pid);
+    }
+    assert.isTrue((await run(false, "setInterval(()=>{},10000)", 250)).limited);
+    assert.isTrue((await run(false, "console.log('a'.repeat(5000))")).limited);
+    if (Isolation.isolationName === "sandbox-exec")
+      for (const pid of children) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  } finally {
+    listener.close();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});

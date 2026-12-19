@@ -205,6 +205,9 @@ jobs:
         with:
           save-pnpm-store: "false"
 
+      - name: Install the Linux candidate sandbox
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+
       - name: Resolve Playwright version
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"

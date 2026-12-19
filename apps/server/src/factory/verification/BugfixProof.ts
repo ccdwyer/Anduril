@@ -18,6 +18,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  isolationAvailable,
+  isolationProblem,
+  isolationName,
+  runIsolated,
+} from "./CandidateIsolation.ts";
 import type { CandidateManifestRecord } from "../execution/ExecutionLedgerStore.ts";
 import {
   type BugfixVerdict,
@@ -166,6 +172,7 @@ export const readProjectTestCommand = Effect.fn("BugfixProof.readProjectTestComm
 );
 
 interface RunRecord {
+  readonly isolation: string | null;
   readonly ran: boolean;
   readonly problem: string | null;
   readonly exitCode: number | null;
@@ -220,32 +227,18 @@ const run = async (
   signal: AbortSignal,
 ) => {
   const [file, ...args] = argv;
-  try {
-    const { stdout, stderr } = await execFile(file!, args, {
-      cwd,
-      env,
-      signal,
-      timeout,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024 * 1024,
-      encoding: "utf8",
-    });
-    return { exitCode: 0, output: tail(`${stdout}${stderr}`), started: true };
-  } catch (error) {
-    const failed = error as {
-      code?: unknown;
-      stdout?: unknown;
-      stderr?: unknown;
-      killed?: boolean;
-    };
-    const exitCode = typeof failed.code === "number" ? failed.code : null;
-    return {
-      exitCode,
-      output: tail(`${String(failed.stdout ?? "")}${String(failed.stderr ?? "")}`),
-      started: exitCode !== null,
-      timedOut: failed.killed === true,
-    };
-  }
+  const result = await runIsolated(
+    { checkout: cwd, cwd, env, binary: file!, args },
+    timeout,
+    64 * 1024 * 1024,
+    signal,
+  ).catch(() => null);
+  return {
+    exitCode: result?.limited ? null : (result?.code ?? null),
+    output: tail(result?.output),
+    started: !!result,
+    timedOut: result?.limited,
+  };
 };
 
 const git = (cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, signal: AbortSignal) =>
@@ -335,7 +328,11 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
     Effect.tryPromise({
       try: async (signal): Promise<RunRecord> => {
         const checkout = NodePath.join(root, label);
-        const report = NodePath.join(root, `${label}-report.xml`);
+        const work = NodePath.join(root, label + "-work");
+        const sandboxEnv = proofEnv(work);
+        await NodeFS.promises.mkdir(sandboxEnv.HOME!, { recursive: true });
+        await NodeFS.promises.mkdir(sandboxEnv.TMPDIR!);
+        const report = NodePath.join(sandboxEnv.TMPDIR!, NodeCrypto.randomUUID() + ".xml");
         await git(
           root,
           ["clone", "--quiet", "--shared", "--no-checkout", "--", input.repoPath, checkout],
@@ -354,14 +351,27 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
             );
             const target = NodePath.join(checkout, path);
             await NodeFS.promises.mkdir(NodePath.dirname(target), { recursive: true });
-            await NodeFS.promises.writeFile(target, bytes);
+            if (
+              (await NodeFS.promises.realpath(NodePath.dirname(target))) !==
+              NodePath.dirname(target)
+            )
+              throw new Error("Unsafe test path");
+            await NodeFS.promises.writeFile(target, bytes, {
+              flag:
+                NodeFS.constants.O_WRONLY |
+                NodeFS.constants.O_CREAT |
+                NodeFS.constants.O_TRUNC |
+                NodeFS.constants.O_NOFOLLOW,
+            });
           }
         }
+        let isolation: string | null = null;
         const notRun = (
           problem: string,
           exitCode: number | null,
           outputTail: string,
         ): RunRecord => ({
+          isolation,
           ran: false,
           problem,
           exitCode,
@@ -369,8 +379,10 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           outputTail,
           cases: [],
         });
+        if (!(await isolationAvailable())) return notRun(isolationProblem, null, "");
+        isolation = isolationName;
         if (tests.setupCommand) {
-          const setup = await run(tests.setupCommand, checkout, env, timeout, signal);
+          const setup = await run(tests.setupCommand, checkout, sandboxEnv, timeout, signal);
           if (setup.exitCode !== 0)
             return notRun(
               setup.timedOut ? "setup command timed out" : "setup command failed",
@@ -381,8 +393,22 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         const argv = tests.command.flatMap((arg) =>
           arg === "{files}" ? selection.testFiles : [arg.replaceAll("{report}", report)],
         );
-        const result = await run(argv, checkout, env, timeout, signal);
-        const xml = await NodeFS.promises.readFile(report, "utf8").catch(() => null);
+        const result = await run(argv, checkout, sandboxEnv, timeout, signal);
+        if (result.exitCode === null)
+          return notRun(
+            result.timedOut
+              ? "tests exceeded the time or output limit"
+              : "tests command could not start",
+            null,
+            result.output,
+          );
+        const stat = await NodeFS.promises.lstat(report).catch(() => null);
+        const xml =
+          stat?.isFile() &&
+          stat.size <= 64 * 1024 * 1024 &&
+          (await NodeFS.promises.realpath(report)) === report
+            ? await NodeFS.promises.readFile(report, "utf8").catch(() => null)
+            : null;
         const cases = xml === null ? null : parseJUnitReport(xml);
         if (cases === null)
           return notRun(
@@ -395,6 +421,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
             result.output,
           );
         return {
+          isolation,
           ran: true,
           problem: null,
           exitCode: result.exitCode,
@@ -416,7 +443,9 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
       : undefined;
   return {
     verdict,
-    detail: describeBugfixVerdict(verdict, shas, problem ? `(${problem})` : undefined),
+    detail:
+      describeBugfixVerdict(verdict, shas, problem ? `(${problem})` : undefined) +
+      (base.isolation ? ` Tests and setup: ${base.isolation}, network off.` : ""),
     evidence: { ...files, dependencyFiles: [], command: tests.command, base, head },
   } satisfies BugfixProofResult;
 });

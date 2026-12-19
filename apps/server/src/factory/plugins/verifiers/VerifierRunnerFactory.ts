@@ -26,6 +26,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import {
+  killCandidate,
+  isolationAvailable,
+  isolationProblem,
+  isolationName,
+  isolatedCommand,
+  runIsolated,
+} from "../../verification/CandidateIsolation.ts";
 import type { IdeationEngine, ScreenshotAnnotationRecord } from "../../ideation/IdeationEngine.ts";
 import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort, VerdictPortError } from "../../evidence/verdicts/VerdictPort.ts";
@@ -646,55 +654,51 @@ const runBuildStep = (
   args: readonly string[],
   restoring: boolean,
 ): Effect.Effect<BuildStepFailure | null> =>
-  Effect.callback((resume) => {
-    const child = NodeChildProcess.execFile(
-      binary,
-      [...args],
+  Effect.promise(async (signal): Promise<BuildStepFailure | null> => {
+    const result = await runIsolated(
       {
+        checkout: repoPath,
         cwd: repoPath,
+        binary,
+        args,
+        install: restoring,
         env: buildWebBuildEnv(NodePath.join(NodePath.dirname(repoPath), "home")),
-        timeout: restoring ? 60_000 : WEB_BUILD_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        maxBuffer: 8 * 1024 * 1024,
-        encoding: "utf8",
       },
-      (error, stdout, stderr) => {
-        if (!error) return resume(Effect.succeed(null));
-        // Process output and command arguments may contain credentials. Persist only known diagnostics.
-        const stage = restoring ? "Dependency restore" : "Web build";
-        const log = stderr + "\n" + stdout;
-        const fail = (detail: string, status: BuildStepFailure["status"] = "blocked") =>
-          resume(Effect.succeed({ status, detail }));
-        if (error.code === "ENOENT")
-          return fail(`${stage} could not start. Install ${binary} on the verification worker.`);
-        if (error.killed || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-          return fail(
-            `${stage} exceeded the worker time or output limit. Reduce output and check for stalled commands.`,
-          );
-        if (restoring) {
-          return fail(
-            /in sync|EUSAGE|Invalid:|Missing:/.test(log)
-              ? "Dependency restore failed. Regenerate package-lock.json from package.json and commit both together."
-              : "Dependency restore failed. Check the locked packages and worker registry access. Install scripts are disabled.",
-          );
-        }
-        if (
-          /MODULE_NOT_FOUND|Cannot find (module|package)|command not found|: not found|could not resolve/i.test(
-            log,
-          )
-        )
-          return fail(
-            "Build dependency unavailable. Commit package.json and package-lock.json and use npm ci && npm run build. Builder node_modules are excluded.",
-          );
-        return fail(
-          `Web build failed (exit ${error.code ?? error.signal ?? "unknown"}). Reproduce the preset in a clean checkout of the pinned commit.`,
-          "failed",
-        );
-      },
-    );
-    return Effect.sync(() => {
-      child.kill("SIGKILL");
+      restoring ? 60_000 : WEB_BUILD_TIMEOUT_MS,
+      8 * 1024 * 1024,
+      signal,
+    ).catch(() => null);
+    if (!result) return blockedStep(isolationProblem);
+    const stage = restoring ? "Dependency restore" : "Web build";
+    if (result.limited)
+      return blockedStep(
+        `${stage} exceeded the worker time or output limit. Reduce output and check for stalled commands.`,
+      );
+    if (result.code === 0) return null;
+    const log = result.output;
+    const fail = (detail: string, status: BuildStepFailure["status"] = "blocked") => ({
+      status,
+      detail,
     });
+    if (restoring) {
+      return fail(
+        /in sync|EUSAGE|Invalid:|Missing:/.test(log)
+          ? "Dependency restore failed. Regenerate package-lock.json from package.json and commit both together."
+          : "Dependency restore failed. Check the locked packages and worker registry access. Install scripts are disabled.",
+      );
+    }
+    if (
+      /MODULE_NOT_FOUND|Cannot find (module|package)|command not found|: not found|could not resolve/i.test(
+        log,
+      )
+    )
+      return fail(
+        "Build dependency unavailable. Commit package.json and package-lock.json and use npm ci && npm run build. Builder node_modules are excluded.",
+      );
+    return fail(
+      `Web build failed (exit ${result.code ?? "unknown"}). Reproduce the preset in a clean checkout of the pinned commit.`,
+      "failed",
+    );
   });
 
 const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPresetBuild")(
@@ -705,6 +709,7 @@ const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPre
         "Unsupported build command. Use a single build command or npm ci && npm run build for locked dependencies.",
       );
     }
+    if (!(yield* Effect.promise(isolationAvailable))) return blockedStep(isolationProblem);
     if (parsed.restore) {
       for (const name of ["package.json", "package-lock.json"]) {
         const regular = yield* Effect.promise(() =>
@@ -848,22 +853,16 @@ const mobileToolchainEnv = Effect.gen(function* () {
 const MOBILE_GRADLE_PROPERTIES =
   "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n";
 
-/**
- * Points what builds download into HOME (Gradle, CocoaPods, npm, the Node vite-plus fetches) at
- * one folder the factory owns and keeps between builds, and turns Gradle's daemons off there.
- */
 const mobileToolCacheEnv = (dir: string) =>
   Effect.tryPromise({
     try: async () => {
       const gradle = NodePath.join(dir, "gradle");
       await NodeFS.promises.mkdir(gradle, { recursive: true, mode: 0o700 });
-      // Gradle runs these at startup; one build must not plant code for the next.
-      for (const name of ["init.d", "init.gradle", "init.gradle.kts"])
-        await NodeFS.promises.rm(NodePath.join(gradle, name), { recursive: true, force: true });
-      const properties = NodePath.join(gradle, "gradle.properties");
-      const current = await NodeFS.promises.readFile(properties, "utf8").catch(() => null);
-      if (current !== MOBILE_GRADLE_PROPERTIES)
-        await NodeFS.promises.writeFile(properties, MOBILE_GRADLE_PROPERTIES);
+      await NodeFS.promises.writeFile(
+        NodePath.join(gradle, "gradle.properties"),
+        MOBILE_GRADLE_PROPERTIES,
+        { flag: "wx" },
+      );
       return {
         GRADLE_USER_HOME: gradle,
         CP_HOME_DIR: NodePath.join(dir, "cocoapods"),
@@ -899,7 +898,9 @@ const MOBILE_OUTPUT_DRAIN_MS = 2_000;
 type MobileBuildLog = ReturnType<typeof makeBuildLog>;
 
 interface MobileBuildStep {
-  /** What the step does, which decides its time limit and how a failure is named. */
+  readonly registryFile?: string;
+  readonly checkout: string;
+  readonly install?: boolean;
   readonly step: "restore" | "pods" | "build";
   /** The build's own throwaway HOME. */
   readonly home: string;
@@ -920,9 +921,17 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
   cwd: string,
   binary: string,
   args: ReadonlyArray<string>,
-  { step, home, env: added, log, secrets }: MobileBuildStep,
+  {
+    step,
+    home,
+    env: added,
+    log,
+    secrets,
+    checkout,
+    registryFile,
+    install = false,
+  }: MobileBuildStep,
 ) {
-  const platform = yield* HostProcess.Platform;
   const serverEnv = yield* HostProcess.Environment;
   const serverHome = yield* HostProcess.HomeDirectory;
   const name =
@@ -965,26 +974,35 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     };
     // The head's build runs in its own process group, which ends with it: nothing it starts may
     // stay behind to answer for the device, or hold its output open.
-    const grouped = platform !== "win32";
-    const child = NodeChildProcess.spawn(binary, [...args], {
+    const command = isolatedCommand({
+      checkout,
       cwd,
+      binary,
+      args,
       env,
-      detached: grouped,
+      install,
+      ...(registryFile ? { registryFile } : {}),
+    });
+    if (!command) {
+      resume(Effect.succeed({ cause: "other", detail: isolationProblem }));
+      return;
+    }
+    log.push(
+      Buffer.from(
+        `[${isolationName}: ${install ? "network on for dependency install" : "network off"}. Device control runs outside this sandbox.]\n`,
+      ),
+    );
+    const child = NodeChildProcess.spawn(command.file, command.args, {
+      cwd,
+      env: command.env,
+      detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const endGroup = () => {
-      try {
-        if (grouped && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        // The group has already exited.
-      }
-    };
     let settled = false;
     const settle = (result: Effect.Effect<MobileStepFailure | null>) => {
       if (settled) return;
       settled = true;
-      endGroup();
+      killCandidate(child);
       resume(result);
     };
     let closed = false;
@@ -1049,7 +1067,7 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     });
     return Effect.sync(() => {
       settled = true;
-      endGroup();
+      killCandidate(child);
     });
   }).pipe(
     Effect.timeoutOrElse({
@@ -1234,15 +1252,9 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     return refuse(
       "The build did not run: the Android SDK location is not set. Set ANDROID_HOME on the verification worker, install the SDK in its standard folder (~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux), or commit android/local.properties.",
     );
-  // Without a factory tool cache, each build downloads into its own throwaway HOME.
   const home = NodePath.join(NodePath.dirname(snapshot), "home");
-  // Each project gets its own cache, so one project's builds cannot leave tools for another's.
-  const cacheDir = toolCacheDir
-    ? NodePath.join(
-        toolCacheDir,
-        NodeCrypto.createHash("sha256").update(runInput.projectId).digest("hex").slice(0, 16),
-      )
-    : home;
+  // Only the host may access retained artifacts. Candidate tools get fresh caches per build.
+  const cacheDir = home;
   const toolCache = yield* mobileToolCacheEnv(cacheDir);
   if (!toolCache)
     return refuse(
@@ -1263,7 +1275,14 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     ),
   );
   const secrets: Array<string> = registryToken ? [registryToken] : [];
-  const buildStep = { home, env: { ...toolchain, ...toolCache, ...buildEnv }, log, secrets };
+  if (!(yield* Effect.promise(isolationAvailable))) return refuse(isolationProblem);
+  const buildStep = {
+    checkout: snapshot,
+    home,
+    env: { ...toolchain, ...toolCache, ...buildEnv },
+    log,
+    secrets,
+  };
   const serverEnv = yield* HostProcess.Environment;
   const serverHome = yield* HostProcess.HomeDirectory;
   const hostArch = yield* HostProcess.Architecture;
@@ -1300,7 +1319,12 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
     );
   // A build kept from an earlier run of this head and these settings stands in for a new one.
-  const keptAt = NodePath.join(cacheDir, "builds", platform);
+  const keptAt = NodePath.join(
+    toolCacheDir ?? home,
+    NodeCrypto.createHash("sha256").update(runInput.projectId).digest("hex").slice(0, 16),
+    "builds",
+    platform,
+  );
   const reuseKey =
     reuse && toolCacheDir
       ? mobileBuildReuseKey({
@@ -1369,6 +1393,8 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         ...buildStep,
         env: { ...buildStep.env, ...env },
         step: "restore",
+        ...(env.npm_config_userconfig ? { registryFile: env.npm_config_userconfig } : {}),
+        install: args[0] === "ci" || args[0] === "install",
       });
     };
     // The registry's npmrc exists only while a locked install runs with scripts off, in a new
@@ -1564,13 +1590,25 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         artifactPath ??= inApp(expoRecipeCommands.appPath(scheme, configuration));
         const unusable = yield* checkOutput(artifactPath);
         if (unusable) return failed(unusable);
-        if (configuration === "Debug")
-          yield* Effect.promise(() =>
-            NodeFS.promises.appendFile(
-              NodePath.join(snapshot, native, ".xcode.env.local"),
-              IOS_DEBUG_BUNDLE_ENV,
-            ),
-          );
+        if (configuration === "Debug") {
+          const dir = NodePath.join(snapshot, native);
+          const safe = yield* Effect.promise(async () => {
+            if ((await NodeFS.promises.realpath(dir)) !== dir) return false;
+            return NodeFS.promises
+              .writeFile(NodePath.join(dir, ".xcode.env.local"), IOS_DEBUG_BUNDLE_ENV, {
+                flag:
+                  NodeFS.constants.O_CREAT |
+                  NodeFS.constants.O_WRONLY |
+                  NodeFS.constants.O_APPEND |
+                  NodeFS.constants.O_NOFOLLOW,
+              })
+              .then(
+                () => true,
+                () => false,
+              );
+          });
+          if (!safe) return failed("Could not safely configure the debug build in its checkout.");
+        }
         const buildFailure = yield* runStep(
           native,
           expoRecipeCommands.xcodebuild({
@@ -1590,7 +1628,9 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
             : undefined;
         if (debugInitScript)
           yield* Effect.promise(() =>
-            NodeFS.promises.writeFile(debugInitScript, ANDROID_DEBUG_BUNDLE_INIT_SCRIPT),
+            NodeFS.promises.writeFile(debugInitScript, ANDROID_DEBUG_BUNDLE_INIT_SCRIPT, {
+              flag: "wx",
+            }),
           );
         const buildFailure = yield* runStep(
           native,
@@ -2159,6 +2199,14 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
       }
       return {
         ...output,
+        ...(didRunCleanBuild
+          ? {
+              observations: output.observations.map((obs) => ({
+                ...obs,
+                observed: `${obs.observed} Build: ${isolationName}, network off.${runInput.preset.buildCommand?.trim() === "npm ci && npm run build" ? " Network enabled for npm ci only." : ""}`,
+              })),
+            }
+          : {}),
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
     }, Effect.scoped),
