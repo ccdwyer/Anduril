@@ -992,12 +992,29 @@ it.each([
     {},
     permissions.filter((scope) => scope !== missing),
   );
+  const projectId = ProjectId.make("website");
+  state.checkComputer.mockResolvedValue({
+    tools: { git: "2.54.0" },
+    project: { projectId, repository: "ready", dependencies: [] },
+    browserReady: false,
+    canInstallBrowser: true,
+  });
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
+      <Checklist
+        environmentId={primaryId}
+        current={projectId}
+        label={undefined}
+        projects={[]}
+        select={() => {}}
+        close={() => {}}
+      />
       <ComputerSetupButton environmentId={primaryId} />
       <TeamProjectSetup environmentId={primaryId} />
     </RegistryContext.Provider>,
   );
+  await expect.element(screen.getByText(/This computer needs a browser/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Install browser" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Computer setup" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Choose folder" }).query()).toBeNull();
 });

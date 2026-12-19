@@ -3,6 +3,8 @@ import {
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   ComputerSetupCommand,
   type ComputerSetupResponse,
@@ -46,10 +48,15 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     const actor = web
       ? yield* roles.resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none()))
       : Option.none();
-    const owner =
-      Option.isSome(actor) && actor.value.rolesByProject[cmd.projectId]?.includes("owner") === true;
+    const canInstallBrowser =
+      session.scopes.includes(AuthOrchestrationReadScope) &&
+      session.scopes.includes(AuthOrchestrationOperateScope) &&
+      session.scopes.includes(AuthFilesystemWriteScope) &&
+      session.scopes.includes(AuthTerminalOperateScope) &&
+      Option.isSome(actor) &&
+      actor.value.rolesByProject[cmd.projectId]?.includes("owner") === true;
     if (cmd.action === "install-browser") {
-      if (!owner) return { error: "denied" } as const;
+      if (!canInstallBrowser) return { error: "denied" } as const;
       if (!(yield* installWebBrowser(project.workspaceRoot))) return { error: "failed" } as const;
     }
     const tools = yield* checkComputerTools();
@@ -66,7 +73,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       ...(web
         ? {
             browserReady: cmd.action === "install-browser" || (yield* checkWebBrowser()),
-            canInstallBrowser: owner,
+            canInstallBrowser,
           }
         : {}),
       ...(!web && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),

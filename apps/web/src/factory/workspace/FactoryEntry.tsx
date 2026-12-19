@@ -27,7 +27,10 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { EnableWebChecks } from "../../components/onboarding/ComputerChecks";
-import { openComputerSetup } from "../../components/onboarding/ComputerSetupHost";
+import {
+  openComputerSetup,
+  useCanSetUpComputer,
+} from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
 import { useQuietThreadShell } from "../../state/entities";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -354,6 +357,7 @@ function WebVerifierSetup({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  const canSetUp = useCanSetUpComputer(environmentId);
   const { projectId, webBuildCommand } = setup;
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   if (!setup.webVerifier) {
@@ -373,7 +377,7 @@ function WebVerifierSetup({
     return (
       <div className="space-y-1">
         <p>{gt`A browser is needed on this computer before a web build can start.`}</p>
-        {owner && serverAdmin ? (
+        {owner && canSetUp ? (
           <Button
             size="xs"
             onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
