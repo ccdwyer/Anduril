@@ -6,7 +6,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { isolationProblem } from "../verification/CandidateIsolation.ts";
+import { isolationName, isolationProblem } from "../verification/CandidateIsolation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { appEnvName } from "@t3tools/contracts/appIdentity";
@@ -2808,7 +2808,7 @@ it.live.each(pinCases)(
           assert.lengthOf(report.verdicts, 1, JSON.stringify(report.verdicts));
           assert.isTrue(
             report.verdicts[0]!.observedSummary.endsWith(
-              `Review marks ${reviseFrom}:1 could not be checked: "Secure checkout" was not shown at the marked place in the reviewed screenshot. Review them again on a screenshot of the current build.`,
+              `Review marks ${reviseFrom}:1 could not be checked: "Secure checkout" was not shown at the marked place in the reviewed screenshot. Review them again on a screenshot of the current build. Build: ${isolationName}, network off.`,
             ),
             report.verdicts[0]!.observedSummary,
           );
@@ -4495,8 +4495,7 @@ it.live.each(actionCases)(
             verdict: "blocked",
             executed: false,
             blockedCause: "no_check_executed",
-            observedSummary:
-              '"Saved" appeared without clicking "Save", so the click cannot be credited with it.',
+            observedSummary: `"Saved" appeared without clicking "Save", so the click cannot be credited with it. Build: ${isolationName}, network off.`,
           },
         ],
         shown,
