@@ -1365,6 +1365,10 @@ export function FactoryAccessIssue({
     <>
       {gt`Ask a project owner for an invitation. Find your invitation ID in Settings → Access.`}{" "}
       <JoinFactoryLink environmentId={environmentId} />
+      <span className="mt-3 block">
+        {gt`If this is your server and you lost access, run this command on the computer running the server.`}
+        <code className="mt-1 block select-all text-xs">{APP_CLI_NAME} pair --recover-owner</code>
+      </span>
     </>
   );
 }

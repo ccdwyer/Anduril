@@ -1,3 +1,5 @@
+import { page } from "vite-plus/test/browser";
+import { OwnerRecoverySurface } from "./OwnerRecoverySurface";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -193,4 +195,98 @@ it("never exchanges a team link automatically or replaces an existing sign-in", 
   await screen.getByRole("button", { name: "Review invitation" }).click();
   await expect.element(screen.getByText(/Ask the project owner for a new one/)).toBeVisible();
   expect(state.submit).toHaveBeenCalledExactlyOnceWith(credential);
+});
+
+it.each([
+  "success",
+  "expired",
+  "already used",
+  "lost response",
+  "wrong browser",
+  "changed browser",
+] as const)(
+  "checks owner recovery without spending the link until confirmation (%s)",
+  async (outcome) => {
+    const authenticated = vi.fn();
+    const actions: string[] = [];
+    const replace = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+    const original = { width: innerWidth, height: innerHeight };
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
+      const { action } = JSON.parse(String(init?.body));
+      actions.push(action);
+      if (outcome === "expired" || outcome === "already used")
+        return new Response(null, { status: 403 });
+      if (outcome === "wrong browser" || (outcome === "changed browser" && action === "confirm"))
+        return new Response(null, { status: 409 });
+      if (action === "preview") return Response.json({ displayName: "Project owner" });
+      if (outcome === "lost response") throw new Error("offline");
+      return Response.json({ recovered: true });
+    });
+    try {
+      if (outcome === "success") await page.viewport(375, 667);
+      await using screen = await render(
+        <OwnerRecoverySurface
+          hash={"recoverOwner=" + "x".repeat(43)}
+          onRecovered={authenticated}
+        />,
+      );
+      const button = screen.getByRole("button", { name: "Recover owner access" });
+      if (outcome === "expired" || outcome === "already used") {
+        await expect.element(screen.getByText(/This recovery link didn't work/)).toBeVisible();
+        expect(button.query()).toBeNull();
+      } else if (outcome === "wrong browser") {
+        await expect.element(screen.getByText(/Open the link in a private window/)).toBeVisible();
+        expect(button.query()).toBeNull();
+      } else {
+        await expect.element(button).toBeVisible();
+        expect(screen.container.textContent).toContain("Project owner");
+        expect(screen.container.textContent).toContain("other browsers");
+        expect(actions.every((action) => action === "preview")).toBe(true);
+        expect(button.element().getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
+        await button.click();
+        if (outcome === "success")
+          await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+        else {
+          await expect
+            .element(screen.getByText(/If you're still signed out, run the command again/))
+            .toBeVisible();
+          if (outcome === "changed browser")
+            expect(screen.container.textContent).toContain("private window");
+        }
+      }
+      expect(actions.filter((action) => action === "confirm")).toHaveLength(
+        ["success", "lost response", "changed browser"].includes(outcome) ? 1 : 0,
+      );
+      if (outcome !== "success") expect(authenticated).not.toHaveBeenCalled();
+    } finally {
+      replace.mockRestore();
+      fetch.mockRestore();
+      if (outcome === "success") await page.viewport(original.width, original.height);
+    }
+  },
+);
+
+it("keeps the preview after hiding the link and accepts a new link in the same tab", async () => {
+  const replace = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+  const fetch = vi
+    .spyOn(window, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockImplementation(async () => Response.json({ displayName: "Project owner" }));
+  const surface = (token: string) => (
+    <OwnerRecoverySurface hash={"recoverOwner=" + token} onRecovered={vi.fn()} />
+  );
+  try {
+    await using screen = await render(surface("x".repeat(43)));
+    await expect.element(screen.getByText(/This recovery link didn't work/)).toBeVisible();
+    await screen.rerender(surface(""));
+    await screen.rerender(surface("y".repeat(43)));
+    await screen.rerender(surface(""));
+    await expect
+      .element(screen.getByRole("button", { name: "Recover owner access" }))
+      .toBeVisible();
+    expect(replace).toHaveBeenLastCalledWith(window.history.state, "", "/pair#recoverOwner=");
+  } finally {
+    replace.mockRestore();
+    fetch.mockRestore();
+  }
 });

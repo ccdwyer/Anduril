@@ -5631,6 +5631,7 @@
     " na komputerze, na którym działa ten serwer. Jeśli ten serwer nie może użyć tego linku, polecenie wyjaśni, co zrobić zamiast tego."
   ],
   "9895feef1dcc6b98": "Poproś właściciela projektu o zaproszenie. Identyfikator zaproszenia znajdziesz w Ustawienia → Dostęp.",
+  "a09bb1cdf7bf6d1c": "Jeśli to Twój serwer i nie masz już do niego dostępu, uruchom to polecenie na komputerze, na którym działa serwer.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Szczegóły uruchomienia",
   "21d5b93ed10119d3": "Projektant przepływów pracy",
@@ -11729,6 +11730,18 @@
   "49e3cf16b3ac3e5f": "Dostęp",
   "9699d255b374e215": "Co może robić",
   "86f5769278f5fa4d": "Poza tylko odczytem może uruchamiać wątki, wysyłać im wiadomości i zatrzymywać je, a żaden z nich nie może działać z uprawnieniami większymi niż wybrany tryb.",
+  "02ac4dc8d4455a88": "Odzyskaj dostęp właściciela",
+  "5e3abcbb43e12f53": "Sprawdzanie linku odzyskiwania…",
+  "136b58ffd9f613c6": [
+    "Ta przeglądarka zastąpi bieżącą sesję i zaloguje Cię jako ",
+    ["name"],
+    ". Właściciel zostanie wylogowany z pozostałych przeglądarek."
+  ],
+  "4984ff5aae1abb13": "W tej przeglądarce zalogowano inną osobę. Otwórz link w oknie prywatnym lub innej przeglądarce.",
+  "18eab0cc1e51d5d4": "Ten serwer nie obsługuje odzyskiwania dostępu właściciela. Zaktualizuj go, uruchom ponownie i spróbuj jeszcze raz.",
+  "2db2316234f9e082": "Link odzyskiwania nie zadziałał. Uruchom polecenie na komputerze serwera, aby uzyskać nowy link.",
+  "557ead7700d4205f": "Logowanie…",
+  "1e1d9c959ef9aba6": "Jeśli nadal nie masz dostępu, uruchom polecenie ponownie.",
   "c23d250614736b26": "Ten link dodaje backend do tej przeglądarki. Kontynuuj tylko, jeśli mu ufasz.",
   "5d1c75098c21a509": "Ten link parowania ma nieprawidłowy host backendu.",
   "48b511289e51ad01": "W tym linku parowania brakuje hosta backendu lub tokena.",

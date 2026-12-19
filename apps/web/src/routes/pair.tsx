@@ -1,3 +1,4 @@
+import { OwnerRecoverySurface } from "../components/auth/OwnerRecoverySurface";
 import { createFileRoute, redirect, useRouter, useLocation } from "@tanstack/react-router";
 
 import {
@@ -47,6 +48,8 @@ function PairRouteView() {
     return <HostedPairingRouteSurface />;
   }
 
+  if (hash.startsWith("recoverOwner="))
+    return <OwnerRecoverySurface hash={hash} onRecovered={() => window.location.replace("/")} />;
   if (hash.startsWith("factory-connect=")) {
     return (
       <TeamPairingSurface

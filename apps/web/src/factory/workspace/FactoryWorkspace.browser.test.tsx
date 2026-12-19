@@ -657,6 +657,7 @@ it("distinguishes an unconfigured Factory from a missing invitation without expo
   await screen.rerender(workspace());
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   expect(screen.container.textContent).toContain("Settings → Access");
+  expect(screen.container.textContent).toContain("anduril pair --recover-owner");
   expect(screen.container.textContent).toContain("project owner");
   expect(join.query()?.getAttribute("href")).toBe("/settings/access?machine=env#factory-join");
   state.failure = null;

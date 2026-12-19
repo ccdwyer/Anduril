@@ -4815,6 +4815,7 @@
     " on the computer running this server. If this server can't use that link, the command says what to do instead."
   ],
   "9895feef1dcc6b98": "Ask a project owner for an invitation. Find your invitation ID in Settings → Access.",
+  "a09bb1cdf7bf6d1c": "If this is your server and you lost access, run this command on the computer running the server.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Run detail",
   "21d5b93ed10119d3": "Workflow designer",
@@ -10545,6 +10546,18 @@
   "49e3cf16b3ac3e5f": "Access",
   "9699d255b374e215": "What it may do",
   "86f5769278f5fa4d": "Beyond read only, it can start, message and stop threads, and none of them can run with more than the mode you pick.",
+  "02ac4dc8d4455a88": "Recover owner access",
+  "5e3abcbb43e12f53": "Checking the recovery link…",
+  "136b58ffd9f613c6": [
+    "This browser will sign in as ",
+    ["name"],
+    ", replacing its current sign-in. This owner's other browsers will be signed out."
+  ],
+  "4984ff5aae1abb13": "This browser is signed in as someone else. Open the link in a private window or another browser.",
+  "18eab0cc1e51d5d4": "This server doesn't support owner recovery. Update and restart it, then try again.",
+  "2db2316234f9e082": "This recovery link didn't work. Run the command on the server's computer to get a new link.",
+  "557ead7700d4205f": "Signing in…",
+  "1e1d9c959ef9aba6": "If you're still signed out, run the command again.",
   "c23d250614736b26": "This link adds a backend to this browser. Continue only if you trust it.",
   "5d1c75098c21a509": "This pairing link has an invalid backend host.",
   "48b511289e51ad01": "This pairing link is missing its backend host or token.",
