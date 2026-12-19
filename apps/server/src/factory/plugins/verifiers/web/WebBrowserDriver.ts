@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTPS DOM probe adapter for https:// preview targets.
 import * as NodeHttps from "node:https";
+import * as NodeModule from "node:module";
 
 import {
   parseWebExpectation,
@@ -1447,7 +1448,9 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
       env.npm_package_config_playwright_browsers_path;
     const browser = yield* Effect.tryPromise({
       try: async () => {
-        const pw = await import("playwright-core");
+        const pw = NodeModule.createRequire(import.meta.url)(
+          "playwright-core",
+        ) as typeof import("playwright-core");
         // timeoutMs bounds the page under test. A cold Chromium start on a busy host can
         // take longer than a short page timeout, and blocking then would blame no real fault.
         const options = {

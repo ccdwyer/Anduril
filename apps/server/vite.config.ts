@@ -1,4 +1,4 @@
-import { APP_CLI_NAME } from "../../packages/contracts/src/appIdentity.ts";
+import { APP_CLI_NAME, APP_REPOSITORY_URL } from "../../packages/contracts/src/appIdentity.ts";
 import "vite-plus/test/config";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
@@ -95,12 +95,28 @@ export default mergeConfig(
     pack: {
       plugins: [
         {
+          // Redis lazily imports an optional native peer for digest(). Keep it optional in SEA.
+          name: "cli:redis-digest",
+          resolveId(id, importer) {
+            if (packExecutable && id === "@node-rs/xxhash" && importer?.includes("@redis/client/"))
+              return "\0redis-digest";
+          },
+          load(id) {
+            if (id === "\0redis-digest")
+              return 'import {createRequire} from "node:module"; export const xxh3 = createRequire(import.meta.url)("@node-rs/xxhash").xxh3;';
+          },
+        },
+        {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",
           load(id) {
             if (NodePath.resolve(id) !== serverManifestPath) return;
             return {
-              code: JSON.stringify({ ...packageJson, version: buildVersion }),
+              code: JSON.stringify({
+                ...packageJson,
+                repository: { ...packageJson.repository, url: APP_REPOSITORY_URL },
+                version: buildVersion,
+              }),
               moduleType: "json",
             };
           },
@@ -124,7 +140,7 @@ export default mergeConfig(
         // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
         ...(packBootstrap ? { codeSplitting: false } : {}),
       },
-      ...(packBootstrap
+      ...(packBootstrap && packExecutableTargets
         ? {
             exe: {
               fileName: APP_CLI_NAME,

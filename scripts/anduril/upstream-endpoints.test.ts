@@ -1,3 +1,4 @@
+import { payloadProblem } from "./cli-payload.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ALLOWED, isScannedPath, scanText } from "./upstream-endpoints.ts";
@@ -60,5 +61,33 @@ describe("scanText", () => {
 
   it("gives every allowed line a reason", () => {
     for (const entry of ALLOWED) expect(entry.reason.length, entry.file).toBeGreaterThan(10);
+  });
+});
+
+describe("CLI release payload", () => {
+  it("permits only the quoted compatibility identifiers and attribution", () => {
+    for (const url of [
+      "https://app.t3.codes",
+      "https://t3.codes/schema/t3.json",
+      "https://github.com/pingdotgg/t3code",
+    ]) {
+      expect(payloadProblem("bundle.js", `const id=\`${url}\``, [])).toBeUndefined();
+      expect(payloadProblem("bundle.js", JSON.stringify(url + "/extra"), [])).toBeDefined();
+      expect(
+        payloadProblem("bundle.js", JSON.stringify(url) + '+"https://relay.t3.codes"', []),
+      ).toBeDefined();
+    }
+  });
+
+  it("rejects private files, local paths and credentials without echoing them", () => {
+    expect(payloadProblem("client/.env.local", "", [])).toBe("private file");
+    expect(payloadProblem("statev2.sqlite", "", [])).toBe("private file");
+    expect(payloadProblem("executable", "\0/work/build/server", ["/work/build"])).toBe(
+      "local build path",
+    );
+    expect(payloadProblem("client.js", "ghp_" + "a".repeat(40), [])).toBe("credential");
+    expect(payloadProblem("client.js", "phc_" + "a".repeat(24), [])).toBe(
+      "upstream address or key",
+    );
   });
 });

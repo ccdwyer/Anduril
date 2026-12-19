@@ -13,7 +13,7 @@ export interface Hit {
   readonly text: string;
 }
 
-const UPSTREAM_PATTERNS: ReadonlyArray<RegExp> = [
+export const UPSTREAM_PATTERNS: ReadonlyArray<RegExp> = [
   // t3.codes and its subdomains, also written as a regular expression (t3\.codes).
   /\bt3\\?\.codes\b/i,
   /pingdotgg\/t3code/i,
