@@ -166,6 +166,51 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   await expect
     .element(screen.getByRole("button", { name: "Confirm rebuild" }))
     .not.toBeInTheDocument();
+  await screen.rerender(
+    view(
+      decodeBoard({
+        ...paused,
+        operations: paused.operations?.map((op) =>
+          op.feature
+            ? {
+                ...op,
+                stoppedStartAction: "resubmit",
+                run: "failed",
+                execution: "failed",
+                intake: "retry_pending",
+                verification: null,
+              }
+            : op,
+        ),
+      }),
+    ),
+  );
+  expect(guidance.element().textContent).toContain(
+    "Review the workflow and any charges, then submit a new request.",
+  );
+  expect(screen.container.textContent).not.toMatch(
+    /Checking the combined build|Waiting for Checkout|Rebuild this ticket/,
+  );
+  await screen.rerender(
+    view(
+      decodeBoard({
+        ...data,
+        operations: data.operations?.map((op) =>
+          op.feature
+            ? {
+                ...op,
+                feature: {
+                  ...op.feature,
+                  notice: { code: "conflict", ticket: "B", tickets: ["C"] },
+                },
+              }
+            : op,
+        ),
+      }),
+    ),
+  );
+  await expect.element(screen.getByText(/The changes conflict. Rebuild Billing./)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Rebuild ticket" })).toBeVisible();
   await screen.rerender(view(data));
   await expect
     .element(screen.getByRole("button", { name: "Confirm rebuild" }))

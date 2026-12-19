@@ -1,5 +1,5 @@
+import { FactoryAuthoringError } from "@t3tools/contracts";
 import type {
-  FactoryAuthoringError,
   FactoryRequestId,
   FactoryRunId,
   ProjectId,
@@ -11,6 +11,10 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
+
+export class InterpreterIdentityMismatch extends FactoryAuthoringError.extend<InterpreterIdentityMismatch>(
+  "InterpreterIdentityMismatch",
+)({}) {}
 
 export type InterpretedRunStatus =
   | "running"
@@ -31,6 +35,8 @@ export interface StartInterpretedRunInput {
   readonly starterRunId?: FactoryRunId;
   /** Optional real FactoryRequestId so approval gates bind to the real request instead of synthetic `req:<runId>` (`C-3`). */
   readonly requestId?: FactoryRequestId;
+  /** A continuation on an inactive version must find the original run. Never create one. */
+  readonly resumeDigest?: Sha256Hex;
   /** Optional explicit version override; defaults to the workflow's active published pointer. */
   readonly version?: number;
   readonly nowMs?: number;

@@ -419,6 +419,20 @@ export function failedRunNextStep(
   gt: Translate,
   noProvider = false,
 ) {
+  if (operation?.stoppedStartAction === "retry") return startFailureNextStep(operation, gt);
+  if (operation?.stoppedStartAction === "resubmit") {
+    return (
+      <>
+        {gt`The build stopped. Review the workflow and any charges, then submit a new request.`}
+        {operation.startError && (
+          <>
+            {" "}
+            {gt`Reason:`} {operation.startError}
+          </>
+        )}
+      </>
+    );
+  }
   if (operation?.restartable === "run" && operation.runError?.includes("(no_commit_advance)")) {
     const note = operation.builderNote?.trim();
     return (
@@ -486,6 +500,7 @@ export function admissionGuidance(
     link: null,
   },
 ) {
+  if (operation?.stoppedStartAction) return failedRunNextStep(operation, gt);
   if (operation?.workerPaused) {
     const stop = workerPausedStop(gt);
     return (

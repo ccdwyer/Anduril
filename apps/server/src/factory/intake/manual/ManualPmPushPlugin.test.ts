@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   createIntakeWorkflow,
+  FactoryAuthoringError,
   FactoryRequestId,
   PositiveInt,
   SteeringAuthorId,
@@ -17,6 +18,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as Interpreter from "../../interpreter/FactoryWorkflowInterpreter.ts";
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { WorkflowInterpreterPort } from "../../interpreter/WorkflowInterpreterPort.ts";
+import { readBoardOperations } from "../core/BoardOperations.ts";
+import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
+import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
@@ -918,11 +925,12 @@ describe("C2-2 ManualPmPushPlugin", () => {
     "execution spec",
     "execution digest",
     "execution missing digest",
+    "continued step",
     "execution actor",
     "execution chat",
     "origin",
   ] as const)(
-    "prevents dispatch of a queued default build after a change to its %s, including on replay",
+    "checks %s changes before dispatching a queued default build, including on replay",
     (change) => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const services = Layer.mergeAll(
@@ -1056,6 +1064,55 @@ describe("C2-2 ManualPmPushPlugin", () => {
           return;
         }
         const queued = yield* manual.submit(submission, { pmActorId: actorId });
+        if (change === "continued step") {
+          yield* runInterpreterMigrations();
+          yield* runFactorySteeringMigrations();
+          yield* runOrgPolicyMigrations();
+          const versions: number[] = [];
+          const hooks = Layer.succeed(Interpreter.FactoryInterpreterHooks, {
+            stepHandler: ({ definition }) => {
+              versions.push(definition.version);
+              return Effect.fail(
+                new FactoryAuthoringError({
+                  reason: "invalid_input",
+                  message: "Template unavailable",
+                }),
+              );
+            },
+          });
+          const interpreter = yield* WorkflowInterpreterPort.pipe(
+            Effect.provide(
+              Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(registry.layer, hooks))),
+            ),
+          );
+          bridge.setDelegate({
+            getVersion: registry.service.getVersion,
+            resolveEffectiveVersion: () => Effect.succeedSome(published),
+            startInterpretedRun: interpreter.startInterpretedRun,
+            getRunNodePin: interpreter.getRunNodePin,
+          });
+          yield* outbox.drainOnce({ nowMs: 1000 });
+          published = registry.seedPublished({ ...definition, version: 2 });
+          yield* sql`UPDATE factory_intake_outbox SET attempts=4`;
+          yield* outbox.drainOnce({ nowMs: 100000 });
+          assert.deepEqual(versions, [1, 1]);
+          assert.deepEqual(yield* sql`SELECT status FROM factory_workflow_starter_runs`, [
+            { status: "pending" },
+          ]);
+          const [op] = yield* readBoardOperations(
+            sql,
+            PROJECT_ALPHA,
+            [queued.workItem],
+            undefined,
+            [[PROJECT_ALPHA, "owner"]],
+          );
+          assert.deepInclude(op, {
+            intake: "failed",
+            restartable: "start",
+            stoppedStartAction: "retry",
+          });
+          return;
+        }
         const checkoutChanged =
           change === "base removal during startup" ||
           change === "push change during startup" ||

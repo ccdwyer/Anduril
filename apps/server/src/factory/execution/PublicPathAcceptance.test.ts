@@ -635,6 +635,7 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
   let active = yield* launch();
   const restart = Effect.fn("PublicPath.restart")(function* (
     overrides: Readonly<Record<string, string>> = {},
+    beforeLaunch?: (db: NodeSqlite.DatabaseSync) => void,
   ) {
     Object.assign(env, overrides);
     yield* active.server.kill({ killSignal: "SIGKILL" });
@@ -647,6 +648,14 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
           db.prepare("UPDATE factory_feature_advance_holds SET expires_at_ms=0").run().changes,
           1,
         );
+      } finally {
+        db.close();
+      }
+    }
+    if (beforeLaunch) {
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+      try {
+        beforeLaunch(db);
       } finally {
         db.close();
       }
@@ -820,6 +829,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
     | "featureStarted"
+    | "paidCheckpoint"
     | "featureHoldReleased"
     | "featureRetired"
     | "featureBlocked"
@@ -846,6 +856,10 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
            JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
            WHERE t.feature_id=f.feature_id AND j.status='verified')=3
           AND NOT EXISTS(SELECT 1 FROM factory_fleet_leases WHERE active=1)`,
+      paidCheckpoint: `SELECT 1 FROM factory_execution_correlations c JOIN factory_dispatch_outbox d
+        ON d.correlation_id=c.correlation_id JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id
+        WHERE c.request_id=? AND d.status='completed' AND d.debit_pending=0 AND d.cost_usd>0
+          AND s.status='pending' AND s.error_message IS NOT NULL`,
       featureHoldReleased: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
         AND NOT EXISTS(SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id)`,
       featureRetired: `SELECT 1 FROM factory_feature_runs f WHERE request_id=? AND retired=1
@@ -4184,7 +4198,10 @@ it.live(
   "does not continue a started turn after a restart once the project reached its dollar cap",
   ({ task }) =>
     Effect.gen(function* () {
-      const { server, admin, submit, requestId } = yield* setup("owner-selected", task.meta);
+      const { server, admin, submit, requestId, published } = yield* setup(
+        "owner-selected",
+        task.meta,
+      );
       const capTo = (maxCostUsd: number) =>
         admin["factory.org.setBudgetCap"]({
           projectId,
@@ -4215,6 +4232,7 @@ it.live(
           .split("\n")
           .filter(Boolean);
       const startsBefore = starts();
+      yield* publishVersion(admin, published.definition, 2);
       const { client: afterRestart } = yield* connect(yield* server.restart(), owner);
       const ended = yield* afterRestart["factory.intake.listWorkItems"]({
         projectId,
@@ -4311,6 +4329,244 @@ const publishVersion = Effect.fn("PublicPath.publishVersion")(function* (
   });
   return published;
 });
+
+it.live("lets an owner retry a paid build on its original run after a publish", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, submit, published, requestId } = yield* setup("default", task.meta);
+    // Interrupt the checkpoint after the builder's receipt and debit have committed.
+    const fixture = new NodeSqlite.DatabaseSync(
+      NodePath.join(server.home, "userdata", "statev2.sqlite"),
+      { timeout: 5000 },
+    );
+    try {
+      fixture.exec(`CREATE TRIGGER interrupt_checkpoint BEFORE UPDATE ON factory_interpreter_runs
+        WHEN OLD.current_node_id='build' AND EXISTS (SELECT 1 FROM factory_dispatch_outbox WHERE status='completed')
+        BEGIN SELECT RAISE(ABORT,'Receipt storage unavailable'); END`);
+    } finally {
+      fixture.close();
+    }
+    const { accepted } = yield* submit("Secure checkout");
+    const workItemId = accepted.workItem.workItemId;
+    yield* waitForCommit(server.home, "paidCheckpoint", requestId);
+    const { correlation: original } = yield* admin["factory.execution.getCorrelation"]({
+      requestId,
+    });
+    const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: original.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const before = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.lengthOf(before.dispatches, 1);
+    assert.isAbove(before.dispatches[0]?.costUsd ?? 0, 0);
+    yield* publishVersion(admin, published.definition, 2);
+    const { client } = yield* connect(
+      yield* server.restart({}, (db) => {
+        db.exec("DROP TRIGGER interrupt_checkpoint");
+        assert.strictEqual(
+          db
+            .prepare(
+              "UPDATE factory_intake_outbox SET status='failed',attempts=5,last_error='Receipt storage unavailable' WHERE work_item_id=?",
+            )
+            .run(workItemId).changes,
+          1,
+        );
+      }),
+      owner,
+    );
+    const board = client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(Effect.map(({ operations }) => operations?.[0]));
+    const stopped = yield* board;
+    assert.deepInclude(
+      stopped,
+      {
+        run: "failed",
+        execution: "failed",
+        restartable: "start",
+        stoppedStartAction: "retry",
+        startError: "Receipt storage unavailable",
+      },
+      JSON.stringify(stopped),
+    );
+    const retry = yield* client["factory.intake.restartWorkItem"]({ projectId, workItemId });
+    assert.strictEqual(retry.restarted, "start");
+    yield* waitForCommit(server.home, "intake", workItemId);
+    const ended = yield* board;
+    assert.strictEqual(ended?.intake, "dispatched", JSON.stringify(ended));
+    assert.strictEqual(ended?.run, "waiting_approval");
+    const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(correlation.outerRunId, original.outerRunId);
+    assert.strictEqual(correlation.interpretedRunId, original.interpretedRunId);
+    assert.strictEqual(correlation.workflowVersion, 1);
+    const trace = yield* client["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.deepStrictEqual(trace.dispatches, before.dispatches);
+    assert.strictEqual(ended?.spendUsd, before.dispatches[0]?.costUsd);
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each([
+  "publish",
+  "rollback",
+  "missing",
+  "exhausted",
+  "feature",
+  "queued",
+  "queued rollback",
+  "changed input",
+] as const)(
+  "keeps workflow restart admission tied to the original run after %s",
+  (change, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, published, requestId } = yield* setup(
+        change === "feature" ? "feature-lost" : "default",
+        task.meta,
+      );
+      const publish = () => publishVersion(admin, published.definition, 2);
+      const rollback = change === "rollback" || change === "queued rollback";
+      const queued = change === "queued" || change === "queued rollback";
+      if (rollback) yield* publish();
+      const hold = NodePath.join(server.home, "hold-turn");
+      if (queued) {
+        yield* admin["factory.steering.setControl"]({
+          mode: "freeze",
+          reason: "Hold the first start",
+        });
+      } else NodeFS.writeFileSync(hold, "");
+      const { accepted } = yield* submit("Secure checkout");
+      if (!queued) {
+        yield* Effect.sync(() => NodeFS.existsSync(hold + ".seen")).pipe(
+          Effect.repeat({
+            until: Boolean,
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The provider signals through a file.
+            schedule: Schedule.spaced("250 millis"),
+            times: 240,
+          }),
+        );
+        assert.isTrue(NodeFS.existsSync(hold + ".seen"));
+      }
+      if (rollback) {
+        yield* admin["factory.authoring.rollbackVersion"]({
+          projectId,
+          workflowId: published.definition.workflowId,
+          expectedActiveVersion: 3,
+          targetVersion: 1,
+          reason: "Restore checkout",
+        });
+      } else if (change === "feature") {
+        const next = yield* prepareRevision(admin, published.definition, 2, "Updated workflow");
+        const warning = yield* Effect.flip(admin["factory.authoring.publishDraft"](next.publish));
+        if (warning._tag !== "FactoryAuthoringError") return assert.fail(warning.message);
+        assert.strictEqual(warning.reason, "running_features");
+        assert.isDefined(warning.runningFeatures);
+        assert.deepStrictEqual(
+          warning.runningFeatures.map((f) => f.title),
+          [accepted.workItem.redactedSummary],
+        );
+        yield* admin["factory.authoring.publishDraft"]({
+          ...next.publish,
+          confirmedFeatures: warning.runningFeatures.map((f) => f.key),
+        });
+      } else yield* publish();
+      if (!queued) NodeFS.rmSync(hold);
+      const { client } = yield* connect(
+        yield* server.restart({}, (db) => {
+          if (change === "changed input") {
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_interpreter_runs SET input_json=json_set(input_json,'$.pmActorId','different')",
+                )
+                .run().changes,
+              1,
+            );
+          }
+          if (change === "missing") {
+            db.exec("DROP TRIGGER factory_workflow_definitions_no_delete");
+            assert.strictEqual(
+              db.prepare("DELETE FROM factory_workflow_definitions WHERE version=1").run().changes,
+              1,
+            );
+          }
+          if (change === "exhausted") {
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_workflow_starter_runs SET status='failed',error_message='The selected workflow changed. Review and submit again.' WHERE status='pending'",
+                )
+                .run().changes,
+              1,
+            );
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_intake_outbox SET status='failed',attempts=2,last_error='The selected workflow changed. Review and submit again.' WHERE work_item_id=?",
+                )
+                .run(accepted.workItem.workItemId).changes,
+              1,
+            );
+          }
+        }),
+        owner,
+      );
+      if (queued)
+        yield* client["factory.steering.setControl"]({
+          mode: "open",
+          reason: "Release the first start",
+        });
+      const board = client["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(Effect.map(({ operations }) => operations?.[0]));
+      const op = yield* board.pipe(
+        Effect.repeat({
+          until: (row) =>
+            row?.intake === "failed" ||
+            row?.intake === "dispatched" ||
+            row?.feature?.tickets.some((t) => t.state === "failed") === true,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No public event reports a refused start.
+          schedule: Schedule.spaced("500 millis"),
+          times: 100,
+        }),
+      );
+      const shown = JSON.stringify(op);
+      assert.isDefined(op, shown);
+      if (change === "publish" || change === "rollback") {
+        assert.strictEqual(op.intake, "dispatched", shown);
+        assert.strictEqual(op.run, "failed", shown);
+        assert.match(op.runError ?? "", /before the provider started/, shown);
+        const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+        assert.strictEqual(correlation.workflowVersion, change === "publish" ? 1 : 3);
+        assert.strictEqual(op.pendingCharges, 0);
+        assert.isNull(op.spendUsd);
+      } else if (queued) {
+        assert.strictEqual(op.intake, "failed", shown);
+        assert.isNull(op.runId);
+        assert.match(op.startError ?? "", /workflow changed/);
+      } else {
+        assert.strictEqual(op.run, "failed", shown);
+        assert.strictEqual(op.execution, "failed", shown);
+        assert.strictEqual(op.stoppedStartAction, "resubmit", shown);
+        assert.isNull(op.restartable, shown);
+        if (change === "feature") {
+          assert.strictEqual(op.feature?.tickets[0]?.state, "failed", shown);
+          assert.isNotTrue(op.feature?.canRebuild, shown);
+        } else assert.strictEqual(op.intake, "failed", shown);
+      }
+      if (change === "exhausted") {
+        const refused = yield* Effect.flip(
+          client["factory.intake.restartWorkItem"]({
+            projectId,
+            workItemId: accepted.workItem.workItemId,
+          }),
+        );
+        if (refused._tag !== "FactoryIntakeError") return assert.fail(refused.message);
+        assert.strictEqual(refused.reason, "invalid_input");
+      }
+      if (change !== "feature") assert.isEmpty(server.providerReceipts());
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
 
 // One fixture turn costs more than $0.000001 and takes longer than 1 ms, so step "a" uses each limit up.
 const sentTaskLimits = [
@@ -6296,6 +6552,7 @@ it.live.each(["feature-unknown", "feature-conflict", "feature-prerequisites"] as
         );
         assert.isDefined(feature);
         assert.strictEqual(feature.notice?.code, "conflict");
+        assert.isTrue(feature.canRebuild, JSON.stringify(feature));
         assert.strictEqual(feature.notice?.ticket, "C");
         assert.deepStrictEqual(feature.notice?.tickets, ["A"]);
         assert.deepStrictEqual(
