@@ -34,6 +34,7 @@ import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import {
   checkVisibleText,
+  mobileCoverReason,
   screenGate,
   topTexts,
   unsupportedAssertion,
@@ -531,6 +532,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
   const undecided = checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
     unjudged,
     screen: true,
+    coverReason: mobileCoverReason(observation.accessibilityTree),
     unreadSurface: observation.unreadSurface,
   });
   if (failures.length === 0 && undecided.length > 0) return noCheck(criterion, undecided.join(" "));

@@ -1487,18 +1487,37 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           readonly readyMarker?: MobileScreenMarker;
           readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
         },
+        screenshot?: Uint8Array,
       ) =>
         Effect.gen(function* () {
           // A wide budget: the wait ends on the screen, not the clock, on a busy machine too.
-          const adb = yield* fakeAdb({ "'window'": liveFocus(), uiautomator: dumps }, liveDevice, {
-            settleIntervalMs: 1,
-            settleTimeoutMs: 1_000,
-          });
+          const adb = yield* fakeAdb(
+            { "'window'": liveFocus(), uiautomator: dumps },
+            liveDevice,
+            {
+              settleIntervalMs: 1,
+              settleTimeoutMs: 1_000,
+            },
+            screenshot,
+          );
           yield* adb.session.launch({ packageName: LIVE, launchUrl: null, ...setup });
           const observation = yield* adb.session.inspect(liveInspect(homeLabel));
           return { observation, calls: adb.calls() };
         });
 
+      const loading = `<hierarchy><node package="${LIVE}" bounds="[0,0][1080,2400]">
+        <node package="${LIVE}" text="Item notes" bounds="[0,200][900,300]"/>
+        <node package="${LIVE}" bounds="[0,0][1080,2400]">
+          <node package="${LIVE}" class="android.widget.ProgressBar" bounds="[500,1100][580,1180]"/>
+        </node></node></hierarchy>`;
+      const cleared = yield* launched([loading, loading, loading, loading, home], {});
+      assert.include(cleared.observation.visibleTexts, "Item list");
+      const flat = `<hierarchy><node package="${LIVE}" bounds="[0,0][40,40]">
+        <node package="${LIVE}" text="Item notes" bounds="[1,5][38,12]"/>
+        <node package="${LIVE}" bounds="[0,0][40,40]"/></node></hierarchy>`;
+      const ready = `<hierarchy><node package="${LIVE}" text="Item list" bounds="[1,5][38,12]"/></hierarchy>`;
+      const revealed = yield* launched([flat, flat, flat, flat, ready], {}, flatCover);
+      assert.include(revealed.observation.visibleTexts, "Item list");
       // A steady screen without the marker is still starting; the marker's screen ends the wait.
       const waited = yield* launched([modal, modal, modal, home], {
         readyMarker: { texts: ["Item list"] },
@@ -2269,17 +2288,25 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
   );
 });
 
+// Dark on top and white below, with no text in either region.
+const flatCover = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAALklEQVR4nO3NMQEAAAgDoIWwf1WNsUMoQKYkYrFYLBaLxY/iLRGLxWKxWCx+FB9mLxK34RnkogAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 // AND-2: contract-shaped dumps. Bridges report no hit-test, so text under a later view that may be
 // opaque is undecided, never displayed.
 it("never reads text under the app's own later overlay as displayed (AND-2)", () => {
   const PKG = "com.example.mobileapp";
   const node = (text: string, bounds: string, children = "") =>
     `<node index="0" text="${text}" resource-id="" class="android.widget.${children ? "FrameLayout" : "TextView"}" package="${PKG}" content-desc="" clickable="false" enabled="true" bounds="${bounds}"${children ? `>${children}</node>` : " />"}`;
+  let screenshotPng: Uint8Array | undefined;
   const evaluate = (expectation: string, ...nodes: ReadonlyArray<string>) => {
     const { nodes: uiHierarchy } = parseUiAutomatorDump(
       `<hierarchy rotation="0">${node("", "[0,0][1080,2400]", nodes.join(""))}</hierarchy>`,
       { width: 1080, height: 2400 },
       PKG,
+      { screenshotPng },
     );
     return AndroidVerifierPlugin.evaluateAndroidCriterionObservation(
       makeCriterion("crit:android:overlay", "android", "Overlay", expectation),
@@ -2327,6 +2354,28 @@ it("never reads text under the app's own later overlay as displayed (AND-2)", ()
     node("Update required", "[0,1100][1080,1200]"),
   );
   assert.strictEqual(hoisted.verdict, "blocked", hoisted.observedSummary);
+  const checkCover = (view: string) => evaluate('Displays "Order placed"', order, view);
+  const spinner = (bounds: string) => node("", bounds).replace("TextView", "ProgressBar");
+  const whole = (child = "") => node("", "[0,0][1080,2400]", child);
+  const small = spinner("[500,1100][580,1180]");
+  const loading = checkCover(whole(small));
+  assert.strictEqual(loading.verdict, "blocked");
+  assert.include(loading.observedSummary, "The screen is covered by a loading view");
+  for (const view of [
+    small,
+    node("", "[0,1000][1080,1200]", small),
+    node("", "[0,0][1080,150]", spinner("[500,20][580,100]")),
+    whole(spinner("[500,2500][580,2580]")),
+  ])
+    assert.strictEqual(checkCover(view).verdict, "pass");
+  screenshotPng = flatCover;
+  assert.strictEqual(checkCover(whole()).verdict, "blocked");
+  screenshotPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAN0lEQVR4nO3NCREAIAgAMEJo/6gYwofj3AosRpEQi8WP4rlH3CC+RywWn4uziFgsFovFYvFH8QJazxOz9AiXZAAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  assert.strictEqual(checkCover(whole()).verdict, "pass");
+  screenshotPng = undefined;
   // Drawn last, with nothing after it, it is a host such as React Native apps leave above their
   // screens, and covers nothing (#51).
   assert.strictEqual(

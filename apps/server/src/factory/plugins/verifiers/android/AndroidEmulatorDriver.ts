@@ -26,6 +26,8 @@ import {
 import {
   SETUP_STEP_WAIT_MS,
   showsMarker,
+  type MobileLayer,
+  mobileCoverReason,
   topTexts,
   type ScreenFrame,
   type ScreenText,
@@ -61,7 +63,7 @@ export class AndroidEmulatorDriverError extends Schema.TaggedError<AndroidEmulat
 
 export type AndroidBackNavigationMode = "hardware_key" | "gesture";
 
-export interface AndroidUiNode {
+export interface AndroidUiNode extends MobileLayer {
   readonly className: string;
   readonly text: string;
   readonly contentDesc?: string;
@@ -71,8 +73,6 @@ export interface AndroidUiNode {
   readonly visible: boolean;
   /** Device pixels on the screenshot, from the dump's bounds. */
   readonly frame?: ScreenFrame;
-  /** Visible in the dump, but a later view drawn on top may cover it, so it is not judged shown. */
-  readonly underLayer?: boolean;
   /** On screen but drawn by another package (system UI, a dialog, another app); never the app's text. */
   readonly foreign?: boolean;
   /** The root of a window in the dump. */
@@ -419,6 +419,7 @@ const findDevicePanelHelper = (psOutput: string): string | null =>
 const screenSignature = (xml: string, packageName: string) => {
   const { nodes } = parseUiAutomatorDump(xml, undefined, packageName);
   return {
+    nodes,
     signature: nodes
       .map((node) =>
         [
@@ -449,12 +450,11 @@ const resourceIds = (nodes: ReadonlyArray<AndroidUiNode>) =>
 
 /** Why a dump is not yet the app's started screen by its readiness marker, or undefined. */
 const markerMissing = (
-  xml: string,
-  packageName: string,
+  tree: ReadonlyArray<AndroidUiNode>,
   marker: MobileScreenMarker | undefined,
 ) => {
   if (marker === undefined) return undefined;
-  const nodes = shownAppNodes(xml, packageName);
+  const nodes = tree.filter((node) => node.visible && !node.underLayer && !node.foreign);
   const texts = nodes.flatMap((node) => [node.text, node.contentDesc ?? ""]);
   if (showsMarker(marker, texts.join(" "), resourceIds(nodes))) return undefined;
   const wanted = [
@@ -675,6 +675,15 @@ export const makeAdbAndroidEmulatorDriver = (
       });
     });
 
+    const screenshot = Effect.tryPromise({
+      try: () => execToolBuffer(adbBin, [...serialArgs, "exec-out", "screencap", "-p"], timeoutMs),
+      catch: (cause) =>
+        new AndroidEmulatorDriverError({
+          reason: "inspect_failed",
+          message: `Failed to capture Android screenshot on ${serial}: ${String(cause)}`,
+        }),
+    });
+
     // Waits until the app has focus and two reads in a row show the same screen. A screen that
     // never settles is judged on its last read; one the app never reached is left to the read,
     // which names the window that had focus.
@@ -697,11 +706,18 @@ export const makeAdbAndroidEmulatorDriver = (
         const screen = "failure" in read ? null : screenSignature(read.xml, packageName);
         // A tree without any text or description is an app that has not drawn yet.
         blank = screen !== null && screen.text === "";
-        notReady =
-          "failure" in read ? undefined : markerMissing(read.xml, packageName, readyMarker);
-        const settled =
-          screen !== null && !blank && notReady === undefined && screen.signature === previous;
-        if (focus?.startsWith(`${packageName}/`) && settled) return {};
+        let nodes = screen?.nodes;
+        const steady = screen !== null && !blank && screen.signature === previous;
+        if (steady && !("failure" in read) && nodes?.some((node) => node.cover === "empty")) {
+          const png = yield* screenshot.pipe(Effect.option);
+          if (png._tag === "Some")
+            nodes = parseUiAutomatorDump(read.xml, pngSize(png.value), packageName, {
+              reactNativeDev,
+              screenshotPng: png.value,
+            }).nodes;
+        }
+        notReady = nodes && (mobileCoverReason(nodes) ?? markerMissing(nodes, readyMarker));
+        if (focus?.startsWith(`${packageName}/`) && steady && notReady === undefined) return {};
         previous =
           focus?.startsWith(`${packageName}/`) && screen !== null ? screen.signature : null;
         if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -1079,15 +1095,6 @@ export const makeAdbAndroidEmulatorDriver = (
         const activityStack = yield* inspectActivityStack();
         const windowBefore = yield* tryAdb(["dumpsys", "window"]);
         const focusBefore = windowBefore === null ? null : parseFocusedWindow(windowBefore);
-        const screenshot = Effect.tryPromise({
-          try: () =>
-            execToolBuffer(adbBin, [...serialArgs, "exec-out", "screencap", "-p"], timeoutMs),
-          catch: (cause) =>
-            new AndroidEmulatorDriverError({
-              reason: "inspect_failed",
-              message: `Failed to capture Android screenshot on ${serial}: ${String(cause)}`,
-            }),
-        });
         let screenshotPng = yield* screenshot;
         let dump = yield* readScreen();
         const closedNow = yield* dismissLogBox(inspectInput.packageName, dump);
@@ -1103,6 +1110,7 @@ export const makeAdbAndroidEmulatorDriver = (
           inspectInput.packageName,
           {
             reactNativeDev,
+            screenshotPng,
           },
         );
         const windowAfter = yield* tryAdb(["dumpsys", "window"]);
@@ -1153,9 +1161,8 @@ export const makeAdbAndroidEmulatorDriver = (
           focus: { before: focusBefore, after: focusAfter },
           focusedWindowType,
           ...(unsettled !== undefined ? { unsettled } : {}),
-          ...(starting !== undefined &&
-          markerMissing(dump, inspectInput.packageName, starting.marker) !== undefined
-            ? { starting: starting.reason }
+          ...(starting !== undefined && markerMissing(parsed.nodes, starting.marker) !== undefined
+            ? { starting: mobileCoverReason(parsed.nodes) ?? starting.reason }
             : {}),
           ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
           ...(setupBlocked !== undefined ? { setupBlocked } : {}),

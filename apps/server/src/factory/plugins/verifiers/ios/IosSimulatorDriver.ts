@@ -14,6 +14,7 @@ import type {
   MobileSetupStep,
   VerifierLoginConfig,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,8 @@ import {
   innermostScreenText,
   SETUP_STEP_WAIT_MS,
   showsMarker,
+  type MobileLayer,
+  mobileCoverReason,
   topTexts,
   underLaterLayers,
   type ScreenText,
@@ -64,7 +67,7 @@ export class IosSimulatorDriverError extends Schema.TaggedError<IosSimulatorDriv
   },
 ) {}
 
-export interface IosAccessibilityNode {
+export interface IosAccessibilityNode extends MobileLayer {
   readonly role: string;
   readonly label: string;
   readonly value?: string;
@@ -73,8 +76,6 @@ export interface IosAccessibilityNode {
   readonly testId?: string;
   /** Screen position in points, as the accessibility bridge reported it. */
   readonly frame?: IosFrame;
-  /** Visible in the tree, but a later view drawn on top may cover it, so it is not judged shown. */
-  readonly underLayer?: boolean;
 }
 
 export interface IosFrame {
@@ -725,6 +726,7 @@ const markUnderLaterLayers = (
   screen: IosFrame | undefined,
   indicators: ReadonlySet<number>,
   reactNativeDev: boolean,
+  screenshotPng?: Uint8Array,
 ) => {
   // Where LogBox shows a dev build, React Native's empty debugging overlays cover nothing.
   const devOverlays = reactNativeDev
@@ -742,18 +744,26 @@ const markUnderLaterLayers = (
       const text = indicators.has(index) ? "" : `${node.label} ${node.value ?? ""}`.trim();
       return {
         parent,
-        visible: node.visible && !devOverlays.has(index),
+        visible: node.visible,
+        devOverlay: devOverlays.has(index),
         frame: node.frame,
         text,
+        spinner: /(?:ActivityIndicator|ProgressIndicator)$/i.test(node.role),
         content: text !== "" || CONTENT_ROLE.test(node.role),
       };
     }),
     screen,
+    screenshotPng,
   );
-  for (const index of layered) placed[index]!.node = { ...placed[index]!.node, underLayer: true };
+  for (const [index, layer] of layered) placed[index]!.node = { ...placed[index]!.node, ...layer };
 };
 
-const flattenTree = (parsed: Record<string, unknown>, roots: unknown, reactNativeDev = false) => {
+const flattenTree = (
+  parsed: Record<string, unknown>,
+  roots: unknown,
+  reactNativeDev = false,
+  screenshotPng?: Uint8Array,
+) => {
   const screen = screenOf(parsed, roots);
   const state: FlattenState = { placed: [], byIndex: new Map(), screen };
   flattenAccessibilityNodes(roots, state);
@@ -766,6 +776,7 @@ const flattenTree = (parsed: Record<string, unknown>, roots: unknown, reactNativ
     screen,
     indicators,
     reactNativeDev || readLogBox(state.placed.map(({ node }) => node)) !== undefined,
+    screenshotPng,
   );
   const kept = state.placed.filter((_, index) => !indicators.has(index));
   const nodes = kept
@@ -923,11 +934,16 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
  */
 export const parseWdaSourceTree = (
   rawJson: string,
-  options?: { readonly reactNativeDev?: boolean },
+  options?: { readonly reactNativeDev?: boolean; readonly screenshotPng?: Uint8Array | undefined },
 ): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
   const root = parsed["value"] ?? parsed;
-  const { nodes, screenText, unreadSurface } = flattenTree(parsed, root, options?.reactNativeDev);
+  const { nodes, screenText, unreadSurface } = flattenTree(
+    parsed,
+    root,
+    options?.reactNativeDev,
+    options?.screenshotPng,
+  );
   const visibleTexts = Array.from(new Set(shownTexts(nodes)));
   const unreadable =
     root === null || typeof root !== "object"
@@ -1116,8 +1132,7 @@ const shownIds = (tree: ReadonlyArray<IosAccessibilityNode>) =>
   tree.flatMap((node) => (node.visible && !node.underLayer && node.testId ? [node.testId] : []));
 
 /** Why a screen read is not yet the app's started screen, or undefined once it is. */
-const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
-  const parsed = parseWdaSourceTree(body);
+const notStarted = (parsed: ParsedAxSnapshot, marker: MobileScreenMarker | undefined) => {
   const launchScreen = launchScreenOnly(parsed.accessibilityTree);
   if (launchScreen !== undefined) return launchScreen;
   if (
@@ -1546,6 +1561,20 @@ export const makeSimctlIosSimulatorDriver = (
         }
       };
 
+      const readScreenshot = async (baseUrl: string) => {
+        try {
+          const shot = await fetchHttp(`${baseUrl}/screenshot`, timeoutMs);
+          if (shot.status >= 200 && shot.status < 300) {
+            const value = (decodeShotJsonBody(shot.body) as Record<string, unknown>)["value"];
+            if (typeof value === "string" && value.length > 0)
+              return new Uint8Array(Buffer.from(value, "base64"));
+          }
+        } catch {
+          // Fall back to simctl when the bridge cannot take a screenshot.
+        }
+        return captureScreenshotPng();
+      };
+
       const scanCrashesSinceLaunch = (bundleId: string) =>
         crashScanner({
           ...(options?.diagnosticReportsDir !== undefined
@@ -1660,7 +1689,9 @@ export const makeSimctlIosSimulatorDriver = (
         let steady = false;
         let front: WdaActiveApp = { bundleId: null, pid: null };
         let shown: string | null = null;
+        const deadline = (yield* Clock.currentTimeMillis) + launchSettleTimeoutMs;
         for (let poll = 0; poll < polls(launchSettleTimeoutMs); poll++) {
+          if (poll > 0 && (yield* Clock.currentTimeMillis) >= deadline) break;
           if (poll > 0 && pollMs > 0) yield* Effect.sleep(pollMs);
           front = wdaActiveApp(
             yield* Effect.promise(() =>
@@ -1694,12 +1725,21 @@ export const makeSimctlIosSimulatorDriver = (
           steady = body === previous;
           landed ||= body !== opened?.before;
           // A splash screen holds still too: the launch has settled once the app drew its own.
-          if (
-            landed &&
-            steady &&
-            (opened !== undefined || notStarted(body, readyMarker) === undefined)
-          )
-            return { source: body, ours: true, landed };
+          if (landed && steady) {
+            let parsed = parseWdaSourceTree(body, { reactNativeDev });
+            if (parsed.accessibilityTree.some((node) => node.cover === "empty")) {
+              const screenshotPng = yield* Effect.promise(() =>
+                readScreenshot(baseUrl).catch(() => undefined),
+              );
+              if (screenshotPng)
+                parsed = parseWdaSourceTree(body, { reactNativeDev, screenshotPng });
+            }
+            if (
+              !mobileCoverReason(parsed.accessibilityTree) &&
+              (opened !== undefined || notStarted(parsed, readyMarker) === undefined)
+            )
+              return { source: body, ours: true, landed };
+          }
           previous = body;
           latest = body;
         }
@@ -1708,7 +1748,7 @@ export const makeSimctlIosSimulatorDriver = (
         const alert = ours && latest !== null ? springboardAlert(latest) : null;
         const stillStarting =
           ours && opened === undefined && latest !== null
-            ? notStarted(latest, readyMarker)
+            ? notStarted(parseWdaSourceTree(latest), readyMarker)
             : undefined;
         return {
           source: latest,
@@ -2087,24 +2127,11 @@ export const makeSimctlIosSimulatorDriver = (
                 if (sourceRes.status < 200 || sourceRes.status >= 300) {
                   throw new Error(`WDA /source returned HTTP ${sourceRes.status}`);
                 }
-                const snapshot = parseWdaSourceTree(sourceRes.body, { reactNativeDev });
-                let screenshotPng = snapshot.screenshotPng;
-                if (screenshotPng === null) {
-                  try {
-                    const shotRes = await fetchHttp(`${baseUrl}/screenshot`, timeoutMs);
-                    if (shotRes.status >= 200 && shotRes.status < 300) {
-                      const shotJson = decodeShotJsonBody(shotRes.body) as Record<string, unknown>;
-                      if (typeof shotJson["value"] === "string" && shotJson["value"].length > 0) {
-                        screenshotPng = new Uint8Array(Buffer.from(shotJson["value"], "base64"));
-                      }
-                    }
-                  } catch {
-                    // Fall back to simctl io screenshot below.
-                  }
-                }
-                if (screenshotPng === null) {
-                  screenshotPng = await captureScreenshotPng();
-                }
+                const screenshotPng = await readScreenshot(baseUrl);
+                const snapshot = parseWdaSourceTree(sourceRes.body, {
+                  reactNativeDev,
+                  screenshotPng,
+                });
                 const after = await activeApp();
                 const listenerAfter = await listener();
                 return {
@@ -2179,7 +2206,9 @@ export const makeSimctlIosSimulatorDriver = (
               crashSettleMs,
               ...(unboundScreen === undefined ? {} : { unboundScreen }),
               ...(unsettled === undefined ? {} : { unsettled }),
-              ...(stillStarting === undefined ? {} : { starting: stillStarting }),
+              ...(stillStarting === undefined
+                ? {}
+                : { starting: mobileCoverReason(parsed.accessibilityTree) ?? stillStarting }),
               inspector,
               ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
               ...(setupBlocked === undefined ? {} : { setupBlocked }),

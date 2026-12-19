@@ -1382,6 +1382,35 @@ it("never reads text under a later overlay or window as displayed (MB-6 residual
     assert.strictEqual(result.verdict, "blocked", result.observedSummary);
     assert.include(result.observedSummary, "under another view");
   }
+  const checkCover = (view: unknown, screenshotPng?: Uint8Array) =>
+    evaluate(
+      order,
+      parseWdaSourceTree(app([text("Order placed", R(20, 170, 300, 80)), view]), { screenshotPng }),
+    );
+  for (const type of ["XCUIElementTypeActivityIndicator", "XCUIElementTypeProgressIndicator"]) {
+    const spinner = { type, rect: R(170, 400, 30, 30) };
+    const loading = checkCover({ ...curtain, children: [spinner] });
+    assert.strictEqual(loading.verdict, "blocked");
+    assert.include(loading.observedSummary, "The screen is covered by a loading view");
+    for (const view of [
+      spinner,
+      { ...curtain, rect: R(0, 390, 390, 60), children: [spinner] },
+      { ...curtain, rect: R(0, 0, 390, 60), children: [{ type, rect: R(170, 10, 30, 30) }] },
+      { ...curtain, children: [{ type, rect: R(170, 900, 30, 30) }] },
+    ])
+      assert.strictEqual(checkCover(view).verdict, "pass");
+  }
+  // Only the text region is flat. The second capture differs there by one RGB step.
+  const flat = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAALklEQVR4nO3NMQEAAAgDoIWwf1WNsUMoQKYkYrFYLBaLxY/iLRGLxWKxWCx+FB9mLxK34RnkogAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const ink = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAN0lEQVR4nO3NCREAIAgAMEJo/6gYwofj3AosRpEQi8WP4rlH3CC+RywWn4uziFgsFovFYvFH8QJazxOz9AiXZAAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  assert.strictEqual(checkCover(curtain, flat).verdict, "blocked");
+  assert.strictEqual(checkCover(curtain, ink).verdict, "pass");
   // Drawn last, with nothing after it, an empty full-screen view is a host that covers nothing (#51).
   const host = evaluate(order, parseWdaSourceTree(app([text("Order placed"), curtain])));
   assert.strictEqual(host.verdict, "pass", host.observedSummary);
