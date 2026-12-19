@@ -41,6 +41,8 @@ Each phone build gets a private tools folder. The verifier removes it after succ
 
 Fresh Android checks take longer because Gradle has to resolve dependencies and prepare build tools again. To reduce repeat downloads, the server can fetch a limited set of public Android dependencies and Gradle distributions itself. It checks the published checksums and verifies each private copy. If a file is unavailable, Gradle uses its normal download process. The server keeps up to 2 GiB of these public files and removes the oldest first. CocoaPods, SwiftPM, npm, pnpm and Vite+ start with empty caches.
 
+On Linux, if `/tmp` is memory-backed, set `TMPDIR` to a writable directory on local disk before starting the verifier server. Allow several GiB per concurrent phone build. A fresh Expo Android release build used about 3.24 GB for tools and 1.08 GB for the checkout and other temporary files. Larger apps may need more.
+
 CocoaPods, Gradle and Xcode get network access without registry credentials. On macOS, **xcodebuild runs outside the sandbox** ([#116](https://github.com/ccdwyer/Anduril/issues/116)). Its build phases can still access files and services available to the verifying account, including retained apps. Use a dedicated account or machine for untrusted iOS projects. Device control also runs outside the sandbox. See the build log and recipe for each step’s network and sandbox rules.
 
 Both mobile platforms build the head in a fresh clone with a throwaway home folder. Before any build step, the verifier restores dependencies from the committed lockfile itself, so a build command must not install them. The restore runs, in this order and nothing else:

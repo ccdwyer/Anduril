@@ -38,11 +38,16 @@ type File = {
 };
 const ignore = () => undefined;
 
-async function get(request: Request, url: string, redirect?: string) {
+async function get(
+  request: Request,
+  url: string,
+  redirect?: string,
+  signal = AbortSignal.timeout(8_000),
+) {
   const init = {
     redirect: "manual",
     credentials: "omit",
-    signal: AbortSignal.timeout(60_000),
+    signal,
   } as const;
   let response = await request(url, init);
   const distribution = url.startsWith(wrapper);
@@ -210,6 +215,7 @@ export function makeGradleStore(
   const dir = NodePath.join(parent, "public-gradle");
   const verified = new Map<string, File>();
   const pending = new Set<string>();
+  const retryAfter = new Map<string, number>();
   let tail = Promise.resolve();
   const withStoreLock = async <A>(action: () => Promise<A>) => {
     await NodeFS.promises.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -217,7 +223,7 @@ export function makeGradleStore(
     const release = await lock(dir, {
       stale: 120_000,
       onCompromised: ignore,
-      retries: { retries: 3, minTimeout: 40 },
+      retries: { retries: 34, minTimeout: 40, maxTimeout: 1_000 },
     });
     try {
       return await action();
@@ -250,9 +256,14 @@ export function makeGradleStore(
         legacy = NodeCrypto.createHash("sha1");
       const output = await NodeFS.promises.open(temp, "wx", 0o600);
       let size = 0;
+      const stalled = new AbortController();
+      // oxlint-disable-next-line effecttsgo/global-timers -- Node fetch streams run outside Effect and refresh the same timer on each chunk.
+      const timer = setTimeout(() => stalled.abort(), 30_000);
       try {
-        const response = await get(request, item.url, item.redirect);
+        const signal = AbortSignal.any([stalled.signal, AbortSignal.timeout(15 * 60_000)]);
+        const response = await get(request, item.url, item.redirect, signal);
         for await (const chunk of chunks(response, Math.min(budget.remaining, maxFile))) {
+          if (chunk.length) timer.refresh();
           size += chunk.length;
           budget.remaining -= chunk.length;
           sha.update(chunk);
@@ -260,11 +271,12 @@ export function makeGradleStore(
           await output.writeFile(chunk);
         }
       } finally {
+        clearTimeout(timer);
         await output.close();
       }
       const digest = sha.digest("hex");
       if (!size || (item.expected.length === 64 ? digest : legacy.digest("hex")) !== item.expected)
-        return;
+        throw new Error("Invalid download checksum");
       await withStoreLock(async () => {
         const files = await inventory();
         let total = files.reduce((sum, f) => sum + f.size, size);
@@ -287,6 +299,7 @@ export function makeGradleStore(
   const enqueue = (item: File, budget: { remaining: number }) => {
     if (
       pending.has(item.key) ||
+      retryAfter.has(item.key) ||
       pending.size >= 40 ||
       [...verified.values()].some((x) => x.key === item.key)
     )
@@ -294,7 +307,9 @@ export function makeGradleStore(
     pending.add(item.key);
     tail = tail
       .then(() => publish(item, budget))
-      .catch(ignore)
+      .catch(() => {
+        retryAfter.set(item.key, performance.now() + 3 * 60 * 60_000);
+      })
       .finally(() => pending.delete(item.key));
   };
   // Only versions supplied independently by public indexes become paths. Checksum hints
@@ -304,6 +319,10 @@ export function makeGradleStore(
     const deadline = AbortSignal.timeout(8_000);
     const lookup: Request = (url, init) => request(url, { ...init, signal: deadline });
     const known = new Set([...pending, ...Array.from(verified.values(), (item) => item.key)]);
+    for (const [key, until] of retryAfter) {
+      if (until > performance.now()) known.add(key);
+      else retryAfter.delete(key);
+    }
     await Promise.allSettled(
       sources.map(async (source) => {
         const root = gradle && NodePath.join(gradle, source.root);

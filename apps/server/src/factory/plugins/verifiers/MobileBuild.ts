@@ -906,11 +906,24 @@ export async function configureIosDebugBundle(dir: string) {
 
 // A PID in the name establishes ownership at mkdir, even if a process stops immediately.
 // Keep unmarked folders from older versions and err on the side of a live or reused PID.
-export async function cleanAbandonedBuilds(store?: string, temp = NodeOS.tmpdir()) {
+export async function cleanAbandonedBuilds(
+  store?: string,
+  temp = NodeOS.tmpdir(),
+  options: { signal?: AbortSignal; isShared?: () => boolean } = {},
+) {
+  const ownedDirectory = async (path: string) => {
+    const stat = await NodeFS.promises.lstat(path).catch(() => undefined);
+    return stat?.isDirectory() && stat.uid === process.getuid?.();
+  };
+  const remove = (path: string) =>
+    NodeFS.promises
+      .rm(path, { recursive: true, force: true, maxRetries: 3 })
+      .catch(() => undefined);
   const entries = (dir: string) =>
     NodeFS.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
   const clean = async (dir: string, pattern: RegExp) => {
     for (const entry of await entries(dir)) {
+      if (options.signal?.aborted) return;
       const pid = Number(pattern.exec(entry.name)?.[1]);
       if (!entry.isDirectory() || !Number.isSafeInteger(pid) || pid <= 0) continue;
       try {
@@ -918,24 +931,31 @@ export async function cleanAbandonedBuilds(store?: string, temp = NodeOS.tmpdir(
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
         const path = NodePath.join(dir, entry.name);
-        const stat = await NodeFS.promises.lstat(path).catch(() => undefined);
-        if (stat?.isDirectory() && stat.uid === process.getuid?.())
-          await NodeFS.promises
-            .rm(path, { recursive: true, force: true, maxRetries: 3 })
-            .catch(() => undefined);
+        if (await ownedDirectory(path)) await remove(path);
       }
     }
   };
   await clean(temp, /^factory-web-proof-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
   if (!store) return;
   const root = await NodeFS.promises.realpath(store).catch(() => undefined);
-  if (!root) return;
+  if (!root || root !== NodePath.resolve(store) || !(await ownedDirectory(root))) return;
   const downloads = NodePath.join(root, "public-gradle");
   if ((await NodeFS.promises.realpath(downloads).catch(() => null)) === downloads)
     await clean(downloads, /^\.stage-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
   for (const project of await entries(root)) {
     if (!project.isDirectory() || !/^[a-f0-9]{16}$/.test(project.name)) continue;
-    const builds = NodePath.join(root, project.name, "builds");
+    if (options.signal?.aborted) return;
+    const dir = NodePath.join(root, project.name);
+    if (!(await ownedDirectory(dir))) continue;
+    const legacy = NodePath.join(dir, "tools");
+    // Older servers in another profile can still use this shared cache.
+    if (
+      (await ownedDirectory(legacy)) &&
+      (await NodeFS.promises.realpath(legacy).catch(() => null)) === legacy &&
+      !options.isShared?.()
+    )
+      await remove(legacy);
+    const builds = NodePath.join(dir, "builds");
     if ((await NodeFS.promises.realpath(builds).catch(() => null)) === builds)
       await clean(builds, /^\.stage-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
   }
