@@ -286,6 +286,17 @@ it.effect("counts only the current verified release card and removes its owner o
     });
     yield* sql`UPDATE factory_dispatch_outbox SET turn_id='accepted' WHERE dispatch_id='charge'`;
     assert.isNull((yield* board)[0]?.budgetHold);
+    for (const [message, hold] of [
+      ["Check the second review in Project setup.", "second_review"],
+      ["Factory could not read the builds switch for the second review.", "review_builds"],
+      [
+        "The second review may already have started. Check its status in Run detail before this build continues.",
+        "review_started",
+      ],
+    ] as const) {
+      yield* sql`UPDATE factory_approval_wakeups SET last_error=${message}`;
+      for (const view of [board, inbox]) assert.propertyVal((yield* view)[0], "dispatchHold", hold);
+    }
     const unconfirmed =
       'Provider step "build" failed (outcome_unknown): Outcome and cost for charge are unconfirmed. Reconcile this dispatch before starting another attempt.';
     yield* sql`UPDATE factory_dispatch_outbox SET status='dispatched',settled_at_ms=NULL WHERE dispatch_id='charge'`;

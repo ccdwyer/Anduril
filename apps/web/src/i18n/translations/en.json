@@ -27361,6 +27361,8 @@
   "d22e062e911c73ff": "The latest check could not confirm the result. Check again.",
   "3aea9277e7dae6b2": "Error details",
   "956121189c45e4eb": "Second review on hold",
+  "0bd9f53575334545": "Check the builds switch in Project setup. Factory could not read it.",
+  "70272b80255eb39e": "The second review may already have started. Check Run detail and resolve any pending charge before this build continues.",
   "04cdd173d3984aba": "Check the pinned Claude model, sign-in and price under Project setup. Changing the reviewer applies only to new requests.",
   "cab8ecef19edc155": "Changes apply to work that hasn't started, including later tickets of a feature that is already running.",
   "18ad498344c7689d": "This workflow has been customized. The second review is available only on the starter workflow.",

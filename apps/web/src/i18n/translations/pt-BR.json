@@ -27816,6 +27816,8 @@
   "d22e062e911c73ff": "A última consulta não confirmou o resultado. Verifique de novo.",
   "3aea9277e7dae6b2": "Detalhes do erro",
   "956121189c45e4eb": "Segunda revisão em espera",
+  "0bd9f53575334545": "Confira a opção que ativa os builds na configuração do projeto. O Factory não conseguiu ler essa opção.",
+  "70272b80255eb39e": "A segunda revisão pode já ter começado. Confira os detalhes da execução e resolva as cobranças pendentes antes de continuar o build.",
   "04cdd173d3984aba": "Confira o modelo Claude fixado, o login e o preço na configuração do projeto. A troca de revisor só vale para novas solicitações.",
   "cab8ecef19edc155": "As alterações valem para trabalhos ainda não iniciados, inclusive tickets posteriores de um recurso já em andamento.",
   "18ad498344c7689d": "Este fluxo foi personalizado. A segunda revisão só está disponível no fluxo inicial.",

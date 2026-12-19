@@ -27549,6 +27549,8 @@
   "d22e062e911c73ff": "Den senaste kontrollen kunde inte bekräfta resultatet. Kontrollera igen.",
   "3aea9277e7dae6b2": "Felinformation",
   "956121189c45e4eb": "Andra granskningen pausad",
+  "0bd9f53575334545": "Kontrollera reglaget för byggen i projektinställningarna. Factory kunde inte läsa av det.",
+  "70272b80255eb39e": "Den andra granskningen kan redan ha börjat. Kontrollera körningsinformationen och hantera eventuella väntande debiteringar innan bygget fortsätter.",
   "04cdd173d3984aba": "Kontrollera den låsta Claude-modellen, inloggningen och priset i projektinställningarna. Byte av granskare gäller bara nya förfrågningar.",
   "cab8ecef19edc155": "Ändringar gäller arbete som inte har påbörjats, även senare ärenden för en funktion som redan är under utveckling.",
   "18ad498344c7689d": "Det här arbetsflödet har anpassats. Den andra granskningen är bara tillgänglig i det ursprungliga arbetsflödet.",

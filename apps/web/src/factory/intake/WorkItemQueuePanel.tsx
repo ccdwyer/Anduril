@@ -172,6 +172,16 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
       };
     }
     case "reconcile":
+      if (ticket.operation?.dispatchHold === "review_builds")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`Check the builds switch in Project setup. Factory could not read it.`,
+        };
+      if (ticket.operation?.dispatchHold === "review_started")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`The second review may already have started. Check Run detail and resolve any pending charge before this build continues.`,
+        };
       if (ticket.operation?.dispatchHold === "second_review")
         return {
           label: gt`Second review on hold`,

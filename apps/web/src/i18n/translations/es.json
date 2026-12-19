@@ -27829,6 +27829,8 @@
   "d22e062e911c73ff": "La última consulta no confirmó el resultado. Vuelve a comprobarlo.",
   "3aea9277e7dae6b2": "Detalles del error",
   "956121189c45e4eb": "Segunda revisión en espera",
+  "0bd9f53575334545": "Comprueba el interruptor de compilaciones en la configuración del proyecto. Factory no pudo leer su estado.",
+  "70272b80255eb39e": "Es posible que la segunda revisión ya haya empezado. Consulta los detalles de la ejecución y resuelve los cargos pendientes antes de continuar la compilación.",
   "04cdd173d3984aba": "Comprueba el modelo de Claude fijado, la sesión y el precio en la configuración del proyecto. El cambio de revisor solo se aplica a solicitudes nuevas.",
   "cab8ecef19edc155": "Los cambios afectan al trabajo que aún no ha empezado, incluidos los próximos tickets de una función en curso.",
   "18ad498344c7689d": "Este flujo se ha personalizado. La segunda revisión solo está disponible en el flujo inicial.",

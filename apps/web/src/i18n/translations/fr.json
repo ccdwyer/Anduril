@@ -27887,6 +27887,8 @@
   "d22e062e911c73ff": "La dernière consultation n’a pas confirmé le résultat. Réessayez.",
   "3aea9277e7dae6b2": "Détails de l’erreur",
   "956121189c45e4eb": "Deuxième relecture en attente",
+  "0bd9f53575334545": "Vérifiez le réglage des builds dans la configuration du projet. Factory n’a pas pu lire son état.",
+  "70272b80255eb39e": "La seconde revue a peut-être déjà commencé. Consultez les détails de l’exécution et réglez les éventuels frais en attente avant de poursuivre le build.",
   "04cdd173d3984aba": "Vérifiez le modèle Claude choisi, la connexion et le tarif dans la configuration du projet. Le changement ne vaut que pour les nouvelles demandes.",
   "cab8ecef19edc155": "Les changements concernent les tâches non commencées, y compris les prochains tickets d’une fonctionnalité en cours.",
   "18ad498344c7689d": "Ce flux a été personnalisé. La deuxième relecture est réservée au flux initial.",

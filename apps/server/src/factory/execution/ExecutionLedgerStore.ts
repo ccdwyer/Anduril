@@ -34,7 +34,7 @@ import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
 import { readBugfixProof } from "../verification/BugfixProof.ts";
-import { buildsDecision, buildsOffMessage } from "./BuildsSwitch.ts";
+import { buildsDecision, buildsOffMessage, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 
 /** Starts the error of a turn a project owner settled at its estimate. */
@@ -1665,7 +1665,10 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       return yield* new ExecutionLedgerError({
         reason:
           off === "unchecked" || (review && off === "unreadable") ? "store" : "builds_disabled",
-        message: buildsOffMessage(off),
+        message:
+          review && (off === "unchecked" || off === "unreadable")
+            ? REVIEW_SWITCH_UNREADABLE
+            : buildsOffMessage(off),
       });
   });
 

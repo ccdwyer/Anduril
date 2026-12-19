@@ -160,7 +160,10 @@ const role = (r: FactoryNeedsYouRole, actorId: string | null = null): Acting => 
 export function reasonRole(op: Op | null, reason: FactoryBoardReason): Acting | null {
   if (
     reason === "reconcile" &&
-    (op?.dispatchHold === "outcome_unknown" || op?.dispatchHold === "second_review")
+    (op?.dispatchHold === "outcome_unknown" ||
+      op?.dispatchHold === "second_review" ||
+      op?.dispatchHold === "review_builds" ||
+      op?.dispatchHold === "review_started")
   )
     return role("project_owner");
   if (

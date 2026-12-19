@@ -29493,6 +29493,8 @@
   "d22e062e911c73ff": "Ostatnie sprawdzenie nie potwierdziło wyniku. Sprawdź ponownie.",
   "3aea9277e7dae6b2": "Szczegóły błędu",
   "956121189c45e4eb": "Druga recenzja wstrzymana",
+  "0bd9f53575334545": "Sprawdź przełącznik kompilacji w ustawieniach projektu. Factory nie udało się odczytać jego stanu.",
+  "70272b80255eb39e": "Druga recenzja mogła już się rozpocząć. Sprawdź szczegóły uruchomienia i rozlicz ewentualne oczekujące opłaty przed wznowieniem kompilacji.",
   "04cdd173d3984aba": "Sprawdź ustalony model Claude, logowanie i cenę w ustawieniach projektu. Zmiana recenzenta dotyczy tylko nowych zgłoszeń.",
   "cab8ecef19edc155": "Zmiany dotyczą nierozpoczętych prac, także kolejnych zadań w ramach realizowanej już funkcji.",
   "18ad498344c7689d": "Ten przepływ został zmieniony. Druga recenzja jest dostępna tylko w początkowym przepływie.",

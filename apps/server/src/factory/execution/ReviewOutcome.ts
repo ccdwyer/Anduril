@@ -80,6 +80,8 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
   return saved;
 }, Effect.mapError(failure));
 
+export const REVIEW_STARTED =
+  "The second review may already have started. Check its status in Run detail before this build continues.";
 export const SEPARATE_TICKETS =
   "Second reviews cover individual tickets. The combined result was not reviewed by the second model.";
 type RecordedReview = NonNullable<

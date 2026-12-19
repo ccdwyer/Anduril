@@ -1,4 +1,5 @@
 import {
+  REVIEW_STARTED,
   SEPARATE_TICKETS,
   reviewInput,
   readReview,
@@ -12,7 +13,7 @@ import {
 } from "@t3tools/shared/factoryWorkflowProposals";
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
-import { buildsDecision } from "./BuildsSwitch.ts";
+import { buildsDecision, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
@@ -2223,15 +2224,17 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 new DispatchHold({
                   reason: "store",
                   dispatchHold: "reconciling",
-                  message: message + " Check the second review in Project setup.",
+                  message,
                 });
-              const unavailableReview = () =>
-                reviewHold("Choose a signed-in Claude model with a price.");
+              const unavailableReview = (
+                message = "Choose a signed-in Claude model with a price.",
+              ) => reviewHold(message + " Check the second review in Project setup.");
+              const checkReview = () => reviewHold(REVIEW_STARTED);
               if (reviewPin && !opinion && !prior && !combinedHead) {
                 if (Option.isNone(sql) || !transport.opinion?.preflight)
                   return yield* unavailableReview();
                 const prices = yield* readModelPrices(sql.value).pipe(
-                  Effect.mapError(unavailableReview),
+                  Effect.mapError(() => unavailableReview("Could not read Claude prices.")),
                 );
                 if (!modelPricing("claude", reviewPin.model, prices).tariff)
                   return yield* unavailableReview();
@@ -2251,10 +2254,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     role: "reviewer",
                     timeoutMs,
                   })
-                  .pipe(Effect.mapError((e) => reviewHold(e.message)));
+                  .pipe(Effect.mapError((e) => unavailableReview(e.message)));
               }
               if (opinion && reviewPin) {
-                if (Option.isNone(sql)) return yield* unavailableReview();
+                if (Option.isNone(sql)) return yield* checkReview();
                 const db = sql.value;
                 const latest = yield* ledger
                   .getLatestCandidateManifest(correlationId)
@@ -2293,24 +2296,22 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 }
                 const [builder] =
                   yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND node_id=${context.definition.entryNodeId} AND attempt_id=${manifest.attemptId} AND status='completed' AND turn_id IS NOT NULL`.pipe(
-                    Effect.mapError(unavailableReview),
+                    Effect.mapError(checkReview),
                   );
                 if (!builder)
                   return yield* leaseFailure("No recorded builder turn for the second review.");
                 const off = yield* buildsDecision(db, projectId);
-                if (
-                  off === "unchecked" ||
-                  off === "unreadable" ||
-                  (!transport.opinion && !transport.opinionDisabled)
-                )
+                if (off === "unchecked" || off === "unreadable")
+                  return yield* reviewHold(REVIEW_SWITCH_UNREADABLE);
+                if (!transport.opinion && !transport.opinionDisabled)
                   return yield* unavailableReview();
                 const record = (outcome: Outcome) => saveReview(db, manifest, attemptId, outcome);
                 const noCharge = Effect.gen(function* () {
                   const [existing] =
                     yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId}`.pipe(
-                      Effect.mapError(unavailableReview),
+                      Effect.mapError(checkReview),
                     );
-                  if (existing) return yield* unavailableReview();
+                  if (existing) return yield* checkReview();
                   const saved = yield* record({
                     status: "failed",
                     text: "The second review could not start. Nothing was charged.",
@@ -2321,7 +2322,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 const input = yield* reviewInput(repoPath, manifest, context.input);
                 if (input == null && prior)
                   return yield* reviewHold(
-                    "Restore the recorded candidate to reconcile the second review.",
+                    "Restore the recorded candidate to reconcile the second review. " +
+                      REVIEW_STARTED,
                   );
                 if (input === undefined) {
                   const saved = yield* record({
@@ -2383,10 +2385,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   cost_usd: number | null;
                   duration_ms: number | null;
                 }>`SELECT status,error_message,cost_usd,duration_ms FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId} AND node_id=${REVIEW_NODE_ID} AND thread_id='factory-opinion:'||dispatch_id`.pipe(
-                  Effect.mapError(unavailableReview),
+                  Effect.mapError(checkReview),
                 );
-                if (!launch || error.debitPending || launch.status === "completed")
+                if (error.message === REVIEW_SWITCH_UNREADABLE)
                   return yield* reviewHold(error.message);
+                if (!launch && !prior && !error.debitPending)
+                  return yield* unavailableReview(error.message);
+                if (!launch || error.debitPending || launch.status === "completed")
+                  return yield* reviewHold(error.message + " " + REVIEW_STARTED);
                 const saved = yield* record(
                   launch.status === "dispatched"
                     ? {
