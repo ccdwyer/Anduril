@@ -1174,6 +1174,7 @@ async function findControl(page: Page, step: WebCheckStep, timeout: number) {
       .or(page.getByRole("spinbutton", named))
       .or(fields.and(page.getByPlaceholder(step.name, { exact: true })));
   }
+  const deadline = performance.now() + timeout;
   try {
     await target.waitFor({ state: "visible", timeout });
   } catch (error) {
@@ -1185,7 +1186,11 @@ async function findControl(page: Page, step: WebCheckStep, timeout: number) {
       return "No matching control was found.";
     throw error;
   }
-  if (!(await target.isEnabled({ timeout }))) return "The control is disabled.";
+  while (!(await target.isEnabled({ timeout }))) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return "The control is disabled.";
+    await page.waitForTimeout(Math.min(50, remaining));
+  }
   return target;
 }
 
@@ -1296,8 +1301,8 @@ async function runSequence(
   });
   page.on("requestfinished", (request) => writes.delete(request));
   page.on("requestfailed", (request) => {
-    writes.delete(request);
-    networkErrors.push(`${request.method()} ${request.failure()?.errorText ?? "failed"}`);
+    if (writes.delete(request))
+      networkErrors.push(`${request.method()} ${request.failure()?.errorText ?? "failed"}`);
   });
   const settle = async () => {
     const until = performance.now() + input.timeoutMs;
@@ -1378,6 +1383,8 @@ async function runSequence(
   for (const [index, step] of steps.entries()) {
     try {
       guard();
+      if (networkErrors.length || consoleErrors.length)
+        return failed("The page reported an error.");
       const control = await findControl(page, step, wait);
       if (typeof control === "string") {
         screenshots.push(await page.screenshot({ fullPage: true }));
@@ -1390,10 +1397,8 @@ async function runSequence(
         if ((await read(performance.now() + wait)).present !== gone)
           throw stepError("The result changed before the final step.");
       } else screenshots.push(await page.screenshot({ fullPage: true }));
-      if (networkErrors.length || consoleErrors.length) {
-        if (completed.length) return failed("The page reported an error.");
-        throw stepError("The page reported errors before the step could run.");
-      }
+      if (networkErrors.length || consoleErrors.length)
+        return failed("The page reported an error.");
       await performStep(control, step, input.timeoutMs);
       await settle();
       completed.push(webStepSentence(step, true));
