@@ -1,3 +1,4 @@
+import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
 import {
@@ -623,6 +624,14 @@ function TicketPanel({
                 }}
               />
             )}
+          {op?.feature && (
+            <FeatureTickets
+              key={op.feature.id + ":" + op.feature.generation}
+              operation={op}
+              environmentId={environmentId}
+              refresh={refresh}
+            />
+          )}
           <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           <BugKindChoice
             environmentId={environmentId}
@@ -1247,6 +1256,8 @@ function ProjectBoard({
             </div>
           ) : mode === "console" ? (
             <BoardConsole
+              environmentId={environmentId}
+              refresh={query.refresh}
               tickets={visible}
               describe={(t) => {
                 const status = statusText(t, gt, knownName(name));

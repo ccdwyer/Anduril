@@ -151,10 +151,52 @@ export const FACTORY_INTAKE_WS_METHODS = {
 } as const;
 
 /** Project board projection. It never carries raw payload, provider output, or error text. */
-export const FactoryFeatureProgress = Schema.Struct({
-  tickets: Schema.Array(Schema.Struct({ ticket: Schema.String, state: Schema.String })),
-  notice: Schema.NullOr(Schema.String),
+export const FactoryFeatureNotice = Schema.Struct({
+  code: Schema.Literals([
+    "repository",
+    "builds_off",
+    "paused",
+    "plan",
+    "branch",
+    "conflict",
+    "base",
+    "check",
+    "checking",
+    "overlap",
+    "verification",
+    "proof",
+    "settings",
+    "prerequisites",
+  ]),
+  ticket: Schema.optionalKey(Schema.String),
+  check: Schema.optionalKey(Schema.String),
+  tickets: Schema.optionalKey(Schema.Array(Schema.String)),
 });
+export const FactoryFeatureProgress = Schema.Struct({
+  id: Schema.String,
+  generation: NonNegativeInt,
+  canRebuild: Schema.optionalKey(Schema.Literal(true)),
+  tickets: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      state: Schema.Literals([
+        "queued",
+        "verified",
+        "failed",
+        "budget",
+        "waiting",
+        "shared",
+        "unknown",
+        "building",
+        "proof",
+      ]),
+      waitingFor: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ),
+  notice: Schema.NullOr(FactoryFeatureNotice),
+});
+export type FactoryFeatureProgress = typeof FactoryFeatureProgress.Type;
 export const FactoryWorkItemOperation = Schema.Struct({
   feature: Schema.optionalKey(FactoryFeatureProgress),
   workItemId: WorkItemId,
@@ -310,6 +352,14 @@ export type FactoryIntakeTriggerPollNowResult = typeof FactoryIntakeTriggerPollN
 
 /** An owner puts a build that failed to start, or whose run failed, back in the queue. */
 export const FactoryIntakeRestartWorkItemInput = Schema.Struct({
+  feature: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      generation: NonNegativeInt,
+      ticketId: Schema.String,
+      note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1000))),
+    }),
+  ),
   projectId: ProjectId,
   workItemId: WorkItemId,
 });

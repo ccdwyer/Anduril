@@ -111,7 +111,11 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
         break;
       case "failed":
       case "blocked":
-        return proof("unverified", job.detail ?? `Verification ${job.status}.`);
+        return {
+          state: "unverified",
+          verificationFailed: true,
+          detail: job.detail ?? `Verification ${job.status}.`,
+        } as const;
       case "superseded":
         return proof("superseded", "The child's build was replaced before it was verified.");
       default:
@@ -135,7 +139,8 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
       return evaluation.accounting.excepted > 0
         ? proof("waived", "The child passed only because some criteria were waived.")
         : proof("unverified", "The child's verdicts no longer accept its build.");
-    if (sources.sql && child.requestId.startsWith("freq:")) {
+    if (child.requestId.startsWith("freq:")) {
+      if (!sources.sql) return yield* unavailable;
       const [managed] = yield* sources.sql`SELECT 1 FROM factory_feature_runs f
         JOIN factory_feature_children t ON t.feature_id=f.feature_id
         WHERE t.request_id=${child.requestId} AND f.project_id=${child.projectId}`;
@@ -179,14 +184,14 @@ const unavailable = new FeatureSchedulerError({
 });
 
 /**
- * The live proof port. Each source is optional so the port can be mounted wherever approval runs;
+ * The production proof port requires the database and artifact reader. Approval-only contexts may lack other sources;
  * a missing one is an error, which keeps every dependent waiting and every feature build refused.
  */
 export const FeatureChildProofLive = Layer.effect(
   FeatureChildProofPort,
   Effect.gen(function* () {
-    const sql = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
-    const artifacts = Option.getOrUndefined(yield* Effect.serviceOption(ArtifactStorePort));
+    const sql = yield* SqlClient.SqlClient;
+    const artifacts = yield* ArtifactStorePort;
     const ledger = yield* Effect.serviceOption(ExecutionLedgerStore);
     const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
     const verdicts = yield* Effect.serviceOption(VerdictPort);
@@ -196,8 +201,8 @@ export const FeatureChildProofLive = Layer.effect(
           return yield* unavailable;
         return yield* proofOfChild(
           {
-            ...(sql && { sql }),
-            ...(artifacts && { artifacts }),
+            sql,
+            artifacts,
             ledger: ledger.value,
             coordinator: coordinator.value,
             verdicts: verdicts.value,

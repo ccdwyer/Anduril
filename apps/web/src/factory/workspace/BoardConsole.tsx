@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { FeatureTickets } from "./FeatureTickets";
 import { useGT } from "gt-react";
 import { useState } from "react";
 import { Button } from "../../components/ui/button";
@@ -28,10 +30,14 @@ export function HoldNotice({ operation }: { operation: Ticket["operation"] }) {
 
 export function BoardConsole({
   tickets,
+  environmentId,
+  refresh,
   describe,
   open,
 }: {
   tickets: Ticket[];
+  environmentId?: EnvironmentId;
+  refresh?: () => void;
   describe: (ticket: Ticket) => string;
   open: (ticket: Ticket) => void;
 }) {
@@ -133,18 +139,12 @@ export function BoardConsole({
           {gt`Ticket`} · {current.item.workItemId}
         </p>
         {op?.feature && (
-          <section className="space-y-2 rounded-lg border p-3">
-            <h4 className="font-semibold">{gt`Ticket details`}</h4>
-            <ul className="space-y-1">
-              {op.feature.tickets.map(({ ticket, state }) => (
-                <li key={ticket} className="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
-                  <span className="font-medium">{ticket}</span>
-                  <span className="text-muted-foreground">{state}</span>
-                </li>
-              ))}
-            </ul>
-            {op.feature.notice && <p className="wrap-anywhere">{op.feature.notice}</p>}
-          </section>
+          <FeatureTickets
+            key={op.feature.id + ":" + op.feature.generation}
+            operation={op}
+            environmentId={environmentId}
+            refresh={refresh}
+          />
         )}
         {current.reason === "unknown" ? (
           <p role="status">

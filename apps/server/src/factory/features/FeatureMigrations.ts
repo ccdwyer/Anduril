@@ -103,6 +103,13 @@ const migration0005 = Effect.gen(function* () {
     project_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
     plan_json TEXT NOT NULL CHECK(json_valid(plan_json)),
+    active_run_id TEXT NOT NULL UNIQUE,
+    restart_key TEXT UNIQUE,
+    generation INTEGER NOT NULL DEFAULT 0,
+    corrections TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(corrections)),
+    intended_head TEXT,
+    failure TEXT,
+    overlap TEXT,
     base_sha TEXT NOT NULL,
     selected INTEGER NOT NULL,
     progress_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(progress_json)),
@@ -111,7 +118,7 @@ const migration0005 = Effect.gen(function* () {
     failed_inputs TEXT,
     retired INTEGER NOT NULL DEFAULT 0
   )`;
-  yield* sql`CREATE INDEX factory_feature_owner ON factory_feature_runs(project_id, request_id)`;
+  yield* sql`CREATE UNIQUE INDEX factory_feature_owner ON factory_feature_runs(project_id, request_id) WHERE retired=0`;
 });
 
 const FEATURE_MIGRATIONS = {

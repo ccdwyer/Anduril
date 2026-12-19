@@ -27330,5 +27330,45 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "e4c172dd0f8ebf5c": "Ticket hinzufügen",
+  "a5a4945569a1efc6": ["Ticket ", ["number"], " entfernen"],
+  "75c44f5680c340ef": "Bitte einen Projektinhaber, Builds zu aktivieren.",
+  "4c1320a5dd972980": [
+    "Bitte einen Projektinhaber, ",
+    ["names"],
+    " in der Projekteinrichtung zu prüfen."
+  ],
+  "3b62592fdbacf701": [
+    "Die gemeinsame Änderung hat „",
+    ["check"],
+    "“ nicht bestanden. Erstelle ",
+    ["ticket"],
+    " erneut."
+  ],
+  "4aa1300bf84fae20": ["Die Änderungen stehen in Konflikt. Erstelle ", ["ticket"], " erneut."],
+  "861241a11250b9a2": [
+    "Diese Tickets ändern dieselben Dateien: ",
+    ["names"],
+    ". Prüfe sie gemeinsam."
+  ],
+  "b495cf90e046d103": [
+    "Die Nachweise für ",
+    ["ticket"],
+    " sind veraltet. Erstelle dieses Ticket erneut."
+  ],
+  "18b2873d07543e4e": "Der gemeinsame Build hat die Prüfung nicht bestanden. Erstelle das betroffene Ticket erneut.",
+  "6ee2bd095317da19": "Der gemeinsame Build wird geprüft.",
+  "c995dbba7b67490a": "Der gemeinsame Build hat sich geändert. Bitte einen Projektinhaber, den Projektbranch zu prüfen.",
+  "6a54a7d0c8388dbc": [
+    "Warten, bis ",
+    ["step"],
+    " die Bearbeitung derselben Dateien abgeschlossen hat."
+  ],
+  "98a57ad0ab1a7f35": "Start nicht bestätigt. Aktualisiere das Board vor einem neuen Versuch.",
+  "9ade5ca8c034adcd": "Build fehlgeschlagen. Erstelle dieses Ticket erneut.",
+  "ef97f2ef7d614864": "Ticket erneut erstellen",
+  "9634654c2b2f5c02": "Hinweis für den Builder (optional)",
+  "4fab293610df0de3": "Dieses Ticket und alle davon abhängigen Tickets werden erneut erstellt. Dabei können Kosten entstehen.",
+  "ba0ebd4687c81d47": "Neuen Build bestätigen"
 }

@@ -1,3 +1,5 @@
+import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
+import { buildsDecision } from "./BuildsSwitch.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
@@ -1869,6 +1871,9 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     correlationId,
                     baseRef,
                     ...(preparedBranchName !== null ? { branchName: preparedBranchName } : {}),
+                    ...(preparedBranchName?.startsWith("factory/feature-")
+                      ? { sessionKey: preparedBranchName.slice(8) }
+                      : {}),
                   })
                   .pipe(
                     Effect.mapError(
@@ -1973,7 +1978,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               );
               // Only the server-owned integration record can replace the builder turn.
               const integrated =
-                corr.pmThreadId && corr.outerRunId && Option.isSome(sql)
+                context.node.role === "builder" &&
+                context.node.nodeId === context.definition.entryNodeId &&
+                corr.pmThreadId &&
+                corr.outerRunId &&
+                Option.isSome(sql)
                   ? yield* readCombinedHead(sql.value, corr.outerRunId, requestId).pipe(
                       Effect.mapError(() => leaseFailure("Could not confirm the feature build.")),
                     )
@@ -1985,6 +1994,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 )).stdout.trim() !== integrated
               )
                 return yield* leaseFailure("The combined branch moved. Review the feature again.");
+              if (integrated) {
+                yield* verifyLease;
+                yield* verifyTargets;
+                yield* verifyWorkspace;
+              }
               const result = integrated
                 ? undefined
                 : yield* Effect.raceFirst(
@@ -2334,9 +2348,18 @@ const readCombinedHead = Effect.fn("ProviderMeteredDispatcher.readCombinedHead")
   if (!installed) return;
   const [row] = yield* sql<{
     ready_head: string | null;
-  }>`SELECT ready_head FROM factory_feature_runs WHERE feature_id=${runId} AND request_id=${requestId}`;
+    project_id: string;
+    active: number;
+  }>`SELECT f.ready_head,f.project_id,(f.retired=0 AND f.restart_key IS NULL AND EXISTS(
+      SELECT 1 FROM factory_execution_correlations c WHERE c.outer_run_id=f.active_run_id AND c.request_id=f.request_id AND c.project_id=f.project_id AND c.status='running'
+    )) AS active FROM factory_feature_runs f WHERE f.active_run_id=${runId} AND f.request_id=${requestId}`;
   if (!row) return;
-  if (!row.ready_head)
+  if (
+    !row.ready_head ||
+    !row.active ||
+    (yield* buildsDecision(sql, row.project_id)) !== null ||
+    (yield* readInstalledControlMode(sql)) !== "open"
+  )
     return yield* new FactoryAuthoringError({
       reason: "store",
       message: "The feature is not ready.",

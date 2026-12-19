@@ -28970,5 +28970,37 @@
   "db7510b9fd01d062": "Nadpisania",
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-  "d474542c17ada902": "Dodaj nadpisanie"
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "e4c172dd0f8ebf5c": "Dodaj zgłoszenie",
+  "a5a4945569a1efc6": ["Usuń zgłoszenie ", ["number"]],
+  "75c44f5680c340ef": "Poproś właściciela o włączenie kompilacji.",
+  "4c1320a5dd972980": ["Poproś właściciela o sprawdzenie ", ["names"], " w ustawieniach projektu."],
+  "3b62592fdbacf701": [
+    "Połączona zmiana nie przeszła kontroli „",
+    ["check"],
+    "”. Skompiluj ponownie ",
+    ["ticket"],
+    "."
+  ],
+  "4aa1300bf84fae20": ["Zmiany są sprzeczne. Skompiluj ponownie ", ["ticket"], "."],
+  "861241a11250b9a2": ["Te zgłoszenia zmieniły te same pliki: ", ["names"], ". Sprawdź je razem."],
+  "b495cf90e046d103": [
+    "Dowody dla ",
+    ["ticket"],
+    " są nieaktualne. Skompiluj to zgłoszenie ponownie."
+  ],
+  "18b2873d07543e4e": "Weryfikacja wspólnej kompilacji nie powiodła się. Skompiluj ponownie odpowiednie zgłoszenie.",
+  "6ee2bd095317da19": "Trwa sprawdzanie wspólnej kompilacji.",
+  "c995dbba7b67490a": "Wspólna kompilacja uległa zmianie. Poproś właściciela o sprawdzenie gałęzi projektu.",
+  "6a54a7d0c8388dbc": [
+    "Oczekiwanie na zakończenie edycji tych samych plików przez ",
+    ["step"],
+    "."
+  ],
+  "98a57ad0ab1a7f35": "Nie potwierdzono rozpoczęcia. Odśwież tablicę przed ponowną próbą.",
+  "9ade5ca8c034adcd": "Kompilacja nie powiodła się. Skompiluj to zgłoszenie ponownie.",
+  "ef97f2ef7d614864": "Ponownie skompiluj zgłoszenie",
+  "9634654c2b2f5c02": "Uwaga dla wykonawcy (opcjonalnie)",
+  "4fab293610df0de3": "To zgłoszenie i zależne od niego zgłoszenia zostaną ponownie skompilowane. Mogą zostać naliczone opłaty.",
+  "ba0ebd4687c81d47": "Potwierdź ponowną kompilację"
 }

@@ -27307,5 +27307,41 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "e4c172dd0f8ebf5c": "Añadir ticket",
+  "a5a4945569a1efc6": ["Quitar el ticket ", ["number"]],
+  "75c44f5680c340ef": "Pide a un propietario que active las compilaciones.",
+  "4c1320a5dd972980": [
+    "Pide a un propietario que revise ",
+    ["names"],
+    " en la configuración del proyecto."
+  ],
+  "3b62592fdbacf701": [
+    "El cambio combinado no superó «",
+    ["check"],
+    "». Vuelve a compilar ",
+    ["ticket"],
+    "."
+  ],
+  "4aa1300bf84fae20": ["Los cambios entran en conflicto. Vuelve a compilar ", ["ticket"], "."],
+  "861241a11250b9a2": [
+    "Estos tickets modificaron los mismos archivos: ",
+    ["names"],
+    ". Revísalos juntos."
+  ],
+  "b495cf90e046d103": [
+    "Las pruebas de ",
+    ["ticket"],
+    " están desactualizadas. Vuelve a compilar este ticket."
+  ],
+  "18b2873d07543e4e": "La compilación conjunta no superó la verificación. Vuelve a compilar el ticket afectado.",
+  "6ee2bd095317da19": "Verificando la compilación conjunta.",
+  "c995dbba7b67490a": "La compilación conjunta cambió. Pide a un propietario que revise la rama del proyecto.",
+  "6a54a7d0c8388dbc": ["Esperando a que ", ["step"], " termine de editar los mismos archivos."],
+  "98a57ad0ab1a7f35": "Inicio sin confirmar. Actualiza el tablero antes de volver a intentarlo.",
+  "9ade5ca8c034adcd": "Error de compilación. Vuelve a compilar este ticket.",
+  "ef97f2ef7d614864": "Volver a compilar el ticket",
+  "9634654c2b2f5c02": "Nota para el agente de compilación (opcional)",
+  "4fab293610df0de3": "Se volverán a compilar este ticket y los que dependen de él. Puede haber cargos.",
+  "ba0ebd4687c81d47": "Confirmar recompilación"
 }

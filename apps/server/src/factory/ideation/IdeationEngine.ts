@@ -2506,7 +2506,7 @@ const make = Effect.gen(function* () {
           .map((t) => ({
             criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
             platform: change.platform,
-            stepId: t.id,
+            stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
             title: t.title,
             setup: "Open the candidate build.",
             ...visibleCriterion({ text: t.text }),

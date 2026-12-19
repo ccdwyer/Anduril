@@ -16,3 +16,14 @@ can be delivered, and approval and delivery both recheck the children.
 A restart recovers from the scheduler ledger, the starter receipt and the candidate job.
 Unknown proof, a moved branch or a stopped request holds delivery. A failed check needs a
 correction, never an automatic paid retry.
+
+Only an approved ticket plan opts into integration. Older draft lists and a single selected
+ticket use the ordinary workflow. Unknown paths serialize starts without changing the
+declared dependencies. Two known, disjoint sets of files can start together.
+
+A builder can confirm a paid rebuild on the Board and include a correction. The request
+and feature keep their identities. A generation check rejects a repeated click, and a
+replacement parent takes over only with the recorded restart key. An open review closes
+when the combined build is replaced. The ticket and its dependents get new revisions,
+while independent tickets keep their evidence. Before publishing, Factory records the
+intended commit so a restart can recognize exactly that branch update.
