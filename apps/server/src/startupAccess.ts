@@ -239,11 +239,17 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  startup = false,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
   url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
+  const hash = new URLSearchParams([["token", token]]);
+  if (startup) hash.set("startup", "1");
+  url.hash = hash.toString();
   return url.toString();
 };
 
@@ -361,7 +367,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
   const info = (token: string): HeadlessServeAccessInfo => ({
     connectionString,
     token,
-    pairingUrl: buildPairingUrl(connectionString, token),
+    pairingUrl: buildPairingUrl(connectionString, token, true),
   });
   if (renew) {
     yield* Effect.forkScoped(

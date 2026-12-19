@@ -5,6 +5,9 @@ import { render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   connect: vi.fn(),
+  startup: false,
+  session: vi.fn(),
+  strip: vi.fn(),
   urlCredential: null as string | null,
   submit: vi.fn((_credential: string) => Promise.resolve()),
   Rejected: class PairingCredentialRejected extends Error {},
@@ -14,7 +17,9 @@ vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
 vi.mock("../../environments/primary", () => ({
   peekPairingTokenFromUrl: () => state.urlCredential,
-  stripPairingTokenFromUrl: () => undefined,
+  stripPairingTokenFromUrl: () => state.strip(),
+  isStartupPairing: () => state.startup,
+  fetchSessionState: () => state.session(),
   submitServerAuthCredential: (credential: string) => state.submit(credential),
   isPrimaryEnvironmentPairingCredentialRejectedError: (error: unknown) =>
     error instanceof state.Rejected,
@@ -28,6 +33,66 @@ import {
   PairingRouteSurface,
   TeamPairingSurface,
 } from "./PairingRouteSurface";
+
+it.each(["continue", "replace", "unavailable"] as const)(
+  "asks before replacing a session on startup (%s)",
+  async (action) => {
+    state.urlCredential = "startup-link";
+    state.startup = true;
+    state.submit.mockReset().mockResolvedValue(undefined);
+    state.strip.mockReset();
+    state.session.mockReset().mockImplementation(async () => {
+      expect(state.strip).toHaveBeenCalledOnce();
+      if (action === "unavailable") throw new Error("offline");
+      return { authenticated: true, permissions: ["orchestration:read"] };
+    });
+    const authenticated = vi.fn();
+    try {
+      await using screen = await render(
+        <PairingRouteSurface auth={undefined} onAuthenticated={authenticated} />,
+      );
+      await expect
+        .element(
+          screen.getByText(action === "unavailable" ? /couldn’t check/ : /signed in as a viewer/),
+        )
+        .toBeVisible();
+      await expect.element(screen.getByText(/current access won’t carry over/)).toBeVisible();
+      expect(state.submit).not.toHaveBeenCalled();
+      await screen
+        .getByRole("button", { name: action === "replace" ? "Use this link instead" : "Continue" })
+        .click();
+      await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+      if (action === "replace")
+        expect(state.submit).toHaveBeenCalledExactlyOnceWith("startup-link");
+      else expect(state.submit).not.toHaveBeenCalled();
+    } finally {
+      state.startup = false;
+      state.urlCredential = null;
+    }
+  },
+);
+
+it("uses the startup link when the server confirms the old session was revoked", async () => {
+  state.urlCredential = "new-link";
+  state.startup = true;
+  state.session.mockResolvedValue({
+    authenticated: false,
+    revocationReason: "first_owner_claimed",
+  });
+  state.submit.mockReset().mockResolvedValue(undefined);
+  const authenticated = vi.fn();
+  try {
+    await using screen = await render(
+      <PairingRouteSurface auth={undefined} onAuthenticated={authenticated} />,
+    );
+    await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+    expect(state.submit).toHaveBeenCalledExactlyOnceWith("new-link");
+    expect(screen.container.textContent).not.toContain("Use this link instead");
+  } finally {
+    state.startup = false;
+    state.urlCredential = null;
+  }
+});
 
 it("pairs with a new link opened in the same tab without a reload", async () => {
   state.urlCredential = "first-link";

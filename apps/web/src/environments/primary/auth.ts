@@ -164,16 +164,20 @@ type ServerAuthGateState =
   | { status: "authenticated" }
   | {
       status: "requires-auth";
-      auth: AuthSessionState["auth"];
+      auth: AuthSessionState["auth"] | undefined;
       errorMessage?: string;
       credentialRejected?: true;
     };
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
 let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
-let explicitPairingRequested = false;
+let explicitPairingRequested: false | "startup" | "explicit" = false;
 const AUTH_SESSION_ESTABLISH_TIMEOUT_MS = 2_000;
 const AUTH_SESSION_ESTABLISH_STEP_MS = 100;
+
+export function isStartupPairing() {
+  return new URLSearchParams(window.location.hash.slice(1)).get("startup") === "1";
+}
 
 export function peekPairingTokenFromUrl(): string | null {
   return getPairingTokenFromUrl(new URL(window.location.href));
@@ -182,6 +186,11 @@ export function peekPairingTokenFromUrl(): string | null {
 export function stripPairingTokenFromUrl() {
   const url = new URL(window.location.href);
   const next = stripPairingTokenUrl(url);
+  if (isStartupPairing()) {
+    const hash = new URLSearchParams(next.hash.slice(1));
+    hash.delete("startup");
+    next.hash = hash.toString();
+  }
   if (next.toString() === url.toString()) {
     return;
   }
@@ -398,8 +407,10 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
   } else if (peekPairingTokenFromUrl()) {
-    explicitPairingRequested = true;
+    explicitPairingRequested = isStartupPairing() ? "startup" : "explicit";
   }
+  // The startup surface strips the token before waiting for the live session check.
+  if (explicitPairingRequested === "startup") return { status: "requires-auth", auth: undefined };
   if (explicitPairingRequested) {
     const currentSession = await fetchSessionState();
     return { status: "requires-auth", auth: currentSession.auth };

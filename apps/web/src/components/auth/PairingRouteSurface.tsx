@@ -1,5 +1,10 @@
 import { Alert, AlertDescription } from "../ui/alert";
-import type { AuthSessionState } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+  type AuthSessionState,
+} from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
@@ -10,6 +15,8 @@ import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { connectPairing } from "../../connection/onboarding";
 import {
   isPrimaryEnvironmentPairingCredentialRejectedError,
+  fetchSessionState,
+  isStartupPairing,
   peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
   submitServerAuthCredential,
@@ -94,19 +101,26 @@ export function PairingRouteSurface({
   initialCredentialRejected = false,
   onAuthenticated,
 }: {
-  auth: AuthSessionState["auth"];
+  auth: AuthSessionState["auth"] | undefined;
   initialErrorMessage?: string;
   initialCredentialRejected?: boolean;
   onAuthenticated: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [autoPairToken, setAutoPairToken] = useState(peekPairingTokenFromUrl);
+  const [link, setLink] = useState(() => ({
+    token: peekPairingTokenFromUrl(),
+    startup: isStartupPairing(),
+  }));
+  const autoPairToken = link.token;
+  const [choice, setChoice] = useState<"checking" | "viewer" | "member" | "unknown" | null>(
+    link.startup && autoPairToken ? "checking" : null,
+  );
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [credentialRejected, setCredentialRejected] = useState(initialCredentialRejected);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const autoSubmitAttemptedRef = useRef(false);
+  const activeLink = useRef<typeof link | null>(null);
 
   const submitCredential = async (nextCredential: string) => {
     setIsSubmitting(true);
@@ -139,39 +153,81 @@ export function PairingRouteSurface({
     await submitCredential(credential);
   };
 
-  const autoSubmit = useEffectEvent((token: string) => {
-    void submitCredential(token);
+  const autoSubmit = useEffectEvent(async (request: typeof link) => {
+    if (!request.token) return;
+    if (request.startup) {
+      const session = await fetchSessionState().catch(() => null);
+      if (request !== activeLink.current) return;
+      if (!session) return setChoice("unknown");
+      if (session.authenticated) {
+        if (AuthAdministrativeClientScopes.every((scope) => sessionGrantsScope(session, scope))) {
+          onAuthenticated();
+          return;
+        }
+        setChoice(sessionGrantsScope(session, AuthOrchestrationOperateScope) ? "member" : "viewer");
+        return;
+      }
+    }
+    setChoice(null);
+    await submitCredential(request.token);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strips the pairing token from the URL and submits it once when the route carries one
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Strip the fragment before any session request and handle each incoming link once.
   useEffect(() => {
-    if (!autoPairToken || autoSubmitAttemptedRef.current) {
-      return;
-    }
-
-    autoSubmitAttemptedRef.current = true;
+    if (!link.token || activeLink.current === link) return;
+    activeLink.current = link;
     stripPairingTokenFromUrl();
-    autoSubmit(autoPairToken);
-  }, [autoPairToken]);
+    void autoSubmit(link);
+  }, [link]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pairing link opened in this tab changes only the hash, which does not reload the page
   useEffect(() => {
     const takeLinkedToken = () => {
       const next = peekPairingTokenFromUrl();
       if (!next) return;
-      autoSubmitAttemptedRef.current = false;
+      const startup = isStartupPairing();
+      activeLink.current = null;
+      setChoice(startup ? "checking" : null);
       setCredential(next);
-      setAutoPairToken(next);
+      setLink({ token: next, startup });
     };
     window.addEventListener("hashchange", takeLinkedToken);
     return () => window.removeEventListener("hashchange", takeLinkedToken);
   }, []);
 
+  if (choice === "checking") return <PairingPendingSurface />;
+  if (choice && autoPairToken) {
+    return (
+      <StandalonePage>
+        <StandalonePageHeader
+          title={
+            choice === "unknown"
+              ? gt`We couldn’t check your current sign-in.`
+              : choice === "viewer"
+                ? gt`You’re signed in as a viewer.`
+                : gt`You’re signed in as a member with limited access.`
+          }
+          description={gt`Using this link instead signs you in as someone new on this browser, and your current access won’t carry over.`}
+        />
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button onClick={onAuthenticated}>{gt`Continue`}</Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setChoice(null);
+              void submitCredential(autoPairToken);
+            }}
+          >{gt`Use this link instead`}</Button>
+        </div>
+      </StandalonePage>
+    );
+  }
+
   return (
     <StandalonePage>
       <StandalonePageHeader
         title={gt`Pair with this environment`}
-        description={describeAuthGate(auth.bootstrapMethods, messages)}
+        description={describeAuthGate(auth?.bootstrapMethods ?? ["one-time-token"], messages)}
       />
 
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -241,7 +297,7 @@ export function PairingRouteSurface({
       </form>
 
       <div className="mt-6 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-        {describeSupportedMethods(auth.bootstrapMethods, messages)}
+        {describeSupportedMethods(auth?.bootstrapMethods ?? ["one-time-token"], messages)}
       </div>
     </StandalonePage>
   );

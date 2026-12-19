@@ -1,5 +1,7 @@
 export {
   isPrimaryEnvironmentPairingCredentialRejectedError,
+  fetchSessionState,
+  isStartupPairing,
   peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,
