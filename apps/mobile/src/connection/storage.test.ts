@@ -32,7 +32,7 @@ import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 function makeStorage(initial: Readonly<Record<string, string>>) {
   const values = new Map(Object.entries(initial));
   const deleted: Array<string> = [];
-  const faults = { read: false, backup: false };
+  const faults = { read: false, backup: false, save: false };
   const storage = MobileSecureStorage.MobileSecureStorage.of({
     getItem: (key) =>
       Effect.suspend(() =>
@@ -47,7 +47,7 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
           : Effect.succeed(values.get(key) ?? null),
       ),
     setItem: (key, value) =>
-      faults.backup && key === BACKUP_KEY
+      (faults.backup && key === BACKUP_KEY) || faults.save
         ? Effect.fail(
             new MobileSecureStorage.MobileSecureStorageError({
               operation: "write",
@@ -90,18 +90,25 @@ describe("mobile connection catalog storage", () => {
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
 
-      const raw = memory.values.get(LEGACY_CONNECTIONS_KEY)!;
-      memory.values.set(LEGACY_CONNECTIONS_KEY, raw.replace("legacy-token", ""));
-      expect(yield* Effect.flip(catalog.read)).toMatchObject({ catalogReadFailure: "damaged" });
-      expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(false);
-      expect(memory.deleted).toEqual([]);
-      memory.values.set(LEGACY_CONNECTIONS_KEY, raw);
       expect((yield* catalog.read).targets).toHaveLength(1);
       expect(memory.deleted).toEqual([LEGACY_CONNECTIONS_KEY]);
 
       yield* catalog.update((document) => document);
       expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(true);
       expect(memory.values.has(LEGACY_CONNECTIONS_KEY)).toBe(false);
+    }),
+  );
+
+  it.effect("reports a save failure when a readable catalog cannot be written", () =>
+    Effect.gen(function* () {
+      const memory = makeStorage({});
+      const catalog = yield* make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
+      );
+      memory.faults.save = true;
+      const error = yield* Effect.flip(catalog.update((document) => document));
+      expect(error.detail).toContain("Could not save your connections");
+      expect(memory.values.size).toBe(0);
     }),
   );
 
@@ -116,7 +123,7 @@ describe("mobile connection catalog storage", () => {
           Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
         );
         const error = yield* Effect.flip(catalog.read);
-        expect(error).toMatchObject({ catalogReadFailure: "damaged" });
+        expect(error).toMatchObject({ catalogFailure: "damaged" });
         expect(String(error)).not.toContain("private-fixture");
         yield* Effect.flip(catalog.update((document) => document));
         expect(Object.fromEntries(memory.values)).toEqual({ [key]: raw });
@@ -137,7 +144,7 @@ describe("mobile connection catalog storage", () => {
       const catalog = yield* make().pipe(
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
-      expect(yield* Effect.flip(catalog.read)).toMatchObject({ catalogReadFailure: "newer" });
+      expect(yield* Effect.flip(catalog.read)).toMatchObject({ catalogFailure: "newer" });
       yield* Effect.flip(catalog.startOver);
       expect(Object.fromEntries(memory.values)).toEqual({ [key]: raw });
     }),
@@ -186,7 +193,7 @@ describe("mobile connection catalog storage", () => {
         const catalog = yield* make().pipe(
           Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
         );
-        expect(yield* Effect.flip(catalog.read)).toMatchObject({ catalogReadFailure: "damaged" });
+        expect(yield* Effect.flip(catalog.read)).toMatchObject({ catalogFailure: "damaged" });
         const raw = JSON.stringify({
           ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
           pinnedEnvironmentIds: ["restored"],

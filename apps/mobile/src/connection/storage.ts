@@ -44,6 +44,7 @@ function targetPersistenceError(
   return new Persistence.ConnectionPersistenceError({
     operation,
     message: error.message,
+    ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
   });
 }
 

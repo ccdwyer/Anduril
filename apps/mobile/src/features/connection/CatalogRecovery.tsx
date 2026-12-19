@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 
@@ -8,7 +8,7 @@ import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
-import { isCatalogReadError, make } from "../../connection/catalog-store";
+import { isCatalogError, make, saveFailedMessage } from "../../connection/catalog-store";
 import * as MobileSecureStorage from "../../persistence/mobile-secure-storage";
 import { appAtomRegistry } from "../../state/atom-registry";
 
@@ -17,17 +17,20 @@ function retry() {
 }
 
 export function CatalogRecovery({ children }: { children: ReactNode }) {
+  const m = useMessages();
   const gt = useGT();
   const failure = useAtomValue(environmentCatalog.catalogFailureAtom);
   const [saving, setSaving] = useState(false);
   if (!failure) return children;
-  const kind = isCatalogReadError(failure.error) ? failure.error.catalogReadFailure : "unreadable";
+  const kind = isCatalogError(failure.error) ? failure.error.catalogFailure : "unreadable";
   const message =
-    kind === "newer"
-      ? gt`Update the app to read connections saved by a newer version.`
-      : kind === "damaged"
-        ? gt`The saved connections on this device are damaged.`
-        : gt`Could not read saved connections. Unlock this device and try again.`;
+    kind === "save"
+      ? m(saveFailedMessage)
+      : kind === "newer"
+        ? gt`Update the app to read connections saved by a newer version.`
+        : kind === "damaged"
+          ? gt`The saved connections on this device are damaged.`
+          : gt`Could not read saved connections. Unlock this device and try again.`;
   const startOver = gt`Start over`;
   function confirmReset() {
     void Dialog.confirm({

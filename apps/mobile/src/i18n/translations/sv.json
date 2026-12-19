@@ -10635,6 +10635,7 @@
   "5faec3ddac1f17be": "Skärmen kunde inte visas",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "7cbaaa60f257a398": "Försök igen. Om det fortsätter att hända kopierar du detaljerna till en felrapport.",
+  "a6678cd534f655c2": "Det gick inte att spara dina anslutningar. Kontrollera enhetens lagringsutrymme och försök igen.",
   "e7df757c862aa2f5": "Det gick inte att läsa sparade anslutningar.",
   "fae7a198c6fa085d": ["Kunde inte läsa in den mobila enhetsidentiteten: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-miljöer är bara tillgängliga i skrivbordsappen."],

@@ -10747,6 +10747,7 @@
   "5faec3ddac1f17be": "Diese Ansicht konnte nicht angezeigt werden",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "7cbaaa60f257a398": "Versuch es erneut. Wenn es weiterhin passiert, kopiere die Details für einen Fehlerbericht.",
+  "a6678cd534f655c2": "Deine Verbindungen konnten nicht gespeichert werden. Prüfe den Gerätespeicher und versuche es erneut.",
   "e7df757c862aa2f5": "Gespeicherte Verbindungen konnten nicht gelesen werden.",
   "fae7a198c6fa085d": ["Die Identität des Mobilgeräts konnte nicht geladen werden: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-Umgebungen sind nur in der Desktop-App verfügbar."],

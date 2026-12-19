@@ -24,16 +24,21 @@ export const BACKUP_KEY = "t3code.connection-catalog.backup";
 // Runtime retries can briefly overlap a previous instance. Serialize migration, reset and writes.
 const lock = Semaphore.makeUnsafe(1);
 
-const failureKind = Schema.Literals(["unreadable", "damaged", "newer"]);
-export const isCatalogReadError = Schema.is(Schema.Struct({ catalogReadFailure: failureKind }));
+export const saveFailedMessage = msg(
+  "Could not save your connections. Check your device storage and try again.",
+);
+const failureKind = Schema.Literals(["unreadable", "damaged", "newer", "save"]);
+export const isCatalogError = Schema.is(Schema.Struct({ catalogFailure: failureKind }));
 
-function catalogReadError(catalogReadFailure: typeof failureKind.Type) {
+function catalogError(catalogFailure: typeof failureKind.Type) {
   return Object.assign(
     new ConnectionTransientError({
       reason: "remote-unavailable",
-      ...translatableDetail(msg("Could not read saved connections.")),
+      ...translatableDetail(
+        catalogFailure === "save" ? saveFailedMessage : msg("Could not read saved connections."),
+      ),
     }),
-    { catalogReadFailure },
+    { catalogFailure },
   );
 }
 
@@ -45,7 +50,7 @@ const decode = Effect.fn("mobile.connectionStorage.decode")(function* (
   raw: string,
   legacy: boolean,
 ) {
-  const damaged = () => catalogReadError("damaged");
+  const damaged = () => catalogError("damaged");
   const value = yield* parse(raw).pipe(Effect.mapError(damaged));
   if (typeof value === "object" && value !== null) {
     const version =
@@ -54,7 +59,7 @@ const decode = Effect.fn("mobile.connectionStorage.decode")(function* (
         : "version" in value
           ? value.version
           : undefined;
-    if (typeof version === "number" && version > 1) return yield* catalogReadError("newer");
+    if (typeof version === "number" && version > 1) return yield* catalogError("newer");
   }
   if (legacy) return yield* migrateLegacyConnectionCatalog(value).pipe(Effect.mapError(damaged));
   return yield* decodeCurrent(value).pipe(Effect.mapError(damaged));
@@ -70,7 +75,8 @@ interface CatalogStore {
 
 export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(function* () {
   const storage = yield* MobileSecureStorage.MobileSecureStorage;
-  const unreadable = () => catalogReadError("unreadable");
+  const saveFailed = () => catalogError("save");
+  const unreadable = () => catalogError("unreadable");
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
 
   const source = Effect.gen(function* () {
@@ -82,8 +88,8 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   const save = Effect.fn("mobile.connectionStorage.save")(function* (
     catalog: ConnectionCatalogDocumentType,
   ) {
-    const encoded = yield* encode(catalog).pipe(Effect.mapError(unreadable));
-    yield* storage.setItem(CONNECTION_CATALOG_KEY, encoded).pipe(Effect.mapError(unreadable));
+    const encoded = yield* encode(catalog).pipe(Effect.mapError(saveFailed));
+    yield* storage.setItem(CONNECTION_CATALOG_KEY, encoded).pipe(Effect.mapError(saveFailed));
     yield* Ref.set(state, Option.some(catalog));
   });
 
@@ -93,7 +99,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     const catalog = yield* decode(raw, legacy);
     if (legacy) {
       yield* save(catalog);
-      yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(unreadable));
+      yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(saveFailed));
     }
     return catalog;
   });
@@ -121,11 +127,11 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
       if (raw === null) return;
       const result = yield* Effect.result(decode(raw, legacy));
       if (Result.isSuccess(result)) return;
-      if (result.failure.catalogReadFailure !== "damaged") return yield* result.failure;
-      yield* storage.setItem(BACKUP_KEY, raw).pipe(Effect.mapError(unreadable));
+      if (result.failure.catalogFailure !== "damaged") return yield* result.failure;
+      yield* storage.setItem(BACKUP_KEY, raw).pipe(Effect.mapError(saveFailed));
       yield* save(EMPTY_CONNECTION_CATALOG_DOCUMENT);
       if (legacy)
-        yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(unreadable));
+        yield* storage.removeItem(LEGACY_CONNECTIONS_KEY).pipe(Effect.mapError(saveFailed));
     }),
   );
   return { read, update, startOver } satisfies CatalogStore;
