@@ -50,7 +50,7 @@ export const makePreparePr = (
   const { ledger, transport, sqlOpt } = deps;
   const preparePr = Effect.fn("GitHubPrDeliveryService.preparePr")(function* (
     input: DeliverMergedPrInput,
-    check?: { readonly expectedPrNumber: number | null },
+    check?: { readonly expectedPrNumber: number | null; readonly automatic?: boolean },
   ) {
     const mergeMethod: ExecutionMergeMethod = input.mergeMethod ?? "squash";
 
@@ -347,7 +347,15 @@ export const makePreparePr = (
         "PR identity, branch or head changed. Reconcile the recorded PR before retrying.",
       );
     }
-    const remotePrs = yield* readPrs();
+    let remotePrs = yield* readPrs();
+    if (!remotePrs.length && correlation.pendingDelivery === "create" && check) {
+      if (check.automatic) return yield* park(unconfirmedOutcome.createPullRequest);
+      // GitHub's list can lag a create. Only a manual check with two separated
+      // empty reads may release the claim, and neither read can exclude closed PRs.
+      yield* Effect.sleep("3 seconds");
+      yield* recheck("pre_pr_open");
+      remotePrs = yield* readPrs();
+    }
     const matchesRequest = (pr: RemotePullRequestView, headSha = manifest.headSha) =>
       matchesTarget(pr) &&
       pr.baseBranch === input.baseBranch &&
@@ -371,8 +379,6 @@ export const makePreparePr = (
       );
     }
     if (remotePrs.length === 0 && correlation.pendingDelivery === "create") {
-      // Only a person checking clears this. GitHub allows one open PR per branch and base,
-      // so opening it again cannot duplicate one that a stale read missed.
       yield* recheck("pre_pr_open");
       const settled = Option.isSome(sqlOpt)
         ? yield* isRequestSettled(sqlOpt.value, correlation.requestId).pipe(
@@ -383,8 +389,8 @@ export const makePreparePr = (
       return yield* new GitHubPrDeliveryError({
         reason: "remote_unknown_parked",
         message: settled
-          ? "GitHub has no pull request for this branch, so it was never opened. This request is settled, so nothing more happens unless you reopen the request first."
-          : "GitHub has no pull request for this branch, so it was not opened. Open it again.",
+          ? "GitHub showed no pull request for this branch in two checks. This request is settled, so nothing more happens unless you reopen the request first."
+          : "GitHub showed no pull request for this branch in two checks. Check GitHub before trying to open it again.",
       });
     }
     const adoptLanded = Effect.fn("GitHubPrDeliveryService.adoptLanded")(function* (
@@ -661,18 +667,35 @@ export const makePreparePr = (
           body: prBody,
         })
         .pipe(
-          Effect.catch((err) =>
-            err.reason === "create_failed"
-              ? // GitHub refused the request, so no PR exists and opening it again is safe.
-                recordDelivery({ pendingDelivery: null, status: correlation.status }).pipe(
-                  Effect.andThen(
-                    new GitHubPrDeliveryError({
-                      reason: "transport_error",
-                      message: `GitHub did not open the pull request: ${err.message}. Fix the cause, then open it again.`,
-                    }),
-                  ),
-                )
-              : mapTransportError("createPullRequest", err),
+          Effect.catch(
+            Effect.fn("GitHubPrDeliveryService.reconcileCreate")(function* (
+              err: GitHubPrTransportError,
+            ) {
+              if (err.reason === "already_open") {
+                const matches = yield* readPrs();
+                const [existing] = matches;
+                if (
+                  matches.length === 1 &&
+                  existing?.state === "open" &&
+                  matchesRequest(existing)
+                ) {
+                  adoptedExistingPr = true;
+                  return existing;
+                }
+                return yield* park(unconfirmedOutcome.createPullRequest);
+              }
+              return yield* err.reason === "create_failed"
+                ? // GitHub refused the request, so no PR exists and opening it again is safe.
+                  recordDelivery({ pendingDelivery: null, status: correlation.status }).pipe(
+                    Effect.andThen(
+                      new GitHubPrDeliveryError({
+                        reason: "transport_error",
+                        message: `GitHub did not open the pull request: ${err.message}. Fix the cause, then open it again.`,
+                      }),
+                    ),
+                  )
+                : mapTransportError("createPullRequest", err);
+            }),
           ),
         );
     }

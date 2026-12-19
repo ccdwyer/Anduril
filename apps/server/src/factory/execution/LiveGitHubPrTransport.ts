@@ -906,12 +906,15 @@ export const makeLiveGitHubPrTransport = (
         ]).pipe(
           Effect.mapError((err) => {
             const detail = err.stderr || err.message;
-            // GitHub refused the request; a timeout or server error may still have created the PR.
+            // Only explicit authentication/permission failures and known invalid
+            // refs prove rejection. In particular, GitHub also uses 403 for throttling.
             const refused =
-              /\(HTTP 4\d\d\)|HTTP 4\d\d:|GraphQL: /.test(detail) &&
-              !/HTTP 408|Something went wrong|timed? ?out/i.test(detail);
+              /HTTP 401: Bad credentials|HTTP 403: Resource not accessible by (?:integration|personal access token)|GraphQL: (?:Base ref must be a branch|Head ref must be a branch|No commits between |Resource not accessible by (?:integration|personal access token))/i.test(
+                detail,
+              );
+            const duplicate = /(?:GraphQL: )?A pull request already exists for /i.test(detail);
             return new GitHubPrDeliveryService.GitHubPrTransportError({
-              reason: refused ? "create_failed" : "ambiguous_readback",
+              reason: duplicate ? "already_open" : refused ? "create_failed" : "ambiguous_readback",
               message: `gh pr create failed for ${input.repo}: ${detail}`,
             });
           }),

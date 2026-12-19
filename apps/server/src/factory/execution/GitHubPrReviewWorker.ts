@@ -177,6 +177,7 @@ export const makePrReviewScan = Effect.fn("GitHubPrReviewWorker.make")(function*
         correcting ? chatReleaseDecisionId(manifest.runId) : saved.prDecisionId,
       ),
       expectedPrNumber: saved.prNumber,
+      automatic: true,
       expectedIntentRevision: FactoryIntentRevision.make(saved.intentRevision),
       expectedHeadSha: manifest.headSha,
       expectedBuildId: manifest.buildId,

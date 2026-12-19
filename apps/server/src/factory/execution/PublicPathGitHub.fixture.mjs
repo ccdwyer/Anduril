@@ -154,6 +154,11 @@ if (argv[0] !== "pr" || option("--repo") !== "fixture/checkout")
 if (hold === argv[1]) throw Error("Temporary GitHub read failure");
 switch (argv[1]) {
   case "list":
+    if (hold === "empty" && requests.length) {
+      NodeFS.writeFileSync(NodePath.join(remote, "empty-read"), "");
+      print([]);
+      break;
+    }
     if (hold === "moved" && git("branch", "--list", option("--head"))) {
       git("update-ref", "refs/heads/" + option("--head"), "refs/heads/main");
     }
@@ -180,13 +185,30 @@ switch (argv[1]) {
     break;
   case "create": {
     const headRefName = option("--head");
-    if (requests.some((pr) => pr.headRefName === headRefName)) throw Error("Duplicate create");
+    NodeFS.appendFileSync(NodePath.join(remote, "creates"), "1");
+    const duplicate = () => {
+      process.stderr.write(
+        "GraphQL: A pull request already exists for fixture:" +
+          headRefName +
+          ". (createPullRequest)",
+      );
+      process.exit(1);
+    };
+    if (
+      requests.some(
+        (pr) =>
+          pr.state === "OPEN" &&
+          pr.headRefName === headRefName &&
+          pr.baseRefName === option("--base"),
+      )
+    )
+      duplicate();
     const number = requests.length + 1;
     const url = "https://fixture.invalid/fixture/checkout/pull/" + number;
     save({
       number,
       url,
-      state: "OPEN",
+      state: hold === "create-timeout" ? "CLOSED" : "OPEN",
       isDraft: false,
       isCrossRepository: false,
       baseRefName: option("--base"),
@@ -197,6 +219,13 @@ switch (argv[1]) {
       mergeStateStatus: "CLEAN",
       statusCheckRollup: [{ __typename: "StatusContext", state: "SUCCESS" }],
     });
+    if (hold === "duplicate") duplicate();
+    if (hold === "create-timeout" || hold === "create-429") {
+      process.stderr.write(
+        hold === "create-timeout" ? "request timed out" : "HTTP 429: Too Many Requests",
+      );
+      process.exit(1);
+    }
     process.stdout.write(url + "\n");
     break;
   }
@@ -230,11 +259,12 @@ switch (argv[1]) {
     )
       throw Error("Not an open, pinned merge");
     const base = "refs/heads/" + current.baseRefName;
+    if (hold === "advance") git("update-ref", base, "refs/heads/release");
     const before = git("rev-parse", base);
-    git("merge-base", "--is-ancestor", before, head);
+    const tree = git("merge-tree", "--write-tree", before, head);
     const oid = git(
       "commit-tree",
-      head + "^{tree}",
+      tree,
       "-p",
       before,
       ...(squash ? [] : ["-p", head]),
