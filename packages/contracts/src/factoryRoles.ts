@@ -227,6 +227,12 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       webBuildIssue: Schema.optionalKey(Schema.Literals(["preset", "command", "url"])),
       webChecksOptIn: Schema.optionalKey(Schema.Boolean),
       webChecksCommand: Schema.optionalKey(Schema.String),
+      phoneChecksCommands: Schema.optionalKey(
+        Schema.Struct({
+          android: Schema.optionalKey(Schema.String),
+          ios: Schema.optionalKey(Schema.String),
+        }),
+      ),
       webVerifierDisabledBy: Schema.optionalKey(Schema.Literals(["all", "web", "both"])),
       webBuildCommand: Schema.optionalKey(
         Schema.Literals(["node build.mjs", "npm run build", "npm ci && npm run build"]),

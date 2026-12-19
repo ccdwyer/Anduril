@@ -24,6 +24,14 @@ The service saves the choice in `service.env` in that home across restarts, rebo
 
 For a server running in a terminal, stop it and use `anduril serve --web-checks` instead. This applies to that run only. Neither command installs a browser, enables phone checks or authorizes paid builds. Use **Computer setup** to install the browser if needed.
 
+## Phone checks
+
+In **Project setup**, choose **Phone app** or **Both**, then open **Android settings** or **iOS settings** under **Phone check**. If the server needs a restart, copy the command and run it on the server computer after active turns finish.
+
+For a background service, use `anduril up --android-checks` or `anduril up --ios-checks`. You can combine the flags. The service keeps your existing access and check settings. Use `--no-android-checks` or `--no-ios-checks` to remove a choice. For a foreground server, stop it and use `anduril serve` with all the check flags you want for this run. Keep the same `--base-dir` if you use a custom home.
+
+Start the Android emulator or make an iOS simulator available in Xcode. Review the suggested values and their sources, choose among alternatives, and save. You can enter missing values yourself. These flags do not install phone tools or start a paid build.
+
 ## Background service and updates
 
 | Command                    | Description                                                                                                                                         |

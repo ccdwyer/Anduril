@@ -305,10 +305,13 @@ const make = Effect.gen(function* () {
           : {}),
         readiness: {
           ...shared,
-          ...(shared.webChecksOptIn &&
+          ...(server?.phoneChecksCommands && session.scopes.includes(AuthEnvironmentMaintainScope)
+            ? { phoneChecksCommands: server.phoneChecksCommands }
+            : {}),
+          ...((shared.webChecksOptIn || server?.webChecksSuppressed) &&
           server?.webChecksCommand &&
           session.scopes.includes(AuthEnvironmentMaintainScope)
-            ? { webChecksCommand: server.webChecksCommand }
+            ? { webChecksCommand: server.webChecksCommand, webChecksOptIn: true }
             : {}),
           ...(browserReady === undefined ? {} : { browserReady }),
           ...(choosesModel && defaultModel ? { defaultModel } : {}),

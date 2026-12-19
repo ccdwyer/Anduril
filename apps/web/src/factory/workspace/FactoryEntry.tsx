@@ -48,6 +48,7 @@ import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair
 import { WebVerifierSettings } from "./WebVerifierSettings";
 import { phoneCheckMessage, projectChecks } from "./projectChecks";
 import { ProjectProductsSetup } from "./ProjectProductsSetup";
+import { WorkerCopy } from "../fleet/WorkerCopy";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
 import { BuildsSetup } from "./BuildsSetup";
@@ -659,6 +660,80 @@ function ProjectSetup({
       {label}
     </Link>
   );
+  const choosingPhone = hash === "factory-ios-verifier" || hash === "factory-android-verifier";
+  const mobileRows =
+    !pendingOwnership &&
+    roster.mobileVerifiers &&
+    (["ios", "android"] as const).map((platform) => {
+      const hold = roster.mobileVerifiers?.[platform] ?? null;
+      const result = roster.phoneChecks?.[platform];
+      const command = setup.phoneChecksCommands?.[platform];
+      const selected = hash === "factory-" + platform + "-verifier";
+      if (checks.phone && !selected && !checks.phones.includes(platform)) return null;
+      const serverHold = hold === "server" || hold === "unavailable";
+      return (
+        <div
+          key={platform}
+          id={`factory-${platform}-verifier`}
+          className="grid min-w-0 basis-full gap-x-3 py-2 sm:grid-cols-[minmax(7rem,1fr)_3fr]"
+        >
+          <dt>{platform === "ios" ? gt`iOS` : gt`Android`}</dt>
+          <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            {hold && (
+              <strong className="text-muted-foreground">
+                {serverHold ? administrator : ownerName}
+              </strong>
+            )}
+            {owner && canSaveConnection && hold !== "server" && hold !== "unavailable" ? (
+              <MobileVerifierSettings
+                environmentId={environmentId}
+                projectId={setup.projectId}
+                platform={platform}
+                hold={hold}
+                refresh={refresh}
+                suggest={selected || checks.phone}
+              />
+            ) : hold === "server" && serverAdmin && command ? (
+              <>
+                <span className="basis-full">
+                  {command.includes(" up ")
+                    ? gt`Run this on the server computer. Restarting the background service stops running agent turns.`
+                    : gt`Stop the server in its terminal, then run this command to turn on phone checks.`}
+                </span>
+                <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 [&_code]:break-normal [&_code]:wrap-anywhere [&_code]:text-balance">
+                  <WorkerCopy text={command} subject={platform === "ios" ? gt`iOS` : gt`Android`} />
+                </div>
+              </>
+            ) : hold === "server" && serverAdmin ? (
+              gt`Set this in the server environment, then restart the server.`
+            ) : hold && !serverHold && assignOwner ? (
+              assignOwner
+            ) : hold ? (
+              mobileVerifierFix(platform, hold, gt)
+            ) : (
+              configured
+            )}
+            {hold === "server" && !command && (
+              <code>
+                {(setup.webVerifierDisabledBy === "all" ||
+                  setup.webVerifierDisabledBy === "both") &&
+                  "ANDURIL_FACTORY_VERIFIERS_ENABLED=1 · "}
+                ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
+              </code>
+            )}
+            <span className="basis-full text-muted-foreground">
+              {result === null
+                ? gt`Passed`
+                : result !== undefined
+                  ? phoneCheckMessage(result, gt)
+                  : platform === "ios"
+                    ? gt`Simulator · Not checked`
+                    : gt`Emulator · Not checked`}
+            </span>
+          </dd>
+        </div>
+      );
+    });
   const required = [
     {
       id: "factory-repository",
@@ -746,28 +821,29 @@ function ProjectSetup({
             blocksQueue: true,
             detail: (
               <>
-                <span className="basis-full">
-                  {checks.phoneReady
-                    ? gt`Passed`
-                    : checks.phoneConfigured &&
-                        checks.phones.some((os) => roster.phoneChecks?.[os] === undefined)
-                      ? gt`Phone settings checked. The tools and device on this computer have not been checked.`
-                      : gt`Finish setting up your phone checks below.`}
-                </span>
-                {(["ios", "android"] as const).map((os) => (
-                  <span key={os}>
-                    {settingsLink(
-                      "factory-" + os + "-verifier",
-                      os === "ios" ? gt`iOS settings` : gt`Android settings`,
-                    )}
-                    {typeof roster.phoneChecks?.[os] === "string" && (
-                      <> · {phoneCheckMessage(roster.phoneChecks[os], gt)}</>
-                    )}
-                    {checks.phones.includes(os) && roster.mobileVerifiers?.[os] !== null && (
-                      <> · {gt`Needs setup`}</>
-                    )}
+                {!choosingPhone && (
+                  <span className="basis-full">
+                    {checks.phoneReady
+                      ? gt`Passed`
+                      : checks.phoneConfigured &&
+                          checks.phones.some((os) => roster.phoneChecks?.[os] === undefined)
+                        ? gt`Phone settings checked. The tools and device on this computer have not been checked.`
+                        : gt`Finish setting up your phone checks below.`}
                   </span>
-                ))}
+                )}
+                <dl className="min-w-0 basis-full">{mobileRows}</dl>
+                {(["ios", "android"] as const)
+                  .filter(
+                    (os) => !checks.phones.includes(os) && hash !== "factory-" + os + "-verifier",
+                  )
+                  .map((os) => (
+                    <span key={os}>
+                      {settingsLink(
+                        "factory-" + os + "-verifier",
+                        os === "ios" ? gt`iOS settings` : gt`Android settings`,
+                      )}
+                    </span>
+                  ))}
               </>
             ),
           },
@@ -1152,7 +1228,7 @@ function ProjectSetup({
               </dt>
               <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="basis-full text-muted-foreground">{why}</span>
-                {!guided && !ready && (
+                {!guided && !ready && id !== "factory-phone-verifier" && (
                   <strong className="text-muted-foreground">{responsible ?? ownerName}</strong>
                 )}
                 {pendingOwnership && !ready && !responsible ? confirmFirst : detail}
@@ -1184,63 +1260,7 @@ function ProjectSetup({
                 </dd>
               </div>
             ))}
-          {!pendingOwnership &&
-            roster.mobileVerifiers &&
-            (["ios", "android"] as const).map((platform) => {
-              const hold = roster.mobileVerifiers?.[platform] ?? null;
-              const result = roster.phoneChecks?.[platform];
-              const serverHold = hold === "server" || hold === "unavailable";
-              return (
-                <div
-                  key={platform}
-                  id={`factory-${platform}-verifier`}
-                  className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
-                >
-                  <dt>{platform === "ios" ? gt`iOS` : gt`Android`}</dt>
-                  <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    {hold && (
-                      <strong className="text-muted-foreground">
-                        {serverHold ? administrator : ownerName}
-                      </strong>
-                    )}
-                    {owner && canSaveConnection && hold !== "server" && hold !== "unavailable" ? (
-                      <MobileVerifierSettings
-                        environmentId={environmentId}
-                        projectId={setup.projectId}
-                        platform={platform}
-                        hold={hold}
-                        refresh={refresh}
-                      />
-                    ) : hold === "server" && serverAdmin ? (
-                      gt`Set this in the server environment, then restart the server.`
-                    ) : hold && !serverHold && assignOwner ? (
-                      assignOwner
-                    ) : hold ? (
-                      mobileVerifierFix(platform, hold, gt)
-                    ) : (
-                      configured
-                    )}
-                    {hold === "server" && (
-                      <code>
-                        {(setup.webVerifierDisabledBy === "all" ||
-                          setup.webVerifierDisabledBy === "both") &&
-                          "ANDURIL_FACTORY_VERIFIERS_ENABLED=1 · "}
-                        ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
-                      </code>
-                    )}
-                    <span className="basis-full text-muted-foreground">
-                      {result === null
-                        ? gt`Passed`
-                        : result !== undefined
-                          ? phoneCheckMessage(result, gt)
-                          : platform === "ios"
-                            ? gt`Simulator · Not checked`
-                            : gt`Emulator · Not checked`}
-                    </span>
-                  </dd>
-                </div>
-              );
-            })}
+          {!checks.phone && mobileRows}
           {optional.map(([label, enabled, fix]) => (
             <div key={fix} className="flex flex-wrap justify-between gap-x-3 py-1">
               <dt>{label}</dt>

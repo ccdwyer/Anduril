@@ -7,7 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Command } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { serveCommand, webChecksCommand } from "../cli/serverCommand.ts";
+import { serveCommand, checksCommand } from "../cli/serverCommand.ts";
 
 it.effect("keeps web checks opt-in for terminal and service launches", () =>
   Effect.gen(function* () {
@@ -29,11 +29,23 @@ it.effect("keeps web checks opt-in for terminal and service launches", () =>
 );
 
 it("points web checks at the same home using the server's launch mode", () => {
-  expect(webChecksCommand(false, "linux")).toBe("anduril serve --web-checks");
-  expect(webChecksCommand(true, "darwin", "/custom home")).toBe(
+  expect(
+    checksCommand(false, "linux", "/custom home", "android", ["web", "ios"], {
+      host: Option.some("127.0.0.1"),
+      port: Option.some(4532),
+      lan: Option.some(false),
+      tailscaleServeEnabled: Option.none(),
+      tailscaleServePort: Option.none(),
+    }),
+  ).toBe(
+    "anduril serve --android-checks --web-checks --ios-checks --base-dir '/custom home' --host 127.0.0.1 --port 4532 --no-lan",
+  );
+  expect(checksCommand(true, "darwin", undefined, "ios", ["web"])).toBe("anduril up --ios-checks");
+  expect(checksCommand(false, "linux")).toBe("anduril serve --web-checks");
+  expect(checksCommand(true, "darwin", "/custom home")).toBe(
     "anduril up --web-checks --base-dir '/custom home'",
   );
-  expect(webChecksCommand(false, "win32", "D:/custom home")).toBe(
+  expect(checksCommand(false, "win32", "D:/custom home")).toBe(
     'anduril serve --web-checks --base-dir "D:/custom home"',
   );
 });
@@ -110,7 +122,7 @@ it("web checks respect administrator opt-outs and leave device verification and 
     import * as Effect from "effect/Effect";
     import * as Option from "effect/Option";
     import { isolateFactoryEnvironment } from "./ServerEnvironment.ts";
-    const provider = isolateFactoryEnvironment(true);
+    const provider = isolateFactoryEnvironment(!process.env.PHONE, !!process.env.ANDROID, !!process.env.IOS);
     for (const suffix of ["", "_VERIFIERS_ENABLED", "_WEB_VERIFIER", "_IOS_VERIFIER", "_ANDROID_VERIFIER", "_EXECUTION_ENABLED"]) {
       const value = await Effect.runPromise(Config.option(Config.String("T3CODE_FACTORY" + suffix)).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider)));
@@ -126,6 +138,10 @@ it("web checks respect administrator opt-outs and leave device verification and 
   expect(read({ T3CODE_FACTORY_IOS_VERIFIER: "1", T3CODE_FACTORY_ANDROID_VERIFIER: "1" })).toBe(
     "11-00-",
   );
+  expect(read({ PHONE: "1", ANDROID: "1" })).toBe("11001-");
+  expect(read({ PHONE: "1", IOS: "1" })).toBe("11010-");
+  expect(read({ ANDROID: "1", IOS: "1" })).toBe("11-11-");
+  expect(read({ PHONE: "1", ANDROID: "1", T3CODE_FACTORY_ANDROID_VERIFIER: "0" })).toBe("11000-");
   expect(read({ T3CODE_FACTORY: "0" })).toBe("0-----");
   expect(read({ T3CODE_FACTORY_VERIFIERS_ENABLED: "0" })).toBe("10----");
   expect(read({ T3CODE_FACTORY_WEB_VERIFIER: "0" })).toBe("11000-");

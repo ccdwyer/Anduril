@@ -90,6 +90,9 @@ const state = vi.hoisted(() => ({
   mobileVerifierBindings: [] as string[],
   phoneChecks: {} as { ios?: string | null; android?: string | null },
   mobile: { ios: "server", android: "missing" } as Record<"ios" | "android", string | null>,
+  phoneSetup: undefined as import("@t3tools/contracts").PhoneSetupSuggestions | undefined,
+  phoneCommands: undefined as { android?: string; ios?: string } | undefined,
+  verifierSecrets: [] as object[],
   mobileBindings: [] as object[],
   mobilePlugins: [] as object[],
   maintain: false,
@@ -179,6 +182,9 @@ function setup(role = "owner") {
   state.mobileVerifierBindings = [];
   state.phoneChecks = {};
   state.mobile = { ios: "server", android: "missing" };
+  state.phoneSetup = undefined;
+  state.phoneCommands = undefined;
+  state.verifierSecrets = [];
   state.mobileBindings = [];
   state.mobilePlugins = [];
   state.maintain = false;
@@ -303,6 +309,8 @@ vi.mock(import("../../state/query"), async (original) => ({
             },
             ...state.mobilePlugins,
           ],
+          phoneSetup: state.phoneSetup,
+          verifierSecrets: state.verifierSecrets,
           bindings: [
             {
               projectId: "alpha",
@@ -414,6 +422,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webPreview: state.bound && state.previewFolder,
                         webChecksOptIn: state.webChecksOptIn,
                         webChecksCommand: state.webChecksCommand,
+                        phoneChecksCommands: state.phoneCommands,
                         webToolProblem: state.webToolProblem,
                         browserReady: state.browserReady,
                         pullRequests: state.prs,
@@ -3376,4 +3385,89 @@ it("explains the missing npm lock and still lets the owner turn off an existing 
     "env",
     expect.objectContaining({ config: { test: false, lint: true }, enabled: true }),
   );
+});
+it("keeps the selected phone command under Required and preserves the service home", async () => {
+  readyProject();
+  state.maintain = true;
+  state.products = { choice: "phone", phones: [], updatedAtMs: 1 };
+  state.mobile.android = "server";
+  state.phoneCommands = { android: "anduril up --android-checks --base-dir '/custom home'" };
+  await using screen = await render(setupBoard(), { router: "/#factory-phone-verifier" });
+  await userEvent.click(screen.getByText("Android settings", { exact: true }));
+  const row = screen.container.querySelector("#factory-phone-verifier #factory-android-verifier");
+  expect(row?.textContent).toContain(state.phoneCommands.android);
+  expect(row?.textContent).not.toContain("ANDURIL_FACTORY");
+  await expect
+    .element(screen.getByRole("button", { name: "Copy command · Android" }))
+    .toBeVisible();
+  expect(screen.container.querySelector("#factory-ios-verifier")).toBeNull();
+});
+it("shows the source of a single value and asks which emulator to use before saving", async () => {
+  readyProject();
+  state.maintain = true;
+  state.products = { choice: "phone", phones: [], updatedAtMs: 1 };
+  state.phoneSetup = {
+    commands: [{ value: "node build-android.mjs", source: "build-android.mjs" }],
+    identifiers: [{ value: "com.example.shop", source: "android/app/build.gradle" }],
+    devices: [
+      { value: "emulator-5554", source: "adb devices" },
+      { value: "emulator-5556", source: "adb devices" },
+    ],
+  };
+  await using screen = await render(setupBoard(), { router: "/#factory-android-verifier" });
+  await expect.element(screen.getByLabelText("Package name")).toHaveValue("com.example.shop");
+  await expect
+    .element(screen.getByLabelText("Android build command"))
+    .toHaveValue("node build-android.mjs");
+  await expect.element(screen.getByLabelText("Emulator serial")).toHaveValue("");
+  const save = screen.getByRole("button", { name: "Save and enable Android verification" });
+  await expect.element(save).toBeDisabled();
+  expect(screen.container.textContent).toContain("To save, fill in Emulator serial.");
+  expect(screen.container.textContent).toContain("From android/app/build.gradle");
+  await userEvent.click(screen.getByRole("button", { name: /emulator-5556/ }));
+  await expect.element(save).toBeEnabled();
+  await userEvent.clear(screen.getByLabelText("Package name"));
+  await expect.element(save).toBeDisabled();
+  expect(screen.container.textContent).toContain("To save, fill in Package name.");
+  expect(state.save).not.toHaveBeenCalled();
+});
+it("keeps required sign-in credentials visible and collapses unused slots", async () => {
+  readyProject();
+  state.products = { choice: "phone", phones: ["android"], updatedAtMs: 1 };
+  state.mobile.android = null;
+  state.phoneChecks = { android: null };
+  state.verifierSecrets = [
+    "SIGN_IN_USERNAME",
+    "SIGN_IN_PASSWORD",
+    "REGISTRY_TOKEN",
+    "SESSION_TOKEN",
+  ].map((name) => ({
+    name,
+    variable: "EXAMPLE_" + name,
+    pluginName: "factory.verifier.android",
+    present: false,
+    boundVariable: null,
+  }));
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.android",
+      enabled: true,
+      updatedAtMs: 1,
+      config: {
+        login: {
+          mode: "credentials",
+          usernameSecretName: "SIGN_IN_USERNAME",
+          passwordSecretName: "SIGN_IN_PASSWORD",
+        },
+      },
+    },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-android-verifier" });
+  const row = screen.container.querySelector("#factory-android-verifier")!;
+  const optional = row.querySelector("details")!;
+  expect(optional.open).toBe(false);
+  expect(optional.textContent).toContain("REGISTRY_TOKEN");
+  expect(optional.textContent).not.toContain("SIGN_IN_USERNAME");
+  await expect.element(screen.getByText("SIGN_IN_USERNAME", { exact: true })).toBeVisible();
 });

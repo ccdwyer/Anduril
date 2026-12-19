@@ -1,3 +1,4 @@
+import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME, APP_ENV_PREFIX, appEnvName } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
@@ -65,7 +66,7 @@ interface Setup {
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
-  readonly webChecks: string | undefined;
+  readonly checks: Readonly<Record<string, string | undefined>>;
 }
 
 /**
@@ -109,13 +110,17 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
-    webChecks: entries.T3CODE_SERVICE_WEB_CHECKS,
+    checks: {
+      T3CODE_SERVICE_WEB_CHECKS: entries.T3CODE_SERVICE_WEB_CHECKS,
+      T3CODE_SERVICE_ANDROID_CHECKS: entries.T3CODE_SERVICE_ANDROID_CHECKS,
+      T3CODE_SERVICE_IOS_CHECKS: entries.T3CODE_SERVICE_IOS_CHECKS,
+    },
   } satisfies Setup;
 });
 
 /**
- * With no route or web-check flag, ask about access and offer Connect on a new machine.
- * Explicit web checks alone must never open a new route.
+ * With no route or check flag, ask about access and offer Connect on a new machine.
+ * Explicit checks alone must never open a new route.
  */
 export const planRoutes = (
   setup: { readonly installed: boolean; readonly connect: boolean | null; readonly lan: boolean },
@@ -123,12 +128,16 @@ export const planRoutes = (
     readonly connect: Option.Option<boolean>;
     readonly lan: Option.Option<boolean>;
     readonly webChecks?: Option.Option<boolean>;
+    readonly androidChecks?: Option.Option<boolean>;
+    readonly iosChecks?: Option.Option<boolean>;
   },
 ) => {
   const ask =
     Option.isNone(flags.connect) &&
     Option.isNone(flags.lan) &&
-    Option.isNone(flags.webChecks ?? Option.none());
+    Option.isNone(flags.webChecks ?? Option.none()) &&
+    Option.isNone(flags.androidChecks ?? Option.none()) &&
+    Option.isNone(flags.iosChecks ?? Option.none());
   const start = {
     connect: setup.connect === true || (ask && !setup.installed && setup.connect !== null),
     lan: setup.lan,
@@ -249,6 +258,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly connect: Option.Option<boolean>;
   readonly lan: Option.Option<boolean>;
   readonly webChecks: Option.Option<boolean>;
+  readonly androidChecks: Option.Option<boolean>;
+  readonly iosChecks: Option.Option<boolean>;
   readonly yes: boolean;
   readonly headless: boolean;
 }) {
@@ -260,7 +271,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     onSome: (dir) => ["--base-dir", dir],
   });
   const hints = yield* resolveHints(flags.baseDir);
-  const before = yield* readSetup();
+  const before: Setup = yield* readSetup();
   // Before any question or write: install would refuse only after both.
   if (before.service.otherBaseDir !== undefined) {
     return yield* new BootService.BootServiceOtherBaseDirError({
@@ -275,12 +286,20 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
 
-  const webChecks = Option.match(flags.webChecks, {
-    onNone: () => before.webChecks,
-    onSome: String,
+  const checks = (["web", "android", "ios"] as const).map((platform) => {
+    const key = "T3CODE_SERVICE_" + platform.toUpperCase() + "_CHECKS";
+    const previous = before.checks[key];
+    const flag = flags[`${platform}Checks`];
+    return {
+      key,
+      platform,
+      previous,
+      flag,
+      value: Option.match(flag, { onNone: () => previous, onSome: String }),
+    };
   });
-  const webChanged = webChecks !== before.webChecks;
-  const webPatch = webChanged ? { T3CODE_SERVICE_WEB_CHECKS: webChecks } : {};
+  const changed = checks.filter(({ value, previous }) => value !== previous);
+  const checkPatch = Object.fromEntries(changed.map(({ key, value }) => [key, value]));
   const current = { connect: before.connect === true, lan: before.lan };
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
@@ -332,15 +351,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !before.service.installed &&
     !routes.connect &&
     !routes.lan &&
-    !Option.contains(flags.webChecks, true)
+    !checks.some(({ flag }) => Option.contains(flag, true))
   ) {
     if (current.connect || before.connectRevoked) {
       yield* disconnect;
     }
-    if (current.lan || webChanged)
+    if (current.lan || changed.length)
       yield* CliService.writeServiceEnv(baseDir, {
         ...(current.lan ? { T3CODE_LAN: "false" } : {}),
-        ...webPatch,
+        ...checkPatch,
       });
     return yield* Console.log(formatNextSteps(routes, false, hints));
   }
@@ -357,7 +376,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     before.service.installed &&
     (before.service.current || newer) &&
     (needsRestart(current, routes) ||
-      (webChecks === "true") !== (before.webChecks === "true") ||
+      changed.some(({ value, previous }) => (value === "true") !== (previous === "true")) ||
       stopped);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
@@ -392,7 +411,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   // Also with no service manager: the file records the choice that `t3 status` shows.
   yield* CliService.writeServiceEnv(baseDir, {
     T3CODE_LAN: String(routes.lan),
-    ...webPatch,
+    ...checkPatch,
   });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
@@ -401,7 +420,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, {
         T3CODE_LAN: previousLan,
-        ...(webChanged ? { T3CODE_SERVICE_WEB_CHECKS: before.webChecks } : {}),
+        ...Object.fromEntries(changed.map(({ key, previous }) => [key, previous])),
       }).pipe(
         Effect.andThen(
           !routes.connect || current.connect
@@ -428,7 +447,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ...baseDirArgs,
       // Explicit either way, so a T3CODE_LAN in the shell cannot override the choice.
       routes.lan ? "--lan" : "--no-lan",
-      ...(webChecks === "true" ? ["--web-checks"] : []),
+      ...checks
+        .filter(({ value }) => value === "true")
+        .map(({ platform }) => "--" + platform + "-checks"),
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
@@ -529,6 +550,7 @@ export const upCommand = Command.make("up", {
     ),
     Flag.optional,
   ),
+  ...phoneCheckFlags,
   webChecks: Flag.Boolean("web-checks").pipe(
     Flag.optional,
     Flag.withDescription(
@@ -602,6 +624,8 @@ export const connectCommand = Command.make("connect", {
           connect: Option.some(true),
           lan: Option.none(),
           webChecks: Option.none(),
+          androidChecks: Option.none(),
+          iosChecks: Option.none(),
           yes: false,
         });
       }),

@@ -94,3 +94,16 @@ export const sharedServerCommandFlags = {
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
 } as const;
+
+export const phoneCheckFlags = {
+  androidChecks: Flag.Boolean("android-checks").pipe(
+    Flag.optional,
+    Flag.withDescription(
+      "Allow Android emulator checks. Use --no-android-checks to remove this choice.",
+    ),
+  ),
+  iosChecks: Flag.Boolean("ios-checks").pipe(
+    Flag.optional,
+    Flag.withDescription("Allow iOS simulator checks. Use --no-ios-checks to remove this choice."),
+  ),
+};

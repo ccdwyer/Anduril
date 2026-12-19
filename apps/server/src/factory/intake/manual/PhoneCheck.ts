@@ -161,3 +161,8 @@ export const makeBoardPhoneCheck = Effect.gen(function* () {
   });
   return (input: PhoneInput) => Cache.get(results, input);
 });
+
+export const listPhoneDevices = (platform: "android" | "ios") =>
+  platform === "android"
+    ? read("adb", ["devices"])
+    : read("xcrun", ["simctl", "list", "devices", "available", "-j"]);

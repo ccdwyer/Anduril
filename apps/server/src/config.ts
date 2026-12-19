@@ -100,6 +100,8 @@ export class ServerConfig extends Context.Service<
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;
     readonly webChecksCommand?: string;
+    readonly webChecksSuppressed?: boolean;
+    readonly phoneChecksCommands?: { readonly android?: string; readonly ios?: string };
     readonly desktopBootstrapToken: string | undefined;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
