@@ -2968,7 +2968,15 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  const browseTo = async (name: string): Promise<void> => {
+  const navigateBrowsePath = (nextQuery: string) => {
+    browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
+    setHighlightedItemValue(null);
+    setQuery(nextQuery);
+    setBrowseGeneration((generation) => generation + 1);
+  };
+
+  const browseTo = (name: string) => {
     const nextQuery = pinnedCloneDirectoryName
       ? getCloneDestinationBrowsePath({
           browseDirectoryPath: browsePath.directoryPath,
@@ -2977,34 +2985,13 @@ function OpenCommandPaletteDialog(props: {
           caseSensitive: !isWindowsPlatform(browseEnvironmentPlatform),
         })
       : appendBrowsePathSegment(browsePath.directoryPath, name);
-    const entry = visibleBrowseEntries.find((candidate) => candidate.name === name);
-    await runBrowseNavigation(
-      entry ? `browse:${entry.fullPath}` : null,
-      () => prefetchBrowsePath(getBrowseDirectoryPath(nextQuery)),
-      () => {
-        setHighlightedItemValue(null);
-        setQuery(nextQuery);
-        setBrowseGeneration((generation) => generation + 1);
-      },
-    );
+    navigateBrowsePath(nextQuery);
   };
 
-  const browseUp = async (): Promise<void> => {
-    const parentPath = browsePath.parentPath;
-    if (parentPath === null) {
-      return;
+  const browseUp = () => {
+    if (browsePath.parentPath !== null) {
+      navigateBrowsePath(getCloneDestinationPath(browsePath.parentPath, pinnedCloneDirectoryName));
     }
-
-    const nextQuery = getCloneDestinationPath(parentPath, pinnedCloneDirectoryName);
-    await runBrowseNavigation(
-      "browse:up",
-      () => prefetchBrowsePath(parentPath),
-      () => {
-        setHighlightedItemValue(null);
-        setQuery(nextQuery);
-        setBrowseGeneration((generation) => generation + 1);
-      },
-    );
   };
 
   const resolvedAddProjectPath = hasTrailingPathSeparator(query)
@@ -3421,7 +3408,7 @@ function OpenCommandPaletteDialog(props: {
       };
       if (highlightedItemValue === "browse:up") {
         claimTab();
-        void browseUp();
+        browseUp();
         return;
       }
       const highlightedEntry = visibleBrowseEntries.find(
@@ -3432,7 +3419,7 @@ function OpenCommandPaletteDialog(props: {
         : getFilesystemBrowseTabCompletion(visibleBrowseEntries, browsePath.filterQuery);
       if (completion?.isComplete) {
         claimTab();
-        void browseTo(completion.name);
+        browseTo(completion.name);
       } else if (completion && !pinnedCloneDirectoryName) {
         claimTab();
         setHighlightedItemValue(null);

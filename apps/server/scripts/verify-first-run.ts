@@ -7,6 +7,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeTest from "node:test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import { HttpServerResponse } from "effect/http";
+import {
+  handleWorkerInstallFile,
+  isWorkerInstallFile,
+} from "../src/factory/distributed/WorkerInstall.ts";
 import { chromium } from "playwright-core";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 
@@ -162,6 +169,42 @@ NodeTest.test(
       let running = start();
       try {
         const pairing = await running.pairing;
+        enter("Download the same worker files as a source server");
+        const endpoint = `http://127.0.0.1:${port}/api/factory/worker/`;
+        const directory = NodePath.resolve(server, "../../scripts/factory/distributed");
+        const scripts = NodeFS.readdirSync(directory).filter(
+          (name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs"),
+        );
+        const download = NodePath.join(home, "worker-download");
+        NodeFS.mkdirSync(download);
+        for (const name of ["install.sh", ...scripts]) {
+          NodeAssert.ok(isWorkerInstallFile(name));
+          const source = HttpServerResponse.toWeb(
+            await Effect.runPromise(
+              handleWorkerInstallFile(name).pipe(Effect.provide(NodeServices.layer)),
+            ),
+          );
+          const packaged = await page.request.get(endpoint + name, { maxRedirects: 0 });
+          NodeAssert.equal(source.status, 200);
+          NodeAssert.equal(packaged.status(), 200);
+          for (const header of ["content-type", "cache-control", "x-content-type-options"]) {
+            NodeAssert.equal(packaged.headers()[header], source.headers.get(header));
+          }
+          const bytes = new Uint8Array(await packaged.body());
+          NodeFS.writeFileSync(NodePath.join(download, name), bytes);
+          NodeAssert.deepEqual(bytes, await source.bytes());
+          if (name === "install.sh") {
+            const downloads = /for file in (.+); do/.exec(new TextDecoder().decode(bytes))?.[1];
+            NodeAssert.deepEqual(downloads?.split(" ").sort(), scripts.sort());
+          }
+        }
+        // Import from the download alone so a missing transitive module also fails the walk.
+        NodeChildProcess.execFileSync(
+          process.execPath,
+          ["--input-type=module", "-e", 'import "./worker.mjs"'],
+          { cwd: download, env, stdio: "ignore" },
+        );
+        NodeAssert.equal((await page.request.get(endpoint + "worker.test.mjs")).status(), 404);
         enter("Pair the first browser");
         await page.goto(pairing);
         const text = (value: string) => page.getByText(value, { exact: true }).first();

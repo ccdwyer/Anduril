@@ -969,6 +969,8 @@ it("keeps the setup code and says what is missing when the server has no check f
   const unrouted = await run("n");
   expect(unrouted.status).toBe(1);
   expect(unrouted.output).toContain("This server has no remote check for this project yet.");
+  expect(unrouted.output).toContain("Add a check");
+  expect(unrouted.output).not.toMatch(/Prepare coordinator|ANDURIL_FACTORY_REMOTE_CHECKS|restart/);
   expect(unrouted.output).toContain("Your setup code was not used");
   expect(await profiles()).toEqual([]);
   reason = "missing_capability";

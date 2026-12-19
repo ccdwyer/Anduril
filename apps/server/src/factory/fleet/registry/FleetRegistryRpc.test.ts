@@ -161,6 +161,7 @@ it.effect("returns only a temporary setup code to a permitted project operator",
     });
     const localResult = yield* encodeEnrollment(yield* rpc.enrollWorker(local, session));
     const recovery = { projectId, useCoordinatorCheckout: true };
+
     assert.notProperty(yield* list, "localWorkerScript");
     assert.notProperty(
       yield* rpc.listWorkers(recovery, { ...session, subject: "reader" }),
@@ -174,6 +175,7 @@ it.effect("returns only a temporary setup code to a permitted project operator",
       assert.notProperty(localResult, "localWorkerScript");
       return;
     }
+    assert.isTrue(localResult.workerInstallerAvailable);
     assert.strictEqual(
       localResult.localWorkerScript,
       decodeURIComponent(
