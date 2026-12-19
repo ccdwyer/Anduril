@@ -325,25 +325,47 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL`;
     assert.strictEqual((yield* board)[0]?.budgetHoldScope, "request");
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Workflow changed'`;
-    assert.isUndefined((yield* board)[0]?.restartStopped, "a retry remains claimed");
+    assert.isUndefined((yield* board)[0]?.stoppedStartAction, "a retry remains claimed");
     yield* sql`UPDATE factory_intake_outbox SET status='failed'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET status='running'`;
     assert.isUndefined(
-      (yield* board)[0]?.restartStopped,
+      (yield* board)[0]?.stoppedStartAction,
       "a live starter wins over an outbox error",
     );
     yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
     assert.deepInclude((yield* board)[0], {
       run: "failed",
       execution: "failed",
-      restartStopped: true,
+      stoppedStartAction: "resubmit",
+      restartable: null,
       spendUsd: 1.25,
     });
+    yield* sql`UPDATE factory_execution_correlations SET interpreted_run_id='not-yet-pinned'`;
+    assert.deepInclude((yield* board)[0], {
+      execution: "failed",
+      run: "failed",
+      restartable: "start",
+      stoppedStartAction: "retry",
+    });
+    assert.deepInclude((yield* readBoardOperations(sql, projectId, [item]))[0], {
+      stoppedStartAction: "retry",
+      restartable: null,
+      startError: null,
+    });
+    yield* sql`UPDATE factory_execution_correlations SET interpreted_run_id='run'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET status='pending'`;
+    assert.deepInclude((yield* board)[0], {
+      execution: "failed",
+      run: "failed",
+      restartable: "start",
+      stoppedStartAction: "retry",
+    });
     yield* sql`UPDATE factory_intake_outbox SET status='claimed'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',settled_at_ms=NULL WHERE dispatch_id='charge'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message=${unconfirmed}`;
-    assert.propertyVal((yield* board)[0], "dispatchHold", "outcome_unknown");
+    const unknown = (yield* board)[0];
+    assert.deepInclude(unknown, { dispatchHold: "outcome_unknown", restartable: null });
+    assert.isUndefined(unknown?.stoppedStartAction);
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Paused [budget_cap_reached].'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=1 WHERE dispatch_id='charge'`;
     yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='root'`;

@@ -164,7 +164,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
           op.feature
             ? {
                 ...op,
-                restartStopped: true,
+                stoppedStartAction: "resubmit",
                 run: "failed",
                 execution: "failed",
                 intake: "retry_pending",
@@ -181,6 +181,26 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   expect(screen.container.textContent).not.toMatch(
     /Checking the combined build|Waiting for Checkout|Rebuild this ticket/,
   );
+  await screen.rerender(
+    view(
+      decodeBoard({
+        ...data,
+        operations: data.operations?.map((op) =>
+          op.feature
+            ? {
+                ...op,
+                feature: {
+                  ...op.feature,
+                  notice: { code: "conflict", ticket: "B", tickets: ["C"] },
+                },
+              }
+            : op,
+        ),
+      }),
+    ),
+  );
+  await expect.element(screen.getByText(/The changes conflict. Rebuild Billing./)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Rebuild ticket" })).toBeVisible();
   await screen.rerender(view(data));
   await expect
     .element(screen.getByRole("button", { name: "Confirm rebuild" }))

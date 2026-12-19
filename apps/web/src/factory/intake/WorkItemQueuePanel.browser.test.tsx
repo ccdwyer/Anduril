@@ -386,7 +386,7 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
         operations={[
           {
             ...operation("failed", reason),
-            restartStopped: true,
+            stoppedStartAction: "resubmit",
             run: "failed",
             execution: "failed",
             spendUsd: 1.25,
@@ -399,6 +399,30 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
     );
     expect(text()).toContain(reason);
     expect(text()).not.toMatch(/failed to start|nothing was charged|automatically/i);
+    for (const owner of [true, false]) {
+      await screen.rerender(
+        <WorkItemQueuePanel
+          projectId={PROJECT_ALPHA}
+          workItems={[item]}
+          operations={[
+            {
+              ...operation("failed", owner ? reason : null),
+              stoppedStartAction: "retry",
+              run: "failed",
+              execution: "failed",
+              restartable: owner ? "start" : null,
+            },
+          ]}
+        />,
+      );
+      expect(text()).toContain(
+        owner
+          ? "Fix the cause, then start it again."
+          : "A project owner can see why on the project board and start it again.",
+      );
+      expect(text().includes(reason)).toBe(owner);
+      expect(text()).not.toContain("submit a new request");
+    }
   });
 
   it("picks up the dispatched run in a request chat without a reload", async () => {

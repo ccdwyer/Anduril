@@ -829,6 +829,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
     | "featureStarted"
+    | "paidCheckpoint"
     | "featureHoldReleased"
     | "featureRetired"
     | "featureBlocked"
@@ -855,6 +856,10 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
            JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
            WHERE t.feature_id=f.feature_id AND j.status='verified')=3
           AND NOT EXISTS(SELECT 1 FROM factory_fleet_leases WHERE active=1)`,
+      paidCheckpoint: `SELECT 1 FROM factory_execution_correlations c JOIN factory_dispatch_outbox d
+        ON d.correlation_id=c.correlation_id JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id
+        WHERE c.request_id=? AND d.status='completed' AND d.debit_pending=0 AND d.cost_usd>0
+          AND s.status='pending' AND s.error_message IS NOT NULL`,
       featureHoldReleased: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
         AND NOT EXISTS(SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id)`,
       featureRetired: `SELECT 1 FROM factory_feature_runs f WHERE request_id=? AND retired=1
@@ -4315,6 +4320,82 @@ const publishVersion = Effect.fn("PublicPath.publishVersion")(function* (
   return published;
 });
 
+it.live("lets an owner retry a paid build on its original run after a publish", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, submit, published, requestId } = yield* setup("default", task.meta);
+    // Interrupt the checkpoint after the builder's receipt and debit have committed.
+    const fixture = new NodeSqlite.DatabaseSync(
+      NodePath.join(server.home, "userdata", "statev2.sqlite"),
+      { timeout: 5000 },
+    );
+    try {
+      fixture.exec(`CREATE TRIGGER interrupt_checkpoint BEFORE UPDATE ON factory_interpreter_runs
+        WHEN OLD.current_node_id='build' AND EXISTS (SELECT 1 FROM factory_dispatch_outbox WHERE status='completed')
+        BEGIN SELECT RAISE(ABORT,'Receipt storage unavailable'); END`);
+    } finally {
+      fixture.close();
+    }
+    const { accepted } = yield* submit("Secure checkout");
+    const workItemId = accepted.workItem.workItemId;
+    yield* waitForCommit(server.home, "paidCheckpoint", requestId);
+    const { correlation: original } = yield* admin["factory.execution.getCorrelation"]({
+      requestId,
+    });
+    const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: original.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const before = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.lengthOf(before.dispatches, 1);
+    assert.isAbove(before.dispatches[0]?.costUsd ?? 0, 0);
+    yield* publishVersion(admin, published.definition, 2);
+    const { client } = yield* connect(
+      yield* server.restart({}, (db) => {
+        db.exec("DROP TRIGGER interrupt_checkpoint");
+        assert.strictEqual(
+          db
+            .prepare(
+              "UPDATE factory_intake_outbox SET status='failed',attempts=5,last_error='Receipt storage unavailable' WHERE work_item_id=?",
+            )
+            .run(workItemId).changes,
+          1,
+        );
+      }),
+      owner,
+    );
+    const board = client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(Effect.map(({ operations }) => operations?.[0]));
+    const stopped = yield* board;
+    assert.deepInclude(
+      stopped,
+      {
+        run: "failed",
+        execution: "failed",
+        restartable: "start",
+        stoppedStartAction: "retry",
+        startError: "Receipt storage unavailable",
+      },
+      JSON.stringify(stopped),
+    );
+    const retry = yield* client["factory.intake.restartWorkItem"]({ projectId, workItemId });
+    assert.strictEqual(retry.restarted, "start");
+    yield* waitForCommit(server.home, "intake", workItemId);
+    const ended = yield* board;
+    assert.strictEqual(ended?.intake, "dispatched", JSON.stringify(ended));
+    assert.strictEqual(ended?.run, "waiting_approval");
+    const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(correlation.outerRunId, original.outerRunId);
+    assert.strictEqual(correlation.interpretedRunId, original.interpretedRunId);
+    assert.strictEqual(correlation.workflowVersion, 1);
+    const trace = yield* client["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.deepStrictEqual(trace.dispatches, before.dispatches);
+    assert.strictEqual(ended?.spendUsd, before.dispatches[0]?.costUsd);
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live.each([
   "publish",
   "rollback",
@@ -4442,7 +4523,7 @@ it.live.each([
       } else {
         assert.strictEqual(op.run, "failed", shown);
         assert.strictEqual(op.execution, "failed", shown);
-        assert.isTrue(op.restartStopped, shown);
+        assert.strictEqual(op.stoppedStartAction, "resubmit", shown);
         assert.isNull(op.restartable, shown);
         if (change === "feature") {
           assert.strictEqual(op.feature?.tickets[0]?.state, "failed", shown);
@@ -6437,6 +6518,7 @@ it.live.each(["feature-unknown", "feature-conflict", "feature-prerequisites"] as
         );
         assert.isDefined(feature);
         assert.strictEqual(feature.notice?.code, "conflict");
+        assert.isTrue(feature.canRebuild, JSON.stringify(feature));
         assert.strictEqual(feature.notice?.ticket, "C");
         assert.deepStrictEqual(feature.notice?.tickets, ["A"]);
         assert.deepStrictEqual(

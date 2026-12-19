@@ -164,7 +164,7 @@ export function BoardConsole({
           </p>
         ) : null}
         <HoldNotice operation={op} />
-        {(op?.restartStopped ||
+        {(op?.stoppedStartAction ||
           op?.repositoryHold ||
           op?.webVerifierHold ||
           op?.mobileVerifierHold ||

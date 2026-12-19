@@ -33,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import { WorkflowExecutionBridge } from "../../workflows/WorkflowStarterPort.ts";
 import { readBoardOperations } from "./BoardOperations.ts";
 import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
 import { readBuildHolds } from "./IntakeStore.ts";
@@ -117,6 +118,7 @@ const make = Effect.gen(function* () {
   const manualPush = yield* ManualPmPushService;
   const poller = yield* IntakePollerScheduler;
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const bridge = yield* Effect.serviceOption(WorkflowExecutionBridge);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
@@ -345,6 +347,7 @@ const make = Effect.gen(function* () {
           workItems,
           principal?.actorId,
           approvalRoles,
+          Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
         );
         // A failed start can still await an outbox acknowledgement after the run has ended.
         const finished = (op: FactoryWorkItemOperation) =>
@@ -417,7 +420,7 @@ const make = Effect.gen(function* () {
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
             if (
               op.feature &&
-              !op.restartStopped &&
+              !op.stoppedStartAction &&
               operate &&
               projectedAs &&
               Option.isSome(roles) &&

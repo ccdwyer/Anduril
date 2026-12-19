@@ -396,7 +396,13 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
 
   const layerIntakeRpc = IntakeRpc.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerIntakeStore, layerManualPmPush, layerIntakePoller, layerProjectRoles),
+      Layer.mergeAll(
+        layerIntakeStore,
+        layerManualPmPush,
+        layerIntakePoller,
+        layerProjectRoles,
+        forwardAmbientWorkflowBridge,
+      ),
     ),
   );
 

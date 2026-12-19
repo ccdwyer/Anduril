@@ -419,7 +419,8 @@ export function failedRunNextStep(
   gt: Translate,
   noProvider = false,
 ) {
-  if (operation?.restartStopped) {
+  if (operation?.stoppedStartAction === "retry") return startFailureNextStep(operation, gt);
+  if (operation?.stoppedStartAction === "resubmit") {
     return (
       <>
         {gt`The build stopped. Review the workflow and any charges, then submit a new request.`}
@@ -499,7 +500,7 @@ export function admissionGuidance(
     link: null,
   },
 ) {
-  if (operation?.restartStopped) return failedRunNextStep(operation, gt);
+  if (operation?.stoppedStartAction) return failedRunNextStep(operation, gt);
   if (operation?.workerPaused) {
     const stop = workerPausedStop(gt);
     return (
