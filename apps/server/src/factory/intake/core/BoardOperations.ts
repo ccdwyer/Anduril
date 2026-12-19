@@ -68,8 +68,11 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         'factory_feature_runs','factory_restore_recovery_state')
   `.pipe(Effect.mapError(storeError));
   const progress = tables.some((row) => row.name === "factory_feature_runs")
-    ? sql`(SELECT json_object('tickets',json(f.progress_json),'notice',CASE WHEN f.ready_head IS NULL OR j.status IS NOT 'verified' THEN f.notice END)
-    FROM factory_feature_runs f WHERE f.feature_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id AND f.retired=0)`
+    ? sql`(SELECT json_object('id',f.feature_id,'generation',f.generation,'tickets',json(f.progress_json),
+      'notice',json(CASE WHEN f.ready_head IS NOT NULL AND j.status IN ('failed','blocked') THEN json_object('code','verification')
+      WHEN f.ready_head IS NOT NULL AND j.status='verified' AND json_extract(f.notice,'$.code')='checking' THEN NULL
+      ELSE COALESCE(f.notice,f.failure,f.overlap) END))
+    FROM factory_feature_runs f WHERE f.active_run_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id AND f.retired=0 AND f.restart_key IS NULL)`
     : sql`NULL`;
   const hasCoordinator = tables.some((row) => row.name === "factory_requests");
   const mode = yield* readInstalledControlMode(sql).pipe(Effect.mapError(storeError));

@@ -586,7 +586,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                     setExtra([...extra, { id: String(extra.length + 2), text: "", dependsOn: [] }])
                   }
                 >
-                  {gt`Add`} · {gt`Ticket`}
+                  {gt`Add ticket`}
                 </Button>
                 {multiple && (
                   <Button
@@ -596,7 +596,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                     disabled={busy}
                     onClick={() => setExtra(extra.slice(0, -1))}
                   >
-                    {gt`Remove`} · {gt`Ticket`} {extra.length + 1}
+                    {gt`Remove ticket ${{ number: extra.length + 1 }}`}
                   </Button>
                 )}
               </div>

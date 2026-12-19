@@ -1,0 +1,170 @@
+import { RegistryContext } from "@effect/atom-react";
+import type {
+  EnvironmentId,
+  FactoryFeatureProgress,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
+import { useContext, useState } from "react";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { restartIntakeWorkItem } from "../intake/intakeRpc";
+
+export function FeatureTickets({
+  operation,
+  environmentId,
+  refresh,
+}: {
+  operation: FactoryWorkItemOperation;
+  environmentId?: EnvironmentId | undefined;
+  refresh?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const [selected, setSelected] = useState("");
+  const [note, setNote] = useState("");
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const feature = operation.feature;
+  if (!feature) return null;
+  const title = (id: string) => feature.tickets.find((t) => t.id === id)?.title ?? id;
+  const notice = feature.notice;
+  const names = (notice?.tickets ?? []).map(title).join(", ");
+  const ticket = title(notice?.ticket ?? "");
+  const check = notice?.check ?? "";
+  function guidance() {
+    switch (notice?.code) {
+      case "builds_off":
+        return gt`Ask an owner to turn builds on.`;
+      case "paused":
+        return gt`Waiting for dispatch. This server is finishing its current step and starts no new build until it is resumed.`;
+      case "settings":
+        return gt`Ask an owner to review ${{ names }} in Project setup.`;
+      case "check":
+        return gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket }}.`;
+      case "base":
+      case "conflict":
+        return gt`The changes conflict. Rebuild ${{ ticket }}.`;
+      case "prerequisites":
+        return check
+          ? gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket: names }}.`
+          : gt`The changes conflict. Rebuild ${{ ticket: names }}.`;
+      case "overlap":
+        return gt`These tickets changed the same files: ${{ names }}. Review them together.`;
+      case "proof":
+        return gt`The evidence for ${{ ticket }} is out of date. Rebuild this ticket.`;
+      case "verification":
+        return gt`The combined build failed verification. Rebuild the affected ticket.`;
+      case "checking":
+        return gt`Checking the combined build.`;
+      case "branch":
+        return gt`The combined build changed. Ask an owner to check the project branch.`;
+      case "repository":
+      case "plan":
+        return gt`Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.`;
+    }
+    return null;
+  }
+  function status(t: FactoryFeatureProgress["tickets"][number]) {
+    const step = t.waitingFor?.map(title).join(", ") ?? "";
+    switch (t.state) {
+      case "waiting":
+        return gt`Waiting for ${{ step }}`;
+      case "shared":
+        return gt`Waiting for ${{ step }} to finish editing the same files.`;
+      case "verified":
+        return gt`Verified`;
+      case "queued":
+        return gt`Queued`;
+      case "building":
+        return gt`Building`;
+      case "budget":
+        return gt`Ask the project owner to review the request spend and budget limit before resuming.`;
+      case "unknown":
+        return gt`Start unconfirmed. Refresh the board before trying again.`;
+      case "proof":
+        return gt`The evidence for ${{ ticket: t.title }} is out of date. Rebuild this ticket.`;
+      case "failed":
+        return gt`Build failed. Rebuild this ticket.`;
+    }
+  }
+  async function rebuild() {
+    if (!environmentId || !feature?.canRebuild || !selected || pending) return;
+    setPending(true);
+    const result = await restartIntakeWorkItem(registry, environmentId, {
+      projectId: operation.projectId,
+      workItemId: operation.workItemId,
+      feature: {
+        id: feature.id,
+        generation: feature.generation,
+        ticketId: selected,
+        note: note.trim(),
+      },
+    }).catch(() => undefined);
+    setFailed(!result || !AsyncResult.isSuccess(result));
+    setPending(false);
+    setSelected("");
+    setNote("");
+    refresh?.();
+  }
+  return (
+    <section className="w-full space-y-2 rounded-lg border p-3 text-xs">
+      <h4 className="font-semibold">{gt`Ticket details`}</h4>
+      <ul className="space-y-2">
+        {feature.tickets.map((t) => (
+          <li key={t.id} className="space-y-1 wrap-anywhere">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-medium">{t.title}</span>
+              <span className="text-muted-foreground">{status(t)}</span>
+              {feature.canRebuild &&
+                environmentId &&
+                ["verified", "failed", "proof"].includes(t.state) &&
+                selected !== t.id && (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => {
+                      setSelected(t.id);
+                      setNote("");
+                      setFailed(false);
+                    }}
+                  >{gt`Rebuild ticket`}</Button>
+                )}
+            </div>
+            {selected === t.id && (
+              <div className="space-y-2">
+                <label>
+                  {gt`Note for the builder (optional)`}
+                  <Input
+                    maxLength={1000}
+                    disabled={pending}
+                    value={note}
+                    onChange={(event) => setNote(event.currentTarget.value)}
+                  />
+                </label>
+                <p>{gt`This rebuilds the ticket and any tickets that depend on it. Charges may apply.`}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="compact"
+                    disabled={pending}
+                    onClick={() => void rebuild()}
+                  >{gt`Confirm rebuild`}</Button>
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => setSelected("")}
+                  >{gt`Cancel`}</Button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {notice && <p className="wrap-anywhere">{guidance()}</p>}
+      {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
+    </section>
+  );
+}

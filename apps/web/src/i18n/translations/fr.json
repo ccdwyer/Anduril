@@ -27474,5 +27474,45 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "e4c172dd0f8ebf5c": "Ajouter un ticket",
+  "a5a4945569a1efc6": ["Retirer le ticket ", ["number"]],
+  "75c44f5680c340ef": "Demandez à un propriétaire d’activer les compilations.",
+  "4c1320a5dd972980": [
+    "Demandez à un propriétaire de vérifier ",
+    ["names"],
+    " dans la configuration du projet."
+  ],
+  "3b62592fdbacf701": [
+    "La modification combinée a échoué au contrôle « ",
+    ["check"],
+    " ». Relancez la compilation de ",
+    ["ticket"],
+    "."
+  ],
+  "4aa1300bf84fae20": [
+    "Les modifications sont en conflit. Relancez la compilation de ",
+    ["ticket"],
+    "."
+  ],
+  "861241a11250b9a2": [
+    "Ces tickets ont modifié les mêmes fichiers : ",
+    ["names"],
+    ". Examinez-les ensemble."
+  ],
+  "b495cf90e046d103": ["Les preuves pour ", ["ticket"], " sont obsolètes. Recompilez ce ticket."],
+  "18b2873d07543e4e": "La vérification de la compilation combinée a échoué. Recompilez le ticket concerné.",
+  "6ee2bd095317da19": "Vérification de la compilation combinée.",
+  "c995dbba7b67490a": "La compilation combinée a changé. Demandez à un propriétaire de vérifier la branche du projet.",
+  "6a54a7d0c8388dbc": [
+    "En attente de la fin des modifications des mêmes fichiers par ",
+    ["step"],
+    "."
+  ],
+  "98a57ad0ab1a7f35": "Démarrage non confirmé. Actualisez le tableau avant de réessayer.",
+  "9ade5ca8c034adcd": "Échec de la compilation. Recompilez ce ticket.",
+  "ef97f2ef7d614864": "Recompiler le ticket",
+  "9634654c2b2f5c02": "Note pour l’agent de compilation (facultatif)",
+  "4fab293610df0de3": "Ce ticket et ceux qui en dépendent seront recompilés. Des frais peuvent s’appliquer.",
+  "ba0ebd4687c81d47": "Confirmer la recompilation"
 }

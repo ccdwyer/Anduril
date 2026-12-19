@@ -26978,5 +26978,27 @@
   "db7510b9fd01d062": "Overrides",
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
-  "d474542c17ada902": "Add override"
+  "d474542c17ada902": "Add override",
+  "e4c172dd0f8ebf5c": "Add ticket",
+  "a5a4945569a1efc6": ["Remove ticket ", ["number"]],
+  "75c44f5680c340ef": "Ask an owner to turn builds on.",
+  "4c1320a5dd972980": ["Ask an owner to review ", ["names"], " in Project setup."],
+  "3b62592fdbacf701": ["The combined change failed “", ["check"], "”. Rebuild ", ["ticket"], "."],
+  "4aa1300bf84fae20": ["The changes conflict. Rebuild ", ["ticket"], "."],
+  "861241a11250b9a2": [
+    "These tickets changed the same files: ",
+    ["names"],
+    ". Review them together."
+  ],
+  "b495cf90e046d103": ["The evidence for ", ["ticket"], " is out of date. Rebuild this ticket."],
+  "18b2873d07543e4e": "The combined build failed verification. Rebuild the affected ticket.",
+  "6ee2bd095317da19": "Checking the combined build.",
+  "c995dbba7b67490a": "The combined build changed. Ask an owner to check the project branch.",
+  "6a54a7d0c8388dbc": ["Waiting for ", ["step"], " to finish editing the same files."],
+  "98a57ad0ab1a7f35": "Start unconfirmed. Refresh the board before trying again.",
+  "9ade5ca8c034adcd": "Build failed. Rebuild this ticket.",
+  "ef97f2ef7d614864": "Rebuild ticket",
+  "9634654c2b2f5c02": "Note for the builder (optional)",
+  "4fab293610df0de3": "This rebuilds the ticket and any tickets that depend on it. Charges may apply.",
+  "ba0ebd4687c81d47": "Confirm rebuild"
 }

@@ -1633,7 +1633,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           WHERE t.request_id=${requestId} AND f.project_id=${projectId}
           AND (f.retired=1 OR NOT EXISTS (
             SELECT 1 FROM factory_execution_correlations c JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id
-            WHERE c.outer_run_id=f.feature_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+            WHERE c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
             AND c.status='running' AND s.status='pending'))`;
         if (stopped)
           return yield* new ExecutionLedgerError({

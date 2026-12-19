@@ -1,3 +1,4 @@
+import { requestRebuild } from "../../features/FeatureRecovery.ts";
 import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
 import { meetsGateRole } from "../../roles/GatePolicy.ts";
 import { isProjectRoot } from "../../roles/RequestRoot.ts";
@@ -414,6 +415,19 @@ const make = Effect.gen(function* () {
                   })
                 : undefined;
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
+            if (
+              op.feature &&
+              operate &&
+              projectedAs &&
+              Option.isSome(roles) &&
+              op.prNumber == null &&
+              (projectedAs.globalOperator ||
+                (yield* canSubmitWork(roles.value, projectedAs.actorId, op.projectId).pipe(
+                  Effect.orElseSucceed(() => false),
+                )))
+            ) {
+              op.feature = { ...op.feature, canRebuild: true };
+            }
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);
             const signals = bugSignals.get(op.projectId);
@@ -632,8 +646,16 @@ const make = Effect.gen(function* () {
     "IntakeRpc.restartWorkItem",
   )(function* (input, session) {
     yield* requireNonMcpSession(session);
-    const principal = yield* resolvePrincipalIfRolesActive(session);
+    const principal = input.feature
+      ? yield* requireProjectAccess(session, input.projectId, "submit_work")
+      : yield* resolvePrincipalIfRolesActive(session);
+    if (input.feature && (!principal || !session.scopes.includes(AuthOrchestrationOperateScope)))
+      return yield* new FactoryIntakeError({
+        reason: "not_permitted",
+        message: "Project build access is required.",
+      });
     if (
+      !input.feature &&
       principal &&
       !principal.globalOperator &&
       !principal.rolesByProject[input.projectId]?.includes("owner")
@@ -659,6 +681,28 @@ const make = Effect.gen(function* () {
     return yield* db
       .withTransaction(
         Effect.gen(function* () {
+          if (input.feature && principal) {
+            const now = yield* Clock.currentTimeMillis;
+            yield* requestRebuild(db, input, now);
+            yield* auditLog.value.append({
+              actorId: principal.actorId,
+              projectId: input.projectId,
+              category: "command",
+              entityId: input.workItemId,
+              summary: "Requested a paid feature ticket rebuild.",
+              payloadSha256: sha256Hex(
+                [
+                  input.workItemId,
+                  input.feature.id,
+                  input.feature.ticketId,
+                  input.feature.generation,
+                  input.feature.note ?? "",
+                ].join("\n"),
+              ),
+              createdAtMs: now,
+            });
+            return { workItemId: input.workItemId, restarted: "run" as const };
+          }
           const [row] = yield* db<{
             key: string;
             outboxId: string;

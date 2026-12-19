@@ -401,14 +401,24 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
   }
 
   const branch = integrationBranchOf(input.projectId, input.featureId);
-  if (input.prepareOnly)
-    return { ok: true, branch, baseSha, head, steps: integrated } as IntegrationResult;
+  const result: IntegratedFeature = { ok: true, branch, baseSha, head, steps: integrated };
+  if (input.prepareOnly) return result as IntegrationResult;
+  return yield* publishIntegration(repoPath, input.featureId, result, input.expectedHead);
+});
+
+export const publishIntegration = Effect.fn("FeatureIntegration.publish")(function* (
+  repoPath: string,
+  featureId: string,
+  result: IntegratedFeature,
+  expectedHead: string | null,
+) {
+  const { branch, head } = result;
   const ref = `refs/heads/${branch}`;
-  const expected = input.expectedHead ?? "0".repeat(head.length);
+  const expected = expectedHead ?? "0".repeat(head.length);
   const moved = yield* git(repoPath, [
     "update-ref",
     "-m",
-    `factory: integrate feature ${input.featureId}`,
+    `factory: integrate feature ${featureId}`,
     ref,
     head,
     expected,
@@ -420,12 +430,12 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
         ok: false,
         reason: "branch_moved",
         branch,
-        expected: input.expectedHead,
+        expected: expectedHead,
         actual,
       } satisfies IntegrationResult as IntegrationResult;
     }
   }
-  return { ok: true, branch, baseSha, head, steps: integrated } as IntegrationResult;
+  return result as IntegrationResult;
 });
 
 /**

@@ -622,6 +622,20 @@ export const makeInProcessWorkflowStarterLayer = (
                           }
                         }
                         if (input.fromIntake && !sameRun) {
+                          const [installed] =
+                            yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_feature_runs'`;
+                          if (installed) {
+                            const [active] =
+                              yield* sql`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId}
+                              AND request_id=${rawRequestId} AND retired=0 AND active_run_id<>${input.runId}
+                              AND restart_key IS NOT ${input.idempotencyKey}`;
+                            if (active)
+                              return yield* new WorkflowStarterError({
+                                reason: "invalid_input",
+                                message:
+                                  "This feature already has a build. Open the Board to rebuild a ticket.",
+                              });
+                          }
                           const mode = yield* FactoryDrainControl.readInstalledControlMode(sql);
                           if (mode !== "open") {
                             return yield* new WorkflowStarterError({
@@ -707,7 +721,8 @@ export const makeInProcessWorkflowStarterLayer = (
                   // Settle cancels a run; reopen starts it again on a fresh workspace, since
                   // cleanup may already have removed the cancelled one.
                   const restartAfterFailure =
-                    !sameRun && (existing.status === "failed" || existing.status === "cancelled");
+                    !sameRun &&
+                    (!!child || existing.status === "failed" || existing.status === "cancelled");
                   if (restartAfterFailure && existing.prNumber !== null)
                     return yield* new WorkflowStarterError({
                       reason: "invalid_input",
@@ -719,6 +734,11 @@ export const makeInProcessWorkflowStarterLayer = (
                         ? restartWorkspaceBinding(existing.correlationId, input.runId)
                         : {}),
                       ...(child ? { baseSha: child.baseSha } : {}),
+                      ...(restartAfterFailure &&
+                      input.fromIntake &&
+                      /#feature-\d+$/.test(input.idempotencyKey)
+                        ? { prBranch: null }
+                        : {}),
                       outerRunId: input.runId,
                       ...(pmThreadId !== undefined ? { pmThreadId } : {}),
                       ...(pmActorId !== undefined ? { pmActorId } : {}),
@@ -814,6 +834,7 @@ export const makeInProcessWorkflowStarterLayer = (
                 );
                 yield* admitFeature(sqlOpt.value, {
                   featureId: input.runId,
+                  key: input.idempotencyKey,
                   projectId: input.projectId,
                   requestId: rawRequestId,
                   sessionId: payloadObj.specId,

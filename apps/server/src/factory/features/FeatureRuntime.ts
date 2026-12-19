@@ -1,5 +1,6 @@
 import {
   CriterionId,
+  type FactoryFeatureProgress,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -20,13 +21,40 @@ import { FEATURE_WAIT, decodePlan, mergeChecks } from "./FeatureAdmission.ts";
 import {
   findChildOverlaps,
   integrateFeature,
+  publishIntegration,
   verifyIntegration,
   type IntegrationStepInput,
 } from "./FeatureIntegration.ts";
-import { FeatureChildProofPort, FeatureScheduler, requestIdOf } from "./FeatureScheduler.ts";
+import {
+  FeatureApprovalGate,
+  FeatureChildProofPort,
+  FeatureScheduler,
+  requestIdOf,
+} from "./FeatureScheduler.ts";
 
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+type Notice = NonNullable<FactoryFeatureProgress["notice"]>;
+const decodeCorrections = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ id: Schema.String, generation: Schema.Number, note: Schema.String }),
+    ),
+  ),
+);
+const decodeProblem = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      tickets: Schema.Array(Schema.String),
+      reason: Schema.String,
+      check: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
 interface Run {
+  generation: number;
+  active_run_id: string;
+  corrections: string;
+  intended_head: string | null;
   feature_id: string;
   project_id: string;
   request_id: string;
@@ -52,13 +80,15 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     base_sha: baseSha,
   } = run;
   const parent = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
-  const notice = (text: string) =>
-    sql`UPDATE factory_feature_runs SET notice=${text} WHERE feature_id=${featureId} AND notice IS NOT ${text}`.pipe(
+  const notice = (value: Notice | null) => {
+    const json = value ? encode(value) : null;
+    return sql`UPDATE factory_feature_runs SET notice=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND notice IS NOT ${json}`.pipe(
       Effect.asVoid,
     );
+  };
   if (
     !parent ||
-    parent.outerRunId !== featureId ||
+    parent.outerRunId !== run.active_run_id ||
     parent.projectId !== projectId ||
     isExecutionStopped(parent.status) ||
     isExecutionStopped(run.status) ||
@@ -73,26 +103,49 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     yield* sql`UPDATE factory_feature_runs SET retired=1 WHERE feature_id=${featureId}`;
     return;
   }
-  if (run.ready_head) return;
-  if (!parent.repoPath || !parent.workflowId)
-    return yield* notice("Connect the project repository and workflow.");
+  if (parent.prNumber !== null) return;
+  if (!parent.repoPath || !parent.workflowId) return yield* notice({ code: "repository" });
   if ((yield* buildsDecision(sql, projectId)) !== null)
-    return yield* notice("Ask an owner to turn builds on.");
-  if ((yield* readInstalledControlMode(sql)) !== "open")
-    return yield* notice("Waiting for an operator to resume Factory.");
-  const tickets = yield* decodePlan(run.plan_json);
+    return yield* notice({ code: "builds_off" });
+  if ((yield* readInstalledControlMode(sql)) !== "open") return yield* notice({ code: "paused" });
+  const approved = yield* decodePlan(run.plan_json);
+  const corrections = yield* decodeCorrections(run.corrections);
+  const tickets = approved.map((t) => {
+    const correction = corrections.findLast((c) => c.id === t.id);
+    return correction
+      ? {
+          ...t,
+          content: { draft: t.content, note: correction.note, generation: correction.generation },
+        }
+      : t;
+  });
+  const review = yield* sql<{
+    name: string;
+  }>`SELECT b.plugin_name AS name FROM factory_plugin_project_bindings b JOIN factory_plugins p ON p.name=b.plugin_name
+    WHERE b.project_id=${projectId} AND b.enabled=1 AND p.kind='verifier' AND b.requires_review=1 ORDER BY b.plugin_name`;
+  if (review.length) return yield* notice({ code: "settings", tickets: review.map((v) => v.name) });
+  if (run.ready_head) {
+    const gate = yield* (yield* FeatureApprovalGate).approvalBlocker({
+      requestId,
+      runId: parent.interpretedRunId ?? "",
+      headSha: run.ready_head,
+    });
+    if (gate.inFeature && !gate.approvable)
+      return yield* notice({ code: "proof", ...(gate.ticketId ? { ticket: gate.ticketId } : {}) });
+    return yield* notice(null);
+  }
   const criteria = yield* verdicts.listCriteria(
     FactoryRequestId.make(requestId),
     FactoryIntentRevision.make(parent.intentRevision),
   );
-  if (!criteria.length) return yield* notice("Approve checks for these tickets before building.");
+  if (!criteria.length) return yield* notice({ code: "plan" });
   for (const ticket of tickets) {
     const childId = FactoryRequestId.make(requestIdOf(projectId, featureId, ticket.id));
     const revision = FactoryIntentRevision.make(0);
     const scoped = criteria.filter((c) =>
       c.scopeStepIds.some((step) => step === ticket.id || step === "build"),
     );
-    if (!scoped.length) return yield* notice("Give each ticket an approved check before building.");
+    if (!scoped.length) return yield* notice({ code: "plan" });
     yield* roles.bindRequestProject(childId, ProjectId.make(projectId));
     yield* verdicts.freezeCriteria({
       requestId: childId,
@@ -106,18 +159,8 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       })),
     });
   }
-  const label = (t: (typeof tickets)[number]) => t.id + " · " + t.title;
-  const waiting = (t: (typeof tickets)[number], id: string) =>
-    t.sharedWith.includes(id)
-      ? `Waiting for ${id} because both tickets edit the same file.`
-      : `Waiting for ${id}`;
-  const initial = encode(
-    tickets.map((t) => ({
-      ticket: label(t),
-      state: t.dependsOn[0] ? waiting(t, t.dependsOn[0]) : "Queued",
-    })),
-  );
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND progress_json='[]'`;
+  const initial = encode(tickets.map(({ id, title }) => ({ id, title, state: "queued" })));
+  yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND progress_json='[]'`;
   const view = yield* scheduler.plan({
     featureId,
     projectId,
@@ -126,67 +169,89 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     tickets,
   });
   const steps: IntegrationStepInput[] = [];
-  const progress = [];
+  const progress: Array<FactoryFeatureProgress["tickets"][number]> = [];
+  let problem: Notice | null = null;
   for (const ticket of tickets) {
     const child = view.children.find((c) => c.ticketId === ticket.id);
-    if (!child) return yield* notice("Review the changed plan before continuing.");
+    if (!child) return yield* notice({ code: "plan" });
     const proof = child.runId
       ? yield* proofs.proofOf({ projectId, requestId: child.requestId, runId: child.runId })
       : undefined;
     if (proof?.state === "verified" && proof.runId === child.runId && child.status === "dispatched")
       steps.push({ ticketId: ticket.id, headSha: proof.headSha });
     const wait = child.waitingOn[0];
+    const prerequisite = child.lastError?.split("feature-prerequisites:")[1];
+    if (prerequisite) {
+      const detail = yield* decodeProblem(prerequisite);
+      problem = {
+        code: "prerequisites",
+        tickets: detail.tickets,
+        ...(detail.check ? { check: detail.check } : {}),
+      };
+    }
     progress.push({
-      ticket: label(ticket),
+      id: ticket.id,
+      title: ticket.title,
+      ...(wait ? { waitingFor: child.waitingOn.map((w) => w.ticketId) } : {}),
       state:
         proof?.state === "verified"
-          ? "Verified"
-          : child.status === "failed" || (proof && proof.state !== "pending")
-            ? "Review this ticket and correct its build."
-            : wait?.reason.startsWith("budget")
-              ? "Ask an owner to check the budget."
-              : wait
-                ? waiting(ticket, wait.ticketId)
-                : child.lastError
-                  ? "Check the workflow and worker availability."
-                  : "Building and checking",
+          ? "verified"
+          : child.status === "failed" || proof?.state === "stopped" || proof?.verificationFailed
+            ? "failed"
+            : proof && proof.state !== "pending"
+              ? "proof"
+              : wait?.reason === "slot"
+                ? "queued"
+                : wait?.reason.startsWith("budget")
+                  ? "budget"
+                  : wait
+                    ? ticket.sharedWith.includes(wait.ticketId)
+                      ? "shared"
+                      : "waiting"
+                    : child.status === "ready" || child.lastError
+                      ? "unknown"
+                      : "building",
     });
   }
   const json = encode(progress);
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${json},notice=NULL,failed_inputs=NULL WHERE feature_id=${featureId} AND progress_json<>${json}`;
+  yield* sql`UPDATE factory_feature_runs SET progress_json=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND progress_json<>${json}`;
+  yield* notice(problem);
   if (steps.length !== tickets.length) return;
   const repoPath = parent.repoPath;
   const checks = yield* mergeChecks(sql, projectId);
   const inputs = encode({ steps, checks });
   if (run.failed_inputs === inputs) return;
   const overlaps = yield* findChildOverlaps(repoPath, baseSha, steps);
-  const [previous] = yield* sql<{
-    head_sha: string;
-  }>`SELECT head_sha FROM factory_feature_integrations WHERE feature_id=${featureId}`;
   const integration = yield* integrateFeature({
-    featureId,
+    featureId: run.active_run_id,
     projectId,
     repoPath,
     baseSha,
     steps,
     contentChecks: checks,
-    expectedHead: previous?.head_sha ?? null,
+    expectedHead: null,
+    prepareOnly: true,
   });
   if (!integration.ok) {
-    switch (integration.reason) {
-      case "branch_moved":
-        return yield* notice("The integration branch moved. Ask an owner to check it.");
-      case "conflict":
-        return yield* notice(`Resolve the merge conflict in ticket ${integration.ticketId}.`);
-      case "not_built_on_base":
-        return yield* notice(`Rebuild ticket ${integration.ticketId} on the approved base.`);
-      case "content_check_failed":
-        const detail = `Fix ticket ${integration.ticketId}. The combined changes failed “${integration.problems[0]?.check}”.`;
-        return yield* sql`UPDATE factory_feature_runs SET notice=${detail},failed_inputs=${inputs} WHERE feature_id=${featureId}`.pipe(
-          Effect.asVoid,
-        );
-    }
+    if (integration.reason === "branch_moved") return yield* notice({ code: "branch" });
+    const detail: Notice = {
+      ticket: integration.ticketId,
+      ...(integration.reason === "content_check_failed"
+        ? { code: "check", check: integration.problems[0]!.check }
+        : { code: integration.reason === "conflict" ? "conflict" : "base" }),
+    };
+    return yield* sql`UPDATE factory_feature_runs SET failure=${encode(detail)},failed_inputs=${inputs} WHERE feature_id=${featureId} AND generation=${run.generation}`.pipe(
+      Effect.asVoid,
+    );
   }
+  // A crash after update-ref leaves the exact commit we intended to publish. Never
+  // infer ownership from a branch name, or accept a different commit with the same tree.
+  const [intent] = yield* sql`UPDATE factory_feature_runs SET intended_head=${integration.head}
+    WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id}
+      AND retired=0 AND ready_head IS NULL AND (intended_head IS NULL OR intended_head=${integration.head}) RETURNING feature_id`;
+  if (!intent) return yield* notice({ code: "branch" });
+  const published = yield* publishIntegration(repoPath, run.active_run_id, integration, null);
+  if (!published.ok) return yield* notice({ code: "branch" });
   // integrateFeature already checked the merged contents at every step. Pin those checks
   // to the actual commits before handing the final head to candidate verification.
   const proof = yield* verifyIntegration(
@@ -203,22 +268,25 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
   );
   yield* sql.withTransaction(
     Effect.gen(function* () {
+      const [current] =
+        yield* sql`SELECT 1 FROM factory_feature_runs WHERE feature_id=${featureId} AND generation=${run.generation} AND intended_head=${integration.head} AND retired=0`;
+      if (!current) return;
       yield* scheduler.recordIntegration({ featureId, integration, proof });
-      if (!proof.verified) return;
+      if (!proof.verified) return yield* notice({ code: "branch" });
       const [bound] =
         yield* sql`UPDATE factory_execution_correlations SET pr_branch=${integration.branch},base_sha=${baseSha}
-      WHERE outer_run_id=${featureId} AND request_id=${requestId} AND project_id=${projectId} AND status='running'
-      AND workspace_path IS NULL AND pr_branch IS NULL AND intent_revision=${parent.intentRevision} RETURNING request_id`;
-      if (!bound) return;
-      const hint = overlaps.length
-        ? `Shared files in ${overlaps.map((o) => o.ticketIds.join(" and ")).join(", ")}. Review the combined build.`
-        : "Checking the combined build before review.";
-      yield* sql`UPDATE factory_feature_runs SET ready_head=${integration.head},notice=${hint} WHERE feature_id=${featureId} AND retired=0`;
+      WHERE outer_run_id=${run.active_run_id} AND request_id=${requestId} AND project_id=${projectId} AND status='running'
+      AND ((workspace_path IS NULL AND pr_branch IS NULL) OR (pr_branch=${integration.branch} AND base_sha=${baseSha})) AND intent_revision=${parent.intentRevision} RETURNING request_id`;
+      if (!bound) return yield* notice({ code: "branch" });
+      const hint: Notice = overlaps.length
+        ? { code: "overlap", tickets: [...new Set(overlaps.flatMap((o) => o.ticketIds))] }
+        : { code: "checking" };
+      yield* sql`UPDATE factory_feature_runs SET ready_head=${integration.head},failure=NULL,overlap=${overlaps.length ? encode(hint) : null},notice=${encode(hint)} WHERE feature_id=${featureId} AND retired=0`;
       // Wake only a released retry. An active claimant has cleared last_error.
       yield* sql`UPDATE factory_intake_outbox SET status='pending',claimed_at_ms=NULL
         WHERE project_id=${projectId} AND status='claimed' AND last_error IS NOT NULL
         AND idempotency_key IN (SELECT idempotency_key FROM factory_workflow_starter_runs
-          WHERE run_id=${featureId} AND status='pending' AND error_message=${FEATURE_WAIT})`;
+          WHERE run_id=${run.active_run_id} AND status='pending' AND error_message=${FEATURE_WAIT})`;
     }),
   );
 });
@@ -226,14 +294,14 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
 export const reconcileFeatures = Effect.fn("FeatureRuntime.reconcile")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<Run>`SELECT f.*,s.status FROM factory_feature_runs f
-    JOIN factory_workflow_starter_runs s ON s.run_id=f.feature_id
-    WHERE f.retired=0 OR EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding')`;
+    JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
+    WHERE (f.retired=0 AND f.restart_key IS NULL) OR EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding')`;
   for (const row of rows)
     yield* advance(row).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Feature advance failed", { cause }).pipe(
           Effect.andThen(
-            sql`UPDATE factory_feature_runs SET notice='Check the approved plan, repository and verifier settings.' WHERE feature_id=${row.feature_id}`,
+            sql`UPDATE factory_feature_runs SET notice='{"code":"plan"}' WHERE feature_id=${row.feature_id}`,
           ),
         ),
       ),

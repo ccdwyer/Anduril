@@ -761,10 +761,16 @@ const layerFactoryErrorWatch = ErrorWatchRuntime.layer.pipe(
 
 const layerFeatureProof = FeatureChildProofLive.pipe(
   Layer.provide(
-    Layer.mergeAll(layerFactoryB2, layerFactoryExecutionLedger, layerFactoryCoordinator),
+    Layer.mergeAll(
+      layerFactoryArtifactStore,
+      layerFactoryB2,
+      layerFactoryExecutionLedger,
+      layerFactoryCoordinator,
+    ),
   ),
 );
 const layerFeatures = FeatureDriver.layer.pipe(
+  Layer.provide(FeatureScheduler.approvalGateLayer.pipe(Layer.provide(layerFeatureProof))),
   Layer.provide(
     FeatureScheduler.layer.pipe(
       Layer.provide(Layer.mergeAll(layerFactoryC2, layerFactoryE, layerFeatureProof)),

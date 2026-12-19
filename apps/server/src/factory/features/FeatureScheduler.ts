@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic child keys and ticket digests.
 import * as NodeCrypto from "node:crypto";
 
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts";
 import type { FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -57,6 +58,7 @@ export type ParentProof =
       readonly detail?: string;
       /** Merged on GitHub on its own, which Delivery records even when the feature gate refuses. */
       readonly mergedEarly?: true;
+      readonly verificationFailed?: true;
     };
 
 /**
@@ -109,6 +111,7 @@ const BuiltOnSchema = Schema.Struct({
 export type BuiltOn = typeof BuiltOnSchema.Type;
 
 export type WaitingReason =
+  | "slot"
   | "not_started"
   | "failed"
   | "previous_run_stopping"
@@ -993,7 +996,8 @@ const make = Effect.gen(function* () {
     for (const ticketId of dependencyOrder(current)) {
       const row = current.get(ticketId)!;
       const built =
-        row.status === "dispatched" || (row.status === "planned" && row.start_attempted === 1);
+        row.status === "dispatched" ||
+        ((row.status === "planned" || row.status === "failed") && row.start_attempted === 1);
       if (!built) continue;
       const blocker = yield* checkBuiltOn(row, current, blocked);
       if (blocker === undefined) continue;
@@ -1012,7 +1016,12 @@ const make = Effect.gen(function* () {
    * parents, so a concurrent plan, supersede or claim cannot be overrun. Returns the input to send,
    * or undefined when the child is no longer startable as seen.
    */
-  const claim = (row: ChildRow, parents: ReadonlyArray<BuiltOn>, nowMs: number) =>
+  const claim = (
+    row: ChildRow,
+    parents: ReadonlyArray<BuiltOn>,
+    nowMs: number,
+    waiting: Map<string, ReadonlyArray<WaitingOn>>,
+  ) =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
@@ -1024,6 +1033,42 @@ const make = Effect.gen(function* () {
           `;
           if (fresh === undefined || fresh.status !== "planned") return undefined;
           if (fresh.start_attempted === 1) return decodeBuiltOn(fresh.built_on_json);
+          const hold = yield* budgetHold(row);
+          if (hold) {
+            waiting.set(row.ticket_id, [hold]);
+            return undefined;
+          }
+          const [managed] =
+            yield* sql`SELECT 1 FROM factory_feature_runs WHERE feature_id=${row.feature_id}`;
+          if (managed) {
+            // Reserve until the starter hands off to the fleet lease. Capped requests
+            // wait for actual usage because a turn has no guaranteed dollar bound.
+            const usage = yield* budget.getBudgetUsage({
+              projectId: row.project_id as ProjectId,
+              requestId: (row.parent_request_id ?? row.request_id) as FactoryRequestId,
+            });
+            const [busy] = yield* sql`SELECT 1 FROM factory_feature_children t
+              WHERE t.status='planned' AND t.start_attempted=1 AND t.project_id=${row.project_id}
+              AND (${Number(!!usage.projectBudget)} OR (${Number(!!usage.requestBudget)} AND t.feature_id=${row.feature_id})) LIMIT 1`;
+            if (busy) {
+              waiting.set(row.ticket_id, [
+                { ticketId: row.ticket_id, reason: "budget_cap_reached" },
+              ]);
+              return undefined;
+            }
+            const [full] =
+              yield* sql`SELECT 1 FROM factory_fleet_workers w WHERE w.worker_id=${LOCAL_COORDINATOR_WORKER_ID}
+              AND (w.status!='active' OR w.headless_slots_total<=(
+                SELECT COUNT(*) FROM (
+                  SELECT request_id FROM factory_fleet_leases WHERE active=1 AND worker_id=w.worker_id AND pool_kind='headless' AND expires_at_ms>${nowMs}
+                  UNION SELECT request_id FROM factory_feature_children WHERE start_attempted=1 AND status='planned'
+                )
+              ))`;
+            if (full) {
+              waiting.set(row.ticket_id, [{ ticketId: row.ticket_id, reason: "slot" }]);
+              return undefined;
+            }
+          }
           for (const parent of parents) {
             const [now] = yield* sql<Pick<ChildRow, "status" | "run_id">>`
               SELECT status, run_id FROM factory_feature_children
@@ -1149,11 +1194,33 @@ const make = Effect.gen(function* () {
       rows.filter((row) => row.status === "superseding").map((row) => row.ticket_id),
     );
     const waiting = new Map<string, ReadonlyArray<WaitingOn>>();
+    const ordered = yield* store(sql<{
+      ticket: string;
+      prior: string;
+    }>`SELECT t.value->>'id' AS ticket, p.value AS prior
+      FROM factory_feature_runs f, json_each(f.plan_json) t, json_each(t.value,'$.serialAfter') p
+      WHERE f.feature_id=${featureId}`);
     const dispatch = Effect.fn("FeatureScheduler.dispatch")(function* (ticketId: string) {
       const row = current.get(ticketId)!;
       if (row.status !== "planned") return;
+      const blockers: Array<WaitingOn> = [];
+      for (const edge of ordered) {
+        if (edge.ticket !== ticketId) continue;
+        const prior = current.get(edge.prior);
+        if (
+          !prior ||
+          prior.status !== "dispatched" ||
+          (yield* proofOf(prior))?.state !== "verified"
+        ) {
+          blockers.push({ ticketId: edge.prior, reason: "not_started" });
+        }
+      }
       let builtOn: ReadonlyArray<BuiltOn>;
       if (row.start_attempted === 1) {
+        if (blockers.length) {
+          waiting.set(ticketId, blockers);
+          return;
+        }
         // The key is spent on its recorded input. If the run exists, adopt it without a start.
         const existing = yield* Effect.result(starter.getRunStatus(runIdOf(row.child_key)));
         if (existing._tag === "Failure") return;
@@ -1185,7 +1252,6 @@ const make = Effect.gen(function* () {
           return;
         }
       } else {
-        const blockers: Array<WaitingOn> = [];
         const parents: BuiltOn[] = [];
         if (stopping.has(ticketId)) {
           blockers.push({ ticketId, reason: "previous_run_stopping" });
@@ -1220,12 +1286,7 @@ const make = Effect.gen(function* () {
           waiting.set(ticketId, blockers);
           return;
         }
-        const hold = yield* budgetHold(row);
-        if (hold !== undefined) {
-          waiting.set(ticketId, [hold]);
-          return;
-        }
-        const claimed = yield* claim(row, parents, nowMs);
+        const claimed = yield* claim(row, parents, nowMs, waiting);
         if (claimed === undefined) return;
         builtOn = claimed;
       }

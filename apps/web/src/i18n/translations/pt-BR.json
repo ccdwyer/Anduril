@@ -27403,5 +27403,41 @@
   "db7510b9fd01d062": "Substituições",
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
-  "d474542c17ada902": "Adicionar substituição"
+  "d474542c17ada902": "Adicionar substituição",
+  "e4c172dd0f8ebf5c": "Adicionar ticket",
+  "a5a4945569a1efc6": ["Remover ticket ", ["number"]],
+  "75c44f5680c340ef": "Peça a um proprietário que ative as compilações.",
+  "4c1320a5dd972980": [
+    "Peça a um proprietário que revise ",
+    ["names"],
+    " na configuração do projeto."
+  ],
+  "3b62592fdbacf701": [
+    "A alteração combinada não passou na verificação “",
+    ["check"],
+    "”. Recompile ",
+    ["ticket"],
+    "."
+  ],
+  "4aa1300bf84fae20": ["As alterações estão em conflito. Recompile ", ["ticket"], "."],
+  "861241a11250b9a2": [
+    "Estes tickets alteraram os mesmos arquivos: ",
+    ["names"],
+    ". Revise-os juntos."
+  ],
+  "b495cf90e046d103": [
+    "As evidências de ",
+    ["ticket"],
+    " estão desatualizadas. Recompile este ticket."
+  ],
+  "18b2873d07543e4e": "A compilação combinada não passou na verificação. Recompile o ticket afetado.",
+  "6ee2bd095317da19": "Verificando a compilação combinada.",
+  "c995dbba7b67490a": "A compilação combinada mudou. Peça a um proprietário que verifique a branch do projeto.",
+  "6a54a7d0c8388dbc": ["Aguardando ", ["step"], " terminar de editar os mesmos arquivos."],
+  "98a57ad0ab1a7f35": "Início não confirmado. Atualize o quadro antes de tentar novamente.",
+  "9ade5ca8c034adcd": "Falha na compilação. Recompile este ticket.",
+  "ef97f2ef7d614864": "Recompilar ticket",
+  "9634654c2b2f5c02": "Nota para o agente de compilação (opcional)",
+  "4fab293610df0de3": "Este ticket e os que dependem dele serão recompilados. Pode haver cobranças.",
+  "ba0ebd4687c81d47": "Confirmar recompilação"
 }

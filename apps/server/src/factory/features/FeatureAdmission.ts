@@ -27,7 +27,12 @@ const draftSchema = Schema.Struct({
 });
 const decodeDraft = Schema.decodeUnknownEffect(draftSchema);
 const decodeBody = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ drafts: Schema.Array(Schema.Json) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      drafts: Schema.Array(Schema.Json),
+      tickets: Schema.optional(Schema.Array(Schema.Json)),
+    }),
+  ),
 );
 const encodePlan = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const decodePlan = Schema.decodeUnknownEffect(
@@ -37,6 +42,7 @@ export const decodePlan = Schema.decodeUnknownEffect(
         id: Schema.String,
         title: Schema.String,
         sharedWith: ids,
+        serialAfter: ids,
         dependsOn: ids,
         content: Schema.Json,
       }),
@@ -49,6 +55,19 @@ const invalid = () =>
     message: "Review the feature tickets and submit the approved build and review workflow again.",
   });
 
+function normalizePath(raw: string) {
+  const path = raw.trim().replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  if (/^(?:\/|[a-z]:)|[*?[\]{}]/.test(path)) return "";
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.pop()) return "";
+    } else parts.push(part);
+  }
+  return parts.join("/");
+}
+
 export const orderedTickets = Effect.fn("FeatureAdmission.orderedTickets")(function* (
   drafts: readonly Schema.Json[],
   selected: readonly string[],
@@ -60,23 +79,31 @@ export const orderedTickets = Effect.fn("FeatureAdmission.orderedTickets")(funct
   );
   const plan = validateFeaturePlan(parsed, selected);
   if (!plan.ok) return yield* invalid();
-  const owners = new Map<string, string>();
+  const previous = new Map<string, string[]>();
   return plan.order.map((id) => {
     const ticket = parsed.find((t) => t.id === id)!;
     const parents = new Set(ticket.dependsOn);
     const sharedWith = new Set<string>();
-    for (const path of ticket.paths ?? []) {
-      const previous = owners.get(path);
-      if (previous && previous !== id) {
-        parents.add(previous);
-        sharedWith.add(previous);
+    const paths = (ticket.paths ?? []).map(normalizePath);
+    const serialAfter: string[] = [];
+    for (const [other, known] of previous) {
+      if (!paths.length || !known.length || paths.includes("") || known.includes("")) {
+        if (!parents.has(other)) serialAfter.push(other);
+      } else if (
+        paths.some((p) =>
+          known.some((k) => p === k || p.startsWith(k + "/") || k.startsWith(p + "/")),
+        )
+      ) {
+        parents.add(other);
+        sharedWith.add(other);
       }
-      owners.set(path, id);
     }
+    previous.set(id, paths);
     return {
       id,
       title: ticket.title,
       sharedWith: [...sharedWith],
+      serialAfter,
       dependsOn: [...parents],
       content: ticket.content,
     };
@@ -88,6 +115,7 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
     sql: SqlClient.SqlClient,
     input: {
       featureId: string;
+      key: string;
       projectId: string;
       requestId: string;
       sessionId: string;
@@ -106,15 +134,26 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
     WHERE session_id=${input.sessionId} AND project_id=${input.projectId} AND request_id=${input.requestId}`;
     if (!session) return yield* invalid();
     const selected = yield* decodeIds(session.approved_draft_ids_json);
-    if (selected.length < 2) return;
+    if (!selected.length) return;
     const [draft] = yield* sql<{
       content_json: string;
       content_sha256: string;
     }>`SELECT content_json,content_sha256 FROM factory_ideation_versions
     WHERE session_id=${input.sessionId} AND stage='draft' AND accepted_by=${input.actorId} ORDER BY version_number DESC LIMIT 1`;
+    if (!draft) return yield* invalid();
+    const body = yield* decodeBody(draft.content_json);
+    // Older multi-draft briefs have one workflow and no per-ticket criteria.
+    if (!body.tickets) return;
+    const ordered = yield* orderedTickets(body.drafts, selected);
+    if (selected.length === 1) return;
     const def = input.published.definition;
     if (
-      !draft ||
+      !def.nodes.some(
+        (n) =>
+          n.kind === "approval_gate" &&
+          n.nodeId === "review" &&
+          n.approvalGate.gateId === "release",
+      ) ||
       !input.repoPath ||
       !input.baseBranch ||
       def.nodes.length !== 2 ||
@@ -122,23 +161,26 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
         (n) => n.kind === "step" && n.role === "builder" && n.nodeId === def.entryNodeId,
       ) ||
       def.edges.length !== 1 ||
-      def.edges[0]?.toNodeId !== "review"
+      def.edges[0]?.fromNodeId !== def.entryNodeId ||
+      def.edges[0].toNodeId !== "review"
     )
       return yield* invalid();
-    const body = yield* decodeBody(draft.content_json);
     const raw = yield* decodeJson(draft.content_json);
     if (sha256Hex(encodePlan(canonicalizeJsonValue(raw))) !== draft.content_sha256)
       return yield* invalid();
-    const plan = encodePlan(yield* orderedTickets(body.drafts, selected));
+    const plan = encodePlan(ordered);
     const base = yield* resolveWorktreeBase(input.repoPath, input.baseBranch);
-    yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,base_sha,selected)
-    VALUES(${input.featureId},${input.projectId},${input.requestId},${plan},${base},${Number(input.selected)})
-    ON CONFLICT(feature_id) DO NOTHING`;
+    yield* sql`UPDATE factory_feature_runs SET active_run_id=${input.featureId}, restart_key=NULL
+      WHERE restart_key=${input.key} AND project_id=${input.projectId} AND request_id=${input.requestId}
+      AND plan_json=${plan} AND retired=0`;
+    yield* sql`INSERT INTO factory_feature_runs(feature_id,active_run_id,project_id,request_id,plan_json,base_sha,selected)
+    VALUES(${input.featureId},${input.featureId},${input.projectId},${input.requestId},${plan},${base},${Number(input.selected)})
+    ON CONFLICT DO NOTHING`;
     const [row] = yield* sql<{
       ready_head: string | null;
       plan_json: string;
     }>`SELECT ready_head,plan_json FROM factory_feature_runs
-    WHERE feature_id=${input.featureId} AND project_id=${input.projectId} AND request_id=${input.requestId} AND retired=0`;
+    WHERE active_run_id=${input.featureId} AND restart_key IS NULL AND project_id=${input.projectId} AND request_id=${input.requestId} AND retired=0`;
     if (!row || row.plan_json !== plan) return yield* invalid();
     if (!row.ready_head)
       return yield* new WorkflowStarterError({ reason: "engine", message: FEATURE_WAIT });
@@ -184,8 +226,8 @@ export const childContext = Effect.fn("FeatureAdmission.childContext")(
     }>`
     SELECT f.feature_id,f.base_sha,t.built_on_json,c.repo_path,c.pm_actor_id,t.parent_request_id,f.selected,c.workflow_digest
     FROM factory_feature_children t JOIN factory_feature_runs f ON t.feature_id=f.feature_id
-    JOIN factory_execution_correlations c ON c.outer_run_id=f.feature_id AND c.project_id=f.project_id AND c.request_id=f.request_id
-    JOIN factory_workflow_starter_runs s ON s.run_id=f.feature_id
+    JOIN factory_execution_correlations c ON c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+    JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
     WHERE t.child_key=${key} AND t.request_id=${requestId} AND t.project_id=${published.definition.projectId}
       AND t.status='planned' AND t.start_attempted=1 AND f.retired=0 AND s.status='pending' AND c.status='running'`;
     if (!row) {
@@ -226,7 +268,16 @@ export const childContext = Effect.fn("FeatureAdmission.childContext")(
         prepareOnly: true,
         contentChecks: yield* mergeChecks(sql, projectId),
       });
-      if (!result.ok) return yield* invalid();
+      if (!result.ok) {
+        const check =
+          result.reason === "content_check_failed" ? result.problems[0]?.check : undefined;
+        return yield* new WorkflowStarterError({
+          reason: "invalid_input",
+          message:
+            "feature-prerequisites:" +
+            encodePlan({ tickets: parents.map((p) => p.ticketId), reason: result.reason, check }),
+        });
+      }
       baseSha = result.head;
     }
     const stored = yield* sql<{
@@ -267,9 +318,15 @@ export const mergeChecks = Effect.fn("FeatureAdmission.mergeChecks")(function* (
   const rows = yield* sql<{
     config_json: string;
     requires_review: number;
-  }>`SELECT b.config_json,b.requires_review FROM factory_plugin_project_bindings b
+    plugin_name: string;
+  }>`SELECT b.plugin_name,b.config_json,b.requires_review FROM factory_plugin_project_bindings b
     JOIN factory_plugins p ON p.name=b.plugin_name WHERE b.project_id=${projectId} AND b.enabled=1 AND p.kind='verifier' ORDER BY p.name`;
-  if (rows.some((r) => r.requires_review)) return yield* invalid();
+  const review = rows.filter((r) => r.requires_review);
+  if (review.length)
+    return yield* new WorkflowStarterError({
+      reason: "engine",
+      message: `Ask a project owner to review ${review.map((r) => r.plugin_name).join(", ")} in Project setup.`,
+    });
   const presets = yield* Effect.forEach(rows, (r) => decodeChecks(r.config_json));
   return presets.flatMap((p) => p.mergeChecks ?? []);
 });
