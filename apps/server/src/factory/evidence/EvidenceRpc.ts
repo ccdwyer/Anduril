@@ -371,7 +371,7 @@ const make = Effect.gen(function* () {
       );
     }
     if (corr.interpretedRunId !== runId) return false;
-    const current = yield* currentVerifiedPreview(ledger, requestId);
+    const current = yield* currentVerifiedPreview(ledger, requestId, runId, "report");
     if (!current || current.revision !== intentRevision || current.manifest.runId !== runId)
       return false;
     const { manifest } = current;

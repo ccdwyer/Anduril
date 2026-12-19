@@ -28,6 +28,7 @@ import {
   recordDetachedTurn,
 } from "../workflows/DetachedTaskBudget.ts";
 import { featureTurnHold } from "../features/FeatureBudget.ts";
+import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
@@ -538,6 +539,10 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly getCorrelationByInterpretedRun: (
       interpretedRunId: string,
     ) => Effect.Effect<Option.Option<ExecutionCorrelationRecord>, ExecutionLedgerError>;
+    readonly isLocalReceiptCurrent: (
+      expected: ExecutionCorrelationRecord,
+      manifest: CandidateManifestRecord,
+    ) => Effect.Effect<boolean, ExecutionLedgerError>;
     readonly isDeliveryCurrent: (
       expected: ExecutionCorrelationRecord,
       candidateId: string,
@@ -1241,7 +1246,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     });
 
   // A delayed provider reply must not replace another run's target, claim or receipt.
-  const deliveryGuard = (expected: ExecutionCorrelationRecord, candidateId?: string) => {
+  const deliverySnapshot = (expected: ExecutionCorrelationRecord, candidateId?: string) => {
     const candidateGuard =
       candidateId !== undefined
         ? sql`AND ${candidateId} = (
@@ -1251,7 +1256,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           ORDER BY created_at_ms DESC, candidate_id DESC LIMIT 1
         )`
         : sql``;
-    return sql`AND local_delivery IS NULL AND intent_revision = ${expected.intentRevision}
+    return sql`AND intent_revision = ${expected.intentRevision}
             AND (status = ${expected.status} OR
               (pr_number IS NULL AND status IN ('running','waiting_approval','completed')))
             AND pm_thread_id IS NOT DISTINCT FROM ${expected.pmThreadId}
@@ -1283,6 +1288,47 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             AND repair_reason IS NOT DISTINCT FROM ${expected.repairReason ?? null}
             ${candidateGuard}`;
   };
+
+  const deliveryGuard = (expected: ExecutionCorrelationRecord, candidateId?: string) =>
+    sql`AND local_delivery IS NULL ${deliverySnapshot(expected, candidateId)}`;
+
+  // The saved intent becomes a receipt only after the branch update. It never authorizes a PR.
+  const decodeReceipt = Schema.decodeUnknownOption(localDeliveryIntent, {
+    onExcessProperty: "error",
+  });
+  const isLocalReceiptCurrent: ExecutionLedgerStore["Service"]["isLocalReceiptCurrent"] = Effect.fn(
+    "ExecutionLedgerStore.isLocalReceiptCurrent",
+  )(function* (expected, manifest) {
+    if (
+      !expected.localDelivery ||
+      expected.status !== "merged" ||
+      expected.interpretedRunId !== manifest.runId ||
+      expected.correlationId !== manifest.correlationId ||
+      expected.mergeCommitSha !== manifest.headSha ||
+      expected.landedBaseSha !== manifest.baseSha
+    )
+      return false;
+    const [row] = yield* sql<{ local_delivery: string }>`
+      SELECT local_delivery FROM factory_execution_correlations
+      WHERE correlation_id = ${expected.correlationId} AND status = 'merged'
+        AND project_id = ${manifest.projectId} AND request_id = ${manifest.requestId}
+        AND repo IS NULL AND pr_number IS NULL AND pending_delivery IS NULL
+        ${deliverySnapshot(expected, manifest.candidateId)}
+    `.pipe(Effect.mapError(mapStoreError("isLocalReceiptCurrent")));
+    const receipt = Option.getOrUndefined(decodeReceipt(row?.local_delivery));
+    return (
+      !!receipt &&
+      receipt.decisionId.trim().length > 0 &&
+      receipt.candidateId === manifest.candidateId &&
+      receipt.headSha === manifest.headSha &&
+      receipt.buildId === manifest.buildId &&
+      receipt.revision === expected.intentRevision &&
+      receipt.baseSha === manifest.baseSha &&
+      receipt.baseSha === expected.baseSha &&
+      receipt.baseBranch === expected.baseBranch &&
+      receipt.repoPath === expected.repoPath
+    );
+  });
 
   const isDeliveryCurrent: ExecutionLedgerStore["Service"]["isDeliveryCurrent"] = Effect.fn(
     "ExecutionLedgerStore.isDeliveryCurrent",
@@ -2625,6 +2671,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     getCorrelationByRequest,
     getCorrelationById,
     getCorrelationByInterpretedRun,
+    isLocalReceiptCurrent,
     isDeliveryCurrent,
     isRevertSourceCurrent,
     updateCorrelation,

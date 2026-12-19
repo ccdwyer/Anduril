@@ -3869,6 +3869,16 @@ it.live("refuses to approve an unverified build started by a signed webhook", ({
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+function proofFiles(home: string) {
+  const evidenceDir = NodePath.join(home, "userdata", "factory", "evidence");
+  const blobs = NodeFS.readdirSync(evidenceDir, { recursive: true, encoding: "utf8" })
+    .map((name) => NodePath.join(evidenceDir, name))
+    .filter((path) => NodeFS.statSync(path).isFile())
+    .map((path) => ({ path, bytes: NodeFS.readFileSync(path) }));
+  assert.isNotEmpty(blobs);
+  return blobs;
+}
+
 it.live.each(["missing", "changed"] as const)(
   "refuses approval, a pull request and a merge while the verified build's proof is %s",
   (damage, { task }) =>
@@ -3886,12 +3896,7 @@ it.live.each(["missing", "changed"] as const)(
           Effect.map(({ verification }) => verification),
         );
       assert.strictEqual((yield* readVerification())?.status, "verified");
-      const evidenceDir = NodePath.join(server.home, "userdata", "factory", "evidence");
-      const blobs = NodeFS.readdirSync(evidenceDir, { recursive: true, encoding: "utf8" })
-        .map((name) => NodePath.join(evidenceDir, name))
-        .filter((path) => NodeFS.statSync(path).isFile())
-        .map((path) => ({ path, bytes: NodeFS.readFileSync(path) }));
-      assert.isNotEmpty(blobs);
+      const blobs = proofFiles(server.home);
       const lose = () =>
         blobs.forEach(({ path, bytes }) =>
           damage === "missing"
@@ -5185,6 +5190,38 @@ const approveRelease = Effect.fn("PublicPath.approveRelease")(function* (
   return { manifest, input };
 });
 
+const deliveredReview = Effect.fn("PublicPath.deliveredReview")(function* (
+  client: Effect.Success<ReturnType<typeof setup>>["admin"],
+  manifest: Effect.Success<ReturnType<typeof approveRelease>>["manifest"],
+) {
+  const { correlation } = yield* client["factory.execution.getCorrelation"]({
+    requestId: manifest.requestId,
+  });
+  const candidate = yield* client["factory.execution.getCandidateManifest"]({
+    correlationId: correlation.correlationId,
+  });
+  const scope = {
+    requestId: FactoryRequestId.make(manifest.requestId),
+    runId: FactoryRunId.make(manifest.runId),
+  };
+  const report = yield* client["factory.evidence.getRunReport"](scope);
+  const { artifacts } = yield* client["factory.evidence.listArtifacts"](scope);
+  assert.strictEqual(correlation.status, "merged");
+  assert.strictEqual(correlation.interpretedRunId, manifest.runId);
+  assert.strictEqual(candidate.manifest.candidateId, manifest.candidateId);
+  assert.strictEqual(candidate.verification?.status, "verified");
+  assert.strictEqual(report.accounting.passed, 1);
+  assert.isTrue(
+    artifacts.some(
+      (a) =>
+        a.valid &&
+        a.binding.headRevision === manifest.headSha &&
+        a.binding.buildId === manifest.buildId,
+    ),
+  );
+  assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
+});
+
 it.live("adds the approved local build to the project folder without a remote", ({ task }) =>
   Effect.gen(function* () {
     const context = yield* setup("local-delivery", task.meta);
@@ -5202,6 +5239,22 @@ it.live("adds the approved local build to the project folder without a remote", 
     const { correlation } = yield* admin["factory.execution.addLocal"](request);
     assert.strictEqual(correlation.mergeCommitSha, manifest.headSha);
     assert.isTrue(correlation.localDelivery);
+    yield* deliveredReview(admin, manifest);
+    yield* Effect.flip(admin["factory.execution.openPr"](input));
+    const { client } = yield* connect(yield* server.restart(), owner);
+    yield* deliveredReview(client, manifest);
+    const scope = { requestId, runId: FactoryRunId.make(manifest.runId) };
+    const files = proofFiles(server.home);
+    for (const damage of ["changed", "missing"] as const) {
+      for (const { path, bytes } of files) {
+        if (damage === "missing") NodeFS.rmSync(path);
+        else NodeFS.writeFileSync(path, Buffer.alloc(bytes.length));
+      }
+      const report = yield* client["factory.evidence.getRunReport"](scope);
+      assert.isFalse(report.acceptance.accepted, damage);
+      assert.strictEqual(report.accounting.blocked, 1, damage);
+      assert.strictEqual(report.verdicts[0]?.blockedCause, "missing_artifact", damage);
+    }
     assert.isNull(correlation.prNumber);
     assert.strictEqual(
       NodeChildProcess.execFileSync("git", ["rev-parse", "main"], {
@@ -5364,6 +5417,7 @@ it.live("refuses a PM who calls deliverMergedPr (pending owner decision)", ({ ta
       assert.strictEqual(merge.failure.reason, "not_permitted", merge.failure.message);
     const { delivery } = yield* admin["factory.execution.deliverMergedPr"](checkInput);
     assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+    yield* deliveredReview(admin, manifest);
     assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

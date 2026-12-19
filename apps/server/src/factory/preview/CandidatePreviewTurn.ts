@@ -34,7 +34,12 @@ const stale = () =>
   });
 
 export const currentVerifiedPreview = Effect.fn("CandidatePreviewTurn.currentVerifiedPreview")(
-  function* (ledger: ExecutionLedgerStore["Service"], requestId: FactoryRequestId, runId?: string) {
+  function* (
+    ledger: ExecutionLedgerStore["Service"],
+    requestId: FactoryRequestId,
+    runId?: string,
+    purpose: "preview" | "report" = "preview",
+  ) {
     const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
     // Legacy worker requests can have no execution record. A tracked but ineligible run must block.
     if (!corr) {
@@ -59,7 +64,12 @@ export const currentVerifiedPreview = Effect.fn("CandidatePreviewTurn.currentVer
       return;
     const job = yield* ledger.getCandidateVerification(manifest.candidateId);
     if (job?.status !== "verified" || job.intentRevision !== corr.intentRevision) return;
-    if (!(yield* ledger.isDeliveryCurrent(corr, manifest.candidateId))) return;
+    // A delivered build can still be reviewed. Starting or serving previews keeps the delivery fence.
+    const current =
+      purpose === "report" && corr.localDelivery
+        ? ledger.isLocalReceiptCurrent(corr, manifest)
+        : ledger.isDeliveryCurrent(corr, manifest.candidateId);
+    if (!(yield* current)) return;
     return { manifest, revision: corr.intentRevision };
   },
 );
