@@ -28,7 +28,7 @@ import {
   sharedServerCommandFlags,
 } from "./config.ts";
 
-import { hostShellWord } from "./invocation.ts";
+import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 
 export const checksCommand = (
   managed: boolean,
@@ -40,8 +40,9 @@ export const checksCommand = (
     CliServerFlags,
     "host" | "port" | "lan" | "tailscaleServeEnabled" | "tailscaleServePort"
   >,
+  launcher: string = APP_CLI_NAME,
 ) =>
-  `${APP_CLI_NAME} ${managed ? "up" : "serve"} --${target}-checks` +
+  `${launcher} ${managed ? "up" : "serve"} --${target}-checks` +
   (managed
     ? ""
     : keep
@@ -112,12 +113,14 @@ const runServerCommand = Effect.fnUntraced(function* (
   const platform = yield* HostProcess.Platform;
   const home =
     resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir;
+  const { command: cliLauncher } = yield* resolveHostCliCommand("");
   const command = (name: "web" | "android" | "ios") =>
-    checksCommand(managed, platform, home, name, enabled, flags);
+    checksCommand(managed, platform, home, name, enabled, flags, cliLauncher);
   const permits = (key: string) => env[key] === undefined || env[key] === "1";
   const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
   const config = {
     ...resolved,
+    cliLauncher,
     webChecksCommand: command("web"),
     webChecksSuppressed:
       enabled.length > 0 &&

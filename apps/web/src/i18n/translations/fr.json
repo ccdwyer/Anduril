@@ -4091,6 +4091,7 @@
   "928f95c09c0a6cb1": "Sélectionnez le texte et copiez-le manuellement.",
   "19407f33fbf37b7d": "Révoquer l’invitation",
   "0d83acbe17d05766": "Inviter un membre de l’équipe",
+  "5cf644700d96833b": "Les autres ordinateurs ne peuvent pas accéder à cette adresse. Pour inviter quelqu’un, ouvrez Anduril via son adresse de réseau privé ou HTTPS. Si nécessaire, demandez à la personne qui gère Anduril d’ajouter --lan à la commande de démarrage du serveur sur un réseau de confiance ou d’activer l’accès réseau dans l’application de bureau.",
   "517e029018371c4b": "Nouvel ordinateur",
   "b58d6e2db694b213": "Déjà connecté",
   "6b4bb7684a649778": "Laissez Anduril ouvert. Envoyez à chaque personne son propre lien privé. Elle pourra rejoindre le projet depuis un navigateur sur le même réseau de confiance.",

@@ -4068,6 +4068,7 @@
   "928f95c09c0a6cb1": "Selecione o texto e copie-o manualmente.",
   "19407f33fbf37b7d": "Revogar convite",
   "0d83acbe17d05766": "Convidar alguém para a equipe",
+  "5cf644700d96833b": "Outros computadores não conseguem acessar este endereço. Para convidar alguém, abra o Anduril pelo endereço de rede privada ou HTTPS. Se necessário, peça a quem administra o Anduril que adicione --lan ao comando de inicialização do servidor em uma rede confiável ou ative o acesso à rede no aplicativo para computador.",
   "517e029018371c4b": "Novo computador",
   "b58d6e2db694b213": "Já conectado",
   "6b4bb7684a649778": "Mantenha o Anduril aberto. Envie um link privado diferente para cada pessoa. Ela poderá entrar pelo navegador na mesma rede de confiança.",
