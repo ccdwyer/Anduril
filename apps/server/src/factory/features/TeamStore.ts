@@ -154,13 +154,27 @@ export const makeTeamStore = Effect.gen(function* () {
 
   // An agent with a receipt can still be asked about, even after its status went unconfirmed.
   const reachable = sql`status IN ('running','unknown') AND receipt IS NOT NULL`;
-  const read = Effect.fn("TeamStore.read")(function* (owner: Owner, requestId?: string) {
-    const filter =
+  const read = Effect.fn("TeamStore.read")(function* (
+    owner: Owner,
+    requestId?: string,
+    before?: string,
+    include?: string,
+  ) {
+    const owned = sql`project_id=${owner.projectId} AND actor_id=${owner.actorId}`;
+    const unfinished = sql`SELECT parent FROM factory_team_tasks WHERE status IN ('pending','launching','running','unknown')`;
+    const page =
       requestId === undefined
-        ? sql`r.id IN (SELECT id FROM factory_team_requests
-            WHERE project_id=${owner.projectId} AND actor_id=${owner.actorId}
-            ORDER BY id DESC LIMIT 50)`
-        : sql`r.project_id=${owner.projectId} AND r.actor_id=${owner.actorId} AND r.request_id=${requestId}`;
+        ? yield* sql<{ id: number; request_id: string }>`
+      SELECT id, request_id FROM factory_team_requests WHERE ${owned} AND id NOT IN (${unfinished})
+      ${before === undefined ? sql`` : sql`AND id < (SELECT id FROM factory_team_requests WHERE ${owned} AND request_id=${before})`}
+      ORDER BY id DESC LIMIT 51`
+        : [];
+    const filter =
+      requestId !== undefined
+        ? sql`${owned} AND r.request_id=${requestId}`
+        : sql`${owned} AND (r.id IN ${sql.in(page.slice(0, 50).map((row) => row.id))}
+        OR r.request_id=${include ?? null}
+        OR (${before === undefined ? 1 : 0} AND r.id IN (${unfinished})))`;
     const rows = yield* sql<{
       id: number;
       project_id: ProjectId;
@@ -204,7 +218,7 @@ export const makeTeamStore = Effect.gen(function* () {
         receipt: row.receipt === null ? null : yield* decodeReceipt(row.receipt),
       });
     }
-    return requests;
+    return { requests, nextCursor: page.length > 50 ? page[49]?.request_id : undefined };
   });
 
   // One unreadable row must not keep the other agents from being resumed or stopped.
@@ -265,25 +279,45 @@ export const makeTeamStore = Effect.gen(function* () {
       WHERE ${childRow(input)} AND status='pending' RETURNING key`;
     return rows.length === 1;
   });
+  const missingReceipts = Effect.fn("TeamStore.missingReceipts")(function* () {
+    const rows = yield* sql<{
+      projectId: ProjectId;
+      actorId: SteeringAuthorId;
+      requestId: string;
+      key: string;
+      checkout: string;
+    }>`
+      SELECT project_id AS projectId, actor_id AS actorId, request_id AS requestId, key, checkout
+      FROM factory_team_tasks JOIN factory_team_requests ON parent=id
+      WHERE status='unknown' AND receipt IS NULL`;
+    return (yield* Effect.forEach(rows, ({ checkout, ...key }) =>
+      decodeCheckout(checkout).pipe(
+        Effect.map((c) => [{ key, checkout: { ...c, model: c.model } }]),
+        Effect.orElseSucceed(() => []),
+      ),
+    )).flat();
+  });
   const recordLaunch = Effect.fn("TeamStore.recordLaunch")(function* (
     input: ChildKey & {
       readonly receipt: AgentTurn;
+      readonly recovered?: boolean;
     },
   ) {
     const receipt = yield* encodeReceipt(input.receipt);
-    const rows = yield* sql`UPDATE factory_team_tasks SET status='running', receipt=${receipt}
-      WHERE ${childRow(input)} AND status='launching' RETURNING key`;
+    const rows =
+      yield* sql`UPDATE factory_team_tasks SET status='running', result=NULL, receipt=${receipt}
+      WHERE ${childRow(input)} AND status=${input.recovered ? "unknown" : "launching"} AND receipt IS NULL RETURNING key`;
     return rows.length === 1;
   });
   const finish = Effect.fn("TeamStore.finish")(function* (
     input: ChildKey & {
-      readonly status: Ending;
+      readonly status: Ending | "not-started";
       readonly result: string | null;
     },
   ) {
     const rows =
       yield* sql`UPDATE factory_team_tasks SET status=${input.status}, result=${input.result}
-      WHERE ${childRow(input)} AND ((${reachable}) OR (status='launching' AND ${input.status}<>'completed'))
+      WHERE ${childRow(input)} AND (((${reachable}) AND ${input.status}<>'not-started') OR (status='launching' AND ${input.status}<>'completed') OR (status='unknown' AND receipt IS NULL AND ${input.status} IN ('unknown','failed')))
       RETURNING key`;
     return rows.length === 1;
   });
@@ -299,12 +333,15 @@ export const makeTeamStore = Effect.gen(function* () {
     submit,
     claim,
     recordLaunch,
+    missingReceipts,
     finish,
     requestStop,
     markAbandonedLaunches,
     getRequest: (input: RequestKey) =>
-      read(input, input.requestId).pipe(Effect.map((rows) => rows[0] ?? null)),
-    listRequests: (owner: Owner) => read(owner),
+      read(input, input.requestId).pipe(Effect.map(({ requests }) => requests[0] ?? null)),
+    listRequests: (owner: Owner) => read(owner).pipe(Effect.map((page) => page.requests)),
+    page: (owner: Owner, before?: string, include?: string) =>
+      read(owner, undefined, before, include),
     reachableAgents,
     stopRequested,
   };

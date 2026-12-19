@@ -92,12 +92,14 @@ function RequestPanel({
   const [catalog, setCatalog] = useState<Catalog>();
   const [plan, setPlan] = useState<Plan>();
   const [requests, setRequests] = useState<Requests>();
+  const [expanded, setExpanded] = useState(false);
+  const [cursor, setCursor] = useState<string>();
   const [focus, setFocus] = useState<string>();
   // A start the server may or may not have. Only its own id may be sent until that is known.
   const [pending, setPending] = useState<PendingStart | undefined>(() => readPendingStart(owner));
   const settle = (settled: PendingStart, next?: PendingStart) => {
-    setPending(next);
     settlePendingStart(owner, settled, next);
+    setPending(next ?? readPendingStart(owner));
   };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<FactoryTeamCommand["action"] | undefined>("catalog");
@@ -108,7 +110,11 @@ function RequestPanel({
     active.current = controller;
     setBusy(command.action);
     setError("");
-    const reply = await request(environmentId, command, controller.signal).catch(() => null);
+    const query =
+      command.action === "history" && pending && !command.before
+        ? { ...command, include: pending.command.requestId }
+        : command;
+    const reply = await request(environmentId, query, controller.signal).catch(() => null);
     if (controller.signal.aborted) return null;
     active.current = null;
     setBusy(undefined);
@@ -138,8 +144,26 @@ function RequestPanel({
       return null;
     }
     if (reply.catalog) setCatalog(reply.catalog);
-    if (reply.requests) setRequests(reply.requests);
-    if (pending && reply.requests && historySettles(pending, reply.requests)) settle(pending);
+    if (reply.requests) {
+      const older = command.action === "history" && command.before;
+      if (older) {
+        setExpanded(true);
+        const merged = new Map(requests?.map((r) => [r.requestId, r]));
+        for (const row of reply.requests) merged.set(row.requestId, row);
+        setRequests([...merged.values()]);
+      } else {
+        const fresh = new Map(reply.requests.map((row) => [row.requestId, row]));
+        if (expanded)
+          for (const row of requests ?? []) {
+            if (!fresh.has(row.requestId) && !row.children.some(watching))
+              fresh.set(row.requestId, row);
+          }
+        setRequests([...fresh.values()]);
+        if (command.action === "history" && pending && historySettles(pending, reply.requests))
+          settle(pending);
+      }
+      if (older || !expanded) setCursor(reply.nextCursor);
+    }
     return reply;
   };
   const start = async (command: StartCommand) => {
@@ -243,6 +267,21 @@ function RequestPanel({
           environmentId={environmentId}
           projectId={projectId}
           requests={requests}
+          cursor={cursor}
+          retry={
+            catalog?.canStart && catalog.buildsEnabled && !pending
+              ? (row) => {
+                  setPrompt(row.prompt);
+                  setPlan({
+                    method: "suggestions",
+                    tasks: row.children
+                      .filter((agent) => agent.status === "not-started")
+                      .map(({ key, task }) => ({ key, task })),
+                  });
+                  setView("review");
+                }
+              : undefined
+          }
           focus={focus}
           busy={busyNow}
           send={send}
@@ -555,15 +594,27 @@ function activeAgent(agent: Agent) {
   );
 }
 
+function watching(agent: Agent) {
+  return activeAgent(agent) || agent.status === "unknown";
+}
+
 function Progress({
   environmentId,
   projectId,
   requests,
+  cursor,
+  retry,
   focus,
   busy,
   send,
   back,
-}: Scope & Actions & { requests: Requests | undefined; focus: string | undefined }) {
+}: Scope &
+  Actions & {
+    requests: Requests | undefined;
+    cursor: string | undefined;
+    retry: ((row: Requests[number]) => void) | undefined;
+    focus: string | undefined;
+  }) {
   const gt = useGT();
   const refresh = () => send({ action: "history", projectId });
   useLiveRefresh(
@@ -571,7 +622,10 @@ function Progress({
       if (busy) return false;
       void refresh();
     },
-    { enabled: requests?.some((r) => r.children.some(activeAgent)) ?? false, intervalMs: 10_000 },
+    {
+      enabled: requests?.some((r) => r.children.some(watching)) ?? false,
+      intervalMs: 10_000,
+    },
   );
   const labels = {
     pending: gt`Queued`,
@@ -627,6 +681,14 @@ function Progress({
                   ))}
               </div>
             ))}
+            {retry && r.children.some((agent) => agent.status === "not-started") && (
+              <Button
+                disabled={busy}
+                size="sm"
+                variant="outline"
+                onClick={() => retry(r)}
+              >{gt`Send again`}</Button>
+            )}
             {r.children.some(activeAgent) && (
               <Button
                 disabled={busy}
@@ -637,6 +699,13 @@ function Progress({
             )}
           </details>
         ))}
+        {cursor && (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => void send({ action: "history", projectId, before: cursor })}
+          >{gt`Load more`}</Button>
+        )}
       </DialogPanel>
       <DialogFooter>
         <Button

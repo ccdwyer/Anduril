@@ -19,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
@@ -142,6 +143,7 @@ const setup = Effect.gen(function* () {
     copy("Windows", "Private"),
   ];
   const launches: string[] = [];
+  const refuse = new Set<string>();
   const permissions: Effect.Effect<boolean>[] = [];
   const watching: string[] = [];
   const interrupted: string[] = [];
@@ -160,6 +162,7 @@ const setup = Effect.gen(function* () {
     },
     computers: {
       discover: () => Effect.succeed(available),
+      lookup: () => Effect.die("Unexpected lookup"),
       start: ({ checkout, prompt: assignment, allowed }) =>
         Effect.gen(function* () {
           assert.include(assignment, `Update ${checkout.title}`);
@@ -167,6 +170,11 @@ const setup = Effect.gen(function* () {
           permissions.push(allowed);
           if (launches.length === 2) yield* Deferred.succeed(bothLaunching, undefined);
           yield* Deferred.await(releaseReceipts);
+          if (refuse.has(checkout.title))
+            return yield* new WorkflowAgentError({
+              reason: "Unavailable before dispatch",
+              final: true,
+            });
           return {
             environment: checkout.environmentId,
             threadId: checkout.projectId,
@@ -226,6 +234,7 @@ const setup = Effect.gen(function* () {
     stop,
     available,
     launches,
+    refuse,
     permissions,
     interrupted,
     bothLaunching,
@@ -339,7 +348,12 @@ it.effect(
 // The coordinator of one agent whose computer is asleep until a result is offered.
 const coordinator = Effect.gen(function* () {
   const asked = yield* Queue.unbounded<string>();
-  const answers: { awake: boolean; stopWorks: boolean; held?: Deferred.Deferred<void> } = {
+  const answers: {
+    final?: boolean;
+    awake: boolean;
+    stopWorks: boolean;
+    held?: Deferred.Deferred<void>;
+  } = {
     awake: false,
     stopWorks: false,
   };
@@ -349,11 +363,15 @@ const coordinator = Effect.gen(function* () {
     plan: () => Effect.die("No plan is needed"),
     computers: {
       discover: () => Effect.succeed([]),
+      lookup: ({ key, checkout }) =>
+        Effect.succeed({ environment: checkout.environmentId, threadId: key, turnId: "first" }),
       start: () => Effect.die("A started agent must not be started again"),
       result: ({ threadId }) =>
         Effect.gen(function* () {
           yield* Queue.offer(asked, threadId);
           if (answers.held) yield* Deferred.await(answers.held);
+          if (answers.final)
+            return yield* new WorkflowAgentError({ reason: "removed", final: true });
           if (!answers.awake) return yield* new WorkflowAgentError({ reason: "asleep" });
           return { ending: "stopped" as const, detail: "interrupted", reply: "" };
         }),
@@ -465,5 +483,101 @@ it.effect("withdraws permission to start when the sender loses access during the
     assert.isFalse(yield* allowed);
     yield* Deferred.succeed(releaseReceipts, undefined);
     assert.lengthOf(launches, 2);
+  }).pipe(Effect.provide(services), enabled),
+);
+
+const seed = (requestId: string) =>
+  Effect.gen(function* () {
+    const store = yield* makeTeamStore;
+    const request = { projectId, actorId: SteeringAuthorId.make("alex"), requestId };
+    const checkout = copy("Laptop", "Web");
+    yield* store.submit({ ...request, prompt, children: [{ key: "web", task: "Go", checkout }] });
+    const key = { ...request, key: "web" };
+    yield* store.claim(key);
+    return { store, key };
+  });
+
+it.effect(
+  "looks up a lost launch by its original dispatch key after restart without resending",
+  () =>
+    Effect.gen(function* () {
+      yield* setup;
+      yield* seed("lost");
+      const { child } = yield* coordinator;
+      yield* TestClock.adjust("1 second");
+      assert.deepInclude(yield* child, {
+        status: "unknown",
+        threadId: ThreadId.make(
+          sha256Hex(
+            JSON.stringify([sha256Hex(JSON.stringify(["team", projectId, "alex", "lost"])), "web"]),
+          ),
+        ),
+      });
+      assert.include((yield* child)?.result ?? "", "1970-01-01");
+    }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("stopping one request leaves the other watcher asleep", () =>
+  Effect.gen(function* () {
+    const stop = yield* sleepingAgent;
+    const { store, key } = yield* seed("other");
+    yield* store.recordLaunch({ ...key, receipt: { threadId: "other", turnId: "first" } });
+    const { execute, asked } = yield* coordinator;
+    yield* TestClock.adjust("1 second");
+    yield* Queue.takeAll(asked);
+    yield* execute(stop, member);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(Array.from(yield* Queue.takeAll(asked)), ["chat"]);
+  }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("stops watching a permanently refused request and explains how to restore access", () =>
+  Effect.gen(function* () {
+    yield* sleepingAgent;
+    const { answers, asked, child } = yield* coordinator;
+    answers.final = true;
+    yield* TestClock.adjust("10 minutes");
+    assert.isAtMost(yield* Queue.size(asked), 2);
+    assert.include((yield* child)?.result ?? "", "link");
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const restarted = yield* coordinator;
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Queue.size(restarted.asked), 0);
+      }),
+    );
+  }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("keeps unfinished work visible and pages older completed requests", () =>
+  Effect.gen(function* () {
+    const { execute } = yield* setup;
+    yield* seed("active");
+    for (let i = 0; i < 51; i++) {
+      const { store, key } = yield* seed(String(i));
+      yield* store.finish({ ...key, status: "failed", result: null });
+    }
+    const page = yield* execute(history, member);
+    assert.include(page.requests?.map((r) => r.requestId) ?? [], "active");
+    assert.isDefined(page.nextCursor);
+    const older = yield* execute({ ...history, before: page.nextCursor }, member);
+    assert.deepStrictEqual(
+      older.requests?.map((r) => r.requestId),
+      ["0"],
+    );
+  }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("offers another send only when the launch was definitely refused before dispatch", () =>
+  Effect.gen(function* () {
+    const { execute, start, refuse, bothLaunching, releaseReceipts } = yield* setup;
+    refuse.add("Web");
+    yield* execute(start, member);
+    yield* Deferred.await(bothLaunching);
+    yield* Deferred.succeed(releaseReceipts, undefined);
+    yield* TestClock.adjust("1 second");
+    const tasks = (yield* execute(history, member)).requests?.[0]?.children;
+    assert.strictEqual(tasks?.find((t) => t.title === "Web")?.status, "not-started");
+    assert.strictEqual(tasks?.find((t) => t.title === "API")?.status, "running");
   }).pipe(Effect.provide(services), enabled),
 );

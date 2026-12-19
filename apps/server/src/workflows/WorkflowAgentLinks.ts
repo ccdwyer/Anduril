@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
@@ -27,6 +28,7 @@ import {
   type AgentTurn,
   isProjectPath,
   launchOnContinue,
+  TEAM_REQUEST_WORKFLOW,
   WorkflowAgentError,
   type WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -80,11 +82,20 @@ export const make = Effect.gen(function* () {
     tool: string,
     success: S,
     args: Record<string, unknown>,
+    once = false,
   ) =>
     callPeer(environment, tool, success, args).pipe(
-      Effect.retry(retried),
+      Effect.retry({ ...retried, times: once ? 0 : retried.times }),
       Effect.mapError(
-        (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
+        (error) =>
+          new WorkflowAgentError({
+            reason: refused(environment, tool, error),
+            final:
+              (tool === "t3_thread_wait" ||
+                tool === "t3_thread_read" ||
+                tool === "t3_thread_list") &&
+              isFinal(error),
+          }),
       ),
     );
 
@@ -240,6 +251,7 @@ export const make = Effect.gen(function* () {
         // The thread there says which run it is a step of, and where that run lives.
         workflowRun: { environmentId: here, ...input.origin },
       },
+      input.origin.workflow === TEAM_REQUEST_WORKFLOW,
     );
     if (launched.runId === null) {
       return yield* new WorkflowAgentError({
@@ -367,5 +379,35 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  return { start, result, interrupt };
+  const lookupLaunch = Effect.fn("WorkflowAgentLinks.lookupLaunch")(function* (
+    clientRequestId: string,
+    projectId: string,
+    environment: string,
+  ) {
+    const page = yield* call(environment, "t3_thread_list", OrchestratorMcpThreadListResult, {
+      projectId,
+      clientRequestId,
+      limit: 2,
+    });
+    const thread = page.threads[0];
+    if (!thread || page.total !== 1 || thread.projectId !== projectId) return null;
+    // Older peers can silently ignore clientRequestId. Never attach Stop to an unrelated chat.
+    const control = yield* call(environment, "t3_thread_list", OrchestratorMcpThreadListResult, {
+      projectId,
+      clientRequestId: clientRequestId + ":check",
+      limit: 1,
+    });
+    if (control.total !== 0) return null;
+    // A later message can have started a different turn on the same thread.
+    const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+      threadId: thread.threadId,
+      limit: 1,
+      runLimit: 50,
+    });
+    const first = read.recentRuns.find((run) => run.ordinal === 1);
+    return first && read.thread.threadId === thread.threadId
+      ? { environment, threadId: thread.threadId, turnId: first.runId }
+      : null;
+  });
+  return { start, result, interrupt, lookupLaunch };
 });

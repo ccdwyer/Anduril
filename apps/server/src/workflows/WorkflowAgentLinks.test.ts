@@ -535,3 +535,92 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     }
   }),
 );
+
+it.effect("preserves a permanent refusal when watching a linked turn", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_wait: [
+        new OrchestratorMcpFailure({ code: "capability_denied", message: "removed" }),
+      ],
+    });
+    const error = yield* Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+    ).pipe(Effect.provide(there.layer), Effect.flip);
+    assert.isTrue(error.final);
+  }),
+);
+
+it.effect("looks up the original linked launch without sending or following a newer turn", () =>
+  Effect.gen(function* () {
+    const page = { projectId: "p-app", currentThreadId: null, nextCursor: null };
+    const there = peer({
+      t3_thread_list: [
+        { ...page, total: 0, threads: [] },
+        { ...page, total: 1, threads: [threadDetail] },
+        { ...page, total: 0, threads: [] },
+      ],
+      t3_thread_read: [
+        readPage({
+          recentRuns: [threadRun("later", "running", 2), threadRun("first", "completed")],
+        }),
+      ],
+    });
+    const lookup = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.lookupLaunch("stable", "p-app", "env-b"),
+    ).pipe(Effect.provide(there.layer));
+    assert.isNull(yield* lookup);
+    assert.deepStrictEqual(yield* lookup, {
+      environment: "env-b",
+      threadId: "thread-1",
+      turnId: "first",
+    });
+    assert.deepStrictEqual(
+      there.calls.map((c) => c.tool),
+      ["t3_thread_list", "t3_thread_list", "t3_thread_list", "t3_thread_read"],
+    );
+    assert.strictEqual(there.calls[0]?.arguments.clientRequestId, "stable");
+  }),
+);
+
+it.effect("does not repeat a team launch after a lost reply", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_launch: [
+        new OrchestratorMcpFailure({ code: "orchestration_error", message: "offline" }),
+        launched,
+      ],
+    });
+    const start = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.start(
+        { ...input, project: "p-app", origin: { ...input.origin, workflow: "team-request" } },
+        "env-b",
+        "workflow:k",
+        EnvironmentId.make("env-a"),
+      ),
+    ).pipe(
+      Effect.provide(there.layer),
+      Effect.result,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+    const outcome = yield* start;
+    assert.strictEqual(there.calls.length, 1);
+    assert.strictEqual(outcome._tag, "Failure");
+  }),
+);
+
+it.effect("does not adopt a lone unrelated thread from a peer ignoring the request filter", () =>
+  Effect.gen(function* () {
+    const page = {
+      projectId: "p-app",
+      currentThreadId: null,
+      nextCursor: null,
+      total: 1,
+      threads: [threadDetail],
+    };
+    const there = peer({ t3_thread_list: [page, page], t3_thread_read: [run("running")] });
+    const found = yield* Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.lookupLaunch("stable", "p-app", "env-b"),
+    ).pipe(Effect.provide(there.layer));
+    assert.isNull(found);
+  }),
+);

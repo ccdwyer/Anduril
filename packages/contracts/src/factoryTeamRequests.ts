@@ -32,7 +32,12 @@ export const FactoryTeamCommand = Schema.Union([
     prompt,
     tasks: Schema.Array(assignment).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   }),
-  Schema.Struct({ ...base, action: Schema.Literal("history") }),
+  Schema.Struct({
+    ...base,
+    action: Schema.Literal("history"),
+    before: Schema.optionalKey(id),
+    include: Schema.optionalKey(id),
+  }),
   Schema.Struct({ ...base, action: Schema.Literal("stop"), requestId: id }),
 ]);
 export type FactoryTeamCommand = typeof FactoryTeamCommand.Type;
@@ -91,6 +96,7 @@ export const FactoryTeamResponse = Schema.Struct({
       tasks: Schema.Array(assignment),
     }),
   ),
+  nextCursor: Schema.optionalKey(id),
   requests: Schema.optionalKey(Schema.Array(FactoryTeamRequest)),
 });
 export type FactoryTeamResponse = typeof FactoryTeamResponse.Type;
