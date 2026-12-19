@@ -23040,6 +23040,7 @@
   "1a07b118076237d0": "Endast projektledaren som ansvarar för förfrågan kan godkänna utkast.",
   "63f39e6dc13e98a3": "Besvara de öppna frågorna ovan innan du godkänner.",
   "bbff57c29de20751": ["Kräver · ", ["ids"]],
+  "6976b19fb624c473": "Två ärenden har samma kontroll. Ange ett resultat för varje ärende som du kan kontrollera separat.",
   "73b4eb66450b0633": "Välj minst ett ärende.",
   "0c15871b541e050d": "Godkänn utvecklaranteckningar",
   "95aea81fb050ebe4": ["Godkänn valda ärenden (", ["count"], ")"],

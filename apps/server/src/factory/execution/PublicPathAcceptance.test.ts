@@ -473,7 +473,7 @@ esac
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "build.mjs"),
     scenario === "feature-child"
-      ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<h1>Secure checkout</h1>")?"<h1>Wrong result</h1>":html);'
+      ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--persist-->")?html:html.replace("localStorage.getItem","localStorage.removeItem"));'
       : scenario === "feature-verification"
         ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
         : scenario === "broken-build"
@@ -1664,7 +1664,10 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
               {
                 id: "A",
                 title: "Checkout title",
-                text: "Secure checkout",
+                text:
+                  scenario === "feature-child"
+                    ? "Secure checkout\nContinue\nreload"
+                    : "Secure checkout",
                 dependsOn: [],
                 ...(scenario === "feature-unknown"
                   ? {}
@@ -1695,6 +1698,16 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
         : {}),
       versionNumber: discussed.session.currentVersion,
     };
+    if (scenario === "feature-child" && acceptance.tickets) {
+      const refused = yield* Effect.flip(
+        requester["factory.ideation.acceptVersion"]({
+          ...acceptance,
+          tickets: acceptance.tickets.map((t) => (t.id === "B" ? { ...t, text: "" } : t)),
+        }),
+      );
+      assert.match(refused.message, /Checkout total.*see or run.*join/i);
+      assert.isEmpty(server.providerReceipts());
+    }
     const plan = yield* requester["factory.ideation.acceptVersion"](acceptance);
     const replay = yield* requester["factory.ideation.acceptVersion"](acceptance);
     assert.deepStrictEqual(replay.session, plan.session);
@@ -6502,7 +6515,15 @@ it.live(
         }),
       );
       assert.isDefined(feature);
-      assert.strictEqual(feature.tickets.find((t) => t.id === "A")?.state, "failed");
+      const failed = feature.tickets.find((t) => t.id === "A");
+      assert.strictEqual(failed?.state, "failed");
+      assert.match(failed?.checks?.[0]?.expectation ?? "", /Continue.*reload/);
+      assert.strictEqual(failed?.checks?.[0]?.result, "fail");
+      assert.isNotEmpty(failed?.checks?.[0]?.artifactId);
+      const passed = feature.tickets.find((t) => t.id === "C");
+      assert.strictEqual(passed?.checks?.[0]?.result, "pass");
+      assert.isNotEmpty(passed?.candidateId);
+      assert.isNotEmpty(passed?.requestId);
       assert.deepStrictEqual(feature.tickets.find((t) => t.id === "B")?.waitingFor, ["A"]);
       assert.lengthOf(server.providerReceipts(), 2);
       yield* admin["factory.intake.restartWorkItem"]({
@@ -6512,7 +6533,7 @@ it.live(
           id: feature.id,
           generation: feature.generation,
           ticketId: "A",
-          note: "Use a paragraph for the title.",
+          note: "Keep the result after reload.",
         },
       });
       yield* waitForCommit(server.home, "intake", workItemId);

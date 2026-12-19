@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  projectCriterionQuestion,
   encodeVisibleAnswer,
   decodeVisibleAnswer,
   parseWebExpectation,
@@ -89,12 +90,43 @@ describe("IdeationEngine", () => {
           { id: "B", title: "Days", text: "Weekdays", dependsOn: ["A"] },
         ],
       };
+      const manual = yield* answered("req:manual");
+      yield* sql`UPDATE factory_ideation_questions SET text=${projectCriterionQuestion} WHERE session_id=${manual.sessionId}`;
+      const unsupported = yield* Effect.flip(
+        engine.acceptVersion({ ...plan, sessionId: manual.sessionId }),
+      );
+      assert.match(unsupported.message, /Build this as one request/);
+      const missing = yield* Effect.flip(
+        engine.acceptVersion({
+          ...plan,
+          tickets: [plan.tickets[0]!, { ...plan.tickets[1]!, text: "" }],
+        }),
+      );
+      assert.match(missing.message, /Days.*see or run.*join/i);
       yield* sql`CREATE TRIGGER refuse_feature BEFORE INSERT ON factory_ideation_versions WHEN NEW.stage='draft' BEGIN SELECT RAISE(ABORT,'unavailable'); END`;
       assert.isTrue(yield* Effect.isFailure(engine.acceptVersion(plan)));
       yield* sql`DROP TRIGGER refuse_feature`;
       assert.deepStrictEqual(yield* engine.getSession(multi.sessionId), multi);
       const draftedPlan = yield* engine.acceptVersion(plan);
       assert.deepStrictEqual(yield* engine.acceptVersion(plan), draftedPlan);
+      const direct = yield* answered("req:direct");
+      yield* engine.acceptVersion({ ...plan, sessionId: direct.sessionId });
+      yield* sql`UPDATE factory_ideation_sessions SET stage='spec_review', approved_draft_ids_json='["A","B"]' WHERE session_id=${direct.sessionId}`;
+      const shared = yield* Effect.flip(
+        engine.freezeScenarioCriteria({
+          sessionId: direct.sessionId,
+          actorId,
+          criteria: ["A", "build"].map((stepId) => ({
+            stepId,
+            criterionId: stepId,
+            platform: "web" as const,
+            title: "Hours",
+            setup: "",
+            ...visibleCriterion({ text: "Open 9 to 5" }),
+          })),
+        }),
+      );
+      assert.match(shared.message, /Days.*join/i);
       const approve = {
         sessionId: multi.sessionId,
         actorId,

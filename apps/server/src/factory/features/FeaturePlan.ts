@@ -3,6 +3,19 @@ export interface FeatureTicket {
   readonly dependsOn: ReadonlyArray<string>;
 }
 
+export function missingTicketCheck(
+  tickets: readonly { readonly id: string; readonly title: string }[],
+  scopes: readonly string[],
+) {
+  const covered = new Set(scopes);
+  const missing = tickets.find(
+    (t) => t.id === "build" || t.id === "whole-feature" || !covered.has(t.id),
+  );
+  return missing
+    ? `“${missing.title || missing.id}” needs its own check. Add something a person can see or run, or join it with the ticket that makes its result visible.`
+    : undefined;
+}
+
 export type FeaturePlanProblem =
   | { readonly kind: "empty" }
   | { readonly kind: "duplicate_ticket"; readonly ticketId: string }

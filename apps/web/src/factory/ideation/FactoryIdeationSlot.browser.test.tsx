@@ -1944,13 +1944,17 @@ it("sends dependent tickets for review without queuing or approving them", async
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
     await screen.getByRole("button", { name: "Add ticket" }).click();
     await screen.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    await screen.getByRole("checkbox", { name: "After a button click" }).click();
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await screen.getByTestId("question-button-2").fill("Show total");
+    await screen.getByRole("checkbox", { name: "Still shows after reload" }).click();
     await screen.getByRole("checkbox", { name: "Ticket 1" }).click();
     await screen.getByTestId("submit-answers-btn").click();
     await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
     expect(fixture.accept.mock.calls[0]![2]).toMatchObject({
       tickets: [
         { id: "1", text: "Order", dependsOn: [] },
-        { id: "2", text: "Order total", dependsOn: ["1"] },
+        { id: "2", text: "Order total\nShow total\nreload", dependsOn: ["1"] },
       ],
     });
     expect(fixture.approve).not.toHaveBeenCalled();

@@ -36,6 +36,10 @@ function DraftSelection(props: PmDraftApproveCardProps) {
 
   const [skippedIds, setSkippedIds] = useState<ReadonlyArray<string>>([]);
   const selectedIds = drafts.map((d) => d.id).filter((id) => !skippedIds.includes(id));
+  const summaries = drafts
+    .filter((d) => selectedIds.includes(d.id))
+    .map((d) => d.summary)
+    .filter(Boolean);
   const missingSelection = drafts.length > 0 && selectedIds.length === 0;
   const toggleDraft = (id: string) => {
     setSkippedIds((prev) =>
@@ -102,6 +106,9 @@ function DraftSelection(props: PmDraftApproveCardProps) {
         </ul>
       )}
 
+      {new Set(summaries).size < summaries.length && (
+        <p role="alert">{gt`Two tickets use the same check. Give each one a result you can verify separately.`}</p>
+      )}
       {missingSelection && (
         <p data-testid="draft-selection-error" role="alert" className="text-destructive">
           {gt`Choose one or more tickets.`}

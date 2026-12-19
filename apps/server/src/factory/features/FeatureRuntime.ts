@@ -163,12 +163,12 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     FactoryIntentRevision.make(parent.intentRevision),
   );
   if (!criteria.length) return yield* notice({ code: "plan" });
+  const checksFor = (id: string) =>
+    criteria.filter((c) => c.scopeStepIds.some((step) => step === id || step === "build"));
   for (const ticket of tickets) {
     const childId = FactoryRequestId.make(requestIdOf(projectId, featureId, ticket.id));
     const revision = FactoryIntentRevision.make(0);
-    const scoped = criteria.filter((c) =>
-      c.scopeStepIds.some((step) => step === ticket.id || step === "build"),
-    );
+    const scoped = checksFor(ticket.id);
     if (!scoped.length) return yield* notice({ code: "plan" });
     yield* roles.bindRequestProject(childId, ProjectId.make(projectId));
     yield* verdicts.freezeCriteria({
@@ -183,7 +183,14 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       })),
     });
   }
-  const initial = encode(tickets.map(({ id, title }) => ({ id, title, state: "queued" })));
+  const initial = encode(
+    tickets.map(({ id, title }) => ({
+      id,
+      title,
+      state: "queued",
+      checks: checksFor(id).map((c) => ({ expectation: c.expectationText })),
+    })),
+  );
   yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json='[]'`;
   const view = yield* scheduler.plan({
     owner,
@@ -228,6 +235,22 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       id: ticket.id,
       title: ticket.title,
       revision: child.revision,
+      requestId: child.requestId,
+      ...(proof?.candidateId ? { candidateId: proof.candidateId } : {}),
+      checks: checksFor(ticket.id).map((c) => {
+        const verdict = proof?.verdicts?.find(
+          (v) => v.criterionId === `${child.requestId}:${c.criterionId}`,
+        );
+        return {
+          expectation: c.expectationText,
+          ...(verdict && verdict.verdict !== "exception"
+            ? {
+                result: verdict.verdict,
+                ...(verdict.artifactIds[0] ? { artifactId: verdict.artifactIds[0] } : {}),
+              }
+            : {}),
+        };
+      }),
       ...(mismatch && changed(child.lastError) && parent.workflowVersion
         ? { workflowChangedFrom: parent.workflowVersion }
         : {}),

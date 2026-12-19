@@ -26,7 +26,12 @@ it("leaves ticket scope to the server and resets exclusions for a new version", 
             title: "Clarify checkout",
             summary: 'Verify the iOS start screen displays "Confirm payment".',
           },
-          { id: "test", title: "Update the checkout test", dependsOn: ["copy"] },
+          {
+            id: "test",
+            title: "Update the checkout test",
+            summary: 'Verify the iOS start screen displays "Confirm payment".',
+            dependsOn: ["copy"],
+          },
         ]}
         isOwner
         onApproveDrafts={approve}
@@ -35,6 +40,7 @@ it("leaves ticket scope to the server and resets exclusions for a new version", 
   );
   await using screen = await render(review(1));
   await expect.element(screen.getByTestId("accept-version-btn")).toBeDisabled();
+  await expect.element(screen.getByText(/Two tickets use the same check/)).toBeVisible();
   await screen.getByTestId("draft-checkbox-copy").click();
   // The server names a missing prerequisite; the card keeps no copy of that check.
   expect(screen.getByRole("alert").query()).toBeNull();

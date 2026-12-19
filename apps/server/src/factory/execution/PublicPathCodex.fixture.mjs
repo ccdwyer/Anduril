@@ -225,7 +225,9 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
               "<!--" + input.ticketId + "-->",
               input.content?.note === "Use a paragraph for the title."
                 ? "<p>" + title + "</p>"
-                : banner,
+                : input.content?.note === "Keep the result after reload."
+                  ? banner + "<!--persist-->"
+                  : banner,
             ),
           );
         } else NodeFS.writeFileSync(page, original.replace(/(?:<h1>[a-zA-Z ]+<\/h1>)?$/, banner));

@@ -31,7 +31,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
-import { describePlanProblem, validateFeaturePlan } from "../features/FeaturePlan.ts";
+import {
+  describePlanProblem,
+  missingTicketCheck,
+  validateFeaturePlan,
+} from "../features/FeaturePlan.ts";
 import { readProjectProducts } from "../roles/ProjectProducts.ts";
 import { choosePlatformMessage, mobileChoices } from "./IdeationPlatforms.ts";
 
@@ -1452,6 +1456,16 @@ const make = Effect.gen(function* () {
       }
     }
 
+    if ("tickets" in body) {
+      const message = missingTicketCheck(
+        input.selectedDraftIds.map((id) => ({ id, title: titles.get(id)! })),
+        isTicketPlan(body)
+          ? body.tickets.filter((t) => decodeVisibleAnswer(t.text)).map((t) => t.id)
+          : [],
+      );
+      if (message) return yield* new IdeationError({ reason: "invalid_input", message });
+    }
+
     yield* sql`
       UPDATE factory_ideation_versions
       SET accepted_by = ${input.actorId}, accepted_at_ms = ${nowMs}
@@ -1633,6 +1647,17 @@ const make = Effect.gen(function* () {
         reason: "store",
         message: "Verification criteria storage is unavailable.",
       });
+    }
+    const selected = parseJsonSafe<string[]>(session.approved_draft_ids_json, []);
+    if (selected.length > 1) {
+      const draft = latestVersion(yield* hydrateSession(session), "draft")?.content;
+      if (isTicketPlan(draft)) {
+        const message = missingTicketCheck(
+          draft.tickets.filter((t) => selected.includes(t.id)),
+          input.criteria.map((c) => c.stepId.trim()),
+        );
+        if (message) return yield* new IdeationError({ reason: "invalid_input", message });
+      }
     }
     if (input.criteria.length === 0) {
       return yield* new IdeationError({
@@ -2394,18 +2419,28 @@ const make = Effect.gen(function* () {
     if (input.tickets) {
       const tickets = input.tickets;
       const plan = validateFeaturePlan(tickets);
+      if (change?.manual)
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message:
+            "A person can review project commands only at final approval. Build this as one request.",
+        });
+      const message = missingTicketCheck(
+        tickets,
+        tickets
+          .filter((t) => {
+            const check = decodeVisibleAnswer(t.text);
+            return check && (change?.platform === "web" || !(check.action || check.sequence));
+          })
+          .map((t) => t.id),
+      );
+      if (message) return yield* new IdeationError({ reason: "invalid_input", message });
       if (
         !change ||
         input.stage !== "discuss" ||
         input.shownCriterion ||
         !plan.ok ||
-        tickets.some(
-          (t) =>
-            !t.title.trim() ||
-            t.id === "build" ||
-            decodeVisibleAnswer(t.text)?.text !== t.text ||
-            t.text.includes("\n"),
-        )
+        tickets.some((t) => !t.title.trim())
       )
         return yield* new IdeationError({
           reason: "invalid_input",
@@ -2548,7 +2583,7 @@ const make = Effect.gen(function* () {
             stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
             title: t.title,
             setup: "Open the candidate build.",
-            ...visibleCriterion({ text: t.text }),
+            ...visibleCriterion(decodeVisibleAnswer(t.text)!),
           })),
       });
     }

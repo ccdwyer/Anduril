@@ -319,7 +319,7 @@ export const FactoryFeatureTickets = Schema.Array(
   Schema.Struct({
     id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
     title: Schema.String.check(Schema.isMaxLength(256)),
-    text: Schema.String.check(Schema.isMaxLength(256)),
+    text: Schema.String.check(Schema.isMaxLength(4096)),
     dependsOn: Schema.Array(Schema.String),
     paths: Schema.optionalKey(Schema.Array(Schema.String)),
   }),

@@ -23247,6 +23247,7 @@
   "1a07b118076237d0": "Nur die zuständige Projektleitung kann Entwürfe genehmigen.",
   "63f39e6dc13e98a3": "Beantworte die offenen Fragen oben, bevor du genehmigst.",
   "bbff57c29de20751": ["Erfordert · ", ["ids"]],
+  "6976b19fb624c473": "Zwei Tickets verwenden dieselbe Prüfung. Gib für jedes ein Ergebnis an, das du separat prüfen kannst.",
   "73b4eb66450b0633": "Wähle mindestens ein Ticket aus.",
   "0c15871b541e050d": "Entwicklernotizen genehmigen",
   "95aea81fb050ebe4": ["Ausgewählte Tickets freigeben (", ["count"], ")"],

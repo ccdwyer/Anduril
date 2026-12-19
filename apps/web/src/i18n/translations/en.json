@@ -22894,6 +22894,7 @@
   "1a07b118076237d0": "Only the owning PM can approve drafts.",
   "63f39e6dc13e98a3": "Answer the open questions above before approving.",
   "bbff57c29de20751": ["Requires · ", ["ids"]],
+  "6976b19fb624c473": "Two tickets use the same check. Give each one a result you can verify separately.",
   "73b4eb66450b0633": "Choose one or more tickets.",
   "0c15871b541e050d": "Approve engineer notes",
   "95aea81fb050ebe4": ["Approve selected tickets (", ["count"], ")"],

@@ -24734,6 +24734,7 @@
   "1a07b118076237d0": "Tylko kierownik projektu odpowiedzialny za zgłoszenie może zatwierdzać wersje robocze.",
   "63f39e6dc13e98a3": "Przed zatwierdzeniem odpowiedz na otwarte pytania powyżej.",
   "bbff57c29de20751": ["Wymaga · ", ["ids"]],
+  "6976b19fb624c473": "Dwa zgłoszenia mają ten sam test. Dla każdego podaj wynik, który można sprawdzić osobno.",
   "73b4eb66450b0633": "Wybierz co najmniej jedno zadanie.",
   "0c15871b541e050d": "Zatwierdź notatki inżyniera",
   "95aea81fb050ebe4": ["Zatwierdź wybrane zadania (", ["count"], ")"],

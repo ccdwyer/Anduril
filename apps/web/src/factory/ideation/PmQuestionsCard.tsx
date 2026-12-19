@@ -207,6 +207,81 @@ const savedAction = (answer: string) => {
   return lines.length === 2 || (lines.length === 3 && (lines[2] === "" || lines[2] === "reload"));
 };
 
+function actionFields(raw: string, removal = false) {
+  const draft = webCheckDraft(raw);
+  const [legacyText = "", button = "", reload] = raw.split("\n");
+  const actionText = draft?.text ?? legacyText;
+  const sequence: WebCheckSequence = draft?.sequence ?? {
+    steps: [{ kind: "button", name: button }],
+    gone: removal && !raw.includes("\n"),
+    reload: reload === "reload",
+  };
+  const actionAnswer = (text: string, next: WebCheckSequence, trim = false) => {
+    const steps = next.steps.map((step) => (trim ? { ...step, name: step.name.trim() } : step));
+    const first = steps[0]!;
+    return steps.length === 1 && first.kind === "button" && !next.gone && !removal
+      ? encodeVisibleAnswer({ text, action: { button: first.name, reload: next.reload } })
+      : encodeVisibleAnswer({ text, sequence: { ...next, steps } });
+  };
+  return { actionText, sequence, actionAnswer };
+}
+
+function TicketCheck({
+  id,
+  value,
+  web,
+  busy,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  web: boolean;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  const gt = useGT();
+  const { actionText, sequence, actionAnswer } = actionFields(value);
+  const action = web && value.includes("\n");
+  return (
+    <>
+      {web && (
+        <label className="flex items-center gap-1">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={action}
+            onChange={() => onChange(action ? actionText : actionAnswer(actionText, sequence))}
+          />
+          {gt`After a button click`}
+        </label>
+      )}
+      {action && (
+        <WebSteps
+          sequence={sequence}
+          disabled={busy}
+          questionId={id}
+          onChange={(next) => onChange(actionAnswer(actionText, next))}
+        />
+      )}
+      <label>
+        {action ? gt`Exact text` : gt`Text on the start screen`}
+        <Input
+          disabled={busy}
+          maxLength={256}
+          value={actionText}
+          onChange={(event) =>
+            onChange(
+              action
+                ? actionAnswer(event.currentTarget.value, sequence)
+                : event.currentTarget.value,
+            )
+          }
+        />
+      </label>
+    </>
+  );
+}
+
 export function DisplayOnlyScope({ testId }: { testId: string }) {
   const gt = useGT();
   return (
@@ -252,7 +327,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     guidedQuestion && /^visible-(web|ios|android)-[0-9]+$/.exec(guidedQuestion.questionId)?.[1];
   const namesAction = briefNamesAction(guidedQuestion?.whyItMatters ?? "");
   const raw = props.guidedAnswer?.value ?? "";
-  const draft = webCheckDraft(raw);
+
   const removal =
     guidedPlatform === "web" && briefSuggestsRemoval(guidedQuestion?.whyItMatters ?? "");
   // Unsure means both shapes are offered; a mobile action brief waits for the PM's explicit choice.
@@ -261,22 +336,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
       ? "display"
       : guidedPlatform === "web"
         ? (shapeChoice ??
-          (draft || savedAction(raw) || namesAction || removal ? "action" : "display"))
+          (webCheckDraft(raw) || savedAction(raw) || namesAction || removal ? "action" : "display"))
         : (shapeChoice ?? (namesAction ? null : "display"));
-  const [legacyText = "", button = "", reload] = raw.split("\n");
-  const actionText = draft?.text ?? legacyText;
-  const sequence: WebCheckSequence = draft?.sequence ?? {
-    steps: [{ kind: "button", name: button }],
-    gone: removal && !raw.includes("\n"),
-    reload: reload === "reload",
-  };
-  const actionAnswer = (text: string, next: WebCheckSequence, trim = false) => {
-    const steps = next.steps.map((step) => (trim ? { ...step, name: step.name.trim() } : step));
-    const first = steps[0]!;
-    return steps.length === 1 && first.kind === "button" && !next.gone && !removal
-      ? encodeVisibleAnswer({ text, action: { button: first.name, reload: next.reload } })
-      : encodeVisibleAnswer({ text, sequence: { ...next, steps } });
-  };
+  const { actionText, sequence, actionAnswer } = actionFields(raw, removal);
   const writeAction = (text: string, next = sequence) =>
     props.guidedAnswer?.onChange(actionAnswer(text.replace(/[\r\n]+/g, " "), next));
   const chooseShape = (next: "display" | "action") => {
@@ -343,12 +405,12 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     !incompleteSteps &&
     filledEntries.some(({ answerText }) => decodeVisibleAnswer(answerText) === null);
   const [extra, setExtra] = useState<Array<{ id: string; text: string; dependsOn: string[] }>>([]);
-  const multiple = !!oneStep && shape === "display" && extra.length > 0;
+  const multiple = !!oneStep && extra.length > 0;
   const blocked =
     invalid ||
     incompleteSteps ||
     shape === null ||
-    (multiple && extra.some((t) => !t.text.trim() || !decodeVisibleAnswer(t.text.trim())));
+    (multiple && extra.some((t) => !decodeVisibleAnswer(t.text)));
   const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
   // Exactly what the build will be checked against: the server freezes this text or nothing.
   const criterion =
@@ -379,11 +441,11 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     if (blocked || filledEntries.length === 0 || busy) return;
     if (multiple && check) {
       void onSubmitAnswers(filledEntries, [
-        { id: "1", title: oneStep.title, text: check.text, dependsOn: [] },
+        { id: "1", title: oneStep.title, text: encodeVisibleAnswer(check), dependsOn: [] },
         ...extra.map((t) => ({
           id: t.id,
-          title: t.text.trim(),
-          text: t.text.trim(),
+          title: decodeVisibleAnswer(t.text)!.text,
+          text: encodeVisibleAnswer(decodeVisibleAnswer(t.text)!),
           dependsOn: t.dependsOn,
         })),
       ]);
@@ -681,25 +743,22 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
       {editable.length > 0 && (
         <div className="space-y-2 border-t border-border pt-2">
-          {!manual && oneStep && shape === "display" && (
+          {!manual && oneStep && (
             <div className="space-y-2">
               {extra.map((ticket, i) => (
                 <fieldset key={ticket.id} className="space-y-1 rounded-md border p-2">
                   <legend>
                     {gt`Ticket`} {i + 2}
                   </legend>
-                  <label>
-                    {gt`Text on the start screen`}
-                    <Input
-                      disabled={busy}
-                      maxLength={256}
-                      value={ticket.text}
-                      onChange={(event) => {
-                        const text = event.currentTarget.value;
-                        setExtra(extra.map((t, j) => (j === i ? { ...t, text } : t)));
-                      }}
-                    />
-                  </label>
+                  <TicketCheck
+                    id={ticket.id}
+                    value={ticket.text}
+                    busy={busy}
+                    web={guidedPlatform === "web"}
+                    onChange={(text) =>
+                      setExtra(extra.map((t, j) => (j === i ? { ...t, text } : t)))
+                    }
+                  />
                   <div className="flex flex-wrap gap-2">
                     {gt`Waiting on`}
                     {Array.from({ length: i + 1 }, (_, j) => String(j + 1)).map((id) => (
