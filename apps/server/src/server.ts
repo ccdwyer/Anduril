@@ -1188,6 +1188,9 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
           firstOwner: yield* readFirstOwnerSetup,
+          ...(config.tailscaleServeEnabled
+            ? { tailscaleServePort: config.tailscaleServePort }
+            : {}),
         });
         // A failed write must stay eligible for the next identical reachability check.
         let published: typeof state | undefined;
