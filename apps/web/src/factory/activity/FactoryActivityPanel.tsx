@@ -146,7 +146,7 @@ const isRole = Schema.is(FactoryProjectRole);
  * Mirrors settlement: a release gate needs an owner, other cards their required role. A card
  * without a recorded role (older ones) is left to its routed person or an owner.
  */
-function canDecide(principal: ProjectPrincipal, decision: DecisionRecordView) {
+export function canDecide(principal: ProjectPrincipal, decision: DecisionRecordView) {
   if (principal.globalOperator || decision.owner === principal.actorId) return true;
   const roles = principal.rolesByProject[ProjectId.make(decision.project)] ?? [];
   const release = isChatReleaseDecisionId(decision.decisionId);

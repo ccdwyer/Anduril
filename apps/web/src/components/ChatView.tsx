@@ -1,4 +1,3 @@
-import { RequestCollaboration } from "../factory/collaboration/RequestCollaboration";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -8,18 +7,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { Button } from "./ui/button";
-import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
-import { FactoryB2Slot } from "../factory/b2/FactoryB2Slot";
-import { FactoryC1Slot } from "../factory/c1/FactoryC1Slot";
-import { FactoryC2Slot } from "../factory/c2/FactoryC2Slot";
+import { ScrollArea } from "./ui/scroll-area";
 import { isFactoryRoot } from "../factory/workspace/factoryLocation";
 import { factoryRolesEnvironment } from "../factory/fleet/fleetRpc";
-import { FactoryAccessIssue, FactoryEntry } from "../factory/workspace/FactoryEntry";
+import { FactoryChatTools } from "../factory/FactoryChatTools";
+import { FactoryAccessIssue } from "../factory/workspace/FactoryEntry";
 import { useFactoryAccessRemoved } from "../factory/useFactoryAccessRemoved";
-import { FactoryESlot } from "../factory/e/FactoryESlot";
-import { FactoryFSlot } from "../factory/f/FactoryFSlot";
-import { FactoryIdeationSlot } from "../factory/ideation/FactoryIdeationSlot";
-import { FactoryLiveViewingSlot } from "../factory/liveViewing/FactoryLiveViewingSlot";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
 import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
@@ -4510,7 +4503,11 @@ export default function ChatView(props: ChatViewProps) {
                   ) : null}
                   <div
                     ref={draftHeroComposerAnchorRef}
-                    className="relative z-10"
+                    className={
+                      factoryScope && factoryMember
+                        ? "relative z-10 flex max-h-[calc(100dvh-5rem)] flex-col"
+                        : "relative z-10"
+                    }
                     style={
                       forceExpandedMobileComposer
                         ? { viewTransitionName: MOBILE_COMPOSER_VIEW_TRANSITION_NAME }
@@ -4544,71 +4541,37 @@ export default function ChatView(props: ChatViewProps) {
                         {gt`Your access to this project was removed.`}
                       </p>
                     ) : null}
-                    {activeThread && factoryScope && factoryMember && factoryRequestId ? (
-                      <div
-                        // With no conversation to keep in view, the panel takes the free height.
-                        className={`${timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} overflow-y-auto overscroll-contain`}
+                    {activeThread &&
+                    factoryScope &&
+                    factoryMember &&
+                    principal &&
+                    factoryRequestId ? (
+                      <ScrollArea
+                        scrollFade
+                        observeContent
+                        data-factory-chat-scroll=""
+                        className={`${timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} mb-2 h-auto min-h-0`}
                         key={JSON.stringify([
                           activeThread.environmentId,
                           activeThread.projectId,
                           factoryRequestId,
                         ])}
                       >
-                        <FactoryEntry
-                          requestId={factoryRequestId}
+                        <FactoryChatTools
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
-                        />
-                        <FactoryActivityPanel
-                          environmentId={activeThread.environmentId}
-                          requestId={factoryRequestId}
-                          waitForBinding
-                        />
-                        <FactoryB2Slot
-                          environmentId={activeThread.environmentId}
+                          projectName={activeProject.title}
                           requestId={factoryRequestId}
                           activeThreadId={activeThread.id}
-                          projectId={activeThread.projectId}
+                          principal={principal}
                           composerConnection={factoryComposer}
+                          planning={planningRequest}
+                          offline={activeEnvironmentUnavailable}
                         />
-                        <FactoryIdeationSlot
-                          environmentId={activeThread.environmentId}
-                          projectId={activeThread.projectId}
-                          requestId={factoryRequestId}
-                        />
-                        <FactoryC1Slot
-                          environmentId={activeThread.environmentId}
-                          requestId={factoryRequestId}
-                          projectId={activeThread.projectId}
-                        />
-                        <FactoryC2Slot
-                          environmentId={activeThread.environmentId}
-                          requestId={factoryRequestId}
-                          projectId={activeThread.projectId}
-                        />
-                        <FactoryESlot
-                          environmentId={activeThread.environmentId}
-                          projectId={activeThread.projectId}
-                        />
-                        <FactoryFSlot
-                          environmentId={activeThread.environmentId}
-                          projectId={activeThread.projectId}
-                        />
-                        <RequestCollaboration
-                          expectedActorId={principal?.actorId}
-                          environmentId={activeThread.environmentId}
-                          projectId={activeThread.projectId}
-                          requestId={factoryRequestId}
-                        />
-                        <FactoryLiveViewingSlot
-                          environmentId={activeThread.environmentId}
-                          projectId={activeThread.projectId}
-                          requestId={factoryRequestId}
-                        />
-                      </div>
+                      </ScrollArea>
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <div className="relative">
+                    <div className="relative shrink-0">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}

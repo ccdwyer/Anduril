@@ -20,6 +20,7 @@ import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRole
 export interface FactoryESlotProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly projectName?: string | undefined;
   readonly requestId?: FactoryRequestId;
   readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
   readonly defaultOpen?: boolean;
@@ -45,6 +46,7 @@ export function FactoryESlot(props: FactoryESlotProps) {
   if (actorRoles === undefined) {
     return (
       <FactoryESlotWithResolvedRoles
+        projectName={props.projectName}
         environmentId={environmentId}
         projectId={projectId}
         {...(requestId !== undefined ? { requestId } : {})}
@@ -64,6 +66,7 @@ export function FactoryESlot(props: FactoryESlotProps) {
     <div data-testid="factory-e-slot" className="space-y-2">
       <MemberSettingsPanel environmentId={environmentId} projectId={projectId} />
       <OrgOperatorPanels
+        projectName={props.projectName}
         environmentId={environmentId}
         projectId={projectId}
         {...(requestId !== undefined ? { requestId } : {})}

@@ -1,6 +1,9 @@
 import "../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  FACTORY_DECISION_WS_METHODS,
+  FACTORY_EXECUTION_WS_METHODS,
+  FACTORY_STEERING_WS_METHODS,
   FACTORY_IDEATION_WS_METHODS,
   FACTORY_PROVIDERS_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
@@ -86,6 +89,7 @@ function ownerEnvironment(): Disposable {
     answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
       Effect.succeed({
         members: [],
+        readiness: { actorId: "olga", projectId: PROJECT_ID, actions: { queueBuild: "allowed" } },
         submission: { actorId: "olga", projectId: PROJECT_ID, access: "allowed" },
         requestAccess: { steer: "allowed", approve: "allowed" },
       }),
@@ -197,7 +201,7 @@ it("keeps every control of a first request reachable and uncovered on a phone in
     const slot = page.getByTestId("factory-ideation-slot");
     const briefBox = page.getByTestId("factory-ideation-brief");
     await expect.element(briefBox).toBeVisible();
-    const panel = slot.element().parentElement!;
+    const panel = slot.element().closest("[data-factory-chat-scroll]")!;
 
     // The organization's provider matrix is an owner tool, not part of the request.
     expect(document.querySelector('[data-testid="compat-matrix-table"]')).toBeNull();
@@ -330,7 +334,18 @@ it.each([
     );
     await router.load();
     await using _app = await render(<AppRoot router={router} />, { router: false });
+    const toggle = page.getByRole("button", { name: "More factory tools" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByTestId("factory-review-build")).not.toBeVisible();
+    await userEvent.click(toggle);
     await expect.element(page.getByRole("button", { name: "Review build" })).toBeVisible();
+    expect(page.getByTestId("factory-org-operator-panels").element().textContent).not.toContain(
+      PROJECT_ID,
+    );
+    await userEvent.click(toggle);
+    expect(document.activeElement).toBe(toggle.element());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     const overlay = document.querySelector<HTMLElement>('[data-chat-composer-overlay="true"]')!;
     const lastBubble = () =>
       [...document.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1);
@@ -358,7 +373,83 @@ it.each([
     await expect.poll(clear).toBe(true);
     card.style.height = "320px";
     await expect.poll(clear).toBe(true);
+    await userEvent.click(toggle);
   } finally {
     await page.viewport(innerWidth, innerHeight);
   }
+});
+
+it.each([
+  ["budget_exceeded", "Budget exceeded", "Budgets & Outcomes"],
+  ["running", "A build is ready", "Review build"],
+  ["checking", "Checking", "View progress"],
+])("shows one priority action for %s in a collapsed request", async (status, label, action) => {
+  using _environment = ownerEnvironment();
+  const requestId = builderThread.id;
+  using _composer = answerRpc(FACTORY_STEERING_WS_METHODS.getComposerState, () =>
+    Effect.succeed({
+      active: true,
+      author: null,
+      intentRevision: 0,
+      controlMode: "open",
+      controlReason: null,
+      controlSetAtMs: null,
+      liftIncomplete: null,
+      unconfirmedContinuations: null,
+      targets: [],
+      receipts: [],
+      unheldSends: [],
+      unrecordedAgentMessages: [],
+      detectionGaps: [],
+      stopHolds: [],
+      failedStops: [],
+    }),
+  );
+  using _run = answerRpc(FACTORY_EXECUTION_WS_METHODS.getCorrelation, () =>
+    Effect.succeed({ correlation: { requestId, projectId: PROJECT_ID, status } }),
+  );
+  using _decisions = answerRpc(FACTORY_DECISION_WS_METHODS.listForRequest, () =>
+    Effect.succeed({
+      decisions:
+        status === "checking"
+          ? []
+          : [
+              {
+                state: "open",
+                decisionId: "gate:ready",
+                stepId: "review",
+                permittedActions: ["approve", "reject"],
+                rationale: null,
+                alternativesConsidered: [],
+                scopeStepIds: ["review"],
+                sourceThreadId: requestId,
+                intentRevision: 0,
+                headRevision: "abc",
+                supersedes: null,
+                supersededBy: null,
+                action: null,
+                openedAtMs: 0,
+                decidedAt: null,
+                approvalValid: false,
+                owner: "olga",
+                project: PROJECT_ID,
+                requestId,
+                build: "build-1",
+                title: "Approve?",
+              },
+            ],
+    }),
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const toggle = page.getByRole("button", { name: "More factory tools" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  const compact = toggle.element().parentElement!;
+  await expect.poll(() => compact.textContent).toContain(label);
+  expect(compact.querySelectorAll("button")).toHaveLength(2);
+  expect(compact.querySelector("button")?.textContent).toBe(action);
+  if (status !== "checking") expect(compact.textContent).toContain("+");
 });
