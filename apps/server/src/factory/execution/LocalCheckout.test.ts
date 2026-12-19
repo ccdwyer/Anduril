@@ -12,7 +12,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
-import { applyLocalCheckout, localCheckoutFolder } from "./LocalCheckout.ts";
+import { applyLocalCheckout, localCheckoutFolder, prepareLocalCheckout } from "./LocalCheckout.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -152,6 +152,112 @@ it("recovers before, between and after the two Git steps", async () => {
   expect(await applyLocalCheckout(target, true)).toBe("landed");
   expect(await applyLocalCheckout(target, true)).toBe("landed");
 });
+it("finishes recovery without disturbing unrelated staged and unstaged edits", async () => {
+  const { git, target, write, file } = fixture();
+  git("read-tree", "-m", "-u", "main", "candidate");
+  write("other", "staged");
+  git("add", "other");
+  write(".gitignore", "ignored\nnotes\n");
+  expect(await applyLocalCheckout(target, true)).toBe("landed");
+  expect(git("rev-parse", "main")).toBe(target.headSha);
+  expect(git("diff", "--cached", "--name-only")).toBe("other");
+  expect(git("show", ":other")).toBe("staged");
+  expect(git("diff", "--name-only")).toBe(".gitignore");
+  expect(NodeFS.readFileSync(file(".gitignore"), "utf8")).toBe("ignored\nnotes\n");
+});
+
+it("asks for a retry if an already landed branch returns to its base", async () => {
+  const { git, target } = fixture();
+  git("merge", "--ff-only", "candidate");
+  const apply = await prepareLocalCheckout(target);
+  git("update-ref", "refs/heads/main", target.baseSha, target.headSha);
+  await expect(apply(false)).rejects.toThrow(/try again/i);
+});
+
+it("accepts an NFD disk spelling of an NFC candidate file", async () => {
+  const { git, target, file, write } = fixture();
+  const name = "café";
+  git("config", "core.precomposeUnicode", "true");
+  write(name, "original");
+  git("add", name);
+  git("commit", "-qm", "original");
+  target.baseSha = git("rev-parse", "HEAD");
+  git("switch", "-qc", "accent");
+  write(name, "approved");
+  git("commit", "-qam", "accent");
+  target.headSha = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  // On normalizing disks this changes the directory spelling of the tracked file.
+  // On other disks the NFD file is separate and must survive the update.
+  write(name.normalize("NFD"), "original");
+  if (!NodeFS.readdirSync(target.repoPath).includes(name.normalize("NFD"))) {
+    NodeFS.renameSync(file(name), file("temp"));
+    NodeFS.renameSync(file("temp"), file(name.normalize("NFD")));
+  }
+  expect(NodeFS.readdirSync(target.repoPath)).toContain(name.normalize("NFD"));
+  expect(await applyLocalCheckout(target)).toBe("landed");
+  expect(NodeFS.readFileSync(file(name), "utf8")).toBe("approved");
+  if (
+    NodeFS.readdirSync(target.repoPath).includes(name) &&
+    NodeFS.readdirSync(target.repoPath).includes(name.normalize("NFD"))
+  )
+    expect(NodeFS.readFileSync(file(name.normalize("NFD")), "utf8")).toBe("original");
+});
+
+function wrapGit(folder: string, script: string) {
+  NodeFS.writeFileSync(
+    NodePath.join(folder, "git"),
+    `#!/bin/sh
+export PATH="${process.env.PATH}"
+${script}
+exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", folder + NodePath.delimiter + process.env.PATH);
+}
+
+it.each(["lock", "hidden"])(
+  "retains an uncertain outcome after the branch advances despite a new %s entry",
+  async (kind) => {
+    const { git, target, folder, file } = fixture();
+    wrapGit(
+      folder,
+      `for arg in "$@"; do
+    if [ "$arg" = update-ref ]; then
+      git "$@" || exit 1
+      ${kind === "lock" ? "printf owner > .git/index.lock" : "git update-index --assume-unchanged app || exit 1"}
+      exit 0
+    fi
+  done`,
+    );
+    await expect(applyLocalCheckout(target)).rejects.toMatchObject({
+      uncertain: true,
+      message: expect.stringContaining(kind === "lock" ? "lock" : "app"),
+    });
+    expect(git("rev-parse", "main")).toBe(target.headSha);
+    expect(await applyLocalCheckout(target, true)).toBe("landed");
+    if (kind === "lock") expect(NodeFS.readFileSync(file(".git/index.lock"), "utf8")).toBe("owner");
+    else expect(git("ls-files", "-v", "app")).toBe("h app");
+  },
+);
+
+it("keeps Git's default filesystem protections in the private merge", async () => {
+  const { git, target, folder, file } = fixture();
+  git("config", "core.protectHFS", "false");
+  git("config", "core.protectNTFS", "false");
+  wrapGit(
+    folder,
+    `for arg in "$@"; do
+    if [ "$arg" = "--no-overwrite-ignore" ]; then printf '%s\\n' "$@" > ../merge-args; fi
+  done`,
+  );
+  expect(await applyLocalCheckout(target)).toBe("landed");
+  const args = NodeFS.readFileSync(file("../merge-args"), "utf8");
+  expect(args).toContain("--no-overwrite-ignore");
+  expect(args).not.toMatch(/core\.protect(hfs|ntfs)=false/i);
+});
+
 it("allows only one concurrent delivery", async () => {
   const { target } = fixture();
   const results = await Promise.allSettled([
@@ -163,18 +269,12 @@ it("allows only one concurrent delivery", async () => {
 
 it.each(["ignored", "added"])("protects a late %s file at the Git write", async (name) => {
   const { target, git, folder, file } = fixture();
-  const wrapper = NodePath.join(folder, "git");
-  NodeFS.writeFileSync(
-    wrapper,
-    `#!/bin/sh
-for arg in "$@"; do
+  wrapGit(
+    folder,
+    `for arg in "$@"; do
   if [ "$arg" = "--no-overwrite-ignore" ]; then printf late > "${name}"; fi
-done
-PATH="${process.env.PATH}" exec git "$@"
-`,
-    { mode: 0o755 },
+done`,
   );
-  vi.stubEnv("PATH", folder + NodePath.delimiter + process.env.PATH);
   await expect(applyLocalCheckout(target)).rejects.toThrow();
   expect(NodeFS.readFileSync(file(name), "utf8")).toBe("late");
   expect(git("rev-parse", "main")).toBe(target.baseSha);
@@ -187,7 +287,10 @@ it.each(["lock", "partial", "edited"])(
     if (mode === "edited") git("read-tree", "-m", "-u", "main", "candidate");
     const name = mode === "lock" ? ".git/index.lock" : "app";
     write(name, "mine");
-    await expect(applyLocalCheckout(target, true)).rejects.toThrow(/Nothing was deleted.*app/);
+    await expect(applyLocalCheckout(target, true)).rejects.toMatchObject({
+      uncertain: true,
+      message: expect.stringMatching(/Nothing was deleted.*app/),
+    });
     expect(git("rev-parse", "main")).toBe(target.baseSha);
     expect(NodeFS.readFileSync(file(name), "utf8")).toBe("mine");
   },
