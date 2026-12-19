@@ -22,11 +22,10 @@ Read the triage context file before investigating. It tells you the OS, whether
 the server process is currently running, and the exact paths for state, logs, and
 the database.
 
-Its triage CLI version (called "Installed version" in older context files) is only
-the version of the `t3` that ran `t3 triage`. It is often not the build the bug
-happened on: `npx t3 triage` runs whatever `t3` npm resolves, while the user may
-run the desktop app, the background service, or a nightly. The server process line
-gives the local server's version when the server recorded one.
+The triage CLI version (called "Installed version" in older context files)
+identifies the CLI that ran `anduril triage`. The user may be running another
+build in the desktop app or background service. Check the server process line
+for the local server version when available.
 
 ## 3. Check for a newer playbook
 
@@ -65,7 +64,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is Anduril running on this machine: `npx t3 serve` in a terminal, the
+- How is Anduril running on this machine: `anduril serve` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the hosted website, the
   desktop app against a local server, the desktop app against a remote server,

@@ -63,7 +63,7 @@ const diagnose = (input: {
   return PreviewBrowserHost.diagnoseLaunchFailure({
     executable: "/home/me/.t3/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
     output: input.output,
-    setupCommand: "sudo t3 browser setup",
+    setupCommand: "sudo anduril browser setup",
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(HostProcess.Platform, input.platform),
@@ -73,6 +73,18 @@ const diagnose = (input: {
 };
 
 describe("diagnoseLaunchFailure", () => {
+  it.effect("explains why setup cannot fix a server running as root", () =>
+    Effect.gen(function* () {
+      const { error } = yield* diagnose({
+        platform: "linux",
+        output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
+        ldd: "",
+        uid: 0,
+      });
+      expect(error?.message).toContain("anduril browser setup");
+      expect(error?.message).toContain("nonroot user");
+    }),
+  );
   it.effect("keeps host setup guidance for a nonroot sandbox failure", () =>
     Effect.gen(function* () {
       const { error } = yield* diagnose({
@@ -81,7 +93,7 @@ describe("diagnoseLaunchFailure", () => {
         ldd: "",
       });
       expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
-      expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
+      expect(error?.message).toContain("Run `sudo anduril browser setup` on the host");
     }),
   );
 
@@ -96,7 +108,7 @@ describe("diagnoseLaunchFailure", () => {
         _tag: "PreviewBrowserLibrariesError",
         libraries: ["libglib-2.0.so.0", "libnss3.so", "libX11.so.6"],
       });
-      expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
+      expect(error?.message).toContain("Run `sudo anduril browser setup` on the host");
     }),
   );
 });

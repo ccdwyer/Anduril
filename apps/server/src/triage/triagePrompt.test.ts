@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 
-import { TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
+import { buildTriageSeedPrompt, TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
 
 it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
   // Older releases fetch the repository playbook.
@@ -13,4 +13,13 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
+});
+
+it("keeps CLI triage on the local installation", () => {
+  const prompt = buildTriageSeedPrompt({
+    contextFilePath: "context.md",
+    entry: { kind: "cli", cliVersion: "1.0.0", launchedAs: "anduril triage" },
+  });
+  assert.include(prompt, "with `anduril triage`");
+  assert.include(prompt, "`anduril serve`");
 });

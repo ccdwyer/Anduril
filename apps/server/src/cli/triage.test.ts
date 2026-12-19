@@ -14,7 +14,9 @@ import { matchAgentAnswer, pickAgent } from "./triage.ts";
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
 async function fixture(commands: ReadonlyArray<string>) {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-triage-"));
+  const root = await NodeFSP.mkdtemp(
+    NodePath.join(await NodeFSP.realpath(NodeOS.tmpdir()), "t3-triage-"),
+  );
   const bin = NodePath.join(root, "bin");
   const record = NodePath.join(root, "launch.json");
   await NodeFSP.mkdir(bin);
@@ -92,6 +94,10 @@ it.live.each([
       expect(
         await NodeFSP.readFile(NodePath.join(launch.cwd, "triage-playbook.md"), "utf8"),
       ).toContain("context.md");
+      const context = await NodeFSP.readFile(NodePath.join(launch.cwd, "context.md"), "utf8");
+      expect(context).toContain("CLI launched as:");
+      expect(context).toContain(cliPath);
+      expect(context).toContain("anduril triage");
     }),
 );
 

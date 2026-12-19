@@ -7,7 +7,11 @@ import * as Path from "effect/Path";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { resolveRootCliCommand, resolveServerInstallation } from "./invocation.ts";
+import {
+  resolveHostCliCommand,
+  resolveRootCliCommand,
+  resolveServerInstallation,
+} from "./invocation.ts";
 
 it.layer(NodeServices.layer)("root CLI commands", (it) => {
   const rootCommand = (input: {
@@ -34,22 +38,32 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     return bin;
   });
 
-  it.effect("keeps a user-installed Node reachable when the command runs under sudo", () =>
+  it.effect.each([".npm/_npx/abc", "pnpm/dlx/abc", ".bun/install/cache/abc"])(
+    "uses the running script from %s without another download",
+    (cache) =>
+      Effect.gen(function* () {
+        const entry = `/home/user/${cache}/node_modules/t3/dist/bin.mjs`;
+        expect(
+          yield* rootCommand({ node: "/opt/node/bin/node", entry, path: yield* pathWithT3 }),
+        ).toBe(`sudo /opt/node/bin/node ${entry} browser setup`);
+      }),
+  );
+
+  it.effect("quotes both source paths and arguments even when sudo resets PATH", () =>
     Effect.gen(function* () {
-      const npx = "/home/theo/.npm/_npx/abc/node_modules/t3/dist/bin.mjs";
-      expect(yield* rootCommand({ node: "/usr/bin/node", entry: npx })).toBe(
-        "sudo npx t3 browser setup",
+      const node = "/opt/Node JS/node";
+      const entry = "/home/Source Tree/apps/server/src/bin.ts";
+      expect(yield* rootCommand({ node, entry, args: ["--base-dir", "/data dir"] })).toBe(
+        `sudo '${node}' '${entry}' browser setup --base-dir '/data dir'`,
       );
-      expect(
-        yield* rootCommand({ node: "/home/theo/.nvm/versions/node/v24/bin/node", entry: npx }),
-      ).toBe('sudo env "PATH=$PATH" npx t3 browser setup');
-      expect(
-        yield* rootCommand({
-          node: "/home/theo/.local/node/bin/node",
-          entry: "/home/theo/.local/lib/node_modules/t3/dist/bin.mjs",
-          path: yield* pathWithT3,
-        }),
-      ).toBe('sudo env "PATH=$PATH" anduril browser setup');
+      const { command } = yield* resolveHostCliCommand("triage").pipe(
+        Effect.provideService(HostProcess.ExecutablePath, node),
+        Effect.provideService(HostProcess.Arguments, [node, entry]),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      );
+      expect(command).toBe(`'${node}' '${entry}' triage`);
     }),
   );
 
@@ -74,11 +88,18 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         `sudo '${shim}' browser setup`,
       );
 
-      // The link the app installs onto PATH leads to its own launcher, so plain `anduril` is right.
+      // Only the unprivileged command can rely on the user's PATH.
       const linked = yield* fs.makeTempDirectoryScoped();
       yield* fs.symlink(shim, path.join(linked, "anduril"));
+      const hint = (search: string) =>
+        resolveHostCliCommand("install").pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, { ...desktop.env, PATH: search }),
+        );
+      expect((yield* hint(linked)).command).toBe("anduril install");
+      expect((yield* hint("")).command).toBe(`'${shim}' install`);
       expect(yield* rootCommand({ ...desktop, path: linked })).toBe(
-        'sudo env "PATH=$PATH" anduril browser setup',
+        `sudo ${linked}/anduril browser setup`,
       );
 
       expect(
@@ -118,11 +139,11 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
           path: path.join(prefix, "bin"),
           env: { T3CODE_NPM_LAUNCHER_PATH: npmLauncher },
         }),
-      ).toBe('sudo env "PATH=$PATH" anduril browser setup');
+      ).toBe("sudo /home/theo/.anduril/runtime/versions/1.0.0/anduril browser setup");
 
       expect(
         yield* rootCommand({ ...desktop, env: { T3CODE_CLI_PATH: path.join(home, "gone") } }),
-      ).toBe('sudo env "PATH=$PATH" anduril browser setup');
+      ).toBe("sudo anduril browser setup");
     }),
   );
 });
@@ -169,7 +190,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped();
-      const prefix = path.join(root, "bunx-tools");
+      const prefix = path.join(yield* fs.realPath(root), "bunx-tools");
       const packageRoot = path.join(prefix, "lib/node_modules/t3");
       const entry = path.join(packageRoot, "dist/bin.mjs");
       const globalBin = path.join(prefix, "bin/t3");
@@ -238,6 +259,13 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         posixLauncherScript(path.join(root, ".anduril/runtime/versions/1.0.0/anduril")),
         { mode: 0o755 },
       );
+      const hint = yield* resolveHostCliCommand("update").pipe(
+        Effect.provideService(HostProcess.ExecutablePath, executable),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.Environment, { PATH: path.join(root, "bin") }),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+      expect(hint.command).toBe("anduril update");
       expect(yield* resolve(executable, path.join(root, "bin"))).toEqual({
         kind: "t3-launcher",
         launcher,
