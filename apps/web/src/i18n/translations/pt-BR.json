@@ -26265,7 +26265,7 @@
   "171d5b7ca2bc0a19": "O servidor foi reiniciado. Um proprietário do projeto pode executar a verificação novamente.",
   "16157df7f4662754": "Esta verificação foi desativada.",
   "200debe76feb3660": "A compilação salva não está disponível aqui. Mantenha a cópia de trabalho neste computador.",
-  "109718c0dcf0ca2f": "Confira se package-lock.json está no Git, se corresponde ao package.json e se o npm consegue baixar os pacotes.",
+  "a20a9c6e4bed0bb4": "Confira se o package-lock.json do repositório corresponde ao package.json. Se o download pelo npm falhou ou excedeu o tempo limite, verifique a conexão e tente novamente.",
   "58de95c855d63583": "Ative sandbox-exec no macOS ou Bubblewrap no Linux.",
   "4c3ae04ff1120cf8": "Restaure o script que falta em package.json.",
   "0faa6ec9c7f3e38e": "O comando excedeu o limite de tempo ou de saída. Desative o modo de observação e reduza os logs.",

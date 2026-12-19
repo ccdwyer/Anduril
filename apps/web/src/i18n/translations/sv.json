@@ -26026,7 +26026,7 @@
   "171d5b7ca2bc0a19": "Servern startades om. En projektägare kan köra kontrollen igen.",
   "16157df7f4662754": "Kontrollen stängdes av.",
   "200debe76feb3660": "Det sparade bygget är inte tillgängligt här. Behåll arbetskopian på den här datorn.",
-  "109718c0dcf0ca2f": "Kontrollera att package-lock.json finns i Git och matchar package.json och att npm kan hämta paketen.",
+  "a20a9c6e4bed0bb4": "Kontrollera att den incheckade filen package-lock.json stämmer överens med package.json. Om hämtningen via npm misslyckades eller tog för lång tid, kontrollera anslutningen och försök igen.",
   "58de95c855d63583": "Aktivera sandbox-exec på macOS eller Bubblewrap på Linux.",
   "4c3ae04ff1120cf8": "Återställ skriptet som saknas i package.json.",
   "0faa6ec9c7f3e38e": "Kommandot överskred tids- eller utdatagränsen. Stäng av bevakningsläget och minska loggningen.",

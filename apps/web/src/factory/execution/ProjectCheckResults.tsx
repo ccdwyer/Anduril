@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectCheck } from "@t3tools/contracts";
+import {
+  retryableProjectCheckStatuses,
+  type EnvironmentId,
+  type ProjectCheck,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
@@ -30,7 +34,7 @@ export function ProjectCheckResults({
     restarted: gt`The server restarted. A project owner can run this check again.`,
     cancelled: gt`This check was turned off.`,
     snapshot: gt`The saved build is unavailable here. Keep the build checkout on this computer.`,
-    restore: gt`Check that package-lock.json is committed and matches package.json, and that npm can download the packages.`,
+    restore: gt`Check that the committed package-lock.json matches package.json. If the npm download failed or timed out, check your connection and try again.`,
     isolation: gt`Enable sandbox-exec on macOS or Bubblewrap on Linux.`,
     missing: gt`Restore the missing script in package.json.`,
     limit: gt`The command exceeded its time or output limit. Turn off watch mode and reduce logging.`,
@@ -92,7 +96,7 @@ export function ProjectCheckResults({
               </pre>
             </details>
           )}
-          {status === "restarted" && isOwner && allowed && (
+          {retryableProjectCheckStatuses.includes(status) && isOwner && allowed && (
             <Button
               size="compact"
               variant="outline"

@@ -459,9 +459,39 @@ describe("ExecutionLedgerStore", () => {
           log: "",
         },
       ]);
-      yield* sql`UPDATE factory_project_checks SET status='restarted'`;
-      assert.lengthOf(yield* retryCheck(sql, m2.candidateId, "test"), 1);
-      assert.lengthOf(yield* retryCheck(sql, m2.candidateId, "test"), 0);
+      const retry = retryCheck(sql, m2.candidateId, "test");
+      for (const status of ["restore", "isolation", "tool", "snapshot", "error", "restarted"]) {
+        yield* sql`UPDATE factory_project_checks SET status=${status}, log='old', changed_json='["old.test.js"]'`;
+        assert.lengthOf(yield* retry, 1, status);
+        assert.deepEqual(yield* readChecks(sql, m2.candidateId), [
+          {
+            script: "test",
+            command: "npm test",
+            head: "head0002",
+            status: "pending",
+            changed: [],
+            log: "",
+          },
+        ]);
+        assert.lengthOf(yield* retry, 0);
+      }
+      for (const status of [
+        "passed",
+        "failed",
+        "missing",
+        "limit",
+        "cancelled",
+        "pending",
+        "running",
+      ]) {
+        yield* sql`UPDATE factory_project_checks SET status=${status}`;
+        assert.lengthOf(yield* retry, 0, status);
+      }
+      yield* sql`UPDATE factory_project_checks SET status='restore'`;
+      yield* sql`UPDATE factory_plugin_project_bindings SET config_json='{"test":false,"lint":true}'`;
+      assert.lengthOf(yield* retry, 0);
+      yield* sql`UPDATE factory_plugin_project_bindings SET enabled=0, config_json='{"test":true}'`;
+      assert.lengthOf(yield* retry, 0);
       assert.deepStrictEqual(m1.sensitivePaths, ["src/auth.ts"]);
       assert.strictEqual(m1.sensitiveClearedBy, "yolo");
       assert.deepStrictEqual(m2.testReport, { passed: 10, failed: 0 });

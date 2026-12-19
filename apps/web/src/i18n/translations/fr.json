@@ -26332,7 +26332,7 @@
   "171d5b7ca2bc0a19": "Le serveur a redémarré. Un propriétaire du projet peut relancer ce contrôle.",
   "16157df7f4662754": "Ce contrôle a été désactivé.",
   "200debe76feb3660": "La version enregistrée est indisponible ici. Conservez sa copie de travail sur cet ordinateur.",
-  "109718c0dcf0ca2f": "Vérifiez que package-lock.json est dans Git, qu’il correspond à package.json et que npm peut télécharger les paquets.",
+  "a20a9c6e4bed0bb4": "Vérifiez que le fichier package-lock.json du dépôt correspond à package.json. Si le téléchargement npm a échoué ou a dépassé le délai imparti, vérifiez votre connexion et réessayez.",
   "58de95c855d63583": "Activez sandbox-exec sur macOS ou Bubblewrap sur Linux.",
   "4c3ae04ff1120cf8": "Rétablissez le script manquant dans package.json.",
   "0faa6ec9c7f3e38e": "La commande a dépassé la durée ou le volume de sortie autorisé. Désactivez le mode surveillance et réduisez la journalisation.",

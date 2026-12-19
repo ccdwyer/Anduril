@@ -24455,7 +24455,7 @@
   "171d5b7ca2bc0a19": "服务器已重启。项目所有者可以重新运行此检查。",
   "16157df7f4662754": "此检查已关闭。",
   "200debe76feb3660": "此处没有已保存的构建。请在此计算机上保留构建的工作副本。",
-  "109718c0dcf0ca2f": "请确认 package-lock.json 已提交且与 package.json 一致，并确保 npm 能下载依赖包。",
+  "a20a9c6e4bed0bb4": "请确认已提交的 package-lock.json 与 package.json 一致。如果 npm 下载失败或超时，请检查网络连接后重试。",
   "58de95c855d63583": "请在 macOS 上启用 sandbox-exec，或在 Linux 上启用 Bubblewrap。",
   "4c3ae04ff1120cf8": "请在 package.json 中恢复缺失的脚本。",
   "0faa6ec9c7f3e38e": "命令超出时间或输出限制。请关闭监听模式并减少日志输出。",

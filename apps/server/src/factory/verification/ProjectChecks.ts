@@ -2,7 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { PROJECT_CHECKS, ProjectCheck, type FactoryCheckScript } from "@t3tools/contracts";
+import {
+  PROJECT_CHECKS,
+  ProjectCheck,
+  retryableProjectCheckStatuses,
+  type FactoryCheckScript,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -175,7 +180,8 @@ export const nextCheck = Effect.fn("ProjectChecks.next")(function* (
 });
 
 export const retryCheck = (sql: SqlClient.SqlClient, id: string, script: FactoryCheckScript) =>
-  sql`UPDATE factory_project_checks SET status='pending' WHERE candidate_id=${id} AND script=${script} AND status='restarted'
+  sql`UPDATE factory_project_checks SET status='pending', log='', changed_json='[]'
+ WHERE candidate_id=${id} AND script=${script} AND status IN ${sql.in(retryableProjectCheckStatuses)}
  AND EXISTS(SELECT 1 FROM factory_candidate_manifests m JOIN factory_plugin_project_bindings b ON b.project_id=m.project_id
  WHERE m.candidate_id=${id} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1 AND b.requires_review=0
  AND json_extract(b.config_json,${"$." + script})=1) RETURNING candidate_id`;
