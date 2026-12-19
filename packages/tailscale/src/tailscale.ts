@@ -687,6 +687,34 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
+/** Only the machine's own root proxy may receive a worker credential. A matching
+ * port alone also matches subpaths, TCP forwards and other Tailscale services. */
+export const readTailscaleRootPort = (name: string, target: string) =>
+  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
+    Effect.map((raw) => {
+      const status = decodeTailscaleServeStatusJson(raw);
+      if (Option.isNone(status)) return "unavailable" as const;
+      const matches: number[] = [];
+      let occupied = false;
+      for (const [key, site] of Object.entries(status.value?.Web ?? {})) {
+        const root = site.Handlers?.["/"];
+        if (!root || !key.startsWith(name + ":")) continue;
+        const port = Number(key.slice(name.length + 1));
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || key !== name + ":" + port)
+          continue;
+        if (
+          root.Proxy &&
+          expandProxy(root.Proxy).replace(/\/$/u, "") === target &&
+          Object.keys(site.Handlers ?? {}).length === 1
+        )
+          matches.push(port);
+        else occupied = true;
+      }
+      if (matches.length === 1) return matches[0]!;
+      return occupied || matches.length ? ("different" as const) : ("missing" as const);
+    }),
+  );
+
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }

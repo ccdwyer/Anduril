@@ -39,6 +39,7 @@ import type {
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
 import { isLocalCoordinator } from "./workerCommand";
 import {
+  checkFleetWorkerAddress,
   drainFleetWorker,
   resumeFleetWorker,
   enrollFleetWorker,
@@ -317,7 +318,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
       ...input,
       allowedProjectIds: [projectId],
     }).finally(refreshFleet);
-    if (result._tag !== "Success") throw new Error("Failed to enroll worker.");
+    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
     const { worker } = result.value;
     if (
       worker.allowedProjectIds?.length !== 1 ||
@@ -342,7 +343,8 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     const result = await reissueFleetWorkerSetup(registry, environmentId, input).finally(
       refreshFleet,
     );
-    if (result._tag !== "Success" || result.value.worker.workerId !== input.workerId)
+    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+    if (result.value.worker.workerId !== input.workerId)
       throw new Error("Worker setup was not reissued.");
     return result.value;
   };
@@ -456,6 +458,13 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           held={workersQuery.data?.health?.held}
           repositoryConfirmed={workersQuery.data?.repositoryConfirmed}
           localWorkerScript={workersQuery.data?.localWorkerScript}
+          workerPairCommand={workersQuery.data?.workerPairCommand}
+          onCheckAddress={async () => {
+            const result = await checkFleetWorkerAddress(registry, environmentId, projectId);
+            return result._tag === "Success"
+              ? (result.value.workerAddress ?? "missing")
+              : "unavailable";
+          }}
           projectCheckLeases={liveScheduler?.projectCheckLeases}
           repository={project?.workspaceRoot}
           key={drawerKey}

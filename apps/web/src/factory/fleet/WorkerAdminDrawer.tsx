@@ -1,5 +1,6 @@
 import {
   LOCAL_COORDINATOR_WORKER_ID,
+  FactoryFleetError,
   NonNegativeInt,
   TrimmedNonEmptyString,
   type EnvironmentId,
@@ -13,6 +14,7 @@ import {
   type FactoryFleetListWorkersResult,
   type FactoryFleetRevokeWorkerInput,
   type FactoryFleetUpdateLabelsInput,
+  type WorkerAddress,
   type WorkerCapability,
   type WorkerDescriptor,
   type WorkerIsolationMode,
@@ -21,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -41,13 +44,15 @@ import {
   type RouteCheckInput,
   type RouteCheckOutcome,
 } from "./RegisterChecks";
-import { focusManualCopy } from "./WorkerCopy";
+import { focusManualCopy, WorkerCopy } from "./WorkerCopy";
 import {
   isLocalCoordinator,
   localWorkerLauncher,
   workerCheckoutCommand,
   workerInstallCommand,
 } from "./workerCommand";
+
+const isFleetError = Schema.is(FactoryFleetError);
 
 export interface WorkerAdminDrawerProps {
   readonly environmentId?: EnvironmentId;
@@ -56,6 +61,8 @@ export interface WorkerAdminDrawerProps {
   readonly expired?: boolean;
   readonly projectId?: ProjectId;
   readonly coordinatorUrl?: string | null;
+  readonly workerPairCommand?: string | undefined;
+  readonly onCheckAddress?: () => Promise<WorkerAddress>;
   readonly localWorkerScript?: string | undefined;
   readonly coordinatorOs?: ExecutionEnvironmentPlatformOs | undefined;
   readonly checkSetup?: FactoryFleetListWorkersResult["checkSetup"];
@@ -224,6 +231,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const url = props.coordinatorUrl ? URL.parse(props.coordinatorUrl) : null;
   const loopback = isLocalCoordinator(url);
   const [onServer, setOnServer] = useState(false);
+  const [connection, setConnection] = useState<WorkerAddress | null>(null);
+  const address = connection && typeof connection !== "string" ? connection.origin : undefined;
+  const guided = loopback && !!props.workerPairCommand && !!props.onCheckAddress;
+  const remote = guided && !onServer;
   const localOs = loopback && props.coordinatorOs;
   const [selectedOs, setOs] = useState<WorkerOs | null>(null);
   const os = selectedOs ?? (localOs === "linux" || localOs === "windows" ? localOs : "macos");
@@ -377,6 +388,19 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     error && typeof error !== "string" ? validateSettings(error.chosen).message : error;
   if (errorMessage === undefined) setError(null);
 
+  const checkConnection = async () => {
+    if (!props.onCheckAddress || mutationsDisabled) return;
+    clearToken();
+    setBusyKey("address");
+    setError(null);
+    setConnection(null);
+    try {
+      setConnection(await props.onCheckAddress());
+    } catch {
+      setConnection("unavailable");
+    }
+    setBusyKey(null);
+  };
   const httpsAdvice = gt`Workers can be added only while this page is open at an https:// address or on the server's own computer, because the command carries a one-time secret. Open this page at the server's HTTPS address, for example its Tailscale Serve address, and add the worker there.`;
   const setupOrigin =
     !url ||
@@ -394,9 +418,15 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     enrolled: FactoryFleetEnrollWorkerResult,
     target: { projectId: ProjectId; os: WorkerOs; distributed: boolean; listed: boolean },
   ) => {
+    const selected = remote && target.distributed ? address : undefined;
+    const localSetup = loopback && !selected;
+    const origin = selected ?? setupOrigin;
     const { enrollmentToken: code, setupExpiresAtMs, worker, credentialId } = enrolled;
     if (
-      !setupOrigin ||
+      !origin ||
+      (selected &&
+        (enrolled.verifiedWorkerAddress !== selected ||
+          URL.parse(selected)?.protocol !== "https:")) ||
       !setupExpiresAtMs ||
       setupExpiresAtMs <= Date.now() + (props.serverOffsetMs ?? 0) ||
       !/^fws1_[A-Za-z0-9_-]{43}$/.test(code) ||
@@ -406,16 +436,16 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       throw new Error("Invalid worker setup receipt.");
     const payload = Base64Url.encode(
       JSON.stringify({
-        origin: setupOrigin,
+        origin,
         projectId: target.projectId,
         workerId: worker.workerId,
         code,
-        ...(target.distributed && loopback ? { repository: props.repository } : {}),
+        ...(target.distributed && localSetup ? { repository: props.repository } : {}),
         ...(!target.distributed ? { agent: true } : {}),
       }),
     );
     const script = enrolled.localWorkerScript ?? "";
-    const local = loopback ? localWorkerLauncher(target.os, script) : undefined;
+    const local = localSetup ? localWorkerLauncher(target.os, script) : undefined;
     // Earlier source servers advertised downloads only through their local launcher.
     const installer =
       target.os !== "windows" &&
@@ -423,10 +453,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       !local &&
       (enrolled.workerInstallerAvailable ??
         (!loopback && !!localWorkerLauncher(target.os, script)));
-    const here = loopback && target.distributed && (!!local || installer);
+    const here = localSetup && target.distributed && (!!local || installer);
     const command =
       (installer
-        ? workerInstallCommand(setupOrigin, payload)
+        ? workerInstallCommand(origin, payload)
         : workerCheckoutCommand(
             target.os,
             local ?? "scripts/factory/distributed/worker.mjs",
@@ -464,6 +494,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       setError(httpsAdvice);
       return;
     }
+    if (remote && distributed && !address) return;
     const { capabilities } = validateSettings(chosen);
     if (!capabilities) {
       setError({ chosen });
@@ -476,6 +507,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     try {
       const enrolled = await onEnrollWorker({
         oneTimeSetup: true,
+        ...(remote && distributed && address ? { expectedWorkerAddress: address } : {}),
         ...(os !== "windows" ? { useCoordinatorCheckout: true } : {}),
         allowedProjectIds: [projectId],
         hostName: TrimmedNonEmptyString.make(trimmedHost),
@@ -499,10 +531,15 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         if (chosen) setCapabilitiesRaw(capabilities.join(", "));
       }
       setHostName("");
-    } catch {
-      setError(
-        gt`Enrollment was not confirmed. Refresh the fleet and remove any incomplete enrollment for this worker before retrying.`,
-      );
+    } catch (cause) {
+      if (remote && distributed && isFleetError(cause) && cause.workerAddressProblem) {
+        setConnection(cause.workerAddressProblem);
+      } else {
+        if (remote && distributed) setConnection(null);
+        setError(
+          gt`Enrollment was not confirmed. Refresh the fleet and remove any incomplete enrollment for this worker before retrying.`,
+        );
+      }
     }
     setBusyKey(null);
   };
@@ -519,9 +556,12 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     }
     setError(null);
     clearToken();
+    const needsAddress = remote && worker.labels.dispatch === "distributed";
+    if (needsAddress && !address) return;
     setBusyKey(`reissue:${worker.workerId}`);
     try {
       const reissued = await onReissueSetup({
+        ...(needsAddress && address ? { expectedWorkerAddress: address } : {}),
         workerId: worker.workerId,
         ...(worker.os !== "windows" ? { useCoordinatorCheckout: true } : {}),
       });
@@ -533,8 +573,13 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           listed: true,
         });
       else setError(notReissued);
-    } catch {
-      setError(notReissued);
+    } catch (cause) {
+      if (needsAddress && isFleetError(cause) && cause.workerAddressProblem) {
+        setConnection(cause.workerAddressProblem);
+      } else {
+        if (needsAddress) setConnection(null);
+        setError(notReissued);
+      }
     }
     setBusyKey(null);
   };
@@ -670,7 +715,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       variant={needsManifest ? "outline" : "default"}
       type="button"
       data-testid="enroll-submit-button"
-      disabled={!onEnrollWorker || mutationsDisabled}
+      disabled={!onEnrollWorker || mutationsDisabled || (remote && distributed && !address)}
       onClick={(event) => void handleEnroll(event.currentTarget)}
     >
       {busyKey === "enroll"
@@ -867,7 +912,54 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 {props.projectId && !distributed && (
                   <p className="text-muted-foreground">{gt`The setup command only saves credentials. Start your interactive agent with the private settings file shown in the terminal.`}</p>
                 )}
-                {loopback ? (
+                {guided && distributed ? (
+                  !onServer && (
+                    <div className="space-y-2 rounded-md border border-border bg-background p-3">
+                      <h4 className="font-medium">{gt`Set up another computer`}</h4>
+                      <p>{gt`Connect both computers to the same Tailscale network. Run this command in a terminal on this computer to give the server a private address that stays on after restarts.`}</p>
+                      <div>
+                        <WorkerCopy text={props.workerPairCommand!} />
+                      </div>
+                      <p className="text-muted-foreground">{gt`Keep the sign-in link private. It’s for a phone or browser. Stay in this tab to set up the worker.`}</p>
+                      <details className="text-muted-foreground">
+                        <summary className="cursor-pointer">{gt`How to remove the address`}</summary>
+                        {address ? (
+                          <code className="select-all break-all">
+                            {`tailscale serve --https=${new URL(address).port || "443"} --set-path=/ off`}
+                          </code>
+                        ) : (
+                          gt`When the command creates an address, it also prints the command to remove it.`
+                        )}
+                      </details>
+                      <Button
+                        type="button"
+                        size="sm-multiline"
+                        variant={address ? "outline" : "default"}
+                        disabled={mutationsDisabled}
+                        onClick={() => void checkConnection()}
+                      >
+                        {busyKey === "address" ? gt`Checking…` : gt`Check connection`}
+                      </Button>
+                      {connection && (
+                        <p role="status" className="break-words">
+                          {typeof connection !== "string" ? (
+                            <code>{connection.origin}</code>
+                          ) : connection === "policy" ? (
+                            gt`Your organization blocks remote access. Ask your administrator for help.`
+                          ) : connection === "disabled" ? (
+                            gt`Ask your Tailscale administrator to enable MagicDNS and HTTPS certificates.`
+                          ) : connection === "different" ? (
+                            gt`This address doesn’t match this server. Ask the server owner to check the address in Tailscale.`
+                          ) : connection === "missing" ? (
+                            gt`No address yet. Run the command above, then check again.`
+                          ) : (
+                            gt`Tailscale isn’t ready. Install it and sign in on this computer.`
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )
+                ) : loopback ? (
                   <p className="text-muted-foreground">
                     {gt`This command only works on the coordinator machine. To add another machine, open Factory over HTTPS.`}
                   </p>
@@ -883,7 +975,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                         type="checkbox"
                         data-testid="enroll-on-server-checkbox"
                         checked={onServer}
-                        onChange={(event) => setOnServer(event.target.checked)}
+                        onChange={(event) => {
+                          clearToken();
+                          setConnection(null);
+                          setOnServer(event.target.checked);
+                        }}
                       />
                       {gt`Run this worker on the server's own computer`}
                     </label>
@@ -938,7 +1034,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           key={tag}
                           size="sm-multiline"
                           type="button"
-                          disabled={!onEnrollWorker || mutationsDisabled}
+                          disabled={
+                            !onEnrollWorker ||
+                            mutationsDisabled ||
+                            (remote && distributed && !address)
+                          }
                           onClick={(event) => void handleEnroll(event.currentTarget, tag)}
                         >
                           <span>
@@ -1140,7 +1240,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                               type="button"
                               data-testid={`worker-reissue-button-${worker.workerId}`}
                               aria-label={gt`Show a new command` + " · " + identity}
-                              disabled={mutationsDisabled}
+                              disabled={
+                                mutationsDisabled ||
+                                (remote && worker.labels.dispatch === "distributed" && !address)
+                              }
                               onClick={() => void handleReissueSetup(worker)}
                             >
                               {busyKey === `reissue:${worker.workerId}`

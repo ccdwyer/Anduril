@@ -1,7 +1,16 @@
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { FetchHttpClient } from "effect/http";
+import { ServerConfig } from "../../../config.ts";
+import { ServerEnvironment } from "../../../environment/ServerEnvironment.ts";
+import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   FactoryFleetEnrollWorkerInput,
   FactoryFleetEnrollWorkerResult,
   FactoryAttemptId,
@@ -764,4 +773,159 @@ it.effect("tells a check registrar whether the project repository is confirmed",
     assert.strictEqual(yield* confirmed({ beta: "/srv/beta" }), false);
     assert.strictEqual(yield* confirmed({ alpha: "/srv/alpha" }), true);
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "checks only this server's private address on demand and rechecks before every code",
+  () =>
+    Effect.gen(function* () {
+      yield* runFleetMigrations();
+      yield* runRolesMigrations();
+      const roles = yield* ProjectRoleStore.ProjectRoleStore;
+      const rpc = yield* FleetRegistryRpc.FleetRegistryRpc;
+      const projectId = ProjectId.make("shop");
+      const actorId = SteeringAuthorId.make("operator");
+      const session = { subject: "operator", scopes: [AuthOrchestrationOperateScope] };
+      yield* roles.registerPrincipal({
+        actorId,
+        subject: session.subject,
+        displayName: "Operator",
+      });
+      yield* roles.setRole({ projectId, actorId, role: "operator" });
+      const name = "shop.example.ts.net";
+      const expectedWorkerAddress = "https://" + name + ":9443";
+      const self = { DNSName: name + ".", CapMap: { https: null } };
+      let status: object = { BackendState: "NeedsLogin" };
+      let routes: object = {};
+      let id = "wrong";
+      let calls = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
+        const read = command.args[0] === "status";
+        assert.deepEqual(command.args, read ? ["status", "--json"] : ["serve", "status", "--json"]);
+        calls++;
+        return Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            stdout: Stream.make(new TextEncoder().encode(JSON.stringify(read ? status : routes))),
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        );
+      });
+      const config = yield* ServerConfig;
+      yield* Effect.gen(function* () {
+        const check = rpc
+          .listWorkers({ projectId, checkWorkerAddress: true }, session)
+          .pipe(Effect.map((result) => result.workerAddress));
+        const normal = yield* rpc.listWorkers({ projectId, useCoordinatorCheckout: true }, session);
+        assert.include(normal.workerPairCommand ?? "", "--base-dir");
+        assert.isUndefined(normal.workerAddress);
+        assert.isTrue(
+          yield* Effect.isFailure(
+            rpc.listWorkers({ projectId, checkWorkerAddress: true }, { ...session, scopes: [] }),
+          ),
+        );
+        assert.isTrue(
+          yield* Effect.isFailure(
+            rpc.listWorkers(
+              { projectId: ProjectId.make("other"), checkWorkerAddress: true },
+              session,
+            ),
+          ),
+        );
+        assert.equal(
+          yield* check.pipe(
+            Effect.provide(
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Fixture",
+                limits: { clients: ["local-browser"] },
+              }),
+            ),
+          ),
+          "policy",
+        );
+        assert.equal(calls, 0);
+        assert.equal(yield* check, "unavailable");
+        status = { BackendState: "Running", Self: { ...self, CapMap: {} } };
+        assert.equal(yield* check, "disabled");
+        status = { BackendState: "Running", Self: { CapMap: { https: null } } };
+        assert.equal(yield* check, "disabled");
+        status = { BackendState: "Running", Self: self };
+        assert.equal(yield* check, "missing");
+        const route = (proxy: string, mount = "/") => ({
+          Web: {
+            ["other.example.ts.net:443"]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4100" } } },
+            [name + ":9443"]: { Handlers: { [mount]: { Proxy: proxy } } },
+          },
+        });
+        routes = route("http://127.0.0.1:4100", "/sub");
+        assert.equal(yield* check, "missing");
+        routes = route("http://127.0.0.1:4101");
+        assert.equal(yield* check, "different");
+        routes = route("http://127.0.0.1:4100");
+        assert.equal(yield* check, "different");
+        const request = yield* decodeEnrollment({
+          oneTimeSetup: true,
+          hostName: "desk",
+          os: "macos",
+          labels: { dispatch: "distributed" },
+          allowedProjectIds: [projectId],
+          capabilities: ["node.build"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 1,
+          expectedWorkerAddress,
+        });
+        assert.isTrue(yield* Effect.isFailure(rpc.enrollWorker(request, session)));
+        assert.lengthOf((yield* rpc.listWorkers({ projectId }, session)).workers, 0);
+        id = "shop";
+        assert.deepEqual(yield* check, { origin: expectedWorkerAddress });
+        const issued = yield* rpc.enrollWorker(request, session);
+        assert.equal(issued.verifiedWorkerAddress, expectedWorkerAddress);
+        const replacement = { workerId: issued.worker.workerId, expectedWorkerAddress };
+        id = "wrong";
+        assert.isTrue(yield* Effect.isFailure(rpc.reissueWorkerSetup(replacement, session)));
+        id = "shop";
+        assert.equal(
+          (yield* rpc.reissueWorkerSetup(replacement, session)).verifiedWorkerAddress,
+          expectedWorkerAddress,
+        );
+      }).pipe(
+        Effect.provideService(ServerConfig, { ...config, port: 4100 }),
+        Effect.provideService(ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("shop")),
+          getDescriptor: Effect.die("unexpected"),
+        }),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FetchHttpClient.Fetch, async (input) => {
+          assert.equal(String(input), expectedWorkerAddress + "/.well-known/t3/environment");
+          return Response.json({
+            environmentId: id,
+            label: "Shop",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.1",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            capabilities: { repositoryIdentity: true },
+          });
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makeTestLayer(),
+          ManagedPolicy.layerTest(),
+          FetchHttpClient.layer,
+          ServerConfig.layerTest(".", { prefix: "worker-address-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
 );
