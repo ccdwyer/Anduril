@@ -39,6 +39,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
   serverVersion: Schema.optional(Schema.String),
   // Whether `pair --first-owner` may mint a link that claims Factory; absent from older servers.
   firstOwner: Schema.optional(FirstOwnerSetup),
+  ownerRecovery: Schema.optional(Schema.Literal(true)),
   // The managed policy this server loaded at startup, null for none; absent from older servers.
   managedPolicy: Schema.optional(
     Schema.NullOr(
@@ -99,7 +100,7 @@ export const makePersistedServerRuntimeState = (input: {
     startedAt: DateTime.formatIso(now),
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
     serverVersion: packageJson.version,
-    ...(input.firstOwner ? { firstOwner: input.firstOwner } : {}),
+    ...(input.firstOwner ? { firstOwner: input.firstOwner, ownerRecovery: true as const } : {}),
     ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
   }));
 

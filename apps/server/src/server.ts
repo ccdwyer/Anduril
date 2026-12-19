@@ -1022,6 +1022,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerHttp.layerFactoryEOpsRoutes,
       ServerHttp.layerFactoryLiveViewingRoutes,
       ServerHttp.layerFactoryMemberRoutes,
+      ServerHttp.layerOwnerRecovery,
       ServerHttp.layerComputerSetupRoute,
       ServerHttp.layerTeamRequestsRoute.pipe(
         Layer.provide(TeamRequests.layer),
