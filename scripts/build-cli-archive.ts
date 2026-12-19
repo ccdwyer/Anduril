@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Runtime archives must run without host Node, npm, or compilers. */
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { cliExecutableName } from "@t3tools/contracts/appIdentity";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -611,7 +611,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const path = yield* Path.Path;
   const repoRoot = yield* RepoRoot;
   const serverDir = path.join(repoRoot, "apps/server");
-  const executableName = input.platform === "win" ? `${APP_CLI_NAME}.exe` : APP_CLI_NAME;
+  const executableName = cliExecutableName(input.platform === "win" ? "win32" : input.platform);
   // tsdown suffixes cross-built executables; prefer the exact target over the plain host build.
   const targetKey = `${input.platform === "mac" ? "darwin" : input.platform}-${input.arch}`;
   const targetExecutable = path.join(

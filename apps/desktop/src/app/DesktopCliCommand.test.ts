@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { cliExecutableName } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -384,7 +385,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         for (const id of ["sha256-old", "sha256-new"]) {
           yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
           yield* fs.writeFileString(
-            path.join(runtimes, id, "t3"),
+            path.join(runtimes, id, cliExecutableName("linux")),
             `#!/bin/sh\necho "$0 $* via $ANDURIL_CLI_PATH"\n`,
             { mode: 0o755 },
           );
@@ -394,7 +395,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
         // Pruning spares a runtime only while a process names its real folder.
         expect(runT3().stdout).toBe(
-          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
+          `${path.join(yield* fs.realPath(runtimes), "sha256-new", cliExecutableName("linux"))} --version via ${installed}\n`,
         );
 
         const theirs = path.join(linuxHome, "bin", "anduril");
