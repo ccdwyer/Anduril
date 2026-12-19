@@ -1626,6 +1626,34 @@ it.each([
   },
 );
 
+it("offers the isolated second review only with a priced Claude model", async () => {
+  setup();
+  state.workflowVersion = 1;
+  state.defaultModel = { providerFamily: "claude", model: "claude-opus-5-5", source: "server" };
+  state.modelChoices = ["claude-opus-5-5", "claude-sonnet-4-6", "unpriced", "unavailable"].map(
+    (model) => ({
+      providerFamily: "claude",
+      model,
+      label: model,
+      priced: model !== "unpriced",
+      canReview: model !== "unavailable",
+      efforts: [{ id: "high", label: "High", isDefault: true }],
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  const toggle = screen.getByLabelText("Ask another model to review each build");
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  const picker = screen.getByLabelText("Review model");
+  await expect.element(picker).toHaveValue("claude-sonnet-4-6");
+  expect((picker.element() as HTMLSelectElement).options.length).toBe(2);
+  await expect.element(screen.getByText(/a second look from another Claude model/i)).toBeVisible();
+  await userEvent.selectOptions(picker, "claude-opus-5-5");
+  await expect.element(screen.getByText(/independent view/)).toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(picker).not.toBeInTheDocument();
+});
+
 it("lets an owner pick a priced default model, and retry when the save fails", async () => {
   setup();
   state.defaultModel = { providerFamily: "codex", model: "gpt-6.3-astra", source: "server" };

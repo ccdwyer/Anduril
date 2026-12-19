@@ -1,3 +1,4 @@
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 // oxlint-disable effecttsgo/node-builtin-import -- Test builds real temporary git repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -611,7 +612,7 @@ it.effect(
       const definition = createIntakeWorkflow(ProjectId.make("p"));
       const store = makeFakeWorkflowDefinitionStore();
       const published = store.seedPublished(definition);
-      const attempt = (nodes: typeof definition.nodes) =>
+      const attempt = (nodes: typeof definition.nodes, graph = definition) =>
         admitFeature(sql, {
           featureId: "f",
           key: "k",
@@ -622,7 +623,7 @@ it.effect(
           selected: true,
           repoPath: dir,
           baseBranch: "main",
-          published: { ...published, definition: { ...definition, nodes } },
+          published: { ...published, definition: { ...graph, nodes } },
         });
       const [build, review] = definition.nodes;
       if (!build || !review || review.kind !== "approval_gate")
@@ -636,6 +637,15 @@ it.effect(
       const raw = yield* decodeBody(draft!.content_json);
       const canonical = yield* encodeCanonical(canonicalizeJsonValue(raw));
       yield* sql`UPDATE factory_ideation_versions SET content_sha256=${sha256Hex(canonical)}`;
+      const reviewed = reviewStarter(definition.projectId, definition.version, {
+        model: "claude-opus-4-6",
+        effort: "high",
+      });
+      assert.strictEqual(
+        (yield* Effect.flip(attempt(reviewed.nodes, reviewed))).message,
+        FEATURE_WAIT,
+      );
+      assert.strictEqual((yield* Effect.flip(attempt(reviewed.nodes))).reason, "invalid_input");
       assert.strictEqual((yield* Effect.flip(attempt(definition.nodes))).message, FEATURE_WAIT);
       assert.lengthOf(
         yield* sql`SELECT feature_id FROM factory_feature_runs WHERE feature_id='f'`,

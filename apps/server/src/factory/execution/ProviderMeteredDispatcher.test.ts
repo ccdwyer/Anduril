@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
+import { reviewInput } from "./ReviewOutcome.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import {
@@ -857,7 +858,12 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
           Layer.mergeAll(
             ledger,
             makeMockBudgetLayer(state),
-            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, withCrash),
+            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+              opinion: withCrash,
+              dispatchTurn: () => Effect.die("Review reached the ordinary transport"),
+              findReservation: () => Effect.die("Unexpected provider lookup"),
+              readAcceptedTurn: () => Effect.die("Opinion has no session"),
+            }),
           ),
         ),
       );
@@ -868,8 +874,8 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             projectId: ProjectId.make("proj"),
             requestId: FactoryRequestId.make("req"),
             correlationId: "corr",
-            nodeId: "opinion",
-            stepId: "opinion",
+            nodeId: "factory-second-review",
+            stepId: "factory-second-review",
             attemptId: id,
             providerFamily: "claude",
             model: "claude-sonnet-4-6",
@@ -3874,6 +3880,18 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             },
             outputs: {},
           };
+          const reserved = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({
+              ...context,
+              node: {
+                kind: "step",
+                nodeId: "factory-second-review",
+                role: "reviewer",
+                label: "Rename",
+              } as never,
+            }),
+          );
+          assert.include(reserved.message, "Turn off the second review");
           const missingValue = yield* Effect.flip(
             dispatcher.makeInterpreterStepHook(hookOptions)({ ...context, input: {} }),
           );
@@ -4583,6 +4601,28 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             assert.match(buildId, new RegExp(`^build:${headSha.slice(0, 12)}:[0-9a-f]{12}$`));
           }
 
+          if (Option.isSome(manifestOpt)) {
+            const candidate = manifestOpt.value;
+            const live = NodePath.join(candidate.workspacePath, "index.html");
+            const previous = NodeFS.readFileSync(live);
+            try {
+              NodeFS.writeFileSync(live, "uncommitted decoy");
+              const input = yield* reviewInput(repoPath, candidate, context.input);
+              assert.isString(input);
+              assert.include(input, "Display the approved banner");
+              assert.include(input, "index.html");
+              assert.notInclude(input, "uncommitted decoy");
+              assert.isNull(
+                yield* reviewInput(repoPath, candidate, { acceptedCriteria: ["x".repeat(65536)] }),
+              );
+            } finally {
+              NodeFS.writeFileSync(live, previous);
+            }
+            assert.deepStrictEqual(
+              yield* store.getLatestCandidateManifest("corr-auto-lease"),
+              manifestOpt,
+            );
+          }
           // Glue 2: Auto-acquired lease was cleanly released after finalization!
           const activeAfter = yield* leases.listLeases({
             projectId: ProjectId.make("proj-glue-1"),

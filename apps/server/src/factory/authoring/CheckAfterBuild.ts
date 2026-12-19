@@ -1,3 +1,4 @@
+import { REVIEW_NODE_ID, REVIEW_EDIT_WARNING } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   type FactoryFleetCheckAfterBuild,
   type FactoryFleetRegisterCheckResult,
@@ -90,6 +91,10 @@ export const runCheckAfterBuild = Effect.fn("CheckAfterBuild.run")(function* (
   for (const summary of active) {
     const { workflowId, latestVersion } = summary;
     const { record } = yield* authoring.getDefinition({ projectId, workflowId }, session);
+    if (record.definition.nodes.some((n) => n.nodeId === REVIEW_NODE_ID)) {
+      skipped.push(`${summary.name ?? workflowId}. ${REVIEW_EDIT_WARNING}`);
+      continue;
+    }
     const definition = withCheckAfterBuild(record.definition, check);
     if (!definition) {
       if (!record.definition.nodes.some(isBuild))

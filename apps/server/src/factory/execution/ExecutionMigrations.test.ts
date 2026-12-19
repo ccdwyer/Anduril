@@ -57,11 +57,13 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_project_admissions`;
       yield* sql`DROP TABLE factory_project_results`;
       yield* sql`DROP TABLE factory_project_judgments`;
+      yield* sql`DROP TABLE factory_second_reviews`;
       yield* sql`DROP TABLE factory_project_checks`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=33`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), [
         [33, "ProjectChecks"],
         [34, "ProjectJudgment"],
+        [35, "SecondReviews"],
       ]);
       assert.deepEqual(yield* sql`SELECT * FROM factory_project_checks`, []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -117,6 +119,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_project_admissions`;
           yield* sql`DROP TABLE factory_project_results`;
           yield* sql`DROP TABLE factory_project_judgments`;
+          yield* sql`DROP TABLE factory_second_reviews`;
           yield* sql`DROP TABLE factory_project_checks`;
           yield* sql`DROP TABLE factory_model_prices`;
           yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
@@ -157,6 +160,7 @@ describe("ExecutionMigrations", () => {
             [32, "LocalDelivery"],
             [33, "ProjectChecks"],
             [34, "ProjectJudgment"],
+            [35, "SecondReviews"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -271,6 +275,7 @@ describe("ExecutionMigrations", () => {
           [32, "LocalDelivery"],
           [33, "ProjectChecks"],
           [34, "ProjectJudgment"],
+          [35, "SecondReviews"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -306,6 +311,7 @@ describe("ExecutionMigrations", () => {
             "factory_project_results",
             "factory_repair_findings",
             "factory_revert_operations",
+            "factory_second_reviews",
             "factory_verify_head_runs",
           ],
         );

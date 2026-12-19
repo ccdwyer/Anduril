@@ -11,6 +11,7 @@ import {
   type FactoryRolesWhoamiInput,
   type FactoryRolesWhoamiResult,
 } from "@t3tools/contracts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -81,6 +82,7 @@ const make = Effect.gen(function* () {
   const checkProofStorage = yield* makeProofStorageCheck;
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
+  const settings = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
   const providers = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
   const server = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
   const desktopHost = server?.mode === "desktop";
@@ -261,6 +263,7 @@ const make = Effect.gen(function* () {
         providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
         projectProducts?.choice,
         mobileVerifierBindings.length > 0,
+        settings,
       );
       const browserReady =
         projectProducts?.choice !== "phone" &&
@@ -292,7 +295,8 @@ const make = Effect.gen(function* () {
         .findSubmitter(input.projectId, members)
         .pipe(Effect.orElseSucceed(() => undefined));
       // Owners choose models and server administrators maintain their rates.
-      const { defaultModel, modelChoices, defaultModelProblem, ...shared } = readiness;
+      const { secondReview, defaultModel, modelChoices, defaultModelProblem, ...shared } =
+        readiness;
       const phoneChecksCommands: { android?: string; ios?: string } = {};
       if (session.scopes.includes(AuthEnvironmentMaintainScope)) {
         for (const platform of ["android", "ios"] as const) {
@@ -325,6 +329,7 @@ const make = Effect.gen(function* () {
             ? { webChecksCommand: server.webChecksCommand, webChecksOptIn: true }
             : {}),
           ...(browserReady === undefined ? {} : { browserReady }),
+          ...(choosesModel && secondReview ? { secondReview } : {}),
           ...(choosesModel && defaultModel ? { defaultModel } : {}),
           ...(choosesModel && modelChoices ? { modelChoices } : {}),
           ...(choosesModel && defaultModelProblem ? { defaultModelProblem } : {}),

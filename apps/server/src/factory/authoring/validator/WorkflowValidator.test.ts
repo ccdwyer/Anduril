@@ -1,3 +1,4 @@
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type ProjectAccessAction,
@@ -828,3 +829,25 @@ describe("WorkflowValidator (D-5)", () => {
       }).pipe(Effect.provide(WorkflowValidator.layer)),
   );
 });
+
+it.effect("reserves the isolated review node across edits, regardless of its label", () =>
+  Effect.gen(function* () {
+    const validator = yield* WorkflowValidatorPort;
+    const starter = reviewStarter(PROJECT_A, 1, { model: "claude-sonnet-4-6", effort: "high" });
+    const validate = (definition: WorkflowDefinitionV1) =>
+      validator.validate({ definition, actorPermissions: ["author_workflow", "publish_workflow"] });
+    assert.isTrue((yield* validate(starter)).valid);
+    const edited = yield* validate({
+      ...starter,
+      nodes: starter.nodes.map((n, i) => (i === 1 ? { ...n, label: "Different label" } : n)),
+    });
+    assert.include(
+      edited.issues.map((i) => i.message),
+      "Turn off the second review before customizing this workflow.",
+    );
+    const custom = JSON.parse(
+      JSON.stringify(starter).replaceAll("factory-second-review", "ordinary"),
+    ) as WorkflowDefinitionV1;
+    assert.isTrue((yield* validate(custom)).valid);
+  }).pipe(Effect.provide(makeValidatorLayer().layer)),
+);

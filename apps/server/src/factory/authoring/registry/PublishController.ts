@@ -1,3 +1,4 @@
+import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   type DryRunId,
   FactoryAuthoringError,
@@ -528,6 +529,30 @@ const make = Effect.gen(function* () {
           );
         }
 
+        const active = Option.getOrNull(activeInTxOpt)?.definition;
+        const wasReviewed = active && starterReview(active, canonicalDefinitionSha256);
+        const reviewChange =
+          !!input.reviewStarterVersion ||
+          !!wasReviewed ||
+          !!starterReview(draft.definition, canonicalDefinitionSha256);
+        if (reviewChange) {
+          const caller = yield* acl.getCallerEditorAccess(session, input.projectId);
+          if (!caller.roles.includes("owner"))
+            return yield* new FactoryAuthoringError({
+              reason: "authoring_forbidden",
+              message: "Only a project owner can change the second review.",
+            });
+          if (
+            input.reviewStarterVersion &&
+            (active?.version !== input.reviewStarterVersion ||
+              wasReviewed === undefined ||
+              starterReview(draft.definition, canonicalDefinitionSha256) === undefined)
+          )
+            return yield* new FactoryAuthoringError({
+              reason: "draft_conflict",
+              message: "The workflow changed. Your request was blocked.",
+            });
+        }
         yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,

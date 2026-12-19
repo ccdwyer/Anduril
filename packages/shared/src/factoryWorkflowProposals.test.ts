@@ -62,7 +62,11 @@ it("recognizes only the entire published starter with an explicit Claude review 
   const digest = (definition: WorkflowDefinitionV1) => JSON.stringify(definition);
   const pin = { model: "claude-sonnet-4-6", effort: "high" };
   const definition = reviewStarter(projectId, 7, pin);
-  expect(definition.nodes.map((n) => n.nodeId)).toEqual(["build", "opinion", "review"]);
+  expect(definition.nodes.map((n) => n.nodeId)).toEqual([
+    "build",
+    "factory-second-review",
+    "review",
+  ]);
   expect(definition.nodes[1]?.extensions).toEqual({
     providerFamily: "claude",
     model: pin.model,

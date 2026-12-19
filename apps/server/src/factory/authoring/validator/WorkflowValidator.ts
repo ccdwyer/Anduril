@@ -1,3 +1,9 @@
+import {
+  REVIEW_NODE_ID,
+  REVIEW_EDIT_WARNING,
+  starterReview,
+} from "@t3tools/shared/factoryWorkflowProposals";
+import { canonicalDefinitionSha256 } from "../registry/CanonicalSerializer.ts";
 import { routeIssues, validateBranchExpressionSyntax } from "../../interpreter/BranchRouting.ts";
 import { STRICT_ROLE_STRENGTH as ROLE_STRENGTH } from "../../roles/GatePolicy.ts";
 import {
@@ -222,6 +228,16 @@ const makeWorkflowValidator = Effect.gen(function* () {
   )(function* (input) {
     const { definition, actorPermissions, baseDefinition } = input;
     const issues: Array<WorkflowValidationIssue> = [];
+    if (
+      definition.nodes.some((n) => n.nodeId === REVIEW_NODE_ID) &&
+      !starterReview(definition, canonicalDefinitionSha256)
+    )
+      issues.push({
+        severity: "error",
+        code: "invalid_node_config",
+        nodeId: REVIEW_NODE_ID,
+        message: REVIEW_EDIT_WARNING,
+      });
     const nodesById = new Map<WorkflowNodeId, WorkflowGraphNode>();
     const seenEdgeIds = new Set<string>();
 

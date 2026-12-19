@@ -1,3 +1,4 @@
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   AuthOrchestrationReadScope,
   FactoryAuthoringError,
@@ -207,6 +208,22 @@ it.effect("keeps earlier publications and continues past a running feature", () 
     assert.include(
       result.skipped ?? "",
       "has features running. Its draft with the check is open in the Designer",
+    );
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("skips the second-review starter before opening a check draft", () =>
+  Effect.gen(function* () {
+    yield* runAuthoringMigrations();
+    const rpc = yield* DRpcGateway;
+    const definition = reviewStarter(PROJECT, 1, { model: "claude-sonnet-4-6", effort: "high" });
+    yield* publish(definition);
+    const result = yield* runCheckAfterBuild(rpc, ADMIN, PROJECT, check(1, "a"));
+    assert.include(result.skipped ?? "", "Turn off the second review");
+    assert.lengthOf(
+      (yield* rpc.listDrafts({ projectId: PROJECT, workflowId: definition.workflowId }, ADMIN))
+        .drafts,
+      1,
     );
   }).pipe(Effect.provide(testLayer())),
 );

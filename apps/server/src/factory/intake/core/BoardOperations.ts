@@ -325,7 +325,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       (SELECT d.action FROM factory_steering_decisions d WHERE ${release} AND ${currentDecision}
         AND d.state='closed' AND d.action IN ('approve','reject')) AS releaseAction,
       CASE WHEN resume.status='failed' THEN resume.completed_at_ms END AS approvalResumeFailedAtMs,
-      CASE WHEN ${dispatchError} IS NOT NULL AND c.intent_revision=${revision}
+      CASE WHEN ${dispatchError} GLOB '*Check the second review in Project setup.' THEN 'second_review'
+        WHEN ${dispatchError} IS NOT NULL AND c.intent_revision=${revision}
         AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')
         THEN (SELECT CASE WHEN d.debit_pending=1 THEN 'debit_pending' ELSE 'outcome_unknown' END
           FROM factory_dispatch_outbox d WHERE d.correlation_id=c.correlation_id

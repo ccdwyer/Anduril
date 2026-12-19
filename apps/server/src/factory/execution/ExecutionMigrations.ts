@@ -677,6 +677,13 @@ const FACTORY_EXECUTION_MIGRATIONS = {
       at_ms INTEGER NOT NULL, criteria TEXT NOT NULL
     )`;
   }),
+  "35_SecondReviews": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_second_reviews (
+ run_id TEXT NOT NULL,node_id TEXT NOT NULL,attempt_id TEXT NOT NULL,head_sha TEXT NOT NULL,
+ candidate_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('opinion','skipped','failed','unknown')),
+ text TEXT NOT NULL CHECK(length(text)<=8000), PRIMARY KEY(run_id,node_id,attempt_id,head_sha))`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

@@ -147,6 +147,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
   projectId: ProjectId;
   actorId: string;
   savedDraft?: WorkflowDraftRecord | null;
+  change?: { baseVersion: number; pin: ReviewPin | null };
   digest: (definition: WorkflowDefinitionV1) => Sha256Hex;
   validate: (
     input: FactoryAuthoringValidateDefinitionInput,
@@ -158,11 +159,14 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
   ) => Effect.Effect<DryRunReport, E>;
 }) {
   const { projectId, actorId, digest } = options;
-  const definition = createIntakeWorkflow(projectId);
+  const baseVersion = options.change?.baseVersion ?? 0;
+  const definition = reviewStarter(projectId, baseVersion + 1, options.change?.pin ?? null);
   const { workflowId } = definition;
-  const draftId = intakeStarterDraftId(projectId);
   const expectedCanonicalSha256 = digest(definition);
-  const validation = yield* options.validate({ projectId, definition, baseVersion: 0 });
+  const draftId = options.change
+    ? WorkflowDraftId.make("second-review-" + expectedCanonicalSha256)
+    : intakeStarterDraftId(projectId);
+  const validation = yield* options.validate({ projectId, definition, baseVersion });
   if (!validation.valid) return { status: "invalid", issues: validation.issues } as const;
   const draft =
     options.savedDraft ??
@@ -170,7 +174,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
       projectId,
       draftId,
       definition,
-      expectedBaseVersion: 0,
+      expectedBaseVersion: baseVersion,
       expectedDraftRevision: 0,
     }));
   if (
@@ -178,7 +182,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
     draft.projectId !== projectId ||
     draft.workflowId !== workflowId ||
     draft.draftId !== draftId ||
-    draft.baseVersion !== 0 ||
+    draft.baseVersion !== baseVersion ||
     digest(draft.definition) !== expectedCanonicalSha256
   )
     return { status: "conflict" } as const;
@@ -203,13 +207,16 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
     publish: {
       projectId,
       draftId,
-      expectedBaseVersion: 0,
+      expectedBaseVersion: baseVersion,
       expectedDraftRevision,
       expectedCanonicalSha256,
       reviewedDryRunId: report.dryRunId,
     },
   } as const;
 });
+
+export const REVIEW_NODE_ID = WorkflowNodeId.make("factory-second-review");
+export const REVIEW_EDIT_WARNING = "Turn off the second review before customizing this workflow.";
 
 export interface ReviewPin {
   readonly model: string;
@@ -225,7 +232,7 @@ export function reviewStarter(
   if (!pin) return starter;
   const build = starter.nodes[0]!;
   const gate = starter.nodes[1]!;
-  const opinion = WorkflowNodeId.make("opinion");
+  const opinion = REVIEW_NODE_ID;
   return {
     ...starter,
     nodes: [

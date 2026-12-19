@@ -16,6 +16,14 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
+import { makeClaudeReviewTransport } from "./ClaudeReviewTransport.ts";
 import * as Clock from "effect/Clock";
 
 import * as DateTime from "effect/DateTime";
@@ -72,6 +80,7 @@ import {
   awaitsFirstCheck,
   explainNoProvider,
   builderEffortDescriptor,
+  reviewerConfig,
   selectLocalProvider,
   memberProviderPins,
   resolveMemberProvider,
@@ -988,6 +997,91 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
           },
         ),
       });
-      return yield* route(local);
+      const routed = yield* route(local);
+      const settings = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
+      if (!settings || !providers || pin === "off" || pin === "unreadable") return routed;
+      const prepared = new WeakMap<object, ProviderMeteredDispatcher.AgentTransport>();
+      const refusal = () =>
+        denied(
+          "Check the Claude model, sign-in and permissions for the second review in Project setup.",
+        );
+      const select = Effect.fn("ExecutionRuntime.selectReviewer")(function* (
+        request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
+      ) {
+        const catalog = yield* providers.getProviders;
+        const id = yield* selectLocalProvider(
+          yield* memberProviderPins,
+          sql,
+          request,
+          catalog,
+        ).pipe(Effect.mapError(refusal));
+        const provider = catalog.find((item) => item.instanceId === id);
+        if (
+          !provider ||
+          provider.driver !== "claudeAgent" ||
+          provider.auth.status !== "authenticated" ||
+          !provider.models.some((m) => !m.isCustom && m.slug === request.model)
+        )
+          return yield* refusal();
+        yield* effortOptions(request, catalog, provider.instanceId);
+        return provider;
+      });
+      const policy = Effect.fn("ExecutionRuntime.reviewerPolicy")(function* (
+        request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
+        provider: Effect.Success<ReturnType<typeof select>>,
+      ) {
+        const current = yield* settings.getSettings.pipe(Effect.mapError(refusal));
+        const config = reviewerConfig(
+          current,
+          ProjectId.make(request.projectId),
+          provider,
+          request.model,
+          settings.managedPolicy,
+        );
+        if (!config) return yield* refusal();
+        return config;
+      });
+      const opinion = ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+        verifiesLaunch: true,
+        findReservation: Effect.fn("ExecutionRuntime.reviewReservation")(() =>
+          Effect.succeed(null),
+        ),
+        preflight: Effect.fn("ExecutionRuntime.prepareReview")(function* (request) {
+          if (!request.preparationKey) return yield* refusal();
+          const provider = yield* select(request);
+          const config = yield* policy(request, provider);
+          const env = yield* withVendorCliInstallPath(yield* HostProcess.Environment);
+          const binary = yield* resolveCommandPath(
+            expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+            { env },
+          );
+          if (!binary) return yield* refusal();
+          const review = makeClaudeReviewTransport({
+            binary,
+            instanceId: provider.instanceId,
+            environment: config.homePath.trim()
+              ? { ...env, CLAUDE_CONFIG_DIR: yield* resolveClaudeHomePath(config, env) }
+              : env,
+            verifyGrant: (req) =>
+              select(req).pipe(Effect.map((next) => next.instanceId === provider.instanceId)),
+            verifyPolicy: (req) =>
+              policy(req, provider).pipe(
+                Effect.map(
+                  (next) =>
+                    next.binaryPath === config.binaryPath && next.homePath === config.homePath,
+                ),
+              ),
+          });
+          const selected = yield* review.preflight!(request);
+          prepared.set(request.preparationKey, review);
+          return selected;
+        }, Effect.provide(NodeServices.layer)),
+        dispatchTurn: Effect.fn("ExecutionRuntime.launchReview")(function* (request) {
+          const review = request.preparationKey && prepared.get(request.preparationKey);
+          if (!review) return yield* refusal();
+          return yield* review.dispatchTurn(request);
+        }),
+      });
+      return { ...routed, opinion };
     }),
   );

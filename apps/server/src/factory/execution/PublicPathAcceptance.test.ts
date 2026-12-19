@@ -41,6 +41,7 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as Net from "@t3tools/shared/Net";
 import {
@@ -105,6 +106,7 @@ type Scenario =
   | "same-title"
   | "restart"
   | "starter"
+  | "opinion"
   | "local-delivery"
   | "default"
   | "owner-selected"
@@ -268,6 +270,35 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
     },
     source: NodeFS.readFileSync(new URL("./PublicPathCodex.fixture.mjs", import.meta.url), "utf8"),
   });
+  const reviewer = NodePath.join(directory, "claude.mjs");
+  if (scenario === "opinion")
+    NodeFS.writeFileSync(
+      reviewer,
+      `#!${process.execPath}
+import fs from "node:fs";
+const args=process.argv.slice(2);
+const model=args[args.indexOf("--model")+1];
+const send=value=>console.log(JSON.stringify(value));
+if(args.includes("--version")) console.log("2.1.350 (Claude Code)");
+else if(args[0]==="auth") send({loggedIn:!fs.existsSync(process.env.HOME+"/out") && !(fs.existsSync(process.env.HOME+"/pause") && fs.existsSync(process.env.HOME+"/provider-receipts.jsonl"))});
+else if(!args.includes("--safe-mode")) await import(${JSON.stringify(new URL("../../provider/testing/ProviderInstanceRegistryLive.fixture.mjs", import.meta.url).href)});
+else {
+const prompt=fs.readFileSync(0,"utf8");
+if(prompt.trim()==="/context"){
+ send({type:"system",subtype:"init",claude_code_version:"2.1.350",model,permissionMode:"dontAsk",slash_commands:[],tools:[],skills:[],plugins:[],mcp_servers:[]});
+ send({type:"result",num_turns:0,total_cost_usd:0,is_error:false,subtype:"success"});
+}else{
+ fs.appendFileSync(process.env.HOME+"/opinions",JSON.stringify({model,prompt,cwd:process.cwd()})+"\\n");
+ fs.writeFileSync("index.html","Reviewer tried to change the build");
+ if(fs.existsSync(process.env.HOME+"/crash"))process.exit(1);
+ send({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An opinion",total_cost_usd:0.013,
+ usage:{input_tokens:5,output_tokens:9,cache_read_input_tokens:2,cache_creation_input_tokens:3},
+ modelUsage:{[model]:{inputTokens:5,outputTokens:9,cacheReadInputTokens:2,cacheCreationInputTokens:3,costUSD:0.013}}});
+}
+}
+`,
+      { mode: 0o755 },
+    );
   const bareOrigin = NodePath.join(home, "origin.git");
   const fixtureGitHub = writeFakeCli({
     directory,
@@ -389,7 +420,9 @@ esac
             driver,
             driver === "codex"
               ? { driver, enabled, config: { binaryPath } }
-              : { driver, enabled: false },
+              : driver === "claudeAgent" && scenario === "opinion"
+                ? { driver, enabled, config: { binaryPath: reviewer } }
+                : { driver, enabled: false },
           ],
         ),
       ),
@@ -639,6 +672,14 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     Object.assign(env, overrides);
     yield* active.server.kill({ killSignal: "SIGKILL" });
     yield* active.server.exitStatus;
+    if (scenario === "opinion") {
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+      try {
+        db.prepare("UPDATE factory_intake_outbox SET claimed_at_ms=0 WHERE status='claimed'").run();
+      } finally {
+        db.close();
+      }
+    }
     if (scenario === "feature-lost") {
       // Advance only the dead process's two-minute scheduler lease in this stopped fixture.
       const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
@@ -819,6 +860,7 @@ const connect = Effect.fn("PublicPath.connect")(function* (
 const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
+    | "reviewHold"
     | "featureStarted"
     | "featureHoldReleased"
     | "featureRetired"
@@ -840,6 +882,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   );
   const status = db.prepare(
     {
+      reviewHold: "SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?",
       featureStarted: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
           (SELECT count(*) FROM factory_feature_children t
            JOIN factory_candidate_manifests m ON m.request_id=t.request_id
@@ -1037,6 +1080,7 @@ const publishFromCanvas = Effect.fn("PublicPath.publishFromCanvas")(function* (
   );
   assert.isTrue(published.isActive);
   assert.strictEqual(published.canonicalSha256, report.canonicalSha256);
+  if (definition.nodes.some((node) => node.nodeId === "factory-second-review")) return published;
   const revision = yield* admin["factory.authoring.saveDraft"]({
     projectId,
     definition: { ...published.definition, name: "Revised checkout" },
@@ -1221,6 +1265,15 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     title: "Checkout",
     workspaceRoot: server.repoPath,
   });
+  if (scenario === "opinion") {
+    const { providers } = yield* admin["server.refreshProviders"]({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      fresh: true,
+      refreshModels: true,
+    });
+    const claude = providers.find((p) => p.instanceId === "claudeAgent");
+    assert.strictEqual(claude?.auth.status, "authenticated", claude?.message);
+  }
   const starter = scenario === "starter";
   if (starter) {
     const offer = yield* admin["factory.roles.listProjectMembers"]({
@@ -1278,6 +1331,8 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     hostShellWord(host, process.execPath) +
     " " +
     hostShellWord(host, cli);
+  if (scenario === "opinion")
+    assert.isTrue(readiness?.modelChoices?.find((m) => m.model === "claude-opus-5-5")?.canReview);
   const restart = (platform: "android" | "ios") =>
     `${launcher} serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
   assert.deepStrictEqual(readiness, {
@@ -1312,17 +1367,20 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     defaultProvider: enabled ? "configured" : "unsupported",
     defaultModel: { providerFamily: "codex", model: "gpt-5.4", source: "server" },
     // A builder that is turned off offers no model to choose.
-    modelChoices: enabled
-      ? [
-          {
-            providerFamily: "codex",
-            model: "gpt-5.4",
-            label: "gpt-5.4",
-            priced: true,
-            builtInPrice: { inputUsdPer1M: 1.5, cachedInputUsdPer1M: 0.25, outputUsdPer1M: 10 },
-          },
-        ]
-      : [],
+    modelChoices:
+      scenario === "opinion"
+        ? (readiness?.modelChoices ?? [])
+        : enabled
+          ? [
+              {
+                providerFamily: "codex",
+                model: "gpt-5.4",
+                label: "gpt-5.4",
+                priced: true,
+                builtInPrice: { inputUsdPer1M: 1.5, cachedInputUsdPer1M: 0.25, outputUsdPer1M: 10 },
+              },
+            ]
+          : [],
     defaultPricing: { inputUsdPer1M: 1.5, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.25 },
     execution: true,
     executionPinned: true,
@@ -1455,11 +1513,13 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
           "```",
         ].join("\n"),
       )[0]!.definition
-    : scenario === "remote-check"
-      ? withRemoteCheck(createIntakeWorkflow(projectId))
-      : scenario === "renamed-gate"
-        ? withShipGate(createIntakeWorkflow(projectId))
-        : createIntakeWorkflow(projectId);
+    : scenario === "opinion"
+      ? reviewStarter(projectId, 1, { model: "claude-opus-5-5", effort: "high" })
+      : scenario === "remote-check"
+        ? withRemoteCheck(createIntakeWorkflow(projectId))
+        : scenario === "renamed-gate"
+          ? withShipGate(createIntakeWorkflow(projectId))
+          : createIntakeWorkflow(projectId);
   if (scenario === "remote-check")
     yield* admin["factory.fleet.registerCheck"]({
       projectId,
@@ -1861,6 +1921,80 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     threadId,
   };
 });
+
+it.live("holds an isolated second review before builder spend when signed out", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit, admin } = yield* setup("opinion", task.meta);
+    NodeFS.writeFileSync(NodePath.join(server.home, "out"), "");
+    yield* submit("Secure checkout");
+    yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
+    assert.isEmpty(server.providerReceipts());
+    const { operations } = yield* admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(operations?.[0]?.dispatchHold, "second_review");
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("keeps approval open after an isolated second review loses its receipt", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit, admin, requestId } = yield* setup("opinion", task.meta);
+    NodeFS.writeFileSync(NodePath.join(server.home, "crash"), "");
+    const { accepted } = yield* submit("Secure checkout");
+    yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+    const trace = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.strictEqual(
+      trace.checkpoints.at(-1)?.status,
+      "waiting_approval",
+      JSON.stringify(trace.checkpoints),
+    );
+    assert.strictEqual(trace.dispatches[1]?.status, "dispatched");
+    assert.isNull(trace.dispatches[1]?.costUsd);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("runs an isolated second review with the pinned model", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, submit, requestId } = yield* setup("opinion", task.meta);
+    const pause = NodePath.join(server.home, "pause");
+    NodeFS.writeFileSync(pause, "");
+    const { accepted } = yield* submit("Secure checkout");
+    yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
+    assert.lengthOf(server.providerReceipts(), 1);
+    const { correlation: before } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    const original = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: before.correlationId,
+    });
+    NodeFS.unlinkSync(pause);
+    const { client: pm } = yield* connect(yield* server.restart(), actorId);
+    yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+    const trace = yield* pm["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.deepStrictEqual(
+      trace.dispatches.map((d) => d.model),
+      ["gpt-5.4", "claude-opus-5-5"],
+      JSON.stringify(trace.checkpoints),
+    );
+    assert.strictEqual(trace.checkpoints.at(-1)?.status, "waiting_approval");
+    const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const checked = yield* pm["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.deepStrictEqual(checked.manifest, manifest);
+    assert.deepStrictEqual(checked.manifest, original.manifest);
+    assert.lengthOf(server.providerReceipts(), 1);
+    assert.strictEqual(checked.verification?.status, "verified");
+    const call = JSON.parse(NodeFS.readFileSync(NodePath.join(server.home, "opinions"), "utf8"));
+    assert.include(call.prompt, "diff --git");
+    assert.include(call.prompt, "Secure checkout");
+    assert.include(call.prompt, "Add a checkout banner");
+    assert.isFalse(NodeFS.existsSync(call.cwd));
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
 
 it.live(
   "publishes the recommended workflow in two owner actions and accepts the first PM request",

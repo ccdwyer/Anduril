@@ -1,5 +1,9 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import {
+  ClaudeSettings,
+  resolveReportedProviderEnabled,
+  type ServerSettings,
+  type ManagedPolicySummary,
   ProjectId,
   ProviderInstanceId,
   SteeringAuthorId,
@@ -7,6 +11,7 @@ import {
   type OrchestrationV2Run,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -118,6 +123,31 @@ const supportsRequest = (provider: ServerProvider, request: ProviderRequest) =>
     (model) => model.slug === request.model || model.aliases?.includes(request.model),
   );
 
+const decodeReviewerConfig = Schema.decodeUnknownOption(ClaudeSettings);
+export function reviewerConfig(
+  current: ServerSettings,
+  projectId: ProjectId,
+  provider: ServerProvider,
+  model: string,
+  policy?: ManagedPolicySummary,
+) {
+  const entry = current.providerInstances[provider.instanceId];
+  if (
+    provider.driver !== "claudeAgent" ||
+    provider.auth.status !== "authenticated" ||
+    !provider.version ||
+    compareSemverVersions(provider.version, "2.1.350") < 0 ||
+    !/^claude-[a-z0-9-]+$/.test(model) ||
+    !provider.models.some((m) => !m.isCustom && m.slug === model) ||
+    !resolveReportedProviderEnabled(current, projectId, provider) ||
+    (entry && entry.driver !== provider.driver) ||
+    entry?.environment?.length ||
+    (policy?.limits?.maxRuntimeMode && policy.limits.maxRuntimeMode !== "full-access")
+  )
+    return;
+  const config = decodeReviewerConfig(entry?.config ?? {});
+  return config._tag === "Some" && !config.value.launchArgs.trim() ? config.value : undefined;
+}
 const FAMILIES = Object.keys(PROVIDER_DRIVER_ALIASES) as SupportedExecutionProvider[];
 
 export const builderEffortDescriptor = (model: ServerProvider["models"][number]) => {

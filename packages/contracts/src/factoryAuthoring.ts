@@ -507,6 +507,7 @@ export type FactoryAuthoringValidateDefinitionResult =
 
 export const FactoryAuthoringPublishDraftInput = Schema.Struct({
   confirmedFeatures: Schema.optionalKey(Schema.Array(Schema.String)),
+  reviewStarterVersion: Schema.optionalKey(PositiveInt),
   reviewedDryRunId: DryRunId,
   expectedCanonicalSha256: Sha256Hex,
   expectedDraftRevision: Schema.optional(PositiveInt),

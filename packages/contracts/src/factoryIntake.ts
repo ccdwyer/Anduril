@@ -251,7 +251,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   builderNote: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalResumeFailedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   dispatchHold: Schema.optionalKey(
-    Schema.NullOr(Schema.Literals(["outcome_unknown", "debit_pending"])),
+    Schema.NullOr(Schema.Literals(["outcome_unknown", "debit_pending", "second_review"])),
   ),
   approver: Schema.NullOr(Schema.String),
   assignee: Schema.optionalKey(Schema.NullOr(Schema.String)),

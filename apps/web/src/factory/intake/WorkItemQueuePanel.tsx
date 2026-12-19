@@ -172,6 +172,11 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
       };
     }
     case "reconcile":
+      if (ticket.operation?.dispatchHold === "second_review")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`Check the pinned Claude model, sign-in and price under Project setup. Changing the reviewer applies only to new requests.`,
+        };
       return {
         label:
           ticket.operation?.dispatchHold === "debit_pending"
