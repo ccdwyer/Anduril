@@ -291,7 +291,11 @@ export function runProgress(
         ticket.operation.head &&
         ticket.operation.verification === "verified" &&
         ticket.operation.prNumber == null
-        ? gt`Approved · no merge recorded`
+        ? ticket.operation.deliveryTarget === "local"
+          ? gt`Approved · not yet added to your project`
+          : ticket.operation.deliveryTarget === "github"
+            ? gt`Approved · not yet merged on GitHub`
+            : gt`Approved`
         : gt`Workflow completed`;
     case "merged":
       return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;

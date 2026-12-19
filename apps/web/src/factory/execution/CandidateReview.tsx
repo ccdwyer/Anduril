@@ -13,13 +13,19 @@ import {
   type FactoryExecutionPrDeliveryView,
   type FactoryRequestId,
   type ProjectId,
+  type SteeringDecisionId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { useContext, useRef, useState } from "react";
+import { ArrowUpIcon } from "lucide-react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 
+import {
+  DecisionRecordDrawer,
+  type DecisionRecordDrawerProps,
+} from "../decisions/DecisionRecordDrawer";
 import { Button } from "../../components/ui/button";
 import { randomUUID } from "../../lib/utils";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -45,10 +51,11 @@ interface CandidateReviewProps {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   requestId: FactoryRequestId;
-  decisions: ReadonlyArray<DecisionRecordView>;
-  isOwner: boolean;
+  drawer: DecisionRecordDrawerProps;
+  evidence: ReactNode;
   canOpen: boolean;
-  canApprove: boolean;
+  canDeliverFor: (role: "owner" | "gate_approver") => boolean;
+  isOwner: boolean;
   canPublish: boolean;
   canRevert: boolean;
   /** The viewer may steer this request, which is what a rerun of its checks needs. */
@@ -83,10 +90,11 @@ export function CandidateReview({
   environmentId,
   projectId,
   requestId,
-  decisions,
-  isOwner,
+  drawer,
+  evidence,
   canOpen,
-  canApprove,
+  canDeliverFor,
+  isOwner,
   canPublish,
   canRevert,
   canRerun,
@@ -95,6 +103,13 @@ export function CandidateReview({
   proofRefreshing,
 }: CandidateReviewProps) {
   const gt = useGT();
+  const { decisions } = drawer;
+  const focusReason = useRef<(id: SteeringDecisionId) => void>(null);
+  const localAction = useRef<HTMLButtonElement>(null);
+  const renderDrawer = (nextStep?: DecisionRecordDrawerProps["nextStep"]) =>
+    decisions.length ? (
+      <DecisionRecordDrawer {...drawer} focusReason={focusReason} nextStep={nextStep} />
+    ) : null;
   const m = useMessages();
   // Verification reports some blocks as bare reason codes; the owner reads why and what to do.
   const recordMissing = gt`The record of this build is missing or no longer matches its request, so it cannot be verified. Rebuild from the current request, then verify again.`;
@@ -252,19 +267,26 @@ export function CandidateReview({
   ) {
     if (confirmation) setConfirmation(null);
     return (
-      <div className="flex items-center gap-2 text-xs" role={stoppedNotice ? undefined : "status"}>
-        {refreshButton}
-        {stoppedNotice ??
-          (unconfirmed ? (
-            <div>
-              {unconfirmed}
-              {gt`Owner`} · <bdi>{pmName}</bdi>
-              {candidates.error ? <p>{candidates.error}</p> : null}
-            </div>
-          ) : (
-            (runs.error ?? candidates.error ?? gt`Waiting for a build for this request.`)
-          ))}
-      </div>
+      <>
+        <div
+          className="flex items-center gap-2 text-xs"
+          role={stoppedNotice ? undefined : "status"}
+        >
+          {refreshButton}
+          {stoppedNotice ??
+            (unconfirmed ? (
+              <div>
+                {unconfirmed}
+                {gt`Owner`} · <bdi>{pmName}</bdi>
+                {candidates.error ? <p>{candidates.error}</p> : null}
+              </div>
+            ) : (
+              (runs.error ?? candidates.error ?? gt`Waiting for a build for this request.`)
+            ))}
+        </div>
+        {evidence}
+        {renderDrawer()}
+      </>
     );
   }
   const pinnedGate = run.prHeadSha === candidate.headSha ? run.prDecisionId : null;
@@ -336,6 +358,9 @@ export function CandidateReview({
       d.headRevision === candidate.headSha &&
       d.build === candidate.buildId &&
       d.intentRevision === run.intentRevision,
+  );
+  const canApprove = canDeliverFor(
+    approval && decisionGateRole(approval) === "owner" ? "owner" : "gate_approver",
   );
   const job = candidates.data?.verification;
   // Approved builds keep their approval when verifier settings change later; only lost proof blocks them.
@@ -486,40 +511,56 @@ export function CandidateReview({
     !!candidate.branchName?.trim() &&
     candidate.branchName !== run.baseBranch;
   const needsPermission = !incompleteMerge && !canPrepare && !canDeliver && !canCheck;
-  const hold = invalidLink ? (
-    gt`The saved pull request link is missing or inconsistent. Check the repository and pull request number.`
-  ) : conflictingPr ? (
-    gt`The recorded pull request belongs to a different change. Reconcile it before delivery.`
-  ) : !candidate.branchName?.trim() || candidate.branchName === run.baseBranch ? (
-    gt`Build on a separate branch before opening a pull request.`
-  ) : !target ? (
-    localBuild ? (
-      !approval ? (
-        gt`Approve this build in Decisions before adding it.`
-      ) : (
-        <>
-          <strong>{gt`Approved · no merge recorded`}</strong>{" "}
-          {isOwner
-            ? gt`Merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }} when you're ready.`
-            : gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}
-        </>
-      )
-    ) : (
-      gt`Set a repository and target branch in project settings.`
-    )
-  ) : needsPermission ? (
-    canApprove ? (
-      gt`Ask a project owner to grant this permission.`
-    ) : (
-      gt`A project approver must deliver this build.`
-    )
-  ) : !approval && pinnedGate ? (
-    gt`Approval is on hold. Resolve the outstanding review before continuing.`
-  ) : !approval && !releaseGate && weakGateApproved ? (
-    gt`This build was approved at a step that does not need a gate approver or the owner, so it cannot merge. Publish a workflow version whose step after the build needs one of them, then run it again.`
-  ) : !approval ? (
-    gt`Approve this build in Decisions before merging.`
-  ) : null;
+  const pending = liveGates.find(
+    (d) =>
+      d.state === "open" &&
+      d.action === null &&
+      d.permittedActions.includes("approve") &&
+      drawer.onDecide &&
+      drawer.canDecide?.(d, "approve"),
+  );
+  const approvalPrompt = localBuild
+    ? gt`Approve this build in Decisions before adding it.`
+    : gt`Approve this build in Decisions before merging.`;
+  const prompt = pending ? (
+    <Button
+      size="sm-multiline"
+      variant="outline"
+      onClick={() => focusReason.current?.(pending.decisionId)}
+    >
+      {approvalPrompt}
+    </Button>
+  ) : (
+    approvalPrompt
+  );
+  const localPermission = gt`Approved. Ask a project approver to add it to your project.`;
+  const deliveryHold = () => {
+    if (invalidLink)
+      return gt`The saved pull request link is missing or inconsistent. Check the repository and pull request number.`;
+    if (conflictingPr)
+      return gt`The recorded pull request belongs to a different change. Reconcile it before delivery.`;
+    if (!candidate.branchName?.trim() || candidate.branchName === run.baseBranch)
+      return gt`Build on a separate branch before opening a pull request.`;
+    if (localBuild) {
+      if (!approval) return prompt;
+      if (!canApprove || !localAllowed) return localPermission;
+      return localReady
+        ? null
+        : gt`Approval is on hold. Resolve the outstanding review before continuing.`;
+    }
+    if (!target) return gt`Set a repository and target branch in project settings.`;
+    if (!approval && pinnedGate)
+      return gt`Approval is on hold. Resolve the outstanding review before continuing.`;
+    if (!approval && !releaseGate && weakGateApproved)
+      return gt`This build was approved at a step that does not need a gate approver or the owner, so it cannot merge. Publish a workflow version whose step after the build needs one of them, then run it again.`;
+    if (!approval && pending) return prompt;
+    if (needsPermission)
+      return canApprove
+        ? gt`Ask a project owner to grant this permission.`
+        : gt`A project approver must deliver this build.`;
+    return approval ? null : prompt;
+  };
+  const hold = deliveryHold();
   if (confirmation && (!ready || hold || !confirming)) setConfirmation(null);
   const holdOwner = (
     <>
@@ -787,7 +828,7 @@ export function CandidateReview({
       });
   };
   const sensitive = new Set(candidate.sensitivePaths);
-  return (
+  const panel = (
     <section
       className="space-y-2 rounded-lg border border-border p-3 text-xs break-words"
       data-testid="candidate-review"
@@ -1009,6 +1050,7 @@ export function CandidateReview({
           ) : null}
           {localReady && run.baseBranch ? (
             <LocalDeliveryAction
+              buttonRef={localAction}
               branch={run.baseBranch}
               folder={candidates.data?.checkoutFolder}
               count={candidate.changedPaths.length}
@@ -1105,5 +1147,57 @@ export function CandidateReview({
         </div>
       ) : null}
     </section>
+  );
+
+  const deliveryStep = () => {
+    if (merged && !conflictingPr) return run.localDelivery ? gt`Added to your project` : gt`Merged`;
+    if (!ready) return null;
+    if (hold) return hold;
+    if (localReady)
+      return (
+        <>
+          <p>{gt`Approved. Add it to your project next.`}</p>
+          <Button
+            size="sm-multiline"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              localAction.current?.focus();
+              localAction.current?.scrollIntoView({ block: "center" });
+            }}
+          >
+            <ArrowUpIcon aria-hidden />
+            {gt`Add to my project`}
+          </Button>
+        </>
+      );
+    const githubAction = canPrepare
+      ? needsUpdate
+        ? prepareLabel
+        : gt`Approved. Open a pull request on GitHub next.`
+      : canDeliver
+        ? retry
+          ? gt`Retry delivery`
+          : gt`Review delivery`
+        : canCheck
+          ? gt`Check pull request`
+          : null;
+    return canApprove ? (
+      githubAction
+    ) : (
+      <>
+        {githubAction} {gt`A project approver must deliver this build.`}
+      </>
+    );
+  };
+  const next = approval && deliveryStep();
+  return (
+    <>
+      {panel}
+      {evidence}
+      {renderDrawer(
+        approval && next ? { decisionId: approval.decisionId, content: next } : undefined,
+      )}
+    </>
   );
 }

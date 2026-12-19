@@ -5,7 +5,7 @@ import type {
   SteeringDecisionId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { type ReactNode, type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
@@ -27,6 +27,8 @@ export interface DecisionActionDraft {
 
 export interface DecisionRecordDrawerProps {
   readonly decisions: ReadonlyArray<DecisionRecordView>;
+  readonly focusReason?: Ref<(id: SteeringDecisionId) => void>;
+  readonly nextStep?: { decisionId: SteeringDecisionId; content: ReactNode } | undefined;
   readonly defaultOpen?: boolean;
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
   readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
@@ -86,6 +88,24 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const byId = new Map(decisions.map((d) => [d.decisionId, d]));
   const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
 
+  const reason = useRef<HTMLTextAreaElement>(null);
+  const requested = useRef<SteeringDecisionId | null>(null);
+  const submitted = useRef<string | null>(null);
+  useImperativeHandle(
+    props.focusReason,
+    () => (id) => {
+      if (expandedId === id && reason.current) {
+        reason.current.focus();
+        reason.current.scrollIntoView({ block: "center" });
+      } else {
+        requested.current = id;
+        setDrawerOpen(true);
+        setExpandedId(id);
+      }
+    },
+    [expandedId],
+  );
+
   const shouldFocusLinkedToggle = useRef(false);
   const focusLinkedToggle = (button: HTMLButtonElement | null) => {
     if (button && shouldFocusLinkedToggle.current) {
@@ -108,6 +128,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
     if (!rationale) return;
+    submitted.current = action === "approve" ? key : null;
     setFailure(null);
     setBusyDecisionId(decision.decisionId);
     try {
@@ -122,12 +143,15 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
         rationale,
         alternativesConsidered,
       });
-      if (result) setFailure({ key, message: result.error });
+      if (result) {
+        submitted.current = null;
+        setFailure({ key, message: result.error });
+      }
     } catch {
+      submitted.current = null;
       setFailure({ key });
-    } finally {
-      setBusyDecisionId(null);
     }
+    setBusyDecisionId(null);
   };
 
   return (
@@ -202,9 +226,6 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                     </span>
                     <span className="font-medium text-foreground">{decision.title}</span>
                   </button>
-                  <span className="font-mono text-3xs text-muted-foreground">
-                    {decision.decisionId}
-                  </span>
                 </div>
 
                 <p className="mt-1 text-2xs text-muted-foreground">
@@ -218,38 +239,21 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                     data-testid={`decision-details-${decision.decisionId}`}
                     className="mt-2 space-y-2 border-t border-border/60 pt-2 text-2xs"
                   >
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                      {decision.supersededBy &&
-                      (decision.action === "approve" || decision.action === "reject") ? (
-                        <>
-                          <dt className="text-muted-foreground">{gt`Original decision`}</dt>
-                          <dd>{decision.action === "approve" ? gt`Approved` : gt`Rejected`}</dd>
-                        </>
-                      ) : null}
-                      <dt className="text-muted-foreground">{gt`Scope`}</dt>
-                      <dd>{decision.scopeStepIds.join(", ")}</dd>
-                      {(
-                        [
-                          [gt`Revision`, previous?.intentRevision, decision.intentRevision],
-                          [gt`Commit`, previous?.headRevision, decision.headRevision],
-                          [gt`Build`, previous?.build, decision.build],
-                        ] as const
-                      ).map(([label, before, current]) => (
-                        <div className="contents" key={label}>
-                          <dt className="text-muted-foreground">{label}</dt>
-                          <dd className="font-mono">
-                            {before !== undefined && before !== current ? (
-                              <span className="text-muted-foreground">
-                                <span className="sr-only">{gt`Previously`} </span>
-                                {before ?? gt`None`} <span aria-hidden="true">→ </span>
-                                <span className="sr-only">{gt`Now`} </span>
-                              </span>
-                            ) : null}
-                            <strong>{current ?? gt`None`}</strong>
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+                    {props.nextStep?.decisionId === decision.decisionId ? (
+                      <div
+                        role="status"
+                        className="space-y-2 text-xs"
+                        ref={(node) => {
+                          if (node && submitted.current === key) {
+                            submitted.current = null;
+                            node.scrollIntoView({ block: "center" });
+                          }
+                        }}
+                      >
+                        {props.nextStep.content}
+                      </div>
+                    ) : null}
+
                     {decision.action === "approve" &&
                     !decision.approvalValid &&
                     !decision.supersededBy ? (
@@ -338,6 +342,14 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                           <Textarea
                             size="sm"
                             disabled={isBusy}
+                            ref={(node) => {
+                              reason.current = node;
+                              if (node && requested.current === decision.decisionId) {
+                                requested.current = null;
+                                node.focus();
+                                node.scrollIntoView({ block: "center" });
+                              }
+                            }}
                             data-testid={`decision-rationale-input-${decision.decisionId}`}
                             required
                             rows={2}
@@ -410,6 +422,44 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                         </div>
                       </div>
                     ) : null}
+                    <details>
+                      <summary className="cursor-pointer text-muted-foreground">{gt`Technical details`}</summary>{" "}
+                      <span className="font-mono text-3xs text-muted-foreground">
+                        {decision.decisionId}
+                      </span>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                        {decision.supersededBy &&
+                        (decision.action === "approve" || decision.action === "reject") ? (
+                          <>
+                            <dt className="text-muted-foreground">{gt`Original decision`}</dt>
+                            <dd>{decision.action === "approve" ? gt`Approved` : gt`Rejected`}</dd>
+                          </>
+                        ) : null}
+                        <dt className="text-muted-foreground">{gt`Scope`}</dt>
+                        <dd>{decision.scopeStepIds.join(", ")}</dd>
+                        {(
+                          [
+                            [gt`Revision`, previous?.intentRevision, decision.intentRevision],
+                            [gt`Commit`, previous?.headRevision, decision.headRevision],
+                            [gt`Build`, previous?.build, decision.build],
+                          ] as const
+                        ).map(([label, before, current]) => (
+                          <div className="contents" key={label}>
+                            <dt className="text-muted-foreground">{label}</dt>
+                            <dd className="font-mono">
+                              {before !== undefined && before !== current ? (
+                                <span className="text-muted-foreground">
+                                  <span className="sr-only">{gt`Previously`} </span>
+                                  {before ?? gt`None`} <span aria-hidden="true">→ </span>
+                                  <span className="sr-only">{gt`Now`} </span>
+                                </span>
+                              ) : null}
+                              <strong>{current ?? gt`None`}</strong>
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </details>
                   </div>
                 )}
               </li>

@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { useGT } from "gt-react";
 import { Button } from "../../components/ui/button";
 
@@ -7,11 +8,13 @@ export function LocalDeliveryAction({
   count,
   busy,
   onAdd,
+  buttonRef,
 }: {
   branch: string;
   folder: string | null | undefined;
   count: number;
   busy: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
   onAdd: () => void;
 }) {
   const gt = useGT();
@@ -31,7 +34,12 @@ export function LocalDeliveryAction({
           gt`Files will change wherever this branch is open.`
         )}
       </p>
-      <Button size="compact" disabled={busy} onClick={onAdd}>{gt`Add to my project`}</Button>
+      <Button
+        ref={buttonRef}
+        size="compact"
+        disabled={busy}
+        onClick={onAdd}
+      >{gt`Add to my project`}</Button>
     </div>
   );
 }

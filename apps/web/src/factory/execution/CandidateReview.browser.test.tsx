@@ -11,7 +11,7 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { FactoryB2Slot } from "../b2/FactoryB2Slot";
@@ -485,7 +485,7 @@ describe("Candidate review from chat", () => {
       "expected 3",
     ])
       expect(review.element().textContent).toContain(text);
-    await expect.element(screen.getByRole("button", { name: "Add to my project" })).toBeEnabled();
+    await expect.element(review.getByRole("button", { name: "Add to my project" })).toBeEnabled();
     expect(state.rerun).not.toHaveBeenCalled();
   });
   it.each(["restarted", "restore"] as const)(
@@ -525,6 +525,54 @@ describe("Candidate review from chat", () => {
     expect(screen.container.textContent).toContain("npm test");
     expect(screen.getByRole("button", { name: "Run again" }).query()).toBeNull();
   });
+  it.each([390, 1280])(
+    "guides approval to the existing local action at %i px without adding",
+    async (width) => {
+      reset();
+      state.repo = "";
+      state.approved = false;
+      state.decide.mockResolvedValue(AsyncResult.success({}));
+      const { innerWidth, innerHeight } = window;
+      await page.viewport(width, 844);
+      try {
+        await using screen = await render(slot);
+        await userEvent.click(screen.getByTestId("factory-review-build"));
+        const drawer = screen.getByTestId("decision-record-drawer");
+        await userEvent.click(screen.getByTestId("decision-drawer-toggle"));
+        await userEvent.click(
+          screen.getByRole("button", { name: /Approve this build in Decisions/ }),
+        );
+        const reason = drawer.getByTestId(
+          "decision-rationale-input-gate:run:approve_pr:decision-7",
+        );
+        await expect.element(reason).toHaveFocus();
+        expect(drawer.element().querySelector("details")?.open).toBe(false);
+        await userEvent.fill(reason, "Reviewed the preview");
+        await userEvent.click(drawer.getByRole("button", { name: "Approve revision 2" }));
+        expect(drawer.element().textContent).not.toContain("Add to my project");
+        state.approved = true;
+        await screen.rerender(reviewSlot("checking"));
+        const next = drawer.getByRole("button", { name: "Add to my project" });
+        await expect.element(next).toBeVisible();
+        expect(drawer.element().textContent).toContain("Approved. Add it to your project next.");
+        const rect = next.element().getBoundingClientRect();
+        expect(rect.top).toBeGreaterThanOrEqual(0);
+        expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+        await userEvent.click(next);
+        await expect
+          .element(
+            screen
+              .getByTestId("candidate-review")
+              .getByRole("button", { name: "Add to my project" }),
+          )
+          .toHaveFocus();
+        expect(state.addLocal).not.toHaveBeenCalled();
+        expect(state.deliver).not.toHaveBeenCalled();
+      } finally {
+        await page.viewport(innerWidth, innerHeight);
+      }
+    },
+  );
   it("offers to add a verified approved local build to the project", async () => {
     reset();
     state.repo = "";
@@ -539,7 +587,9 @@ describe("Candidate review from chat", () => {
     state.addLocal.mockResolvedValueOnce(
       AsyncResult.success({ correlation: { localDelivery: true } }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Add to my project" }));
+    await userEvent.click(
+      screen.getByTestId("candidate-review").getByRole("button", { name: "Add to my project" }),
+    );
     expect(state.addLocal).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -561,16 +611,19 @@ describe("Candidate review from chat", () => {
     );
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    const button = screen.getByRole("button", { name: "Add to my project" });
+    const button = screen
+      .getByTestId("candidate-review")
+      .getByRole("button", { name: "Add to my project" });
     await userEvent.click(button);
     await expect.element(screen.getByText(message)).toBeVisible();
     await expect.element(button).toBeEnabled();
   });
-  it.each(["permission", "approval", "verification", "delivered"])(
+  it.each(["permission", "role", "approval", "verification", "delivered"])(
     "withholds the local project action for %s",
     async (reason) => {
       reset();
       state.repo = "";
+      if (reason === "role") state.role = "pm";
       if (reason === "permission") state.canMerge = false;
       if (reason === "approval") state.approved = false;
       if (reason === "verification") state.status = "failed";
@@ -582,7 +635,12 @@ describe("Candidate review from chat", () => {
       await userEvent.click(screen.getByTestId("factory-review-build"));
       const text = screen.getByTestId("candidate-review").element().textContent;
       expect(text).not.toContain("Add to my project");
+      const drawer = screen.getByTestId("decision-record-drawer").element().textContent;
+      expect(drawer).not.toContain("Add to my project");
+      if (reason === "permission" || reason === "role")
+        expect(drawer).toContain("Ask a project approver to add it to your project.");
       if (reason === "delivered") {
+        expect(drawer).toContain("Added to your project");
         expect(text).toContain("Added to your project");
         expect(text).not.toContain("Remote outcome unconfirmed");
         expect(text).not.toContain("Revert");
@@ -622,6 +680,9 @@ describe("Candidate review from chat", () => {
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       expect(screen.container.textContent).toContain(action);
+      expect(screen.getByTestId("decision-record-drawer").element().textContent).toContain(
+        "A project approver must deliver this build.",
+      );
       expect(screen.container.textContent).not.toMatch(/Review delivery|Retry delivery/);
       await userEvent.click(screen.getByRole("button", { name: action }));
       expect(state.open).not.toHaveBeenCalled();
@@ -1273,6 +1334,9 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
+    const drawer = screen.getByTestId("decision-record-drawer").element().textContent;
+    expect(drawer).toContain("Approved. Open a pull request on GitHub next.");
+    expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
   it.each([
@@ -2116,11 +2180,8 @@ describe("Candidate review from chat", () => {
         );
       }
       if (scenario.repo === "") {
-        expect(screen.container.textContent).toContain("Approved · no merge recorded");
         expect(screen.container.textContent).toContain(
-          scenario.role === "owner"
-            ? "Merge factory/checkout into main when you're ready."
-            : "Ask a project owner to merge factory/checkout into main.",
+          "Ask a project approver to add it to your project.",
         );
       }
       if (scenario.status === "blocked")

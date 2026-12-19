@@ -410,6 +410,10 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isNull((yield* board)[0]?.approver);
     assert.strictEqual((yield* board)[0]?.updatedAtMs, 10);
 
+    yield* sql`UPDATE factory_execution_correlations SET base_branch='main',repo='org/shop'`;
+    assert.strictEqual((yield* board)[0]?.deliveryTarget, "github");
+    yield* sql`UPDATE factory_execution_correlations SET repo=NULL`;
+    assert.strictEqual((yield* board)[0]?.deliveryTarget, "local");
     yield* sql`UPDATE factory_execution_correlations SET status='merged',merge_commit_sha='new-merge'`;
     assert.strictEqual((yield* board)[0]?.execution, "remote_unknown_parked");
     yield* sql`UPDATE factory_execution_correlations SET local_delivery='{}'`;
