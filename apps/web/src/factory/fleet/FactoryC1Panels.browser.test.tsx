@@ -10,6 +10,8 @@ import { revokeFactoryProjectRole, setFactoryProjectRole } from "./fleetRpc";
 const fixture = vi.hoisted(() => ({
   snapshot: 0,
   checkedIn: false,
+  readyForCheck: false,
+  mismatch: false,
   refresh: vi.fn(),
   listChecks: vi.fn(() => "checks"),
   stale: null as string | null,
@@ -141,8 +143,14 @@ vi.mock(import("../../state/query"), async (original) => ({
                         hostName: "fixture",
                         os: "linux",
                         status: fixture.draining ? "draining" : "active",
-                        labels: fixture.draining ? { dispatch: "distributed" } : {},
-                        capabilities: ["os.linux"],
+                        labels:
+                          fixture.draining || fixture.readyForCheck
+                            ? { dispatch: "distributed" }
+                            : {},
+                        capabilities:
+                          fixture.readyForCheck && !fixture.mismatch
+                            ? ["node.build"]
+                            : ["os.linux"],
                         allowedProjectIds,
                         interactiveSlotsTotal: 1,
                         headlessSlotsTotal: 1,
@@ -340,6 +348,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       });
       expect(screen.getByRole("button", { name: "Remove check" }).query()).toBeNull();
     } finally {
+      fixture.readyForCheck = false;
       fixture.globalOperator = false;
       fixture.checkSetup = undefined;
     }
@@ -385,6 +394,51 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     }
   });
 
+  it.each(["empty", "unchecked", "mismatch", "eligible"] as const)(
+    "defaults a new check with a %s fleet without changing saved routes or explicit choices",
+    async (kind) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.checkSetup = { reason: "no_routes" };
+      fixture.globalOperator = true;
+      fixture.emptyFleet = kind === "empty";
+      fixture.checkedIn = kind !== "unchecked";
+      fixture.readyForCheck = true;
+      fixture.mismatch = kind === "mismatch";
+      fixture.setRoute.mockClear();
+      const panel = () => (
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />
+      );
+      try {
+        await using screen = await render(panel());
+        const local = screen.getByLabelText("This machine");
+        const remote = screen.getByLabelText("Any connected worker");
+        await expect.element(kind === "eligible" ? remote : local).toBeChecked();
+        await userEvent.click(kind === "eligible" ? local : remote);
+        await screen.rerender(panel());
+        await expect.element(kind === "eligible" ? local : remote).toBeChecked();
+        await userEvent.selectOptions(
+          screen.getByTestId("route-check-select"),
+          screen.getByRole("option", { name: "ci/verify" }),
+        );
+        await expect.element(remote).toBeChecked();
+        expect(fixture.setRoute).not.toHaveBeenCalled();
+        await userEvent.selectOptions(
+          screen.getByTestId("route-check-select"),
+          screen.getByRole("option", { name: "A new check" }),
+        );
+        await expect.element(kind === "eligible" ? local : remote).toBeChecked();
+      } finally {
+        fixture.mismatch = false;
+        fixture.readyForCheck = false;
+        fixture.emptyFleet = false;
+        fixture.globalOperator = false;
+        fixture.checkSetup = undefined;
+      }
+    },
+  );
   it("adds a check from the project's scripts in plain steps and lets the server owner change where it runs", async () => {
     using _snapshot = setupSnapshot(0);
     fixture.checkSetup = { reason: "no_routes" };
@@ -414,7 +468,8 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_REMOTE_CHECKS");
       await expect.element(screen.getByTestId("check-script-select")).toHaveValue("checks/verify");
       await userEvent.selectOptions(screen.getByTestId("check-script-select"), "ci/lint");
-      await expect.element(screen.getByLabelText("Any connected worker")).toBeChecked();
+      await expect.element(screen.getByLabelText("This machine")).toBeChecked();
+      await userEvent.click(screen.getByLabelText("Any connected worker"));
       await expect.element(screen.getByLabelText("Run this after every build")).toBeChecked();
       fixture.registerCheck.mockResolvedValueOnce({
         _tag: "Success",
@@ -431,12 +486,32 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       });
       expect(fixture.refresh).toHaveBeenCalledWith("workers");
       await expect
-        .element(screen.getByText("Connected workers now run this check on each change."))
+        .element(
+          screen.getByText(
+            "Check saved. No connected computer is ready for it. Connect one or choose “This machine” for this check.",
+          ),
+        )
         .toBeVisible();
       await expect
-        .element(screen.getByText("It now runs after every build in: Build and review version 2."))
+        .element(screen.getByText("Added after the build in: Build and review version 2."))
         .toBeVisible();
 
+      const local = screen.getByText(
+        "Builds run on this computer. Adding another computer is optional.",
+      );
+      await expect.element(local).toBeVisible();
+      fixture.readyForCheck = true;
+      await screen.rerender(panel());
+      await expect.element(local).toBeVisible();
+      fixture.checkedIn = true;
+      await screen.rerender(panel());
+      expect(local.query()).toBeNull();
+      await expect
+        .element(screen.getByText(/A connected computer has the right tools/))
+        .toBeVisible();
+      fixture.readyForCheck = false;
+      fixture.checkedIn = false;
+      await screen.rerender(panel());
       await userEvent.selectOptions(screen.getByTestId("check-script-select"), "Another file…");
       await userEvent.fill(screen.getByLabelText("File in the project"), "scripts/check.sh");
       await userEvent.click(screen.getByLabelText("This machine"));
@@ -456,9 +531,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
         actionId: "scripts-check",
         scriptRelPath: "scripts/check.sh",
       });
-      await expect
-        .element(screen.getByText("This machine now runs this check on each change."))
-        .toBeVisible();
+      await expect.element(screen.getByText("Check saved for this computer.")).toBeVisible();
 
       // Once routed, the next step is adding the worker; the form stays where the owner left it.
       fixture.checkSetup = { capabilities: ["node.build"] };
@@ -505,9 +578,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
         actionId: "verify",
         route: null,
       });
-      await expect
-        .element(screen.getByText("This machine now runs this check on each change."))
-        .toBeVisible();
+      await expect.element(screen.getByText("Check saved for this computer.")).toBeVisible();
     } finally {
       fixture.globalOperator = false;
       fixture.checkSetup = undefined;

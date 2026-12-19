@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   CHAT_RELEASE_STEP_ID,
@@ -869,16 +870,24 @@ export function CandidateReview({
           {target ??
             (localBuild ? gt`Review build & approvals` : gt`Missing repository or target branch.`)}
         </p>
-        <p>
-          {gt`Source`} <code>{candidate.branchName}</code> · {gt`Build`}{" "}
-          <code>{candidate.buildId}</code> · {gt`Intent revision`} {run.intentRevision}
-        </p>
-        <p>
-          {gt`Base`} <code>{candidate.baseSha}</code>
-        </p>
-        <p>
-          {gt`Head`} <code>{candidate.headSha}</code>
-        </p>
+        <TechnicalDetails>
+          <p>
+            {gt`Source`} <code>{candidate.branchName}</code> · {gt`Build`}{" "}
+            <code>{candidate.buildId}</code> · {gt`Intent revision`} {run.intentRevision}
+          </p>
+          <p>
+            {gt`Base`} <code>{candidate.baseSha}</code>
+          </p>
+          <p>
+            {gt`Head`} <code>{candidate.headSha}</code>
+          </p>
+          {merged && !run.localDelivery && (
+            <p>
+              {gt`Merged`} <code>{merged}</code>
+            </p>
+          )}
+          {approval && <p>{approval.decisionId}</p>}
+        </TechnicalDetails>
       </div>
       {sensitive.size > 0 || candidate.sensitiveClearedBy === "yolo" ? (
         <p className="font-medium">
@@ -1007,15 +1016,7 @@ export function CandidateReview({
           {holdOwner}
         </p>
       ) : merged ? (
-        <p role="status">
-          {run.localDelivery ? (
-            gt`Added to your project`
-          ) : (
-            <>
-              {gt`Merged`} <code>{merged}</code>
-            </>
-          )}
-        </p>
+        <p role="status">{run.localDelivery ? gt`Added to your project` : gt`Merged`}</p>
       ) : null}
       {merged && !conflictingPr && canRevert && run.repo && run.baseBranch ? (
         <RevertDelivery
@@ -1089,9 +1090,7 @@ export function CandidateReview({
                     gt`This will create or reuse a pull request and request a squash merge after GitHub review and CI pass.`
                   )}
                 </p>
-                <p className="font-mono">
-                  {target} · {approval.decisionId} · {candidate.headSha}
-                </p>
+                <p className="font-mono">{target}</p>
                 <p>
                   {approval.title} · {approval.rationale}
                 </p>

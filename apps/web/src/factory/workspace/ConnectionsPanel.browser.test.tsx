@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { AlertChannelNotice } from "./AlertChannelNotice";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 
 const state = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const state = vi.hoisted(() => ({
   manageWorkers: true,
   placement: vi.fn(),
   checkpoints: vi.fn(),
+  alertChannel: { configured: false, undeliveredAlerts: 0, hasApprovedBuild: false },
   bugsnag: false,
   limited: false,
 }));
@@ -125,6 +127,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                 ? {
                     plugins: [{ kind: "action", name: "factory.action.notifications" }],
                     bindings: [],
+                    alertChannel: state.alertChannel,
                     notificationTargets: [{ id: "ops", format: "generic" }],
                   }
                 : {
@@ -162,6 +165,29 @@ describe("Workflow connections", () => {
       Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 1 } })),
     );
   }
+  it("folds setup until opened or the first approval and always shows missed alerts", async () => {
+    reset();
+    const notice = () => (
+      <AlertChannelNotice
+        environmentId={EnvironmentId.make("env")}
+        projectId={ProjectId.make("alpha")}
+      />
+    );
+    await using screen = await render(notice());
+    const warning = screen.getByText("Alerts go nowhere");
+    await expect.element(warning).not.toBeVisible();
+    await userEvent.click(screen.getByText("Set up alerts"));
+    await expect.element(warning).toBeVisible();
+    await userEvent.click(screen.getByText("Set up alerts"));
+    state.alertChannel.hasApprovedBuild = true;
+    await screen.rerender(notice());
+    await expect.element(warning).toBeVisible();
+    state.alertChannel.hasApprovedBuild = false;
+    state.alertChannel.undeliveredAlerts = 1;
+    await screen.rerender(notice());
+    await expect.element(warning).toBeVisible();
+    state.alertChannel.undeliveredAlerts = 0;
+  });
   it("opens Workers from Connections with no request or extra click and honors fleet policy", async () => {
     reset();
     await using screen = await render(view);
