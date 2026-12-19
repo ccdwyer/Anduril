@@ -3972,6 +3972,7 @@
   "928f95c09c0a6cb1": "Select the text and copy it manually.",
   "19407f33fbf37b7d": "Revoke invitation",
   "0d83acbe17d05766": "Invite a teammate",
+  "5cf644700d96833b": "Other computers can’t reach this address. Open Anduril at its private network or HTTPS address to invite someone. If needed, ask the person running Anduril to add --lan to the server start command on a trusted network, or enable Network access in the desktop app.",
   "517e029018371c4b": "New computer",
   "b58d6e2db694b213": "Already connected",
   "6b4bb7684a649778": "Keep Anduril open. Send one private link per person. They can join in a browser on the same trusted network.",

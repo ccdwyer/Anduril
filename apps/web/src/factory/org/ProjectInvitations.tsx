@@ -354,6 +354,9 @@ export function ManageProjectInvitations({
   return (
     <details id="factory-invite" ref={details} className="space-y-2 border-t border-border pt-3">
       <summary className="cursor-pointer font-semibold">{gt`Invite a teammate`}</summary>
+      {connection.explainLocalAddress && (
+        <p>{gt`Other computers can’t reach this address. Open Anduril at its private network or HTTPS address to invite someone. If needed, ask the person running Anduril to add --lan to the server start command on a trusted network, or enable Network access in the desktop app.`}</p>
+      )}
       {connection.available && (
         <div className="flex flex-wrap gap-2">
           <Button

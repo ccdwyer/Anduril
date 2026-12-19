@@ -1,4 +1,3 @@
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   AuthAdministrativeClientScopes,
   type AuthEnvironmentScope,
@@ -204,7 +203,7 @@ const FIRST_OWNER_REFUSALS = {
     "This server did not say whether it can take a first owner. Restart it with this version of Anduril, then run this command again.",
   missing:
     "Factory has not finished starting on this server. Wait a moment, then run this command again.",
-  owned: `Factory already has an owner. Ask them to invite you, or run \`${APP_CLI_NAME} pair\` to connect a device.`,
+  owned: `Factory already has an owner. Ask them to invite you, or run this command again without --first-owner to connect a device.`,
 } as const;
 
 export class FirstOwnerUnavailableError extends Schema.TaggedError<FirstOwnerUnavailableError>()(
@@ -656,7 +655,7 @@ const confirmRecovery = Effect.fn("pair.confirmRecovery")(function* (
   );
   if (!owners.length)
     return yield* recoveryError(
-      "No project owner with a saved session was found. If this is a new server, run anduril pair --first-owner.",
+      "No project owner with a saved session was found. If this is a new server, replace --recover-owner with --first-owner.",
     );
   const choices = owners.map((owner) => ({
     title: [
@@ -769,7 +768,7 @@ export const pairCommand = Command.make("pair", {
           Option.isSome(flags.label)
         )
           return yield* recoveryError(
-            "Run anduril pair --recover-owner without other pairing options.",
+            "Run this command again with --recover-owner and no other pairing options.",
           );
       }
       if (flags.firstOwner && flags.scopes.length > 0)
@@ -871,7 +870,7 @@ export const pairCommand = Command.make("pair", {
               ]
             : issued.offerFirstOwner && target.state.firstOwner === "eligible"
               ? [
-                  `Factory has no owner yet. To become its first owner, run \`${APP_CLI_NAME} pair --first-owner\` instead.`,
+                  `Factory has no owner yet. To become its first owner, run \`${yield* resolveHostCliHint("pair --first-owner", flags.baseDir)}\` instead.`,
                   ...notes,
                 ]
               : notes,

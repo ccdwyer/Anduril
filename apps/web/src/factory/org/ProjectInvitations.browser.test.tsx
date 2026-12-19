@@ -6,10 +6,10 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { JoinProject, ManageProjectInvitations, TeamInvitationReview } from "./ProjectInvitations";
 const http = vi.hoisted(() => vi.fn<typeof import("../factoryHttp").fetchFactoryHttp>());
 vi.mock(import("../factoryHttp"), () => ({ fetchFactoryHttp: http }));
-const access = vi.hoisted(() => ({ level: "allowed", desktop: false }));
+const access = vi.hoisted(() => ({ level: "allowed", primary: false }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  usePrimaryEnvironmentId: () => (access.desktop ? environmentId : null),
+  usePrimaryEnvironmentId: () => (access.primary ? environmentId : null),
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -43,7 +43,7 @@ vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (atom: unknown) => {
     const query = atom as { kind: string; args: { input: unknown } } | null;
-    if (access.desktop && query && !query.kind) {
+    if (access.primary && query && !query.kind) {
       return {
         data: {
           serverExposureState: {
@@ -1384,6 +1384,25 @@ it.each([
   },
 );
 
+it("explains the local address without offering a new computer link", async () => {
+  access.primary = true;
+  onTestFinished(() => {
+    access.primary = false;
+  });
+  http.mockReset().mockResolvedValueOnce(Response.json({ enabled: false }));
+  await using screen = await render(
+    <ManageProjectInvitations
+      environmentId={environmentId}
+      projectId={projectId}
+      disabled={false}
+    />,
+    { router: "/workflows#factory-invite" },
+  );
+  await expect.element(screen.getByText(/Other computers can’t reach this address/)).toBeVisible();
+  expect(screen.getByText("New computer").query()).toBeNull();
+  await expect.element(screen.getByLabelText("Invitation ID")).toBeVisible();
+});
+
 it("sends both secrets only in the link fragment and reviews the same project without exchanging IDs", async () => {
   const credential = "factory-connect-" + "c".repeat(43);
   const expiresAt = "2030-01-01T01:00:00.000Z";
@@ -1406,10 +1425,10 @@ it("sends both secrets only in the link fragment and reviews the same project wi
         expiresAtMs: Date.parse(expiresAt),
       }),
     );
-  access.desktop = true;
+  access.primary = true;
   vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
   onTestFinished(() => {
-    access.desktop = false;
+    access.primary = false;
     vi.unstubAllGlobals();
   });
   await using screen = await render(

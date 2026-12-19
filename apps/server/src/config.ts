@@ -99,6 +99,7 @@ export class ServerConfig extends Context.Service<
     readonly devAllowedOrigins: ReadonlyArray<string>;
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;
+    readonly cliLauncher?: string;
     readonly webChecksCommand?: string;
     readonly webChecksSuppressed?: boolean;
     readonly phoneChecksCommands?: { readonly android?: string; readonly ios?: string };

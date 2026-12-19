@@ -4026,6 +4026,7 @@
   "928f95c09c0a6cb1": "Markera texten och kopiera den manuellt.",
   "19407f33fbf37b7d": "Återkalla inbjudan",
   "0d83acbe17d05766": "Bjud in en teammedlem",
+  "5cf644700d96833b": "Andra datorer kan inte nå den här adressen. Öppna Anduril via den privata nätverksadressen eller HTTPS-adressen för att bjuda in någon. Be vid behov den som kör Anduril att lägga till --lan i serverns startkommando i ett betrott nätverk eller aktivera nätverksåtkomst i skrivbordsappen.",
   "517e029018371c4b": "Ny dator",
   "b58d6e2db694b213": "Redan ansluten",
   "6b4bb7684a649778": "Låt Anduril vara öppet. Skicka en egen länk privat till varje person. De kan gå med via en webbläsare i samma betrodda nätverk.",

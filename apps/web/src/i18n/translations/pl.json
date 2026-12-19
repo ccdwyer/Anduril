@@ -4746,6 +4746,7 @@
   "928f95c09c0a6cb1": "Zaznacz tekst i skopiuj go ręcznie.",
   "19407f33fbf37b7d": "Cofnij zaproszenie",
   "0d83acbe17d05766": "Zaproś osobę do zespołu",
+  "5cf644700d96833b": "Inne komputery nie mogą połączyć się z tym adresem. Aby kogoś zaprosić, otwórz Anduril pod adresem sieci prywatnej lub HTTPS. W razie potrzeby poproś osobę obsługującą Anduril o dodanie --lan do polecenia uruchamiania serwera w zaufanej sieci lub włączenie dostępu do sieci w aplikacji komputerowej.",
   "517e029018371c4b": "Nowy komputer",
   "b58d6e2db694b213": "Już połączono",
   "6b4bb7684a649778": "Pozostaw aplikację Anduril otwartą. Każdej osobie wyślij osobny link w prywatnej wiadomości. Można dołączyć w przeglądarce w tej samej zaufanej sieci.",

@@ -4092,6 +4092,7 @@
   "928f95c09c0a6cb1": "Markiere den Text und kopiere ihn manuell.",
   "19407f33fbf37b7d": "Einladung widerrufen",
   "0d83acbe17d05766": "Teammitglied einladen",
+  "5cf644700d96833b": "Andere Computer können diese Adresse nicht erreichen. Öffne Anduril über die private Netzwerkadresse oder HTTPS-Adresse, um jemanden einzuladen. Bitte bei Bedarf die Person, die Anduril betreibt, in einem vertrauenswürdigen Netzwerk --lan zum Startbefehl des Servers hinzuzufügen oder in der Desktop-App den Netzwerkzugriff zu aktivieren.",
   "517e029018371c4b": "Neuer Rechner",
   "b58d6e2db694b213": "Bereits verbunden",
   "6b4bb7684a649778": "Lass Anduril geöffnet. Schicke jeder Person einen eigenen privaten Link. Sie kann im selben vertrauenswürdigen Netzwerk über den Browser beitreten.",

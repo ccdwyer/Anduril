@@ -401,17 +401,32 @@ describe("headlessServeOutput", () => {
     }).pipe(Effect.provide(layerHeadlessServe())),
   );
 
+  it.effect("prints the source launcher and custom home for both terminal pairing commands", () =>
+    Effect.gen(function* () {
+      const { text } = yield* output(false, {
+        baseDir: "/srv/custom",
+        cliLauncher: "node dist/bin.mjs",
+      }).pipe(Effect.provide(factoryOn));
+      expect(text).toContain("node dist/bin.mjs pair --base-dir /srv/custom --first-owner");
+      expect(text).toContain("node dist/bin.mjs pair --base-dir /srv/custom` to connect a device");
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("prints pairing details for a server run in a terminal", () =>
     Effect.gen(function* () {
-      const { text, issued, issuedCredentials } = yield* output(false);
+      const baseDir = yield* resolveBaseDir(undefined);
+      const { text, issued, issuedCredentials } = yield* output(false, { baseDir });
       expect(issued).toBe(1);
       expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
       expect(text).toContain("For a new one, run `anduril pair` on this machine.");
-      const factory = yield* output(false).pipe(Effect.provide(factoryOn));
+      const factory = yield* output(false, { baseDir }).pipe(Effect.provide(factoryOn));
       expect(factory.text).toContain(
         "For a new one, run `anduril pair --first-owner` on this machine to set up Factory, or `anduril pair` to connect a device.",
       );
-    }),
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.HomeDirectory, "/home/tester"),
+    ),
   );
 
   it.effect("prints the Tailscale Serve address when Serve publishes this server", () =>
