@@ -7356,6 +7356,7 @@
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
+  "d037f865092040e2": "Someone else became this server's first Factory owner, so you were signed out. Ask the owner for an invitation or a new pairing link.",
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
   "0158302ff02506a2": [
@@ -13625,6 +13626,7 @@
   "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
   "d026e4c5624bd14c": ["Pin ", ["title"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "e38ee03daec3c8b4": "You were signed out",
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
   "b89f73bc7dabcce4": ["Anduril on ", ["host"], " did not receive this device's sign-in"],
   "6bd586be49fea987": "Anduril Connect rejected this device's sign-in proof",

@@ -6,6 +6,7 @@ import {
   AuthGrantScope,
   EnvironmentAuthInvalidError,
   type EnvironmentAuthCredentialFailureReason,
+  type AuthSessionRevocationReason,
   type EnvironmentAuthInvalidReason,
   EnvironmentConnectApprovalPendingError,
   EnvironmentHttpApi,
@@ -101,10 +102,20 @@ export const annotateEnvironmentRequest =
     });
   });
 
-export function failEnvironmentAuthInvalid(
+export function failEnvironmentCredential(error: EnvironmentAuth.ServerAuthCredentialError) {
+  return failEnvironmentAuthInvalid(
+    EnvironmentAuth.serverAuthCredentialReason(error),
+    EnvironmentAuth.serverAuthDpopFailureReason(error),
+    EnvironmentAuth.serverAuthCredentialFailureReason(error),
+    error._tag === "ServerAuthInvalidCredentialError" ? error.revocationReason : undefined,
+  );
+}
+
+function failEnvironmentAuthInvalid(
   reason: EnvironmentAuthInvalidReason,
   dpopFailureReason?: DpopFailureReason,
   credentialFailureReason?: EnvironmentAuthCredentialFailureReason,
+  revocationReason?: AuthSessionRevocationReason,
 ) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
@@ -112,6 +123,7 @@ export function failEnvironmentAuthInvalid(
         new EnvironmentAuthInvalidError({
           code: "auth_invalid",
           reason,
+          ...(revocationReason ? { revocationReason } : {}),
           ...(credentialFailureReason === undefined ? {} : { credentialFailureReason }),
           ...(dpopFailureReason === undefined ? {} : { dpopFailureReason }),
           traceId,
@@ -179,11 +191,7 @@ export const authenticateMediaRequest =
       Effect.catch((error) =>
         Effect.gen(function* () {
           if (EnvironmentAuth.isServerAuthCredentialError(error)) {
-            return yield* failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            );
+            return yield* failEnvironmentCredential(error);
           }
           return yield* failEnvironmentInternal("internal_error", error);
         }),
@@ -266,11 +274,7 @@ export const layerAuthenticatedAuth = Layer.effect(
         const startTime = yield* Clock.currentTimeNanos;
         const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            ),
+            failEnvironmentCredential(error),
           ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
@@ -374,11 +378,7 @@ export const layer = HttpApiBuilder.group(
             return result.response;
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            ),
+            failEnvironmentCredential(error),
           ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("browser_session_issuance_failed", error),
@@ -452,11 +452,7 @@ export const layer = HttpApiBuilder.group(
           },
           traceRelayRequest,
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            ),
+            failEnvironmentCredential(error),
           ),
           Effect.catchTags({
             ServerAuthConnectApprovalPendingError: () =>

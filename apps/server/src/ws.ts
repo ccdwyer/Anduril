@@ -387,7 +387,7 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
-import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import { failEnvironmentCredential, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -5684,11 +5684,7 @@ export const makeWsRoute = <E, R>(
       const analytics = yield* AnalyticsService.AnalyticsService;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-          failEnvironmentAuthInvalid(
-            EnvironmentAuth.serverAuthCredentialReason(error),
-            EnvironmentAuth.serverAuthDpopFailureReason(error),
-            EnvironmentAuth.serverAuthCredentialFailureReason(error),
-          ),
+          failEnvironmentCredential(error),
         ),
         Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
           failEnvironmentInternal("internal_error", error),

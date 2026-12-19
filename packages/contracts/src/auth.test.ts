@@ -131,6 +131,39 @@ describe("authorization grants", () => {
     expect(sessionGrantsScope(session, scope)).toBe(expected);
   });
 
+  it("keeps a revoked session readable with missing or future revocation reasons", () => {
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(EnvironmentAuthInvalidError));
+    const decodeState = Schema.decodeUnknownSync(AuthSessionState);
+    const failure = {
+      _tag: "EnvironmentAuthInvalidError",
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_revoked",
+      traceId: "trace-revoked",
+    };
+    const state = {
+      authenticated: false,
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "session",
+      },
+    };
+    for (const fields of [
+      {},
+      { revocationReason: "future" },
+      { revocationReason: "first_owner_claimed" },
+    ]) {
+      const expected =
+        fields.revocationReason === "first_owner_claimed" ? "first_owner_claimed" : undefined;
+      const decoded = decode({ ...failure, ...fields });
+      expect(decoded.credentialFailureReason).toBe("session_revoked");
+      expect(decoded.revocationReason).toBe(expected);
+      expect(decodeState({ ...state, ...fields }).revocationReason).toBe(expected);
+    }
+  });
+
   it("keeps auth invalid credential failure reasons forward- and backward-compatible", () => {
     const codec = Schema.toCodecJson(EnvironmentAuthInvalidError);
     const expired = new EnvironmentAuthInvalidError({

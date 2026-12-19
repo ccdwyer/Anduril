@@ -2862,6 +2862,7 @@
   "7ce5c72d71db3d27": "Erreur",
   "66185fb44d236449": "ID de trace",
   "1a0b465bc6ae14a6": [["host"], " n’a répondu sur aucune route enregistrée."],
+  "d037f865092040e2": "Une autre personne est devenue la première propriétaire de Factory sur ce serveur. Vous avez donc été déconnecté. Demandez-lui une invitation ou un nouveau lien de jumelage.",
   "f5ab5f07f6647836": ["Le profil de connexion ", ["connectionId"], " n’est pas disponible."],
   "1b71a62f4551088c": [
     "Les identifiants de connexion ",
@@ -10549,6 +10550,7 @@
     ". Revenez à l’accueil pour choisir un projet ou démarrer un fil."
   ],
   "a76e3ae104cb075e": "Revenir à l’accueil",
+  "28fcb5a2eaf7c412": "Appairer avec cet environnement",
   "32f0bf2767460473": "Recharger l’app",
   "636ff2633ab8e813": "Utiliser le frontend intégré",
   "e1ee7933d7e81c9e": "Rapport d’erreur",
@@ -26640,6 +26642,7 @@
   "36fe056f9e13d36f": ["Désépingler ", ["label"]],
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "e38ee03daec3c8b4": "Vous avez été déconnecté",
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
   "b89f73bc7dabcce4": ["Anduril sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "6bd586be49fea987": "Anduril Connect a rejeté la preuve de connexion de cet appareil",

@@ -4,6 +4,7 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import {
   AuthSessionId,
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   ClientSurface,
   ClientWebDeployment,
   TrimmedNonEmptyString,
@@ -535,7 +536,11 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
 ]);
 export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentialInput.Type;
 
+export const AuthSessionRevocationReason = Schema.Literal("first_owner_claimed");
+export type AuthSessionRevocationReason = typeof AuthSessionRevocationReason.Type;
+
 export const AuthSessionState = Schema.Struct({
+  revocationReason: ForwardCompatibleOptional(AuthSessionRevocationReason),
   authenticated: Schema.Boolean,
   auth: ServerAuthDescriptor,
   scopes: Schema.optionalKey(AuthEnvironmentScopes),

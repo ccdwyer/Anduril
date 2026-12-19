@@ -1,5 +1,6 @@
 import {
   AuthSessionId,
+  AuthSessionRevocationReason,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   AuthEnvironmentScopes,
@@ -152,6 +153,8 @@ export class SessionTokenRevokedError extends Schema.TaggedError<SessionTokenRev
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    revocationReason: Schema.optionalKey(AuthSessionRevocationReason),
+    proofKeyThumbprint: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
@@ -475,6 +478,7 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
+      revocationReason?: AuthSessionRevocationReason,
     ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
@@ -906,6 +910,12 @@ const make = Effect.gen(function* () {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
+          ...(row.value.revocationReason &&
+          (rowHoldsDeadline || claims.exp > observedAt.epochMilliseconds) &&
+          row.value.expiresAt.epochMilliseconds > observedAt.epochMilliseconds
+            ? { revocationReason: row.value.revocationReason }
+            : {}),
+          ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         });
       }
       if (!rowHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {
@@ -1186,12 +1196,13 @@ const make = Effect.gen(function* () {
   );
 
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
-    function* (sessionId) {
+    function* (sessionId, revocationReason) {
       const revokedAt = yield* DateTime.now;
       const revoked = yield* authSessions
         .revoke({
           sessionId,
           revokedAt,
+          ...(revocationReason ? { revocationReason } : {}),
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {

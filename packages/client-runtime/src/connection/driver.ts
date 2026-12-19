@@ -394,12 +394,12 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const probeDirectBearerHandshakeFailure = (
+  const probeDirectHandshakeFailure = (
     prepared: PreparedConnection,
-    bearerToken: string,
+    bearerToken: string | null,
     transportError: ConnectionAttemptError,
   ) =>
-    // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
+    // Cookie and direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
     // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
     issueRemoteWebSocketTicket({
       httpBaseUrl: prepared.httpBaseUrl,
@@ -419,6 +419,7 @@ export const make = Effect.gen(function* () {
         onFailure: (mapped) =>
           Effect.fail(
             mapped._tag === "ConnectionBlockedError" &&
+              (bearerToken !== null || mapped.revocationReason === "first_owner_claimed") &&
               (mapped.reason === "authentication" || mapped.reason === "permission")
               ? mapped
               : transportError,
@@ -447,7 +448,10 @@ export const make = Effect.gen(function* () {
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
-            : undefined;
+            : prepared.target._tag === "PrimaryConnectionTarget" &&
+                prepared.httpAuthorization === null
+              ? null
+              : undefined;
         const session = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
@@ -461,7 +465,7 @@ export const make = Effect.gen(function* () {
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              probeDirectHandshakeFailure(prepared, directBearerToken ?? null, transportError),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.

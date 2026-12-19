@@ -3503,6 +3503,7 @@
   "7ce5c72d71db3d27": "Błąd",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
+  "d037f865092040e2": "Ktoś inny został pierwszym właścicielem Factory na tym serwerze, dlatego Cię wylogowano. Poproś tę osobę o zaproszenie lub nowy link do parowania.",
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "0158302ff02506a2": [
@@ -11487,6 +11488,7 @@
     ". Wróć na stronę główną, aby wybrać projekt lub rozpocząć wątek."
   ],
   "a76e3ae104cb075e": "Wróć na stronę główną",
+  "28fcb5a2eaf7c412": "Sparuj z tym środowiskiem",
   "32f0bf2767460473": "Odśwież aplikację",
   "636ff2633ab8e813": "Użyj wbudowanego frontendu",
   "e1ee7933d7e81c9e": "Raport o błędach",
@@ -28237,6 +28239,7 @@
   "36fe056f9e13d36f": ["Odepnij ", ["label"]],
   "b71568956ab7ff02": ["Przypnij ", ["label"]],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "e38ee03daec3c8b4": "Wylogowano Cię",
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
   "b89f73bc7dabcce4": ["Anduril na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "6bd586be49fea987": "Anduril Connect odrzuciło dowód logowania tego urządzenia",

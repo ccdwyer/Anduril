@@ -15,6 +15,7 @@ import {
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AuthSessionId,
+  AuthSessionRevocationReason,
   type AuthSessionState,
   authScopeResponse,
   type ServerAuthDescriptor,
@@ -419,6 +420,7 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
   {
     diagnostic: Schema.optional(Schema.String),
     credentialFailureReason: Schema.optionalKey(EnvironmentAuthCredentialFailureReason),
+    revocationReason: Schema.optionalKey(AuthSessionRevocationReason),
     dpopFailureReason: Schema.optionalKey(DpopFailureReason),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -627,6 +629,7 @@ export class EnvironmentAuth extends Context.Service<
     >;
     readonly revokeSession: (
       sessionId: AuthSessionId,
+      revocationReason?: AuthSessionRevocationReason,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly listClientSessions: (
       currentSessionId: AuthSessionId,
@@ -872,6 +875,7 @@ export const make = Effect.gen(function* () {
 
   const authenticateToken = (
     token: string,
+    request: HttpServerRequest.HttpServerRequest,
   ): Effect.Effect<
     AuthenticatedSession,
     ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -886,7 +890,35 @@ export const make = Effect.gen(function* () {
             )
           : Effect.void,
       ),
-      mapSessionVerificationErrors,
+      Effect.catchTags({
+        SessionTokenRevokedError: Effect.fnUntraced(function* (cause) {
+          if (!cause.revocationReason) return yield* cause;
+          // A signed token alone does not establish possession of a bound device key.
+          if (cause.proofKeyThumbprint) {
+            if (parseDpopToken(request) !== token) return yield* cause;
+            const verified = yield* verifyRequestDpopProof({
+              request,
+              expectedThumbprint: cause.proofKeyThumbprint,
+              expectedAccessToken: token,
+            }).pipe(
+              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+              Effect.provideService(Digest.Digest, digest),
+              Effect.isSuccess,
+            );
+            if (!verified) return yield* cause;
+          }
+          return yield* new ServerAuthInvalidCredentialError({
+            credentialFailureReason: "session_revoked",
+            revocationReason: cause.revocationReason,
+            cause,
+          });
+        }),
+      }),
+      Effect.mapError((cause) =>
+        cause._tag === "ServerAuthInvalidCredentialError"
+          ? cause
+          : toSessionVerificationError(cause),
+      ),
       Effect.flatMap(rejectMcpClientAudience),
       Effect.map((session) => ({
         sessionId: session.sessionId,
@@ -939,7 +971,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    return authenticateToken(credential.token).pipe(
+    return authenticateToken(credential.token, request).pipe(
       Effect.flatMap((session) => {
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
@@ -986,9 +1018,12 @@ export const make = Effect.gen(function* () {
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
       ),
-      Effect.catchIf(isServerAuthCredentialError, () =>
+      Effect.catchIf(isServerAuthCredentialError, (error) =>
         Effect.succeed({
           authenticated: false,
+          ...(error._tag === "ServerAuthInvalidCredentialError" && error.revocationReason
+            ? { revocationReason: error.revocationReason }
+            : {}),
           auth: descriptor,
         } satisfies AuthSessionState),
       ),
@@ -1457,8 +1492,11 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
-  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
+  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (
+    sessionId,
+    revocationReason,
+  ) =>
+    sessions.revoke(sessionId, revocationReason).pipe(
       Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeSession"),
     );

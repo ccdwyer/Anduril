@@ -294,7 +294,39 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       credentialFailureReason: "session_revoked",
     });
 
+    expect(revokedReply.body).not.toHaveProperty("revocationReason");
+    const displaced = yield* serverAuth.issueSession();
+    yield* serverAuth.revokeSession(displaced.sessionId, "first_owner_claimed");
+    const displacedReply = yield* ticket(`Bearer ${displaced.token}`);
+    expect(displacedReply.status).toBe(401);
+    expect(displacedReply.body).toMatchObject({
+      credentialFailureReason: "session_revoked",
+      revocationReason: "first_owner_claimed",
+    });
+    const state = (token: string) =>
+      client
+        .execute(
+          HttpClientRequest.get("/api/auth/session").pipe(HttpClientRequest.bearerToken(token)),
+        )
+        .pipe(Effect.flatMap((response) => response.json));
+    expect(yield* state(displaced.token)).toMatchObject({
+      authenticated: false,
+      revocationReason: "first_owner_claimed",
+    });
+    const invalid = displaced.token + "invalid";
+    expect(yield* state(invalid)).toEqual(yield* state("unknown"));
+    expect(yield* state(invalid)).not.toHaveProperty("revocationReason");
+    expect((yield* ticket(`Bearer ${invalid}`)).body).toEqual({
+      _tag: "EnvironmentAuthInvalidError",
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      traceId: expect.any(String),
+    });
+
     yield* TestClock.adjust("31 days");
+    expect((yield* ticket(`Bearer ${displaced.token}`)).body).not.toHaveProperty(
+      "revocationReason",
+    );
     const expiredReply = yield* ticket(`Bearer ${expired.token}`);
     expect(expiredReply.status).toBe(401);
     expect(expiredReply.body).toMatchObject({

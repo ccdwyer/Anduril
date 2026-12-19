@@ -11,6 +11,7 @@ import {
   AuthClientMetadataDeviceType,
   AuthEnvironmentScopes,
   AuthSessionId,
+  AuthSessionRevocationReason,
   ServerAuthSessionMethod,
 } from "@t3tools/contracts";
 
@@ -41,6 +42,7 @@ export const AuthSessionRecord = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  revocationReason: Schema.optionalKey(AuthSessionRevocationReason),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -76,6 +78,7 @@ export const ListActiveAuthSessionsInput = Schema.Struct({
 export type ListActiveAuthSessionsInput = typeof ListActiveAuthSessionsInput.Type;
 
 export const RevokeAuthSessionInput = Schema.Struct({
+  revocationReason: Schema.optionalKey(AuthSessionRevocationReason),
   sessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
 });
@@ -149,6 +152,7 @@ export class AuthSessionRepository extends Context.Service<
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
 
 const AuthSessionDbRow = Schema.Struct({
+  revocationReason: Schema.NullOr(Schema.String),
   sessionId: AuthSessionId,
   subject: Schema.String,
   scopes: Schema.fromJsonString(AuthEnvironmentScopes),
@@ -180,8 +184,10 @@ const AuthSessionRawDbRow = Schema.Struct({
   expiresAt: Schema.Unknown,
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
+  revocationReason: Schema.Unknown,
 });
 
+const isRevocationReason = Schema.is(AuthSessionRevocationReason);
 const decodeAuthSessionDbRow = Schema.decodeUnknownEffect(AuthSessionDbRow);
 
 function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionRecord {
@@ -202,6 +208,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     expiresAt: row.expiresAt,
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
+    ...(isRevocationReason(row.revocationReason) ? { revocationReason: row.revocationReason } : {}),
   };
 }
 
@@ -286,7 +293,8 @@ export const make = Effect.gen(function* () {
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
-          revoked_at AS "revokedAt"
+          revoked_at AS "revokedAt",
+          revocation_reason AS "revocationReason"
         FROM auth_sessions
         WHERE session_id = ${sessionId}
       `,
@@ -330,7 +338,8 @@ export const make = Effect.gen(function* () {
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
-          revoked_at AS "revokedAt"
+          revoked_at AS "revokedAt",
+          revocation_reason AS "revocationReason"
         FROM auth_sessions
         WHERE revoked_at IS NULL
           AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
@@ -352,10 +361,10 @@ export const make = Effect.gen(function* () {
   const revokeSessionRows = SqlSchema.findAll({
     Request: RevokeAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ sessionId, revokedAt }) =>
+    execute: ({ sessionId, revokedAt, revocationReason }) =>
       sql`
         UPDATE auth_sessions
-        SET revoked_at = ${revokedAt}
+        SET revoked_at = ${revokedAt}, revocation_reason = ${revocationReason ?? null}
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
         RETURNING session_id AS "sessionId"

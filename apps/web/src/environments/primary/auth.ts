@@ -1,3 +1,4 @@
+import { firstOwnerSignOut } from "@t3tools/client-runtime/connection";
 import {
   markedTextEnglish,
   type MarkedText,
@@ -352,6 +353,9 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
     return {
       status: "requires-auth",
       auth: currentSession.auth,
+      ...(currentSession.revocationReason === "first_owner_claimed"
+        ? { errorMessage: (await getMessages())(firstOwnerSignOut) }
+        : {}),
     };
   }
 
