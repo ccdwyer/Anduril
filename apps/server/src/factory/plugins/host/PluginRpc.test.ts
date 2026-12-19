@@ -8,6 +8,8 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as TestClock from "effect/testing/TestClock";
+import * as Fiber from "effect/Fiber";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +26,8 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
+import * as JobStore from "../../distributed/JobStore.ts";
+import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import {
@@ -785,6 +789,57 @@ it.effect(
       yield* allow(true);
       assert.isNull(yield* why());
 
+      // Pause the first post-commit cancellation. Re-enabling must drain the
+      // recorded work even if the original process never reaches the queue.
+      yield* job("interrupted", projectId);
+      const cancel = JobStore.cancelQueuedBuilds;
+      const delayed = vi.spyOn(JobStore, "cancelQueuedBuilds").mockImplementationOnce((ids) =>
+        Effect.gen(function* () {
+          assert.deepStrictEqual(
+            yield* sql`SELECT reason FROM factory_builds_cancelled_jobs WHERE job_id='interrupted'`,
+            [{ reason: "project_off" }],
+          );
+          assert.strictEqual(
+            (yield* jobs()).find((row) => row.job_id === "interrupted")?.state,
+            "queued",
+          );
+          yield* flip("user:alice", true).pipe(Effect.orDie);
+          assert.strictEqual(
+            (yield* jobs()).find((row) => row.job_id === "interrupted")?.state,
+            "cancelled",
+          );
+          yield* job("fresh", projectId);
+          yield* cancel(ids);
+        }),
+      );
+      try {
+        yield* flip("user:alice", false);
+        assert.isNull(yield* why());
+        assert.strictEqual((yield* jobs()).find((row) => row.job_id === "fresh")?.state, "queued");
+      } finally {
+        delayed.mockRestore();
+      }
+
+      const stalled = vi.spyOn(JobStore, "queuedBuildIds").mockReturnValueOnce(Effect.never);
+      try {
+        const pending = yield* flip("user:alice", false).pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse((yield* Fiber.join(pending)).enabled);
+        assert.strictEqual(yield* why(), "project_off");
+      } finally {
+        stalled.mockRestore();
+      }
+      const offline = vi.spyOn(JobStore, "queuedBuildIds").mockReturnValueOnce(Effect.never);
+      try {
+        const pending = yield* Effect.flip(flip("user:alice", true)).pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual((yield* Fiber.join(pending)).reason, "store");
+        assert.strictEqual(yield* why(), "project_off");
+      } finally {
+        offline.mockRestore();
+      }
+      yield* flip("user:alice", true);
+
       // The server setting decides for every project and the switches can't be saved under it.
       assert.isNull(
         yield* buildsDecision(sql, "proj:other").pipe(
@@ -860,7 +915,7 @@ it.effect(
         )).reason,
         "not_permitted",
       );
-      for (const cached of [0, -1, NaN, Infinity, 3])
+      for (const cached of [0, Number.MIN_VALUE, -1, NaN, Infinity, 3])
         assert.strictEqual(
           (yield* Effect.flip(
             rpc.setModelPrice(
@@ -870,6 +925,13 @@ it.effect(
           )).reason,
           "invalid_config",
         );
+      const emptyRegistry = Effect.provide(
+        Layer.mock(ProviderRegistry, { getProviders: Effect.succeed([]) }),
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.setModelPrice(input, admin).pipe(emptyRegistry))).reason,
+        "invalid_config",
+      );
       reject = true;
       assert.strictEqual((yield* Effect.flip(rpc.setModelPrice(input, admin))).reason, "store");
       assert.deepStrictEqual(yield* readModelPrices(sql), []);
@@ -888,10 +950,16 @@ it.effect(
       const result = modelPricing("codex", known.model, yield* readModelPrices(sql));
       assert.strictEqual(result.tariff?.inputUsdPer1M, 2);
       assert.match(result.version, /^administrator-/);
-      yield* rpc.setModelPrice(
-        { ...known, expectedUpdatedAtMs: result.supplied!.updatedAtMs, price: null },
-        admin,
+      const edit = {
+        ...known,
+        overrideBuiltIn: true,
+        expectedUpdatedAtMs: result.supplied!.updatedAtMs,
+      };
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.setModelPrice(edit, admin).pipe(emptyRegistry))).reason,
+        "invalid_config",
       );
+      yield* rpc.setModelPrice({ ...edit, price: null }, admin).pipe(emptyRegistry);
       assert.strictEqual(
         modelPricing("codex", known.model, yield* readModelPrices(sql)).tariff?.inputUsdPer1M,
         8,

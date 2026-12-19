@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthEnvironmentMaintainScope,
+  MIN_MODEL_TOKEN_PRICE,
   type EnvironmentId,
   type FactoryRolesListProjectMembersResult,
 } from "@t3tools/contracts";
@@ -58,15 +59,17 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const { builtInPrice, suppliedPrice, providerFamily, model } = choice;
-  const initial = suppliedPrice ?? builtInPrice;
+  const inactive = builtInPrice && suppliedPrice && !suppliedPrice.overrideBuiltIn;
+  const initial = inactive ? builtInPrice : (suppliedPrice ?? builtInPrice);
   const [status, setStatus] = useState<"idle" | "saving" | "failed" | "saved">("idle");
-  const [override, setOverride] = useState(false);
+  const [override, setOverride] = useState(suppliedPrice?.overrideBuiltIn ?? false);
   const [input, setInput] = useState(String(initial?.inputUsdPer1M ?? ""));
   const [cached, setCached] = useState(String(initial?.cachedInputUsdPer1M ?? ""));
   const [output, setOutput] = useState(String(initial?.outputUsdPer1M ?? ""));
   const valid =
-    [input, cached, output].every((value) => Number(value) > 0 && Number(value) <= 1_000_000) &&
-    Number(cached) <= Number(input);
+    [input, cached, output].every(
+      (value) => Number(value) >= MIN_MODEL_TOKEN_PRICE && Number(value) <= 1_000_000,
+    ) && Number(cached) <= Number(input);
   const save = async (remove: boolean) => {
     if (status === "saving") return;
     setStatus("saving");
@@ -93,7 +96,17 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
   return (
     <fieldset disabled={status === "saving"} className="flex min-w-0 flex-col gap-2">
       <legend>{gt`USD per million tokens for all projects`}</legend>
-      {suppliedPrice && <span>{gt`Price entered by a server administrator`}</span>}
+      {inactive ? (
+        <div className="text-muted-foreground">
+          {gt`Price entered by a server administrator`} · {gt`Not in use`}
+          <div>
+            {gt`Input`} {suppliedPrice.inputUsdPer1M} · {gt`Cached input`}{" "}
+            {suppliedPrice.cachedInputUsdPer1M} · {gt`Output`} {suppliedPrice.outputUsdPer1M}
+          </div>
+        </div>
+      ) : (
+        suppliedPrice && <span>{gt`Price entered by a server administrator`}</span>
+      )}
       <div className="flex flex-wrap gap-2">
         {(
           [
@@ -107,7 +120,7 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
             <input
               className="w-28 rounded-md border bg-background px-2 py-1"
               type="number"
-              min="0"
+              min={MIN_MODEL_TOKEN_PRICE}
               step="any"
               value={value}
               onChange={(event) => setValue(event.target.value)}
@@ -115,7 +128,12 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
           </label>
         ))}
       </div>
-      {!valid && <span>{gt`Enter positive rates. Cached input cannot cost more than input.`}</span>}
+      {!valid && (
+        <span>
+          {gt`Enter positive rates. Cached input cannot cost more than input.`} (≥{" "}
+          {MIN_MODEL_TOKEN_PRICE})
+        </span>
+      )}
       {builtInPrice && (
         <label>
           <input

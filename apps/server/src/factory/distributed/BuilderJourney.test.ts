@@ -491,7 +491,7 @@ async function journey(postgres?: SqlClient.SqlClient) {
       const budget = yield* BudgetEnforcementPort;
       expect((yield* budget.getBudgetUsage({ projectId, requestId })).projectBudget).toMatchObject({
         spentTurns: 1,
-        spentCostUsd: 0.000458,
+        spentCostUsd: 0.000613,
       });
       expect(yield* Jobs.list(projectId).pipe(inQueue)).toEqual(jobs);
       const sessions = yield* Worktrees.WorktreeSessionCoordinator;

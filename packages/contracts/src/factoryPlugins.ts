@@ -417,8 +417,9 @@ export const FactoryBuilderModelConfig = Schema.Struct({
   model: TrimmedNonEmptyString,
 });
 export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
+export const MIN_MODEL_TOKEN_PRICE = 0.0001;
 const tokenPrice = Schema.Finite.check(
-  Schema.isGreaterThan(0),
+  Schema.isGreaterThanOrEqualTo(MIN_MODEL_TOKEN_PRICE),
   Schema.isLessThanOrEqualTo(1_000_000),
 );
 export const FactoryModelPrice = Schema.Struct({
