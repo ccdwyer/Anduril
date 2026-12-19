@@ -1552,11 +1552,17 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           return { observation, calls: adb.calls() };
         });
 
-      const loading = `<hierarchy><node package="${LIVE}" bounds="[0,0][1080,2400]">
+      // An inset status bar survives the full-width system bar filter and draws after the app.
+      const loading = `<displays><display id="0">
+        <window type="TYPE_SYSTEM" bounds="[0,0][1000,63]" focused="false">
+          <hierarchy><node package="com.android.systemui" text="12:34" bounds="[20,5][160,60]"/></hierarchy>
+        </window>
+        <window type="TYPE_APPLICATION" bounds="[0,0][1080,2400]" focused="true">
+        <hierarchy><node package="${LIVE}" bounds="[0,0][1080,2400]">
         <node package="${LIVE}" text="Item notes" bounds="[0,200][900,300]"/>
         <node package="${LIVE}" bounds="[0,0][1080,2400]">
           <node package="${LIVE}" class="android.widget.ProgressBar" bounds="[500,1100][580,1180]"/>
-        </node></node></hierarchy>`;
+        </node></node></hierarchy></window></display></displays>`;
       const cleared = yield* launched([loading, loading, loading, loading, home], {});
       assert.include(cleared.observation.visibleTexts, "Item list");
       const flat = `<hierarchy><node package="${LIVE}" bounds="[0,0][40,40]">

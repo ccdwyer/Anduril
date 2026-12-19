@@ -309,6 +309,7 @@ const parseNodes = (
       return {
         parent: node.parent < 0 ? -1 : position.get(node.parent)!,
         visible: node.shown,
+        foreign: nodes[index]!.foreign,
         devOverlay: devOverlays.has(index),
         frame: node.frame,
         text: node.text,

@@ -455,12 +455,13 @@ const launchCover = (tree: ReadonlyArray<AndroidUiNode>) =>
   tree.some(
     (node) =>
       node.visible &&
+      !node.foreign &&
       !node.underLayer &&
       (node.text.trim() || node.contentDesc?.trim()) &&
       !/ProgressBar$/.test(node.className),
   )
     ? undefined
-    : mobileCoverReason(tree);
+    : mobileCoverReason(tree.filter((node) => !node.foreign));
 
 /** Why a dump is not yet the app's started screen by its readiness marker, or undefined. */
 const markerMissing = (
