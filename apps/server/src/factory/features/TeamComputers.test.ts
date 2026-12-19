@@ -303,8 +303,10 @@ it.effect(
       state.pending = true;
       state.unsupported = true;
       assert.isTrue((yield* computers.discover(projectId)).every((row) => !row.ready));
-      state.provider = { ...provider, auth: { status: "unknown" } };
       state.pending = false;
+      state.provider = { ...provider, modelsRetained: true };
+      assert.isTrue((yield* computers.discover(projectId)).every((row) => !row.ready));
+      state.provider = { ...provider, auth: { status: "unknown" } };
       state.unsupported = false;
       state.readyId = "unrelated";
       assert.isTrue((yield* computers.discover(projectId)).every((row) => !row.ready));

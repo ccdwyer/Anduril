@@ -14595,6 +14595,11 @@
   "4ba04ff755f94292": "Schließe die Installation auf diesem Computer ab und prüfe erneut. Wenn sich nichts öffnet, wähle „Git herunterladen“.",
   "85e78bf4e37f1d24": "Lade Git für diesen Computer herunter, schließe die Installation ab und prüfe erneut.",
   "4fe08e7996a52e33": "Projektpakete",
+  "0c80f3124d7deb62": [
+    "Bitte den Projektverantwortlichen, ",
+    ["setting"],
+    " in den Bun-Einstellungen zu prüfen, bevor du die automatische Einrichtung erneut versuchst."
+  ],
   "7c9eb782e22047e5": ["Installiere ", ["name"], " auf diesem Computer und prüfe dann erneut."],
   "52cb05406d56b885": ["Die Abhängigkeiten für ", ["name"], " müssen installiert werden."],
   "88909219f0766b92": ["Die Abhängigkeiten für ", ["name"], " sind installiert."],

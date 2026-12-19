@@ -84,6 +84,34 @@ const read = Effect.fn("PythonDependencies.read")(function* (file: string, limit
   return bytes.length === Number(info.size) ? new TextDecoder().decode(bytes) : null;
 }, Effect.scoped);
 
+// Use only the host interpreter and its libraries. Running the project's Python, importing
+// its packages or adding site-packages to sys.path would let a checkout run code during a check.
+const checkEnvironment = `
+import filecmp, os, pathlib, sys, sysconfig
+from importlib import metadata
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    from pip._vendor.packaging.requirements import Requirement
+    from pip._vendor.packaging.utils import canonicalize_name
+exe = pathlib.Path(sys.argv[1])
+base = pathlib.Path(sys.executable)
+if os.name == "nt":
+    launchers = pathlib.Path(sysconfig.get_path("stdlib")) / "venv" / "scripts" / "nt"
+    base = launchers / ("venvlauncher.exe" if (launchers / "venvlauncher.exe").exists() else "python.exe")
+if not os.access(exe, os.X_OK) or not filecmp.cmp(base, exe, shallow=False):
+    sys.exit(1)
+prefix = str(exe.parent.parent)
+site = sysconfig.get_path("purelib", vars={"base":prefix, "platbase":prefix})
+installed = {canonicalize_name(pkg.metadata["Name"]):pkg.version for pkg in metadata.distributions(path=[site])}
+for spec in sys.argv[2:]:
+    req = Requirement(spec)
+    if installed[canonicalize_name(req.name)] not in req.specifier:
+        sys.exit(1)
+print("verified")
+`;
+
 const inspect = Effect.fn("PythonDependencies.inspect")(function* (folder: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -113,16 +141,35 @@ const inspect = Effect.fn("PythonDependencies.inspect")(function* (folder: strin
       (yield* stat(path.join(directory, "pyvenv.cfg")))?.type === "File"
     );
   });
+  const host = yield* python(root);
   const existing = yield* stat(directory);
   if (existing) {
     // An existing environment may contain arbitrary startup scripts. Never run it
     // for detection, overwrite it or assume it satisfies a changed manifest.
     if (existing.type !== "Directory") return { status: status("unsupported") };
-    if ((yield* valid) && (yield* read(receipt, 64)) === fingerprint)
-      return { status: status("ready", fingerprint) };
+    if (host && (yield* valid) && (yield* read(receipt, 64)) === fingerprint) {
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const result = yield* runner
+        .run({
+          command: host.command,
+          args: [...host.args, "-I", "-B", "-c", checkEnvironment, executable, ...packages],
+          cwd: yield* HostProcess.HomeDirectory,
+          shell: false,
+          timeout: "5 seconds",
+          maxOutputBytes: 4096,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        result &&
+        result.code === 0 &&
+        !result.timedOut &&
+        !result.stdoutTruncated &&
+        result.stdout.trim() === "verified"
+      )
+        return { status: status("ready", fingerprint) };
+    }
     return { status: status("ambiguous") };
   }
-  const host = yield* python(root);
   if (!host) return { status: status("manager-missing") };
   return {
     status: status("missing", fingerprint),

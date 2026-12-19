@@ -15593,6 +15593,11 @@
   "4ba04ff755f94292": "Dokończ instalację na tym komputerze i sprawdź ponownie. Jeśli nic się nie otworzy, wybierz „Pobierz Git”.",
   "85e78bf4e37f1d24": "Pobierz Git na ten komputer, dokończ instalację i sprawdź ponownie.",
   "4fe08e7996a52e33": "Pakiety projektu",
+  "0c80f3124d7deb62": [
+    "Zanim ponowisz automatyczną konfigurację, poproś właściciela projektu o sprawdzenie ",
+    ["setting"],
+    " w ustawieniach Bun."
+  ],
   "7c9eb782e22047e5": ["Zainstaluj ", ["name"], " na tym komputerze i sprawdź ponownie."],
   "52cb05406d56b885": ["Trzeba zainstalować zależności projektu (", ["name"], ")."],
   "88909219f0766b92": ["Zależności projektu (", ["name"], ") są zainstalowane."],

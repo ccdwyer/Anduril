@@ -2,7 +2,9 @@
 import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import * as SemVer from "effect/SemVer";
+import * as SemVerRange from "effect/SemVerRange";
+import { parse as parseToml } from "smol-toml";
 import { npmShimExecutable, resolveCommandPaths } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -25,8 +27,10 @@ export interface DependencyStatus {
     | "failed";
   readonly manager: string | null;
   readonly fingerprint: string | null;
+  readonly setting?: "install.security.scanner" | "bunfig.toml";
+  readonly requiredVersion?: string;
   readonly directories?: readonly string[];
-  /** Workspace manifests the fingerprint covers, besides the files in the project folder itself. */
+  /** Keep the declared patterns so Git sees deleted workspaces too. */
   readonly workspaces?: readonly string[];
 }
 
@@ -98,15 +102,28 @@ const readSettings = (text: string) =>
   }).pipe(Effect.flatMap(decodeSettings));
 
 function matchesRange(version: string, range: string) {
-  const tilde = /^~(\d+)\.(\d+)(?:\.(\d+))?$/.exec(range);
-  if (tilde) {
-    const [, major, minor, patch = "0"] = tilde;
-    return satisfiesSemverRange(
-      version,
-      `>=${major}.${minor}.${patch} <${major}.${Number(minor) + 1}.0`,
-    );
+  const actual = SemVer.parse(version);
+  const expected = SemVerRange.parse(range);
+  return (
+    actual._tag === "Success" &&
+    expected._tag === "Success" &&
+    SemVerRange.matches(expected.success, actual.success)
+  );
+}
+
+function bunSetting(text: string) {
+  try {
+    const settings = parseToml(text);
+    const install = settings.install;
+    if (install && typeof install === "object" && "security" in install) {
+      const security = install.security;
+      if (security && typeof security === "object" && "scanner" in security)
+        return "install.security.scanner" as const;
+    }
+    return undefined;
+  } catch {
+    return "bunfig.toml" as const;
   }
-  return !/^[\^=<>v\s\d.|]+$/.test(range) || satisfiesSemverRange(version, range);
 }
 
 const marker = ".anduril-dependencies";
@@ -219,7 +236,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
 ): Effect.fn.Return<
   Inspection,
   Schema.SchemaError | PlatformError.PlatformError | "invalid input" | "invalid settings",
-  FileSystem.FileSystem | Path.Path
+  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -274,9 +291,10 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     if (contents.includes(file)) config.set(file, yield* read(file));
   }
   // Bun runs the scanner a project names here during an install, and has no option to turn it off.
-  // TOML can spell a key with escapes, so a file with any of those is refused too.
-  if (manager === "bun" && /security|scanner|\\/iu.test(config.get("bunfig.toml") ?? ""))
-    return { state: status("unsupported", manager) };
+  if (manager === "bun") {
+    const setting = bunSetting(config.get("bunfig.toml") ?? "");
+    if (setting) return { state: { ...status("unsupported", manager), setting } };
+  }
   const modernYarn =
     manager === "yarn" &&
     (config.has(".yarnrc.yml") ||
@@ -297,7 +315,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     workspaces =
       (yield* readSettings(config.get("pnpm-workspace.yaml") ?? "")).packages ?? workspaces;
   const manifests = new Map([["", manifest]]);
-  const covered: string[] = [];
+
   if (workspaces?.length) {
     // Bound traversal and refuse external roots, recursive globs and executable path syntax.
     if (
@@ -326,7 +344,6 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
         file.slice(0, -"package.json".length),
         yield* decodeManifest(yield* read(file)),
       );
-      covered.push(file);
     }
   }
 
@@ -352,18 +369,51 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     if (existing && existing.type !== "Directory") return { state: status("unsupported", manager) };
     if (existing) directories.push(dir.slice(0, -1));
   }
-  if (!required.length) return { state: status("none") };
+  const patterns = workspaces?.map((glob) => glob + "/package.json") ?? [];
+  if (!required.length) return { state: { ...status("none"), workspaces: patterns } };
   const fingerprint = hash.digest("hex");
   const result = (kind: DependencyStatus["kind"]) => ({
     ...status(kind, manager, fingerprint),
-    ...(covered.length ? { workspaces: covered } : {}),
+    ...(patterns.length ? { workspaces: patterns } : {}),
   });
   if (required.length > 8192) return { state: status("unsupported", manager) };
   const tool = yield* executable(manager, root).pipe(
     Effect.timeout("5 seconds"),
     Effect.orElseSucceed(() => null),
   );
-  if (!tool) return { state: result("manager-missing") };
+  const requiredVersion = manifest.packageManager?.split("@")[1]?.split("+")[0];
+  const unavailable = {
+    state: { ...result("manager-missing"), ...(requiredVersion ? { requiredVersion } : {}) },
+  };
+  if (!tool) return unavailable;
+  // Probe outside the checkout so a version check cannot load project plugins or download a manager.
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const probe = yield* runner
+    .run({
+      command: tool.command,
+      args: [...tool.args, "--version"],
+      shell: false,
+      cwd: yield* HostProcess.HomeDirectory,
+      timeout: "5 seconds",
+      maxOutputBytes: 4096,
+      env: {
+        PATH: tool.PATH,
+        COREPACK_ENABLE_NETWORK: "0",
+        COREPACK_ENABLE_AUTO_PIN: "0",
+        COREPACK_ENV_FILE: "0",
+        YARN_IGNORE_PATH: "1",
+      },
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  if (
+    !probe ||
+    probe.code !== 0 ||
+    probe.timedOut ||
+    probe.stdoutTruncated ||
+    probe.stdoutInvalidUtf8 ||
+    !matchesRange(probe.stdout.trim(), requiredVersion ?? "*")
+  )
+    return unavailable;
   const missing = {
     state: result("missing"),
     launch: {
@@ -374,8 +424,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
   };
   if (!directories.length) return missing;
   const receipt = path.join(root, directories[0] ?? "", "node_modules", marker);
-  let proven = installed === fingerprint;
-  if (!proven && (yield* fs.exists(receipt))) {
+  if (installed !== fingerprint && (yield* fs.exists(receipt))) {
     const info = yield* fs.lstat(receipt);
     if (
       info.type !== "File" ||
@@ -383,7 +432,6 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
       (yield* fs.readFileString(receipt)) !== fingerprint
     )
       return missing;
-    proven = true;
   }
 
   const checks = yield* Effect.forEach(
@@ -396,28 +444,36 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
         const info = yield* fs.stat(file);
         if (info.type !== "File" || Number(info.size) > 1024 * 1024) return null;
         const pkg = yield* decodePackage(yield* fs.readFileString(file));
-        if (pkg.name !== name && !range.startsWith("npm:")) return null;
+        const alias = /^npm:(@[^/]+\/[^@]+|[^@]+)@(.+)$/.exec(range);
+        if (pkg.name !== (alias?.[1] ?? name)) return null;
         const pinned = versions?.[local]?.version;
         if (pinned && pkg.version !== pinned) return null;
-        if (!matchesRange(pkg.version, range)) return null;
+        const spec = alias?.[2] ?? range.replace(/^workspace:/, "");
+        if (
+          !matchesRange(pkg.version, spec) &&
+          !(
+            range.startsWith("git+file://") &&
+            matchesRange(pkg.version, "*") &&
+            installed === fingerprint
+          )
+        )
+          return null;
         return timestamp(info);
       }).pipe(Effect.orElseSucceed(() => null)),
     { concurrency: 12 },
   );
   if (checks.some((time) => time === null)) return missing;
-  if (!proven) {
-    const evidence = {
-      npm: ".package-lock.json",
-      pnpm: ".modules.yaml",
-      yarn: modernYarn ? ".yarn-state.yml" : ".yarn-integrity",
-      bun: ".bun",
-    };
-    const info = yield* fs
-      .stat(path.join(root, "node_modules", evidence[manager]))
-      .pipe(Effect.orElseSucceed(() => null));
-    if (info ? timestamp(info) < newest : checks.some((time) => time === null || time < newest))
-      return missing;
-  }
+  const evidence = {
+    npm: ".package-lock.json",
+    pnpm: ".modules.yaml",
+    yarn: modernYarn ? ".yarn-state.yml" : ".yarn-integrity",
+    bun: ".bun",
+  };
+  const info = yield* fs
+    .stat(path.join(root, "node_modules", evidence[manager]))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (info ? timestamp(info) < newest : checks.some((time) => time === null || time < newest))
+    return missing;
   return { state: { ...result("ready"), directories } };
 });
 

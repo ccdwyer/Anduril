@@ -486,13 +486,14 @@ function ProjectSetup({
   const roles =
     principal?.actorId === setup.actorId ? (principal.rolesByProject[setup.projectId] ?? []) : [];
   const owner = roles.includes("owner");
-  const canSaveVerifier = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
+  const canSetBuilds = useAtomValue(connectionQueries.setBuilds.permissionAtom(environmentId));
+  const canSaveConnection = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
   // Whoever can maintain the server is the administrator: tell them what to set, not whom to ask.
   const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const verifierUnavailable =
     !setup.webVerifier || !setup.webBuild || setup.webBuild === "unavailable";
   const verifierReadOnly =
-    owner && !canSaveVerifier && !verifierUnavailable && setup.webBuild !== "configured";
+    owner && !canSaveConnection && !verifierUnavailable && setup.webBuild !== "configured";
   const globalOperator = principal?.actorId === setup.actorId && principal.globalOperator;
   const author = globalOperator || isWorkflowAuthoringAdmin(roles);
   const pendingOwnership = !projectOwner && roster.canBecomeOwner;
@@ -636,7 +637,7 @@ function ProjectSetup({
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
-              canSaveVerifier && setup.webVerifier && setup.webBuild === "missing"
+              canSaveConnection && setup.webVerifier && setup.webBuild === "missing"
                 ? setup.webBuildCommand
                 : undefined
             }
@@ -703,7 +704,7 @@ function ProjectSetup({
       ) : (
         <WebVerifierSetup
           key={setup.webBuild}
-          owner={owner && canSaveVerifier}
+          owner={owner && canSaveConnection}
           environmentId={environmentId}
           setup={setup}
           refresh={refresh}
@@ -790,7 +791,9 @@ function ProjectSetup({
       why: gt`The AI model that writes the code for each build.`,
       ready: !!pricing,
       detail:
-        !owner && !pricing && assignOwner ? (
+        owner && !canSaveConnection ? (
+          permissionStatus.read_only
+        ) : !owner && !pricing && assignOwner ? (
           assignOwner
         ) : (
           <DefaultModelSetup
@@ -866,7 +869,12 @@ function ProjectSetup({
           ? administrator
           : undefined,
       detail:
-        !owner && !setup.execution && !setup.executionPinned && assignOwner ? (
+        (owner || serverAdmin) &&
+        !canSetBuilds &&
+        !setup.executionPinned &&
+        !setup.executionUnreadable ? (
+          permissionStatus.read_only
+        ) : !owner && !setup.execution && !setup.executionPinned && assignOwner ? (
           assignOwner
         ) : (
           <BuildsSetup
@@ -1064,7 +1072,7 @@ function ProjectSetup({
                         {serverHold ? administrator : ownerName}
                       </strong>
                     )}
-                    {owner && canSaveVerifier && hold !== "server" && hold !== "unavailable" ? (
+                    {owner && canSaveConnection && hold !== "server" && hold !== "unavailable" ? (
                       <MobileVerifierSettings
                         environmentId={environmentId}
                         projectId={setup.projectId}

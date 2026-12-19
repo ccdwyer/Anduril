@@ -4,6 +4,9 @@ import { mergePathValues, SpawnExecutableResolution } from "@t3tools/shared/shel
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Clock from "effect/Clock";
+import { lock } from "proper-lockfile";
 import * as Option from "effect/Option";
 
 import { refreshWindowsPath } from "../os-jank.ts";
@@ -119,27 +122,62 @@ const gitInstaller = Effect.fn("ComputerTools.gitInstaller")(function* () {
 export const installGit = Effect.fn("ComputerTools.installGit")(function* () {
   const installer = yield* gitInstaller();
   if (!installer?.command) return "manual" as const;
+  const command = installer.command;
   const runner = yield* ProcessRunner.ProcessRunner;
   // WinGet and the software store may stay open while the user reviews the installer.
   let spawned = false;
-  const launch = yield* runner
-    .run({
-      command: installer.command,
-      args: installer.args,
-      cwd: yield* HostProcess.HomeDirectory,
-      timeout: "15 minutes",
-      maxOutputBytes: 4096,
-      outputMode: "truncate",
-      onSpawn: () => {
-        spawned = true;
-      },
-    })
-    .pipe(
-      Effect.map((result) => result.code === 0 && !result.timedOut),
-      Effect.orElseSucceed(() => false),
-      Effect.forkDetach,
+  const home = yield* HostProcess.HomeDirectory;
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const stamp = path.join(home, ".anduril-git-installer");
+  const launch = yield* Effect.gen(function* () {
+    // The launcher can hand off to a separate app. Keep a bounded reservation across restarts.
+    yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => lock(stamp, { realpath: false, stale: 60_000, onCompromised: () => {} }),
+        catch: (error) =>
+          error instanceof Error && "code" in error && error.code === "ELOCKED"
+            ? ("busy" as const)
+            : ("manual" as const),
+      }),
+      (release) => Effect.promise(() => release().catch(() => undefined)),
     );
+    const now = yield* Clock.currentTimeMillis;
+    if (yield* fs.exists(stamp)) {
+      const info = yield* fs.lstat(stamp);
+      if (info.type !== "File" || info.size !== 0n || Option.isNone(info.mtime))
+        return "manual" as const;
+      const age = now - info.mtime.value.getTime();
+      if (age >= 0 && age < 15 * 60_000) return "busy" as const;
+      yield* fs.remove(stamp);
+    }
+    yield* fs.writeFileString(stamp, "", { flag: "wx", mode: 0o600 });
+    const success = yield* runner
+      .run({
+        command,
+        args: installer.args,
+        cwd: home,
+        timeout: "15 minutes",
+        maxOutputBytes: 4096,
+        outputMode: "truncate",
+        onSpawn: () => {
+          spawned = true;
+        },
+      })
+      .pipe(
+        Effect.map((result) => result.code === 0 && !result.timedOut),
+        Effect.orElseSucceed(() => false),
+      );
+    if (!success) yield* fs.remove(stamp);
+    return success ? ("started" as const) : ("manual" as const);
+  }).pipe(
+    Effect.scoped,
+    Effect.catch((error) =>
+      Effect.succeed(error === "busy" ? ("busy" as const) : ("manual" as const)),
+    ),
+    Effect.forkDetach,
+  );
   const result = yield* Fiber.join(launch).pipe(Effect.timeoutOption("2 seconds"));
   if (Option.isNone(result) && !spawned) yield* Fiber.interrupt(launch);
-  return Option.getOrElse(result, () => spawned) ? ("started" as const) : ("manual" as const);
+  return Option.getOrElse(result, () => (spawned ? ("started" as const) : ("manual" as const)));
 });

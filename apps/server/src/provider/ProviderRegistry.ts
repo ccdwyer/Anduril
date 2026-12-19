@@ -73,6 +73,7 @@ export class ProviderRegistry extends Context.Service<
 
     readonly refresh: (
       provider?: ProviderDriverKind,
+      options?: { readonly requireFresh: boolean },
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Unknown instance ids return the cached list without error. */
@@ -1738,8 +1739,14 @@ export const layer = Layer.effect(
         ),
         Effect.map((ids) => ids.flat()),
       ),
-      refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refresh: (provider, options) =>
+        refresh(provider).pipe(
+          Effect.catchCause((cause) =>
+            options?.requireFresh && !Cause.hasInterruptsOnly(cause)
+              ? Effect.succeed([])
+              : recoverRefreshFailure(cause),
+          ),
+        ),
       refreshInstance: (instanceId: ProviderInstanceId) =>
         refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>

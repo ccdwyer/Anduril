@@ -3183,6 +3183,7 @@ it.layer(
           assert.deepStrictEqual(yield* registry.getProviders, [
             withBundledCompatibility(cachedProvider),
           ]);
+          assert.deepStrictEqual(yield* registry.refresh(undefined, { requireFresh: true }), []);
           assert.deepStrictEqual(yield* registry.refresh(codexDriver), [
             withBundledCompatibility(cachedProvider),
           ]);

@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -12,6 +13,25 @@ import {
   installPythonDependencies,
   relocatePythonEnvironment,
 } from "./PythonDependencies.ts";
+
+const probe = (input: ProcessRunner.ProcessRunInput) => {
+  assert.include(input.args, "-I");
+  assert.include(input.args, "-c");
+  return Effect.succeed({
+    stdout: "verified",
+    stderr: "",
+    timedOut: false,
+    code: ChildProcessSpawner.ExitCode(0),
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    stdoutInvalidUtf8: false,
+    stderrInvalidUtf8: false,
+  });
+};
+const services = Layer.merge(
+  NodeServices.layer,
+  Layer.succeed(ProcessRunner.ProcessRunner, { run: probe }),
+);
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -36,24 +56,26 @@ const fixture = Effect.gen(function* () {
       Effect.provideService(HostProcess.Environment, { PATH: tools }),
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: (input) =>
-          Effect.gen(function* () {
-            calls.push(input);
-            if (input.command === host) {
-              yield* fs.makeDirectory(bin);
-              yield* fs.writeFileString(python, "");
-              yield* fs.writeFileString(path.join(venv, "pyvenv.cfg"), "home = host");
-            }
-            return {
-              stdout: "",
-              stderr: "",
-              timedOut: false,
-              code: ChildProcessSpawner.ExitCode(input.command === host ? 0 : code),
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            };
-          }).pipe(Effect.orDie),
+          input.args.includes("-c")
+            ? probe(input)
+            : Effect.gen(function* () {
+                calls.push(input);
+                if (input.command === host) {
+                  yield* fs.makeDirectory(bin);
+                  yield* fs.writeFileString(python, "");
+                  yield* fs.writeFileString(path.join(venv, "pyvenv.cfg"), "home = host");
+                }
+                return {
+                  stdout: "",
+                  stderr: "",
+                  timedOut: false,
+                  code: ChildProcessSpawner.ExitCode(input.command === host ? 0 : code),
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }).pipe(Effect.orDie),
       }),
     );
   return { fs, root, file, venv, host, python, calls, inspect, install };
@@ -102,7 +124,7 @@ it.effect(
       assert.strictEqual((yield* install(state.fingerprint)).kind, "failed");
       assert.lengthOf(calls, 2);
       assert.isTrue(yield* fs.exists(python));
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(services)),
 );
 
 it.effect(
@@ -124,8 +146,13 @@ it.effect(
       assert.strictEqual(installed.kind, "ready");
       yield* fs.copy(venv, path.join(copy, ".venv"));
       yield* fs.remove(root, { recursive: true });
-      assert.deepStrictEqual(yield* inspectPythonDependencies(copy), installed);
-    }).pipe(Effect.provide(NodeServices.layer)),
+      assert.deepStrictEqual(
+        yield* inspectPythonDependencies(copy).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(host) }),
+        ),
+        installed,
+      );
+    }).pipe(Effect.provide(services)),
 );
 
 it.effect(
@@ -160,7 +187,7 @@ it.effect(
       yield* fs.makeDirectory(venv);
       assert.strictEqual((yield* inspect).kind, "ambiguous");
       assert.lengthOf(calls, 0);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(services)),
 );
 
 it.effect("allows a retry after pip fails without accepting a partial environment", () =>
@@ -172,7 +199,7 @@ it.effect("allows a retry after pip fails without accepting a partial environmen
     assert.strictEqual((yield* install(fingerprint, 1)).kind, "failed");
     assert.isFalse(yield* fs.exists(venv));
     assert.strictEqual((yield* install(fingerprint)).kind, "ready");
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("rejects a linked manifest and a linked environment without touching their targets", () =>
@@ -190,7 +217,7 @@ it.effect("rejects a linked manifest and a linked environment without touching t
     assert.strictEqual((yield* install(fingerprint)).kind, "failed");
     assert.lengthOf(calls, 0);
     assert.strictEqual(yield* fs.readFileString(file), "requests");
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 const relocated = Effect.fnUntraced(function* (
@@ -243,7 +270,7 @@ it.effect("points a copied environment's scripts at the copy", () =>
     ]);
     assert.include(kept.pip, `${target}/.venv/bin/python`);
     assert.include(kept.activate, `VIRTUAL_ENV=${target}/.venv`);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("leaves out scripts that a folder with unusual characters would break", () =>
@@ -256,7 +283,7 @@ it.effect("leaves out scripts that a folder with unusual characters would break"
     );
     const quoted = yield* relocated("linux", "it's $HOME", scripts);
     assert.deepStrictEqual(Object.keys(quoted.kept), ["python"]);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("leaves out Windows launchers, which have the original path built in", () =>
@@ -276,5 +303,20 @@ it.effect("leaves out Windows launchers, which have the original path built in",
       ]);
       assert.strictEqual(kept["activate.bat"], `set "VIRTUAL_ENV=${target}/.venv"`);
     }
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(services)),
+);
+
+it.live("does not trust a hand-written Python receipt or run the project interpreter", () =>
+  Effect.gen(function* () {
+    const { fs, file, venv, python, inspect } = yield* fixture;
+    const path = yield* Path.Path;
+    yield* fs.writeFileString(file, "requests==2.32.1");
+    const { fingerprint } = yield* inspect;
+    assert.isNotNull(fingerprint);
+    yield* fs.makeDirectory(path.dirname(python), { recursive: true });
+    yield* fs.writeFileString(python, "not an interpreter", { mode: 0o755 });
+    yield* fs.writeFileString(path.join(venv, "pyvenv.cfg"), "home = host");
+    yield* fs.writeFileString(path.join(venv, ".anduril-requirements"), fingerprint);
+    assert.strictEqual((yield* inspect).kind, "ambiguous");
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
 );

@@ -10,7 +10,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { computerSetup } from "./computerSetupApi";
-import { useCanSetUpComputer } from "./ComputerSetupHost";
 
 type ProjectCheck = NonNullable<ComputerSetupResponse["project"]>;
 type Command = ComputerSetupCommand["action"];
@@ -162,7 +161,7 @@ export function ToolCheck({ state }: { state: Check }) {
   );
 }
 
-function WelcomeGitCheck({ environmentId }: { environmentId: EnvironmentId }) {
+export function WelcomeTools({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
   const state = useComputerCheck(environmentId);
   return (
@@ -178,11 +177,6 @@ function WelcomeGitCheck({ environmentId }: { environmentId: EnvironmentId }) {
     </div>
   );
 }
-export function WelcomeTools({ environmentId }: { environmentId: EnvironmentId }) {
-  const allowed = useCanSetUpComputer(environmentId);
-  return allowed ? <WelcomeGitCheck key={environmentId} environmentId={environmentId} /> : null;
-}
-
 function DependencyRow({
   item,
   state,
@@ -198,21 +192,27 @@ function DependencyRow({
     manager !== "Python" &&
     manager !== "bun" &&
     (!tools?.node || (manager === "npm" && !tools.npm));
-  const tool = missingNode ? "Node.js" : name;
+  const tool = missingNode
+    ? "Node.js"
+    : item.requiredVersion
+      ? name + " " + item.requiredVersion
+      : name;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Status ok={kind === "ready"}>
-        {kind === "manager-missing"
-          ? gt`Install ${{ name: tool }} on this computer, then check again.`
-          : kind === "missing"
-            ? gt`${{ name }} dependencies need to be installed.`
-            : kind === "ready"
-              ? gt`${{ name }} dependencies are installed.`
-              : kind === "ambiguous"
-                ? gt`The project has conflicting setup files or an existing environment. Ask the project owner to check them.`
-                : kind === "unsupported"
-                  ? gt`Automatic setup is unavailable for this ${{ name }} project. Ask the project owner for help.`
-                  : gt`Could not verify the project files. Check that this folder is accessible.`}
+        {item.setting
+          ? gt`Ask the project owner to check ${{ setting: item.setting }} in the Bun settings before trying automatic setup again.`
+          : kind === "manager-missing"
+            ? gt`Install ${{ name: tool }} on this computer, then check again.`
+            : kind === "missing"
+              ? gt`${{ name }} dependencies need to be installed.`
+              : kind === "ready"
+                ? gt`${{ name }} dependencies are installed.`
+                : kind === "ambiguous"
+                  ? gt`The project has conflicting setup files or an existing environment. Ask the project owner to check them.`
+                  : kind === "unsupported"
+                    ? gt`Automatic setup is unavailable for this ${{ name }} project. Ask the project owner for help.`
+                    : gt`Could not verify the project files. Check that this folder is accessible.`}
       </Status>
       {kind === "manager-missing" &&
         (missingNode ? (

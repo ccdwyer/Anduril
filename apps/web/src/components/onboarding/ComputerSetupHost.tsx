@@ -1,4 +1,6 @@
 import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
@@ -20,13 +22,15 @@ const SetupDialog = lazy(() => import("./ComputerSetupDialog"));
 export function openComputerSetup(target: Target) {
   useSetup.setState({ target });
 }
-export function useCanSetUpComputer(id: EnvironmentId) {
+export function useCanSetUpComputer(id: EnvironmentId | null) {
   const maintain = useEnvironmentScope(id, AuthEnvironmentMaintainScope);
   const access = useEnvironmentScope(id, AuthAccessWriteScope);
   const read = useEnvironmentScope(id, AuthFilesystemReadScope);
   const write = useEnvironmentScope(id, AuthFilesystemWriteScope);
   const operate = useEnvironmentScope(id, AuthTerminalOperateScope);
-  return maintain && access && read && write && operate;
+  const view = useEnvironmentScope(id, AuthOrchestrationReadScope);
+  const change = useEnvironmentScope(id, AuthOrchestrationOperateScope);
+  return view && change && maintain && access && read && write && operate;
 }
 export function ComputerSetupButton(target: Target) {
   const gt = useGT();
