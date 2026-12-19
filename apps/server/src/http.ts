@@ -102,9 +102,15 @@ import { handleTeam } from "./factory/collaboration/Team.ts";
 import { handleCollaboration } from "./factory/collaboration/Collaboration.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { isDirectRouteRequest } from "./auth/utils.ts";
+import { SessionStore } from "./auth/SessionStore.ts";
+import { previewRecovery, recoverOwner } from "./factory/roles/OwnerRecovery.ts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ManagedLimits from "./policy/managedLimits.ts";
+import { deriveAuthClientMetadata, isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
+  appendSessionCookie,
   annotateEnvironmentRequest,
   failEnvironmentScopeRequired,
   failEnvironmentCredential,
@@ -2028,6 +2034,53 @@ export const layerTeamRequestsRoute = Layer.unwrap(
     ),
   ),
 );
+const recoveryBody = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    action: Schema.Literals(["preview", "confirm"]),
+    credential: Schema.String,
+  }),
+);
+export const layerOwnerRecovery = HttpRouter.add(
+  "POST",
+  "/api/factory/owner-recovery",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const client = deriveAuthClientMetadata({ request });
+    if (
+      request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
+      (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy) &&
+        (!client.ipAddress || !isLocalLoopbackHost(client.ipAddress)))
+    )
+      return yield* Effect.fail("unavailable");
+    const body = yield* recoveryBody(yield* request.json);
+    if (body.action === "preview")
+      return HttpServerResponse.jsonUnsafe({
+        displayName: yield* previewRecovery(body.credential),
+      });
+    const sessions = yield* SessionStore;
+    const current = EnvironmentAuth.selectRequestCredential(
+      request,
+      sessions.cookieName,
+      sessions.legacyCookieName,
+    );
+    const previous =
+      current && EnvironmentAuth.isBrowserCookieCredential(current.source)
+        ? yield* sessions.verify(current.token).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const issued = yield* recoverOwner(
+      body.credential,
+      client,
+      previous?.method === "browser-session-cookie" ? previous.sessionId : undefined,
+    );
+    yield* appendSessionCookie(request, sessions.cookieName, issued.token, issued.expiresAt);
+    return HttpServerResponse.jsonUnsafe({ recovered: true });
+  }).pipe(
+    withFactoryMaxBodySize(2048),
+    Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 })),
+    Effect.map((response) => HttpServerResponse.setHeader(response, "cache-control", "no-store")),
+  ),
+);
+
 export const layerFactoryMemberRoutes = Layer.mergeAll(
   memberRoute("/api/factory/team", handleTeam),
   memberRoute("/api/factory/identity", handleMemberIdentity),

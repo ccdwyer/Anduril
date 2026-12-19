@@ -161,6 +161,40 @@ const latestPairingLink = (baseDir: string) => {
 };
 
 describe("t3 pair", () => {
+  it.effect("refuses owner recovery in agent shells before discovery even with a setup grant", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pair-guard-"));
+      try {
+        const secrets = NodePath.join(baseDir, "userdata", "secrets");
+        NodeFS.mkdirSync(secrets, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(secrets, "factory-setup-grant.json"),
+          JSON.stringify({
+            grantId: "test",
+            projectId: "alpha",
+            expiresAtMs: 4_102_444_800_000,
+            pem: "test",
+          }),
+        );
+        for (const marker of [
+          "ANDURIL_AGENT_SHELL",
+          "T3CODE_THREAD_ID",
+          "ANDURIL_THREAD_ID",
+          "CLAUDECODE",
+          "CLAUDE_CODE_ENTRYPOINT",
+          "CODEX_THREAD_ID",
+        ]) {
+          const error = yield* provideCliTestLayers(
+            runCli(["pair", "--recover-owner", "--base-dir", baseDir]),
+          ).pipe(Effect.provideService(HostProcess.Environment, { [marker]: "set" }), Effect.flip);
+          assert.include(renderError(error), "agent's shell");
+        }
+      } finally {
+        NodeFS.rmSync(baseDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>

@@ -30,10 +30,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { agentShellMarker } from "./agentShell.ts";
+import { listOwners, mintRecovery } from "../factory/roles/OwnerRecovery.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
 import { FIRST_OWNER_PAIRING_LABEL } from "../persistence/AuthPairingLinks.ts";
 import * as ServerConfig from "../config.ts";
@@ -608,9 +611,81 @@ const firstOwnerFlag = Flag.Boolean("first-owner").pipe(
   Flag.withDefault(false),
 );
 
+class RecoveryError extends Schema.TaggedError<RecoveryError>()("RecoveryError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+const recoveryError = (detail: string) => new RecoveryError({ detail });
+
+const recover = Effect.fn("pair.recover")(function* (
+  state: PersistedServerRuntimeState,
+  origin: string,
+  config: ServerConfig.ServerConfig["Service"],
+) {
+  if (!state.ownerRecovery || !state.firstOwner)
+    return yield* recoveryError(
+      "This server does not support owner recovery. Update and restart it, then try again.",
+    );
+  if (state.firstOwner === "factory_off")
+    return yield* recoveryError("Factory is off on this server.");
+  if (state.firstOwner !== "eligible")
+    return yield* recoveryError(
+      state.firstOwner === "identity_provider"
+        ? "Sign in with the identity provider configured on this server."
+        : "Sign in as the initial owner configured on this server.",
+    );
+  const database = SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config)));
+  const owners = yield* listOwners().pipe(
+    Effect.provide(database),
+    Effect.mapError(() =>
+      recoveryError("Could not read project owners. Check the server and try again."),
+    ),
+  );
+  if (!owners.length)
+    return yield* recoveryError(
+      "No project owner with a saved session was found. If this is a new server, run anduril pair --first-owner.",
+    );
+  const choices = owners.map((owner) => ({
+    title: owner.displayName.replace(/[\p{Cc}\p{Cf}]/gu, ""),
+    value: owner.snapshot,
+  }));
+  const selected =
+    choices.length === 1
+      ? choices[0]!.value
+      : yield* Prompt.run(
+          Prompt.Select({ message: "Whose access do you want to recover?", choices }),
+        );
+  const name = choices.find((choice) => choice.value === selected)!.title;
+  const answer = yield* Prompt.run(
+    Prompt.String({
+      message: `Recover access for ${name}? Their other browsers will be signed out when the link is confirmed. Type RECOVER to continue`,
+    }),
+  );
+  if (answer !== "RECOVER") return yield* recoveryError("Cancelled. No recovery link was created.");
+  const credential = yield* mintRecovery(selected).pipe(
+    Effect.provide(database),
+    Effect.mapError(() =>
+      recoveryError("Could not recover this owner. Check their access and try again."),
+    ),
+  );
+  const url = new URL("/pair", origin);
+  url.hash = new URLSearchParams({ recoverOwner: credential }).toString();
+  process.stdout.write(
+    `Keep this link private. Open it in your browser within 5 minutes. It works once.\n${url.href}\n`,
+  );
+});
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   firstOwner: firstOwnerFlag,
+  recoverOwner: Flag.Boolean("recover-owner").pipe(
+    Flag.withDescription("Restore a project owner's access from the server's own terminal."),
+    Flag.withDefault(false),
+  ),
   scopes: scopesFlag,
   ttl: ttlFlag,
   label: labelFlag,
@@ -625,6 +700,26 @@ export const pairCommand = Command.make("pair", {
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
 
+      if (flags.recoverOwner) {
+        if (agentShellMarker(yield* HostProcess.Environment))
+          return yield* recoveryError(
+            "Owner recovery cannot run inside an agent's shell. Run it in your own terminal on the server.",
+          );
+        if (!(process.stdin.isTTY && process.stdout.isTTY))
+          return yield* recoveryError(
+            "Run owner recovery in your own terminal without redirecting input or output.",
+          );
+        if (
+          flags.firstOwner ||
+          flags.tailscale ||
+          flags.scopes.length ||
+          Option.isSome(flags.ttl) ||
+          Option.isSome(flags.label)
+        )
+          return yield* recoveryError(
+            "Run anduril pair --recover-owner without other pairing options.",
+          );
+      }
       if (flags.firstOwner && flags.scopes.length > 0)
         return yield* new FirstOwnerFlagsError({ flag: "--scope" });
       if (flags.firstOwner && Option.isSome(flags.ttl))
@@ -691,6 +786,7 @@ export const pairCommand = Command.make("pair", {
       }
 
       const config = yield* makePairServerConfig({ target, logLevel });
+      if (flags.recoverOwner) return yield* recover(target.state, pairingBaseUrl, config);
       const issued = yield* mintPairingLink({
         config,
         firstOwner: flags.firstOwner && target.state.firstOwner,
