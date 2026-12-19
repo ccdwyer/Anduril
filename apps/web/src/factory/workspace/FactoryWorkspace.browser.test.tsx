@@ -26,9 +26,9 @@ vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockImpleme
 );
 
 vi.mock(import("./RepositorySetup"), () => ({
-  RepositorySetup: ({ canManage, environmentId, projectId }) =>
+  RepositorySetup: ({ canManage, environmentId, projectId, webBuildCommand }) =>
     canManage ? (
-      <span>
+      <span data-web-build={webBuildCommand}>
         Repository controls for {environmentId} / {projectId}
       </span>
     ) : null,
@@ -1328,6 +1328,39 @@ it("opens repository setup for the current owner from the intake link", async ()
   state.role = "pm";
   await act(state.change);
   expect(row?.textContent).not.toContain("Repository controls");
+});
+
+it("keeps the browser and detected build on the first visit to a clear website", async () => {
+  setup();
+  state.suggestion = "web";
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
+  expect(screen.container.querySelector("#factory-products")?.textContent).toContain("Website");
+  expect(screen.getByText("What does this project make?").query()).toBeNull();
+  expect(screen.container.querySelector("#factory-web-verifier")).not.toBeNull();
+  expect(screen.container.querySelector("[data-web-build]")?.getAttribute("data-web-build")).toBe(
+    state.command,
+  );
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("opens the project choice from a web hold on a phone project without silently saving Both", async () => {
+  readyProject();
+  state.products = { choice: "phone", phones: ["ios"], updatedAtMs: 42 };
+  state.mobile.ios = null;
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
+  const help = screen.container.querySelector("#factory-web-verifier");
+  expect(help?.textContent).toContain("This request needs a website check");
+  expect(help?.closest("details")?.open).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Change project type to Both" }));
+  expect(screen.getByRole("radio", { name: "Both" }).element()).toBeChecked();
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  expect(state.save.mock.calls.at(-1)?.[2]).toMatchObject({
+    config: { choice: "both" },
+    expectedUpdatedAtMs: 42,
+  });
 });
 
 it("keeps an existing website setup without asking the owner to choose", async () => {

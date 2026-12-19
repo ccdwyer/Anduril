@@ -17,11 +17,13 @@ export function ProjectProductsSetup({
   roster,
   refresh,
   editable,
+  webHold,
 }: {
   environmentId: EnvironmentId;
   roster: FactoryRolesListProjectMembersResult;
   refresh: () => void;
   editable: boolean;
+  webHold: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -38,8 +40,30 @@ export function ProjectProductsSetup({
     return (
       <>
         {labels[choice]}
-        {editable && (
-          <Button size="xs" variant="outline" onClick={() => setEditing(true)}>{gt`Change`}</Button>
+        {webHold ? (
+          <span id="factory-web-verifier" className="flex basis-full flex-wrap items-center gap-2">
+            {gt`This request needs a website check. Choose Both to set up the browser check.`}
+            {editable ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setPicked("both");
+                  setEditing(true);
+                }}
+              >{gt`Change project type to Both`}</Button>
+            ) : (
+              gt`Ask a project owner to choose what this project makes.`
+            )}
+          </span>
+        ) : (
+          editable && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setEditing(true)}
+            >{gt`Change`}</Button>
+          )
         )}
       </>
     );

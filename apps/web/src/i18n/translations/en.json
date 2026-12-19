@@ -14430,6 +14430,8 @@
   "72c6b7436463f88a": "Website",
   "f8695fe334445e40": "Phone app",
   "b4949a7024aeaef2": "Both",
+  "84dd900ace83fc3f": "This request needs a website check. Choose Both to set up the browser check.",
+  "13ed40e7ed52df81": "Change project type to Both",
   "f04c893d583af945": "Ask a project owner to choose what this project makes.",
   "6e7f31a7a96c6805": "What does this project make?",
   "18cf9c29407f9024": ["Suggested from your project: ", ["product"]],

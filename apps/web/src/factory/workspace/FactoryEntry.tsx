@@ -658,6 +658,7 @@ function ProjectSetup({
       environmentId={environmentId}
       roster={roster}
       refresh={refresh}
+      webHold={hash === "factory-web-verifier" && checks.choice === "phone"}
       editable={owner && canSaveConnection}
     />
   );
