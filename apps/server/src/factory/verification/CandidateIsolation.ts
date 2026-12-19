@@ -399,7 +399,8 @@ function prepareCommand({
         }
       }
     }
-    if (name === binary) binary = file;
+    // Native pnpm probes for global shim metadata beside argv[0] when launched via a link.
+    if (name === binary) binary = real.endsWith("/node_modules/pnpm/pnpm") ? real : file;
   }
   for (const dir of (process.env.ANDURIL_VERIFIER_READ_ONLY_PATHS ?? "").split(
     NodePath.delimiter,
