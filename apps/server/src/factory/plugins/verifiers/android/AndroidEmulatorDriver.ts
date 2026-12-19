@@ -426,7 +426,10 @@ const screenSignature = (xml: string, packageName: string) => {
           node.className,
           node.text,
           node.contentDesc ?? "",
+          node.resourceId,
           node.visible,
+          node.underLayer,
+          node.cover,
           node.frame
             ? `${node.frame.x},${node.frame.y},${node.frame.width},${node.frame.height}`
             : "",
@@ -447,6 +450,17 @@ const resourceIds = (nodes: ReadonlyArray<AndroidUiNode>) =>
   nodes.flatMap((node) =>
     node.resourceId ? [node.resourceId, node.resourceId.replace(/^[\w.]+:id\//, "")] : [],
   );
+
+const launchCover = (tree: ReadonlyArray<AndroidUiNode>) =>
+  tree.some(
+    (node) =>
+      node.visible &&
+      !node.underLayer &&
+      (node.text.trim() || node.contentDesc?.trim()) &&
+      !/ProgressBar$/.test(node.className),
+  )
+    ? undefined
+    : mobileCoverReason(tree);
 
 /** Why a dump is not yet the app's started screen by its readiness marker, or undefined. */
 const markerMissing = (
@@ -698,6 +712,7 @@ export const makeAdbAndroidEmulatorDriver = (
       let failure: string | null = null;
       let blank = false;
       let notReady: string | undefined;
+      let checked: ReadonlyArray<AndroidUiNode> | undefined;
       for (;;) {
         const window = yield* tryAdb(["dumpsys", "window"]);
         focus = window === null ? null : parseFocusedWindow(window);
@@ -706,18 +721,32 @@ export const makeAdbAndroidEmulatorDriver = (
         const screen = "failure" in read ? null : screenSignature(read.xml, packageName);
         // A tree without any text or description is an app that has not drawn yet.
         blank = screen !== null && screen.text === "";
-        let nodes = screen?.nodes;
         const steady = screen !== null && !blank && screen.signature === previous;
-        if (steady && !("failure" in read) && nodes?.some((node) => node.cover === "empty")) {
+        if (!steady) checked = undefined;
+        let nodes = checked ?? screen?.nodes;
+        if (
+          steady &&
+          !checked &&
+          !("failure" in read) &&
+          nodes?.some((node) => node.cover === "empty")
+        ) {
           const png = yield* screenshot.pipe(Effect.option);
           if (png._tag === "Some")
             nodes = parseUiAutomatorDump(read.xml, pngSize(png.value), packageName, {
               reactNativeDev,
               screenshotPng: png.value,
             }).nodes;
+          checked = nodes;
         }
-        notReady = nodes && (mobileCoverReason(nodes) ?? markerMissing(nodes, readyMarker));
-        if (focus?.startsWith(`${packageName}/`) && steady && notReady === undefined) return {};
+        notReady = nodes && markerMissing(nodes, readyMarker);
+        if (
+          focus?.startsWith(`${packageName}/`) &&
+          steady &&
+          notReady === undefined &&
+          nodes &&
+          !launchCover(nodes)
+        )
+          return {};
         previous =
           focus?.startsWith(`${packageName}/`) && screen !== null ? screen.signature : null;
         if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -1162,7 +1191,7 @@ export const makeAdbAndroidEmulatorDriver = (
           focusedWindowType,
           ...(unsettled !== undefined ? { unsettled } : {}),
           ...(starting !== undefined && markerMissing(parsed.nodes, starting.marker) !== undefined
-            ? { starting: mobileCoverReason(parsed.nodes) ?? starting.reason }
+            ? { starting: launchCover(parsed.nodes) ?? starting.reason }
             : {}),
           ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
           ...(setupBlocked !== undefined ? { setupBlocked } : {}),

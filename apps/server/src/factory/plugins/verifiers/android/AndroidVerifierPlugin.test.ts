@@ -1477,6 +1477,53 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.live.each(["flat label", "busy page", "hoisted spinner", "clock"])(
+    "judges readable text despite a partial cover (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const node = (attrs: string, body = "") =>
+          `<node package="${LIVE}" ${attrs}>${body}</node>`;
+        const whole = (body = "") => node('bounds="[0,0][40,40]"', body);
+        const prior = node('text="Previous" bounds="[1,29][39,37]"');
+        const title = node('text="Item notes" bounds="[1,16][39,24]"');
+        const field = node('content-desc="Empty field" bounds="[1,3][39,11]"');
+        const spinner = node('class="android.widget.ProgressBar" bounds="[1,31][39,39]"');
+        const moving = scenario === "clock";
+        const dumps = Array.from({ length: moving ? 30 : 1 }, (_, index) => {
+          const details = node(`text="${moving ? index : "Details"}" bounds="[1,3][39,11]"`);
+          const page =
+            scenario === "flat label"
+              ? whole(title + field) + whole()
+              : scenario === "hoisted spinner"
+                ? whole() + spinner + title + details
+                : whole(spinner + title + details);
+          return `<hierarchy>${whole(prior + page)}</hierarchy>`;
+        });
+        const adb = yield* fakeAdb(
+          { "'window'": liveFocus(), uiautomator: dumps },
+          liveDevice,
+          { settleIntervalMs: 5, settleTimeoutMs: moving ? 60 : 500 },
+          flatCover,
+        );
+        yield* adb.session.launch({ packageName: LIVE, launchUrl: null });
+        const observed = yield* adb.session.inspect(liveInspect(homeLabel));
+        const check = (text: string) =>
+          AndroidVerifierPlugin.evaluateAndroidCriterionObservation(
+            makeCriterion("crit:android:layers", "android", "Notes", `Shows "${text}"`),
+            { ...observed, resumedActivity: `${LIVE}/.MainActivity` },
+          );
+        assert.isUndefined(observed.starting);
+        if (moving) assert.include(observed.unsettled ?? "", "still changing");
+        else assert.strictEqual(adb.calls().match(/uiautomator dump/g)?.length, 3);
+        assert.strictEqual(check("Item notes").verdict, "pass");
+        assert.include(check("Previous").observedSummary, "under another view");
+        if (scenario === "flat label") {
+          assert.include(check("Empty field").observedSummary, "where the text should appear");
+          assert.strictEqual(adb.calls().match(/screencap/g)?.length, 2);
+        }
+      }).pipe(Effect.scoped),
+  );
+
   it.live("waits for a readiness marker, and taps a preset's setup steps (issues 4, 11)", () =>
     Effect.gen(function* () {
       const home = fixture("api36-home.windows.xml");
@@ -1518,6 +1565,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const ready = `<hierarchy><node package="${LIVE}" text="Item list" bounds="[1,5][38,12]"/></hierarchy>`;
       const revealed = yield* launched([flat, flat, flat, flat, ready], {}, flatCover);
       assert.include(revealed.observation.visibleTexts, "Item list");
+      assert.strictEqual(revealed.calls.match(/screencap/g)?.length, 2);
       // A steady screen without the marker is still starting; the marker's screen ends the wait.
       const waited = yield* launched([modal, modal, modal, home], {
         readyMarker: { texts: ["Item list"] },
@@ -2368,6 +2416,8 @@ it("never reads text under the app's own later overlay as displayed (AND-2)", ()
     whole(spinner("[500,2500][580,2580]")),
   ])
     assert.strictEqual(checkCover(view).verdict, "pass");
+  screenshotPng = new Uint8Array(8);
+  assert.strictEqual(checkCover(whole()).verdict, "pass");
   screenshotPng = flatCover;
   assert.strictEqual(checkCover(whole()).verdict, "blocked");
   screenshotPng = Buffer.from(
