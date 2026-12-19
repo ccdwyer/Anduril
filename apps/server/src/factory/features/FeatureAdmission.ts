@@ -42,7 +42,6 @@ export const decodePlan = Schema.decodeUnknownEffect(
         id: Schema.String,
         title: Schema.String,
         sharedWith: ids,
-        serialAfter: ids,
         dependsOn: ids,
         content: Schema.Json,
       }),
@@ -85,10 +84,9 @@ export const orderedTickets = Effect.fn("FeatureAdmission.orderedTickets")(funct
     const parents = new Set(ticket.dependsOn);
     const sharedWith = new Set<string>();
     const paths = (ticket.paths ?? []).map(normalizePath);
-    const serialAfter: string[] = [];
     for (const [other, known] of previous) {
       if (!paths.length || !known.length || paths.includes("") || known.includes("")) {
-        if (!parents.has(other)) serialAfter.push(other);
+        parents.add(other);
       } else if (
         paths.some((p) =>
           known.some((k) => p === k || p.startsWith(k + "/") || k.startsWith(p + "/")),
@@ -103,8 +101,7 @@ export const orderedTickets = Effect.fn("FeatureAdmission.orderedTickets")(funct
       id,
       title: ticket.title,
       sharedWith: [...sharedWith],
-      serialAfter,
-      dependsOn: [...parents],
+      dependsOn: plan.order.filter((id) => parents.has(id)),
       content: ticket.content,
     };
   });
@@ -275,7 +272,15 @@ export const childContext = Effect.fn("FeatureAdmission.childContext")(
           reason: "invalid_input",
           message:
             "feature-prerequisites:" +
-            encodePlan({ tickets: parents.map((p) => p.ticketId), reason: result.reason, check }),
+            encodePlan(
+              result.reason === "conflict"
+                ? {
+                    tickets: result.conflictingTickets,
+                    ticket: result.ticketId,
+                    reason: result.reason,
+                  }
+                : { tickets: parents.map((p) => p.ticketId), reason: result.reason, check },
+            ),
         });
       }
       baseSha = result.head;

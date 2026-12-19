@@ -17,6 +17,7 @@ import { ExecutionLedgerStore, isExecutionStopped } from "../execution/Execution
 import { runGit } from "../execution/WorktreeSessionCoordinator.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
+import { dependentsOf } from "./FeaturePlan.ts";
 import { FEATURE_WAIT, decodePlan, mergeChecks } from "./FeatureAdmission.ts";
 import {
   findChildOverlaps,
@@ -29,6 +30,7 @@ import {
   FeatureApprovalGate,
   FeatureChildProofPort,
   FeatureScheduler,
+  FeatureSchedulerError,
   requestIdOf,
 } from "./FeatureScheduler.ts";
 
@@ -37,7 +39,12 @@ type Notice = NonNullable<FactoryFeatureProgress["notice"]>;
 const decodeCorrections = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(
-      Schema.Struct({ id: Schema.String, generation: Schema.Number, note: Schema.String }),
+      Schema.Struct({
+        id: Schema.String,
+        generation: Schema.Number,
+        note: Schema.String,
+        parents: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
     ),
   ),
 );
@@ -46,6 +53,7 @@ const decodeProblem = Schema.decodeEffect(
     Schema.Struct({
       tickets: Schema.Array(Schema.String),
       reason: Schema.String,
+      ticket: Schema.optionalKey(Schema.String),
       check: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -79,10 +87,11 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     request_id: requestId,
     base_sha: baseSha,
   } = run;
+  const owner = { activeRunId: run.active_run_id, generation: run.generation };
   const parent = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
   const notice = (value: Notice | null) => {
     const json = value ? encode(value) : null;
-    return sql`UPDATE factory_feature_runs SET notice=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND notice IS NOT ${json}`.pipe(
+    return sql`UPDATE factory_feature_runs SET notice=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND notice IS NOT ${json}`.pipe(
       Effect.asVoid,
     );
   };
@@ -95,12 +104,8 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     parent.status === "merged" ||
     run.retired
   ) {
-    const [has] = yield* sql`SELECT 1 FROM factory_feature_children WHERE feature_id=${featureId}`;
-    if (has) {
-      if (run.retired) yield* scheduler.advance(featureId);
-      else yield* scheduler.retire(featureId);
-    }
-    yield* sql`UPDATE factory_feature_runs SET retired=1 WHERE feature_id=${featureId}`;
+    if (run.retired) yield* scheduler.advance(featureId);
+    else yield* scheduler.retire(featureId, owner);
     return;
   }
   if (parent.prNumber !== null) return;
@@ -111,10 +116,15 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
   const approved = yield* decodePlan(run.plan_json);
   const corrections = yield* decodeCorrections(run.corrections);
   const tickets = approved.map((t) => {
-    const correction = corrections.findLast((c) => c.id === t.id);
+    const revisions = corrections.filter((c) => c.id === t.id);
+    const correction = revisions.at(-1);
+    const inherited = revisions.flatMap((c) => c.parents ?? []);
     return correction
       ? {
           ...t,
+          dependsOn: approved
+            .map((p) => p.id)
+            .filter((id) => t.dependsOn.includes(id) || inherited.includes(id)),
           content: { draft: t.content, note: correction.note, generation: correction.generation },
         }
       : t;
@@ -130,8 +140,17 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       runId: parent.interpretedRunId ?? "",
       headSha: run.ready_head,
     });
+    const staleTicket = gate.inFeature && !gate.approvable ? gate.ticketId : null;
+    yield* sql`UPDATE factory_feature_runs SET progress_json=(
+      SELECT json_group_array(json_set(t.value,'$.state',CASE WHEN t.value->>'id'=${staleTicket} THEN 'proof' ELSE 'verified' END))
+      FROM json_each(progress_json) t)
+      WHERE feature_id=${featureId} AND active_run_id=${run.active_run_id} AND generation=${run.generation}
+        AND ready_head=${run.ready_head} AND retired=0 AND restart_key IS NULL
+        AND EXISTS(SELECT 1 FROM json_each(progress_json) t WHERE (t.value->>'state'='proof')<>(t.value->>'id' IS ${staleTicket}))`;
     if (gate.inFeature && !gate.approvable)
-      return yield* notice({ code: "proof", ...(gate.ticketId ? { ticket: gate.ticketId } : {}) });
+      return yield* notice(
+        staleTicket ? { code: "proof", ticket: staleTicket } : { code: "branch" },
+      );
     return yield* notice(null);
   }
   const criteria = yield* verdicts.listCriteria(
@@ -160,8 +179,9 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     });
   }
   const initial = encode(tickets.map(({ id, title }) => ({ id, title, state: "queued" })));
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND progress_json='[]'`;
+  yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json='[]'`;
   const view = yield* scheduler.plan({
+    owner,
     featureId,
     projectId,
     requestId,
@@ -183,15 +203,20 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     const prerequisite = child.lastError?.split("feature-prerequisites:")[1];
     if (prerequisite) {
       const detail = yield* decodeProblem(prerequisite);
-      problem = {
-        code: "prerequisites",
-        tickets: detail.tickets,
-        ...(detail.check ? { check: detail.check } : {}),
-      };
+      problem =
+        detail.reason === "conflict" && detail.ticket
+          ? { code: "conflict", ticket: detail.ticket, tickets: detail.tickets }
+          : {
+              code: "prerequisites",
+              tickets: detail.tickets,
+              ...(detail.check ? { check: detail.check } : {}),
+            };
     }
     progress.push({
       id: ticket.id,
       title: ticket.title,
+      revision: child.revision,
+      rebuilds: [ticket.id, ...dependentsOf(tickets, ticket.id)],
       ...(wait ? { waitingFor: child.waitingOn.map((w) => w.ticketId) } : {}),
       state:
         proof?.state === "verified"
@@ -214,16 +239,22 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     });
   }
   const json = encode(progress);
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND progress_json<>${json}`;
+  yield* sql`UPDATE factory_feature_runs SET progress_json=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json<>${json}`;
+  if (problem?.code === "conflict") {
+    yield* sql`UPDATE factory_feature_runs SET failure=${encode(problem)},notice=NULL
+      WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id}
+      AND retired=0 AND restart_key IS NULL AND (failure IS NOT ${encode(problem)} OR notice IS NOT NULL)`;
+    return;
+  }
   yield* notice(problem);
   if (steps.length !== tickets.length) return;
   const repoPath = parent.repoPath;
   const checks = yield* mergeChecks(sql, projectId);
   const inputs = encode({ steps, checks });
   if (run.failed_inputs === inputs) return;
-  const overlaps = yield* findChildOverlaps(repoPath, baseSha, steps);
   const integration = yield* integrateFeature({
     featureId: run.active_run_id,
+    generation: run.generation,
     projectId,
     repoPath,
     baseSha,
@@ -236,19 +267,21 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     if (integration.reason === "branch_moved") return yield* notice({ code: "branch" });
     const detail: Notice = {
       ticket: integration.ticketId,
+      ...(integration.reason === "conflict" ? { tickets: integration.conflictingTickets } : {}),
       ...(integration.reason === "content_check_failed"
         ? { code: "check", check: integration.problems[0]!.check }
         : { code: integration.reason === "conflict" ? "conflict" : "base" }),
     };
-    return yield* sql`UPDATE factory_feature_runs SET failure=${encode(detail)},failed_inputs=${inputs} WHERE feature_id=${featureId} AND generation=${run.generation}`.pipe(
+    return yield* sql`UPDATE factory_feature_runs SET failure=${encode(detail)},failed_inputs=${inputs} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL`.pipe(
       Effect.asVoid,
     );
   }
+  const overlaps = yield* findChildOverlaps(repoPath, baseSha, steps);
   // A crash after update-ref leaves the exact commit we intended to publish. Never
   // infer ownership from a branch name, or accept a different commit with the same tree.
   const [intent] = yield* sql`UPDATE factory_feature_runs SET intended_head=${integration.head}
     WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id}
-      AND retired=0 AND ready_head IS NULL AND (intended_head IS NULL OR intended_head=${integration.head}) RETURNING feature_id`;
+      AND retired=0 AND restart_key IS NULL AND ready_head IS NULL AND (intended_head IS NULL OR intended_head=${integration.head}) RETURNING feature_id`;
   if (!intent) return yield* notice({ code: "branch" });
   const published = yield* publishIntegration(repoPath, run.active_run_id, integration, null);
   if (!published.ok) return yield* notice({ code: "branch" });
@@ -269,9 +302,8 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
   yield* sql.withTransaction(
     Effect.gen(function* () {
       const [current] =
-        yield* sql`SELECT 1 FROM factory_feature_runs WHERE feature_id=${featureId} AND generation=${run.generation} AND intended_head=${integration.head} AND retired=0`;
+        yield* sql`SELECT 1 FROM factory_feature_runs WHERE feature_id=${featureId} AND generation=${run.generation} AND intended_head=${integration.head} AND active_run_id=${run.active_run_id} AND restart_key IS NULL AND retired=0`;
       if (!current) return;
-      yield* scheduler.recordIntegration({ featureId, integration, proof });
       if (!proof.verified) return yield* notice({ code: "branch" });
       const [bound] =
         yield* sql`UPDATE factory_execution_correlations SET pr_branch=${integration.branch},base_sha=${baseSha}
@@ -281,7 +313,17 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       const hint: Notice = overlaps.length
         ? { code: "overlap", tickets: [...new Set(overlaps.flatMap((o) => o.ticketIds))] }
         : { code: "checking" };
-      yield* sql`UPDATE factory_feature_runs SET ready_head=${integration.head},failure=NULL,overlap=${overlaps.length ? encode(hint) : null},notice=${encode(hint)} WHERE feature_id=${featureId} AND retired=0`;
+      const [ready] =
+        yield* sql`UPDATE factory_feature_runs SET ready_head=${integration.head},failure=NULL,overlap=${overlaps.length ? encode(hint) : null},notice=${encode(hint)}
+        WHERE feature_id=${featureId} AND retired=0 AND generation=${owner.generation}
+        AND active_run_id=${owner.activeRunId} AND restart_key IS NULL AND intended_head=${integration.head}
+        AND ready_head IS NULL RETURNING feature_id`;
+      if (!ready)
+        return yield* new FeatureSchedulerError({
+          reason: "invalid_state",
+          message: "The approved feature changed during integration.",
+        });
+      yield* scheduler.recordIntegration({ featureId, integration, proof, owner });
       // Wake only a released retry. An active claimant has cleared last_error.
       yield* sql`UPDATE factory_intake_outbox SET status='pending',claimed_at_ms=NULL
         WHERE project_id=${projectId} AND status='claimed' AND last_error IS NOT NULL
@@ -295,13 +337,13 @@ export const reconcileFeatures = Effect.fn("FeatureRuntime.reconcile")(function*
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<Run>`SELECT f.*,s.status FROM factory_feature_runs f
     JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
-    WHERE (f.retired=0 AND f.restart_key IS NULL) OR EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding')`;
+    WHERE (f.retired=0 AND f.restart_key IS NULL) OR (f.retired=1 AND EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding'))`;
   for (const row of rows)
     yield* advance(row).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Feature advance failed", { cause }).pipe(
           Effect.andThen(
-            sql`UPDATE factory_feature_runs SET notice='{"code":"plan"}' WHERE feature_id=${row.feature_id}`,
+            sql`UPDATE factory_feature_runs SET notice='{"code":"plan"}' WHERE feature_id=${row.feature_id} AND active_run_id=${row.active_run_id} AND generation=${row.generation} AND retired=0 AND restart_key IS NULL`,
           ),
         ),
       ),

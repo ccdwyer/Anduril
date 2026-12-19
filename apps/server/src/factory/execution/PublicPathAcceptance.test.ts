@@ -89,6 +89,9 @@ const cli = NodePath.resolve(import.meta.dirname, "../../bin.ts");
 
 type Scenario =
   | "feature"
+  | "feature-unknown"
+  | "feature-conflict"
+  | "feature-prerequisites"
   | "feature-clash"
   | "feature-child"
   | "feature-verification"
@@ -433,9 +436,13 @@ esac
   git("config", "user.email", "checkout@example.invalid");
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "index.html"),
-    scenario.startsWith("feature")
-      ? "<!doctype html><title>Checkout</title>\n<!--A-->\n<p></p>\n<p></p>\n<!--B-->\n<p></p>\n<p></p>\n<!--C-->\n"
-      : "<!doctype html><title>Checkout</title>",
+    scenario === "feature-prerequisites"
+      ? "<!doctype html><title>Checkout</title>\n<!--A--><!--C-->\n<!--B-->\n"
+      : scenario === "feature-unknown" || scenario === "feature-conflict"
+        ? "<!doctype html><title>Checkout</title>\n<!--A--><!--C-->\n"
+        : scenario.startsWith("feature")
+          ? "<!doctype html><title>Checkout</title>\n<!--A-->\n<p></p>\n<p></p>\n<!--B-->\n<p></p>\n<p></p>\n<!--C-->\n"
+          : "<!doctype html><title>Checkout</title>",
   );
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "build.mjs"),
@@ -604,6 +611,18 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     Object.assign(env, overrides);
     yield* active.server.kill({ killSignal: "SIGKILL" });
     yield* active.server.exitStatus;
+    if (scenario === "feature-lost") {
+      // Advance only the dead process's two-minute scheduler lease in this stopped fixture.
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+      try {
+        assert.strictEqual(
+          db.prepare("UPDATE factory_feature_advance_holds SET expires_at_ms=0").run().changes,
+          1,
+        );
+      } finally {
+        db.close();
+      }
+    }
     active = yield* launch();
     return { sessionFor, origin: active.origin };
   });
@@ -765,6 +784,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
     | "featureStarted"
+    | "featureHoldReleased"
     | "featureRetired"
     | "featureBlocked"
     | "intake"
@@ -790,6 +810,8 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
            JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
            WHERE t.feature_id=f.feature_id AND j.status='verified')=3
           AND NOT EXISTS(SELECT 1 FROM factory_fleet_leases WHERE active=1)`,
+      featureHoldReleased: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
+        AND NOT EXISTS(SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id)`,
       featureRetired: `SELECT 1 FROM factory_feature_runs f WHERE request_id=? AND retired=1
         AND NOT EXISTS(SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status<>'superseded')`,
       featureBlocked:
@@ -1555,23 +1577,31 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
                 title: "Checkout title",
                 text: "Secure checkout",
                 dependsOn: [],
-                paths: scenario === "feature-lost" ? [] : ["title"],
+                ...(scenario === "feature-unknown"
+                  ? {}
+                  : { paths: scenario === "feature-lost" ? [] : ["title"] }),
               },
               {
                 id: "B",
                 title: "Checkout total",
                 text: "Order total",
-                dependsOn: ["A"],
+                dependsOn: scenario === "feature-prerequisites" ? ["C", "A"] : ["A"],
                 paths: ["total"],
               },
               {
                 id: "C",
                 title: "Checkout address",
-                paths: scenario === "feature-lost" ? [] : ["address"],
+                ...(scenario === "feature-unknown"
+                  ? {}
+                  : { paths: scenario === "feature-lost" ? [] : ["address"] }),
                 text: scenario === "feature-clash" ? "Secure checkout" : "Shipping address",
                 dependsOn: [],
               },
-            ],
+            ].filter(
+              (t) =>
+                t.id !== "B" ||
+                !(scenario === "feature-unknown" || scenario === "feature-conflict"),
+            ),
           }
         : {}),
       versionNumber: discussed.session.currentVersion,
@@ -5518,6 +5548,10 @@ it.live(
       const feature = operations?.find((o) => o.workItemId === workItemId)?.feature;
       assert.isDefined(feature);
       assert.strictEqual(feature.notice?.code, "verification");
+      const blocked = yield* Effect.flip(
+        admin["factory.intake.restartWorkItem"]({ projectId, workItemId }),
+      );
+      assert.include(blocked.message, "rebuild one ticket");
       assert.isTrue(feature.canRebuild);
       yield* admin["factory.intake.restartWorkItem"]({
         projectId,
@@ -5567,6 +5601,7 @@ it.live(
       );
       assert.strictEqual(stale?.notice?.code, "proof");
       assert.isDefined(stale?.notice?.ticket);
+      assert.strictEqual(stale?.tickets.find((t) => t.id === stale.notice?.ticket)?.state, "proof");
       assert.isTrue(stale?.canRebuild);
       assert.lengthOf(server.providerReceipts(), 5);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
@@ -5574,7 +5609,7 @@ it.live(
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
   Effect.gen(function* () {
-    const { server, submit } = yield* setup("feature-lost", task.meta);
+    const { server, submit, requestId } = yield* setup("feature-lost", task.meta);
     const hold = NodePath.join(server.home, "hold-turn");
     NodeFS.writeFileSync(hold, "");
     yield* submit("Secure checkout");
@@ -5601,6 +5636,27 @@ it.live("does not send a paid child twice after losing its provider acceptance r
       }),
     );
     assert.include(["unknown", "failed"], result);
+    // Wait for the restarted scheduler to reclaim and release the expired hold.
+    yield* waitForCommit(server.home, "featureHoldReleased", requestId);
+    // A pause and resume makes each new scheduler pass observable even when the ticket stays uncertain.
+    for (const mode of ["drain", "open", "drain", "open", "drain", "open"] as const) {
+      yield* client["factory.steering.setControl"]({ mode, reason: "Confirm receipt recovery" });
+      const progress = yield* client["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map((r) => r.operations?.[0]?.feature),
+        Effect.repeat({
+          until: (f) => !!f && (f.notice?.code === "paused") === (mode === "drain"),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The scheduler publishes controls on each pass.
+          schedule: Schedule.spaced("500 millis"),
+          times: 32,
+        }),
+      );
+      assert.strictEqual(progress?.notice?.code === "paused", mode === "drain");
+      assert.include(["unknown", "failed"], progress?.tickets[0]?.state);
+      assert.strictEqual(NodeFS.readFileSync(hold + ".calls", "utf8"), "1");
+    }
     assert.strictEqual(NodeFS.readFileSync(hold + ".calls", "utf8"), "1");
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
@@ -5653,6 +5709,7 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
       }),
     );
     assert.strictEqual(held?.notice?.code, "paused");
+    assert.isUndefined(held?.canRebuild);
     const off = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
     const { client } = yield* connect(off, owner);
     yield* client["factory.steering.setControl"]({ mode: "open", reason: "Resume" });
@@ -5669,6 +5726,7 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
       }),
     );
     assert.strictEqual(disabled?.feature?.notice?.code, "builds_off");
+    assert.isUndefined(disabled?.feature?.canRebuild);
     const stopped = yield* postJson(
       off.origin + "/api/factory/collaboration",
       off.sessionFor(owner),
@@ -5729,6 +5787,73 @@ it.live(
           .map((r) => r.criterionId.split(":").at(-1))
           .toSorted(),
         ["A", "A", "B", "C"],
+      );
+      assert.isFalse(server.hasPr());
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["feature-unknown", "feature-conflict", "feature-prerequisites"] as const)(
+  "preserves both edits to one line with no extra provider calls (%s)",
+  (scenario, { task }) =>
+    Effect.gen(function* () {
+      const { server, submit, admin, requestId } = yield* setup(scenario, task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      const receipts = () => server.providerReceipts().map((r) => r.criterionId.split(":").at(-1));
+      const conflict = scenario !== "feature-unknown";
+      const dependent = scenario === "feature-prerequisites";
+      const board = (client: typeof admin) =>
+        client["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+          Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)?.feature),
+        );
+      if (conflict) {
+        const feature = yield* board(admin).pipe(
+          Effect.repeat({
+            until: (f) => f?.notice?.code === "conflict",
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No stream signals an integration conflict.
+            schedule: Schedule.spaced("500 millis"),
+            times: 100,
+          }),
+        );
+        assert.isDefined(feature);
+        assert.strictEqual(feature.notice?.code, "conflict");
+        assert.strictEqual(feature.notice?.ticket, "C");
+        assert.deepStrictEqual(feature.notice?.tickets, ["A"]);
+        assert.deepStrictEqual(
+          feature.tickets.find((t) => t.id === "A")?.rebuilds,
+          dependent ? ["A", "B"] : ["A"],
+        );
+        assert.deepStrictEqual(receipts().toSorted(), ["A", "C"]);
+        assert.isFalse(server.hasPr());
+        yield* admin["factory.intake.restartWorkItem"]({
+          projectId,
+          workItemId,
+          feature: { id: feature.id, generation: feature.generation, ticketId: "C" },
+        });
+      }
+      const client = conflict ? (yield* connect(yield* server.restart(), owner)).client : admin;
+      yield* waitForCommit(server.home, "intake", workItemId);
+      const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* client["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const result = yield* client["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(result.verification?.status, "verified");
+      assert.include(
+        server.indexAt(manifest.headSha).toString(),
+        "<h1>Secure checkout</h1><h1>Shipping address</h1>",
+      );
+      assert.deepStrictEqual(
+        receipts().toSorted(),
+        dependent ? ["A", "B", "C", "C"] : conflict ? ["A", "C", "C"] : ["A", "C"],
+      );
+      const progress = yield* board(client);
+      assert.deepStrictEqual(
+        progress?.tickets.find((t) => t.id === "A")?.rebuilds,
+        dependent ? ["A", "C", "B"] : ["A", "C"],
       );
       assert.isFalse(server.hasPr());
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),

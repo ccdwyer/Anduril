@@ -15,10 +15,12 @@ export function FeatureTickets({
   operation,
   environmentId,
   refresh,
+  restart = restartIntakeWorkItem,
 }: {
   operation: FactoryWorkItemOperation;
   environmentId?: EnvironmentId | undefined;
   refresh?: (() => void) | undefined;
+  restart?: typeof restartIntakeWorkItem | undefined;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -44,8 +46,16 @@ export function FeatureTickets({
       case "check":
         return gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket }}.`;
       case "base":
-      case "conflict":
         return gt`The changes conflict. Rebuild ${{ ticket }}.`;
+      case "conflict": {
+        const shared = [names, ticket].filter(Boolean).join(", ");
+        return (
+          <>
+            {gt`These tickets changed the same files: ${{ names: shared }}. Review them together.`}{" "}
+            {gt`The changes conflict. Rebuild ${{ ticket }}.`}
+          </>
+        );
+      }
       case "prerequisites":
         return check
           ? gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket: names }}.`
@@ -89,10 +99,21 @@ export function FeatureTickets({
         return gt`Build failed. Rebuild this ticket.`;
     }
   }
+  const eligible = (t: FactoryFeatureProgress["tickets"][number]) =>
+    !!(
+      feature.canRebuild &&
+      environmentId &&
+      t.rebuilds?.includes(t.id) &&
+      ["verified", "failed", "proof"].includes(t.state)
+    );
+  if (selected && !pending && !feature.tickets.some((t) => t.id === selected && eligible(t))) {
+    setSelected("");
+    setNote("");
+  }
   async function rebuild() {
     if (!environmentId || !feature?.canRebuild || !selected || pending) return;
     setPending(true);
-    const result = await restartIntakeWorkItem(registry, environmentId, {
+    const result = await restart(registry, environmentId, {
       projectId: operation.projectId,
       workItemId: operation.workItemId,
       feature: {
@@ -117,23 +138,20 @@ export function FeatureTickets({
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="font-medium">{t.title}</span>
               <span className="text-muted-foreground">{status(t)}</span>
-              {feature.canRebuild &&
-                environmentId &&
-                ["verified", "failed", "proof"].includes(t.state) &&
-                selected !== t.id && (
-                  <Button
-                    size="compact"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => {
-                      setSelected(t.id);
-                      setNote("");
-                      setFailed(false);
-                    }}
-                  >{gt`Rebuild ticket`}</Button>
-                )}
+              {eligible(t) && selected !== t.id && (
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => {
+                    setSelected(t.id);
+                    setNote("");
+                    setFailed(false);
+                  }}
+                >{gt`Rebuild ticket`}</Button>
+              )}
             </div>
-            {selected === t.id && (
+            {selected === t.id && eligible(t) && t.rebuilds && (
               <div className="space-y-2">
                 <label>
                   {gt`Note for the builder (optional)`}
@@ -145,6 +163,20 @@ export function FeatureTickets({
                   />
                 </label>
                 <p>{gt`This rebuilds the ticket and any tickets that depend on it. Charges may apply.`}</p>
+                <ul className="list-disc pl-5">
+                  {t.rebuilds.map((id) => (
+                    <li key={id}>
+                      {title(id)}
+                      {feature.tickets.some(
+                        (other) =>
+                          other.id === id &&
+                          (other.state === "building" || other.state === "unknown"),
+                      ) && (
+                        <p>{gt`This build will stop. You’ll be charged for the new build too.`}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="compact"

@@ -27,6 +27,7 @@ export interface IntegrationStepInput {
 }
 
 export interface IntegrateFeatureInput {
+  readonly generation?: number;
   readonly repoPath: string;
   readonly projectId: string;
   readonly featureId: string;
@@ -61,6 +62,7 @@ export type IntegrationResult =
   | {
       readonly ok: false;
       readonly reason: "conflict";
+      readonly conflictingTickets: ReadonlyArray<string>;
       readonly ticketId: string;
       readonly paths: ReadonlyArray<string>;
     }
@@ -335,15 +337,28 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
       "merge-tree",
       "--write-tree",
       "--name-only",
+      "-z",
       "--no-messages",
       head,
       step.headSha,
     ]);
-    const [treeSha = "", ...paths] = merge.stdout.split("\n").filter((line) => line.length > 0);
+    const [treeSha = "", ...paths] = merge.stdout.split("\0").filter((line) => line.length > 0);
     if (merge.code === 1) {
+      const overlaps = yield* findChildOverlaps(
+        repoPath,
+        baseSha,
+        steps.slice(0, integrated.length + 1),
+      );
+      const conflicts = overlaps
+        .filter(
+          (o) => o.ticketIds[1] === step.ticketId && o.paths.some((path) => paths.includes(path)),
+        )
+        .map((o) => o.ticketIds[0]);
       return {
         ok: false,
         reason: "conflict",
+        // A rename can conflict without two identical paths. In that case preserve the whole prefix.
+        conflictingTickets: conflicts.length ? conflicts : integrated.map((s) => s.ticketId),
         ticketId: step.ticketId,
         paths: [...new Set(paths)],
       } satisfies IntegrationResult as IntegrationResult;
@@ -400,7 +415,10 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
     integrated.push({ ticketId: step.ticketId, childHead: step.headSha, head, treeSha });
   }
 
-  const branch = integrationBranchOf(input.projectId, input.featureId);
+  const branch = integrationBranchOf(
+    input.projectId,
+    input.generation ? `${input.featureId}:revision:${input.generation}` : input.featureId,
+  );
   const result: IntegratedFeature = { ok: true, branch, baseSha, head, steps: integrated };
   if (input.prepareOnly) return result as IntegrationResult;
   return yield* publishIntegration(repoPath, input.featureId, result, input.expectedHead);

@@ -1,4 +1,4 @@
-import { requestRebuild } from "../../features/FeatureRecovery.ts";
+import { rebuildOptions, requestRebuild } from "../../features/FeatureRecovery.ts";
 import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
 import { meetsGateRole } from "../../roles/GatePolicy.ts";
 import { isProjectRoot } from "../../roles/RequestRoot.ts";
@@ -426,7 +426,24 @@ const make = Effect.gen(function* () {
                   Effect.orElseSucceed(() => false),
                 )))
             ) {
-              op.feature = { ...op.feature, canRebuild: true };
+              const available = yield* rebuildOptions(
+                sql.value,
+                op.projectId,
+                op.workItemId,
+                op.feature,
+                yield* Clock.currentTimeMillis,
+              ).pipe(Effect.orElseSucceed(() => []));
+              const eligible = new Set(available.map((t) => t.ticket));
+              if (eligible.size)
+                op.feature = {
+                  ...op.feature,
+                  canRebuild: true,
+                  tickets: op.feature.tickets.map((t) => {
+                    if (eligible.has(t.id)) return t;
+                    const { rebuilds: _, ...rest } = t;
+                    return rest;
+                  }),
+                };
             }
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);
@@ -728,6 +745,13 @@ const make = Effect.gen(function* () {
               reason: "not_found",
               message: `Work item "${input.workItemId}" not found.`,
             });
+          }
+          const [installed] =
+            yield* db`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
+          if (installed && row.requestId) {
+            const [live] =
+              yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND retired=0`;
+            if (live) return yield* refuse("Open this feature on the Board to rebuild one ticket.");
           }
           const runFailed =
             row.intake === "dispatched" && row.run === "failed" && row.runId !== null;

@@ -35,7 +35,7 @@ import { canonicalizeJsonValue, sha256Hex } from "../authoring/registry/Canonica
 
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 
-import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { ExecutionLedgerStore, isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 
 import { LOCAL_COORDINATOR_PAUSED } from "../execution/LocalCoordinatorWorker.ts";
 
@@ -720,6 +720,16 @@ export const makeInProcessWorkflowStarterLayer = (
                   }
                   // Settle cancels a run; reopen starts it again on a fresh workspace, since
                   // cleanup may already have removed the cancelled one.
+                  if (
+                    child &&
+                    !sameRun &&
+                    existing.status !== "completed" &&
+                    !isExecutionStopped(existing.status)
+                  )
+                    return yield* new WorkflowStarterError({
+                      reason: "engine",
+                      message: "Waiting for the previous ticket build to stop.",
+                    });
                   const restartAfterFailure =
                     !sameRun &&
                     (!!child || existing.status === "failed" || existing.status === "cancelled");

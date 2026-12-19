@@ -1,5 +1,6 @@
 import "~/index.css";
 import { EnvironmentId, FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -78,7 +79,14 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
               generation: 0,
               canRebuild: true,
               tickets: [
-                { id: "B", title: "Billing", state: "verified", waitingFor: [] },
+                {
+                  id: "B",
+                  title: "Billing",
+                  state: "verified",
+                  rebuilds: ["B", "A", "C"],
+                  waitingFor: [],
+                },
+                { id: "C", title: "Tax", state: "building", waitingFor: [] },
                 { id: "A", title: "Address", state: "waiting", waitingFor: ["Checkout", "Tax"] },
               ],
               notice: { code: "checking" },
@@ -88,14 +96,17 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       updatedAtMs: 3,
     })),
   });
-  await using screen = await render(
+  const restart = vi.fn();
+  const view = (board: typeof data) => (
     <BoardConsole
+      restart={restart}
       environmentId={EnvironmentId.make("local")}
-      tickets={projectTickets(data, projectId)}
+      tickets={projectTickets(board, projectId)}
       describe={(ticket) => ticket.reason}
       open={vi.fn()}
-    />,
+    />
   );
+  await using screen = await render(view(data));
   const guidance = screen.getByRole("status");
   await expect.element(screen.getByText(/Refresh the board/)).toBeVisible();
   await userEvent.click(screen.getByRole("option", { name: /Outdated/ }));
@@ -121,10 +132,45 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
     "Keep both fields",
   );
   await expect.element(screen.getByText(/Charges may apply/)).toBeVisible();
+  const affected = screen.getByRole("list").nth(1);
+  expect(Array.from(affected.element().children, (li) => li.textContent)).toEqual([
+    "Billing",
+    "Address",
+    "TaxThis build will stop. You’ll be charged for the new build too.",
+  ]);
   await expect.element(screen.getByRole("button", { name: "Confirm rebuild" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await expect
     .element(screen.getByRole("button", { name: "Confirm rebuild" }))
     .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));
+  const paused = decodeBoard({
+    ...data,
+    operations: data.operations?.map((op) => {
+      if (!op.feature) return op;
+      const { canRebuild: _, ...feature } = op.feature;
+      return { ...op, feature };
+    }),
+  });
+  await screen.rerender(view(paused));
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm rebuild" }))
+    .not.toBeInTheDocument();
+  await screen.rerender(view(data));
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm rebuild" }))
+    .not.toBeInTheDocument();
+  restart.mockResolvedValue(AsyncResult.success({ workItemId: "Healthy", restarted: "run" }));
+  await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));
+  await userEvent.fill(
+    screen.getByLabelText("Note for the builder (optional)"),
+    "Keep both fields",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Confirm rebuild" }));
+  expect(restart).toHaveBeenCalledExactlyOnceWith(expect.anything(), "local", {
+    projectId: "alpha",
+    workItemId: "Healthy",
+    feature: { id: "feature", generation: 0, ticketId: "B", note: "Keep both fields" },
+  });
   await expect.element(guidance).not.toBeInTheDocument();
 });
