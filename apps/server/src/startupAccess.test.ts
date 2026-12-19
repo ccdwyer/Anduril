@@ -282,6 +282,7 @@ describe("headlessServeOutput", () => {
     const pairingUrl = new URL(pairingUrlMatch![1]!);
     expect(pairingUrl.origin).toBe(expectedOrigin);
     expect(pairingUrl.pathname).toBe("/pair");
+    expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("startup")).toBe("1");
     expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("token")).toBe(credential);
   };
 

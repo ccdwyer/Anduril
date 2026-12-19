@@ -116,32 +116,46 @@ NodeTest.test(
         visiblePage = current;
         t.diagnostic(name);
       };
-      const child = NodeChildProcess.spawn(
-        process.execPath,
-        [
-          "--import",
-          preload,
-          NodePath.join(server, "dist/bin.mjs"),
-          "serve",
-          "--web-checks",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          await freePort(),
-        ],
-        { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] },
-      );
-      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-      t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
-      try {
+      const port = await freePort();
+      const start = () => {
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          [
+            "--import",
+            preload,
+            NodePath.join(server, "dist/bin.mjs"),
+            "serve",
+            "--web-checks",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            port,
+          ],
+          { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] },
+        );
+        const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+        t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
         const lines = NodeReadline.createInterface({ input: child.stdout });
-        const pairing = await new Promise<string>((resolve, reject) => {
+        const pairing = new Promise<string>((resolve, reject) => {
           lines.on("line", (line) => {
             const match = /^Pairing URL: (\S+)/.exec(line);
             if (match?.[1]) resolve(match[1]);
           });
           lines.once("close", () => reject(new Error("Server exited before pairing")));
         });
+        const stop = async () => {
+          child.kill();
+          const deadline = AbortSignal.timeout(5000);
+          const terminate = () => child.kill("SIGKILL");
+          deadline.addEventListener("abort", terminate);
+          await closed;
+          deadline.removeEventListener("abort", terminate);
+        };
+        return { pairing, stop };
+      };
+      let running = start();
+      try {
+        const pairing = await running.pairing;
         enter("Pair the first browser");
         await page.goto(pairing);
         const text = (value: string) => page.getByText(value, { exact: true }).first();
@@ -158,10 +172,32 @@ NodeTest.test(
         await page.getByText(/take ownership on the Board first/).waitFor();
         NodeAssert.equal(await text("Install browser").count(), 0);
         await text("Close").click();
-        enter("Take ownership and select the repository");
+        enter("Take ownership of the project");
         await text("Become the first owner of this project").click();
+        await text("Use this repository").waitFor();
+        enter("Keep the owner session after restarting the server");
+        const board = page.url();
+        await running.stop();
+        running = start();
+        const freshLink = await running.pairing;
+        await page.goto(freshLink);
+        await page.waitForURL((url) => url.pathname !== "/pair" && !url.hash.includes("token="));
+        // With a saved project the home page opens chat. Return to the project we just set up.
+        await page.goto(board);
+        await text("Use this repository").waitFor();
+        NodeAssert.ok(!page.url().includes("token="));
+        const other = await browser.newPage({ locale: "en-US" });
+        enter("Use the untouched startup link in another browser", other);
+        await other.goto(freshLink);
+        await other.waitForURL((url) => url.pathname !== "/pair" && !url.hash.includes("token="));
+        await other.close();
+        const replay = await browser.newPage({ locale: "en-US" });
+        enter("Refuse a second use after restart", replay);
+        await replay.goto(freshLink);
+        await replay.getByText(/ask the owner for a new link/).waitFor();
+        await replay.close();
+        enter("Select the repository and install the browser");
         await text("Use this repository").click();
-        enter("Install the browser and retry");
         await page.locator("#factory-web-verifier").getByText("Computer setup").click();
         await text("Install browser").click();
         await page.getByText(/The browser could not start/).waitFor();
@@ -233,6 +269,9 @@ NodeTest.test(
           "Try again",
           "Done",
           "Use this repository",
+          "Checking the browser…",
+          "Ask a project owner for an invitation",
+          "New thread",
           "Turn on the browser check",
           "Publish recommended workflow",
           "Model to price",
@@ -262,12 +301,7 @@ NodeTest.test(
           `${step} failed (${reason}). Visible page labels: ${labels.join(", ") || "none recognized"}.`,
         );
       } finally {
-        child.kill();
-        const deadline = AbortSignal.timeout(5000);
-        const terminate = () => child.kill("SIGKILL");
-        deadline.addEventListener("abort", terminate);
-        await closed;
-        deadline.removeEventListener("abort", terminate);
+        await running.stop();
       }
     } finally {
       await browser.close();

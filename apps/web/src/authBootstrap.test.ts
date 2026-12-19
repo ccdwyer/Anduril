@@ -135,6 +135,23 @@ describe("resolveInitialServerAuthGateState", () => {
     vi.restoreAllMocks();
   });
 
+  it("replaces the startup fragment before checking a session, preserving history state", async () => {
+    const testWindow = installTestBrowser("http://localhost/pair#token=startup-link&startup=1");
+    const { resolveInitialServerAuthGateState, takePairingTokenFromUrl } =
+      await import("./environments/primary");
+    const replace = vi.spyOn(testWindow.history, "replaceState");
+    testWindow.history.state = { index: 7 };
+    expect((await resolveInitialServerAuthGateState()).status).toBe("requires-auth");
+    expect(takePairingTokenFromUrl()).toBe("startup-link");
+    expect(replace).toHaveBeenCalledExactlyOnceWith(
+      { index: 7 },
+      "Anduril",
+      "http://localhost/pair",
+    );
+    expect(testWindow.location.hash).toBe("");
+    expect((await resolveInitialServerAuthGateState()).status).toBe("requires-auth");
+  });
+
   it("reuses an in-flight silent bootstrap attempt", async () => {
     const nextSession = sequence(
       unauthenticatedSession(DESKTOP_AUTH),
