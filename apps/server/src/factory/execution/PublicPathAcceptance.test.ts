@@ -1877,7 +1877,7 @@ it.live(
       }).pipe(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
-          until: (operation) => operation?.run === "failed",
+          until: (operation) => operation?.run === "failed" && operation.runError != null,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("250 millis"),
           times: 120,
@@ -3929,7 +3929,8 @@ it.live(
       }).pipe(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
-          until: (operation) => operation?.run === "failed" || operation?.head != null,
+          until: (operation) =>
+            (operation?.run === "failed" && operation.runError != null) || operation?.head != null,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
           times: 300,
@@ -3995,7 +3996,9 @@ it.live(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
           until: (operation) =>
-            (operation?.run !== "running" && operation?.run !== "starting") ||
+            (operation?.run !== "running" &&
+              operation?.run !== "starting" &&
+              (operation?.run !== "failed" || operation.runError != null)) ||
             starts().length > startsBefore.length,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
@@ -5467,7 +5470,9 @@ it.live("shows that nothing ran when a worker refuses a remote check's snapshot"
     }).pipe(
       Effect.map(({ operations }) => operations?.find((op) => op.requestId === requestId)),
       Effect.repeat({
-        until: (operation) => Boolean(operation?.restartable) || operation?.run === "failed",
+        until: (operation) =>
+          (Boolean(operation?.restartable) || operation?.run === "failed") &&
+          (operation?.runError ?? operation?.startError) != null,
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
         schedule: Schedule.spaced("250 millis"),
         times: 120,
