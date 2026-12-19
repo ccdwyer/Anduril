@@ -168,6 +168,20 @@ const make = Effect.gen(function* () {
     return found.value.id;
   });
 
+  const lookupLaunch = Effect.fn("WorkflowAgentThreads.lookupLaunch")(function* (
+    key: string,
+    projectId: string,
+    environment: string,
+  ) {
+    const id = yield* idOf(key);
+    if (environment !== here) return yield* linked.lookupLaunch(id, projectId, environment);
+    const threadId = ThreadId.make(id);
+    const records = yield* threads
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.mapError(failed("Could not check the launch")));
+    const run = records.runs.find((candidate) => candidate.userMessageId === id);
+    return run ? { threadId, turnId: run.id } : null;
+  });
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
@@ -379,6 +393,7 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    lookupLaunch,
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),

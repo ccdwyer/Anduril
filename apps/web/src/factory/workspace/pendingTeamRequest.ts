@@ -33,31 +33,52 @@ export interface PendingScope {
 const keyFor = ({ environmentId, projectId, actorId }: PendingScope) =>
   `t3code:team-request-pending:${JSON.stringify([environmentId, projectId, actorId])}`;
 
-export function readPendingStart(scope: PendingScope) {
-  const saved = readLocalStorageValue(keyFor(scope), null, Schema.NullOr(Pending));
+function readStart(key: string) {
+  const saved = readLocalStorageValue(key, null, Schema.NullOr(Pending));
   if (saved?.command.action !== "start") return undefined;
   return { command: saved.command, sentAt: saved.sentAt } satisfies PendingStart;
 }
 
-/** Storage can be full or blocked. The open dialog still holds the request then. */
-export function savePendingStart(scope: PendingScope, pending: PendingStart | undefined) {
-  const key = keyFor(scope);
+export function readPendingStart(scope: PendingScope) {
+  const prefix = keyFor(scope);
   try {
-    if (pending) setLocalStorageItem(key, pending, Pending);
-    else removeLocalStorageItem(key);
+    // Include the single slot used by earlier versions until its request settles.
+    const keys = Object.keys(window.localStorage).filter(
+      (key) => key === prefix || key.startsWith(prefix + ":"),
+    );
+    return keys
+      .map(readStart)
+      .filter((item) => item !== undefined)
+      .sort(
+        (a, b) => b.sentAt - a.sentAt || b.command.requestId.localeCompare(a.command.requestId),
+      )[0];
+  } catch {
+    return undefined;
+  }
+}
+
+export function savePendingStart(scope: PendingScope, pending: PendingStart) {
+  try {
+    setLocalStorageItem(keyFor(scope) + ":" + pending.command.requestId, pending, Pending);
   } catch (error) {
     console.error("Could not save the unconfirmed team request.", error);
   }
 }
 
-/** Another tab may have saved its own request since, which this one must leave alone. */
 export function settlePendingStart(
   scope: PendingScope,
   settled: PendingStart,
   next: PendingStart | undefined,
 ) {
-  if (readPendingStart(scope)?.command.requestId === settled.command.requestId)
-    savePendingStart(scope, next);
+  const prefix = keyFor(scope);
+  const id = settled.command.requestId;
+  try {
+    if (next) savePendingStart(scope, next);
+    if (next?.command.requestId !== id) removeLocalStorageItem(prefix + ":" + id);
+    if (readStart(prefix)?.command.requestId === id) removeLocalStorageItem(prefix);
+  } catch (error) {
+    console.error("Could not clear the unconfirmed team request.", error);
+  }
 }
 
 /** Whether a fresh history settles if the server has the request, either way. */

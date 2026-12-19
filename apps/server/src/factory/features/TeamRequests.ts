@@ -13,6 +13,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
@@ -34,7 +35,7 @@ import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import { ProjectAccessGuard, canSubmitWork } from "../roles/ProjectAccessGuard.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
-import { makeTeamComputers } from "./TeamComputers.ts";
+import { type ComputerCheckout, makeTeamComputers } from "./TeamComputers.ts";
 import { placeTeamTasks, teamInventory } from "./TeamPlacement.ts";
 import { planTeamRequest } from "./TeamPlanner.ts";
 import {
@@ -120,8 +121,9 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
   const lock = yield* Semaphore.make(1);
   const load = new Map<string, number>();
-  // Replaced by each Stop, so a watcher also notices one made while it was busy.
-  let nextStop = Latch.makeUnsafe();
+  const stops = new Map<string, Set<Latch.Latch>>();
+  const requestKey = ({ projectId, actorId, requestId }: RequestKey) =>
+    dispatchKey("team", projectId, actorId, requestId);
   const buildsOpen = Effect.fn("TeamRequests.buildsOpen")(function* (projectId: ProjectId) {
     return (
       (yield* buildsDecision(sql, projectId)) === null &&
@@ -149,24 +151,63 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       Effect.timeout("12 seconds"),
       Effect.orElseSucceed(() => null),
     );
-  const watch = Effect.fn("TeamRequests.watch")(function* (key: ChildKey, receipt: AgentTurn) {
+  const watch = Effect.fn("TeamRequests.watch")(function* (
+    key: ChildKey,
+    initial: AgentTurn | null,
+    checkout?: ComputerCheckout,
+  ) {
+    let receipt = initial;
     let delay = RETRY_DELAY;
+    const id = requestKey(key);
     while (true) {
-      const stop = nextStop;
-      if (yield* store.stopRequested(key)) yield* interrupt(receipt);
-      const result = yield* computers.result(receipt).pipe(Effect.result);
-      if (result._tag === "Success") {
-        const { ending, detail, reply } = result.success;
-        yield* store.finish({
-          ...key,
-          status: ending,
-          result: (reply || detail).slice(0, 4000) || null,
-        });
-        return;
+      // Register before checking the database so Stop during a peer call is not lost.
+      const stop = Latch.makeUnsafe();
+      const group = stops.get(id) ?? new Set<Latch.Latch>();
+      group.add(stop);
+      stops.set(id, group);
+      try {
+        const tried = DateTime.formatIso(yield* DateTime.now);
+        let final = false;
+        if (!receipt && checkout) {
+          const found = yield* computers
+            .lookup({ key: dispatchKey(id, key.key), checkout })
+            .pipe(Effect.result);
+          if (found._tag === "Failure") final = !!found.failure.final;
+          else if (found.success) {
+            receipt = found.success;
+            if (!(yield* store.recordLaunch({ ...key, receipt, recovered: true }))) return;
+          }
+        }
+        if (receipt) {
+          if (yield* store.stopRequested(key)) yield* interrupt(receipt);
+          const result = yield* computers.result(receipt).pipe(Effect.result);
+          if (result._tag === "Success") {
+            const { ending, detail, reply } = result.success;
+            yield* store.finish({
+              ...key,
+              status: ending,
+              result: (reply || detail).slice(0, 4000) || null,
+            });
+            return;
+          }
+          final = !!result.failure.final;
+        }
+        if (final) {
+          yield* store.finish({
+            ...key,
+            status: "failed",
+            result:
+              "Could not check this request. Check access and link the computer again. The agent may still be running.",
+          });
+          return;
+        }
+        yield* store.finish({ ...key, status: "unknown", result: "Last checked: " + tried });
+        yield* stop.await.pipe(Effect.timeoutOption(delay));
+        delay = Duration.min(Duration.times(delay, 2), MAX_RETRY_DELAY);
+      } finally {
+        group.delete(stop);
+        if (!group.size && stops.get(id) === group) stops.delete(id);
       }
-      yield* store.finish({ ...key, status: "unknown", result: null });
-      yield* stop.await.pipe(Effect.timeoutOption(delay));
-      delay = Duration.min(Duration.times(delay, 2), MAX_RETRY_DELAY);
     }
   });
   const launch = Effect.fn("TeamRequests.launch")(function* (
@@ -194,7 +235,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       yield* refuse;
       return;
     }
-    const runId = dispatchKey("team", projectId, actorId, requestId);
+    const runId = requestKey(key);
     const launched = yield* computers
       .start({
         checkout: child.checkout,
@@ -209,9 +250,12 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       // A lost response can follow a paid turn. Never send it to a second computer.
       yield* store.finish({
         ...key,
-        status: launched.failure.final ? "failed" : "unknown",
-        result: null,
+        status: launched.failure.final ? "not-started" : "unknown",
+        result: launched.failure.final
+          ? "The agent did not start. Check the project and send a new request."
+          : null,
       });
+      if (!launched.failure.final) yield* watch(key, null, child.checkout);
       return;
     }
     const receipt = launched.success;
@@ -252,13 +296,19 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       Effect.andThen(store.reachableAgents()),
       Effect.catch(() => Effect.logWarning("Could not resume team requests").pipe(Effect.as([]))),
     );
+    const missing = yield* store.missingReceipts().pipe(Effect.orElseSucceed(() => []));
+    for (const { key, checkout } of missing)
+      yield* track(checkout.environmentId, key, watch(key, null, checkout));
     for (const { machine, key, receipt } of active) yield* track(machine, key, watch(key, receipt));
   }
   const history = Effect.fn("TeamRequests.history")(function* (
     projectId: ProjectId,
     actorId: TeamRequest["actorId"],
+    before?: string,
+    include?: string,
   ) {
-    return { requests: (yield* store.listRequests({ projectId, actorId })).map(publicRequest) };
+    const { requests, nextCursor } = yield* store.page({ projectId, actorId }, before, include);
+    return { requests: requests.map(publicRequest), ...(nextCursor ? { nextCursor } : {}) };
   });
 
   const processCommand = Effect.fn("TeamRequests.process")(function* (
@@ -276,7 +326,8 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
     const { projectId } = command;
     const { actorId, admin, canStart } = yield* access(session, projectId);
     const owner = { projectId, actorId };
-    if (command.action === "history") return yield* history(projectId, actorId);
+    if (command.action === "history")
+      return yield* history(projectId, actorId, command.before, command.include);
     if (command.action === "stop") {
       const key = { ...owner, requestId: command.requestId };
       if (!(yield* store.requestStop(key))) return refused("denied");
@@ -285,9 +336,9 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         ({ receipt }) => interrupt(receipt),
         { concurrency: 8 },
       );
-      const made = nextStop;
-      nextStop = Latch.makeUnsafe();
-      yield* made.open;
+      const waiting = stops.get(requestKey(key));
+      stops.delete(requestKey(key));
+      if (waiting) for (const stop of waiting) yield* stop.open;
       if (stopped.includes(null)) return refused("unavailable");
       return yield* history(projectId, actorId);
     }
@@ -298,7 +349,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         const previous = yield* store.getRequest({ ...owner, requestId: command.requestId });
         if (previous)
           return sameRequest(previous, command)
-            ? yield* history(projectId, actorId)
+            ? yield* history(projectId, actorId, undefined, command.requestId)
             : refused("changed");
         if (new Set(command.tasks.map((t) => t.key)).size !== command.tasks.length)
           return refused("invalid");

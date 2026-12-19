@@ -11,7 +11,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { readPendingStart, savePendingStart } from "./pendingTeamRequest";
+import { readPendingStart, savePendingStart, settlePendingStart } from "./pendingTeamRequest";
 import type { teamRequest } from "./teamRequestApi";
 import { TeamRequests } from "./TeamRequests";
 
@@ -299,7 +299,7 @@ it("keeps one person's unconfirmed request from the next person to use the brows
   expect(page.getByText(prompt).query()).toBeNull();
   expect(button("Retry").query()).toBeNull();
   expect(readPendingStart(owner)).toEqual(pending);
-  savePendingStart(owner, undefined);
+  settlePendingStart(owner, pending, undefined);
 });
 
 it.each(["started", "refused"])(
@@ -325,6 +325,69 @@ it.each(["started", "refused"])(
       .element(page.getByText(outcome === "started" ? "Design Mac · Running" : /saved in Git/))
       .toBeVisible();
     expect(readPendingStart(owner)).toEqual(other);
-    savePendingStart(owner, undefined);
+    settlePendingStart(owner, other, undefined);
+    settlePendingStart(owner, mine, undefined);
   },
 );
+
+it("recovers both tabs after reload even if the second request settles first", () => {
+  const command = {
+    action: "start",
+    projectId,
+    requestId: "first",
+    revision: 2,
+    prompt,
+    tasks: [...plan.tasks],
+  } as const;
+  const first = { command, sentAt: 1 };
+  const second = { command: { ...command, requestId: "second" }, sentAt: 2 };
+  savePendingStart(owner, first);
+  savePendingStart(owner, second);
+  settlePendingStart(owner, second, undefined);
+  expect(readPendingStart(owner)).toEqual(first);
+  settlePendingStart(owner, first, undefined);
+});
+
+it("loads older requests without losing the first page or duplicating a pinned request", async () => {
+  const send = vi
+    .fn<typeof teamRequest>()
+    .mockResolvedValueOnce({ catalog })
+    .mockResolvedValueOnce({ requests: [request], nextCursor: "order" })
+    .mockResolvedValueOnce({
+      requests: [request, { ...request, requestId: "old", prompt: "Earlier task" }],
+    });
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await button("Progress").click();
+  await expect.element(button("Load more")).toBeVisible();
+  await button("Load more").click();
+  await expect.element(page.getByText("Earlier task")).toBeVisible();
+  expect(page.getByText(prompt).all()).toHaveLength(1);
+  expect(send.mock.calls.at(-1)?.[1]).toEqual({ action: "history", projectId, before: "order" });
+  expect(button("Load more").query()).toBeNull();
+});
+
+it("offers a fresh review for only the assignments known never to have started", async () => {
+  const send = vi
+    .fn<typeof teamRequest>()
+    .mockResolvedValueOnce({ catalog })
+    .mockResolvedValueOnce({
+      requests: [
+        {
+          ...request,
+          children: request.children.map((agent, i) => ({
+            ...agent,
+            threadId: null,
+            status: i ? "unknown" : "not-started",
+          })),
+        },
+      ],
+    });
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await button("Progress").click();
+  await button("Send again").click();
+  await expect.element(page.getByLabelText("Task for Website")).toBeVisible();
+  expect(page.getByLabelText("Task for Store").query()).toBeNull();
+  expect(send).toHaveBeenCalledTimes(2);
+});

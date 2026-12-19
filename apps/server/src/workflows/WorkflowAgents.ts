@@ -78,6 +78,12 @@ export const isProjectPath = (project: string) =>
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
+    /** A missing thread may still be in flight. Lookup never launches a turn. */
+    readonly lookupLaunch?: (
+      key: string,
+      projectId: string,
+      environment: string,
+    ) => Effect.Effect<AgentTurn | null, WorkflowAgentError>;
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly key: string;

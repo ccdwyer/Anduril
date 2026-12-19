@@ -383,5 +383,7 @@ export function createTeamComputers({
       },
     });
   });
-  return { discover, start, result: agents.result, interrupt: agents.interrupt };
+  const lookup = ({ key, checkout }: { key: string; checkout: ComputerCheckout }) =>
+    agents.lookupLaunch?.(key, checkout.projectId, checkout.environmentId) ?? Effect.succeed(null);
+  return { discover, start, lookup, result: agents.result, interrupt: agents.interrupt };
 }
