@@ -163,11 +163,24 @@ const latestPairingLink = (baseDir: string) => {
   }
 };
 
+const pairingState = (baseDir: string) => {
+  const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT id, consumed_at, revoked_at FROM auth_pairing_links ORDER BY id")
+      .all();
+  } finally {
+    db.close();
+  }
+};
+
 describe("t3 pair", () => {
   it.effect("refuses owner recovery in agent shells before discovery even with a setup grant", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pair-guard-"));
       try {
+        yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir]));
+        const before = pairingState(baseDir);
         const secrets = NodePath.join(baseDir, "userdata", "secrets");
         NodeFS.mkdirSync(secrets, { recursive: true });
         NodeFS.writeFileSync(
@@ -191,6 +204,7 @@ describe("t3 pair", () => {
             runCli(["pair", "--recover-owner", "--base-dir", baseDir]),
           ).pipe(Effect.provideService(HostProcess.Environment, { [marker]: "set" }), Effect.flip);
           assert.include(renderError(error), "agent's shell");
+          assert.deepEqual(pairingState(baseDir), before);
         }
       } finally {
         NodeFS.rmSync(baseDir, { recursive: true, force: true });
@@ -276,7 +290,9 @@ describe("t3 pair", () => {
             } finally {
               db.close();
             }
+            const before = pairingState(baseDir);
             assert.include(renderError(yield* run("no").pipe(Effect.flip)), "Cancelled");
+            assert.deepEqual(pairingState(baseDir), before);
             assert.isTrue(warned);
             assert.isFalse(printed);
             yield* run("RECOVER");
@@ -362,7 +378,7 @@ describe("t3 pair", () => {
             ),
           );
 
-          const addresses = (environmentId: string) =>
+          const addresses = (environmentId: string, redirects = false) =>
             recoveryAddresses(
               {
                 ...baseState,
@@ -379,8 +395,10 @@ describe("t3 pair", () => {
             ).pipe(
               Effect.provide(FetchHttpClient.layer),
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.provideService(FetchHttpClient.Fetch, async () =>
-                Response.json(testDescriptor),
+              Effect.provideService(FetchHttpClient.Fetch, async (_input, init) =>
+                redirects && init?.redirect === "manual"
+                  ? Response.redirect("https://other.invalid", 302)
+                  : Response.json(testDescriptor),
               ),
             );
           assert.deepEqual(yield* addresses(testDescriptor.environmentId), [
@@ -389,6 +407,7 @@ describe("t3 pair", () => {
             "https://connect.invalid",
           ]);
           assert.deepEqual(yield* addresses("other"), [origin]);
+          assert.deepEqual(yield* addresses(testDescriptor.environmentId, true), [origin]);
           expect(serving).toBe(true);
           assert.include(output, "Pairing URL: https://pair-test.tail.ts.net:8443/pair#token=");
         }),

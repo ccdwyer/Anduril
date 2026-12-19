@@ -104,10 +104,13 @@ import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGat
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { SessionStore, isSessionCredentialInvalidError } from "./auth/SessionStore.ts";
 import { previewRecovery, recoverOwner } from "./factory/roles/OwnerRecovery.ts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
-import { deriveAuthClientMetadata, isDirectRouteRequest } from "./auth/utils.ts";
+import {
+  deriveAuthClientMetadata,
+  isDirectRouteRequest,
+  isLocalSocketRequest,
+} from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   appendSessionCookie,
@@ -2053,7 +2056,7 @@ export const layerOwnerRecovery = HttpRouter.add(
     if (
       request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
       (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy) &&
-        (!client.ipAddress || !isLocalLoopbackHost(client.ipAddress)))
+        !isLocalSocketRequest(request))
     )
       return yield* Effect.fail("unavailable");
     if (

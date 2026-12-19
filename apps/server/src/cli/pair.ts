@@ -32,7 +32,7 @@ import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Terminal from "effect/Terminal";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { publishedTailscaleUrl } from "../environment/DirectEndpoints.ts";
@@ -293,6 +293,7 @@ const probeEnvironmentDescriptor: (
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.timeout(PAIR_PROBE_TIMEOUT),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
@@ -516,6 +517,8 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
+    } else if (probed._tag === "not-a-t3-server") {
+      return yield* new ServePortOccupiedError({ servePort: input.servePort });
     } else {
       notes.push(
         "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
@@ -652,9 +655,10 @@ const confirmRecovery = Effect.fn("pair.confirmRecovery")(function* (
     );
   const choices = owners.map((owner) => ({
     title: [
-      owner.displayName,
+      owner.shortId ? `${owner.displayName} (#${owner.shortId})` : owner.displayName,
       owner.titles.join(", ") || "All projects",
-      owner.lastConnected ? `Last connected ${owner.lastConnected}` : `Signed in ${owner.issued}`,
+      ...(!owner.lastConnected || owner.shortId ? [`Signed in ${owner.issued}`] : []),
+      ...(owner.lastConnected ? [`Last connected ${owner.lastConnected}`] : []),
       ...(owner.revoked
         ? [
             `This session was signed out on ${owner.revoked}. An administrator may have signed it out.`,
