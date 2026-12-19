@@ -145,11 +145,7 @@ const inspectConfig = async (cwd: string) => {
       throw refusal(
         "This project uses filters or special checkout settings. Ask the project owner to apply this build manually.",
       );
-    if (
-      /^core\.(autocrlf|eol|symlinks|filemode|ignorecase|precomposeunicode|safecrlf|protecthfs|protectntfs)$/i.test(
-        key,
-      )
-    )
+    if (/^core\.(autocrlf|eol|symlinks|filemode|ignorecase|precomposeunicode|safecrlf)$/i.test(key))
       settings.push("-c", key + "=" + (value ?? "true"));
   }
   return settings;
@@ -169,7 +165,7 @@ async function inspectFiles(cwd: string, paths: string[], head: string, settings
       if (!stat.isDirectory())
         throw refusal("Check the folder containing " + name + " before trying again.");
       const collision = (await NodeFSP.readdir(dir)).find(
-        (n) => n !== part && fold(n) === fold(part),
+        (n) => n.normalize("NFC") !== part.normalize("NFC") && fold(n) === fold(part),
       );
       if (collision)
         throw refusal(
@@ -378,7 +374,7 @@ export async function prepareLocalCheckout(target: LocalTarget) {
   await git(root, ["merge-base", "--is-ancestor", baseSha, headSha]);
   if (await landed())
     return async (_recover: boolean) => {
-      if (!(await landed())) throw refusal(moved);
+      if (!(await landed())) throw refusal("The project branch changed back. Please try again.");
       return "landed" as const;
     };
   await inspectConfig(root);
@@ -452,6 +448,7 @@ export async function prepareLocalCheckout(target: LocalTarget) {
           recover
             ? partial + ". Ask the owner to check the unfinished Git operation or lock."
             : "Finish the current Git operation and try again.",
+          recover,
         );
     }
     return { dirty: await inspectFiles(dir, paths, headSha, settings), settings };
@@ -467,17 +464,12 @@ export async function prepareLocalCheckout(target: LocalTarget) {
       }
       if (!dir) return;
       if (recover) {
+        // Keep unrelated staged and unstaged work out of both comparisons.
+        const diff = ["--name-only", "--no-ext-diff", "--no-textconv", "--no-renames", "-z"];
         if (
           dirty.some((row) => row.startsWith("??") || row.startsWith("!!")) ||
-          (await git(dir, ["write-tree"])).trim() !== (await resolve(dir, headSha + "^{tree}")) ||
-          (await git(dir, [
-            ...settings,
-            "diff-files",
-            "--name-only",
-            "--no-ext-diff",
-            "--no-textconv",
-            "-z",
-          ]))
+          (await git(dir, [...settings, "diff", "--cached", ...diff, headSha, "--", ...paths])) ||
+          (await git(dir, [...settings, "diff-files", ...diff, "--", ...paths]))
         )
           throw refusal(partial, true);
       } else {
@@ -495,7 +487,13 @@ export async function prepareLocalCheckout(target: LocalTarget) {
       }
     });
     if (cancelled) return "cancelled" as const;
-    if ((await tip()) !== headSha || (await check(true)).dirty.length) throw refusal(partial, true);
+    // The branch has moved. Retain the intent even if verification itself fails.
+    try {
+      if ((await tip()) !== headSha || (await check(true)).dirty.length)
+        throw refusal(partial, true);
+    } catch (error) {
+      throw refusal(isCheckoutRefusal(error) ? error.message : partial, true);
+    }
     return "landed" as const;
   };
 }
