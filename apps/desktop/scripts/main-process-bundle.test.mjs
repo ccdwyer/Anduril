@@ -126,19 +126,21 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
       if (!packConfig.entry.some((entry) => entries.includes(entry))) continue;
       await build({
         ...packConfig,
-        entry: packConfig.entry.map((entry) =>
-          NodeURL.fileURLToPath(new URL(`../${entry}`, import.meta.url)),
-        ),
+        // Pack reads the working directory's package.json to decide which imports stay external.
+        cwd: NodeURL.fileURLToPath(new URL("../", import.meta.url)),
         outDir: NodePath.join(directory, "dist-electron"),
         config: false,
-        cwd: directory,
-        tsconfig: false,
         sourcemap: false,
         onSuccess: undefined,
         logLevel: "silent",
       });
     }
     const outputDirectory = NodePath.join(directory, "dist-electron");
+    for (const file of await NodeFSP.readdir(outputDirectory)) {
+      if (!file.endsWith(".cjs")) continue;
+      const source = await NodeFSP.readFile(NodePath.join(outputDirectory, file), "utf8");
+      assert.notMatch(source, /require\(["']@t3tools\//, file);
+    }
     const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
     await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);
     await NodeFSP.writeFile(
