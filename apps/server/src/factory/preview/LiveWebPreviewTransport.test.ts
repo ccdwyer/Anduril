@@ -23,8 +23,11 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { chromium } from "playwright-core";
+import { showBuild } from "./BuildWindow.ts";
 import { vi } from "vite-plus/test";
 
+import { loadBuild, pruneBuilds, retainBuild } from "./BuildFiles.ts";
 import * as ServerConfig from "../../config.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
@@ -635,6 +638,20 @@ it.live(
           buildDigest: digest,
           route: "/checkout/?plan=trial#payment",
         };
+        yield* retainBuild(root, build);
+        const local = yield* loadBuild(root, build);
+        assert.strictEqual(local?.route, build.route);
+        assert.strictEqual(
+          local?.files.get("checkout/index.html")?.toString(),
+          "<h1>Accepted banner</h1>",
+        );
+        assert.isUndefined(yield* loadBuild(root, { ...build, requestId: "another-request" }));
+        const next = { ...build, headRevision: "replacement" };
+        yield* retainBuild(root, next);
+        assert.isUndefined(yield* loadBuild(root, build));
+        assert.isDefined(yield* loadBuild(root, next));
+        yield* Effect.promise(() => pruneBuilds(root, Number.MAX_SAFE_INTEGER));
+        assert.isUndefined(yield* loadBuild(root, next));
         const interrupted = vi
           .mocked(NodeFSP.writeFile)
           .mockImplementationOnce(async (path, _, options) => {
@@ -875,4 +892,49 @@ it.live(
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
     }),
+);
+
+it.live("opens only the verified site's files and withdraws a replaced build", () =>
+  Effect.promise(async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext({
+        offline: true,
+        serviceWorkers: "block",
+        acceptDownloads: false,
+      });
+      const page = await context.newPage();
+      let current = true;
+      const body = Buffer.from(`<button onclick="localStorage.setItem('ok','yes')">Save</button>
+        <script>document.title=localStorage.getItem("ok") || "empty";</script>`);
+      assert.isTrue(
+        await showBuild(
+          context,
+          { route: "/checkout/?one#total", files: new Map([["checkout/index.html", body]]) },
+          async () => current,
+        ),
+      );
+      assert.match(page.url(), /^https:\/\/[a-f0-9-]+\.invalid\/checkout\/\?one#total$/);
+      assert.strictEqual(await page.title(), "empty");
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.reload();
+      assert.strictEqual(await page.title(), "yes");
+      assert.deepStrictEqual(await context.cookies(), []);
+      assert.deepStrictEqual(
+        await page.evaluate(`(async()=>[
+        typeof RTCPeerConnection,typeof showOpenFilePicker,window.open("about:blank")===null,
+        await fetch("/other").then(r=>r.status),
+        await fetch("https://outside.invalid/").then(()=>false,()=>true)
+      ])()`),
+        ["undefined", "undefined", true, 404, true],
+      );
+      current = false;
+      await page
+        .getByText("This build is no longer current. Refresh the board.")
+        .waitFor({ timeout: 12000 });
+      assert.strictEqual(page.url(), "about:blank");
+    } finally {
+      await browser.close();
+    }
+  }),
 );

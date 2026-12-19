@@ -16,16 +16,18 @@ export function FeatureTickets({
   environmentId,
   refresh,
   restart = restartIntakeWorkItem,
+  report,
 }: {
   operation: FactoryWorkItemOperation;
+  report?: { ticketId: string; note: string; close: () => void };
   environmentId?: EnvironmentId | undefined;
   refresh?: (() => void) | undefined;
   restart?: typeof restartIntakeWorkItem | undefined;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const [selected, setSelected] = useState("");
-  const [note, setNote] = useState("");
+  const [selected, setSelected] = useState(report?.ticketId ?? "");
+  const [note, setNote] = useState(report?.note ?? "");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const feature = operation.feature;
@@ -129,15 +131,21 @@ export function FeatureTickets({
     }).catch(() => undefined);
     setFailed(!result || !AsyncResult.isSuccess(result));
     setPending(false);
-    setSelected("");
-    setNote("");
+    if (!report) {
+      setSelected("");
+      setNote("");
+    }
     refresh?.();
+    if (result && AsyncResult.isSuccess(result)) report?.close();
   }
+  const tickets = report
+    ? feature.tickets.filter((t) => t.id === report.ticketId)
+    : feature.tickets;
   return (
     <section className="w-full space-y-2 rounded-lg border p-3 text-xs">
-      <h4 className="font-semibold">{gt`Ticket details`}</h4>
+      {!report && <h4 className="font-semibold">{gt`Ticket details`}</h4>}
       <ul className="space-y-2">
-        {feature.tickets.map((t) => (
+        {tickets.map((t) => (
           <li key={t.id} className="space-y-1 wrap-anywhere">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="font-medium">{t.title}</span>
@@ -191,7 +199,7 @@ export function FeatureTickets({
                     size="compact"
                     variant="outline"
                     disabled={pending}
-                    onClick={() => setSelected("")}
+                    onClick={() => (report ? report.close() : setSelected(""))}
                   >{gt`Cancel`}</Button>
                 </div>
               </div>
@@ -199,7 +207,9 @@ export function FeatureTickets({
           </li>
         ))}
       </ul>
-      {notice && !operation.stoppedStartAction && <p className="wrap-anywhere">{guidance()}</p>}
+      {!report && notice && !operation.stoppedStartAction && (
+        <p className="wrap-anywhere">{guidance()}</p>
+      )}
       {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
     </section>
   );

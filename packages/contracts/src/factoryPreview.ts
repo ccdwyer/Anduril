@@ -103,7 +103,26 @@ export const PreviewPublishCommand = Schema.Union([
 ]);
 export type PreviewPublishCommand = typeof PreviewPublishCommand.Type;
 
+export const OpenVerifiedBuild = Schema.Struct({
+  requestId: FactoryRequestId,
+  candidateId: TrimmedNonEmptyString,
+  reproduce: Schema.optionalKey(Schema.Literal(true)),
+});
+export type OpenVerifiedBuild = typeof OpenVerifiedBuild.Type;
+export const OpenBuildResult = Schema.Literals([
+  "opened",
+  "remote",
+  "stale",
+  "missing",
+  "different",
+  "browser",
+  "busy",
+  "unavailable",
+]);
+export type OpenBuildResult = typeof OpenBuildResult.Type;
+
 export const FACTORY_PREVIEW_WS_METHODS = {
+  openBuild: "factory.preview.openBuild",
   listByRequest: "factory.preview.listByRequest",
   publish: "factory.preview.publish",
   reconcile: "factory.preview.reconcile",

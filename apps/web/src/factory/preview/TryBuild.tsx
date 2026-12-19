@@ -1,0 +1,238 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  FactoryRequestId,
+  TrimmedNonEmptyString,
+  type CriterionSpec,
+  type EnvironmentId,
+  type FactoryExecutionCandidateManifestView,
+  type FactoryWorkItemOperation,
+  type OpenBuildResult,
+  type ProjectId,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
+import { useContext, useState } from "react";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { useEnvironmentQuery } from "../../state/query";
+import { factoryIntakeEnvironment } from "../intake/intakeRpc";
+import { FeatureTickets } from "../workspace/FeatureTickets";
+import { factoryPreviewEnvironment, openFactoryBuild } from "./previewRpc";
+
+function OpenBuild({
+  environmentId,
+  requestId,
+  candidateId,
+}: {
+  environmentId: EnvironmentId;
+  requestId: string;
+  candidateId: string;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
+  const [status, setStatus] = useState<OpenBuildResult | "opening" | null>(null);
+  const messages = {
+    opening: gt`Opening this build…`,
+    opened: gt`Opened in a separate window. Close it when you’re done.`,
+    remote: gt`Open Anduril on the computer it runs on to try this build.`,
+    stale: gt`This build is no longer current. Refresh the board.`,
+    missing: gt`The saved files are missing. Rebuild locally without an agent? Only an exact match will open.`,
+    different: gt`The verified files are unavailable. Ask the project owner to verify the build again.`,
+    browser: gt`Ask the server owner to sign in to the desktop and install Chrome or Edge.`,
+    busy: gt`Close the other build window or try again later.`,
+    unavailable: gt`Ask the project owner to check your access and the build’s verification.`,
+  };
+  async function open() {
+    if (status === "opening") return;
+    setStatus("opening");
+    const result = await openFactoryBuild(registry, environmentId, {
+      requestId: FactoryRequestId.make(requestId),
+      candidateId: TrimmedNonEmptyString.make(candidateId),
+      ...(status === "missing" ? { reproduce: true as const } : {}),
+    }).catch(() => null);
+    setStatus(result && AsyncResult.isSuccess(result) ? result.value : "unavailable");
+  }
+  if (!allowed) return <p>{messages.unavailable}</p>;
+  return (
+    <div className="space-y-1">
+      <Button size="compact" disabled={status === "opening"} onClick={() => void open()}>
+        {status === "missing" ? gt`Rebuild and open` : gt`Open this build`}
+      </Button>
+      <p className="text-muted-foreground">{gt`Opens on the server computer. Outside sites are blocked, so some images or services may be missing.`}</p>
+      {status && <p role="status">{messages[status]}</p>}
+    </div>
+  );
+}
+
+export function TryBuild({
+  environmentId,
+  projectId,
+  requestId,
+  candidate,
+  criteria,
+  preview,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  requestId: FactoryRequestId;
+  candidate: FactoryExecutionCandidateManifestView;
+  criteria: readonly CriterionSpec[];
+  preview: React.ReactNode;
+}) {
+  const query = useEnvironmentQuery(
+    factoryIntakeEnvironment.listWorkItems({
+      environmentId,
+      input: { projectId, includeOperations: true },
+    }),
+  );
+  const operation = query.error
+    ? undefined
+    : query.data?.operations?.find(
+        (op) =>
+          op.projectId === projectId && op.requestId === requestId && op.runId === candidate.runId,
+      );
+  return (
+    <TrySteps
+      key={JSON.stringify([operation?.feature?.id, operation?.feature?.generation])}
+      environmentId={environmentId}
+      operation={operation}
+      refresh={query.refresh}
+      criteria={criteria}
+    >
+      <OpenBuild
+        environmentId={environmentId}
+        requestId={requestId}
+        candidateId={candidate.candidateId}
+      />
+      {preview}
+    </TrySteps>
+  );
+}
+
+export function TrySteps({
+  environmentId,
+  operation,
+  refresh,
+  criteria,
+  children,
+}: {
+  environmentId: EnvironmentId;
+  operation: FactoryWorkItemOperation | undefined;
+  refresh: () => void;
+  criteria: readonly {
+    criterionId: string;
+    scopeStepIds: readonly string[];
+    expectationText: string;
+  }[];
+  children: React.ReactNode;
+}) {
+  const gt = useGT();
+  const feature = operation?.feature;
+  const [done, setDone] = useState<string[]>([]);
+  const [problem, setProblem] = useState("");
+  const [note, setNote] = useState("");
+  const [selected, setSelected] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  function edit(id: string) {
+    setProblem(id);
+    setNote("");
+    setSelected("");
+    setConfirm(false);
+  }
+  return (
+    <section className="space-y-3 rounded-lg border p-3 text-sm wrap-anywhere">
+      <h4 className="font-semibold">{feature ? gt`Try the whole feature` : gt`Try this build`}</h4>
+      {children}
+      <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
+      <ol className="list-decimal space-y-3 pl-5">
+        {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
+          const scoped =
+            feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
+          const choices = scoped.length ? scoped : (feature?.tickets ?? []);
+          const ticket = choices.length === 1 ? choices[0] : choices.find((t) => t.id === selected);
+          const canRebuild =
+            feature?.canRebuild &&
+            ticket?.rebuilds?.includes(ticket.id) &&
+            !ticket.workflowChangedFrom &&
+            ["verified", "failed", "proof"].includes(ticket.state);
+          return (
+            <li key={id} className="space-y-2">
+              {scoped.length === 1 && <strong>{scoped[0]?.title}</strong>}
+              <p>{expectationText}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="compact"
+                  variant={done.includes(id) ? "default" : "outline"}
+                  aria-pressed={done.includes(id)}
+                  onClick={() => {
+                    setDone((previous) =>
+                      previous.includes(id)
+                        ? previous.filter((key) => key !== id)
+                        : [...previous, id],
+                    );
+                    if (problem === id) edit("");
+                  }}
+                >{gt`Works`}</Button>
+                <Button
+                  size="compact"
+                  variant="outline"
+                  aria-pressed={problem === id}
+                  onClick={() => {
+                    setDone((previous) => previous.filter((key) => key !== id));
+                    edit(problem === id ? "" : id);
+                  }}
+                >{gt`Something’s wrong`}</Button>
+              </div>
+              {problem === id &&
+                (confirm && operation && ticket && canRebuild ? (
+                  <FeatureTickets
+                    environmentId={environmentId}
+                    operation={operation}
+                    refresh={refresh}
+                    report={{ ticketId: ticket.id, note, close: () => edit("") }}
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    {choices.length > 1 && (
+                      <div className="flex flex-wrap gap-2">
+                        <span>{gt`Which ticket needs a change?`}</span>
+                        {choices.map((t) => (
+                          <Button
+                            key={t.id}
+                            size="compact"
+                            variant={selected === t.id ? "default" : "outline"}
+                            aria-pressed={selected === t.id}
+                            onClick={() => setSelected(t.id)}
+                          >
+                            {t.title}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                    <label>
+                      {gt`What happened?`}
+                      <Input
+                        value={note}
+                        maxLength={1000}
+                        onChange={(e) => setNote(e.currentTarget.value)}
+                      />
+                    </label>
+                    {canRebuild && note.trim() && (
+                      <Button
+                        size="compact"
+                        onClick={() => setConfirm(true)}
+                      >{gt`Review rebuild`}</Button>
+                    )}
+                    {(!feature || (ticket && !canRebuild)) && (
+                      <p>{gt`Share this note with the project owner before approval.`}</p>
+                    )}
+                  </div>
+                ))}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}

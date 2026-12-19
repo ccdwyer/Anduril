@@ -406,7 +406,7 @@ const stageSnapshot = async (previewsDir: string, sourceDir: string, buildDigest
   }
 };
 
-interface VerifiedWebBuild {
+export interface VerifiedWebBuild {
   readonly route?: string;
   readonly requestId: string;
   readonly runId: string;
@@ -462,7 +462,10 @@ export const stageVerifiedWebBuild = (previewsDir: string, input: VerifiedWebBui
       }),
   });
 
-const readVerifiedBuild = (previewsDir: string, payload: WebPreviewEffectPayload) =>
+export const readVerifiedBuild = (
+  previewsDir: string,
+  payload: Record<"requestId" | "runId" | "testedHead" | "buildId", string>,
+) =>
   Effect.tryPromise({
     try: async () => {
       const raw = await NodeFSP.readFile(

@@ -198,7 +198,7 @@ const ConsoleArtifactPayload = Schema.Struct({
 const encodeConsoleArtifactJson = Schema.encodeSync(Schema.fromJsonString(ConsoleArtifactPayload));
 export { recordedScreenText };
 
-const MIME_TYPES: Readonly<Record<string, string>> = {
+export const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",

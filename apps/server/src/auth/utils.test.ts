@@ -4,9 +4,32 @@ import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
   isLocalSocketRequest,
+  isLocalBuildViewer,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
+
+it("only lets a direct local web or desktop socket open a build window", () => {
+  const local = (
+    host: string,
+    headers: Record<string, string> = {},
+    remoteAddress = "127.0.0.1",
+    localPort: number | null = 4567,
+  ) =>
+    isLocalBuildViewer({
+      source: { socket: { remoteAddress, localPort } },
+      headers: { host, ...headers },
+    } as never);
+  expect(local("127.0.0.1:4567")).toBe(true);
+  expect(local("localhost:4567")).toBe(true);
+  expect(local("[::1]:4567", {}, "::1")).toBe(true);
+  expect(local("127.0.0.1:4567", {}, "192.168.1.2")).toBe(false);
+  expect(local("127.0.0.1:4567", {}, "127.0.0.1", null)).toBe(false);
+  expect(local("127.0.0.1:4567", { "x-forwarded-for": "100.64.0.9" })).toBe(false);
+  expect(local("127.0.0.1:4567", { "cf-ray": "connect" })).toBe(false);
+  expect(local("tunnel.example:4567")).toBe(false);
+  expect(local("127.0.0.1:9876")).toBe(false);
+});
 
 describe("deriveAuthClientMetadata", () => {
   it("records the forwarded client address of a request proxied by Tailscale Serve", () => {

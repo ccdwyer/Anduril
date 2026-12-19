@@ -2082,6 +2082,20 @@ it.live(
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const openInput = {
+        requestId,
+        candidateId: TrimmedNonEmptyString.make(manifest.candidateId),
+      };
+      const { client: denied } = yield* connect(server, outsider);
+      const refused = yield* Effect.flip(denied["factory.preview.openBuild"](openInput));
+      assert.isTrue("reason" in refused && refused.reason === "not_permitted");
+      assert.strictEqual(
+        yield* pm["factory.preview.openBuild"]({
+          ...openInput,
+          candidateId: TrimmedNonEmptyString.make("replaced"),
+        }),
+        "stale",
+      );
       const previewInput = { requestId, verifiedCandidateId: manifest.candidateId };
       const { card } = yield* pm["factory.preview.publish"](previewInput);
       assert.strictEqual(card.state, "ready", card.edgeDetail ?? "");
@@ -2100,6 +2114,10 @@ it.live(
       });
       assert.strictEqual(verified.verification?.status, "verified");
       record(verified, yield* restored["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const cache = NodePath.join(server.home, "caches");
+      NodeFS.rmSync(NodePath.join(cache, "review-builds"), { recursive: true });
+      assert.strictEqual(yield* restored["factory.preview.openBuild"](openInput), "missing");
+      assert.isFalse(NodeFS.existsSync(NodePath.join(cache, "review-builds")));
       const { cards } = yield* restored["factory.preview.listByRequest"]({ requestId });
       assert.lengthOf(cards, 1);
       const [visible] = cards;

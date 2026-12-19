@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { TrySteps } from "../preview/TryBuild";
 import { BoardConsole } from "./BoardConsole";
 import { projectTickets } from "./operationsModel";
 
@@ -228,4 +229,38 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
     feature: { id: "feature", generation: 0, ticketId: "B", note: "Keep both fields" },
   });
   await expect.element(guidance).not.toBeInTheDocument();
+  restart.mockClear();
+  await screen.rerender(
+    <TrySteps
+      environmentId={EnvironmentId.make("local")}
+      operation={data.operations?.find((op) => op.feature)}
+      refresh={vi.fn()}
+      criteria={[
+        { criterionId: "total", scopeStepIds: ["B"], expectationText: "Displays the total" },
+        {
+          criterionId: "together",
+          scopeStepIds: ["whole-feature"],
+          expectationText: "Place the order",
+        },
+      ]}
+    >
+      <span>Checkout</span>
+    </TrySteps>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Works" }).first());
+  await userEvent.click(screen.getByRole("button", { name: "Something’s wrong" }).nth(1));
+  await userEvent.click(screen.getByRole("button", { name: "Billing" }));
+  await userEvent.fill(screen.getByLabelText("What happened?"), "The total excludes tax");
+  await userEvent.click(screen.getByRole("button", { name: "Review rebuild" }));
+  await expect
+    .element(screen.getByLabelText("Note for the builder (optional)"))
+    .toHaveValue("The total excludes tax");
+  await expect
+    .element(screen.getByRole("button", { name: "Works" }).first())
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm rebuild" }))
+    .not.toBeInTheDocument();
+  expect(restart).not.toHaveBeenCalled();
 });

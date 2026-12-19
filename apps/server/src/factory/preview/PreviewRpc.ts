@@ -19,6 +19,8 @@ import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../verification/VerificationGateways.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import { makeBuildOpener } from "./OpenBuild.ts";
+import type { B2RpcGateway } from "../verification/VerificationGateways.ts";
 import { makeVerifiedPreviewPublisher } from "./CandidatePreviewTurn.ts";
 import { PreviewPublisherService } from "./PreviewPublisherService.ts";
 
@@ -29,6 +31,7 @@ import { PreviewPublisherService } from "./PreviewPublisherService.ts";
 export class PreviewRpc extends Context.Service<
   PreviewRpc,
   {
+    readonly openBuild: B2RpcGateway["Service"]["openBuild"];
     readonly listByRequest: (
       input: FactoryPreviewListByRequestInput,
       session: B2RpcSession,
@@ -224,7 +227,29 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const open = yield* makeBuildOpener;
+  const openBuild: PreviewRpc["Service"]["openBuild"] = Effect.fn("PreviewRpc.openBuild")(
+    function* (input, session, localViewer) {
+      const auth = yield* requireOperate(session, "open");
+      if (Option.isNone(auth))
+        return yield* new FactoryPreviewError({
+          reason: "not_permitted",
+          message: "Project access required.",
+        });
+      const { projectRoles, principal } = auth.value;
+      yield* requireRequestAccess(
+        projectRoles,
+        principal.actorId,
+        input.requestId,
+        "read_request",
+        "open",
+      );
+      if (localViewer !== true) return "remote" as const;
+      return yield* open(input, projectRoles, principal.actorId);
+    },
+  );
   return PreviewRpc.of({
+    openBuild,
     listByRequest,
     publish,
     reconcile,

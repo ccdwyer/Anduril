@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   FACTORY_PREVIEW_WS_METHODS,
   type FactoryPreviewReconcileInput,
+  type OpenVerifiedBuild,
   type PreviewPublishCommand,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
@@ -23,6 +24,10 @@ export const factoryPreviewEnvironment = {
     refreshTrigger: ({ environmentId, input }) =>
       factoryActivityEnvironment.activity({ environmentId, input: { requestId: input.requestId } }),
   }),
+  openBuild: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: label("open-build"),
+    tag: FACTORY_PREVIEW_WS_METHODS.openBuild,
+  }),
   publish: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: label("publish"),
     tag: FACTORY_PREVIEW_WS_METHODS.publish,
@@ -32,6 +37,18 @@ export const factoryPreviewEnvironment = {
     tag: FACTORY_PREVIEW_WS_METHODS.reconcile,
   }),
 };
+
+export const openFactoryBuild = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: OpenVerifiedBuild,
+) =>
+  runAtomCommand(
+    registry,
+    factoryPreviewEnvironment.openBuild,
+    { environmentId, input },
+    { reportFailure: false },
+  );
 
 export const publishFactoryPreview = (
   registry: AtomRegistry.AtomRegistry,

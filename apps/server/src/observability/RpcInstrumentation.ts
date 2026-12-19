@@ -351,6 +351,7 @@ const RPC_AGGREGATES = {
   [FACTORY_PLUGIN_WS_METHODS.setModelPrice]: "factory",
   [FACTORY_PLUGIN_WS_METHODS.setBuilds]: "factory",
   [FACTORY_PREVIEW_WS_METHODS.listByRequest]: "factory",
+  [FACTORY_PREVIEW_WS_METHODS.openBuild]: "factory",
   [FACTORY_PREVIEW_WS_METHODS.publish]: "factory",
   [FACTORY_PREVIEW_WS_METHODS.reconcile]: "factory",
   [FACTORY_DECISION_WS_METHODS.listForRequest]: "factory",
