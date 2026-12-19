@@ -30,10 +30,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
+import * as Terminal from "effect/Terminal";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { publishedTailscaleUrl } from "../environment/DirectEndpoints.ts";
 import { agentShellMarker } from "./agentShell.ts";
 import { listOwners, mintRecovery } from "../factory/roles/OwnerRecovery.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -621,7 +623,7 @@ class RecoveryError extends Schema.TaggedError<RecoveryError>()("RecoveryError",
 
 const recoveryError = (detail: string) => new RecoveryError({ detail });
 
-const recover = Effect.fn("pair.recover")(function* (
+const confirmRecovery = Effect.fn("pair.confirmRecovery")(function* (
   state: PersistedServerRuntimeState,
   config: ServerConfig.ServerConfig["Service"],
 ) {
@@ -674,18 +676,52 @@ const recover = Effect.fn("pair.recover")(function* (
     }),
   );
   if (answer !== "RECOVER") return yield* recoveryError("Cancelled. No recovery link was created.");
-  const credential = yield* mintRecovery(selected).pipe(
+  return mintRecovery(selected).pipe(
     Effect.provide(database),
     Effect.mapError(() =>
       recoveryError("Could not recover this owner. Check their access and try again."),
     ),
   );
-  const url = new URL("/pair", state.devUrl ?? state.origin);
-  url.hash = new URLSearchParams({ recoverOwner: credential }).toString();
-  process.stdout.write(
-    `${isLoopbackHost(url.hostname) ? "This link works only on this computer. " : ""}Keep this link private. Open it in your browser within 5 minutes. It works once.\n${url.href}\n`,
-  );
 });
+
+export const recoveryAddresses = Effect.fn("pair.recoveryAddresses")(function* (
+  state: PersistedServerRuntimeState,
+  environmentId: string,
+  pairingBaseUrl: string,
+) {
+  const addresses = new Set([
+    new URL(state.devUrl ?? state.origin).origin,
+    new URL(pairingBaseUrl).origin,
+  ]);
+  if (state.tailscaleServePort) {
+    const published = yield* publishedTailscaleUrl(environmentId, state.tailscaleServePort);
+    if (Option.isSome(published)) addresses.add(new URL(published.value).origin);
+  }
+  const tunnel = state.connectTunnel;
+  if (tunnel && !tunnel.unreachable && isProcessAlive(tunnel.pid)) {
+    const origin = `https://${tunnel.hostname}`;
+    const probe = yield* probeEnvironmentDescriptor(origin);
+    if (probe._tag === "descriptor" && probe.descriptor.environmentId === environmentId)
+      addresses.add(origin);
+  }
+  return [...addresses];
+});
+
+const recoveryOutput = (addresses: readonly string[], credential: string) => {
+  const lines = addresses.map((origin) => {
+    const url = new URL("/pair", origin);
+    url.hash = new URLSearchParams({ recoverOwner: credential }).toString();
+    const label = isLoopbackHost(url.hostname)
+      ? addresses.length === 1
+        ? "This link works only on this computer"
+        : "On this computer"
+      : url.protocol === "https:"
+        ? "Remote browser"
+        : "On your trusted network";
+    return `${label}  ${url.href}`;
+  });
+  return `Keep this private. Open one link within 5 minutes. It works once.\n${lines.join("\n")}\n`;
+};
 
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
@@ -719,7 +755,6 @@ export const pairCommand = Command.make("pair", {
           );
         if (
           flags.firstOwner ||
-          flags.tailscale ||
           flags.scopes.length ||
           Option.isSome(flags.ttl) ||
           Option.isSome(flags.label)
@@ -754,6 +789,10 @@ export const pairCommand = Command.make("pair", {
         });
       }
 
+      const config = yield* makePairServerConfig({ target, logLevel });
+      const recovery = flags.recoverOwner
+        ? yield* confirmRecovery(target.state, config)
+        : undefined;
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
       if (flags.tailscale) {
@@ -793,8 +832,17 @@ export const pairCommand = Command.make("pair", {
         }
       }
 
-      const config = yield* makePairServerConfig({ target, logLevel });
-      if (flags.recoverOwner) return yield* recover(target.state, config);
+      if (recovery) {
+        const addresses = yield* recoveryAddresses(
+          target.state,
+          target.descriptor.environmentId,
+          pairingBaseUrl,
+        );
+        if (flags.tailscale) for (const note of notes) yield* Console.log(note);
+        return yield* (yield* Terminal.Terminal).display(
+          recoveryOutput(addresses, yield* recovery),
+        );
+      }
       const issued = yield* mintPairingLink({
         config,
         firstOwner: flags.firstOwner && target.state.firstOwner,

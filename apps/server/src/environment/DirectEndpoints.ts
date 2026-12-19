@@ -170,6 +170,24 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
   return Effect.sync(() => socket.destroy());
 });
 
+export const publishedTailscaleUrl = (environmentId: string, servePort: number) =>
+  readTailscaleStatus.pipe(
+    Effect.map((status) => status.magicDnsName),
+    Effect.flatMap((magicDnsName) => {
+      if (magicDnsName === null) return Effect.succeed(null);
+      const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+        magicDnsName,
+        servePort,
+      });
+      return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
+        Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
+      );
+    }),
+    Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+    Effect.map(Option.flatMap(Option.fromNullishOr)),
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -225,21 +243,7 @@ export const make = Effect.gen(function* () {
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
+      const servedUrl = yield* publishedTailscaleUrl(environmentId, config.tailscaleServePort).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
