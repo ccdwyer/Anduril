@@ -7,7 +7,11 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { inspectPythonDependencies, installPythonDependencies } from "./PythonDependencies.ts";
+import {
+  inspectPythonDependencies,
+  installPythonDependencies,
+  relocatePythonEnvironment,
+} from "./PythonDependencies.ts";
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -186,5 +190,91 @@ it.effect("rejects a linked manifest and a linked environment without touching t
     assert.strictEqual((yield* install(fingerprint)).kind, "failed");
     assert.lengthOf(calls, 0);
     assert.strictEqual(yield* fs.readFileString(file), "requests");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const relocated = Effect.fnUntraced(function* (
+  platform: NodeJS.Platform,
+  targetName: string,
+  files: (source: string) => Record<string, string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "venv-" }));
+  const source = path.join(root, "source");
+  const target = path.join(root, targetName);
+  const bin = path.join(target, ".venv", platform === "win32" ? "Scripts" : "bin");
+  yield* fs.makeDirectory(path.join(bin, "__pycache__"), { recursive: true });
+  yield* fs.writeFileString(path.join(bin, "__pycache__", "tool.pyc"), source);
+  yield* fs.writeFileString(path.join(target, ".venv", "pyvenv.cfg"), `command = ${source}/.venv`);
+  for (const [name, text] of Object.entries(files(source)))
+    yield* fs.writeFileString(path.join(bin, name), text, { mode: 0o755 });
+  yield* relocatePythonEnvironment([source], target).pipe(
+    Effect.provideService(HostProcess.Platform, platform),
+  );
+  const kept: Record<string, string> = {};
+  for (const name of yield* fs.readDirectory(bin)) {
+    kept[name] = yield* fs.readFileString(path.join(bin, name));
+    assert.notInclude(kept[name], source);
+  }
+  assert.strictEqual(
+    yield* fs.readFileString(path.join(target, ".venv", "pyvenv.cfg")),
+    `command = ${target}/.venv`,
+  );
+  return { target, kept };
+});
+
+const scripts = (source: string) => ({
+  python: "\0binary",
+  pip: `#!${source}/.venv/bin/python\nimport pip\n`,
+  activate: `VIRTUAL_ENV=${source}/.venv\n`,
+  native: `\0${source}/.venv/lib`,
+  "Activate.ps1": "# finds itself",
+});
+
+it.effect("points a copied environment's scripts at the copy", () =>
+  Effect.gen(function* () {
+    const { target, kept } = yield* relocated("linux", "copy", scripts);
+    assert.deepStrictEqual(Object.keys(kept).toSorted(), [
+      "Activate.ps1",
+      "activate",
+      "pip",
+      "python",
+    ]);
+    assert.include(kept.pip, `${target}/.venv/bin/python`);
+    assert.include(kept.activate, `VIRTUAL_ENV=${target}/.venv`);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves out scripts that a folder with unusual characters would break", () =>
+  Effect.gen(function* () {
+    const spaced = yield* relocated("linux", "my copy", scripts);
+    assert.deepStrictEqual(Object.keys(spaced.kept).toSorted(), ["Activate.ps1", "pip", "python"]);
+    assert.include(
+      spaced.kept.pip,
+      `#!/bin/sh\n'''exec' "${spaced.target}/.venv/bin/python" "$0" "$@"\n' '''\nimport pip`,
+    );
+    const quoted = yield* relocated("linux", "it's $HOME", scripts);
+    assert.deepStrictEqual(Object.keys(quoted.kept), ["python"]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves out Windows launchers, which have the original path built in", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) !== "win32") {
+      // Windows paths are case-insensitive; the layout is what matters here.
+      const { target, kept } = yield* relocated("win32", "my copy", (source) => ({
+        "python.exe": "\0binary",
+        "pythonw.exe": "\0binary",
+        "pip.exe": "\0launcher",
+        "activate.bat": `set "VIRTUAL_ENV=${source}/.venv"`,
+      }));
+      assert.deepStrictEqual(Object.keys(kept).toSorted(), [
+        "activate.bat",
+        "python.exe",
+        "pythonw.exe",
+      ]);
+      assert.strictEqual(kept["activate.bat"], `set "VIRTUAL_ENV=${target}/.venv"`);
+    }
   }).pipe(Effect.provide(NodeServices.layer)),
 );

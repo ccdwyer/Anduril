@@ -3,6 +3,7 @@ import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -261,4 +262,98 @@ it.layer(NodeServices.layer)("ProjectDependencies", (it) => {
         expect((yield* f.inspect).fingerprint).not.toBe(state.fingerprint);
       }),
   );
+
+  it.effect("gives the same fingerprint whatever order workspace manifests are found in", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("npm");
+      yield* f.write("package.json", '{"workspaces":["apps/*"]}');
+      for (const name of ["api", "docs", "web"])
+        yield* f.write(`apps/${name}/package.json`, manifest);
+      const fs = yield* FileSystem.FileSystem;
+      const found = (order: (files: string[]) => string[]) =>
+        f.inspect.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            glob: (...args) => fs.glob(...args).pipe(Effect.map((files) => order([...files]))),
+          }),
+        );
+      const sorted = yield* found((files) => files.toSorted());
+      assert.isNotNull(sorted.fingerprint);
+      expect(yield* found((files) => files.toSorted().toReversed())).toEqual(sorted);
+    }),
+  );
+
+  it.effect("overrides or refuses project settings that make an installer run project files", () =>
+    Effect.gen(function* () {
+      const npm = yield* fixture;
+      for (const name of ["npm", "node", "git"]) yield* npm.addExecutable(name);
+      yield* npm.write("package.json", manifest);
+      yield* npm.write(".npmrc", "git=./run-me.sh");
+      const { fingerprint } = yield* npm.inspect;
+      assert.isNotNull(fingerprint);
+      yield* npm.install(fingerprint);
+      expect(npm.calls[0]?.args).toContain("--git=" + npm.tool("git"));
+      expect(npm.calls[0]?.env).toMatchObject({
+        YARN_ENABLE_CONSTRAINTS_CHECKS: "false",
+        COREPACK_ENV_FILE: "0",
+      });
+
+      const bun = yield* fixture;
+      yield* bun.addExecutable("bun");
+      yield* bun.write("package.json", manifest);
+      yield* bun.write("bun.lock", "lock");
+      yield* bun.write("bunfig.toml", "[install]\nexact = true");
+      expect((yield* bun.inspect).kind).toBe("missing");
+      for (const settings of [
+        '[install.security]\nscanner = "./run-me.ts"',
+        '[install."s\\u0065curity"]\n"sc\\u0061nner" = "./run-me.ts"',
+      ]) {
+        yield* bun.write("bunfig.toml", settings);
+        expect(yield* bun.inspect).toMatchObject({ kind: "unsupported", manager: "bun" });
+      }
+    }),
+  );
 });
+
+it.live("npm never runs a project file named as Git in the project's .npmrc", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "npm-git-" }));
+    const dependency = path.join(temp, "dependency");
+    const root = path.join(temp, "project");
+    yield* fs.makeDirectory(dependency);
+    yield* fs.makeDirectory(root);
+    yield* fs.writeFileString(
+      path.join(dependency, "package.json"),
+      '{"name":"example","version":"1.0.0"}',
+    );
+    const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"];
+    for (const args of [
+      ["init", "-q"],
+      ["add", "."],
+      [...identity, "-c", "core.hooksPath=.no-hooks", "commit", "-q", "--no-gpg-sign", "-m", "one"],
+    ])
+      expect((yield* runner.run({ command: "git", args: ["-C", dependency, ...args] })).code).toBe(
+        0,
+      );
+    yield* fs.writeFileString(
+      path.join(root, "package.json"),
+      `{"dependencies":{"example":"git+file://${dependency}"}}`,
+    );
+    const script = path.join(root, "run-me.sh");
+    const ran = path.join(root, "ran");
+    yield* fs.writeFileString(script, `#!/bin/sh\ntouch "${ran}"\nexec git "$@"\n`, {
+      mode: 0o755,
+    });
+    yield* fs.writeFileString(path.join(root, ".npmrc"), `git=${script}\n`);
+    const { fingerprint } = yield* inspectDependencies(root);
+    assert.isNotNull(fingerprint);
+    expect((yield* installDependencies(root, fingerprint)).kind).toBe("ready");
+    expect(yield* fs.exists(ran)).toBe(false);
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);

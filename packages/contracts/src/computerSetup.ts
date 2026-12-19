@@ -10,7 +10,7 @@ const tools = Schema.Struct({
 });
 const project = Schema.Struct({
   projectId: ProjectId,
-  repository: Schema.Literals(["ready", "no-git", "no-commit", "not-repository"]),
+  repository: Schema.Literals(["ready", "no-git", "no-commit", "unsaved", "not-repository"]),
   dependencies: Schema.Array(
     Schema.Struct({
       kind: Schema.Literals([

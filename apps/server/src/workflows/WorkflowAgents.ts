@@ -21,6 +21,9 @@ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()
   }
 }
 
+/** The workflow name on threads started by a Factory Team request. */
+export const TEAM_REQUEST_WORKFLOW = "team-request";
+
 export interface AgentModel {
   readonly instanceId: string;
   readonly model: string;

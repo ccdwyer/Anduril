@@ -244,7 +244,9 @@ export function ProjectChecks({ project, state }: { project: ProjectCheck; state
             ? gt`This folder has a saved Git history.`
             : repository === "no-commit"
               ? gt`Save a first commit in your Git app, then check again.`
-              : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
+              : repository === "unsaved"
+                ? gt`Save your package file changes in Git, then check again.`
+                : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
         </Status>
       )}
       {dependencies.length === 0 ? (

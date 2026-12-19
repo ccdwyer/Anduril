@@ -4,11 +4,13 @@ import {
   ProjectId,
   ThreadId,
   type FactoryTeamCatalog,
+  type FactoryTeamCommand,
   type FactoryTeamRequest,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { readPendingStart, savePendingStart } from "./pendingTeamRequest";
 import type { teamRequest } from "./teamRequestApi";
 import { TeamRequests } from "./TeamRequests";
 
@@ -191,4 +193,105 @@ it("keeps prior requests accessible while builds are off and blocks new billable
   await expect.element(page.getByText("Design Mac · Running")).toBeVisible();
   expect(send.mock.calls.map(([, command]) => command.action)).toEqual(["catalog", "history"]);
   expect(page.getByRole("link", { name: "Open chat" }).all()).toHaveLength(2);
+});
+
+it("offers to stop an unconfirmed agent whose chat is known and says when one never started", async () => {
+  const [website, shop] = request.children;
+  const lost = { ...website!, status: "unknown" as const };
+  const send = vi
+    .fn<typeof teamRequest>()
+    .mockResolvedValueOnce({ catalog })
+    .mockResolvedValueOnce({
+      requests: [
+        {
+          ...request,
+          children: [lost, { ...shop!, status: "not-started" as const, threadId: null }],
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      requests: [{ ...request, children: [{ ...lost, threadId: null }] }],
+    });
+  await using screen = await render(
+    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
+  );
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await button("Progress").click();
+  await expect.element(page.getByText("Design Mac · Unconfirmed")).toBeVisible();
+  await expect.element(page.getByText("Linux desktop · Not started")).toBeVisible();
+  await expect.element(button("Stop agents")).toBeVisible();
+  await button("Refresh").click();
+  await expect.element(button("Stop agents")).not.toBeInTheDocument();
+});
+
+it("sends only the same request again after a lost reply, even after Back or closing the dialog", async () => {
+  const commands: FactoryTeamCommand[] = [];
+  let stored = false;
+  let online = false;
+  const send: typeof teamRequest = async (_, command) => {
+    commands.push(command);
+    if (command.action === "plan") return { catalog, plan };
+    if (command.action === "history")
+      return { requests: stored ? [{ ...request, requestId: "other" }] : [] };
+    if (command.action !== "start") return { catalog };
+    if (!online) throw new Error("connection lost");
+    return { requests: [{ ...request, requestId: command.requestId }] };
+  };
+  const starts = () => commands.filter((command) => command.action === "start");
+  const open = () =>
+    render(<TeamRequests environmentId={environmentId} projectId={projectId} request={send} />);
+  {
+    await using screen = await open();
+    await screen.getByRole("button", { name: "Team request" }).click();
+    await userEvent.fill(page.getByLabelText("What would you like to change?"), prompt);
+    await button("Suggest projects").click();
+    await userEvent.fill(page.getByLabelText("Task for Store"), "Return available stock.");
+    await button("Start agents").click();
+    await expect.element(page.getByText(/Action unconfirmed/)).toBeVisible();
+    await button("Back").click();
+    await expect.element(page.getByText(/could not confirm that your last request/)).toBeVisible();
+    expect(button("Suggest projects").query()).toBeNull();
+  }
+  await using screen = await open();
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await expect.element(page.getByText(prompt)).toBeVisible();
+  expect(button("Suggest projects").query()).toBeNull();
+  // The first try may still be on its way, so its absence does not settle anything yet.
+  stored = true;
+  await button("Progress").click();
+  await expect.element(page.getByText("Design Mac · Running")).toBeVisible();
+  await button("Back").click();
+  online = true;
+  await button("Retry").click();
+  await expect.element(page.getByText("Design Mac · Running")).toBeVisible();
+  expect(starts()).toHaveLength(2);
+  expect(starts()[1]).toEqual(starts()[0]);
+  await button("Back").click();
+  await expect.element(button("Suggest projects")).toBeVisible();
+});
+
+it("allows a new request once history shows the server never got the last one", async () => {
+  const command = { action: "start", projectId, requestId: "lost", revision: 2, prompt } as const;
+  savePendingStart(environmentId, projectId, {
+    command: { ...command, tasks: [...plan.tasks] },
+    sentAt: 0,
+  });
+  const send = vi
+    .fn<typeof teamRequest>()
+    .mockResolvedValueOnce({ catalog })
+    .mockResolvedValueOnce({ error: "offline" })
+    .mockResolvedValueOnce({ requests: [] });
+  await using screen = await render(
+    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
+  );
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await button("Retry").click();
+  await expect.element(page.getByText(/saved in Git/)).toBeVisible();
+  // A refused retry does not say what became of the first try.
+  await expect.element(button("Retry")).toBeVisible();
+  await page.getByRole("alert").getByRole("button", { name: "Progress" }).click();
+  await expect.element(page.getByText("No requests yet.")).toBeVisible();
+  await button("Back").click();
+  await expect.element(button("Suggest projects")).toBeVisible();
+  expect(readPendingStart(environmentId, projectId)).toBeUndefined();
 });

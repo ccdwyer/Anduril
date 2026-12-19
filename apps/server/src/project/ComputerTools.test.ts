@@ -1,14 +1,23 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, WindowsShellEnvironment } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { checkComputerTools, checkGit, computerExecutable, installGit } from "./ComputerTools.ts";
+import {
+  checkComputerTools,
+  checkGit,
+  computerExecutable,
+  installGit,
+  projectExecutable,
+} from "./ComputerTools.ts";
 
 const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
   stdout,
@@ -50,6 +59,38 @@ it.effect("ignores relative and empty PATH entries instead of searching the chec
     );
     expect(command).toBe("/usr/bin/git");
   }),
+);
+
+it.effect("never takes a project's Git from the project folder, directly or through a link", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const windows = (yield* HostProcess.Platform) === "win32";
+    const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "tools-" }));
+    const name = windows ? "git.exe" : "git";
+    const root = path.join(base, "project");
+    const inside = path.join(root, "bin");
+    const outside = path.join(base, "tools");
+    for (const dir of [inside, outside]) {
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(path.join(dir, name), "", { mode: 0o755 });
+    }
+    const find = (...dirs: string[]) =>
+      projectExecutable("git", root).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: dirs.join(windows ? ";" : ":"),
+          PATHEXT: ".EXE",
+        }),
+      );
+    expect(yield* find(inside)).toBeUndefined();
+    expect((yield* find(inside, outside))?.toLowerCase()).toBe(
+      path.join(outside, name).toLowerCase(),
+    );
+    if (windows) return;
+    const link = path.join(base, "linked");
+    yield* fs.symlink(inside, link);
+    expect(yield* find(link)).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

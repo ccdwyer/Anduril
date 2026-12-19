@@ -91,7 +91,7 @@ it.layer(
       const { fs, source, target, pkg, approve, copy, windows } = yield* fixture;
       if (!windows) yield* fs.symlink("widget", source("node_modules", "alias"));
       yield* approve;
-      expect(yield* copy).toBe(true);
+      expect(yield* copy).toBe("ready");
       expect(yield* fs.readFileString(target(pkg))).toBe(installed);
       const edit = windows ? target(pkg) : target("node_modules", "alias", "package.json");
       yield* fs.writeFileString(edit, "worktree edit");
@@ -115,6 +115,7 @@ it.layer(
         yield* fs.makeDirectory(source(".venv", bin), { recursive: true });
         yield* fs.writeFileString(source(".venv", bin, windows ? "python.exe" : "python"), "");
         yield* fs.writeFileString(source(".venv", "pyvenv.cfg"), "home = host");
+        yield* fs.writeFileString(source(".venv", bin, "tool"), "#!" + source(".venv/bin/python"));
         yield* fs.writeFileString(source(".venv", ".anduril-requirements"), fingerprint);
         const status = yield* inspect;
         expect(status.dependencies).toEqual([
@@ -122,9 +123,11 @@ it.layer(
           { kind: "ready", manager: "Python" },
         ]);
         expect(yield* prepare(status.fingerprint)).toBeUndefined();
-        expect(yield* copy).toBe(true);
+        expect(yield* copy).toBe("ready");
         expect(yield* fs.readFileString(target(pkg))).toBe(installed);
         expect((yield* inspectPythonDependencies(target()).pipe(environment)).kind).toBe("ready");
+        if (yield* fs.exists(target(".venv", bin, "tool")))
+          expect(yield* fs.readFileString(target(".venv", bin, "tool"))).not.toContain(source());
         yield* fs.writeFileString(target(".venv", "pyvenv.cfg"), "worktree edit");
         expect(yield* fs.readFileString(source(".venv", "pyvenv.cfg"))).toBe("home = host");
       }),
@@ -134,7 +137,7 @@ it.layer(
     Effect.gen(function* () {
       const { fs, project, target, inspect, approve, copy } = yield* fixture;
       expect((yield* inspect).approved).toBe(false);
-      expect(yield* copy).toBe(true);
+      expect(yield* copy).toBe("ready");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
       yield* approve;
       expect(
@@ -143,11 +146,11 @@ it.layer(
           project.workspaceRoot,
           target(),
         ),
-      ).toBe(true);
+      ).toBe("ready");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
       yield* ComputerSetup.disablePreparation(project);
       expect((yield* inspect).approved).toBe(false);
-      expect(yield* copy).toBe(true);
+      expect(yield* copy).toBe("ready");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
     }),
   );
@@ -160,27 +163,27 @@ it.layer(
       yield* fs.writeFileString(source("requirements.txt"), "# Nothing to install");
       expect((yield* inspect).dependencies).toHaveLength(0);
       expect(yield* inspect).toMatchObject({ approved: false, copyEnabled: true });
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       yield* fs.remove(target("package.json"));
-      expect(yield* copy).toBe(true);
+      expect(yield* copy).toBe("ready");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
       yield* ComputerSetup.disablePreparation(project);
       expect((yield* inspect).copyEnabled).toBe(false);
     }),
   );
 
-  it.effect("rejects a stale approval when either checkout's manifest changes", () =>
+  it.effect("skips the copy without failing when either checkout's manifest changes", () =>
     Effect.gen(function* () {
       const { fs, source, target, inspect, prepare, approve, copy } = yield* fixture;
       yield* approve;
       const { fingerprint } = yield* inspect;
       yield* fs.writeFileString(target("package.json"), manifest + "\n");
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
       yield* fs.writeFileString(source("package.json"), manifest + "\n");
       expect(yield* prepare(fingerprint)).toBe("changed");
       expect((yield* inspect).approved).toBe(false);
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       expect(yield* fs.exists(target("node_modules"))).toBe(false);
     }),
   );
@@ -191,16 +194,16 @@ it.layer(
       yield* approve;
       const modules = target("node_modules");
       yield* fs.writeFileString(modules, "tracked");
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       expect(yield* fs.readFileString(modules)).toBe("tracked");
       yield* fs.remove(modules);
       yield* fs.makeDirectory(modules);
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       expect(yield* fs.readDirectory(modules)).toEqual([]);
       if ((yield* HostProcess.Platform) === "win32") return;
       yield* fs.remove(modules, { recursive: true });
       yield* fs.symlink(source(), modules);
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("skipped");
       expect((yield* fs.lstat(modules)).type).toBe("SymbolicLink");
       expect(yield* fs.exists(source("widget"))).toBe(false);
     }),
@@ -212,7 +215,7 @@ it.layer(
       const { fs, source, target, approve, copy } = yield* fixture;
       yield* approve;
       yield* fs.symlink("../../tools", source("node_modules", "external"));
-      expect(yield* copy).toBe(false);
+      expect(yield* copy).toBe("failed");
       expect(yield* fs.exists(target("node_modules", "external"))).toBe(false);
     }),
   );
@@ -228,7 +231,7 @@ it.layer(
         yield* fs.symlink("../lib", source("node_modules", "alias"));
         yield* fs.symlink(source("lib"), target("lib"));
         yield* approve;
-        expect(yield* copy).toBe(false);
+        expect(yield* copy).toBe("failed");
         expect(yield* fs.exists(target("node_modules", "alias", "index.js"))).toBe(false);
       }),
   );
@@ -266,6 +269,23 @@ it.live("requires a working Git checkout with an initial commit before advertisi
     expect((yield* git("commit", "--allow-empty", "--no-gpg-sign", "-m", "initial")).code).toBe(0);
     expect((yield* inspect).repository).toBe("ready");
     expect(yield* ComputerSetup.checkProjectReady(project)).toBe(true);
+
+    // Agents start from the saved commit, so prepared packages must belong to it.
+    const write = (file: string, text: string) =>
+      fs.writeFileString(workspaceRoot + "/" + file, text);
+    const commit = git("commit", "--no-gpg-sign", "-am", "save");
+    yield* write("package.json", manifest);
+    expect((yield* inspect).repository).toBe("unsaved");
+    expect(yield* ComputerSetup.checkProjectReady(project)).toBe(false);
+    expect((yield* git("add", "package.json")).code).toBe(0);
+    expect((yield* commit).code).toBe(0);
+    yield* write("notes.txt", "unrelated");
+    expect((yield* inspect).repository).toBe("ready");
+    yield* write("package-lock.json", "{}");
+    expect((yield* inspect).repository).toBe("unsaved");
+    expect((yield* git("add", "package-lock.json")).code).toBe(0);
+    expect((yield* commit).code).toBe(0);
+    expect((yield* inspect).repository).toBe("ready");
   }).pipe(
     Effect.provide(
       ProcessRunner.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, database))),
