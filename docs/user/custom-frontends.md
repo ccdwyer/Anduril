@@ -29,7 +29,7 @@ Use a checkout compatible with your desktop app and servers. The URL option requ
 
 ## Run your own fork
 
-Check **Settings → About** for your installed version. If there’s a matching release tag, start your branch from that tag. The installed app supplies the desktop bridge and local server, so a newer frontend can expect features they don’t have yet. When the app updates, [bring your fork up to date](#keep-your-fork-up-to-date).
+Until Anduril publishes its first release, start your branch from Anduril’s `main` branch. After that, check **Settings → About** for your installed version and start from the matching release tag. The installed app supplies the desktop bridge and local server, so a newer frontend can expect features they don’t have yet. When the app updates, [bring your fork up to date](#keep-your-fork-up-to-date).
 
 Follow the [development guide](https://github.com/ccdwyer/Anduril/blob/main/docs/operations/00_development.md) to set up Vite+. Start the build from the root of your checkout.
 
@@ -60,12 +60,12 @@ conflicts you resolved before I reload.
 
 **If you’re an agent following this guide**, work in the fork’s checkout.
 
-1. Fetch release tags from Anduril with `git fetch https://github.com/ccdwyer/Anduril.git --tags`. Leave existing remotes unchanged.
-2. The release tag is `v` followed by the installed version, such as `v0.1.16-nightly.20261208.5905`. If no such tag exists, stop and tell the user. Their app may be a local or preview build.
-3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the tag with `git rebase <tag>`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`.
+1. Check Anduril’s releases with `git ls-remote --tags --refs https://github.com/ccdwyer/Anduril.git 'v[0-9]*'`. If the lookup fails, stop and report the error. If there are no release tags, use `main`. Once releases exist, use the tag matching the installed version (`v` followed by the version). If releases exist but none matches, stop and tell the user. Their app may be a local or preview build.
+2. Fetch the selected branch or tag with `git fetch https://github.com/ccdwyer/Anduril.git <branch-or-tag>`. Leave existing remotes unchanged.
+3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the fetched commit with `git rebase FETCH_HEAD`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`.
 4. Run `vp i`, then `vp run check`, and fix any errors the rebase introduced.
 5. Rebuild the way the user runs their fork. For a build folder, run `vp build` in `apps/web`, or restart `vp build --watch`. The window reloads when the new `index.html` lands. For `vp run dev:web`, restart Vite. The window reconnects on its own.
-6. Report the new tag, the conflicts you resolved and anything left for the user to check.
+6. Report the branch or tag and the commit used, the conflicts you resolved and anything left for the user to check.
 
 ## Use your existing T3 Connect sign-in
 
