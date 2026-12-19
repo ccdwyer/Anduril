@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { type ReactNode, useContext, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -29,7 +29,7 @@ interface Props {
   actorId: string;
   canManage: boolean;
   simplified?: boolean;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
 }
@@ -68,9 +68,9 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
   const setup = query.data?.repositorySetup;
-  const reload = () => {
+  const reload = (saved?: boolean) => {
     query.refresh();
-    refresh();
+    refresh(saved);
   };
   const failure = query.error && isPluginError(query.failure) ? query.failure : null;
   const changed = failure?.reason === "invalid_config" && !failure.repositoryIssue;
@@ -87,7 +87,7 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
               ? gt`Repository settings changed. Refresh and review them before saving.`
               : gt`Could not confirm the repository. Check project access and refresh.`}
       </p>
-      <Button size="compact" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+      <Button size="compact" variant="outline" onClick={() => reload()}>{gt`Refresh`}</Button>
     </div>
   );
   if (!setup || setup.projectId !== projectId || (failure && !changed)) return fallback;
@@ -104,7 +104,7 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
               size="compact"
               variant="outline"
               disabled={query.isPending}
-              onClick={reload}
+              onClick={() => reload()}
             >{gt`Refresh`}</Button>
           </>
         ) : (
@@ -154,7 +154,7 @@ function Initialize({
 }: {
   environmentId: EnvironmentId;
   cwd: string;
-  reload: () => void;
+  reload: (saved?: boolean) => void;
   disabled: boolean;
 }) {
   const gt = useGT();
@@ -181,7 +181,13 @@ function Initialize({
             reload();
           }}
         >{gt`Initialize Git`}</Button>
-        <Button type="button" size="compact" variant="outline" disabled={busy} onClick={reload}>
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          disabled={busy}
+          onClick={() => reload()}
+        >
           {gt`Refresh`}
         </Button>
       </div>
@@ -205,7 +211,7 @@ function RepositoryForm({
   environmentId: EnvironmentId;
   setup: Checkout;
   unavailableView: ReactNode;
-  reload: () => void;
+  reload: (saved?: boolean) => void;
   disabled: boolean;
   webBuildCommand: string | undefined;
   simplified: boolean;
@@ -217,6 +223,13 @@ function RepositoryForm({
   const [receipt, setReceipt] = useState<{ source: Checkout; saved: Checkout } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setMessage] = useState<string | null>(null);
+  const submitting = useRef<HTMLButtonElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refused binding keeps its draft without a roster refresh. Restore the button once it is enabled.
+  useEffect(() => {
+    if (busy) return;
+    if (saveError && document.activeElement === document.body) submitting.current?.focus();
+    submitting.current = null;
+  }, [busy, saveError]);
   if (unavailableView) return unavailableView;
   const managed = setup.status === "managed";
   // A fresh read after a restore can legitimately have an earlier binding timestamp.
@@ -260,6 +273,8 @@ function RepositoryForm({
   };
   const save = async (verify: boolean) => {
     if (unavailable) return;
+    submitting.current =
+      document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
     const { projectId, expectedUpdatedAtMs, repoPath } = draft;
     const config = {
       repoPath,
@@ -296,7 +311,7 @@ function RepositoryForm({
           });
           setEdit(null);
           if (verify && webBuildCommand) await enableWeb(webBuildCommand);
-          reload();
+          reload(true);
           return true;
         }
       }
@@ -311,7 +326,7 @@ function RepositoryForm({
         if (error.reason === "invalid_config") {
           setEdit(draft);
           setMessage(changed);
-          reload();
+          reload(false);
           return true;
         }
       }
@@ -322,7 +337,7 @@ function RepositoryForm({
     if (handled) return;
     setEdit(draft);
     setMessage(gt`Could not confirm the repository. Check project access and refresh.`);
-    reload();
+    reload(false);
   };
   const saveDisabled =
     unavailable ||

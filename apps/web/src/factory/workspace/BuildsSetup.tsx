@@ -28,7 +28,7 @@ export function BuildsSetup({
   setup: Setup;
   owner: boolean;
   serverAdmin: boolean;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -47,7 +47,7 @@ export function BuildsSetup({
       // Reported below; the refresh shows whatever was saved.
     }
     setStatus(saved ? "idle" : "failed");
-    refresh();
+    refresh(saved);
   };
   const toggle = (enabled: boolean) =>
     save({
