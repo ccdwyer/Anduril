@@ -96,6 +96,23 @@ const unusedProcessRunnerLayer = Layer.succeed(
   }),
 );
 
+it.effect("points to source installation when no release exists", () =>
+  Effect.gen(function* () {
+    const error = yield* resolveNewestVersion("stable").pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
+        ),
+      ),
+      Effect.flip,
+    );
+    assert.include(error.reason, "No stable release is available yet");
+    assert.include(error.reason, "docs/user/install.md#build-from-source");
+  }),
+);
+
 it.effect("authenticates each release page until the requested channel is found", () =>
   Effect.gen(function* () {
     const pages: string[] = [];

@@ -1,6 +1,7 @@
 import {
   APP_CLI_NAME,
   APP_RELEASE_REPOSITORY,
+  appUserDocUrl,
   cliLauncherName,
 } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -178,7 +179,9 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           : `No preview release was found. Make sure your GitHub token has access to ${APP_RELEASE_REPOSITORY}.`,
     });
   }
-  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+  return yield* new CliUpdateError({
+    reason: `No ${channel} release is available yet. Keep using your current version or build from source by following ${appUserDocUrl("install.md#build-from-source")}`,
+  });
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */

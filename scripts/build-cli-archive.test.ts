@@ -9,7 +9,12 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import { cliArchiveFileName as expectedName } from "@t3tools/shared/cliRelease";
+import {
+  cliArchiveFileName,
+  awaitCliNotarization,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -217,4 +222,16 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+});
+
+it("names every release archive exactly as the updater requests it", () => {
+  for (const [platform, arch, key] of [
+    ["mac", "arm64", "darwin-arm64"],
+    ["linux", "x64", "linux-x64"],
+    ["linux", "arm64", "linux-arm64"],
+    ["win", "x64", "win32-x64"],
+    ["win", "arm64", "win32-arm64"],
+  ] as const) {
+    assert.strictEqual(cliArchiveFileName("1.2.3", platform, arch), expectedName("1.2.3", key));
+  }
 });
