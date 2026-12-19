@@ -222,3 +222,22 @@ it.effect("keeps the other agents reachable when one stored row is unreadable", 
     assert.deepStrictEqual(yield* store.reachableAgents(owner), active);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("keeps old plain text and agent replies distinct from saved team notices", () =>
+  Effect.gen(function* () {
+    yield* runFactoryMigrations();
+    const store = yield* makeTeamStore;
+    yield* store.submit(request);
+    const sql = yield* SqlClient.SqlClient;
+    const old = "Last checked: 2026-12-19T08:30:00.000Z";
+    yield* sql`UPDATE factory_team_tasks SET result=${old} WHERE key=${app.key}`;
+    yield* store.claim(target);
+    const reply = 'team-notice:v1:{"code":"check-failed"}';
+    yield* store.finish({ ...target, status: "failed", result: reply });
+    const saved = yield* store.getRequest(owner);
+    assert.deepStrictEqual(
+      saved?.children.map((child) => child.result),
+      [reply, old],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

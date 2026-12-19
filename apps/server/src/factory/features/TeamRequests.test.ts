@@ -513,7 +513,10 @@ it.effect(
           ),
         ),
       });
-      assert.include((yield* child)?.result ?? "", "1970-01-01");
+      assert.deepStrictEqual((yield* child)?.notice, {
+        code: "last-checked",
+        at: "1970-01-01T00:00:00.000Z",
+      });
     }).pipe(Effect.provide(services), enabled),
 );
 
@@ -538,7 +541,7 @@ it.effect("stops watching a permanently refused request and explains how to rest
     answers.final = true;
     yield* TestClock.adjust("10 minutes");
     assert.isAtMost(yield* Queue.size(asked), 2);
-    assert.include((yield* child)?.result ?? "", "link");
+    assert.deepStrictEqual((yield* child)?.notice, { code: "check-failed" });
     yield* Effect.scoped(
       Effect.gen(function* () {
         const restarted = yield* coordinator;
@@ -578,6 +581,9 @@ it.effect("offers another send only when the launch was definitely refused befor
     yield* TestClock.adjust("1 second");
     const tasks = (yield* execute(history, member)).requests?.[0]?.children;
     assert.strictEqual(tasks?.find((t) => t.title === "Web")?.status, "not-started");
+    assert.deepStrictEqual(tasks?.find((t) => t.title === "Web")?.notice, {
+      code: "launch-refused",
+    });
     assert.strictEqual(tasks?.find((t) => t.title === "API")?.status, "running");
   }).pipe(Effect.provide(services), enabled),
 );

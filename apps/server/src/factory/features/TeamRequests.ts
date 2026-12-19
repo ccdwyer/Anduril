@@ -68,7 +68,9 @@ const publicRequest = ({ requestId, prompt, children }: TeamRequest): FactoryTea
     title: checkout.title,
     computer: checkout.computer,
     status,
-    result,
+    ...(result !== null && typeof result === "object"
+      ? { notice: result, result: null }
+      : { result }),
     environmentId: checkout.environmentId,
     threadId: receipt ? ThreadId.make(receipt.threadId) : null,
   })),
@@ -196,12 +198,15 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
           yield* store.finish({
             ...key,
             status: "failed",
-            result:
-              "Could not check this request. Check access and link the computer again. The agent may still be running.",
+            result: { code: "check-failed" },
           });
           return;
         }
-        yield* store.finish({ ...key, status: "unknown", result: "Last checked: " + tried });
+        yield* store.finish({
+          ...key,
+          status: "unknown",
+          result: { code: "last-checked", at: tried },
+        });
         yield* stop.await.pipe(Effect.timeoutOption(delay));
         delay = Duration.min(Duration.times(delay, 2), MAX_RETRY_DELAY);
       } finally {
@@ -251,9 +256,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       yield* store.finish({
         ...key,
         status: launched.failure.final ? "not-started" : "unknown",
-        result: launched.failure.final
-          ? "The agent did not start. Check the project and send a new request."
-          : null,
+        result: launched.failure.final ? { code: "launch-refused" } : null,
       });
       if (!launched.failure.final) yield* watch(key, null, child.checkout);
       return;

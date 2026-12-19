@@ -1,10 +1,12 @@
 import {
   EnvironmentId,
+  FactoryTeamNotice,
   ProjectId,
   ProviderOptionSelections,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { AgentTurn } from "../../workflows/WorkflowAgents.ts";
@@ -42,6 +44,22 @@ const encodeCheckout = Schema.encodeEffect(checkoutJson);
 const decodeReceipt = Schema.decodeEffect(receiptJson);
 const encodeReceipt = Schema.encodeEffect(receiptJson);
 
+// The result column predates notices. Escape replies with the same prefix so agent text stays text.
+const noticePrefix = "team-notice:v1:";
+const savedResult = Schema.fromJsonString(Schema.Union([FactoryTeamNotice, Schema.String]));
+const decodeResult = Schema.decodeUnknownOption(savedResult);
+const encodeResult = Schema.encodeSync(savedResult);
+type Result = FactoryTeamNotice | string | null;
+function readResult(value: string | null): Result {
+  if (!value?.startsWith(noticePrefix)) return value;
+  return Option.getOrElse(decodeResult(value.slice(noticePrefix.length)), () => value);
+}
+function writeResult(value: Result) {
+  if (value === null || (typeof value === "string" && !value.startsWith(noticePrefix)))
+    return value;
+  return noticePrefix + encodeResult(value);
+}
+
 interface Owner {
   readonly projectId: ProjectId;
   readonly actorId: SteeringAuthorId;
@@ -65,7 +83,7 @@ type Ending = "completed" | "failed" | "stopped" | "unknown";
 interface TeamChild extends TeamTask {
   readonly status: "pending" | "launching" | "running" | "not-started" | Ending;
   readonly receipt: AgentTurn | null;
-  readonly result: string | null;
+  readonly result: Result;
 }
 export interface TeamRequest extends TeamSubmission {
   readonly stopRequested: boolean;
@@ -214,7 +232,7 @@ export const makeTeamStore = Effect.gen(function* () {
         task: row.task,
         checkout: { ...checkout, model: checkout.model },
         status: row.status,
-        result: row.result,
+        result: readResult(row.result),
         receipt: row.receipt === null ? null : yield* decodeReceipt(row.receipt),
       });
     }
@@ -312,11 +330,11 @@ export const makeTeamStore = Effect.gen(function* () {
   const finish = Effect.fn("TeamStore.finish")(function* (
     input: ChildKey & {
       readonly status: Ending | "not-started";
-      readonly result: string | null;
+      readonly result: Result;
     },
   ) {
     const rows =
-      yield* sql`UPDATE factory_team_tasks SET status=${input.status}, result=${input.result}
+      yield* sql`UPDATE factory_team_tasks SET status=${input.status}, result=${writeResult(input.result)}
       WHERE ${childRow(input)} AND (((${reachable}) AND ${input.status}<>'not-started') OR (status='launching' AND ${input.status}<>'completed') OR (status='unknown' AND receipt IS NULL AND ${input.status} IN ('unknown','failed')))
       RETURNING key`;
     return rows.length === 1;

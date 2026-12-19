@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
+  IsoDateTime,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -59,6 +60,12 @@ export const FactoryTeamCatalog = Schema.Struct({
 });
 export type FactoryTeamCatalog = typeof FactoryTeamCatalog.Type;
 
+export const FactoryTeamNotice = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("last-checked"), at: IsoDateTime }),
+  Schema.Struct({ code: Schema.Literals(["check-failed", "launch-refused"]) }),
+]);
+export type FactoryTeamNotice = typeof FactoryTeamNotice.Type;
+
 export const FactoryTeamRequest = Schema.Struct({
   requestId: id,
   prompt,
@@ -78,6 +85,7 @@ export const FactoryTeamRequest = Schema.Struct({
         "unknown",
       ]),
       result: Schema.NullOr(Schema.String),
+      notice: Schema.optionalKey(FactoryTeamNotice),
       environmentId: EnvironmentId,
       threadId: Schema.NullOr(ThreadId),
     }),
