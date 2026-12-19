@@ -3642,7 +3642,7 @@
   "42336ac20df57f1f": "Hay más de 200 solicitudes en espera. Algunas no aparecen.",
   "4b675e2ae3437447": "Más de 200 solicitudes abiertas. Las compilaciones bloqueadas más allá de las primeras 200 no se muestran.",
   "c3b74ba91e0e8485": "Estado no disponible",
-  "d2001a50967b7838": "No hay alertas abiertas. Consulta en el tablero los cambios aprobados pendientes de entrega.",
+  "849d6d1d19aa399c": "No hay alertas abiertas.",
   "0278219e38ead5a6": "No hay solicitudes que requieran tu atención.",
   "613af07c8a76e2ec": "Horario de silencio",
   "55738a58537a14d1": "Esperando a",
@@ -26188,6 +26188,7 @@
   "747615d8ceee3d92": "Esta compilación ha superado las comprobaciones y revisiones.",
   "69c23d5648f14514": "Publicar vista previa",
   "d634d718033870af": "Aprobado · sin fusión registrada",
+  "f31b9cc6f5971730": ["Fusiona ", ["branch"], " en ", ["base"], " cuando quieras."],
   "8f42a21587923029": [
     "Pide a un propietario del proyecto que fusione ",
     ["branch"],

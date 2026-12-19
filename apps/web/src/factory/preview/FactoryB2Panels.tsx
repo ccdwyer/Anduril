@@ -684,6 +684,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           projectId={projectId}
           requestId={requestId}
           decisions={decisions}
+          isOwner={roles.includes("owner")}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
           canApprove={operateAllowed && permissions?.deliverPr === "allowed"}
           canPublish={canPublish}

@@ -43,6 +43,7 @@ interface CandidateReviewProps {
   projectId: ProjectId;
   requestId: FactoryRequestId;
   decisions: ReadonlyArray<DecisionRecordView>;
+  isOwner: boolean;
   canOpen: boolean;
   canApprove: boolean;
   canPublish: boolean;
@@ -74,6 +75,7 @@ export function CandidateReview({
   projectId,
   requestId,
   decisions,
+  isOwner,
   canOpen,
   canApprove,
   canPublish,
@@ -932,7 +934,9 @@ export function CandidateReview({
                 candidate.branchName !== run.baseBranch && (
                   <>
                     <strong>{gt`Approved · no merge recorded`}</strong>{" "}
-                    {gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}{" "}
+                    {isOwner
+                      ? gt`Merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }} when you're ready.`
+                      : gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}{" "}
                   </>
                 )}
               {hold}
