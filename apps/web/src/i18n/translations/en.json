@@ -27292,5 +27292,6 @@
   "f04db45f20a53392": "Requested reviewers",
   "98f343b0268cedb6": "Last successful check of GitHub",
   "46e793891788e97d": "No successful check since the server restarted.",
-  "d22e062e911c73ff": "The latest check could not confirm the result. Check again."
+  "d22e062e911c73ff": "The latest check could not confirm the result. Check again.",
+  "3aea9277e7dae6b2": "Error details"
 }
