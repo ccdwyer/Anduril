@@ -2204,6 +2204,14 @@ it.live.each(["merge", "squash"] as const)(
       const offline = yield* ownerClient["factory.execution.getCorrelation"]({ requestId });
       assert.strictEqual(offline.correlation.status, "pr_blocked");
       assert.strictEqual(offline.correlation.prNumber, 1);
+      assert.isTrue(offline.correlation.githubObservation?.failed);
+      if (mergeMethod === "squash") {
+        assert.isNumber(held.githubObservation?.checkedAt);
+        assert.strictEqual(
+          offline.correlation.githubObservation?.checkedAt,
+          held.githubObservation?.checkedAt,
+        );
+      }
       assert.strictEqual(server.mergedHead(), server.baseSha);
       server.setPrHold(mergeMethod === "merge" ? "none" : "withdrawn");
       const { client: reviewer } = yield* connect(yield* server.restart(), owner);
@@ -4697,6 +4705,10 @@ it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) 
         Effect.timeout("15 seconds"),
       );
       const receipt = yield* client["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(
+        receipt.correlation.githubObservation?.landing,
+        squash ? "history" : undefined,
+      );
       assert.strictEqual(receipt.correlation.status, squash ? "remote_unknown_parked" : "merged");
       assert.strictEqual(receipt.correlation.prNumber, 1);
       assert.strictEqual(receipt.correlation.mergeCommitSha, squash ? null : landed);

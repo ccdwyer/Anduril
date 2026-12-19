@@ -27379,5 +27379,19 @@
     ["platform"],
     ". Uppdatera sidan eller kontakta serveradministratören."
   ],
-  "abd1c6d9a023e2ba": "Kontrollera om uppgifter saknas eller är felaktiga i de sparade inställningarna."
+  "abd1c6d9a023e2ba": "Kontrollera om uppgifter saknas eller är felaktiga i de sparade inställningarna.",
+  "e5928447e9b22d0d": "Installera GitHub CLI (gh) på datorn som kör Anduril. Starta om Anduril och försök igen.",
+  "b5020880a1c5b57a": "Kör gh auth login i en terminal på datorn som kör Anduril. Logga in på GitHub och försök igen.",
+  "a18ff7b63ccc4945": "GitHub nekade uppladdningen. Be projektägaren ge skrivbehörighet till Git-kontot på datorn som kör Anduril.",
+  "2b34b95fead295c8": "GitHub avvisade din pull request. Be ägaren att tillåta att GitHub-kontot eller token på datorn som kör Anduril öppnar pull requests.",
+  "6df3e4a6d1ac2a9f": "Namnet på grenen används redan. Be ägaren kontrollera grenen på GitHub innan du försöker igen på datorn som kör Anduril.",
+  "4dc14fd668c2bfb4": "Sammanslaget på GitHub, leverans ej bekräftad",
+  "61eccb126155a9d5": "Historiken på GitHub stämmer inte med det godkända bygget. Be ägaren jämföra ändringarna innan du försöker igen.",
+  "f445ed2fb29a946d": "Anduril kunde inte läsa de sammanslagna ändringarna. Kontrollera åtkomsten till GitHub på datorn som kör Anduril och försök igen.",
+  "873a5f92a08bd096": "Bygget behöver en godkänd granskning och en lyckad automatisk kontroll. Kontrollera igen när båda är klara på GitHub.",
+  "b529d5da581f3ee7": "Väntande kontroller",
+  "f04db45f20a53392": "Tillfrågade granskare",
+  "98f343b0268cedb6": "Senaste lyckade kontroll av GitHub",
+  "46e793891788e97d": "Ingen lyckad kontroll sedan servern startades om.",
+  "d22e062e911c73ff": "Den senaste kontrollen kunde inte bekräfta resultatet. Kontrollera igen."
 }

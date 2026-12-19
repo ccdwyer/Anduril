@@ -27629,5 +27629,19 @@
     ["platform"],
     ". Atualize a página ou fale com o administrador do servidor."
   ],
-  "abd1c6d9a023e2ba": "Veja se há informações incorretas ou ausentes nos ajustes salvos."
+  "abd1c6d9a023e2ba": "Veja se há informações incorretas ou ausentes nos ajustes salvos.",
+  "e5928447e9b22d0d": "Instale o GitHub CLI (gh) no computador que executa o Anduril. Reinicie o Anduril e tente de novo.",
+  "b5020880a1c5b57a": "No computador que executa o Anduril, rode gh auth login em um terminal. Entre no GitHub e tente de novo.",
+  "a18ff7b63ccc4945": "O GitHub recusou o envio. Peça ao proprietário do projeto acesso de escrita para a conta Git no computador que executa o Anduril.",
+  "2b34b95fead295c8": "O GitHub recusou o pull request. Peça ao proprietário que permita que a conta ou o token do GitHub no computador que executa o Anduril abra pull requests.",
+  "6df3e4a6d1ac2a9f": "Esse nome de branch já está em uso. Peça ao proprietário que confira a branch no GitHub antes de tentar de novo no computador que executa o Anduril.",
+  "4dc14fd668c2bfb4": "Mesclado no GitHub, entrega não confirmada",
+  "61eccb126155a9d5": "O histórico do GitHub não corresponde à compilação aprovada. Peça ao proprietário que compare as alterações antes de tentar de novo.",
+  "f445ed2fb29a946d": "O Anduril não conseguiu ler as alterações mescladas. Confira o acesso ao GitHub no computador que executa o Anduril e verifique de novo.",
+  "873a5f92a08bd096": "Esta compilação precisa da aprovação de um revisor e de uma verificação automática bem-sucedida. Confira de novo quando as duas terminarem no GitHub.",
+  "b529d5da581f3ee7": "Verificações pendentes",
+  "f04db45f20a53392": "Revisores solicitados",
+  "98f343b0268cedb6": "Última consulta bem-sucedida ao GitHub",
+  "46e793891788e97d": "Nenhuma consulta bem-sucedida desde que o servidor reiniciou.",
+  "d22e062e911c73ff": "A última consulta não confirmou o resultado. Verifique de novo."
 }

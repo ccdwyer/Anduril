@@ -27643,5 +27643,19 @@
     ["platform"],
     ". Actualiza la página o contacta con el administrador del servidor."
   ],
-  "abd1c6d9a023e2ba": "Revisa si faltan datos o hay errores en los ajustes guardados."
+  "abd1c6d9a023e2ba": "Revisa si faltan datos o hay errores en los ajustes guardados.",
+  "e5928447e9b22d0d": "Instala GitHub CLI (gh) en el equipo donde se ejecuta Anduril. Reinicia Anduril y vuelve a intentarlo.",
+  "b5020880a1c5b57a": "En el equipo donde se ejecuta Anduril, ejecuta gh auth login en una terminal. Inicia sesión en GitHub y vuelve a intentarlo.",
+  "a18ff7b63ccc4945": "GitHub rechazó la subida. Pide al propietario del proyecto permiso de escritura para la cuenta de Git del equipo donde se ejecuta Anduril.",
+  "2b34b95fead295c8": "GitHub rechazó la solicitud de cambios. Pide al propietario que permita abrir solicitudes a la cuenta o al token de GitHub del equipo donde se ejecuta Anduril.",
+  "6df3e4a6d1ac2a9f": "Ya se usa ese nombre de rama. Pide al propietario que revise la rama en GitHub antes de volver a intentarlo en el equipo donde se ejecuta Anduril.",
+  "4dc14fd668c2bfb4": "Fusionado en GitHub, entrega sin confirmar",
+  "61eccb126155a9d5": "El historial de GitHub no coincide con la compilación aprobada. Pide al propietario que compare los cambios antes de volver a intentarlo.",
+  "f445ed2fb29a946d": "Anduril no pudo leer los cambios fusionados. Revisa el acceso a GitHub en el equipo donde se ejecuta Anduril y vuelve a comprobarlo.",
+  "873a5f92a08bd096": "Esta compilación necesita una revisión favorable y una comprobación automática satisfactoria. Vuelve a consultar cuando ambas terminen en GitHub.",
+  "b529d5da581f3ee7": "Comprobaciones pendientes",
+  "f04db45f20a53392": "Revisores solicitados",
+  "98f343b0268cedb6": "Última consulta correcta a GitHub",
+  "46e793891788e97d": "Ninguna consulta ha tenido éxito desde que se reinició el servidor.",
+  "d22e062e911c73ff": "La última consulta no confirmó el resultado. Vuelve a comprobarlo."
 }

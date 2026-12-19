@@ -27704,5 +27704,19 @@
     ["platform"],
     ". Actualisez la page ou contactez l’administrateur du serveur."
   ],
-  "abd1c6d9a023e2ba": "Vérifiez si des informations manquent ou sont incorrectes dans les réglages enregistrés."
+  "abd1c6d9a023e2ba": "Vérifiez si des informations manquent ou sont incorrectes dans les réglages enregistrés.",
+  "e5928447e9b22d0d": "Installez GitHub CLI (gh) sur l’ordinateur qui exécute Anduril. Redémarrez Anduril et réessayez.",
+  "b5020880a1c5b57a": "Sur l’ordinateur qui exécute Anduril, lancez gh auth login dans un terminal. Connectez-vous à GitHub et réessayez.",
+  "a18ff7b63ccc4945": "GitHub a refusé l’envoi. Demandez au propriétaire du projet un accès en écriture pour le compte Git de l’ordinateur qui exécute Anduril.",
+  "2b34b95fead295c8": "GitHub a refusé la demande de fusion. Demandez au propriétaire d’autoriser le compte ou le jeton GitHub de l’ordinateur qui exécute Anduril à ouvrir des demandes de fusion.",
+  "6df3e4a6d1ac2a9f": "Ce nom de branche est déjà pris. Demandez au propriétaire de vérifier la branche sur GitHub avant de réessayer sur l’ordinateur qui exécute Anduril.",
+  "4dc14fd668c2bfb4": "Fusion effectuée sur GitHub, livraison non confirmée",
+  "61eccb126155a9d5": "L’historique GitHub ne correspond pas à la version approuvée. Demandez au propriétaire de comparer les modifications avant de réessayer.",
+  "f445ed2fb29a946d": "Anduril n’a pas pu lire les modifications fusionnées. Vérifiez l’accès à GitHub sur l’ordinateur qui exécute Anduril et relancez la vérification.",
+  "873a5f92a08bd096": "Cette version nécessite une approbation et un contrôle automatisé réussi. Relancez la vérification une fois les deux terminés sur GitHub.",
+  "b529d5da581f3ee7": "Contrôles en attente",
+  "f04db45f20a53392": "Relecteurs sollicités",
+  "98f343b0268cedb6": "Dernière consultation réussie de GitHub",
+  "46e793891788e97d": "Aucune consultation réussie depuis le redémarrage du serveur.",
+  "d22e062e911c73ff": "La dernière consultation n’a pas confirmé le résultat. Réessayez."
 }

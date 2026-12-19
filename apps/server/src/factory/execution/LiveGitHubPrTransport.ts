@@ -12,6 +12,63 @@ import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 
+// Keep only the diagnostic itself. A command line or remote URL can contain private data.
+export const githubProblem = (detail: string, operation: "push" | "read" | "create") => {
+  const match = (kind: "tool" | "login" | "branch" | "push" | "create", pattern: RegExp) => {
+    const text = pattern.exec(detail)?.[0];
+    return text ? { githubIssue: { kind, detail: text } } : undefined;
+  };
+  if (operation === "push")
+    return (
+      match("branch", /stale info|would clobber existing tag|non-fast-forward|already exists/i) ??
+      match(
+        "push",
+        /permission to [\w./-]+ denied|write access to repository not granted|permission denied \(publickey\)|requested URL returned error: 403|authentication failed/i,
+      )
+    );
+  return (
+    match("tool", /spawn gh ENOENT|gh: command not found/i) ??
+    match(
+      "login",
+      operation === "create"
+        ? /HTTP 401: Bad credentials/i
+        : /gh auth login|not logged (?:in|into)|HTTP 401: Bad credentials|authentication required/i,
+    ) ??
+    (operation === "create"
+      ? match(
+          "create",
+          /(?:HTTP 403: |GraphQL: )Resource not accessible by (?:integration|personal access token)/i,
+        )
+      : undefined)
+  );
+};
+
+export const pendingGitHubNames = (row: Record<string, unknown>) => {
+  const checks = new Set<string>();
+  const reviewers = new Set<string>();
+  const add = (names: Set<string>, name: unknown) => {
+    if (typeof name !== "string" || names.size >= 6) return;
+    const text = name
+      .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+      .trim()
+      .slice(0, 80);
+    if (text) names.add(text);
+  };
+  if (Array.isArray(row.statusCheckRollup))
+    for (const item of row.statusCheckRollup) {
+      if (item?.__typename === "StatusContext" && item.state === "PENDING")
+        add(checks, item.context);
+      if (
+        item?.__typename === "CheckRun" &&
+        ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"].includes(item.status)
+      )
+        add(checks, item.name);
+    }
+  if (Array.isArray(row.reviewRequests))
+    for (const item of row.reviewRequests) add(reviewers, item?.login ?? item?.slug ?? item?.name);
+  return { checks: [...checks], reviewers: [...reviewers] };
+};
+
 const decodeJsonUnknown = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const EXEC_TIMEOUT_MS = 60_000;
@@ -479,12 +536,13 @@ const readReadyGitHubPr = Effect.fn("ExecutionRuntime.GitHubPrTransport.readRead
         "--repo",
         input.repo,
         "--json",
-        `${ghPrFields},baseRefOid,isDraft,reviewDecision,reviews,mergeStateStatus,statusCheckRollup`,
+        `${ghPrFields},baseRefOid,isDraft,reviewDecision,reviews,reviewRequests,mergeStateStatus,statusCheckRollup`,
       ]).pipe(
         Effect.mapError(
           (err) =>
             new GitHubPrDeliveryService.GitHubPrTransportError({
               reason: "readback_failed",
+              ...githubProblem(err.stderr || err.message, "read"),
               message: `Unable to verify review and checks for PR #${input.prNumber}: ${err.stderr || err.message}`,
             }),
         ),
@@ -544,6 +602,7 @@ const readReadyGitHubPr = Effect.fn("ExecutionRuntime.GitHubPrTransport.readRead
         // A rewritten base is what the owner must fix first, so it outranks any hold.
         yield* confirmVerifiedBase(execute, input, readiness.baseRefOid);
         return yield* new GitHubPrDeliveryService.GitHubPrTransportError({
+          ...pendingGitHubNames(readiness),
           reason: hold.reason ?? (hold.feedback ? "merge_failed" : "merge_blocked"),
           ...(hold.feedback ? { feedback: hold.feedback } : {}),
           message: `PR #${input.prNumber} held: ${hold.message}. Retry delivery after resolution.`,
@@ -763,6 +822,7 @@ export const makeLiveGitHubPrTransport = (
           (err) =>
             new GitHubPrDeliveryService.GitHubPrTransportError({
               reason: "push_failed",
+              ...githubProblem(err.stderr || err.message, "push"),
               message: `git push failed for ${input.branchName}: ${err.stderr || err.message}`,
             }),
         ),
@@ -821,6 +881,7 @@ export const makeLiveGitHubPrTransport = (
             (err) =>
               new GitHubPrDeliveryService.GitHubPrTransportError({
                 reason: "readback_failed",
+                ...githubProblem(err.stderr || err.message, "read"),
                 message: `gh pr list failed for ${input.repo} (${input.headBranch}): ${err.stderr || err.message}`,
               }),
           ),
@@ -858,12 +919,23 @@ export const makeLiveGitHubPrTransport = (
                 message: "The merged PR does not match the configured repository.",
               });
             }
+            const unconfirmed = (error: GitHubPrDeliveryService.GitHubPrTransportError) =>
+              new GitHubPrDeliveryService.GitHubPrTransportError({
+                reason: error.reason,
+                message: error.message,
+                landing: {
+                  number: pr.prNumber,
+                  url: pr.prUrl,
+                  head: pr.headSha,
+                  reason: error.reason === "readback_failed" ? "unavailable" : "history",
+                },
+              });
             if (input.expectedMergeMethod === "squash") {
               const squash = yield* readSquashGhPr(execute, item, {
                 requestMarker: input.requestMarker,
                 pendingBaseSha: input.expectedMergeBaseSha,
                 workspacePath: input.workspacePath,
-              });
+              }).pipe(Effect.mapError(unconfirmed));
               results.push({ ...pr, mergeMethod: "squash", ...squash });
               continue;
             }
@@ -873,7 +945,7 @@ export const makeLiveGitHubPrTransport = (
               input.requestMarker,
               input.expectedMergeBaseSha,
               "merge",
-            );
+            ).pipe(Effect.mapError(unconfirmed));
             results.push({
               ...pr,
               mergeMethod: history.mergeMethod,
@@ -908,12 +980,17 @@ export const makeLiveGitHubPrTransport = (
             const detail = err.stderr || err.message;
             // Only explicit authentication/permission failures and known invalid
             // refs prove rejection. In particular, GitHub also uses 403 for throttling.
+            const problem = githubProblem(detail, "create");
             const refused =
-              /HTTP 401: Bad credentials|HTTP 403: Resource not accessible by (?:integration|personal access token)|GraphQL: (?:Base ref must be a branch|Head ref must be a branch|No commits between |Resource not accessible by (?:integration|personal access token))/i.test(
+              problem?.githubIssue.kind === "create" ||
+              problem?.githubIssue.kind === "login" ||
+              problem?.githubIssue.kind === "tool" ||
+              /GraphQL: (?:Base ref must be a branch|Head ref must be a branch|No commits between )/i.test(
                 detail,
               );
             const duplicate = /(?:GraphQL: )?A pull request already exists for /i.test(detail);
             return new GitHubPrDeliveryService.GitHubPrTransportError({
+              ...problem,
               reason: duplicate ? "already_open" : refused ? "create_failed" : "ambiguous_readback",
               message: `gh pr create failed for ${input.repo}: ${detail}`,
             });

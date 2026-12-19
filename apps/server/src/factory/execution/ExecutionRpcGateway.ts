@@ -209,5 +209,6 @@ export const mapExecutionRpcError = (err: ExecutionRpc.ExecutionRpcError): Facto
     reason: err.reason,
     message: err.message,
     ...(err.revertCheck ? { revertCheck: err.revertCheck } : {}),
+    ...(err.githubIssue ? { githubIssue: err.githubIssue } : {}),
     ...(err.reviewRequirement ? { reviewRequirement: err.reviewRequirement } : {}),
   });

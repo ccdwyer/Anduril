@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import {
   decisionGateRole,
   FactoryExecutionRevertCheckRefusal,
+  FactoryGitHubIssue,
   FactoryExecutionReviewRequirementRefusal,
   FactoryProjectRole,
   FactoryRequestId,
@@ -58,6 +59,7 @@ export class ExecutionRpcError extends Schema.TaggedError<ExecutionRpcError>()(
     ]),
     message: Schema.String,
     revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
+    githubIssue: Schema.optional(FactoryGitHubIssue),
     reviewRequirement: Schema.optional(FactoryExecutionReviewRequirementRefusal),
   },
 ) {}
@@ -426,11 +428,13 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
               .pipe(Effect.orElseSucceed(() => Option.none<RevertOperationRecord>())),
           )
         : null;
+    const githubObservation = prDelivery.observationFor(correlation);
     return {
-      correlation:
-        binding?.repo && !correlation.localDelivery
-          ? { ...correlation, repo: binding.repo }
-          : correlation,
+      correlation: {
+        ...correlation,
+        ...(binding?.repo && !correlation.localDelivery ? { repo: binding.repo } : {}),
+        ...(githubObservation ? { githubObservation } : {}),
+      },
       revert:
         revert &&
         revert.sourceMergeSha === correlation.mergeCommitSha &&
@@ -692,6 +696,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
           ? err.reason
           : "execution_failed",
       message: err.message,
+      ...(err.githubIssue ? { githubIssue: err.githubIssue } : {}),
       ...(err.reviewRequirement ? { reviewRequirement: err.reviewRequirement } : {}),
     });
 

@@ -27190,5 +27190,19 @@
     ["platform"],
     " settings. Refresh or contact the server administrator."
   ],
-  "abd1c6d9a023e2ba": "Check the saved settings for missing or incorrect details."
+  "abd1c6d9a023e2ba": "Check the saved settings for missing or incorrect details.",
+  "e5928447e9b22d0d": "Install GitHub CLI (gh) on the computer running Anduril. Restart Anduril and try again.",
+  "b5020880a1c5b57a": "On the computer running Anduril, run gh auth login in a terminal. Sign in to GitHub and try again.",
+  "a18ff7b63ccc4945": "GitHub refused the upload. Ask the project owner for write access for the Git account on the computer running Anduril.",
+  "2b34b95fead295c8": "GitHub refused the pull request. Ask the owner to let the GitHub account or token on the computer running Anduril open pull requests.",
+  "6df3e4a6d1ac2a9f": "This branch name is already in use. Ask the owner to check that branch on GitHub before trying again on the computer running Anduril.",
+  "4dc14fd668c2bfb4": "Merged on GitHub, delivery unconfirmed",
+  "61eccb126155a9d5": "The GitHub history does not match the approved build. Ask the owner to compare the changes before trying again.",
+  "f445ed2fb29a946d": "Anduril could not read the merged changes. Check GitHub access on the computer running Anduril and check again.",
+  "873a5f92a08bd096": "This build needs an approving review and a successful automated check. Check again after both finish on GitHub.",
+  "b529d5da581f3ee7": "Pending checks",
+  "f04db45f20a53392": "Requested reviewers",
+  "98f343b0268cedb6": "Last successful check of GitHub",
+  "46e793891788e97d": "No successful check since the server restarted.",
+  "d22e062e911c73ff": "The latest check could not confirm the result. Check again."
 }

@@ -193,6 +193,20 @@ export const FactoryExecutionReviewRequirementRefusal = Schema.Struct({
 export type FactoryExecutionReviewRequirementRefusal =
   typeof FactoryExecutionReviewRequirementRefusal.Type;
 
+export const FactoryGitHubIssue = Schema.Struct({
+  kind: Schema.Literals(["tool", "login", "push", "create", "branch"]),
+  detail: Schema.String,
+});
+
+export const FactoryGitHubObservation = Schema.Struct({
+  checkedAt: Schema.NullOr(Schema.Number),
+  failed: Schema.Boolean,
+  checks: Schema.Array(Schema.String),
+  reviewers: Schema.Array(Schema.String),
+  landing: Schema.optional(Schema.Literals(["history", "unavailable"])),
+});
+export type FactoryGitHubObservation = typeof FactoryGitHubObservation.Type;
+
 export class FactoryExecutionError extends Schema.TaggedError<FactoryExecutionError>()(
   "FactoryExecutionError",
   {
@@ -201,6 +215,7 @@ export class FactoryExecutionError extends Schema.TaggedError<FactoryExecutionEr
     settleRefusal: Schema.optional(FactoryExecutionSettleRefusal),
     settleDetail: Schema.optional(FactoryExecutionSettleDetail),
     revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
+    githubIssue: Schema.optional(FactoryGitHubIssue),
     reviewRequirement: Schema.optional(FactoryExecutionReviewRequirementRefusal),
   },
 ) {}
@@ -226,6 +241,7 @@ export const FactoryExecutionCorrelationView = Schema.Struct({
   prNumber: Schema.NullOr(Schema.Number),
   prUrl: Schema.NullOr(Schema.String),
   prHost: Schema.optional(Schema.String),
+  githubObservation: Schema.optional(FactoryGitHubObservation),
   prBranch: Schema.NullOr(Schema.String),
   prHeadSha: Schema.NullOr(Schema.String),
   prDecisionId: Schema.optional(Schema.NullOr(Schema.String)),
