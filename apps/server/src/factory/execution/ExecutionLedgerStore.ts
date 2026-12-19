@@ -1627,6 +1627,20 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       yield* verifyBuilds(reservation.project_id);
       const projectId = ProjectId.make(reservation.project_id);
       const requestId = FactoryRequestId.make(reservation.request_id);
+      if (requestId.startsWith("freq:")) {
+        const [stopped] = yield* sql`SELECT 1 FROM factory_feature_children t
+          JOIN factory_feature_runs f ON f.feature_id=t.feature_id
+          WHERE t.request_id=${requestId} AND f.project_id=${projectId}
+          AND (f.retired=1 OR NOT EXISTS (
+            SELECT 1 FROM factory_execution_correlations c JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id
+            WHERE c.outer_run_id=f.feature_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+            AND c.status='running' AND s.status='pending'))`;
+        if (stopped)
+          return yield* new ExecutionLedgerError({
+            reason: "conflict",
+            message: "The parent feature is no longer running.",
+          });
+      }
       const memberHold = yield* readMemberBudgetHold(
         sql,
         projectId,

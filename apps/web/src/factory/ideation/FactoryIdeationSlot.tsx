@@ -873,7 +873,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           requireExplicitAnswers
           viewerRole={viewerRole}
           busy={busy}
-          onSubmitAnswers={(answers) => {
+          onSubmitAnswers={(answers, tickets) => {
             let frozenRefused = false;
             return runAction(
               async () => {
@@ -890,6 +890,13 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                 const [answer] = answers;
                 const check = answer && decodeVisibleAnswer(answer.answerText);
                 if (!sent || !oneStepCriterion || !check || answers.length !== 1) return result;
+                if (tickets)
+                  return acceptFactoryIdeationVersion(registry, environmentId, {
+                    sessionId: session.sessionId,
+                    stage: "discuss",
+                    versionNumber: result.value.session.currentVersion,
+                    tickets,
+                  });
                 frozenRefused = true;
                 // If this fails, the answered discussion still offers today's Accept step.
                 const accepted = await acceptFactoryIdeationVersion(registry, environmentId, {

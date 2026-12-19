@@ -41,6 +41,7 @@ import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
 import { deferredBuildHeld } from "../../collaboration/RequestSettled.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { readControlMode } from "../../steering/FactoryDrainControl.ts";
+import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { checkoutUnavailable, repositoryChanged, repositoryDigest } from "./RepositorySetup.ts";
 import {
   mobilePlatforms,
@@ -367,6 +368,7 @@ const pendingStartError = (sql: SqlClient.SqlClient) => sql`(
 const checkoutHeld = (sql: SqlClient.SqlClient) =>
   sql`(${pendingStartError(sql)} IS ${checkoutUnavailable})`;
 const setupRefusals = encodeJsonValue([
+  FEATURE_WAIT,
   checkoutUnavailable,
   repositoryChanged,
   LOCAL_COORDINATOR_PAUSED,

@@ -6,6 +6,7 @@ import {
   CriterionId,
   decodeVisibleAnswer,
   encodeVisibleAnswer,
+  FactoryFeatureTickets,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -39,6 +40,7 @@ import {
   type YoloClearedEntry,
 } from "./YoloYeetModeService.ts";
 
+const isTicketPlan = Schema.is(Schema.Struct({ tickets: FactoryFeatureTickets }));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export class IdeationError extends Schema.TaggedError<IdeationError>()("IdeationError", {
@@ -230,6 +232,7 @@ export interface SubmitHumanAnswersInput {
 }
 
 export interface AcceptVersionInput {
+  readonly tickets?: typeof FactoryFeatureTickets.Type;
   readonly sessionId: string;
   readonly stage: IdeationStage;
   readonly versionNumber: number;
@@ -1313,7 +1316,10 @@ const make = Effect.gen(function* () {
         message: "Only the owning PM can approve drafts.",
       });
     }
-    if (session.stage === "ready_for_build" && session.short_path_selected === 1) {
+    if (
+      session.stage === "ready_for_build" &&
+      (session.short_path_selected === 1 || session.approved_draft_ids_json !== "[]")
+    ) {
       const ready = yield* hydrateSession(session);
       const draft = latestVersion(ready, "draft");
       if (
@@ -1322,8 +1328,7 @@ const make = Effect.gen(function* () {
         canonicalSha256(ready.frozenCriteria) === ready.frozenCriteriaSha256 &&
         draft?.versionNumber === input.versionNumber &&
         draft.acceptedBy === input.actorId &&
-        input.selectedDraftIds.length === 1 &&
-        input.selectedDraftIds[0] === "change"
+        canonicalSha256(input.selectedDraftIds) === canonicalSha256(ready.approvedDraftIds)
       )
         return ready;
     }
@@ -2348,6 +2353,52 @@ const make = Effect.gen(function* () {
   ) {
     const current = yield* getSession(input.sessionId);
     const change = visibleChange(current);
+    if (input.tickets) {
+      const tickets = input.tickets;
+      const plan = validateFeaturePlan(tickets);
+      if (
+        !change ||
+        input.stage !== "discuss" ||
+        input.shownCriterion ||
+        !plan.ok ||
+        tickets.some(
+          (t) =>
+            !t.title.trim() ||
+            t.id === "build" ||
+            decodeVisibleAnswer(t.text)?.text !== t.text ||
+            t.text.includes("\n"),
+        )
+      )
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Give each ticket a title, visible text and valid prerequisites.",
+        });
+      const content = {
+        tickets,
+        drafts: tickets.map((t) => ({ ...t, summary: describeCheck(change.platform, t.text) })),
+      };
+      if (
+        current.stage === "draft" &&
+        current.ownerActorId === input.actorId &&
+        matchesDiscussion(current, change, input.versionNumber) &&
+        latestVersion(current, "draft")?.contentSha256 === canonicalSha256(content)
+      )
+        return current;
+      yield* acceptVersion({ ...input, nextStage: "plan" });
+      const recorded = yield* recordRoundOutput({
+        sessionId: input.sessionId,
+        stage: "plan",
+        content: { slices: tickets, order: plan.order },
+      });
+      yield* acceptVersion({
+        ...input,
+        stage: "plan",
+        versionNumber: recorded.session.currentVersion,
+        nextStage: "draft",
+      });
+      return (yield* recordRoundOutput({ sessionId: input.sessionId, stage: "draft", content }))
+        .session;
+    }
     if (input.shownCriterion !== undefined) return yield* acceptAndFreeze(input, current, change);
     if (!change) return yield* acceptVersion(input);
     if (input.stage !== "discuss" || input.nextStage !== undefined) {
@@ -2431,6 +2482,37 @@ const make = Effect.gen(function* () {
     const approved = session.versions.find(
       (v) => v.stage === "draft" && v.versionNumber === input.versionNumber,
     );
+    const tickets = isTicketPlan(approved?.content) ? approved.content.tickets : undefined;
+    if (tickets && approved && !session.shortPathSelected) {
+      const drafts = tickets.map((t) => ({
+        ...t,
+        summary: describeCheck(change.platform, t.text),
+      }));
+      if (
+        canonicalSha256({ tickets, drafts }) !== approved.contentSha256 ||
+        canonicalSha256(approved.content) !== approved.contentSha256
+      )
+        return yield* new IdeationError({
+          reason: "invalid_state",
+          message: "Review the current feature plan again.",
+        });
+      if (session.stage === "ready_for_build") return session;
+      return yield* freezeScenarioCriteria({
+        sessionId: session.sessionId,
+        actorId: input.actorId,
+        expectedIntentRevision: session.intentRevision,
+        criteria: tickets
+          .filter((t) => session.approvedDraftIds.includes(t.id))
+          .map((t) => ({
+            criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
+            platform: change.platform,
+            stepId: t.id,
+            title: t.title,
+            setup: "Open the candidate build.",
+            ...visibleCriterion({ text: t.text }),
+          })),
+      });
+    }
     if (
       !change.question.answerText ||
       !session.approvedDraftIds.includes("change") ||

@@ -1,4 +1,8 @@
-import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { checkCandidateProof } from "../evidence/checkCandidateProof.ts";
+import { candidateVerifierSettings } from "../plugins/host/CandidateVerifierPresets.ts";
+import { FactoryRequestId, FactoryRunId, SteeringAuthorId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -45,6 +49,8 @@ const buildRunOfChild = Effect.fn("FeatureChildProof.buildRunOf")(
 );
 
 interface ProofSources {
+  readonly sql?: SqlClient.SqlClient;
+  readonly artifacts?: ArtifactStorePort["Service"];
   readonly ledger: ExecutionLedgerStore["Service"];
   readonly coordinator: FactoryCoordinator["Service"];
   readonly verdicts: VerdictPort["Service"];
@@ -129,6 +135,32 @@ export const proofOfChild = Effect.fn("FeatureChildProof.proofOf")(
       return evaluation.accounting.excepted > 0
         ? proof("waived", "The child passed only because some criteria were waived.")
         : proof("unverified", "The child's verdicts no longer accept its build.");
+    if (sources.sql && child.requestId.startsWith("freq:")) {
+      const [managed] = yield* sources.sql`SELECT 1 FROM factory_feature_runs f
+        JOIN factory_feature_children t ON t.feature_id=f.feature_id
+        WHERE t.request_id=${child.requestId} AND f.project_id=${child.projectId}`;
+      if (managed) {
+        if (!sources.artifacts || !corr.pmActorId) return yield* unavailable;
+        const checked = yield* checkCandidateProof(
+          candidate,
+          {
+            viewerActorId: SteeringAuthorId.make(corr.pmActorId),
+            expectedIntentRevision: revision,
+            disallowExceptions: true,
+          },
+          verdicts,
+          sources.artifacts,
+        );
+        const settings = yield* candidateVerifierSettings(
+          sources.sql,
+          child.projectId,
+          candidate.candidateId,
+          checked.platforms,
+        );
+        if (checked.blockingReasons.length || settings.changed || settings.off.length)
+          return proof("unverified", "Verify this ticket again. Its evidence or settings changed.");
+      }
+    }
     return {
       state: "verified",
       runId: child.runId,
@@ -153,6 +185,8 @@ const unavailable = new FeatureSchedulerError({
 export const FeatureChildProofLive = Layer.effect(
   FeatureChildProofPort,
   Effect.gen(function* () {
+    const sql = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
+    const artifacts = Option.getOrUndefined(yield* Effect.serviceOption(ArtifactStorePort));
     const ledger = yield* Effect.serviceOption(ExecutionLedgerStore);
     const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
     const verdicts = yield* Effect.serviceOption(VerdictPort);
@@ -161,7 +195,13 @@ export const FeatureChildProofLive = Layer.effect(
         if (Option.isNone(ledger) || Option.isNone(coordinator) || Option.isNone(verdicts))
           return yield* unavailable;
         return yield* proofOfChild(
-          { ledger: ledger.value, coordinator: coordinator.value, verdicts: verdicts.value },
+          {
+            ...(sql && { sql }),
+            ...(artifacts && { artifacts }),
+            ledger: ledger.value,
+            coordinator: coordinator.value,
+            verdicts: verdicts.value,
+          },
           child,
         );
       }),

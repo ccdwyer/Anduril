@@ -3,6 +3,9 @@ import * as ServerConfig from "../config.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as TurnRunawayLimit from "../factory/org/budgets/TurnRunawayLimit.ts";
+import * as FeatureDriver from "../factory/features/FeatureDriver.ts";
+import * as FeatureScheduler from "../factory/features/FeatureScheduler.ts";
+import { FeatureChildProofLive } from "../factory/features/FeatureChildProof.ts";
 import * as CandidateVerification from "../factory/verification/CandidateVerification.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as FactoryAgentSendGate from "../factory/steering/FactoryAgentSendGate.ts";
@@ -756,7 +759,23 @@ const layerFactoryErrorWatch = ErrorWatchRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryExecution, layerFactoryExecutionLedger)),
 );
 
+const layerFeatureProof = FeatureChildProofLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerFactoryB2, layerFactoryExecutionLedger, layerFactoryCoordinator),
+  ),
+);
+const layerFeatures = FeatureDriver.layer.pipe(
+  Layer.provide(
+    FeatureScheduler.layer.pipe(
+      Layer.provide(Layer.mergeAll(layerFactoryC2, layerFactoryE, layerFeatureProof)),
+    ),
+  ),
+  Layer.provide(
+    Layer.mergeAll(layerFactoryB2, layerFactoryExecutionLedger, layerFactoryC1, layerFeatureProof),
+  ),
+);
 export const layerProduction = Layer.mergeAll(
+  layerFeatures,
   CandidateVerification.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

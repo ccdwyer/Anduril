@@ -55,6 +55,7 @@ import * as ManualPmPushPlugin from "../intake/manual/ManualPmPushPlugin.ts";
 
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";
 
+import { admitFeature, childContext } from "../features/FeatureAdmission.ts";
 import { canExecuteChatRequest } from "../intake/ChatExecutionAccess.ts";
 
 import {
@@ -329,7 +330,17 @@ export const makeInProcessWorkflowStarterLayer = (
                   optionalNonEmptyString("factoryRequestId") ??
                   input.runId);
               const preAllocatedInterpretedRunId = FactoryRunId.make(`interp-run-${input.runId}`);
-              const pmActorId = optionalNonEmptyString("pmActorId");
+              const child =
+                input.idempotencyKey.startsWith("fchild:") && Option.isSome(sqlOpt)
+                  ? yield* childContext(
+                      sqlOpt.value,
+                      starterRoles,
+                      input.idempotencyKey,
+                      rawRequestId,
+                      published,
+                    )
+                  : undefined;
+              const pmActorId = child?.actorId ?? optionalNonEmptyString("pmActorId");
               let workflowInput = input.payload;
               if (
                 pmThreadId !== undefined &&
@@ -707,6 +718,7 @@ export const makeInProcessWorkflowStarterLayer = (
                       ...(restartAfterFailure
                         ? restartWorkspaceBinding(existing.correlationId, input.runId)
                         : {}),
+                      ...(child ? { baseSha: child.baseSha } : {}),
                       outerRunId: input.runId,
                       ...(pmThreadId !== undefined ? { pmThreadId } : {}),
                       ...(pmActorId !== undefined ? { pmActorId } : {}),
@@ -751,6 +763,7 @@ export const makeInProcessWorkflowStarterLayer = (
                     .createCorrelation({
                       projectId: input.projectId,
                       requestId: rawRequestId,
+                      ...(child ? { baseSha: child.baseSha } : {}),
                       outerRunId: input.runId,
                       ...(pmThreadId !== undefined ? { pmThreadId } : {}),
                       ...(pmActorId !== undefined ? { pmActorId } : {}),
@@ -789,6 +802,33 @@ export const makeInProcessWorkflowStarterLayer = (
                 }
               }
 
+              if (
+                pmThreadId &&
+                pmActorId &&
+                Option.isSome(sqlOpt) &&
+                typeof payloadObj?.specId === "string"
+              ) {
+                const binding = yield* resolveServerProjectWorkspaceBinding(
+                  input.projectId,
+                  sqlOpt,
+                );
+                yield* admitFeature(sqlOpt.value, {
+                  featureId: input.runId,
+                  projectId: input.projectId,
+                  requestId: rawRequestId,
+                  sessionId: payloadObj.specId,
+                  actorId: pmActorId,
+                  selected: payloadObj.selectedWorkflowSha !== undefined,
+                  published,
+                  repoPath: binding?.repoPath,
+                  baseBranch: binding?.baseBranch,
+                });
+              }
+              if (child && payloadObj)
+                workflowInput = {
+                  ...(input.payload as Record<string, Schema.Json>),
+                  acceptedCriteria: child.criteria,
+                };
               const interpreted = yield* delegate
                 .startInterpretedRun({
                   runId: preAllocatedInterpretedRunId,

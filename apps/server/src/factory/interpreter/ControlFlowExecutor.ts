@@ -846,6 +846,38 @@ const makeControlFlowExecutor = Effect.gen(function* () {
           }
 
           case "approval_gate": {
+            // Managed children stop before release. Only their combined build opens the gate.
+            if (
+              execInput.requestId?.startsWith("freq:") &&
+              node.nodeId === "review" &&
+              node.approvalGate.gateId === "release" &&
+              Option.isSome(sqlOpt)
+            ) {
+              const sql = sqlOpt.value;
+              const [child] =
+                yield* sql`SELECT 1 FROM factory_feature_children t JOIN factory_feature_runs f ON f.feature_id=t.feature_id
+                JOIN factory_execution_correlations c ON c.request_id=t.request_id AND c.project_id=f.project_id
+                WHERE c.interpreted_run_id=${runId} AND t.request_id=${execInput.requestId} AND f.project_id=${definition.projectId}`.pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Could not confirm feature ownership", { cause }),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new FactoryAuthoringError({
+                        reason: "store",
+                        message: "Could not confirm feature ownership.",
+                      }),
+                  ),
+                );
+              if (child)
+                return {
+                  status: "completed" as const,
+                  currentNodeId: null,
+                  pendingDecisionId: null,
+                  budgetExceededEvent: null,
+                  failureReason: null,
+                };
+            }
             const opened = yield* governance.openApprovalGate({
               runId,
               runInput: execInput.input,

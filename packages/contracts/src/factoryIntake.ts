@@ -151,7 +151,12 @@ export const FACTORY_INTAKE_WS_METHODS = {
 } as const;
 
 /** Project board projection. It never carries raw payload, provider output, or error text. */
+export const FactoryFeatureProgress = Schema.Struct({
+  tickets: Schema.Array(Schema.Struct({ ticket: Schema.String, state: Schema.String })),
+  notice: Schema.NullOr(Schema.String),
+});
 export const FactoryWorkItemOperation = Schema.Struct({
+  feature: Schema.optionalKey(FactoryFeatureProgress),
   workItemId: WorkItemId,
   projectId: ProjectId,
   requestId: Schema.NullOr(FactoryRequestId),

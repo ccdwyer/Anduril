@@ -88,6 +88,8 @@ const outsider = SteeringAuthorId.make("checkout-outsider");
 const cli = NodePath.resolve(import.meta.dirname, "../../bin.ts");
 
 type Scenario =
+  | "feature"
+  | "feature-clash"
   | "disabled"
   | "same-title"
   | "restart"
@@ -427,7 +429,9 @@ esac
   git("config", "user.email", "checkout@example.invalid");
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "index.html"),
-    "<!doctype html><title>Checkout</title>",
+    scenario.startsWith("feature")
+      ? "<!doctype html><title>Checkout</title>\n<!--A-->\n<p></p>\n<p></p>\n<!--B-->\n<p></p>\n<p></p>\n<!--C-->\n"
+      : "<!doctype html><title>Checkout</title>",
   );
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "build.mjs"),
@@ -752,6 +756,8 @@ const connect = Effect.fn("PublicPath.connect")(function* (
 const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
+    | "featureStarted"
+    | "featureBlocked"
     | "intake"
     | "verification"
     | "approval"
@@ -769,6 +775,14 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   );
   const status = db.prepare(
     {
+      featureStarted: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
+          (SELECT count(*) FROM factory_feature_children t
+           JOIN factory_candidate_manifests m ON m.request_id=t.request_id
+           JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
+           WHERE t.feature_id=f.feature_id AND j.status='verified')=3
+          AND NOT EXISTS(SELECT 1 FROM factory_fleet_leases WHERE active=1)`,
+      featureBlocked:
+        "SELECT 1 FROM factory_feature_runs WHERE request_id=? AND notice LIKE '%Unique headings%'",
       intake:
         "SELECT 1 FROM factory_intake_outbox WHERE work_item_id=? AND status IN ('dispatched','failed')",
       // Done means its lease is released too: a restart before that leaves the step leased for a
@@ -1235,6 +1249,18 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     expectedUpdatedAtMs: null,
     config: {
       schemaVersion: 1,
+      ...(scenario === "feature-clash"
+        ? {
+            mergeChecks: [
+              {
+                kind: "unique_matches",
+                name: "Unique headings",
+                paths: ["index.html"],
+                pattern: "<h1>([a-zA-Z ]+)</h1>",
+              },
+            ],
+          }
+        : {}),
       presetId: starter ? "web" : "checkout-web",
       platform: "web",
       buildCommand: starter ? readiness?.webBuildCommand : "node build.mjs",
@@ -1510,6 +1536,20 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     const acceptance = {
       sessionId,
       stage: "discuss" as const,
+      ...(scenario.startsWith("feature")
+        ? {
+            tickets: [
+              { id: "A", title: "Checkout title", text: "Secure checkout", dependsOn: [] },
+              { id: "B", title: "Checkout total", text: "Order total", dependsOn: ["A"] },
+              {
+                id: "C",
+                title: "Checkout address",
+                text: scenario === "feature-clash" ? "Secure checkout" : "Shipping address",
+                dependsOn: [],
+              },
+            ],
+          }
+        : {}),
       versionNumber: discussed.session.currentVersion,
     };
     const plan = yield* requester["factory.ideation.acceptVersion"](acceptance);
@@ -5311,4 +5351,80 @@ it.live("shows that nothing ran when a worker refuses a remote check's snapshot"
     );
     assert.lengthOf(server.providerReceipts(), 1);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["feature", "feature-clash"] as const)(
+  "integrates approved tickets after restart through production intake (%s)",
+  (scenario, { task }) =>
+    Effect.gen(function* () {
+      const { server, submit, requestId } = yield* setup(scenario, task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      if (scenario === "feature") yield* waitForCommit(server.home, "featureStarted", requestId);
+      const { client } = yield* connect(
+        scenario === "feature" ? yield* server.restart() : server,
+        owner,
+      );
+      if (scenario === "feature-clash") {
+        yield* waitForCommit(server.home, "featureBlocked", requestId);
+        assert.isFalse(server.hasPr());
+      } else {
+        yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+        const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+        const { manifest } = yield* client["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        const verified = yield* client["factory.execution.getCandidateManifest"]({
+          candidateId: manifest.candidateId,
+        });
+        assert.strictEqual(verified.verification?.status, "verified");
+        assert.match(manifest.branchName, /^factory\/feature-/);
+        const preview = yield* client["factory.preview.publish"]({
+          requestId,
+          verifiedCandidateId: manifest.candidateId,
+        });
+        assert.strictEqual(preview.card.state, "ready", preview.card.edgeDetail ?? "");
+        assert.strictEqual(preview.card.testedHead, manifest.headSha);
+        const { decisions } = yield* client["factory.decisions.listForRequest"]({ requestId });
+        const open = decisions.filter((d) => d.state === "open");
+        assert.lengthOf(open, 1);
+        const gate = open[0]!;
+        assert.strictEqual(gate.headRevision, manifest.headSha);
+        yield* client["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make("release-feature"),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Reviewed the combined checkout.",
+          alternativesConsidered: ["Hold for changes"],
+        });
+        yield* client["factory.execution.openPr"]({
+          correlationId: correlation.correlationId,
+          title: "Update checkout",
+          expectedPrHost: "fixture.invalid",
+          summary: "Update checkout",
+          decisionId: gate.decisionId,
+          expectedHeadSha: manifest.headSha,
+          expectedBuildId: manifest.buildId,
+          expectedIntentRevision: gate.intentRevision,
+        });
+        assert.isTrue(server.hasPr());
+      }
+      const receipts = server.providerReceipts().map((r) => r.criterionId.split(":").at(-1));
+      assert.deepStrictEqual(receipts.toSorted(), ["A", "B", "C"]);
+      assert.isBelow(receipts.indexOf("A"), receipts.indexOf("B"));
+      const board = yield* client["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const progress = board.operations?.find(
+        (op) => op.workItemId === accepted.workItem.workItemId,
+      )?.feature;
+      assert.lengthOf(progress?.tickets ?? [], 3);
+      if (scenario === "feature-clash") assert.include(progress?.notice ?? "", "Unique headings");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

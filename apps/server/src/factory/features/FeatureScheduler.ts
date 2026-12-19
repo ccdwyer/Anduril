@@ -382,7 +382,7 @@ const childKeyOf = (projectId: string, featureId: string, ticketId: string, revi
 const runIdOf = (childKey: string) =>
   `frun:${sha256(["feature-run", childKey]).slice(0, 40)}` as FactoryRunId;
 
-const requestIdOf = (projectId: string, featureId: string, ticketId: string) =>
+export const requestIdOf = (projectId: string, featureId: string, ticketId: string) =>
   `freq:${sha256(["feature-request", projectId, featureId, ticketId]).slice(0, 32)}`;
 
 const ticketDigest = (ticket: FeatureTicketInput) =>
@@ -554,7 +554,7 @@ const makeReads = Effect.gen(function* () {
           ticketId,
           `Ticket ${ticketId} has no verified build for its current run.`,
         );
-      if (proof.headSha !== step.childHead)
+      if (proof.headSha !== step.childHead || (yield* checkBuiltOn(row, current, new Map())))
         return refuse(
           "integration_changed",
           ticketId,
@@ -598,6 +598,11 @@ const makeReads = Effect.gen(function* () {
         headSha,
       );
     }
+    const [managed] = yield* store(
+      sql`SELECT 1 FROM factory_feature_runs WHERE feature_id=${owner.feature_id}`,
+    );
+    if (managed)
+      return refuse("integration_unverified", null, "Review the combined feature instead.");
     const current = currentRows(yield* loadRows(owner.feature_id));
     const blocked = new Map<string, Blocker>();
     let asked: ChildRow | undefined;
@@ -1144,14 +1149,15 @@ const make = Effect.gen(function* () {
       rows.filter((row) => row.status === "superseding").map((row) => row.ticket_id),
     );
     const waiting = new Map<string, ReadonlyArray<WaitingOn>>();
-    for (const ticketId of dependencyOrder(current)) {
+    const dispatch = Effect.fn("FeatureScheduler.dispatch")(function* (ticketId: string) {
       const row = current.get(ticketId)!;
-      if (row.status !== "planned") continue;
+      if (row.status !== "planned") return;
       let builtOn: ReadonlyArray<BuiltOn>;
       if (row.start_attempted === 1) {
         // The key is spent on its recorded input. If the run exists, adopt it without a start.
         const existing = yield* Effect.result(starter.getRunStatus(runIdOf(row.child_key)));
-        if (existing._tag === "Success" && Option.isSome(existing.success)) {
+        if (existing._tag === "Failure") return;
+        if (Option.isSome(existing.success) && existing.success.value.status !== "pending") {
           if ((yield* markDispatched(row, existing.success.value.runId, nowMs)).length > 0) {
             current.set(ticketId, {
               ...row,
@@ -1159,7 +1165,7 @@ const make = Effect.gen(function* () {
               run_id: existing.success.value.runId,
             });
           }
-          continue;
+          return;
         }
         builtOn = decodeBuiltOn(row.built_on_json);
         // Never created: start it only while what it was built on still holds.
@@ -1171,12 +1177,12 @@ const make = Effect.gen(function* () {
               reason: blocker.reason === "prerequisite_changed" ? "superseded" : "unverified",
             },
           ]);
-          continue;
+          return;
         }
         const hold = yield* budgetHold(row);
         if (hold !== undefined) {
           waiting.set(ticketId, [hold]);
-          continue;
+          return;
         }
       } else {
         const blockers: Array<WaitingOn> = [];
@@ -1212,15 +1218,15 @@ const make = Effect.gen(function* () {
         }
         if (blockers.length > 0) {
           waiting.set(ticketId, blockers);
-          continue;
+          return;
         }
         const hold = yield* budgetHold(row);
         if (hold !== undefined) {
           waiting.set(ticketId, [hold]);
-          continue;
+          return;
         }
         const claimed = yield* claim(row, parents, nowMs);
-        if (claimed === undefined) continue;
+        if (claimed === undefined) return;
         builtOn = claimed;
       }
       const started = yield* Effect.result(startChild(row, builtOn));
@@ -1236,7 +1242,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* recordError(row.child_key, message, nowMs);
         }
-        continue;
+        return;
       }
       const runId = started.success.runId;
       if ((yield* markDispatched(row, runId, nowMs)).length === 0) {
@@ -1247,10 +1253,11 @@ const make = Effect.gen(function* () {
         if (now?.status !== "dispatched" || now.run_id !== runId) {
           yield* stopLateStart(row.child_key, runId, nowMs);
         }
-        continue;
+        return;
       }
       current.set(ticketId, { ...row, status: "dispatched", run_id: runId });
-    }
+    });
+    yield* Effect.forEach(dependencyOrder(current), dispatch, { concurrency: 4, discard: true });
     const after = yield* loadRows(featureId);
     return viewOf(after, waiting, yield* spendOf(after), yield* noticesOf(after));
   });

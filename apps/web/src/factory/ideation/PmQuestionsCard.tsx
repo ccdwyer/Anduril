@@ -1,4 +1,5 @@
 import {
+  type FactoryIdeationAcceptVersionInput,
   briefNamesAction,
   decodeVisibleAnswer,
   encodeVisibleAnswer,
@@ -32,6 +33,7 @@ export interface PmQuestionsCardProps {
   readonly requireExplicitAnswers?: boolean;
   readonly onSubmitAnswers: (
     answers: ReadonlyArray<{ readonly questionId: string; readonly answerText: string }>,
+    tickets?: FactoryIdeationAcceptVersionInput["tickets"],
   ) => void | Promise<void>;
   readonly onOverrideAnswer?: (questionId: string, answerText: string) => void | Promise<void>;
 }
@@ -185,7 +187,13 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     props.guided &&
     !needsButton &&
     filledEntries.some(({ answerText }) => decodeVisibleAnswer(answerText) === null);
-  const blocked = invalid || needsButton || shape === null;
+  const [extra, setExtra] = useState<Array<{ id: string; text: string; dependsOn: string[] }>>([]);
+  const multiple = !!oneStep && shape === "display" && extra.length > 0;
+  const blocked =
+    invalid ||
+    needsButton ||
+    shape === null ||
+    (multiple && extra.some((t) => !t.text.trim() || !decodeVisibleAnswer(t.text.trim())));
   const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
   // Exactly what the build will be checked against: the server freezes this text or nothing.
   const criterion =
@@ -212,7 +220,17 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
   const handleSend = () => {
     if (blocked || filledEntries.length === 0 || busy) return;
-    void onSubmitAnswers(filledEntries);
+    if (multiple && check) {
+      void onSubmitAnswers(filledEntries, [
+        { id: "1", title: oneStep.title, text: check.text, dependsOn: [] },
+        ...extra.map((t) => ({
+          id: t.id,
+          title: t.text.trim(),
+          text: t.text.trim(),
+          dependsOn: t.dependsOn,
+        })),
+      ]);
+    } else void onSubmitAnswers(filledEntries);
   };
 
   const handleOverrideSubmit = (questionId: string, overrideText: string) => {
@@ -518,6 +536,72 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
       {editable.length > 0 && (
         <div className="space-y-2 border-t border-border pt-2">
+          {oneStep && shape === "display" && (
+            <div className="space-y-2">
+              {extra.map((ticket, i) => (
+                <fieldset key={ticket.id} className="space-y-1 rounded-md border p-2">
+                  <legend>
+                    {gt`Ticket`} {i + 2}
+                  </legend>
+                  <label>
+                    {gt`Text on the start screen`}
+                    <Input
+                      disabled={busy}
+                      maxLength={256}
+                      value={ticket.text}
+                      onChange={(event) => {
+                        const text = event.currentTarget.value;
+                        setExtra(extra.map((t, j) => (j === i ? { ...t, text } : t)));
+                      }}
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {gt`Waiting on`}
+                    {Array.from({ length: i + 1 }, (_, j) => String(j + 1)).map((id) => (
+                      <label key={id} className="flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          checked={ticket.dependsOn.includes(id)}
+                          onChange={(event) => {
+                            const dependsOn = event.currentTarget.checked
+                              ? [...ticket.dependsOn, id]
+                              : ticket.dependsOn.filter((p) => p !== id);
+                            setExtra(extra.map((t, k) => (k === i ? { ...t, dependsOn } : t)));
+                          }}
+                        />
+                        {gt`Ticket`} {id}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={busy || extra.length >= 31}
+                  onClick={() =>
+                    setExtra([...extra, { id: String(extra.length + 2), text: "", dependsOn: [] }])
+                  }
+                >
+                  {gt`Add`} · {gt`Ticket`}
+                </Button>
+                {multiple && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => setExtra(extra.slice(0, -1))}
+                  >
+                    {gt`Remove`} · {gt`Ticket`} {extra.length + 1}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
           {!oneStep && (
             <p data-testid="questions-summary" className="text-2xs text-muted-foreground">
               {props.guided
@@ -539,13 +623,15 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               disabled={busy || blocked || filledEntries.length === 0}
               onClick={handleSend}
             >
-              {oneStep
-                ? props.acceptQueues
-                  ? gt`Accept and queue`
-                  : gt`Accept and freeze`
-                : props.guided
-                  ? gt`Review wording`
-                  : gt`Send answers (${{ count: filledEntries.length }})`}
+              {multiple
+                ? gt`Review`
+                : oneStep
+                  ? props.acceptQueues
+                    ? gt`Accept and queue`
+                    : gt`Accept and freeze`
+                  : props.guided
+                    ? gt`Review wording`
+                    : gt`Send answers (${{ count: filledEntries.length }})`}
             </Button>
             {anyDiffers && (
               <Button

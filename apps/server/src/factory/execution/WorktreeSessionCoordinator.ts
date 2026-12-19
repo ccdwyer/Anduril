@@ -467,7 +467,7 @@ export const resolveWorktreeBase = Effect.fn("WorktreeSessionCoordinator.resolve
       ["rev-parse", "--show-toplevel"],
       "verify project root",
     );
-    if (top !== repoRoot) return yield* ownershipError();
+    if (top !== (yield* canonicalPath(repoRoot))) return yield* ownershipError();
     return yield* runGitChecked(
       repoRoot,
       ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`],

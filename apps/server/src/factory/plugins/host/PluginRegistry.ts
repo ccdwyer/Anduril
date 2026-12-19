@@ -1,5 +1,6 @@
 import {
   PluginManifest,
+  IntegrationContentCheck,
   type PluginKind,
   type PluginProjectBinding,
   ProjectId,
@@ -15,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { PluginHostError, PluginHostPort } from "./PluginHostPort.ts";
 import { isAllowedToolPath } from "../verifiers/presets/PresetLoader.ts";
 
+const isMergeChecks = Schema.is(Schema.Array(IntegrationContentCheck));
 const decodeManifest = Schema.decodeUnknownSync(PluginManifest);
 const trimmedArrayJson = Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString));
 const encodeTrimmedArray = Schema.encodeSync(trimmedArrayJson);
@@ -395,8 +397,20 @@ const make = Effect.gen(function* () {
           const schemaIssue = validatePatterns(manifest.configSchema);
           if (schemaIssue)
             return yield* new PluginHostError({ reason: "invalid_manifest", message: schemaIssue });
+          // Factory consumes these checks across all verifier platforms. Keep each plugin's
+          // own manifest and the existing project bindings unchanged.
+          const { mergeChecks, ...pluginConfig } = input.config;
+          if (
+            manifest.kind === "verifier" &&
+            mergeChecks !== undefined &&
+            !isMergeChecks(mergeChecks)
+          )
+            return yield* new PluginHostError({
+              reason: "invalid_config",
+              message: "Check the names, paths and rules for feature merges.",
+            });
           const configValidationError = validateConfigAgainstSchema(
-            input.config,
+            manifest.kind === "verifier" ? pluginConfig : input.config,
             manifest.configSchema,
           );
           if (configValidationError !== null) {

@@ -71,6 +71,14 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       ...(workItemId === "Mobile"
         ? { verification: "blocked", mobileVerifierPlatform: "ios", mobileVerifierHold: "server" }
         : {}),
+      ...(workItemId === "Healthy"
+        ? {
+            feature: {
+              tickets: [{ ticket: "Address", state: "Waiting for Checkout" }],
+              notice: "Review the combined build.",
+            },
+          }
+        : {}),
       updatedAtMs: 3,
     })),
   });
@@ -98,5 +106,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
     "Ask a project owner to check who can review",
   );
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
+  await expect.element(screen.getByText("Waiting for Checkout")).toBeVisible();
+  await expect.element(screen.getByText("Review the combined build.")).toBeVisible();
   await expect.element(guidance).not.toBeInTheDocument();
 });

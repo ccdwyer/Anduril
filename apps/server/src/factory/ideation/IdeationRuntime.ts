@@ -227,6 +227,7 @@ const layerGateway = Layer.effect(
                 ? { carryRecommended: input.carryRecommended }
                 : {}),
               ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+              ...(input.tickets ? { tickets: input.tickets } : {}),
               ...(input.shownCriterion !== undefined
                 ? { shownCriterion: input.shownCriterion }
                 : {}),

@@ -2102,62 +2102,82 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   }
                 }),
               );
-              const result = yield* Effect.raceFirst(
-                // The provider may already have accepted the turn. Keep it for readback.
-                heartbeat.pipe(
-                  Effect.mapError(
-                    ({ message }) =>
-                      new DispatchHold({ reason: "store", message, dispatchHold: "reconciling" }),
-                  ),
-                ),
-                dispatchStep({
-                  verifyLease: Effect.andThen(verifyLease, verifyTargets),
-                  verifyWorkspace,
-                  correlationId,
-                  projectId,
-                  requestId,
-                  nodeId: context.node.nodeId,
-                  stepId: context.node.nodeId,
-                  attemptId,
-                  providerFamily: rawProvider,
-                  model,
-                  prompt,
-                  ...(reference === undefined ? {} : { reference }),
-                  workspacePath,
-                  role: context.node.role ?? null,
-                  timeoutMs,
-                }).pipe(
-                  Effect.mapError((err) => {
-                    if (hold) return hold;
-                    const message =
-                      stepRefusalOutcome(err.reason) === "fail"
-                        ? `Step "${context.node.nodeId}" stopped: ${err.message} (code ${err.reason})`
-                        : `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`;
-                    if (err.reason === "outcome_unknown" || err.debitPending)
-                      return new DispatchHold({
-                        reason: "store",
-                        message,
-                        dispatchHold: "reconciling",
-                      });
-                    if (err.reason === "budget_cap_reached" || err.reason === "frozen")
-                      return new DispatchHold({
-                        reason: "store",
-                        message,
-                        dispatchHold: err.reason,
-                      });
-                    const failure = {
-                      reason:
-                        err.reason === "unsupported_provider"
-                          ? ("invalid_input" as const)
-                          : ("store" as const),
-                      message,
-                    };
-                    return stepRefusalOutcome(err.reason) === "fail"
-                      ? new StepFailed(failure)
-                      : new FactoryAuthoringError(failure);
-                  }),
-                ),
-              );
+              // Only the server-owned integration record can replace the builder turn.
+              const integrated =
+                corr.pmThreadId && corr.outerRunId && Option.isSome(sql)
+                  ? yield* readCombinedHead(sql.value, corr.outerRunId, requestId).pipe(
+                      Effect.mapError(() => leaseFailure("Could not confirm the feature build.")),
+                    )
+                  : undefined;
+              if (
+                integrated &&
+                (yield* runGit(checkout, ["rev-parse", "HEAD"]).pipe(
+                  Effect.mapError(() => leaseFailure("Cannot read the feature checkout.")),
+                )).stdout.trim() !== integrated
+              )
+                return yield* leaseFailure("The combined branch moved. Review the feature again.");
+              const result = integrated
+                ? undefined
+                : yield* Effect.raceFirst(
+                    // The provider may already have accepted the turn. Keep it for readback.
+                    heartbeat.pipe(
+                      Effect.mapError(
+                        ({ message }) =>
+                          new DispatchHold({
+                            reason: "store",
+                            message,
+                            dispatchHold: "reconciling",
+                          }),
+                      ),
+                    ),
+                    dispatchStep({
+                      verifyLease: Effect.andThen(verifyLease, verifyTargets),
+                      verifyWorkspace,
+                      correlationId,
+                      projectId,
+                      requestId,
+                      nodeId: context.node.nodeId,
+                      stepId: context.node.nodeId,
+                      attemptId,
+                      providerFamily: rawProvider,
+                      model,
+                      prompt,
+                      ...(reference === undefined ? {} : { reference }),
+                      workspacePath,
+                      role: context.node.role ?? null,
+                      timeoutMs,
+                    }).pipe(
+                      Effect.mapError((err) => {
+                        if (hold) return hold;
+                        const message =
+                          stepRefusalOutcome(err.reason) === "fail"
+                            ? `Step "${context.node.nodeId}" stopped: ${err.message} (code ${err.reason})`
+                            : `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`;
+                        if (err.reason === "outcome_unknown" || err.debitPending)
+                          return new DispatchHold({
+                            reason: "store",
+                            message,
+                            dispatchHold: "reconciling",
+                          });
+                        if (err.reason === "budget_cap_reached" || err.reason === "frozen")
+                          return new DispatchHold({
+                            reason: "store",
+                            message,
+                            dispatchHold: err.reason,
+                          });
+                        const failure = {
+                          reason:
+                            err.reason === "unsupported_provider"
+                              ? ("invalid_input" as const)
+                              : ("store" as const),
+                          message,
+                        };
+                        return stepRefusalOutcome(err.reason) === "fail"
+                          ? new StepFailed(failure)
+                          : new FactoryAuthoringError(failure);
+                      }),
+                    ),
+                  );
 
               const receiptHold = () =>
                 new DispatchHold({
@@ -2187,8 +2207,9 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   // Metering recovery can run without a lease. Only the interpreter owns
                   // the isolated checkout and may materialize a settled remote patch.
                   if (
-                    result.threadId.startsWith("factory-build:") ||
-                    result.turnId.startsWith("build:")
+                    result &&
+                    (result.threadId.startsWith("factory-build:") ||
+                      result.turnId.startsWith("build:"))
                   ) {
                     if (context.node.role !== "builder" || !transport.loadBuilderPatch)
                       return yield* leaseFailure("Missing remote builder patch authority.");
@@ -2272,6 +2293,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 }
               }
 
+              if (!result)
+                return { output: { head: integrated! }, turnsUsed: 0, durationMs: 0, costUsd: 0 };
               return {
                 output: result.structuredOutput as Schema.Json,
                 turnsUsed: result.turnsUsed,
@@ -2442,3 +2465,22 @@ export const layer: Layer.Layer<
   never,
   ExecutionLedgerStore | BudgetEnforcementPort | AgentTurnTransportPort
 > = layerWith();
+
+const readCombinedHead = Effect.fn("ProviderMeteredDispatcher.readCombinedHead")(function* (
+  sql: SqlClient.SqlClient,
+  runId: string,
+  requestId: string,
+) {
+  const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
+  if (!installed) return;
+  const [row] = yield* sql<{
+    ready_head: string | null;
+  }>`SELECT ready_head FROM factory_feature_runs WHERE feature_id=${runId} AND request_id=${requestId}`;
+  if (!row) return;
+  if (!row.ready_head)
+    return yield* new FactoryAuthoringError({
+      reason: "store",
+      message: "The feature is not ready.",
+    });
+  return row.ready_head;
+});
