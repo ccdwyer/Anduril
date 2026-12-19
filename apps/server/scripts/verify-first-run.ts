@@ -187,8 +187,12 @@ NodeTest.test(
         running = start();
         const freshLink = await running.pairing;
         await page.goto(freshLink);
-        await page.waitForURL((url) => url.pathname !== "/pair" && !url.hash.includes("token="));
-        // With a saved project the home page opens chat. Return to the project we just set up.
+        // Pairing replaces the URL with "/" before reloading. Let that reload open the
+        // saved project's draft so it cannot interrupt the navigation back to the Board.
+        await page.waitForURL(
+          (url) => url.pathname.startsWith("/draft/") && !url.hash.includes("token="),
+        );
+        enter("Return to the saved project Board");
         await page.goto(board);
         await text("Use this repository").waitFor();
         NodeAssert.ok(!page.url().includes("token="));
