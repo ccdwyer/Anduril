@@ -4907,6 +4907,7 @@
   "972da296e49d88a9": "Verwende einen absoluten Pfad zu einem eigenen Verzeichnis außerhalb des Repositorys.",
   "eed2bef4cba03d4e": "Die Einstellung worktreeRoot in ANDURIL_FACTORY_PROJECT_REPOS_JSON hat Vorrang vor dem Serverstandard.",
   "f9389191daa3f51c": "Factory baut die App und öffnet sie in einem Browser, um jede Änderung zu prüfen, bevor du sie siehst.",
+  "c0e605149d43a7ed": "Browser wird überprüft…",
   "88869483ede9bd18": "Standardworkflow",
   "d9233f120a2555cc": "Die Schritte, die jede Anfrage durchläuft, vom Plan über den Build bis zur Prüfung.",
   "4a9d7ec12f0cb749": "Bitte einen Projektinhaber, den empfohlenen Workflow zu veröffentlichen.",

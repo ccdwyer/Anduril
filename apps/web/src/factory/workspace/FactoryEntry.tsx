@@ -634,8 +634,8 @@ function ProjectSetup({
     setup.webBuild === "missing" &&
     !setup.webBuildCommand &&
     !setup.repository;
-  const webReady =
-    setup.webVerifier && setup.browserReady !== false && setup.webBuild === "configured";
+  const browserReady = setup.browserReady === undefined || setup.browserReady === true;
+  const webReady = setup.webVerifier && browserReady && setup.webBuild === "configured";
   const required = [
     {
       id: "factory-repository",
@@ -655,10 +655,7 @@ function ProjectSetup({
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
-              canSaveConnection &&
-              setup.webVerifier &&
-              setup.browserReady !== false &&
-              setup.webBuild === "missing"
+              canSaveConnection && setup.webVerifier && browserReady && setup.webBuild === "missing"
                 ? setup.webBuildCommand
                 : undefined
             }
@@ -712,26 +709,29 @@ function ProjectSetup({
         verifierUnavailable || verifierReadOnly || (needsBuildRepository && setup.repositoryManaged)
           ? administrator
           : undefined,
-      detail: verifierReadOnly ? (
-        <>
-          {permissionStatus.read_only}
-          {setup.webBuild === "review" && (
-            <WebReviewLink environmentId={environmentId} setup={setup} />
-          )}
-        </>
-      ) : assignOwner && !verifierUnavailable && setup.webBuild !== "configured" ? (
-        assignOwner
-      ) : needsBuildRepository ? (
-        repositoryLink
-      ) : (
-        <WebVerifierSetup
-          key={setup.webBuild}
-          owner={owner && canSaveConnection}
-          environmentId={environmentId}
-          setup={setup}
-          refresh={refresh}
-        />
-      ),
+      detail:
+        setup.browserReady === null ? (
+          <span role="status">{gt`Checking the browser…`}</span>
+        ) : verifierReadOnly ? (
+          <>
+            {permissionStatus.read_only}
+            {setup.webBuild === "review" && (
+              <WebReviewLink environmentId={environmentId} setup={setup} />
+            )}
+          </>
+        ) : assignOwner && !verifierUnavailable && setup.webBuild !== "configured" ? (
+          assignOwner
+        ) : needsBuildRepository ? (
+          repositoryLink
+        ) : (
+          <WebVerifierSetup
+            key={setup.webBuild}
+            owner={owner && canSaveConnection}
+            environmentId={environmentId}
+            setup={setup}
+            refresh={refresh}
+          />
+        ),
     },
     {
       id: "factory-workflow",

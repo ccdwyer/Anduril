@@ -95,6 +95,7 @@ const state = vi.hoisted(() => ({
   savedVersion: 7,
   savedCommand: "npm run build",
   webChecksOptIn: false,
+  browserReady: undefined as boolean | null | undefined,
   previewFolder: true,
   webOff: undefined as "web" | "all" | "both" | undefined,
   allowed: true,
@@ -172,6 +173,7 @@ function setup(role = "owner") {
   state.maintain = false;
   state.isolationProblem = undefined;
   state.webChecksOptIn = false;
+  state.browserReady = undefined;
   state.previewFolder = true;
   state.webOff = undefined;
   state.allowed = true;
@@ -393,6 +395,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webBuildCommand: state.command || undefined,
                         webPreview: state.bound && state.previewFolder,
                         webChecksOptIn: state.webChecksOptIn,
+                        browserReady: state.browserReady,
                         pullRequests: state.prs,
                       }
                     : undefined,
@@ -2117,6 +2120,24 @@ it("orders project setup and links owners to the selected workflow and worker co
   expect(worker?.textContent).toContain("Server administrator");
   expect(worker?.textContent).not.toContain("No need to add a worker");
   expect(worker?.textContent).toContain("allow this project");
+});
+
+it("waits for a cold browser launch without suggesting installation", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.browserReady = null;
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("Checking the browser…");
+  expect(row?.textContent).not.toContain("Computer setup");
+  expect(row?.textContent).not.toContain("Configured");
+  state.browserReady = true;
+  await act(state.change);
+  expect(row?.textContent).toContain("Configured");
+  state.browserReady = false;
+  await act(state.change);
+  expect(row?.textContent).toContain("A browser is needed");
+  expect(row?.textContent).toContain("Computer setup");
 });
 
 it("keeps the web preset read-only for PMs and reports a server block even with a binding", async () => {

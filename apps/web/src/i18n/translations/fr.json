@@ -4900,6 +4900,7 @@
   "972da296e49d88a9": "Utilisez un chemin absolu vers un répertoire dédié en dehors du dépôt.",
   "eed2bef4cba03d4e": "Le paramètre worktreeRoot dans ANDURIL_FACTORY_PROJECT_REPOS_JSON est prioritaire sur la valeur par défaut du serveur.",
   "f9389191daa3f51c": "Factory construit l’app et l’ouvre dans un navigateur pour vérifier chaque modification avant que tu la voies.",
+  "c0e605149d43a7ed": "Vérification du navigateur…",
   "88869483ede9bd18": "Flux de travail par défaut",
   "d9233f120a2555cc": "Les étapes suivies par chaque demande, du plan au build puis à la revue.",
   "4a9d7ec12f0cb749": "Demandez à un propriétaire du projet de publier le workflow recommandé.",

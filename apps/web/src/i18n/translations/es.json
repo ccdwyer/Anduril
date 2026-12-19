@@ -4908,6 +4908,7 @@
   "972da296e49d88a9": "Usa una ruta absoluta a un directorio exclusivo fuera del repositorio.",
   "eed2bef4cba03d4e": "El valor de worktreeRoot en ANDURIL_FACTORY_PROJECT_REPOS_JSON tiene prioridad sobre el predeterminado del servidor.",
   "f9389191daa3f51c": "Factory compila la app y la abre en un navegador para comprobar cada cambio antes de que lo veas.",
+  "c0e605149d43a7ed": "Comprobando el navegador…",
   "88869483ede9bd18": "Flujo de trabajo predeterminado",
   "d9233f120a2555cc": "Los pasos que sigue cada solicitud, del plan a la compilación y la revisión.",
   "4a9d7ec12f0cb749": "Pide a un propietario del proyecto que publique el flujo de trabajo recomendado.",

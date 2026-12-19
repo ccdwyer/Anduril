@@ -24,7 +24,7 @@ import {
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
 import { readFirstOwnerSetup } from "./FirstOwner.ts";
-import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
+import { makeBoardBrowserCheck } from "../../project/WebCheckBrowser.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -74,7 +74,7 @@ const make = Effect.gen(function* () {
   const guard = yield* ProjectAccessGuard;
   const sql = yield* SqlClient.SqlClient;
   const workers = yield* WorkerRegistryPort;
-  const scope = yield* Effect.scope;
+  const checkBoardBrowser = yield* makeBoardBrowserCheck;
   const checkProofStorage = yield* makeProofStorageCheck;
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
@@ -240,7 +240,7 @@ const make = Effect.gen(function* () {
         validateRepository,
         providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
       );
-      const browserReady = readiness.webVerifier ? yield* checkWebBrowser(scope) : undefined;
+      const browserReady = readiness.webVerifier ? yield* checkBoardBrowser : undefined;
       const proofStorage = yield* checkProofStorage;
       // Workflow and storage checks can outlive the signed-in member's project role.
       const principal = yield* checkMember;
