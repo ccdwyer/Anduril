@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
@@ -815,7 +816,7 @@ export const keepReusableBuild = async (artifact: string, kept: string): Promise
   try {
     await ensureCandidateDirectory(NodePath.dirname(parent), parent);
     const made = await mobileArtifactDigest(artifact);
-    staging = await NodeFS.promises.mkdtemp(NodePath.join(parent, ".stage-"));
+    staging = await NodeFS.promises.mkdtemp(NodePath.join(parent, `.stage-${process.pid}-`));
     const next = NodePath.join(staging, "next");
     await NodeFS.promises.cp(artifact, next, {
       recursive: true,
@@ -872,37 +873,11 @@ export const pinsNodeVersion = async (dirs: ReadonlyArray<string>): Promise<bool
  * first) unless the app pins one.
  */
 export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
-  const file = NodePath.join(vpHome, "config.json");
-  if ((await NodeFS.promises.realpath(vpHome)) !== vpHome) throw new Error("Unsafe tool directory");
-  const handle = await NodeFS.promises.open(
-    file,
-    NodeFS.constants.O_CREAT |
-      NodeFS.constants.O_RDWR |
-      NodeFS.constants.O_NOFOLLOW |
-      NodeFS.constants.O_NONBLOCK,
-    0o600,
+  await NodeFS.promises.writeFile(
+    NodePath.join(vpHome, "config.json"),
+    JSON.stringify({ nodeShimMode: pinned ? "managed" : "system_first" }),
+    { mode: 0o600, flag: "wx" },
   );
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Unsafe tool config");
-    const current = await handle
-      .readFile("utf8")
-      .then((text) => record(JSON.parse(text)))
-      .catch(() => record(undefined));
-    const modes = Object.entries(record(current.packageManagerShimModes)).filter(
-      ([key, value]) =>
-        ["npm", "pnpm", "yarn", "bun"].includes(key) &&
-        (value === "managed" || value === "system_first"),
-    );
-    const config = {
-      ...(modes.length ? { packageManagerShimModes: Object.fromEntries(modes) } : {}),
-      nodeShimMode: pinned ? "managed" : "system_first",
-    };
-    await handle.truncate(0);
-    await handle.write(JSON.stringify(config, null, 2) + "\n", 0, "utf8");
-  } finally {
-    await handle.close();
-  }
 };
 
 export async function configureIosDebugBundle(dir: string) {
@@ -926,6 +901,40 @@ export async function configureIosDebugBundle(dir: string) {
     }
   } catch {
     return false;
+  }
+}
+
+// A PID in the name establishes ownership at mkdir, even if a process stops immediately.
+// Keep unmarked folders from older versions and err on the side of a live or reused PID.
+export async function cleanAbandonedBuilds(store?: string, temp = NodeOS.tmpdir()) {
+  const entries = (dir: string) =>
+    NodeFS.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const clean = async (dir: string, pattern: RegExp) => {
+    for (const entry of await entries(dir)) {
+      const pid = Number(pattern.exec(entry.name)?.[1]);
+      if (!entry.isDirectory() || !Number.isSafeInteger(pid) || pid <= 0) continue;
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
+        const path = NodePath.join(dir, entry.name);
+        const stat = await NodeFS.promises.lstat(path).catch(() => undefined);
+        if (stat?.isDirectory() && stat.uid === process.getuid?.())
+          await NodeFS.promises
+            .rm(path, { recursive: true, force: true, maxRetries: 3 })
+            .catch(() => undefined);
+      }
+    }
+  };
+  await clean(temp, /^factory-web-proof-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
+  if (!store) return;
+  const root = await NodeFS.promises.realpath(store).catch(() => undefined);
+  if (!root) return;
+  for (const project of await entries(root)) {
+    if (!project.isDirectory() || !/^[a-f0-9]{16}$/.test(project.name)) continue;
+    const builds = NodePath.join(root, project.name, "builds");
+    if ((await NodeFS.promises.realpath(builds).catch(() => null)) === builds)
+      await clean(builds, /^\.stage-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
   }
 }
 

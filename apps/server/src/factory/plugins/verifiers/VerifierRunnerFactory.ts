@@ -510,10 +510,7 @@ export interface ProductionVerifierRunnersOptions {
   readonly web?: ProductionWebRunnerOptions;
   readonly ios?: ProductionIosRunnerOptions;
   readonly android?: ProductionAndroidRunnerOptions;
-  /**
-   * A folder the factory owns, kept between mobile builds, for the Gradle, CocoaPods, npm and
-   * Node downloads a build would otherwise repeat in its throwaway HOME. Never the user's HOME.
-   */
+  /** Factory-owned storage for finished apps eligible for same-head reuse. */
   readonly mobileToolCacheDir?: string;
   /**
    * The server's data folder. When it holds a simulator and a WebDriverAgent build that
@@ -653,7 +650,13 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
   const platform = yield* HostProcess.Platform;
   const root = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => NodeFS.promises.mkdtemp(NodePath.join(parent, "factory-web-proof-")),
+      try: () =>
+        NodeFS.promises.mkdtemp(
+          NodePath.join(
+            parent,
+            parent === NodeOS.tmpdir() ? `factory-web-proof-${process.pid}-` : "factory-web-proof-",
+          ),
+        ),
       catch: () => null,
     }),
     (path) =>
@@ -667,7 +670,7 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
         catch: () => null,
       }).pipe(
         Effect.catch(() =>
-          Effect.logWarning("Could not remove temporary web verification checkout", { path }),
+          Effect.logWarning("Could not remove temporary verification checkout", { path }),
         ),
       ),
   );
@@ -933,27 +936,27 @@ const mobileToolchainEnv = Effect.gen(function* () {
 const MOBILE_GRADLE_PROPERTIES =
   "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n";
 
-const mobileToolCacheEnv = (dir: string) =>
+const mobileToolCacheEnv = (dir: string, nodePinned: boolean) =>
   Effect.tryPromise({
     try: async () => {
       const gradle = NodePath.join(dir, "gradle");
 
-      if ((await NodeFS.promises.realpath(dir)) !== dir) throw new Error("Unsafe cache");
-      await ensureCandidateDirectory(dir, gradle);
-      for (const name of ["init.d", "init.gradle", "init.gradle.kts", "gradle.properties"])
-        await NodeFS.promises.rm(NodePath.join(gradle, name), { recursive: true, force: true });
+      await NodeFS.promises.mkdir(dir, { mode: 0o700 });
+      await NodeFS.promises.mkdir(gradle);
       await NodeFS.promises.writeFile(
         NodePath.join(gradle, "gradle.properties"),
         MOBILE_GRADLE_PROPERTIES,
         { flag: "wx" },
       );
-      await ensureCandidateDirectory(dir, NodePath.join(dir, "vite-plus"));
+      const vite = NodePath.join(dir, "vite-plus");
+      await NodeFS.promises.mkdir(vite);
+      await setViteNodeMode(vite, nodePinned);
       return {
         GRADLE_USER_HOME: gradle,
         CP_HOME_DIR: NodePath.join(dir, "cocoapods"),
         CP_CACHE_DIR: NodePath.join(dir, "cocoapods-cache"),
         npm_config_cache: NodePath.join(dir, "npm"),
-        VP_HOME: NodePath.join(dir, "vite-plus"),
+        VP_HOME: vite,
       } satisfies NodeJS.ProcessEnv;
     },
     catch: () => null,
@@ -1354,32 +1357,16 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       "The build did not run: the Android SDK location is not set. Set ANDROID_HOME on the verification worker, install the SDK in its standard folder (~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux), or commit android/local.properties.",
     );
   const home = NodePath.join(NodePath.dirname(snapshot), "home");
-  const projectKey = NodeCrypto.createHash("sha256")
-    .update(runInput.projectId)
-    .digest("hex")
-    .slice(0, 16);
-  const cacheDir = toolCacheDir
-    ? yield* Effect.promise(async () => {
-        await NodeFS.promises.mkdir(toolCacheDir, { recursive: true, mode: 0o700 });
-        const root = await NodeFS.promises.realpath(toolCacheDir);
-        const dir = NodePath.join(root, projectKey, "tools");
-        await ensureCandidateDirectory(root, dir);
-        return dir;
-      }).pipe(Effect.catchCause(() => Effect.succeed(null)))
-    : home;
-  if (!cacheDir) return refuse("Could not safely prepare the project tool cache.");
+  const cacheDir = NodePath.join(NodePath.dirname(snapshot), "tools");
   const isolation: string[] = [];
-  const toolCache = yield* mobileToolCacheEnv(cacheDir);
+  const nodePinned = yield* Effect.promise(() =>
+    pinsNodeVersion([...new Set([snapshot, NodePath.join(snapshot, appDir)])]),
+  );
+  const toolCache = yield* mobileToolCacheEnv(cacheDir, nodePinned);
   if (!toolCache)
     return refuse(
       `The build did not run: the verifier's build tool cache ${cacheDir} could not be prepared. Check that the server can write to it.`,
     );
-  const nodePinned = yield* Effect.promise(() =>
-    pinsNodeVersion([...new Set([snapshot, NodePath.join(snapshot, appDir)])]),
-  );
-  yield* Effect.promise(() =>
-    setViteNodeMode(toolCache.VP_HOME, nodePinned).catch(() => undefined),
-  );
   const log = makeBuildLog();
   log.push(
     Buffer.from(
@@ -1435,23 +1422,38 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
     );
   // A build kept from an earlier run of this head and these settings stands in for a new one.
-  const keptAt = NodePath.join(NodePath.dirname(cacheDir), "builds", platform);
-  const reuseKey =
+  const keptAt =
     reuse && toolCacheDir
-      ? mobileBuildReuseKey({
-          head,
-          platform,
-          buildCommand: preset.buildCommand,
-          buildRecipe: preset.buildRecipe,
-          buildEnv,
-          artifactPath: presetArtifactPath,
-          derivedDataDir: preset.platform === "ios" ? preset.derivedDataDir : undefined,
-          privateRegistry: preset.privateRegistry,
-        })
+      ? yield* Effect.tryPromise({
+          try: async () => {
+            const key = NodeCrypto.createHash("sha256")
+              .update(runInput.projectId)
+              .digest("hex")
+              .slice(0, 16);
+            await NodeFS.promises.mkdir(toolCacheDir, { recursive: true, mode: 0o700 });
+            const root = await NodeFS.promises.realpath(toolCacheDir);
+            const project = NodePath.join(root, key);
+            await ensureCandidateDirectory(root, project);
+            return NodePath.join(project, "builds", platform);
+          },
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
-  const kept = reuseKey ? reuse?.get(keptAt) : undefined;
+  const reuseKey = keptAt
+    ? mobileBuildReuseKey({
+        head,
+        platform,
+        buildCommand: preset.buildCommand,
+        buildRecipe: preset.buildRecipe,
+        buildEnv,
+        artifactPath: presetArtifactPath,
+        derivedDataDir: preset.platform === "ios" ? preset.derivedDataDir : undefined,
+        privateRegistry: preset.privateRegistry,
+      })
+    : undefined;
+  const kept = keptAt ? reuse?.get(keptAt) : undefined;
   let reused: ReusableBuild | undefined;
-  if (kept && kept.key === reuseKey && !(yield* checkOutput(kept.artifactPath))) {
+  if (keptAt && kept && kept.key === reuseKey && !(yield* checkOutput(kept.artifactPath))) {
     const target = outputOf(kept.artifactPath);
     if (
       target &&
@@ -1755,7 +1757,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
             scheme,
             configuration,
             arch: hostSimulatorArch(hostArch),
-            ...(toolCacheDir ? { packageCache: NodePath.join(cacheDir, "swiftpm") } : {}),
+            packageCache: NodePath.join(cacheDir, "swiftpm"),
           }),
           configuration === "Debug" ? { RCT_NO_LAUNCH_PACKAGER: "1" } : {},
         );
@@ -1822,7 +1824,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     );
   const mismatch = yield* appIdMismatch(preset, realArtifact);
   if (mismatch) return failed(mismatch, "build_mismatch");
-  if (reuse && reuseKey && !reused) {
+  if (keptAt && reuse && reuseKey && !reused) {
     const digest = yield* Effect.promise(() => keepReusableBuild(realArtifact, keptAt));
     if (digest)
       reuse.set(keptAt, {

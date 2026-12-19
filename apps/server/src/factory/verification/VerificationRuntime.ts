@@ -93,6 +93,7 @@ import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdap
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as SteeringTemplateUses from "../steering/templates/SteeringTemplateUses.ts";
+import { cleanAbandonedBuilds } from "../plugins/verifiers/MobileBuild.ts";
 import { registerB2PromptTemplates } from "./templates/b2Templates.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import * as B2Gateways from "./VerificationGateways.ts";
@@ -604,7 +605,6 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
       const iosVerifierFlag = yield* readEnvString("T3CODE_FACTORY_IOS_VERIFIER");
       const androidVerifierFlag = yield* readEnvString("T3CODE_FACTORY_ANDROID_VERIFIER");
       const reviewStore = yield* Ideation.IdeationEngine.pipe(Effect.provide(Ideation.layer));
-      // Mobile builds keep their tool downloads beside the server's other caches.
       const serverConfig = yield* Effect.serviceOption(ServerConfig);
       const mobileToolCacheDir = Option.getOrUndefined(
         Option.map(
@@ -612,6 +612,8 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
           (config) => `${config.providerStatusCacheDir}/verifier-mobile-builds`,
         ),
       );
+      if (verifiersEnabled && !options.verifierRunners)
+        yield* Effect.promise(() => cleanAbandonedBuilds(mobileToolCacheDir));
       const deviceBaseDir = Option.getOrUndefined(
         Option.map(serverConfig, (config) => config.baseDir),
       );
