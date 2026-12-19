@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   canMerge: true,
   canRevert: true,
   canSteer: false,
+  judged: false,
   projectChecks: [] as Array<import("@t3tools/contracts").ProjectCheck>,
   retryCheck: vi.fn(),
   rerun: vi.fn(),
@@ -306,6 +307,21 @@ vi.mock(import("../../state/query"), async (original) => ({
             : query === "manifest"
               ? {
                   projectChecks: state.projectChecks,
+                  projectJudgment:
+                    state.status === "project_checks_passed"
+                      ? {
+                          commands: [
+                            {
+                              command: "npm run check",
+                              status: "passed",
+                              changed: [],
+                              changedCount: 0,
+                            },
+                          ],
+                          criteria: [{ id: "help", title: "Help", expectation: "Display usage" }],
+                          ...(state.judged ? { confirmed: { actor: "owner", atMs: 123 } } : {}),
+                        }
+                      : undefined,
                   checkoutFolder: "Storefront",
                   manifest: {
                     ...(state.unnamedCandidate ? {} : { candidateId: "candidate" }),
@@ -425,6 +441,7 @@ const slot = reviewSlot();
 describe("Candidate review from chat", () => {
   function reset() {
     vi.clearAllMocks();
+    state.judged = false;
     state.projectChecks = [];
     state.savedRevert = null;
     state.status = "verified";
@@ -578,6 +595,30 @@ describe("Candidate review from chat", () => {
         expect(state.deliver).not.toHaveBeenCalled();
       } finally {
         await page.viewport(innerWidth, innerHeight);
+      }
+    },
+  );
+  it.each([false, true])(
+    "requires the person's recorded judgment for local delivery (confirmed %s)",
+    async (confirmed) => {
+      reset();
+      state.repo = "";
+      state.status = "project_checks_passed";
+      state.judged = confirmed;
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const review = screen.getByTestId("candidate-review");
+      const text = review.element().textContent;
+      expect(text).not.toContain("Verified");
+      expect(text).not.toContain("Publish preview");
+      if (confirmed) {
+        expect(text).toContain("npm run check");
+        expect(text).toContain("A person judged each criterion.");
+        await expect
+          .element(review.getByRole("button", { name: "Add to my project" }))
+          .toBeEnabled();
+      } else {
+        expect(text).not.toContain("Add to my project");
       }
     },
   );

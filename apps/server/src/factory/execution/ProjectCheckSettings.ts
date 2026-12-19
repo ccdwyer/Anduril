@@ -1,5 +1,6 @@
 import {
   PROJECT_CHECKS,
+  FACTORY_PRODUCTS_PLUGIN,
   projectScripts,
   type PluginManifest,
   type FactoryCheckScript,
@@ -40,10 +41,7 @@ export const scriptsAt = Effect.fn("ProjectChecks.scriptsAt")(function* (
   );
   return Option.getOrUndefined(decode(raw))?.scripts ?? {};
 });
-export function present(
-  scripts: Readonly<Record<string, string>>,
-  script: FactoryCheckScript | "check" | "build",
-) {
+export function present(scripts: Readonly<Record<string, string>>, script: FactoryCheckScript) {
   const value = scripts[script]?.trim();
   return !!value && !(script === "test" && /no test specified/i.test(value));
 }
@@ -54,7 +52,12 @@ export const offeredScripts = Effect.fn("ProjectChecks.offered")(
     if (!binding?.repoPath || !binding.baseBranch || binding.requiresConfirmation) return none;
     const base = yield* resolveWorktreeBase(binding.repoPath, "refs/heads/" + binding.baseBranch);
     const scripts = yield* scriptsAt(binding.repoPath, base);
-    const names = projectScripts.filter((name) => present(scripts, name));
+    const [other] =
+      yield* sql`SELECT 1 FROM factory_plugin_project_bindings WHERE project_id=${project}
+      AND plugin_name=${FACTORY_PRODUCTS_PLUGIN} AND enabled=1 AND requires_review=0 AND config_json->>'choice'='other'`;
+    const names = projectScripts.filter(
+      (name) => (other || (name !== "check" && name !== "build")) && present(scripts, name),
+    );
     if (!names.length) return none;
     const entry = yield* runGitChecked(
       binding.repoPath,

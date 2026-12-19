@@ -18,7 +18,10 @@ export const productsManifest: PluginManifest = {
     type: "object",
     additionalProperties: false,
     required: ["choice"],
-    properties: { choice: { type: "string", enum: [...FactoryProducts.literals] } },
+    properties: {
+      acknowledgeNoAppCheck: { type: "boolean" },
+      choice: { type: "string", enum: [...FactoryProducts.literals] },
+    },
   },
 };
 
@@ -72,7 +75,13 @@ export const suggestProducts = Effect.fn("ProjectProducts.suggest")(
       (yield* has("android", "Directory"));
     const web =
       !!deps.next || !!deps["@angular/core"] || !!deps.nuxt || (yield* has("index.html", "File"));
-    return phone ? (web ? ("both" as const) : ("phone" as const)) : web ? ("web" as const) : null;
+    return phone
+      ? web
+        ? ("both" as const)
+        : ("phone" as const)
+      : web
+        ? ("web" as const)
+        : ("other" as const);
   },
   Effect.orElseSucceed(() => null),
 );

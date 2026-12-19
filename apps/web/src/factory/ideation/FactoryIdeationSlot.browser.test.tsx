@@ -653,6 +653,35 @@ it("starts the wording from the text the brief quotes and still waits for the PM
 const SCOPE_NOTE =
   "Checks only that this text is visible on the start screen. No tap, save or reload is tested.";
 
+it("freezes a human criterion without claiming a browser check", async () => {
+  const question = fixture.question;
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.unanswered = true;
+  fixture.question = "What result should a person look for in this build?";
+  fixture.submit
+    .mockClear()
+    .mockResolvedValueOnce(AsyncResult.success({ session: { currentVersion: 1 } }));
+  fixture.accept.mockClear().mockResolvedValueOnce(AsyncResult.success({ session: {} }));
+  try {
+    await using screen = await render(slot());
+    expect(screen.getByText("Planned checks on Web only").query()).toBeNull();
+    expect(screen.getByRole("radio", { name: "Text on the start screen" }).query()).toBeNull();
+    await screen.getByTestId("question-input-visible-web-1").fill("Show usage");
+    await expect
+      .element(screen.getByTestId("guided-criterion"))
+      .toHaveTextContent(fixture.brief + " · Show usage");
+    await screen.getByTestId("submit-answers-btn").click();
+    await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
+    expect(fixture.accept.mock.calls[0]![2].shownCriterion.expectedObservations).toEqual([
+      "Show usage",
+    ]);
+  } finally {
+    fixture.unanswered = false;
+    fixture.question = question;
+  }
+});
+
 it("freezes exactly the criterion on screen with one deliberate click", async () => {
   fixture.actor = "alice";
   fixture.failure = "";

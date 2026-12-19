@@ -412,13 +412,13 @@ export const NotificationRule = Schema.Struct({
 });
 export type NotificationRule = typeof NotificationRule.Type;
 export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.project.products");
-export const FactoryProducts = Schema.Literals(["web", "phone", "both"]);
+export const FactoryProducts = Schema.Literals(["web", "phone", "both", "other"]);
 export type FactoryProducts = typeof FactoryProducts.Type;
 
 export const PROJECT_CHECKS = TrimmedNonEmptyString.make("factory.project-checks");
-export const FactoryCheckScript = Schema.Literals(["test", "lint", "typecheck"]);
+export const projectScripts = ["test", "check", "lint", "build", "typecheck"] as const;
+export const FactoryCheckScript = Schema.Literals(projectScripts);
 export type FactoryCheckScript = typeof FactoryCheckScript.Type;
-export const projectScripts = ["test", "lint", "typecheck"] as const;
 export const projectCommand = (script: FactoryCheckScript) =>
   script === "test" ? "npm test" : "npm run " + script;
 export const FACTORY_BUILDER_MODEL_PLUGIN = TrimmedNonEmptyString.make("factory.builder.model");

@@ -15,7 +15,16 @@ export function projectChecks(roster: FactoryRolesListProjectMembersResult) {
   const phoneConfigured =
     phones.length > 0 && phones.every((p) => roster.mobileVerifiers?.[p] === null);
   const phoneReady = phoneConfigured && phones.every((p) => roster.phoneChecks?.[p] === null);
-  return { choice, web, phone, phoneConfigured, phoneReady, phones };
+  return {
+    choice,
+    web,
+    phone,
+    other: choice === "other",
+    commandsReady: setup?.projectCommandsReady === true,
+    phoneConfigured,
+    phoneReady,
+    phones,
+  };
 }
 
 export function phoneCheckMessage(code: string, gt: ReturnType<typeof useGT>) {

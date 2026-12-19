@@ -73,6 +73,7 @@ type StarterSetup = Readiness & ReturnType<typeof projectChecks>;
 function setupAnchor(setup: StarterSetup) {
   if (!setup.repository || !setup.worktree) return "factory-repository";
   if (!setup.choice) return "factory-products";
+  if (setup.other) return "factory-project-checks";
   return setup.phone && !setup.phoneReady ? "factory-phone-verifier" : "factory-web-verifier";
 }
 
@@ -91,6 +92,8 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
   if (!setup.choice) return gt`Choose what this project makes in project setup.`;
+  if (setup.other && !setup.commandsReady)
+    return gt`Ask a project owner to choose a project command.`;
   if (setup.phone && !setup.phoneReady)
     return gt`Set up the phone check in project setup before publishing.`;
   if (!setup.web) return null;
@@ -587,9 +590,11 @@ export function IntakeStarter({
       >
         <h2 className="text-lg font-semibold">{gt`Recommended workflow for PM requests`}</h2>
         <p>
-          {setup?.phone
-            ? gt`Build the approved change, run the checks in the brief, then ask a project owner to approve delivery.`
-            : gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}
+          {setup?.other
+            ? gt`Factory runs the project’s commands. A person judges the criteria.`
+            : setup?.phone
+              ? gt`Build the approved change, run the checks in the brief, then ask a project owner to approve delivery.`
+              : gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}
         </p>
         {review === "conflict" ? (
           <p

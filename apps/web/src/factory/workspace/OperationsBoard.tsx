@@ -167,6 +167,8 @@ function verificationLabel(operation: Ticket["operation"] | undefined, gt: Trans
     case null:
     case undefined:
       return null;
+    case "project_checks_passed":
+      return gt`Project checks passed`;
     case "verified":
       return gt`Verified build`;
     case "pending":
