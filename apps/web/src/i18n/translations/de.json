@@ -27886,5 +27886,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "Die zweite Prüfung konnte nicht starten. Es wurde nichts berechnet.",
-  "67f611f4927600bb": "Die Prüfungen der Tickets konnten diesem Build nicht zugeordnet werden."
+  "67f611f4927600bb": "Die Prüfungen der Tickets konnten diesem Build nicht zugeordnet werden.",
+  "76739958eba81171": [
+    "Warte mit der Änderung der zweiten Prüfung, bis jede dieser Funktionen fertiggestellt oder gestoppt wurde. ",
+    ["features"]
+  ]
 }

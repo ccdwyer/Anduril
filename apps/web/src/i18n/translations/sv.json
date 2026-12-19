@@ -27584,5 +27584,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "Den andra granskningen kunde inte starta. Ingen avgift togs ut.",
-  "67f611f4927600bb": "Det gick inte att koppla ärendenas granskningar till det här bygget."
+  "67f611f4927600bb": "Det gick inte att koppla ärendenas granskningar till det här bygget.",
+  "76739958eba81171": [
+    "Vänta tills arbetet med var och en av dessa funktioner har slutförts eller stoppats innan du ändrar den andra granskningen. ",
+    ["features"]
+  ]
 }

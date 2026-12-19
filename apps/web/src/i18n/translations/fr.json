@@ -27922,5 +27922,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "La seconde revue n’a pas pu démarrer. Aucun montant n’a été facturé.",
-  "67f611f4927600bb": "Impossible d’associer les revues des tickets à cette compilation."
+  "67f611f4927600bb": "Impossible d’associer les revues des tickets à cette compilation.",
+  "76739958eba81171": [
+    "Avant de modifier le second examen, attendez que chacune de ces fonctionnalités soit terminée ou arrêtée. ",
+    ["features"]
+  ]
 }

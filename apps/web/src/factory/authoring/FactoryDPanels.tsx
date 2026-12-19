@@ -623,6 +623,8 @@ function ActorAuthoring(
     refreshAuthoring();
     if (AsyncResult.isFailure(result)) {
       const failure = Cause.squash(result.cause);
+      if (isAuthoringError(failure) && failure.pendingReviewRequests?.length)
+        return gt`Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ${{ requests: failure.pendingReviewRequests.join(", ") }}`;
       if (
         failure &&
         typeof failure === "object" &&

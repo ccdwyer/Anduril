@@ -29528,5 +29528,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "Nie udało się rozpocząć drugiej recenzji. Nie naliczono opłaty.",
-  "67f611f4927600bb": "Nie udało się powiązać recenzji zgłoszeń z tą kompilacją."
+  "67f611f4927600bb": "Nie udało się powiązać recenzji zgłoszeń z tą kompilacją.",
+  "76739958eba81171": [
+    "Zanim zmienisz drugą weryfikację, poczekaj na zakończenie lub zatrzymanie prac nad każdą z tych funkcji. ",
+    ["features"]
+  ]
 }

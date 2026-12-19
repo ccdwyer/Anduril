@@ -296,6 +296,10 @@ export async function publishSecondReview(
     const error = AsyncResult.isFailure(outcome.result)
       ? Cause.squash(outcome.result.cause)
       : undefined;
+    if (isAuthoringError(error) && error.runningFeatures?.length)
+      throw new Error(
+        gt`Wait until each of these features finishes or is stopped before changing the second review. ${{ features: error.runningFeatures.map((f) => f.title).join(", ") }}`,
+      );
     if (isAuthoringError(error) && error.pendingReviewRequests?.length) {
       throw new Error(
         gt`Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ${{ requests: error.pendingReviewRequests.join(", ") }}`,

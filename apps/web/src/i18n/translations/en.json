@@ -27396,5 +27396,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "The second review could not start. Nothing was charged.",
-  "67f611f4927600bb": "The ticket reviews could not be matched to this build."
+  "67f611f4927600bb": "The ticket reviews could not be matched to this build.",
+  "76739958eba81171": [
+    "Wait until each of these features finishes or is stopped before changing the second review. ",
+    ["features"]
+  ]
 }

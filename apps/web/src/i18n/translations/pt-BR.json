@@ -27851,5 +27851,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "Não foi possível iniciar a segunda revisão. Nada foi cobrado.",
-  "67f611f4927600bb": "Não foi possível associar as revisões dos tíquetes a esta compilação."
+  "67f611f4927600bb": "Não foi possível associar as revisões dos tíquetes a esta compilação.",
+  "76739958eba81171": [
+    "Antes de alterar a segunda revisão, aguarde até que cada uma destas funcionalidades seja concluída ou interrompida. ",
+    ["features"]
+  ]
 }

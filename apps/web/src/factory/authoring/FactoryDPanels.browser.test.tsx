@@ -307,6 +307,15 @@ it("reloads the inactive version cached by History when it becomes the active gr
   queryTracker.responses.set("definitions", list(revised));
   queryTracker.responses.set("record:1", { record: record(original, false) });
   queryTracker.responses.set("record:2", { record: record(revised, true) });
+  rollback.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new FactoryAuthoringError({
+        reason: "active_version_conflict",
+        message: "server message",
+        pendingReviewRequests: ["Checkout banner"],
+      }),
+    ),
+  );
   for (const key of ["first", "second"])
     rollback.mockResolvedValueOnce(
       AsyncResult.fail(
@@ -354,6 +363,10 @@ it("reloads the inactive version cached by History when it becomes the active gr
     await userEvent.fill(screen.getByLabelText("Reason for rollback"), "Restore intake");
     const dialogs = confirmDialogsFor(window);
     using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
+    await userEvent.click(screen.getByTestId("workflow-history-rollback"));
+    await expect
+      .element(screen.getByText(/Wait until these builds reach approval.*Checkout banner/))
+      .toBeVisible();
     for (const answer of [false, true]) {
       await userEvent.click(screen.getByTestId("workflow-history-rollback"));
       await vi.waitFor(() =>
@@ -368,7 +381,7 @@ it("reloads the inactive version cached by History when it becomes the active gr
       if (!answer)
         await expect.element(screen.getByTestId("workflow-history-rollback")).toBeEnabled();
     }
-    await vi.waitFor(() => expect(rollback).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(rollback).toHaveBeenCalledTimes(4));
     expect(rollback).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),

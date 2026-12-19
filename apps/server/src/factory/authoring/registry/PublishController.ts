@@ -227,6 +227,7 @@ const make = Effect.gen(function* () {
     session: DRpcSession,
     definition: WorkflowDefinitionV1,
     confirmedFeatures: readonly string[] | undefined,
+    reviewSwitch = false,
   ) {
     const db = Option.orElse(
       yield* Effect.serviceOption(SqlClient.SqlClient),
@@ -235,6 +236,14 @@ const make = Effect.gen(function* () {
     if (Option.isSome(db)) {
       const affected = yield* runningFeatures(db.value, definition);
       if (affected.length) {
+        if (reviewSwitch)
+          return yield* new FactoryAuthoringError({
+            reason: "running_features",
+            runningFeatures: affected,
+            message:
+              "Wait until each of these features finishes or is stopped before changing the second review. " +
+              affected.map((f) => f.title).join(", "),
+          });
         const current = yield* acl.getCallerEditorAccess(session, definition.projectId);
         if (!current.roles.includes("owner"))
           return yield* new FactoryAuthoringError({
@@ -613,7 +622,12 @@ const make = Effect.gen(function* () {
             });
           if (input.reviewStarterVersion) yield* assertChatsReady(draft.definition);
         }
-        yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
+        yield* checkFeatures(
+          session,
+          draft.definition,
+          input.confirmedFeatures,
+          input.reviewStarterVersion !== undefined,
+        );
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,

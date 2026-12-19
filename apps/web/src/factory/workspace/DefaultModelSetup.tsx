@@ -271,10 +271,9 @@ function SecondReviewSetup({
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Action failed`);
-    } finally {
-      setBusy(false);
-      refresh();
     }
+    setBusy(false);
+    refresh();
   };
   return (
     <div className="mt-2 flex min-w-0 flex-col items-start gap-1 border-t pt-2">

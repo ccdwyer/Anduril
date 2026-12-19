@@ -2170,6 +2170,8 @@ it.live("runs an isolated second review with the pinned model", ({ task }) =>
     const change = { ...off.publish, reviewStarterVersion: 1 };
     const blocked = yield* Effect.flip(admin["factory.authoring.publishDraft"](change));
     assert.include(blocked.message, "Add a checkout banner");
+    // Restart the paused review only after the independent verifier has released its lease.
+    yield* waitForCommit(server.home, "verification", original.manifest.candidateId);
     NodeFS.unlinkSync(pause);
     const restarted = yield* server.restart();
     const { client: pm } = yield* connect(restarted, actorId);
@@ -6611,6 +6613,42 @@ it.live("does not send a paid child twice after losing its provider acceptance r
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+it.live(
+  "refuses to remove or replace the pinned reviewer while a feature has tickets left",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { admin, submit } = yield* setup("feature-opinion", task.meta);
+      yield* admin["factory.org.setBudgetCap"]({
+        projectId,
+        scopeKind: "project",
+        scopeId: TrimmedNonEmptyString.make(projectId),
+        cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(1) },
+      });
+      yield* submit("Secure checkout");
+      const feature = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map((r) => r.operations?.[0]?.feature),
+        Effect.repeat({
+          until: (f) => !!f?.tickets.some((t) => t.state === "budget"),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board has no stream for ticket budget changes.
+          schedule: Schedule.spaced("500 millis"),
+          times: 100,
+        }),
+      );
+      assert.isDefined(feature);
+      for (const pin of [null, { model: "claude-sonnet-4-6", effort: "high" }]) {
+        const draft = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin });
+        const blocked = yield* Effect.flip(
+          admin["factory.authoring.publishDraft"]({ ...draft.publish, reviewStarterVersion: 1 }),
+        );
+        assert.include(blocked.message, "Checkout title");
+        assert.include(blocked.message, "finishes or is stopped");
+      }
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live("reserves the last feature turn once even for independent tickets", ({ task }) =>
   Effect.gen(function* () {
     const { admin, server, submit, requestId } = yield* setup("feature-budget", task.meta);
@@ -6639,6 +6677,20 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
       progress?.tickets.some((t) => t.state === "budget"),
       JSON.stringify(progress),
     );
+    const on = yield* prepareStarterChange(admin, [], {
+      baseVersion: 2,
+      pin: { model: "claude-opus-5-5", effort: "high" },
+    });
+    const reviewChange = { ...on.publish, reviewStarterVersion: 1 };
+    const blocked = yield* Effect.flip(admin["factory.authoring.publishDraft"](reviewChange));
+    assert.include(blocked.message, "Checkout title");
+    assert.include(blocked.message, "finishes or is stopped");
+    if (blocked._tag !== "FactoryAuthoringError") return assert.fail(blocked.message);
+    const confirmedFeatures = blocked.runningFeatures!.map((feature) => feature.key);
+    const stillBlocked = yield* Effect.flip(
+      admin["factory.authoring.publishDraft"]({ ...reviewChange, confirmedFeatures }),
+    );
+    assert.include(stillBlocked.message, "finishes or is stopped");
     assert.lengthOf(server.providerReceipts(), 1);
     yield* admin["factory.steering.setControl"]({
       mode: "drain",
@@ -6691,6 +6743,8 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
     );
     assert.strictEqual(stopped.status, 204);
     yield* waitForCommit(server.home, "featureRetired", requestId);
+    const enabled = yield* client["factory.authoring.publishDraft"](reviewChange);
+    assert.strictEqual(enabled.published.definition.version, 3);
     assert.lengthOf(server.providerReceipts(), 1);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

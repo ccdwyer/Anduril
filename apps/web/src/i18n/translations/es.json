@@ -27864,5 +27864,9 @@
     ["requests"]
   ],
   "d9dd6d1ff84bebf7": "No se pudo iniciar la segunda revisión. No se cobró nada.",
-  "67f611f4927600bb": "No se pudieron asociar las revisiones de los tickets a esta compilación."
+  "67f611f4927600bb": "No se pudieron asociar las revisiones de los tickets a esta compilación.",
+  "76739958eba81171": [
+    "Espera a que cada una de estas funciones termine o se detenga antes de cambiar la segunda revisión. ",
+    ["features"]
+  ]
 }
