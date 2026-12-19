@@ -14,7 +14,7 @@ import { saveModelPrice } from "./connectionRpc";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 type Choice = NonNullable<Setup["modelChoices"]>[number];
-type Props = { environmentId: EnvironmentId; refresh: () => void };
+type Props = { environmentId: EnvironmentId; refresh: (saved?: boolean) => void };
 const keyOf = (choice: Choice) => JSON.stringify([choice.providerFamily, choice.model]);
 
 export function ModelPriceSetup({ setup, ...props }: Props & { setup: Setup }) {
@@ -73,6 +73,7 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
   const save = async (remove: boolean) => {
     if (status === "saving") return;
     setStatus("saving");
+    let saved = false;
     try {
       const result = await saveModelPrice(registry, environmentId, {
         providerFamily,
@@ -87,11 +88,12 @@ function PriceForm({ choice, environmentId, refresh }: Props & { choice: Choice 
               outputUsdPer1M: Number(output),
             },
       });
-      setStatus(AsyncResult.isSuccess(result) && result.value.saved ? "saved" : "failed");
+      saved = AsyncResult.isSuccess(result) && !!result.value.saved;
     } catch {
-      setStatus("failed");
+      // The refreshed settings show whether the price was saved.
     }
-    refresh();
+    setStatus(saved ? "saved" : "failed");
+    refresh(saved);
   };
   return (
     <fieldset disabled={status === "saving"} className="flex min-w-0 flex-col gap-2">

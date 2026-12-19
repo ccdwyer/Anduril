@@ -165,7 +165,17 @@ it.each([
 it("preserves an edited binding after the effective push target is refused", async () => {
   prepare();
   state.setup = { ...state.setup, status: "configured", expectedUpdatedAtMs: 17 };
-  state.save.mockResolvedValueOnce(
+  const pending = Promise.withResolvers<unknown>();
+  state.save.mockReturnValueOnce(pending.promise);
+  await using screen = await render(<RepositorySetup {...props} />);
+  await userEvent.fill(screen.getByLabelText("Repository"), "other/app");
+  await userEvent.fill(screen.getByLabelText("Base branch"), "release");
+  await userEvent.fill(screen.getByLabelText("Folder for build copies"), "/dev/staging");
+  const save = screen.getByRole("button", { name: "Use this repository" });
+  save.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(save).toBeDisabled();
+  pending.resolve(
     AsyncResult.failure(
       Cause.fail(
         new FactoryPluginError({
@@ -176,11 +186,8 @@ it("preserves an edited binding after the effective push target is refused", asy
       ),
     ),
   );
-  await using screen = await render(<RepositorySetup {...props} />);
-  await userEvent.fill(screen.getByLabelText("Repository"), "other/app");
-  await userEvent.fill(screen.getByLabelText("Base branch"), "release");
-  await userEvent.fill(screen.getByLabelText("Folder for build copies"), "/dev/staging");
-  await userEvent.click(screen.getByRole("button", { name: "Use this repository" }));
+  await expect.element(save).toBeEnabled();
+  expect(document.activeElement).toBe(save.element());
   expect(state.save.mock.calls[0]?.[2]).toMatchObject({
     expectedUpdatedAtMs: 17,
     config: { ...config, repo: "other/app", baseBranch: "release", worktreeRoot: "/dev/staging" },
