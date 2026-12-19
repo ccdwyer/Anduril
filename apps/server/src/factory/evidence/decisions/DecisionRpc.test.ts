@@ -113,6 +113,7 @@ it.effect(
             decisionId,
             action: "approve",
             seenBinding: binding,
+            projectJudgment: { candidateId: "candidate", criterionIds: ["one"] },
             rationale: "Agent attempt",
             alternativesConsidered: [],
           },

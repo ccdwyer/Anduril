@@ -19,7 +19,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../config.ts";
-import { recoverChecks, nextCheck } from "./ProjectChecks.ts";
+import { projectPlan, commandName } from "../execution/ProjectJudgment.ts";
+import { recoverChecks, nextCheck, runProjectCheck } from "./ProjectChecks.ts";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
@@ -32,6 +33,7 @@ import { raiseOperatorAlertLogged } from "../notifications/OperatorAlerts.ts";
 import { bugfixProofOutcome, proveCandidateBugfix } from "./BugfixProof.ts";
 import { recordTerminalRunOutcome } from "../org/budgets/RunOutcomeRecorder.ts";
 
+const encodeResults = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const BUILD_FAILURE_CAUSES = new Set<string>([
   "restore_failed",
   "registry_auth",
@@ -248,6 +250,50 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
         Effect.forever,
         Effect.orElseSucceed(() => "lost" as const),
       );
+      const plan = yield* projectPlan(sql, candidate, intentRevision);
+      if (plan === null)
+        return yield* finish("blocked", "The base or request changed. Start a new request.");
+      if (plan) {
+        const results = yield* Effect.raceFirst(
+          Effect.forEach(plan.commands, ({ script, text }) =>
+            runProjectCheck(
+              undefined,
+              candidate.workspacePath,
+              candidate.baseSha,
+              { script, head: candidate.headSha },
+              { requiredCommand: text },
+            ).pipe(
+              Effect.map(({ status, changed }) => ({
+                command: commandName(script),
+                status,
+                changed,
+              })),
+            ),
+          ),
+          keepLease,
+        );
+        if (results === "lost") return yield* lostLease;
+        const failed = results.find((c) => c.status !== "passed");
+        const encoded = encodeResults(results);
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            if (!(yield* leases.verifyActiveFence(lease)).valid) return yield* lostLease;
+            if (!(yield* current)) return yield* finish("superseded", "candidate_changed");
+            const status = yield* finish(
+              failed ? "blocked" : "project_checks_passed",
+              failed
+                ? "Project check did not pass: " + failed.command + " (" + failed.status + ")."
+                : "Project checks passed: " +
+                    results.map((c) => c.command).join(", ") +
+                    ". Judge each criterion before approving.",
+            );
+            if (status !== "superseded")
+              yield* sql`INSERT OR REPLACE INTO factory_project_results(candidate_id,head,build_id,revision,commands)
+            VALUES(${candidate.candidateId},${candidate.headSha},${candidate.buildId},${intentRevision},${encoded})`;
+            return status;
+          }),
+        );
+      }
       // A bug ticket's fix then runs its own tests on the base and head commits, after the verifiers
       // so heavy builds never overlap. Its commands carry their own time limits.
       const raced = yield* Effect.raceFirst(

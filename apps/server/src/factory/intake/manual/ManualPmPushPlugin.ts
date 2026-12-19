@@ -30,6 +30,7 @@ import {
 } from "../../workflows/WorkflowStarterPort.ts";
 
 import { DEFAULT_WORKFLOW_NAME, IntakeStorePort } from "../core/IntakeStorePort.ts";
+import { admitProjectChecks } from "../../execution/ProjectJudgment.ts";
 import { isolationProblem } from "../../verification/CandidateIsolation.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
@@ -510,12 +511,31 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
       }
       const targets: readonly string[] = input.targetPlatforms;
       const { needsRepository, needsVerification } = requirements;
-      const needsWebVerifier = needsVerification && targets.includes("web");
+
       const needsMobileVerifier =
         needsVerification && mobilePlatforms.some((platform) => targets.includes(platform));
       const binding = needsRepository
         ? yield* resolveServerProjectWorkspaceBinding(input.projectId, sql)
         : null;
+      const projectOnly =
+        needsVerification &&
+        !needsMobileVerifier &&
+        approval &&
+        input.requestId &&
+        Option.isSome(sql) &&
+        binding?.repoPath &&
+        binding.baseBranch
+          ? yield* admitProjectChecks(
+              sql.value,
+              input.projectId,
+              input.requestId,
+              approval.intentRevision,
+              approval.criteriaHash,
+              binding.repoPath,
+              binding.baseBranch,
+            )
+          : false;
+      const needsWebVerifier = needsVerification && targets.includes("web") && !projectOnly;
       const normalized = normalizeManualPmPush(input, nowMs);
       // Include the pin in the existing payload fingerprint so a retry cannot adopt a newer spec.
       const redacted = redactor.redactEvent(

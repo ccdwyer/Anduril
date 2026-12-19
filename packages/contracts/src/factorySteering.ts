@@ -247,6 +247,12 @@ export const SteeringDecide = Schema.Struct({
   action: SteeringDecisionAction,
   /** The binding the actor was shown; it must still be the card's. */
   seenBinding: SteeringDecisionBinding,
+  projectJudgment: Schema.optionalKey(
+    Schema.Struct({
+      candidateId: Schema.String,
+      criterionIds: Schema.Array(Schema.String),
+    }),
+  ),
   rationale: Schema.String,
   alternativesConsidered: Schema.Array(Schema.String),
 });

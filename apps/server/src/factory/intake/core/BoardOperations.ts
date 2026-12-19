@@ -208,7 +208,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         instr(d.decision_id,'gate:' || c.interpreted_run_id || ':')=1
         AND (c.pm_thread_id IS NULL OR json_extract(d.card_json,'$.sourceThreadId')=c.pm_thread_id)
         AND CASE WHEN ${release} THEN json_extract(d.card_json,'$.stepId')='step:review'
-          AND ${currentBuild} AND j.status='verified' ELSE TRUE END
+          AND ${currentBuild} AND j.status IN ('verified','project_checks_passed') ELSE TRUE END
       ))
     END`;
   const bound = tables.some((row) => row.name === "factory_request_project_map")
@@ -309,7 +309,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           AND c.intent_revision=${revision} AND ${currentBuild} AND c.pr_head_sha=m.head_sha
         THEN 'pr_' || c.repair_reason ELSE c.status END AS execution,
       CASE WHEN m.candidate_id IS NOT NULL AND (c.intent_revision<>${revision} OR NOT ${currentBuild}
-        OR (j.status='verified' AND c.status IN ('superseded','failed','cancelled','timed_out','budget_exceeded')))
+        OR (j.status IN ('verified','project_checks_passed') AND c.status IN ('superseded','failed','cancelled','timed_out','budget_exceeded')))
         THEN 'superseded' ELSE j.status END AS verification,
       CASE WHEN j.status='verified' AND ${currentBuild} AND c.intent_revision=${revision}
         AND o.dispatched_run_id=c.outer_run_id THEN ${approvalVerifierRefused(sql)}

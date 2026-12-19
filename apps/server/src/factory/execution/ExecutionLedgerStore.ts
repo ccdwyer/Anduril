@@ -1583,7 +1583,8 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             SELECT ${candidateId},j.key,CASE j.key WHEN 'test' THEN 'npm test' ELSE 'npm run '||j.key END,${headSha}
             FROM factory_plugin_project_bindings b, json_each(b.config_json) j
             WHERE b.project_id=${projectId} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1
-              AND b.requires_review=0 AND j.key IN ('test','lint','typecheck') AND j.type='true'`.pipe(
+              AND b.requires_review=0 AND j.key IN ('test','lint','typecheck') AND j.type='true'
+              AND NOT EXISTS(SELECT 1 FROM factory_project_admissions WHERE request_id=${requestId})`.pipe(
             Effect.ignore,
           );
           if (input.builtModes) {
