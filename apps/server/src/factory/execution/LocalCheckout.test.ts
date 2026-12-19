@@ -12,7 +12,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
-import { applyLocalCheckout } from "./LocalCheckout.ts";
+import { applyLocalCheckout, localCheckoutFolder } from "./LocalCheckout.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -84,6 +84,9 @@ it.each(["other", "none"])("finds the checkout when it is %s", async (kind) => {
   git("switch", "-q", "--detach");
   const other = NodePath.join(folder, "second");
   if (kind === "other") git("worktree", "add", "-q", other, "main");
+  expect(await localCheckoutFolder(target.repoPath, target.baseBranch)).toBe(
+    kind === "other" ? "second" : null,
+  );
   await applyLocalCheckout(target);
   expect(git("rev-parse", "main")).toBe(target.headSha);
   expect(git("rev-parse", "HEAD")).toBe(target.baseSha);
@@ -133,7 +136,11 @@ it.each([
     if (kind === "symlink") NodeFS.symlinkSync(folder, file("dir"));
   } else write(kind);
   const before = git("rev-parse", "main");
-  await expect(applyLocalCheckout(target)).rejects.toThrow();
+  const attempt = expect(applyLocalCheckout(target)).rejects;
+  if (kind === "case") await attempt.toThrow(/App.*app/);
+  else if (kind === "submodule") await attempt.toThrow(/in module\..*manually/);
+  else if (kind === "ADDED") await attempt.toThrow(/ADDED.*added/);
+  else await attempt.toThrow();
   expect(git("rev-parse", "main")).toBe(before);
   expect(NodeFS.existsSync(file("ran"))).toBe(false);
   expect(NodeFS.existsSync(NodePath.join(folder, "item"))).toBe(false);

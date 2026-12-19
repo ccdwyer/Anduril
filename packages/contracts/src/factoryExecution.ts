@@ -395,6 +395,8 @@ export const FactoryBugfixProofView = Schema.Struct({
 export type FactoryBugfixProofView = typeof FactoryBugfixProofView.Type;
 
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
+  /** A folder name, null for a closed branch, or omitted if the location is unknown. */
+  checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),
   manifest: FactoryExecutionCandidateManifestView,
   verification: Schema.optional(
     Schema.Struct({
