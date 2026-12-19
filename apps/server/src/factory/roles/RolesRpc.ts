@@ -288,6 +288,14 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => undefined));
       // Owners choose models and server administrators maintain their rates.
       const { defaultModel, modelChoices, defaultModelProblem, ...shared } = readiness;
+      const phoneChecksCommands: { android?: string; ios?: string } = {};
+      if (session.scopes.includes(AuthEnvironmentMaintainScope)) {
+        for (const platform of ["android", "ios"] as const) {
+          const command = server?.phoneChecksCommands?.[platform];
+          if (command && mobileVerifiers?.[platform] === "server")
+            phoneChecksCommands[platform] = command;
+        }
+      }
       const choosesModel =
         principal.rolesByProject[input.projectId]?.includes("owner") ||
         session.scopes.includes(AuthEnvironmentMaintainScope);
@@ -305,9 +313,7 @@ const make = Effect.gen(function* () {
           : {}),
         readiness: {
           ...shared,
-          ...(server?.phoneChecksCommands && session.scopes.includes(AuthEnvironmentMaintainScope)
-            ? { phoneChecksCommands: server.phoneChecksCommands }
-            : {}),
+          ...(Object.keys(phoneChecksCommands).length ? { phoneChecksCommands } : {}),
           ...((shared.webChecksOptIn || server?.webChecksSuppressed) &&
           server?.webChecksCommand &&
           session.scopes.includes(AuthEnvironmentMaintainScope)

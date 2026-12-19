@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthSessionId,
   type AuthClientSession,
@@ -86,6 +87,36 @@ const makeTestLayer = (
   );
   return Layer.mergeAll(sqlite, roles, guard, bridge, rpc);
 };
+
+it.effect("only shows phone restart commands to sessions that can maintain the server", () => {
+  const actorId = SteeringAuthorId.make("operator");
+  const subject = "first-person";
+  const commands = { android: "anduril up --android-checks --base-dir /private/home" };
+  const config = Layer.effect(
+    ServerConfig,
+    Effect.gen(function* () {
+      return { ...(yield* ServerConfig), phoneChecksCommands: commands };
+    }),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-roles-phone-" })));
+  return Effect.gen(function* () {
+    const rpc = yield* RolesRpc.RolesRpc;
+    const input = { projectId: ProjectId.make("alpha"), readinessFor: actorId };
+    const session = { subject, scopes: [AuthOrchestrationOperateScope] };
+    const limited = yield* rpc.listProjectMembers(input, session);
+    assert.isDefined(limited.readiness);
+    assert.notProperty(limited.readiness, "phoneChecksCommands");
+    assert.notInclude(JSON.stringify(limited), "/private/home");
+    const admin = yield* rpc.listProjectMembers(input, {
+      subject,
+      scopes: [...session.scopes, AuthEnvironmentMaintainScope],
+    });
+    assert.deepStrictEqual(admin.readiness?.phoneChecksCommands, commands);
+  }).pipe(
+    Effect.provide(makeTestLayer(undefined, { subject, actorId }).pipe(Layer.provideMerge(config))),
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+    Effect.provide(NodeServices.layer),
+  );
+});
 
 it.effect("directs a paired first operator to SSO before requesting an invitation", () =>
   Effect.gen(function* () {
