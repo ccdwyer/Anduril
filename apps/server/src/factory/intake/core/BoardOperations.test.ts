@@ -11,6 +11,9 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeFakeWorkflowDefinitionStore } from "../../authoring/fakes/FakeAuthoringPorts.ts";
+import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
+import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
+import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
 import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
 import { IntakeStorePort } from "./IntakeStorePort.ts";
@@ -390,6 +393,59 @@ it.effect("counts only the current verified release card and removes its owner o
     );
     assert.strictEqual(missing?.stoppedStartAction, "resubmit");
     assert.isUndefined(missing?.restoreWorkflow);
+    yield* runFactoryEvidenceMigrations();
+    yield* runFactoryIdeationMigrations();
+    const frozen = JSON.stringify([
+      {
+        criterionId: "checkout",
+        expectedObservations: ["Checkout is visible"],
+        platform: "web",
+        setup: "Open the candidate",
+        stepId: "build",
+        steps: ["Open the cart"],
+        title: "Checkout",
+      },
+    ]);
+    const criteriaHash = sha256Hex(frozen);
+    const result = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='prior'`;
+          yield* sql`INSERT INTO factory_ideation_sessions
+      (session_id,project_id,request_id,owner_actor_id,stage,created_at_ms,updated_at_ms,frozen_criteria_json,frozen_criteria_sha256)
+      VALUES ('session','alpha','root','alice','ready_for_build',1,1,${frozen},${criteriaHash})`;
+          yield* sql`INSERT INTO factory_evidence_criteria
+      (criterion_id,request_id,intent_revision,platform,title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES ('checkout','root',0,'web','Checkout','Checkout is visible',${sha256Hex("Checkout is visible")},'["build"]',1)`;
+          yield* sql`UPDATE factory_execution_correlations SET workflow_id='build',pm_actor_id='alice',spec_id='session',criteria_hash=${criteriaHash}`;
+          yield* sql`UPDATE factory_intake_outbox SET payload_json=${JSON.stringify({ projectId: "alpha", requestId: "root", pmThreadId: "root", pmActorId: "alice", specId: "session", criteriaHash, intentRevision: 0, defaultWorkflowSha: saved.canonicalSha256, defaultWorkflowVersion: 1 })}`;
+          yield* sql`UPDATE factory_feature_runs SET plan_json='[{"id":"one"}]',progress_json='[{"id":"one","title":"One","state":"verified","revision":1}]'`;
+          yield* sql`UPDATE factory_feature_children SET status='dispatched',run_id='child-run'`;
+          yield* sql`UPDATE factory_workflow_starter_runs SET status='completed' WHERE run_id='child-run'`;
+          const [operation] = yield* readBoardOperations(
+            sql,
+            projectId,
+            [item],
+            undefined,
+            approvalRoles,
+            () => Effect.succeedSome(active),
+            () => Effect.succeedSome(saved),
+          ).pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+            ),
+          );
+          assert.deepInclude(operation, {
+            stoppedStartAction: "resubmit",
+            restoreWorkflow: "owner",
+            restartable: null,
+          });
+          return yield* Effect.fail("rollback fixture" as const);
+        }),
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(result, "rollback fixture");
     yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='child-run'`;
     yield* sql`DELETE FROM factory_feature_runs`;
     yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,workflow_version=NULL,interpreted_run_id='run'`;

@@ -1,5 +1,5 @@
 import {
-  canRetryFeatureParent,
+  featureParentRecovery,
   rebuildOptions,
   requestRebuild,
 } from "../../features/FeatureRecovery.ts";
@@ -772,12 +772,12 @@ const make = Effect.gen(function* () {
             if (
               live &&
               (!principal ||
-                !(yield* canRetryFeatureParent(
+                (yield* featureParentRecovery(
                   db,
                   input.projectId,
                   input.workItemId,
                   Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
-                )))
+                )) !== "retry")
             )
               return yield* refuse("Check the feature on the Board before trying again.");
           }

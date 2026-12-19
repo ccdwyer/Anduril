@@ -7148,6 +7148,7 @@ it.live.each(["before", "after"] as const)(
         client["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
           Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)),
         );
+      let currentOwner = admin;
       const restart = { projectId, workItemId };
       const stopped = yield* board(admin).pipe(
         Effect.repeat({
@@ -7214,6 +7215,17 @@ it.live.each(["before", "after"] as const)(
           "UPDATE factory_dispatch_outbox AS d SET settled_at_ms=(SELECT settled_at_ms FROM settlements s WHERE d.dispatch_id=s.dispatch_id)",
         );
         yield* publishVersion(admin, published.definition, 2);
+        assert.deepInclude(yield* board(admin), {
+          stoppedStartAction: "resubmit",
+          restoreWorkflow: "owner",
+        });
+        assert.deepInclude(yield* board(pm), {
+          stoppedStartAction: "resubmit",
+          restoreWorkflow: "ask",
+        });
+        db.exec("UPDATE factory_dispatch_outbox SET debit_pending=1");
+        assert.isUndefined((yield* board(admin))?.stoppedStartAction);
+        db.exec("UPDATE factory_dispatch_outbox SET debit_pending=0");
         yield* refused;
         yield* admin["factory.authoring.rollbackVersion"]({
           projectId,
@@ -7222,10 +7234,34 @@ it.live.each(["before", "after"] as const)(
           targetVersion: 1,
           reason: "Restore the approved version",
         });
+        assert.deepInclude(yield* board(admin), {
+          restartable: "start",
+          stoppedStartAction: "retry",
+        });
+        const checkBlocked = Effect.fn("test.checkBlocked")(function* (client: typeof admin) {
+          const error = yield* Effect.flip(client["factory.intake.restartWorkItem"](restart));
+          assert.strictEqual(error._tag, "FactoryIntakeError");
+          const op = yield* board(client);
+          assert.isNull(op?.restartable);
+          assert.isUndefined(op?.stoppedStartAction);
+          assert.deepEqual(
+            db
+              .prepare("SELECT attempts FROM factory_intake_outbox WHERE work_item_id=?")
+              .get(workItemId)?.attempts,
+            5,
+          );
+        });
+        yield* admin["factory.steering.setControl"]({ mode: "freeze", reason: "Hold new builds" });
+        yield* checkBlocked(admin);
+        yield* admin["factory.steering.setControl"]({ mode: "open", reason: "Resume builds" });
+        const off = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
+        yield* checkBlocked((yield* connect(off, owner)).client);
+        const on = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" });
+        currentOwner = (yield* connect(on, owner)).client;
       }
       const attempts = yield* Effect.forEach(
         [1, 2],
-        () => Effect.result(admin["factory.intake.restartWorkItem"](restart)),
+        () => Effect.result(currentOwner["factory.intake.restartWorkItem"](restart)),
         { concurrency: "unbounded" },
       );
       assert.sameMembers(
@@ -7233,7 +7269,7 @@ it.live.each(["before", "after"] as const)(
         ["Success", "Failure"],
       );
       if (before) {
-        const revived = yield* board(admin).pipe(
+        const revived = yield* board(currentOwner).pipe(
           Effect.repeat({
             until: (o) => !!o?.feature?.canRebuild,
             // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No stream reports rebuild availability.
@@ -7242,10 +7278,10 @@ it.live.each(["before", "after"] as const)(
           }),
         );
         assert.isTrue(revived?.feature?.canRebuild);
-        yield* admin["factory.intake.restartWorkItem"](rebuild);
+        yield* currentOwner["factory.intake.restartWorkItem"](rebuild);
       }
       yield* waitForCommit(server.home, "intake", workItemId);
-      assert.strictEqual((yield* board(admin))?.intake, "dispatched");
+      assert.strictEqual((yield* board(currentOwner))?.intake, "dispatched");
       assert.deepEqual(identity(), original);
       assert.deepEqual(
         server
@@ -7255,7 +7291,8 @@ it.live.each(["before", "after"] as const)(
         before ? ["A", "C", "C"] : ["A", "B", "C"],
       );
       assert.strictEqual(
-        (yield* admin["factory.execution.getCorrelation"]({ requestId })).correlation.outerRunId,
+        (yield* currentOwner["factory.execution.getCorrelation"]({ requestId })).correlation
+          .outerRunId,
         original.active_run_id,
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
