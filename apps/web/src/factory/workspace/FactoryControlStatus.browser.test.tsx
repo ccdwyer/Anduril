@@ -58,6 +58,20 @@ it("shows nothing to people who cannot change an open factory", async () => {
   expect(screen.container.textContent).toBe("");
 });
 
+it("hides only idle controls when Board tools are closed", async () => {
+  fresh({ ...open, canSet: true, canLift: true });
+  await using screen = await render(<FactoryControlStatus environmentId={env} hideOpen />);
+  expect(screen.container.textContent).toBe("");
+  for (const mode of ["drain", "freeze"] as const) {
+    state.control = { ...current(), mode, reason: "Paused for maintenance" };
+    await screen.rerender(<FactoryControlStatus environmentId={env} hideOpen />);
+    await expect.element(screen.getByRole("button", { name: "Resume" })).toBeVisible();
+    expect(screen.container.textContent).toContain(
+      mode === "freeze" ? "Factory frozen" : "New requests paused",
+    );
+  }
+});
+
 it("tells everyone a stop is in force, who set it and who can lift it, read-only", async () => {
   fresh({
     ...open,

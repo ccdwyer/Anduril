@@ -3736,6 +3736,16 @@
   "479dd94fc326eb82": "Freigabe und Projektzugriff werden geprüft…",
   "53146d06b340e30c": "Dein Factory-Konto konnte nicht bestätigt werden. Aktualisiere die Ansicht, um den Zugriff zu prüfen.",
   "1b818dd3077e563a": "Bitte einen Projekteigentümer um Zugriff auf die Auftragseingabe.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": [["more"], " weitere"],
+        "other": [["more"], " weitere"]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "Weitere Factory-Tools",
   "7f3a13d788af05d3": "Team und Einstellungen",
   "b98104483d196d8d": "Du kannst einen Entwurf schreiben. Bitte einen Projektinhaber um die Berechtigung, Arbeit einzureichen.",
@@ -4742,6 +4752,7 @@
   "2b7d31f27255f001": "Zeitüberschreitung",
   "bad631e30269beeb": "mit übergeordnetem Lauf abbrechen",
   "f9ca5fe28e3584e9": "Keine Limits festgelegt",
+  "4ac15787def5899e": "Ziel für Benachrichtigungen auswählen",
   "a87093e1a321f6c6": "Einige Warnungen wurden nicht zugestellt",
   "206b6009cc75e8e6": "Warnungen erreichen niemanden",
   "801cc839d88fbdf0": [
@@ -4751,7 +4762,6 @@
   ],
   "2d6267c6e65d3390": "Budgetüberschreitungen und blockierte Verifizierungen erreichen niemanden. Füge eine aktive Regel „Fehlgeschlagen oder über Budget“ ohne Filter und mit einem funktionierenden Ziel hinzu.",
   "63a897893f1c2cf6": "Benachrichtigungseinstellungen öffnen",
-  "3286f20057d83448": "Benachrichtigungen einrichten",
   "00c00b281e46263d": ["Blockierter Befehl eskaliert um ", ["time"], ". Prüfe ihn im Chat."],
   "b8b88bbf0b793e1a": [
     "Die Arbeit wurde nach einem Stopp fortgesetzt. Eskaliert um ",
@@ -14825,11 +14835,14 @@
   "bf15af429fd010e8": "Ohne Build-Prüfung veröffentlicht",
   "3972df95792238dd": "Quelle öffnen",
   "f0fade8dcfb695be": "Mit diesem Ticket ist kein aktiver Lauf verknüpft.",
+  "2b27f8604d85ad56": "Wähle oben „Fortsetzen“, bevor du eine neue Anfrage startest.",
+  "10299dd6d31634ce": "Warte, bis Factory wieder läuft, bevor du eine neue Anfrage startest.",
   "51a572fedd45c77a": "Bitte einen globalen Operator, dem Projekt einen Verantwortlichen zuzuweisen.",
   "9f6c523d5c8281ea": "In Bearbeitung",
   "2e0ddcb3fb5fa303": "Wartet auf Zuweisung",
   "3fa7a821c641dd75": "Kein aktueller Schritt",
   "b59a06a070861340": "Projektbetrieb",
+  "aaa1fdd20c8390e8": "Board-Werkzeuge",
   "7bfe6d72241ff293": "Filter",
   "9e05ee92475b547f": "Tickets suchen",
   "b336a9dc9e557cbf": "Tickets, Personen oder Läufe suchen",
@@ -14850,6 +14863,7 @@
   "557176c34a3a1cb2": "Diese Umgebung meldet nur Eingangsdaten.",
   "194f41c7ed89d954": "Board-Übersicht",
   "b29b8a0de3d42d93": "Keine offenen Tickets in Projekten, die du lesen kannst.",
+  "5dc3ad619337b79e": "Noch keine Anfragen",
   "e0b6cfe902247059": "Noch keine Tickets",
   "db639ce836756591": "Keine Tickets entsprechen diesen Filtern.",
   "b790dc198ff16b01": "Genehmigende Person",
@@ -23280,7 +23294,11 @@
   "24168ec3b820f167": "Nur die zuständige Projektleitung kann den kurzen Weg wählen.",
   "63c84b830db5c602": ["Version ", ["version"], " annehmen"],
   "61f086582ad9624f": "Nur die zuständige Projektleitung kann diese Version annehmen.",
-  "1cc47b8fa4e21e42": ["Wähle oben „", ["action"], "“, um eine Änderung zu beschreiben."],
+  "950098795815503d": [
+    "Wähle oben „",
+    ["action"],
+    "“, um eine Änderung zu beschreiben und den Plan vor Arbeitsbeginn zu prüfen."
+  ],
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",
   "892d27d03a414906": [

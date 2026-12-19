@@ -3623,6 +3623,16 @@
   "479dd94fc326eb82": "Checking approval and project access…",
   "53146d06b340e30c": "Could not confirm your Factory account. Refresh to check access.",
   "1b818dd3077e563a": "Ask a project owner for intake access.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": [["more"], " more"],
+        "other": [["more"], " more"]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "More factory tools",
   "7f3a13d788af05d3": "Team and settings",
   "b98104483d196d8d": "You can draft a brief. Ask a project owner for permission to submit work.",
@@ -4590,6 +4600,7 @@
   "2b7d31f27255f001": "timed out",
   "bad631e30269beeb": "cancel with parent",
   "f9ca5fe28e3584e9": "No limits set",
+  "4ac15787def5899e": "Choose where alerts go",
   "a87093e1a321f6c6": "Some alerts were not delivered",
   "206b6009cc75e8e6": "Alerts go nowhere",
   "801cc839d88fbdf0": [
@@ -4599,7 +4610,6 @@
   ],
   "2d6267c6e65d3390": "Budget breaches and blocked verifications reach no one. Add an active “Failed or over budget” rule without filters and a working destination.",
   "63a897893f1c2cf6": "Open notification settings",
-  "3286f20057d83448": "Set up alerts",
   "00c00b281e46263d": ["Blocked command escalated at ", ["time"], ". Review it in chat."],
   "b8b88bbf0b793e1a": [
     "Work restarted after a Stop. Escalated at ",
@@ -14453,11 +14463,14 @@
   "bf15af429fd010e8": "Published without build check",
   "3972df95792238dd": "Open source",
   "f0fade8dcfb695be": "No active run is linked to this ticket.",
+  "2b27f8604d85ad56": "Choose “Resume” above before starting a new request.",
+  "10299dd6d31634ce": "Wait until Factory resumes before starting a new request.",
   "51a572fedd45c77a": "Ask a global operator to assign a project owner.",
   "9f6c523d5c8281ea": "In progress",
   "2e0ddcb3fb5fa303": "Awaiting assignment",
   "3fa7a821c641dd75": "No current step",
   "b59a06a070861340": "Project operations",
+  "aaa1fdd20c8390e8": "Board tools",
   "7bfe6d72241ff293": "Filters",
   "9e05ee92475b547f": "Search tickets",
   "b336a9dc9e557cbf": "Search tickets, people or runs",
@@ -14478,6 +14491,7 @@
   "557176c34a3a1cb2": "This environment only reports intake data.",
   "194f41c7ed89d954": "Board digest",
   "b29b8a0de3d42d93": "No open tickets in projects you can read.",
+  "5dc3ad619337b79e": "No requests yet",
   "e0b6cfe902247059": "No tickets yet",
   "db639ce836756591": "No tickets match these filters.",
   "b790dc198ff16b01": "Approver",
@@ -22927,7 +22941,11 @@
   "24168ec3b820f167": "Only the owning PM can choose the Short Path.",
   "63c84b830db5c602": ["Accept version ", ["version"]],
   "61f086582ad9624f": "Only the owning PM can accept this version.",
-  "1cc47b8fa4e21e42": ["Choose “", ["action"], "” above to describe a change."],
+  "950098795815503d": [
+    "Choose “",
+    ["action"],
+    "” above to describe a change and review the plan before work starts."
+  ],
   "e1e1a83c18186492": "No chat model is available for new requests. Ask the server administrator to enable one.",
   "c452b16de2206e9c": "This connection cannot start chats. Ask the administrator for permission to operate.",
   "892d27d03a414906": [

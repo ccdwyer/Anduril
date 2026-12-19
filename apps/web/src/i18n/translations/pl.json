@@ -4382,6 +4382,18 @@
   "479dd94fc326eb82": "Sprawdzanie zatwierdzenia i dostępu do projektu…",
   "53146d06b340e30c": "Nie udało się potwierdzić konta Factory. Odśwież widok, aby sprawdzić dostęp.",
   "1b818dd3077e563a": "Poproś właściciela projektu o prawo do przesyłania zgłoszeń.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": ["Jeszcze ", ["more"]],
+        "few": ["Jeszcze ", ["more"]],
+        "many": ["Jeszcze ", ["more"]],
+        "other": ["Jeszcze ", ["more"]]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "Więcej narzędzi Factory",
   "7f3a13d788af05d3": "Zespół i ustawienia",
   "b98104483d196d8d": "Możesz przygotować opis. Poproś właściciela projektu o uprawnienie do zgłaszania pracy.",
@@ -5404,6 +5416,7 @@
   "2b7d31f27255f001": "przekroczono limit czasu",
   "bad631e30269beeb": "anulowanie z elementem nadrzędnym",
   "f9ca5fe28e3584e9": "Nie ustawiono limitów",
+  "4ac15787def5899e": "Wybierz, dokąd mają trafiać alerty",
   "a87093e1a321f6c6": "Niektóre alerty nie zostały dostarczone",
   "206b6009cc75e8e6": "Alerty nie docierają do nikogo",
   "801cc839d88fbdf0": [
@@ -5413,7 +5426,6 @@
   ],
   "2d6267c6e65d3390": "Przekroczenia budżetu i zablokowane weryfikacje nie docierają do nikogo. Dodaj aktywną regułę „Niepowodzenie lub przekroczony budżet” bez filtrów i z działającym miejscem docelowym.",
   "63a897893f1c2cf6": "Otwórz ustawienia powiadomień",
-  "3286f20057d83448": "Skonfiguruj alerty",
   "00c00b281e46263d": ["Zgłoszono zablokowane polecenie o ", ["time"], ". Sprawdź je na czacie."],
   "b8b88bbf0b793e1a": [
     "Praca została wznowiona mimo zatrzymania. Zgłoszono o ",
@@ -15834,11 +15846,14 @@
   "bf15af429fd010e8": "Opublikowano bez sprawdzenia builda",
   "3972df95792238dd": "Otwórz źródło",
   "f0fade8dcfb695be": "Z tym zgłoszeniem nie jest powiązany żaden aktywny przebieg.",
+  "2b27f8604d85ad56": "Zanim utworzysz nowe zgłoszenie, wybierz „Wznów” powyżej.",
+  "10299dd6d31634ce": "Zaczekaj na wznowienie działania Factory, zanim utworzysz nowe zgłoszenie.",
   "51a572fedd45c77a": "Poproś operatora globalnego o przypisanie właściciela projektu.",
   "9f6c523d5c8281ea": "W toku",
   "2e0ddcb3fb5fa303": "Oczekuje na przypisanie",
   "3fa7a821c641dd75": "Brak bieżącego kroku",
   "b59a06a070861340": "Operacje projektu",
+  "aaa1fdd20c8390e8": "Narzędzia tablicy",
   "7bfe6d72241ff293": "Filtry",
   "9e05ee92475b547f": "Szukaj zgłoszeń",
   "b336a9dc9e557cbf": "Szukaj zgłoszeń, osób lub przebiegów",
@@ -15859,6 +15874,7 @@
   "557176c34a3a1cb2": "To środowisko zgłasza tylko dane o przyjętych zgłoszeniach.",
   "194f41c7ed89d954": "Podsumowanie tablicy",
   "b29b8a0de3d42d93": "Brak otwartych zgłoszeń w projektach, do których masz dostęp.",
+  "5dc3ad619337b79e": "Nie ma jeszcze zgłoszeń",
   "e0b6cfe902247059": "Brak zgłoszeń",
   "db639ce836756591": "Żadne zgłoszenie nie pasuje do tych filtrów.",
   "b790dc198ff16b01": "Zatwierdzający",
@@ -24765,7 +24781,11 @@
   "24168ec3b820f167": "Tylko PM odpowiedzialny za zlecenie może wybrać krótką ścieżkę.",
   "63c84b830db5c602": ["Zaakceptuj wersję ", ["version"]],
   "61f086582ad9624f": "Tylko kierownik projektu odpowiedzialny za zgłoszenie może zaakceptować tę wersję.",
-  "1cc47b8fa4e21e42": ["Wybierz „", ["action"], "” powyżej, aby opisać zmianę."],
+  "950098795815503d": [
+    "Wybierz „",
+    ["action"],
+    "” powyżej, aby opisać zmianę i sprawdzić plan przed rozpoczęciem pracy."
+  ],
   "e1e1a83c18186492": "Brak modelu czatu dla nowych zgłoszeń. Poproś administratora serwera o włączenie modelu.",
   "c452b16de2206e9c": "To połączenie nie może rozpoczynać czatów. Poproś administratora o uprawnienia do obsługi.",
   "892d27d03a414906": [

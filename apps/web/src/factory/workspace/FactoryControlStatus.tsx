@@ -23,7 +23,13 @@ import { factorySteeringEnvironment, setFactoryControl } from "../steering/steer
 const strictness: Record<FactoryControlMode, number> = { open: 0, drain: 1, freeze: 2 };
 
 /** The factory-wide stop: everyone sees it while in force; the server decides who may change it. */
-export function FactoryControlStatus({ environmentId }: { environmentId: EnvironmentId }) {
+export function FactoryControlStatus({
+  environmentId,
+  hideOpen,
+}: {
+  environmentId: EnvironmentId;
+  hideOpen?: boolean;
+}) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const query = useEnvironmentQuery(
@@ -34,7 +40,13 @@ export function FactoryControlStatus({ environmentId }: { environmentId: Environ
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const control = query.data;
-  if (!control || (control.mode === "open" && !control.canSet)) return null;
+  if (query.error && !control) return <p role="alert">{query.error}</p>;
+  if (
+    !control ||
+    (control.mode === "open" &&
+      (!control.canSet || (hideOpen && !message && !target && !query.error)))
+  )
+    return null;
 
   const stops = {
     drain: gt`No new request can start. Requests already running continue.`,
@@ -99,6 +111,7 @@ export function FactoryControlStatus({ environmentId }: { environmentId: Environ
 
   return (
     <div className="flex flex-wrap items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs wrap-anywhere">
+      {query.error && <p role="alert">{query.error}</p>}
       <div role="status" className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium">{title}</p>
         {control.mode !== "open" && (

@@ -449,7 +449,11 @@ it.each([
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   const compact = toggle.element().parentElement!;
   await expect.poll(() => compact.textContent).toContain(label);
-  expect(compact.querySelectorAll("button")).toHaveLength(2);
   expect(compact.querySelector("button")?.textContent).toBe(action);
-  if (status !== "checking") expect(compact.textContent).toContain("+");
+  if (status !== "checking") {
+    const more = page.getByRole("button", { name: /^\d+ more$/ });
+    await userEvent.click(more);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(toggle);
+  }
 });

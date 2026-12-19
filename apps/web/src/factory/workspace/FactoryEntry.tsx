@@ -20,6 +20,7 @@ import {
   CircleIcon,
   ClockIcon,
   FactoryIcon,
+  RefreshCwIcon,
   WorkflowIcon,
 } from "lucide-react";
 
@@ -317,12 +318,16 @@ export function ProjectOwnerCheck({
         </p>
       )}
       <Button
-        size="xs"
-        variant="outline"
+        size={showSetup && !inChat ? "icon-sm" : "xs"}
+        variant={showSetup && !inChat ? "ghost" : "outline"}
+        aria-label={gt`Refresh members`}
+        title={gt`Refresh members`}
         className="order-last float-right"
         disabled={roster.isPending}
         onClick={roster.refresh}
-      >{gt`Refresh members`}</Button>
+      >
+        {showSetup && !inChat ? <RefreshCwIcon /> : gt`Refresh members`}
+      </Button>
       {showSetup &&
         readinessFor &&
         !roster.error &&

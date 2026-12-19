@@ -9,7 +9,7 @@ import {
   FactoryRequestId,
   ProjectId,
 } from "@t3tools/contracts";
-import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
+import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   ActivityIcon,
@@ -85,6 +85,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
   const gt = useGT();
   const environmentId = EnvironmentId.make(env);
   const projectId = ProjectId.make(project);
+  const hash = useLocation({ select: (route) => route.hash });
   const requested = location.request ? FactoryRequestId.make(location.request) : undefined;
   const section = location.section ?? "board";
   const navigate = useNavigate();
@@ -506,6 +507,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                   environmentId={environmentId}
                   projectId={projectId}
                   actorId={access.data.principal.actorId}
+                  projectName={current.title}
                   operatorProjectTitle={
                     access.data.principal.globalOperator ? current.title : undefined
                   }
@@ -521,23 +523,33 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
             ) : section === "board" ? (
               <>
                 {ownerCheck}
-                {actorId && (
-                  <NeedsYouInbox
-                    environmentId={environmentId}
-                    actorId={actorId}
-                    projectNames={
-                      new Map(
-                        projects
-                          .filter((p) => p.environmentId === environmentId)
-                          .map((p) => [p.id, p.title]),
-                      )
-                    }
-                    onInspect={inspect}
-                    onOpenChat={openChat}
-                  />
-                )}
-                <AlertChannelNotice environmentId={environmentId} projectId={projectId} />
                 <OperationsBoard
+                  linked={!!requested || !!hash}
+                  renderNotices={(empty, quiet) => (
+                    <>
+                      {actorId && (
+                        <NeedsYouInbox
+                          hideEmpty={quiet}
+                          environmentId={environmentId}
+                          actorId={actorId}
+                          projectNames={
+                            new Map(
+                              projects
+                                .filter((p) => p.environmentId === environmentId)
+                                .map((p) => [p.id, p.title]),
+                            )
+                          }
+                          onInspect={inspect}
+                          onOpenChat={openChat}
+                        />
+                      )}
+                      <AlertChannelNotice
+                        emptyProject={empty}
+                        environmentId={environmentId}
+                        projectId={projectId}
+                      />
+                    </>
+                  )}
                   environmentId={environmentId}
                   projectId={projectId}
                   actorId={actorId}

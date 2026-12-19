@@ -39,9 +39,17 @@ vi.mock(import("../../state/environments"), async (original) => ({
   useEnvironmentProviders: () => new Map(),
 }));
 vi.mock(import("../org/OrgOperatorPanels"), () => ({
-  OrgOperatorPanels: ({ onMembersChange, defaultOpen, defaultTab, showRoster, reviewRequest }) => (
+  OrgOperatorPanels: ({
+    projectName,
+    onMembersChange,
+    defaultOpen,
+    defaultTab,
+    showRoster,
+    reviewRequest,
+  }) => (
     <>
       {defaultOpen && defaultTab === "policies" && <div id="factory-submit-access" />}
+      <span data-testid="org-project">{projectName}</span>
       <span data-testid="org-roster">{showRoster === false ? "hidden" : "shown"}</span>
       <span data-testid="org-review">{reviewRequest?.actorId ?? ""}</span>
       <button type="button" onClick={onMembersChange}>
@@ -599,6 +607,7 @@ it("manages members from the one Team list and asks Role Policies to review them
     .mockResolvedValueOnce({ _tag: "Success", value: { revoked: true, remainingRoles: [] } });
   await using screen = await render(
     <TeamPanel
+      projectName="Bakery"
       environmentId={environmentId}
       projectId={projectId}
       actorId={actorId}
@@ -607,6 +616,7 @@ it("manages members from the one Team list and asks Role Policies to review them
     />,
   );
   await expect.element(screen.getByText("Bob")).toBeVisible();
+  expect(screen.getByTestId("org-project").element().textContent).toBe("Bakery");
   expect(screen.getByTestId("org-roster").element().textContent).toBe("hidden");
   expect(screen.getByRole("button", { name: "Remove Alice from project" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Change role for Bob" }).query()).not.toBeNull();

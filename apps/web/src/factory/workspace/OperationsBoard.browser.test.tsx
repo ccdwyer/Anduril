@@ -74,6 +74,9 @@ const state = vi.hoisted(() => ({
   error: null as string | null,
   rosters: new Set<string>(),
   empty: false,
+  control: "open",
+  canLift: false,
+  verify: false,
   only: null as string | null,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
@@ -92,6 +95,13 @@ vi.mock(import("../../state/entities"), async (original) => ({
       ? new Map([["env:board", { settings: DEFAULT_SERVER_SETTINGS }]])
       : new Map()) as never,
 }));
+vi.mock(import("../steering/steeringRpc"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    factorySteeringEnvironment: { ...actual.factorySteeringEnvironment, control: () => "control" },
+  } as never;
+});
 vi.mock("../fleet/fleetRpc", () => ({
   factoryRolesEnvironment: {
     listProjectMembers: ({ input }: { input: { projectId: string } }) => {
@@ -102,6 +112,19 @@ vi.mock("../fleet/fleetRpc", () => ({
 }));
 const http = vi.hoisted(() => vi.fn<typeof import("../factoryHttp").fetchFactoryHttp>());
 vi.mock(import("../factoryHttp"), () => ({ fetchFactoryHttp: http }));
+vi.mock(import("../execution/executionRpc"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const denied = Atom.make(false);
+  return {
+    ...actual,
+    factoryExecutionEnvironment: {
+      ...actual.factoryExecutionEnvironment,
+      verifyHead: { permissionAtom: () => (state.verify ? allowed : denied) },
+    },
+  } as never;
+});
 vi.mock(import("../intake/intakeRpc"), async (original) => ({
   ...(await original()),
   restartIntakeWorkItem: state.restart,
@@ -190,6 +213,7 @@ vi.mock(import("./FactoryControlStatus"), () => ({ FactoryControlStatus: () => n
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((atom: unknown) => {
+    if (atom === "control") return { data: { mode: state.control, canLift: state.canLift } };
     if (atom === "requestAccess")
       return {
         data: {
@@ -240,6 +264,7 @@ vi.mock(import("../../state/query"), async (original) => ({
             : operations,
       },
       dataUpdatedAt: Date.parse("2026-12-11T18:35:00Z"),
+      isSuccess: !state.error,
       error: state.error,
       refresh: state.refresh,
     };
@@ -285,12 +310,30 @@ describe("Factory operations board", () => {
       />
     </StartFactoryRequest>
   );
+  it.each(["freeze", "drain"])(
+    "does not suggest an unqueueable request during %s",
+    async (mode) => {
+      state.control = mode;
+      onTestFinished(() => {
+        state.control = "open";
+        state.canLift = false;
+      });
+      await using screen = await render(emptyBoard("factory-new-request"));
+      await expect.element(screen.getByText(/Wait until Factory resumes/)).toBeVisible();
+      expect(screen.getByText(/Choose “New request” above/).query()).toBeNull();
+      expect(screen.getByText(/Choose “Resume” above/).query()).toBeNull();
+      state.canLift = true;
+      await screen.rerender(emptyBoard("factory-new-request"));
+      await expect.element(screen.getByText(/Choose “Resume” above/)).toBeVisible();
+      expect(screen.getByText(/Wait until Factory resumes/).query()).toBeNull();
+    },
+  );
   it("starts one chat from an empty project in one action without a provider message", async () => {
     state.create.mockReset().mockResolvedValue(AsyncResult.success({}));
     await using screen = await render(emptyBoard("factory-new-request"));
     const actions = vi.fn();
     screen.container.addEventListener("click", actions);
-    const empty = screen.getByText("No tickets yet").element().parentElement!;
+    const empty = screen.getByText("No requests yet").element().parentElement!;
     await vi.waitFor(() => expect(empty.textContent).toContain("Choose “New request” above"));
     expect(empty.querySelector("button")).toBeNull();
     const start = screen.getByRole("button", { name: "New request" }).element();
@@ -315,7 +358,7 @@ describe("Factory operations board", () => {
       .mockRejectedValueOnce(new Error("response lost"))
       .mockResolvedValue(AsyncResult.success({}));
     await using screen = await render(emptyBoard("factory-new-request"));
-    const empty = screen.getByText("No tickets yet").element().parentElement!;
+    const empty = screen.getByText("No requests yet").element().parentElement!;
     const header = screen.container.querySelector<HTMLElement>("#factory-new-request")!;
     await vi.waitFor(() => expect(empty.querySelector("button")).toBeNull());
     header.style.transform = "translateY(-200vh)";
@@ -427,7 +470,7 @@ describe("Factory operations board", () => {
     state.offerOwnership = true;
     try {
       await using screen = await render(emptyBoard(undefined));
-      const empty = screen.getByText("No tickets yet").element().parentElement!;
+      const empty = screen.getByText("No requests yet").element().parentElement!;
       expect(empty.textContent).toContain("Confirm ownership first.");
       expect(empty.querySelector("a")?.getAttribute("href")).toBe("#factory-confirm-owner");
       expect(empty.textContent).not.toContain("Ask a project owner");
@@ -449,7 +492,7 @@ describe("Factory operations board", () => {
     state.steer = "role_required";
     try {
       await using screen = await render(emptyBoard("factory-new-request"));
-      const empty = screen.getByText("No tickets yet").element().parentElement!;
+      const empty = screen.getByText("No requests yet").element().parentElement!;
       expect(empty.querySelector('a[href*="factory-request-permissions"]')?.textContent).toContain(
         "Role Policies",
       );
@@ -467,7 +510,7 @@ describe("Factory operations board", () => {
     state.queue = "role_required";
     try {
       await using screen = await render(emptyBoard("factory-new-request"));
-      const empty = screen.getByText("No tickets yet").element().parentElement!;
+      const empty = screen.getByText("No requests yet").element().parentElement!;
       expect(empty.textContent).toContain("Ask a project owner for permission to submit work");
       expect(empty.querySelector('a[href*="factory-submit-access"]')).toBeTruthy();
       state.hasProjectOwner = false;
@@ -529,6 +572,8 @@ describe("Factory operations board", () => {
     state.queued = { ...running, holdSinceMs: since, ownerEscalationDueAtMs: due };
     try {
       await using screen = await render(view());
+      await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+      onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
       await userEvent.click(screen.getByRole("button", { name: "All projects" }));
       const row = screen.getByTestId("board-item-queued");
       expect(row.query()?.textContent ?? "").toContain("Owner escalation due");
@@ -1783,6 +1828,118 @@ describe("Factory operations board", () => {
     expect(toolbar.getBoundingClientRect().height).toBeLessThan(100);
   });
 
+  it("keeps focus on Board tools until Tab when a completed request arrives", async () => {
+    state.empty = true;
+    onTestFinished(() => {
+      state.empty = false;
+      state.only = null;
+      state.queued = null;
+    });
+    const view = () => (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    await using screen = await render(view());
+    const toggle = screen.getByRole("button", { name: "Board tools" });
+    toggle.element().focus();
+    state.empty = false;
+    state.only = "queued";
+    state.queued = { intake: "settled", settlementRevision: 1 };
+    await screen.rerender(view());
+    expect(document.activeElement).toBe(toggle.element());
+    await expect.element(screen.getByRole("button", { name: "Refresh board" })).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    expect(toggle.query()).toBeNull();
+  });
+  it.each(["focus", "draft"])(
+    "reveals the first teammate request without losing %s",
+    async (scenario) => {
+      await using _viewport = await desktopViewport();
+      state.empty = true;
+      state.verify = scenario === "draft";
+      onTestFinished(() => {
+        state.verify = false;
+        state.empty = false;
+        window.localStorage.removeItem("factory.board.tools");
+      });
+      const board = () => (
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      );
+      await using screen = await render(board());
+      const toggle = screen.getByRole("button", { name: "Board tools" });
+      const search = screen.container.querySelector<HTMLInputElement>("input")!;
+      expect(search).not.toBeVisible();
+      toggle.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+      await screen.rerender(<div />);
+      await screen.rerender(board());
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+      const field = screen.container.querySelector<HTMLInputElement>("input")!;
+      field.focus();
+      if (scenario === "draft") {
+        await userEvent.click(screen.getByRole("button", { name: "Verify a branch or PR…" }));
+        await userEvent.fill(
+          page.getByLabelText("Branch, commit or pull request"),
+          "feature/in-progress",
+        );
+      }
+      const focused = document.activeElement;
+      state.empty = false;
+      await screen.rerender(board());
+      expect(toggle.query()).toBeNull();
+      expect(screen.getByTestId("board-item-checkout").query()).not.toBeNull();
+      expect(document.activeElement).toBe(focused);
+      if (scenario === "draft") {
+        await expect
+          .element(page.getByLabelText("Branch, commit or pull request"))
+          .toHaveValue("feature/in-progress");
+        await userEvent.keyboard("{Escape}");
+      } else expect(document.activeElement).toBe(field);
+    },
+  );
+
+  it("keeps the full Board for links, errors and active filters", async () => {
+    await using _viewport = await desktopViewport();
+    state.empty = true;
+    onTestFinished(() => {
+      state.empty = false;
+      state.error = null;
+      window.localStorage.removeItem("factory.board.tools");
+    });
+    const board = (linked = false) => (
+      <OperationsBoard
+        linked={linked}
+        environmentId={env}
+        projectId={alpha}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    await using screen = await render(board(true));
+    const toggle = screen.getByRole("button", { name: "Board tools" });
+    expect(toggle.query()).toBeNull();
+    state.error = "Board unavailable";
+    await screen.rerender(board());
+    expect(toggle.query()).toBeNull();
+    await expect.element(screen.getByText("Board unavailable")).toBeVisible();
+    state.error = null;
+    await screen.rerender(board());
+    await userEvent.click(toggle);
+    await userEvent.fill(screen.container.querySelector<HTMLInputElement>("input")!, "teammate");
+    expect(toggle.query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+  });
+
   it("says the inbox has no open work instead of no tickets at all", async () => {
     state.empty = true;
     onTestFinished(() => {
@@ -1797,6 +1954,8 @@ describe("Factory operations board", () => {
         onOpenChat={vi.fn()}
       />,
     );
+    await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
     await userEvent.click(screen.getByRole("button", { name: "All projects" }));
     await expect
       .element(screen.getByText("No open tickets in projects you can read."))

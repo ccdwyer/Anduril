@@ -165,20 +165,23 @@ describe("Workflow connections", () => {
       Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 1 } })),
     );
   }
-  it("folds setup until opened or the first approval and always shows missed alerts", async () => {
+  it("suggests a destination until the first request and always warns about missed alerts", async () => {
     reset();
-    const notice = () => (
+    const notice = (emptyProject = true) => (
       <AlertChannelNotice
+        emptyProject={emptyProject}
         environmentId={EnvironmentId.make("env")}
         projectId={ProjectId.make("alpha")}
       />
     );
     await using screen = await render(notice());
     const warning = screen.getByText("Alerts go nowhere");
-    await expect.element(warning).not.toBeVisible();
-    await userEvent.click(screen.getByText("Set up alerts"));
+    expect(warning.query()).toBeNull();
+    await expect
+      .element(screen.getByRole("link", { name: "Choose where alerts go" }))
+      .toBeVisible();
+    await screen.rerender(notice(false));
     await expect.element(warning).toBeVisible();
-    await userEvent.click(screen.getByText("Set up alerts"));
     state.alertChannel.hasApprovedBuild = true;
     await screen.rerender(notice());
     await expect.element(warning).toBeVisible();

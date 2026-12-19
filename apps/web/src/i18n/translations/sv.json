@@ -3673,6 +3673,16 @@
   "479dd94fc326eb82": "Kontrollerar godkännande och projektåtkomst…",
   "53146d06b340e30c": "Det gick inte att bekräfta ditt Factory-konto. Uppdatera vyn för att kontrollera åtkomsten.",
   "1b818dd3077e563a": "Be en projektägare om behörighet att skicka in ärenden.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": [["more"], " till"],
+        "other": [["more"], " till"]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "Fler Factory-verktyg",
   "7f3a13d788af05d3": "Team och inställningar",
   "b98104483d196d8d": "Du kan skriva ett utkast. Be en projektägare om behörighet att skicka in arbete.",
@@ -4649,6 +4659,7 @@
   "2b7d31f27255f001": "tidsgränsen nåddes",
   "bad631e30269beeb": "avbryt med överordnad",
   "f9ca5fe28e3584e9": "Inga gränser angivna",
+  "4ac15787def5899e": "Välj vart aviseringar ska skickas",
   "a87093e1a321f6c6": "Vissa larm levererades inte",
   "206b6009cc75e8e6": "Larm når ingen",
   "801cc839d88fbdf0": [
@@ -4658,7 +4669,6 @@
   ],
   "2d6267c6e65d3390": "Budgetöverskridanden och blockerade verifieringar når ingen. Lägg till en aktiv regel ”Misslyckad eller över budget” utan filter och med ett fungerande mål.",
   "63a897893f1c2cf6": "Öppna aviseringsinställningar",
-  "3286f20057d83448": "Ställ in aviseringar",
   "00c00b281e46263d": ["Blockerat kommando eskalerat ", ["time"], ". Granska det i chatten."],
   "b8b88bbf0b793e1a": [
     "Arbetet återupptogs efter ett stopp. Eskalerat ",
@@ -14610,11 +14620,14 @@
   "bf15af429fd010e8": "Publicerad utan byggkontroll",
   "3972df95792238dd": "Öppna källa",
   "f0fade8dcfb695be": "Ingen aktiv körning är kopplad till det här ärendet.",
+  "2b27f8604d85ad56": "Välj ”Återuppta” ovan innan du startar en ny förfrågan.",
+  "10299dd6d31634ce": "Vänta tills Factory är igång igen innan du startar en ny förfrågan.",
   "51a572fedd45c77a": "Be en global operatör att utse en projektägare.",
   "9f6c523d5c8281ea": "Pågår",
   "2e0ddcb3fb5fa303": "Väntar på tilldelning",
   "3fa7a821c641dd75": "Inget aktuellt steg",
   "b59a06a070861340": "Projektdrift",
+  "aaa1fdd20c8390e8": "Tavlans verktyg",
   "7bfe6d72241ff293": "Filter",
   "9e05ee92475b547f": "Sök ärenden",
   "b336a9dc9e557cbf": "Sök ärenden, personer eller körningar",
@@ -14635,6 +14648,7 @@
   "557176c34a3a1cb2": "Den här miljön rapporterar bara inkommande data.",
   "194f41c7ed89d954": "Tavelsammanfattning",
   "b29b8a0de3d42d93": "Inga öppna ärenden i projekt som du kan läsa.",
+  "5dc3ad619337b79e": "Inga förfrågningar än",
   "e0b6cfe902247059": "Inga ärenden än",
   "db639ce836756591": "Inga ärenden matchar de här filtren.",
   "b790dc198ff16b01": "Godkännare",
@@ -23073,7 +23087,11 @@
   "24168ec3b820f167": "Endast den ansvariga PM:en kan välja snabbspår.",
   "63c84b830db5c602": ["Acceptera version ", ["version"]],
   "61f086582ad9624f": "Endast projektledaren som ansvarar för förfrågan kan acceptera den här versionen.",
-  "1cc47b8fa4e21e42": ["Välj ”", ["action"], "” ovan för att beskriva en ändring."],
+  "950098795815503d": [
+    "Välj ”",
+    ["action"],
+    "” ovan för att beskriva en ändring och granska planen innan arbetet börjar."
+  ],
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",
   "892d27d03a414906": [
