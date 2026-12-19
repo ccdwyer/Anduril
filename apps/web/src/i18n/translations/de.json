@@ -4981,6 +4981,7 @@
     " auf dem Rechner auszuführen, auf dem dieser Server läuft. Kann dieser Server den Link nicht verwenden, erklärt der Befehl, was stattdessen zu tun ist."
   ],
   "9895feef1dcc6b98": "Bitte einen Projekteigentümer um eine Einladung. Deine Einladungs-ID findest du unter Einstellungen → Zugriff.",
+  "a09bb1cdf7bf6d1c": "Wenn dies dein Server ist und du den Zugriff verloren hast, führe diesen Befehl auf dem Servercomputer aus.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Laufdetails",
   "21d5b93ed10119d3": "Workflow-Designer",
@@ -10818,6 +10819,18 @@
   "49e3cf16b3ac3e5f": "Zugriff",
   "9699d255b374e215": "Was es tun darf",
   "86f5769278f5fa4d": "Über das reine Lesen hinaus kann es Threads starten, Nachrichten senden und Threads stoppen, und keiner davon kann mit mehr als dem gewählten Modus laufen.",
+  "02ac4dc8d4455a88": "Inhaberzugriff wiederherstellen",
+  "5e3abcbb43e12f53": "Wiederherstellungslink wird geprüft…",
+  "136b58ffd9f613c6": [
+    "Dieser Browser meldet dich als ",
+    ["name"],
+    " an und ersetzt die aktuelle Anmeldung. Alle anderen Browser dieses Kontos werden abgemeldet."
+  ],
+  "4984ff5aae1abb13": "In diesem Browser ist jemand anderes angemeldet. Öffne den Link in einem privaten Fenster oder einem anderen Browser.",
+  "18eab0cc1e51d5d4": "Dieser Server unterstützt die Wiederherstellung des Inhaberzugriffs nicht. Aktualisiere ihn, starte ihn neu und versuche es erneut.",
+  "2db2316234f9e082": "Dieser Link hat nicht funktioniert. Führe den Befehl auf dem Servercomputer aus, um einen neuen Link zu erhalten.",
+  "557ead7700d4205f": "Anmeldung läuft…",
+  "1e1d9c959ef9aba6": "Falls du noch abgemeldet bist, führe den Befehl erneut aus.",
   "c23d250614736b26": "Dieser Link fügt diesem Browser ein Backend hinzu. Fahre nur fort, wenn du ihm vertraust.",
   "5d1c75098c21a509": "Dieser Kopplungslink enthält einen ungültigen Backend-Host.",
   "48b511289e51ad01": "Diesem Kopplungslink fehlen Backend-Host oder Token.",

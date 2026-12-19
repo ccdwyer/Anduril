@@ -4885,6 +4885,7 @@
     " på datorn där servern körs. Om servern inte kan använda den länken talar kommandot om vad du ska göra i stället."
   ],
   "9895feef1dcc6b98": "Be en projektägare om en inbjudan. Ditt inbjudnings-ID finns under Inställningar → Åtkomst.",
+  "a09bb1cdf7bf6d1c": "Om det här är din server och du har förlorat åtkomsten kör du det här kommandot på datorn där servern körs.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Körningsdetaljer",
   "21d5b93ed10119d3": "Arbetsflödesdesigner",
@@ -10654,6 +10655,18 @@
   "49e3cf16b3ac3e5f": "Åtkomst",
   "9699d255b374e215": "Vad den får göra",
   "86f5769278f5fa4d": "Utöver endast läsning kan den starta, skicka meddelanden till och stoppa trådar, och ingen av dem kan köras med mer än det läge du väljer.",
+  "02ac4dc8d4455a88": "Återställ ägaråtkomst",
+  "5e3abcbb43e12f53": "Kontrollerar återställningslänken…",
+  "136b58ffd9f613c6": [
+    "Den här webbläsaren loggar in som ",
+    ["name"],
+    " och ersätter den aktuella inloggningen. Ägaren loggas ut från alla andra webbläsare."
+  ],
+  "4984ff5aae1abb13": "Någon annan är inloggad i den här webbläsaren. Öppna länken i ett privat fönster eller i en annan webbläsare.",
+  "18eab0cc1e51d5d4": "Servern stöder inte återställning av ägaråtkomst. Uppdatera och starta om den och försök igen.",
+  "2db2316234f9e082": "Återställningslänken fungerade inte. Kör kommandot på serverdatorn för att få en ny länk.",
+  "557ead7700d4205f": "Loggar in…",
+  "1e1d9c959ef9aba6": "Om du fortfarande är utloggad kör du kommandot igen.",
   "c23d250614736b26": "Den här länken lägger till en backend i den här webbläsaren. Fortsätt bara om du litar på den.",
   "5d1c75098c21a509": "Den här parkopplingslänken har en ogiltig backend-värd.",
   "48b511289e51ad01": "Den här parkopplingslänken saknar backend-värd eller token.",

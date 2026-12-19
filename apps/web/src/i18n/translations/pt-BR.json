@@ -4980,6 +4980,7 @@
     " no computador em que este servidor roda. Se este servidor não puder usar esse link, o comando explica o que fazer em vez disso."
   ],
   "9895feef1dcc6b98": "Peça um convite a um proprietário do projeto. Encontre seu ID de convite em Configurações → Acesso.",
+  "a09bb1cdf7bf6d1c": "Se este é o seu servidor e você perdeu o acesso, execute este comando no computador em que o servidor está rodando.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalhes da execução",
   "21d5b93ed10119d3": "Editor de fluxos de trabalho",
@@ -10806,6 +10807,18 @@
   "49e3cf16b3ac3e5f": "Acesso",
   "9699d255b374e215": "O que ele pode fazer",
   "86f5769278f5fa4d": "Além da leitura, ele pode iniciar, enviar mensagens e parar threads, e nenhuma delas pode rodar com mais do que o modo que você escolher.",
+  "02ac4dc8d4455a88": "Recuperar acesso de proprietário",
+  "5e3abcbb43e12f53": "Verificando o link de recuperação…",
+  "136b58ffd9f613c6": [
+    "Este navegador iniciará uma sessão como ",
+    ["name"],
+    ", substituindo a sessão atual. As sessões deste proprietário nos outros navegadores serão encerradas."
+  ],
+  "4984ff5aae1abb13": "Outra pessoa está conectada neste navegador. Abra o link em uma janela privada ou em outro navegador.",
+  "18eab0cc1e51d5d4": "Este servidor não permite recuperar o acesso de proprietário. Atualize e reinicie o servidor e tente novamente.",
+  "2db2316234f9e082": "O link de recuperação não funcionou. Execute o comando no computador do servidor para obter outro link.",
+  "557ead7700d4205f": "Entrando…",
+  "1e1d9c959ef9aba6": "Se ainda estiver desconectado, execute o comando novamente.",
   "c23d250614736b26": "Este link adiciona um backend a este navegador. Continue somente se você confia nele.",
   "5d1c75098c21a509": "Este link de pareamento tem um host de backend inválido.",
   "48b511289e51ad01": "Falta o host do backend ou o token neste link de pareamento.",

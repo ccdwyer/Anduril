@@ -4982,6 +4982,7 @@
     " en el equipo donde se ejecuta este servidor. Si este servidor no puede usar ese enlace, el comando explica qué hacer en su lugar."
   ],
   "9895feef1dcc6b98": "Pide una invitación a un propietario del proyecto. Encontrarás tu ID de invitación en Ajustes → Acceso.",
+  "a09bb1cdf7bf6d1c": "Si este es tu servidor y perdiste el acceso, ejecuta este comando en el equipo que aloja el servidor.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalles de ejecución",
   "21d5b93ed10119d3": "Diseñador de flujos de trabajo",
@@ -10774,6 +10775,18 @@
   "49e3cf16b3ac3e5f": "Acceso",
   "9699d255b374e215": "Lo que puede hacer",
   "86f5769278f5fa4d": "Además de leer, puede iniciar, enviar mensajes a y detener hilos, y ninguno puede ejecutarse con más permisos que el modo que elijas.",
+  "02ac4dc8d4455a88": "Recuperar acceso de propietario",
+  "5e3abcbb43e12f53": "Comprobando el enlace de recuperación…",
+  "136b58ffd9f613c6": [
+    "Se iniciará sesión como ",
+    ["name"],
+    " en este navegador y se reemplazará la sesión actual. Se cerrarán las sesiones de este propietario en los demás navegadores."
+  ],
+  "4984ff5aae1abb13": "Otra persona ha iniciado sesión en este navegador. Abre el enlace en una ventana privada o en otro navegador.",
+  "18eab0cc1e51d5d4": "Este servidor no admite la recuperación del acceso de propietario. Actualízalo, reinícialo y vuelve a intentarlo.",
+  "2db2316234f9e082": "El enlace de recuperación no funcionó. Ejecuta el comando en el equipo del servidor para obtener otro enlace.",
+  "557ead7700d4205f": "Iniciando sesión…",
+  "1e1d9c959ef9aba6": "Si sigues sin iniciar sesión, vuelve a ejecutar el comando.",
   "c23d250614736b26": "Este enlace añade un backend a este navegador. Continúa solo si confías en él.",
   "5d1c75098c21a509": "Este enlace de emparejamiento tiene un host de backend no válido.",
   "48b511289e51ad01": "A este enlace de emparejamiento le falta el host del backend o el token.",

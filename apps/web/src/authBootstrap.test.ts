@@ -135,6 +135,15 @@ describe("resolveInitialServerAuthGateState", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows owner recovery even after caching an authenticated session", async () => {
+    await installAuthApi({ session: () => authenticatedSession(LOOPBACK_AUTH) });
+    const browser = installTestBrowser("http://localhost/");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    expect((await resolveInitialServerAuthGateState()).status).toBe("authenticated");
+    browser.location.href = "http://localhost/pair#recoverOwner=";
+    expect((await resolveInitialServerAuthGateState()).status).toBe("requires-auth");
+  });
+
   it("replaces the startup fragment before checking a session, preserving history state", async () => {
     const testWindow = installTestBrowser("http://localhost/pair#token=startup-link&startup=1");
     const { resolveInitialServerAuthGateState, takePairingTokenFromUrl } =
