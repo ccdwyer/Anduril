@@ -4,3 +4,4 @@
 # and the anduril-checks workflow fails while any of them is still enabled.
 # One path per line.
 .github/workflows/anduril-checks.yml
+.github/workflows/anduril-release.yml
