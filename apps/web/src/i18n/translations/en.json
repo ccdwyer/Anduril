@@ -25125,11 +25125,13 @@
   "0380ea52dfdc192c": "Draft creation failed.",
   "e6ba0e862868d3da": "Could not confirm draft creation. Check the library before retrying.",
   "46f8a47cd7ac97c5": "The dry run did not match this workflow. Reload the draft and try again.",
-  "3f8a7d650e226948": [
-    "Publishing will stop the remaining tickets in these features. Publish anyway?\n\n",
+  "388dc159db889c5d": "A project owner must confirm this workflow change while features are running.",
+  "5c6461d45acd5fd3": [
+    "Changing the active workflow will stop the remaining tickets in these features. Continue?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "Could not confirm the version change. Check the active version before retrying.",
+  "8bcccee7a77fb7b4": "The active version has not changed.",
   "48735353ef9f36dc": "The active version changed. Compare with the current active version before retrying.",
   "fa3f98fb2c0bdb4f": "The active workflow does not match the saved version. Reload before editing.",
   "87c10e48e657f65f": "Checking project access…",

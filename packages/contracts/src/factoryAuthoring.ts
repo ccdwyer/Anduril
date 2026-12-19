@@ -522,6 +522,7 @@ export const FactoryAuthoringPublishDraftResult = Schema.Struct({
 export type FactoryAuthoringPublishDraftResult = typeof FactoryAuthoringPublishDraftResult.Type;
 
 export const FactoryAuthoringRollbackVersionInput = Schema.Struct({
+  confirmedFeatures: Schema.optionalKey(Schema.Array(Schema.String)),
   projectId: ProjectId,
   workflowId: WorkflowDefId,
   expectedActiveVersion: PositiveInt,

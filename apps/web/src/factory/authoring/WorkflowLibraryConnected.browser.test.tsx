@@ -261,6 +261,16 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
         { ...published, definition: { ...definition, version: 1, name: "Wrong graph" } },
       ])
         rpc.publish.mockResolvedValueOnce(AsyncResult.success({ published: record }));
+      rpc.publish.mockResolvedValueOnce(
+        AsyncResult.fail(
+          new FactoryAuthoringError({
+            reason: "authoring_forbidden",
+            runningFeatures: [],
+            message:
+              "A project owner must confirm this workflow change while features are running.",
+          }),
+        ),
+      );
       for (const key of ["cancelled", "current"])
         rpc.publish.mockResolvedValueOnce(
           AsyncResult.fail(
@@ -359,6 +369,12 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
     expect(screen.getByTestId("canvas-notice").query()?.textContent).toContain("Could not confirm");
     expect(publish.query()).not.toBeNull();
   }
+  await confirm();
+  await expect
+    .element(screen.getByTestId("canvas-notice"))
+    .toHaveTextContent(
+      "A project owner must confirm this workflow change while features are running.",
+    );
   const dialogs = confirmDialogsFor(window);
   using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
   for (const answer of [false, true]) {
@@ -374,7 +390,7 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
     dialogs.completeClose(dialogs.read());
     if (!answer) await expect.element(publish).toBeEnabled();
   }
-  await vi.waitFor(() => expect(rpc.publish).toHaveBeenCalledTimes(9));
+  await vi.waitFor(() => expect(rpc.publish).toHaveBeenCalledTimes(10));
   expect(rpc.publish).toHaveBeenLastCalledWith(
     expect.anything(),
     environmentId,

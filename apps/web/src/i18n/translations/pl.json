@@ -27159,11 +27159,13 @@
   "0380ea52dfdc192c": "Nie udało się utworzyć wersji roboczej.",
   "e6ba0e862868d3da": "Nie udało się potwierdzić utworzenia szkicu. Przed ponowną próbą sprawdź bibliotekę.",
   "46f8a47cd7ac97c5": "Symulacja nie odpowiada temu przepływowi pracy. Wczytaj szkic ponownie i spróbuj jeszcze raz.",
-  "3f8a7d650e226948": [
-    "Publikacja zatrzyma pozostałe zgłoszenia dotyczące tych funkcji. Mimo to opublikować?\n\n",
+  "388dc159db889c5d": "Gdy trwają prace nad funkcjami, właściciel projektu musi potwierdzić zmianę przepływu pracy.",
+  "5c6461d45acd5fd3": [
+    "Zmiana aktywnego przepływu pracy zatrzyma pozostałe zgłoszenia tych funkcji. Kontynuować?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "Nie udało się potwierdzić zmiany wersji. Sprawdź aktywną wersję przed ponowną próbą.",
+  "8bcccee7a77fb7b4": "Aktywna wersja nie zmieniła się.",
   "48735353ef9f36dc": "Aktywna wersja się zmieniła. Przed ponowną próbą porównaj zmiany z obecną aktywną wersją.",
   "fa3f98fb2c0bdb4f": "Aktywny przepływ pracy nie jest zgodny z zapisaną wersją. Wczytaj go ponownie przed edycją.",
   "87c10e48e657f65f": "Sprawdzanie dostępu do projektu…",

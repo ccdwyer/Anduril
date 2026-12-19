@@ -25529,11 +25529,13 @@
   "0380ea52dfdc192c": "Não foi possível criar o rascunho.",
   "e6ba0e862868d3da": "Não foi possível confirmar a criação do rascunho. Confira a biblioteca antes de tentar novamente.",
   "46f8a47cd7ac97c5": "A simulação não corresponde a este fluxo de trabalho. Recarregue o rascunho e tente novamente.",
-  "3f8a7d650e226948": [
-    "A publicação interromperá os tickets restantes destes recursos. Publicar mesmo assim?\n\n",
+  "388dc159db889c5d": "Enquanto houver recursos em andamento, um proprietário do projeto deve confirmar esta alteração no fluxo de trabalho.",
+  "5c6461d45acd5fd3": [
+    "Alterar o fluxo de trabalho ativo interromperá os tickets restantes destes recursos. Continuar?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "Não foi possível confirmar a mudança de versão. Confira a versão ativa antes de tentar novamente.",
+  "8bcccee7a77fb7b4": "A versão ativa não mudou.",
   "48735353ef9f36dc": "A versão ativa mudou. Compare as alterações com a versão ativa atual antes de tentar novamente.",
   "fa3f98fb2c0bdb4f": "O fluxo de trabalho ativo não corresponde à versão salva. Recarregue antes de editar.",
   "87c10e48e657f65f": "Verificando o acesso ao projeto…",

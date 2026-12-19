@@ -496,6 +496,21 @@ function ActorAuthoring(
     return report;
   };
 
+  const ownerWarning = (error: unknown) =>
+    isAuthoringError(error) &&
+    error.reason === "authoring_forbidden" &&
+    error.runningFeatures !== undefined
+      ? gt`A project owner must confirm this workflow change while features are running.`
+      : null;
+  const confirmFeatures = async (error: FactoryAuthoringError) => {
+    const affected = error.runningFeatures!;
+    const features = affected.map((f) => f.title).join("\n");
+    const confirmed = await requestConfirmDialog(
+      gt`Changing the active workflow will stop the remaining tickets in these features. Continue?\n\n${{ features }}`,
+      { variant: "destructive", initialFocus: "cancel" },
+    );
+    return confirmed ? affected.map((f) => f.key) : null;
+  };
   const publishDraft = async (
     target: WorkflowDraftRecord,
     nextDefinition: WorkflowDefinitionV1,
@@ -527,18 +542,16 @@ function ActorAuthoring(
     let outcome = await publish();
     if (outcome.status === "failed" && AsyncResult.isFailure(outcome.result)) {
       const error = Cause.squash(outcome.result.cause);
+      const warning = ownerWarning(error);
+      if (warning) throw new Error(warning);
       if (
         isAuthoringError(error) &&
         error.reason === "running_features" &&
         error.runningFeatures?.length
       ) {
-        const features = error.runningFeatures.map((f) => f.title).join("\n");
-        const confirmed = await requestConfirmDialog(
-          gt`Publishing will stop the remaining tickets in these features. Publish anyway?\n\n${{ features }}`,
-          { variant: "destructive", initialFocus: "cancel" },
-        );
+        const confirmed = await confirmFeatures(error);
         if (!confirmed || canvas.current !== source) return {};
-        outcome = await publish(error.runningFeatures.map((f) => f.key));
+        outcome = await publish(confirmed);
       }
     }
     if (outcome.status === "unconfirmed") {
@@ -583,13 +596,30 @@ function ActorAuthoring(
     expectedActiveVersion: number,
     targetDigest: Sha256Hex,
   ) => {
-    const result = await rollbackWorkflowVersion(registry, environmentId, {
-      projectId,
-      workflowId: activeWorkflowId,
-      expectedActiveVersion: PositiveInt.make(expectedActiveVersion),
-      targetVersion: PositiveInt.make(targetVersion),
-      reason: TrimmedNonEmptyString.make(reason),
-    });
+    const rollback = (confirmedFeatures?: readonly string[]) =>
+      rollbackWorkflowVersion(registry, environmentId, {
+        ...(confirmedFeatures ? { confirmedFeatures } : {}),
+        projectId,
+        workflowId: activeWorkflowId,
+        expectedActiveVersion: PositiveInt.make(expectedActiveVersion),
+        targetVersion: PositiveInt.make(targetVersion),
+        reason: TrimmedNonEmptyString.make(reason),
+      });
+    let result = await rollback();
+    if (AsyncResult.isFailure(result)) {
+      const error = Cause.squash(result.cause);
+      const warning = ownerWarning(error);
+      if (warning) return warning;
+      if (
+        isAuthoringError(error) &&
+        error.reason === "running_features" &&
+        error.runningFeatures?.length
+      ) {
+        const keys = await confirmFeatures(error);
+        if (!keys) return gt`The active version has not changed.`;
+        result = await rollback(keys);
+      }
+    }
     refreshAuthoring();
     if (AsyncResult.isFailure(result)) {
       const failure = Cause.squash(result.cause);

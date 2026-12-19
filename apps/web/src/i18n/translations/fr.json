@@ -25599,11 +25599,13 @@
   "0380ea52dfdc192c": "Impossible de créer le brouillon.",
   "e6ba0e862868d3da": "Impossible de confirmer la création du brouillon. Consultez la bibliothèque avant de réessayer.",
   "46f8a47cd7ac97c5": "La simulation ne correspond pas à ce workflow. Rechargez le brouillon et réessayez.",
-  "3f8a7d650e226948": [
-    "La publication arrêtera les tickets restants de ces fonctionnalités. Publier quand même ?\n\n",
+  "388dc159db889c5d": "Un propriétaire du projet doit confirmer ce changement de flux tant que des fonctionnalités sont en cours.",
+  "5c6461d45acd5fd3": [
+    "Changer le flux actif arrêtera les tickets restants de ces fonctionnalités. Continuer ?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "Impossible de confirmer le changement de version. Vérifiez la version active avant de réessayer.",
+  "8bcccee7a77fb7b4": "La version active n’a pas changé.",
   "48735353ef9f36dc": "La version active a changé. Comparez vos modifications avec la version active avant de réessayer.",
   "fa3f98fb2c0bdb4f": "Le workflow actif ne correspond pas à la version enregistrée. Rechargez-le avant de le modifier.",
   "87c10e48e657f65f": "Vérification de l’accès au projet…",

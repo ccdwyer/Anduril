@@ -25553,11 +25553,13 @@
   "0380ea52dfdc192c": "Der Entwurf konnte nicht erstellt werden.",
   "e6ba0e862868d3da": "Die Erstellung des Entwurfs konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Bibliothek.",
   "46f8a47cd7ac97c5": "Der Testlauf passt nicht zu diesem Workflow. Lade den Entwurf neu und versuche es erneut.",
-  "3f8a7d650e226948": [
-    "Durch die Veröffentlichung werden die verbleibenden Tickets dieser Funktionen gestoppt. Trotzdem veröffentlichen?\n\n",
+  "388dc159db889c5d": "Solange Funktionen in Arbeit sind, muss ein Projektinhaber diese Workflowänderung bestätigen.",
+  "5c6461d45acd5fd3": [
+    "Ein Wechsel des aktiven Workflows hält die restlichen Tickets dieser Funktionen an. Fortfahren?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "Der Versionswechsel konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die aktive Version.",
+  "8bcccee7a77fb7b4": "Die aktive Version wurde nicht geändert.",
   "48735353ef9f36dc": "Die aktive Version hat sich geändert. Vergleiche die Änderungen vor einem erneuten Versuch mit der aktuellen aktiven Version.",
   "fa3f98fb2c0bdb4f": "Der aktive Workflow stimmt nicht mit der gespeicherten Version überein. Lade ihn vor dem Bearbeiten neu.",
   "87c10e48e657f65f": "Projektzugriff wird geprüft…",

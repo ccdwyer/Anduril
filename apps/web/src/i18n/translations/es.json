@@ -25513,11 +25513,13 @@
   "0380ea52dfdc192c": "No se pudo crear el borrador.",
   "e6ba0e862868d3da": "No se pudo confirmar la creación del borrador. Consulta la biblioteca antes de volver a intentarlo.",
   "46f8a47cd7ac97c5": "La simulación no corresponde a este flujo de trabajo. Vuelve a cargar el borrador e inténtalo de nuevo.",
-  "3f8a7d650e226948": [
-    "Publicar detendrá los tickets pendientes de estas funciones. ¿Publicar de todos modos?\n\n",
+  "388dc159db889c5d": "Mientras haya funciones en curso, un propietario del proyecto debe confirmar este cambio de flujo de trabajo.",
+  "5c6461d45acd5fd3": [
+    "Cambiar el flujo de trabajo activo detendrá los tickets pendientes de estas funciones. ¿Continuar?\n\n",
     ["features"]
   ],
   "b46ad2a7ccbddf03": "No se pudo confirmar el cambio de versión. Comprueba la versión activa antes de volver a intentarlo.",
+  "8bcccee7a77fb7b4": "La versión activa no ha cambiado.",
   "48735353ef9f36dc": "La versión activa ha cambiado. Compara los cambios con la versión activa antes de volver a intentarlo.",
   "fa3f98fb2c0bdb4f": "El flujo de trabajo activo no coincide con la versión guardada. Vuelve a cargarlo antes de editarlo.",
   "87c10e48e657f65f": "Comprobando el acceso al proyecto…",

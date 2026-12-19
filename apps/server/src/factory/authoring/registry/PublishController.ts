@@ -158,6 +158,40 @@ const make = Effect.gen(function* () {
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
+  const checkFeatures = Effect.fn("PublishController.checkFeatures")(function* (
+    session: DRpcSession,
+    definition: WorkflowDefinitionV1,
+    confirmedFeatures: readonly string[] | undefined,
+  ) {
+    const db = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isSome(db)) {
+      const affected = yield* runningFeatures(db.value, definition);
+      if (affected.length) {
+        const current = yield* acl.getCallerEditorAccess(session, definition.projectId);
+        if (!current.roles.includes("owner"))
+          return yield* new FactoryAuthoringError({
+            reason: "authoring_forbidden",
+            runningFeatures: [],
+            message:
+              "A project owner must confirm this workflow change while features are running.",
+          });
+        if (
+          confirmedFeatures?.length !== affected.length ||
+          affected.some((feature, i) => feature.key !== confirmedFeatures?.[i])
+        )
+          return yield* new FactoryAuthoringError({
+            reason: "running_features",
+            runningFeatures: affected,
+            message:
+              "Changing the active workflow would stop work on running features. Review the affected features and confirm.",
+          });
+      }
+    }
+  });
+
   const withPointerTransaction = Effect.fn("PublishController.withPointerTransaction")(function* <
     A,
   >(effect: Effect.Effect<A, FactoryAuthoringError>): Effect.fn.Return<A, FactoryAuthoringError> {
@@ -494,31 +528,7 @@ const make = Effect.gen(function* () {
           );
         }
 
-        const db = Option.orElse(
-          yield* Effect.serviceOption(SqlClient.SqlClient),
-          () => constructedSql,
-        );
-        if (Option.isSome(db)) {
-          const affected = yield* runningFeatures(db.value, draft.definition);
-          if (affected.length) {
-            const current = yield* acl.getCallerEditorAccess(session, input.projectId);
-            if (!current.roles.includes("owner"))
-              return yield* new FactoryAuthoringError({
-                reason: "authoring_forbidden",
-                message: "A project owner must confirm publication while features are running.",
-              });
-            if (
-              input.confirmedFeatures?.length !== affected.length ||
-              affected.some((feature, i) => feature.key !== input.confirmedFeatures?.[i])
-            )
-              return yield* new FactoryAuthoringError({
-                reason: "running_features",
-                runningFeatures: affected,
-                message:
-                  "Publishing would stop work on running features. Review the affected features and confirm.",
-              });
-          }
-        }
+        yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,
@@ -587,6 +597,7 @@ const make = Effect.gen(function* () {
             });
           }
           yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
+          yield* checkFeatures(session, target.definition, input.confirmedFeatures);
           yield* assertApprovalGatesPermitted(
             session,
             input.projectId,
