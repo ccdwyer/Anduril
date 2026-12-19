@@ -3359,18 +3359,19 @@ it("lets a personal pnpm load its own distribution without exposing siblings", a
     }
     NodeFS.writeFileSync(NodePath.join(pkg, "dist/main.cjs"), 'module.exports = "loaded"');
     NodeFS.writeFileSync(
-      NodePath.join(pkg, "bin/pnpm.cjs"),
+      NodePath.join(pkg, "pnpm"),
       `#!/usr/bin/env node
 const fs=require("node:fs");
+if (process.argv[1] !== __filename) process.exit(9);
 for (const file of process.argv.slice(2)) {
   try { fs.readFileSync(file); process.exit(7); } catch {}
 }
-console.log(require("../dist/main.cjs"));
-try { fs.writeFileSync(require.resolve("../dist/main.cjs"), "bad"); process.exit(8); } catch {}
+console.log(require("./dist/main.cjs"));
+try { fs.writeFileSync(require.resolve("./dist/main.cjs"), "bad"); process.exit(8); } catch {}
 `,
       { mode: 0o755 },
     );
-    NodeFS.symlinkSync("../lib/node_modules/pnpm/bin/pnpm.cjs", NodePath.join(bin, "pnpm"));
+    NodeFS.symlinkSync("../lib/node_modules/pnpm/pnpm", NodePath.join(bin, "pnpm"));
     const result = await Isolation.runIsolated(
       {
         checkout,
