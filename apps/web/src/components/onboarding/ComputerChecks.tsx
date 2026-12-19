@@ -10,12 +10,14 @@ import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-reac
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
+import { useCanSetUpComputer } from "./ComputerSetupHost";
 import { computerSetup } from "./computerSetupApi";
 
 type ProjectCheck = NonNullable<ComputerSetupResponse["project"]>;
 type Command = ComputerSetupCommand["action"];
 
 export function useComputerCheck(environmentId: EnvironmentId, projectId?: ProjectId) {
+  const canSetUp = useCanSetUpComputer(environmentId);
   const [info, setInfo] = useState<ComputerSetupResponse>();
   const [busy, setBusy] = useState<Command | null>("check");
   const [error, setError] = useState<ComputerSetupResponse["error"] | "browser">();
@@ -70,7 +72,7 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
       active.current = null;
     };
   }, [environmentId, projectId]);
-  return { info, check, run, busy, error, installer };
+  return { info, check, run, busy, error, installer, canSetUp };
 }
 type Check = ReturnType<typeof useComputerCheck>;
 
@@ -177,7 +179,7 @@ export function ToolCheck({ state }: { state: Check }) {
           <Status
             ok={false}
           >{gt`This computer needs a browser to check web builds before you approve them.`}</Status>
-          {info.canInstallBrowser ? (
+          {state.canSetUp && info.canInstallBrowser ? (
             <Button
               size="compact"
               disabled={!!busy}
