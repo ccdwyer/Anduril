@@ -20,7 +20,7 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { useVcsInitAction } from "../../state/sourceControlActions";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
-import { ProjectChecks } from "./ProjectChecks";
+import { ProjectChecks } from "./ProjectCheckSettings";
 import { webPreset } from "./WebVerifierRepair";
 
 interface Props {
