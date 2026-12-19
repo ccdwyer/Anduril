@@ -27,6 +27,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { makeGradleStore } from "./GradleStore.ts";
 
 import {
   ensureCandidateDirectory,
@@ -1244,7 +1245,12 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
   {
     registryToken,
     reuse,
-  }: { readonly registryToken?: string | undefined; readonly reuse?: MobileBuildReuse } = {},
+    gradleStore,
+  }: {
+    readonly registryToken?: string | undefined;
+    readonly reuse?: MobileBuildReuse;
+    readonly gradleStore?: ReturnType<typeof makeGradleStore> | undefined;
+  } = {},
 ) {
   const head = runInput.headRevision;
   const preset = runInput.preset;
@@ -1470,6 +1476,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     };
     log.push(Buffer.from(reusedBuildLog(reused)));
   } else {
+    if (gradleStore) yield* Effect.promise(() => gradleStore.seed(toolCache.GRADLE_USER_HOME));
     let registryConfig: string | undefined;
     if (preset.privateRegistry) {
       if (!registryToken)
@@ -1824,6 +1831,8 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     );
   const mismatch = yield* appIdMismatch(preset, realArtifact);
   if (mismatch) return failed(mismatch, "build_mismatch");
+  if (gradleStore && !reused)
+    yield* Effect.promise(() => gradleStore.learn(toolCache.GRADLE_USER_HOME));
   if (keptAt && reuse && reuseKey && !reused) {
     const digest = yield* Effect.promise(() => keepReusableBuild(realArtifact, keptAt));
     if (digest)
@@ -2373,6 +2382,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
   toolCacheDir: string | undefined,
   secrets: Readonly<Record<string, string>>,
   reuse: MobileBuildReuse,
+  gradleStore?: ReturnType<typeof makeGradleStore>,
 ) {
   const preset = runInput.preset;
   if (injected || (preset.platform !== "android" && preset.platform !== "ios")) return {};
@@ -2381,7 +2391,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
     preset.platform,
     preset.platform === "android" ? preset.apkPath : preset.appPath,
     toolCacheDir,
-    { registryToken: secrets[REGISTRY_TOKEN_SECRET], reuse },
+    { registryToken: secrets[REGISTRY_TOKEN_SECRET], reuse, gradleStore },
   );
   const logs = built.log
     ? yield* recordBuildLog(runInput, ctx, built.log, recordedAtMs)
@@ -2599,6 +2609,9 @@ const makeAndroidVerifierRunner = (
   reuse: MobileBuildReuse = makeMobileBuildReuse(),
 ): VerifierPluginRunner => {
   const androidOpts = options.android ?? {};
+  const gradleStore = options.mobileToolCacheDir
+    ? makeGradleStore(options.mobileToolCacheDir)
+    : undefined;
   const emulatorDriver = androidOpts.emulatorDriver ?? makeAdbAndroidEmulatorDriver();
   const inspectorLayer =
     androidOpts.targetInspector !== undefined
@@ -2639,6 +2652,7 @@ const makeAndroidVerifierRunner = (
         options.mobileToolCacheDir,
         secrets,
         reuse,
+        gradleStore,
       );
       if (build.blocked) return build.blocked;
       const pluginLayer = layerAndroidVerifierPlugin.pipe(

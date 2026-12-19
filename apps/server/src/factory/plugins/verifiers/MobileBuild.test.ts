@@ -630,12 +630,14 @@ it("reclaims only checkouts and staging directories whose verifier has exited", 
     const linked = NodePath.join(store, "fedcba9876543210");
     NodeFS.mkdirSync(retained, { recursive: true });
     NodeFS.mkdirSync(linked);
+    NodeFS.mkdirSync(NodePath.join(store, "public-gradle"));
     NodeFS.symlinkSync(retained, NodePath.join(linked, "builds"));
     const untouched = NodePath.join(retained, `.stage-${exited}-abcdef`);
     NodeFS.mkdirSync(untouched);
     for (const prefix of [
       NodePath.join(root, "factory-web-proof-"),
       NodePath.join(builds, ".stage-"),
+      NodePath.join(store, "public-gradle", ".stage-"),
     ]) {
       NodeFS.mkdirSync(`${prefix}${exited}-abcdef`);
       NodeFS.mkdirSync(`${prefix}${process.pid}-abcdef`);
@@ -646,6 +648,7 @@ it("reclaims only checkouts and staging directories whose verifier has exited", 
     for (const prefix of [
       NodePath.join(root, "factory-web-proof-"),
       NodePath.join(builds, ".stage-"),
+      NodePath.join(store, "public-gradle", ".stage-"),
     ]) {
       assert.isFalse(NodeFS.existsSync(`${prefix}${exited}-abcdef`));
       assert.isTrue(NodeFS.existsSync(`${prefix}${process.pid}-abcdef`));

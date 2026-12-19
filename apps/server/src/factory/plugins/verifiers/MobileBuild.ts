@@ -930,6 +930,9 @@ export async function cleanAbandonedBuilds(store?: string, temp = NodeOS.tmpdir(
   if (!store) return;
   const root = await NodeFS.promises.realpath(store).catch(() => undefined);
   if (!root) return;
+  const downloads = NodePath.join(root, "public-gradle");
+  if ((await NodeFS.promises.realpath(downloads).catch(() => null)) === downloads)
+    await clean(downloads, /^\.stage-([1-9]\d*)-[a-zA-Z0-9]{6}$/);
   for (const project of await entries(root)) {
     if (!project.isDirectory() || !/^[a-f0-9]{16}$/.test(project.name)) continue;
     const builds = NodePath.join(root, project.name, "builds");

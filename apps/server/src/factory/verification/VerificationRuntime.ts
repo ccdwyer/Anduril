@@ -613,7 +613,11 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         ),
       );
       if (verifiersEnabled && !options.verifierRunners)
-        yield* Effect.promise(() => cleanAbandonedBuilds(mobileToolCacheDir));
+        yield* Effect.promise(() =>
+          cleanAbandonedBuilds(
+            iosVerifierFlag === "1" || androidVerifierFlag === "1" ? mobileToolCacheDir : undefined,
+          ),
+        );
       const deviceBaseDir = Option.getOrUndefined(
         Option.map(serverConfig, (config) => config.baseDir),
       );
