@@ -187,6 +187,7 @@ export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobi
 );
 
 export const webVerifierRefusals = {
+  tool: "This computer couldn’t start the web build tools. Open Computer setup, fix the reported tool and check again. The build will retry automatically.",
   browser:
     "The browser for web checks could not start. Ask a project owner to open Computer setup and install the browser, then retry.",
   server:

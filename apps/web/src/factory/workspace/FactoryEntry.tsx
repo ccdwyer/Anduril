@@ -26,7 +26,7 @@ import {
 import { useContext, useEffect, useRef, useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
-import { EnableWebChecks } from "../../components/onboarding/ComputerChecks";
+import { EnableWebChecks, WebToolProblem } from "../../components/onboarding/ComputerChecks";
 import {
   openComputerSetup,
   useCanSetUpComputer,
@@ -373,16 +373,21 @@ function WebVerifierSetup({
       </>
     );
   }
-  if (setup.browserReady === false)
+  if (setup.browserReady === false || setup.webToolProblem)
     return (
       <div className="space-y-1">
-        <p>{gt`A browser is needed on this computer before a web build can start.`}</p>
+        {setup.webToolProblem ? (
+          <WebToolProblem tool={setup.webToolProblem} />
+        ) : (
+          <p>{gt`A browser is needed on this computer before a web build can start.`}</p>
+        )}
         {owner && canSetUp ? (
           <Button
             size="xs"
             onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
           >{gt`Computer setup`}</Button>
         ) : (
+          !setup.webToolProblem &&
           gt`Ask the project owner to install the browser in Computer setup.`
         )}
       </div>
@@ -639,7 +644,8 @@ function ProjectSetup({
     !setup.webBuildCommand &&
     !setup.repository;
   const browserReady = setup.browserReady === undefined || setup.browserReady === true;
-  const webReady = setup.webVerifier && browserReady && setup.webBuild === "configured";
+  const webReady =
+    setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const required = [
     {
       id: "factory-repository",

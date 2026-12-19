@@ -1019,6 +1019,37 @@ it.each([
   expect(screen.getByRole("button", { name: "Choose folder" }).query()).toBeNull();
 });
 
+it("requires a working web build tool before reporting project readiness", async () => {
+  setup([agent("codex", "Codex")]);
+  const projectId = ProjectId.make("website");
+  const healthy = {
+    tools: { git: "2.54.0" },
+    project: { projectId, repository: "ready", dependencies: [] },
+    agentReady: true,
+    browserReady: true,
+  } as const;
+  state.checkComputer
+    .mockResolvedValueOnce({ ...healthy, webToolProblem: "npm" })
+    .mockResolvedValue(healthy);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Checklist
+        environmentId={primaryId}
+        current={projectId}
+        label={undefined}
+        projects={[]}
+        select={() => {}}
+        close={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(screen.getByText(/couldn’t start npm/)).toBeVisible();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
+  await expect.element(ready).toBeVisible();
+});
+
 it("withdraws agent and project readiness through a pending or failed refresh", async () => {
   setup([agent("codex", "Codex")]);
   const projectId = ProjectId.make("website");

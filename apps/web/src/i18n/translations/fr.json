@@ -14552,6 +14552,16 @@
   "d884ad0270324bcf": "Impossible de convertir l’image en PNG.",
   "5c02c62cb17ed78a": ["Télécharger ", ["name"]],
   "09ebc4f86443af69": "Pour activer les vérifications web, redémarrez le serveur avec",
+  "3cf07a7c669ef60f": [
+    "Demandez au propriétaire d’installer ",
+    ["tool"],
+    " avec le gestionnaire de versions du projet, puis choisissez Vérifier à nouveau dans la configuration de l’ordinateur."
+  ],
+  "aafa73cc079c3c8c": [
+    "Cet ordinateur n’a pas pu lancer ",
+    ["tool"],
+    " pour les builds web. Demandez au propriétaire de vérifier l’installation, puis choisissez Vérifier à nouveau dans la configuration de l’ordinateur."
+  ],
   "94937009e680066b": "Installation du navigateur pour les vérifications web. Cela peut prendre quelques minutes.",
   "f6b3dc26553528a7": "Préparation des fichiers du projet. Cette opération peut prendre quelques minutes.",
   "b85e2eda1e6dd910": "Ouverture du programme d’installation de Git…",

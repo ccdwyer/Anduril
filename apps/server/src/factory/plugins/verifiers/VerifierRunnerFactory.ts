@@ -577,6 +577,69 @@ const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
   CI: "1",
 });
 
+// Only fixed program names from the verifier parser reach the launcher. Never run a
+// project command, load a project manifest or restore dependencies during setup.
+async function checkTool(binary: string, repo?: string) {
+  let root: string | undefined;
+  let current = "node";
+  try {
+    root = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "build-tool-"));
+    const base = await NodeFS.promises.realpath(root);
+    const deadline = AbortSignal.timeout(5000);
+    for (const program of new Set(["node", binary])) {
+      current = program;
+      const checkout = NodePath.join(base, program);
+      const home = NodePath.join(base, program + "-home");
+      await NodeFS.promises.mkdir(checkout);
+      await NodeFS.promises.mkdir(home);
+      const result = await runIsolated(
+        {
+          checkout,
+          cwd: checkout,
+          env: buildWebBuildEnv(home),
+          binary: program,
+          args: ["--version"],
+          ...(repo
+            ? {
+                pinSource: {
+                  root: repo,
+                  missing: (tool, version) => {
+                    current = tool + " " + version;
+                  },
+                },
+              }
+            : {}),
+        },
+        5000,
+        16 * 1024,
+        deadline,
+      );
+      if (result.code !== 0 || result.limited) return program;
+    }
+    return undefined;
+  } catch {
+    return current;
+  } finally {
+    if (root)
+      await NodeFS.promises.rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+const toolChecks = new Map<string, { expires: number; result: ReturnType<typeof checkTool> }>();
+export function webBuildToolProblem(command: string, cached = false, repo?: string) {
+  const parsed = parseWebBuildCommand(command);
+  if (!parsed) return Promise.resolve("node");
+  const { binary } = parsed;
+  const key = JSON.stringify([binary, repo]);
+  const previous = toolChecks.get(key);
+  if (cached && previous && performance.now() < previous.expires) return previous.result;
+  const result = checkTool(binary, repo);
+  for (const [id, entry] of toolChecks)
+    if (entry.expires <= performance.now()) toolChecks.delete(id);
+  toolChecks.set(key, { expires: performance.now() + 15_000, result });
+  return result;
+}
+
 // HEAD by itself says nothing about the source files in a mutable builder workspace.
 // A shallow transport clone keeps the builder object store out of the checkout.
 // Keep the checkout until the verified preview has been staged, even on cancellation.
