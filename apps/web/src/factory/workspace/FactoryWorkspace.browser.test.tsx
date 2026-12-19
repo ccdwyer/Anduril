@@ -2867,6 +2867,35 @@ it("counts the on-demand local worker as capacity on a one-machine setup", async
   expect(summary.textContent).toContain("11/11");
 });
 
+it.each([
+  ["en", "Project setup", "Turn on the browser check", "Default workflow", "browser"],
+  ["en", "Project setup", "Publish recommended workflow", "Builds switched on", "workflow"],
+  ["de", "Projekteinrichtung", "Browserprüfung einschalten", "Standardworkflow", "browser"],
+  ["ja", "プロジェクト設定", "おすすめのワークフローを公開", "ビルドがオン", "workflow"],
+] as const)(
+  "keeps keyboard focus in guided setup in %s after %s / %s",
+  async (locale, title, name, next, step) => {
+    readyProject();
+    state.maintain = true;
+    state.workflowVersion = null;
+    state.execution = false;
+    if (step === "browser") state.webBuild = "missing";
+    await using screen = await render(setupBoard(), { locale });
+    const control = screen.getByRole("button", { name });
+    await expect.element(screen.getByText(title)).toBeVisible();
+    const checklist = screen.getByText(title).element().closest("details")!;
+    if (!checklist.open) await userEvent.click(screen.getByText(title));
+    control.element().focus();
+    await userEvent.keyboard("{Enter}");
+    if (step === "browser") state.webBuild = "configured";
+    else state.workflowVersion = 1;
+    await act(state.change);
+    expect(document.activeElement?.textContent).toBe(next);
+    await userEvent.keyboard("{Tab}");
+    expect(checklist.contains(document.activeElement)).toBe(true);
+  },
+);
+
 it("tells an owner how to publish the default workflow and names their next setup step", async () => {
   readyProject();
   const { innerWidth, innerHeight } = window;
