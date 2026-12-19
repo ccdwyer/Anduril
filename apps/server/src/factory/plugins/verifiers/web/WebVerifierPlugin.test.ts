@@ -919,6 +919,7 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
       }
       if (path === "/saved") return res.end("<h1>Saved</h1>");
       if (path === "/child") return res.end("Embedded");
+      if (path === "/prefetch") return res.flushHeaders();
       if (path === "/disconnect") return req.socket.destroy();
       if (path === "/bad") {
         res.writeHead(503);
@@ -952,7 +953,19 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
         else if(!['/empty','/server','/password'].includes(path)) show();
         if(path==='/timer') setTimeout(()=>rows.remove(),650);
         if(path==="/disabled")save.disabled=true;
+        if(path==="/load-error")throw Error("Could not open list");
+        if(path==="/validate"){
+          save.disabled=true;
+          item.oninput=()=>setTimeout(()=>{save.disabled=false},500);
+        }
         function saveItem(){
+          if(path==="/cancel")return (async()=>{
+            const controller=new AbortController();
+            const response=await fetch("/prefetch",{signal:controller.signal});
+            controller.abort();
+            await response.text().catch(()=>{});
+            rows.innerText="Saved";
+          })();
           if(path==="/busy"){
             document.body.ariaBusy="true";
             setTimeout(()=>{document.body.ariaBusy="false";rows.innerText="Saved"},500);
@@ -1032,6 +1045,9 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
         const save = 'Press button "Save". Then "Saved" is shown.';
         const legacy = 'After clicking "Save", the page shows "Saved".';
         for (const [path, expectation, verdict, reason] of [
+          ["/cancel", save, "pass", "Saved"],
+          ["/validate", 'Type "Milk" in "Item". ' + save, "pass", "Saved"],
+          ["/load-error", save, "fail", "Could not open list"],
           ["/frame", legacy, "pass", "Saved"],
           ["/login", legacy, "pass", "Saved"],
           ["/login", save, "pass", "Saved"],
