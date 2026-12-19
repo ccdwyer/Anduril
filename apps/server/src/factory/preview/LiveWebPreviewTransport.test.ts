@@ -921,17 +921,17 @@ it.live("remembers oversized builds and evicts the oldest files above 512 MiB", 
         NodeFS.readdirSync(NodePath.join(cache, NodeFS.readdirSync(cache)[0]!)),
         [".size"],
       );
-      const entries = Array.from({ length: 5 }, (_, i) => {
+      const entries = [32, 128, 96, 128, 128, 128].map((size, i) => {
         const dir = NodePath.join(cache, String(i).repeat(64) + "-" + "a".repeat(64));
         NodeFS.mkdirSync(dir);
-        NodeFS.writeFileSync(NodePath.join(dir, ".size"), String(128 * 1024 * 1024));
+        NodeFS.writeFileSync(NodePath.join(dir, ".size"), String(size * 1024 * 1024));
         NodeFS.utimesSync(dir, i + 1, i + 1);
         return dir;
       });
       yield* Effect.promise(() => pruneBuilds(root, 6000));
       assert.deepStrictEqual(
         entries.map((dir) => NodeFS.existsSync(dir)),
-        [false, true, true, true, true],
+        [true, false, true, true, true, true],
       );
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });

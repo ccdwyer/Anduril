@@ -20,7 +20,7 @@ export function FeatureTickets({
   renderBuild,
 }: {
   operation: FactoryWorkItemOperation;
-  report?: { ticketId: string; note: string; close: () => void };
+  report?: { ticketId: string; note: string; close: () => void; unavailable: boolean };
   renderBuild?: (requestId: string, candidateId: string) => React.ReactNode;
   environmentId?: EnvironmentId | undefined;
   refresh?: (() => void) | undefined;
@@ -119,7 +119,8 @@ export function FeatureTickets({
     setNote("");
   }
   async function rebuild() {
-    if (!environmentId || !feature?.canRebuild || !selected || pending) return;
+    if (!environmentId || !feature?.canRebuild || !selected || pending || report?.unavailable)
+      return;
     setPending(true);
     const result = await restart(registry, environmentId, {
       projectId: operation.projectId,
@@ -220,7 +221,7 @@ export function FeatureTickets({
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="compact"
-                    disabled={pending}
+                    disabled={pending || report?.unavailable}
                     onClick={() => void rebuild()}
                   >{gt`Confirm rebuild`}</Button>
                   <Button

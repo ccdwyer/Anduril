@@ -310,11 +310,16 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   await expect.element(screen.getByText("Billing", { exact: true })).toBeVisible();
   expect(screen.getByText("Whole feature", { exact: true }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Works" }).all()).toHaveLength(1);
-  await screen.rerender(
+  const refresh = vi.fn();
+  const review = (unavailable = false, generation = operation.feature!.generation) => (
     <TrySteps
       environmentId={EnvironmentId.make("local")}
-      operation={data.operations?.find((op) => op.feature)}
-      refresh={vi.fn()}
+      operation={
+        unavailable ? undefined : { ...operation, feature: { ...operation.feature!, generation } }
+      }
+      unavailable={unavailable}
+      restart={restart}
+      refresh={refresh}
       criteria={[
         { criterionId: "total", scopeStepIds: ["B"], expectationText: "Displays the total" },
         {
@@ -325,8 +330,9 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       ]}
     >
       <span>Checkout</span>
-    </TrySteps>,
+    </TrySteps>
   );
+  await screen.rerender(review());
   await expect.element(screen.getByText("Whole feature", { exact: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "Works" }).all()).toHaveLength(2);
   await userEvent.click(screen.getByRole("button", { name: "Works" }).first());
@@ -340,9 +346,33 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   await expect
     .element(screen.getByRole("button", { name: "Works" }).first())
     .toHaveAttribute("aria-pressed", "true");
+  expect(restart).not.toHaveBeenCalled();
+  restart.mockRejectedValueOnce(new Error("Rebuild failed"));
+  const confirm = screen.getByRole("button", { name: "Confirm rebuild" });
+  const note = screen.getByLabelText("Note for the builder (optional)");
+  await userEvent.fill(note, "Tax missing at checkout");
+  await userEvent.click(confirm);
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  expect(refresh).toHaveBeenCalledOnce();
+  await screen.rerender(review(true));
+  await expect.element(confirm).toBeDisabled();
+  await expect.element(note).toHaveValue("Tax missing at checkout");
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Works" }).first())
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(refresh).toHaveBeenCalledTimes(2);
+  await screen.rerender(review());
+  await expect.element(confirm).toBeEnabled();
+  await expect.element(note).toHaveValue("Tax missing at checkout");
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await expect
     .element(screen.getByRole("button", { name: "Confirm rebuild" }))
     .not.toBeInTheDocument();
-  expect(restart).not.toHaveBeenCalled();
+  expect(restart).toHaveBeenCalledOnce();
+  await screen.rerender(review(false, 1));
+  await expect
+    .element(screen.getByRole("button", { name: "Works" }).first())
+    .toHaveAttribute("aria-pressed", "false");
 });
