@@ -117,7 +117,12 @@ const origin = Effect.fn("RepositorySetup.origin")(function* (cwd: string, detec
     });
   if (!(yield* read([])).split(/\r?\n/).includes("origin")) return { urls: null, remote: null };
   const urls = yield* read(["get-url", "--push", "--all", "origin"]);
-  const remote = detect ? parseGitRemoteRepository(yield* read(["get-url", "origin"])) : null;
+  const path = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
+  const local = path.isAbsolute(urls) && !/[\r\n]/.test(urls);
+  const fetch = detect || local ? yield* read(["get-url", "origin"]) : "";
+  // A local mirror is useful for builds but can never identify a pull request destination.
+  if (local && fetch === urls) return { urls: null, remote: null };
+  const remote = detect ? parseGitRemoteRepository(fetch) : null;
   return { urls, remote };
 });
 

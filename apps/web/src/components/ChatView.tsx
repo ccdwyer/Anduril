@@ -4412,7 +4412,7 @@ export default function ChatView(props: ChatViewProps) {
                   hideEmptyPlaceholder={
                     isDraftHeroState ||
                     threadDetailLoading ||
-                    (planningRequest && !!factoryScope && factoryMember) ||
+                    ((planningRequest || !!factoryRequestId) && !!factoryScope && factoryMember) ||
                     factoryAccessRemoved
                   }
                   emptyPlaceholderInset={composerReservedHeight}

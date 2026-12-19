@@ -624,11 +624,11 @@ export function createIntakeWorkflow(projectId: ProjectId): WorkflowDefinitionV1
       {
         nodeId: review,
         kind: "approval_gate",
-        label: "Review tested build",
+        label: "Review build",
         approvalGate: {
           gateId: "release",
           requiredRole: "owner",
-          promptTitle: "Approve this verified build for delivery?",
+          promptTitle: "Review this build for delivery?",
           removableOnlyWithPermission: "remove_approval_gate",
         },
       },

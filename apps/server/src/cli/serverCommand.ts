@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, GlobalFlag } from "effect/cli";
+import { Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
@@ -39,13 +39,14 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
   options?: {
+    readonly webChecks?: boolean;
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
   },
 ) {
   // Before config resolution, which claims a port and creates directories.
-  const provider = isolateFactoryEnvironment();
+  const provider = isolateFactoryEnvironment(options?.webChecks);
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
@@ -108,15 +109,21 @@ export const startCommand = Command.make("start", { ...sharedServerCommandFlags 
 // Serve never bootstraps a project, so it does not offer the flag that asks for one.
 const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
 
-export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
+export const serveCommand = Command.make("serve", {
+  ...serveCommandFlags,
+  webChecks: Flag.Boolean("web-checks").pipe(
+    Flag.withDescription("Allow project owners to set up browser checks for web builds."),
+  ),
+}).pipe(
   Command.withShortDescription("Run Anduril in this terminal, with no browser."),
   Command.withDescription(
     `Run Anduril in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with \`${APP_CLI_NAME} pair\`. To set up access from your other devices, run \`${APP_CLI_NAME} up\`.`,
   ),
-  Command.withHandler((flags) =>
+  Command.withHandler(({ webChecks, ...flags }) =>
     runServerCommand(
       { ...flags, autoBootstrapProjectFromCwd: Option.none() },
       {
+        webChecks,
         startupPresentation: "headless",
         forceAutoBootstrapProjectFromCwd: false,
       },

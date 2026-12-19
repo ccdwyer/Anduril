@@ -67,6 +67,7 @@
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
+        "scripts/verify-first-run.ts",
         // Run by hand against devices it creates; never part of tests or CI.
         "scripts/mobile-live-check.ts",
         // Owner's dry-run report of builder lessons, run by hand on a database copy.
