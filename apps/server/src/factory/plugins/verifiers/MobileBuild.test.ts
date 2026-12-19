@@ -12,6 +12,8 @@ import {
   expoRecipeCommands,
   fileOutsideCheckout,
   makeBuildLog,
+  keepReusableBuild,
+  restoreReusableBuild,
   ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
   configureIosDebugBundle,
   parseMobileBuildCommand,
@@ -133,6 +135,68 @@ it("splits a build command on && into steps, and refuses shells and installs", (
       "installs dependencies, which the verifier does itself",
       command,
     );
+});
+
+it("keeps internal framework links but never reuses a link out of an app or a redirected builds folder", async () => {
+  const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kept-app-")));
+  try {
+    const app = NodePath.join(root, "Example.app");
+    const kept = NodePath.join(root, "builds", "ios");
+    const target = NodePath.join(root, "restored.app");
+    const framework = "Kit.framework";
+    const versions = NodePath.join(app, framework, "Versions");
+    NodeFS.mkdirSync(NodePath.join(versions, "A"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(versions, "A", "Kit"), "kit");
+    NodeFS.symlinkSync("A", NodePath.join(versions, "Current"));
+    NodeFS.symlinkSync("Versions/Current/Kit", NodePath.join(app, framework, "Kit"));
+    const digest = await keepReusableBuild(app, kept);
+    if (digest === null) return assert.fail("Expected the internal framework links to be reusable");
+    assert.isTrue(await restoreReusableBuild(kept, target, digest, root));
+    assert.strictEqual(NodeFS.readFileSync(NodePath.join(target, framework, "Kit"), "utf8"), "kit");
+    NodeFS.rmSync(target, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "external"), "outside");
+    for (const link of ["../external", NodePath.join(root, "external"), "missing"]) {
+      NodeFS.symlinkSync(link, NodePath.join(app, "link"));
+      assert.isNull(await keepReusableBuild(app, kept), link);
+      NodeFS.unlinkSync(NodePath.join(app, "link"));
+    }
+    const redirected = NodePath.join(root, "redirected");
+    NodeFS.renameSync(NodePath.dirname(kept), redirected);
+    NodeFS.symlinkSync(redirected, NodePath.dirname(kept));
+    assert.isFalse(await restoreReusableBuild(kept, target, digest, root));
+    assert.isNull(await keepReusableBuild(app, kept));
+    assert.isFalse(NodeFS.existsSync(target));
+    assert.strictEqual(
+      NodeFS.readFileSync(NodePath.join(redirected, "ios", framework, "Kit"), "utf8"),
+      "kit",
+    );
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("publishes one complete app when two finished builds replace the same copy", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "parallel-app-")),
+  );
+  try {
+    const kept = NodePath.join(root, "builds", "ios");
+    const apps = ["first", "second"].map((name) => {
+      const path = NodePath.join(root, name);
+      NodeFS.mkdirSync(path);
+      NodeFS.writeFileSync(NodePath.join(path, "app"), name);
+      NodeFS.writeFileSync(NodePath.join(path, name), name);
+      return path;
+    });
+    const digests = await Promise.all(apps.map((app) => keepReusableBuild(app, kept)));
+    const winner = NodeFS.readFileSync(NodePath.join(kept, "app"), "utf8");
+    assert.include(["first", "second"], winner);
+    assert.sameMembers(NodeFS.readdirSync(kept), ["app", winner]);
+    assert.isString(digests[winner === "first" ? 0 : 1]);
+    assert.deepStrictEqual(NodeFS.readdirSync(NodePath.dirname(kept)), ["ios"]);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it("finds a build step's file outside the checkout by absolute path, .. or a symlink", () => {
