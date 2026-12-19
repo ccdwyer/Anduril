@@ -14217,6 +14217,11 @@
   "4ba04ff755f94292": "Finish the installer on this computer, then check again. If nothing opens, use Get Git.",
   "85e78bf4e37f1d24": "Download Git for this computer, finish the installer and check again.",
   "4fe08e7996a52e33": "Project packages",
+  "0c80f3124d7deb62": [
+    "Ask the project owner to check ",
+    ["setting"],
+    " in the Bun settings before trying automatic setup again."
+  ],
   "7c9eb782e22047e5": ["Install ", ["name"], " on this computer, then check again."],
   "52cb05406d56b885": [["name"], " dependencies need to be installed."],
   "88909219f0766b92": [["name"], " dependencies are installed."],

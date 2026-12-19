@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentProvidersIgnoringCheckedAtAtom } from "../../state/server";
 import { useProjects } from "../../state/entities";
@@ -58,19 +58,21 @@ export function Checklist({
   const state = useComputerCheck(environmentId, current);
   const { info, busy } = state;
   const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
-  const signedIn = JSON.stringify(
+  const [refreshCount, setRefreshCount] = useState(0);
+  const signedIn = JSON.stringify([
+    refreshCount,
     providers
       ?.filter((p) => p.enabled && p.installed && p.auth.status === "authenticated")
       .map((p) => [p.instanceId, p.status, p.models.length]),
-  );
-  const previous = useRef(signedIn);
+  ]);
+  const [agentsCurrent, setAgentsCurrent] = useState(true);
+  const [checkedAgents, setCheckedAgents] = useState(signedIn);
   const refresh = useEffectEvent(state.check);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recheck server eligibility when agent sign-in or discovery finishes, after any pending install.
   useEffect(() => {
-    if (busy || previous.current === signedIn) return;
-    previous.current = signedIn;
-    if (current) void refresh();
-  }, [signedIn, busy, current]);
+    if (!agentsCurrent || busy || checkedAgents === signedIn) return;
+    if (current) void refresh().then(() => setCheckedAgents(signedIn));
+  }, [signedIn, busy, current, agentsCurrent, checkedAgents]);
   const project = info?.project;
   const changing = busy === "prepare" || busy === "install-git" || busy === "disable";
   const ready =
@@ -78,6 +80,8 @@ export function Checklist({
     !busy &&
     !state.error &&
     project.repository === "ready" &&
+    agentsCurrent &&
+    checkedAgents === signedIn &&
     info.agentReady &&
     (!project.dependencies.length ||
       (project.approved && project.dependencies.every((d) => d.kind === "ready")));
@@ -127,7 +131,13 @@ export function Checklist({
               )}
               {project && <ProjectChecks state={state} project={project} />}
             </div>
-            <ComputerAgents environmentId={environmentId} />
+            <ComputerAgents
+              environmentId={environmentId}
+              onCurrent={(current) => {
+                if (current) setRefreshCount((count) => count + 1);
+                setAgentsCurrent(current);
+              }}
+            />
             {ready && (
               <p
                 role="status"

@@ -1,14 +1,9 @@
-import {
-  AuthEnvironmentMaintainScope,
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon } from "lucide-react";
 
 import { dispatchCommandPalette } from "../../commandPaletteStore";
-import { useEnvironmentScope } from "../../state/session";
+import { useCanSetUpComputer } from "./ComputerSetupHost";
 import { WelcomeTools } from "./ComputerChecks";
 import { Button } from "../ui/button";
 
@@ -20,10 +15,8 @@ export function TeamProjectSetup({
   disabled?: boolean;
 }) {
   const gt = useGT();
-  const admin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
-  const canBrowse = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const canAdd = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  if (!environmentId || !admin || !canBrowse || !canAdd) return null;
+  const allowed = useCanSetUpComputer(environmentId);
+  if (!environmentId || !allowed) return null;
 
   return (
     <section className="flex flex-wrap items-center gap-4 rounded-xl border bg-card p-5 text-left">
@@ -40,7 +33,7 @@ export function TeamProjectSetup({
         <FolderOpenIcon aria-hidden className="size-4" />
         <T>Choose folder</T>
       </Button>
-      <WelcomeTools environmentId={environmentId} />
+      <WelcomeTools key={environmentId} environmentId={environmentId} />
     </section>
   );
 }

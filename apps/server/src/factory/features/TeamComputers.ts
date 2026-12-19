@@ -115,7 +115,7 @@ export const teamAgentsFor = Effect.fn("TeamComputers.teamAgentsFor")(function* 
   const active = projects.filter(validProject);
   if (!active.length) return [];
   const config = yield* settings.getSettings;
-  const snapshots = yield* providers.refresh().pipe(
+  const snapshots = yield* providers.refresh(undefined, { requireFresh: true }).pipe(
     Effect.timeout("8 seconds"),
     Effect.orElseSucceed(() => []),
   );
@@ -125,6 +125,7 @@ export const teamAgentsFor = Effect.fn("TeamComputers.teamAgentsFor")(function* 
     (provider) =>
       provider.enabled &&
       provider.installed &&
+      !provider.modelsRetained &&
       isProviderAvailable(provider) &&
       provider.status !== "error" &&
       provider.status !== "disabled" &&

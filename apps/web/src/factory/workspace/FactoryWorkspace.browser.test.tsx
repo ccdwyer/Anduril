@@ -211,6 +211,7 @@ vi.mock(import("./connectionRpc"), async (original) => {
     ...rpc,
     connectionQueries: {
       save: { permissionAtom: () => (state.allowed ? yes : no) },
+      setBuilds: { permissionAtom: () => (state.allowed ? yes : no) },
     } as never,
     createConnectionsQuery: (() => state.listVerifier) as never,
     saveConnection: state.save,
@@ -3076,3 +3077,19 @@ it.each([true, false])(
     await expect.element(screen.getByRole("button", { name: "Save price" })).toBeDisabled();
   },
 );
+
+it("keeps project setup model and build controls off a read-only connection", async () => {
+  setup();
+  state.allowed = false;
+  state.maintain = true;
+  state.modelChoices = [
+    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await expect.element(screen.getByText("Project setup")).toBeVisible();
+  for (const id of ["factory-default-model", "factory-execution"]) {
+    const row = screen.container.querySelector("#" + id)!;
+    expect.soft(row.querySelector("button,select,[role=switch]")).toBeNull();
+    expect.soft(row.textContent).toContain("read-only connection");
+  }
+});

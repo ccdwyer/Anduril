@@ -26,7 +26,7 @@ type ProjectStatus = NonNullable<ComputerSetupResponse["project"]>;
 const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
   root: string,
   git: string | null,
-  items: readonly DependencyStatus[],
+  workspaces: readonly string[],
 ): Effect.fn.Return<ProjectStatus["repository"], never, ProcessRunner | FileSystem.FileSystem> {
   if (!git) return "no-git";
   const command = yield* projectExecutable("git", root);
@@ -50,12 +50,12 @@ const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
       );
   if ((yield* probe(["rev-parse", "--is-inside-work-tree"])) !== "true") return "not-repository";
   if (!(yield* probe(["rev-parse", "--verify", "HEAD^{commit}"]))) return "no-commit";
-  if (!items.length) return "ready";
+
   // Agents start from the saved commit, so packages prepared for anything else would not match it.
   const changes = yield* probe([
     "-c",
     "core.fsmonitor=false",
-    "--literal-pathspecs",
+    "--glob-pathspecs",
     "status",
     "--porcelain",
     "--ignored",
@@ -63,7 +63,7 @@ const repositoryStatus = Effect.fn("ComputerSetup.repositoryStatus")(function* (
     "--",
     ...packageFiles,
     "requirements.txt",
-    ...items.flatMap(({ workspaces = [] }) => workspaces),
+    ...workspaces,
   ]);
   if (changes === null) return "unchecked";
   // An ignored file may hold a token, so it must never be reported as one to save in Git.
@@ -89,20 +89,29 @@ const packages = Effect.fn("ComputerSetup.packages")(function* (root: string) {
   if (js.kind !== "none" && !(js.manager === "Python" && py.kind !== "none")) items.push(js);
   if (py.kind !== "none" && !(py.kind === "ready" && !py.fingerprint)) items.push(py);
   const fingerprint = dependencyKey(items);
-  return { items, fingerprint };
+  return { items, fingerprint, workspaces: js.workspaces ?? [] };
 });
 
 export const inspectProjectSetup = Effect.fn("ComputerSetup.inspectProjectSetup")(function* (
   project: Target,
   git: string | null,
 ) {
-  const { items, fingerprint } = yield* packages(project.workspaceRoot);
+  const { items, fingerprint, workspaces } = yield* packages(project.workspaceRoot);
   const saved = yield* approval(project);
   return {
     projectId: project.id,
-    repository: yield* repositoryStatus(project.workspaceRoot, git, items),
-    dependencies: items.flatMap(({ kind, manager }) =>
-      kind === "none" ? [] : [{ kind, manager }],
+    repository: yield* repositoryStatus(project.workspaceRoot, git, workspaces),
+    dependencies: items.flatMap(({ kind, manager, setting, requiredVersion }) =>
+      kind === "none"
+        ? []
+        : [
+            {
+              kind,
+              manager,
+              ...(setting ? { setting } : {}),
+              ...(requiredVersion ? { requiredVersion } : {}),
+            },
+          ],
     ),
     fingerprint,
     approved: items.length > 0 && saved === fingerprint,

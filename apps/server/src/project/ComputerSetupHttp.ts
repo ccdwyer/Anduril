@@ -26,7 +26,10 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const settings = yield* ServerSettingsService;
   const changing = new Set<string>();
   const run = Effect.fn("ComputerSetup.run")(function* (cmd: ComputerSetupCommand) {
-    if (cmd.action === "install-git") return { installer: yield* installGit() };
+    if (cmd.action === "install-git") {
+      const installer = yield* installGit();
+      return installer === "busy" ? ({ error: installer } as const) : { installer };
+    }
     if (cmd.projectId === undefined) return { tools: yield* checkComputerTools() };
     const found = yield* projects.getById(cmd.projectId);
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)

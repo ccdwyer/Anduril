@@ -14545,6 +14545,11 @@
   "4ba04ff755f94292": "Terminez l’installation sur cet ordinateur, puis relancez la vérification. Si rien ne s’ouvre, choisissez « Télécharger Git ».",
   "85e78bf4e37f1d24": "Téléchargez Git pour cet ordinateur, terminez l’installation et relancez la vérification.",
   "4fe08e7996a52e33": "Paquets du projet",
+  "0c80f3124d7deb62": [
+    "Demandez au propriétaire du projet de vérifier ",
+    ["setting"],
+    " dans les paramètres de Bun avant de réessayer la configuration automatique."
+  ],
   "7c9eb782e22047e5": [
     "Installez ",
     ["name"],

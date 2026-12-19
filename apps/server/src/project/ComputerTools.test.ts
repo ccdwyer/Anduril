@@ -36,13 +36,14 @@ const computer =
     run: ProcessRunner.ProcessRunner["Service"]["run"],
     executables: Record<string, string>,
     env: NodeJS.ProcessEnv = {},
+    home = "/home/user",
   ) =>
-  <A>(operation: Effect.Effect<A, never, ProcessRunner.ProcessRunner>) =>
+  <A, R>(operation: Effect.Effect<A, never, ProcessRunner.ProcessRunner | R>) =>
     operation.pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, { run }),
       Effect.provideService(HostProcess.Platform, platform),
       Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(HostProcess.HomeDirectory, "/home/user"),
+      Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(SpawnExecutableResolution, (name) => executables[name]),
       Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
     );
@@ -185,80 +186,135 @@ it.effect(
     }),
 );
 
-it.effect("requests only the native Git installer, leaving license acceptance to the user", () =>
-  Effect.gen(function* () {
-    const calls: ProcessRunner.ProcessRunInput[] = [];
-    const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
-      calls.push(input);
-      return Effect.succeed(output(""));
-    };
-    expect(yield* installGit().pipe(computer("darwin", run, {}))).toBe("started");
-    expect(yield* installGit().pipe(computer("win32", run, { "winget.exe": "winget.exe" }))).toBe(
-      "started",
-    );
-    expect(
-      yield* installGit().pipe(
-        computer(
-          "linux",
-          run,
-          { "gnome-software": "/usr/bin/gnome-software" },
-          { WAYLAND_DISPLAY: "wayland-0" },
-        ),
-      ),
-    ).toBe("started");
-    expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
-      ["/usr/bin/xcode-select", "--install"],
-      [
-        "winget.exe",
-        "install",
-        "--id",
-        "Git.Git",
-        "--exact",
-        "--source",
-        "winget",
-        "--interactive",
-      ],
-      ["/usr/bin/gnome-software", "--details-pkg=git"],
-    ]);
-  }),
-);
-
-it.effect(
-  "falls back when the launcher fails or no supported graphical installer is available",
-  () =>
+it.layer(NodeServices.layer)("Git installer", (it) => {
+  const temporaryHome = Effect.gen(function* () {
+    return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+  });
+  it.effect("honors a previous launch after restart and recovers an abandoned lock", () =>
     Effect.gen(function* () {
-      const fail = () => Effect.die("unexpected installer");
-      expect(yield* installGit().pipe(computer("win32", fail, {}))).toBe("manual");
+      const home = yield* temporaryHome;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stamp = path.join(home, ".anduril-git-installer");
+      let launches = 0;
+      const start = installGit().pipe(
+        computer(
+          "darwin",
+          () => {
+            launches++;
+            return Effect.succeed(output(""));
+          },
+          {},
+          {},
+          home,
+        ),
+      );
+      yield* TestClock.setTime(1_000_000);
+      yield* fs.writeFileString(stamp, "");
+      yield* fs.utimes(stamp, 999, 999);
+      expect(yield* start).toBe("busy");
+      expect(launches).toBe(0);
+      yield* fs.makeDirectory(stamp + ".lock");
+      yield* fs.utimes(stamp + ".lock", 1, 1);
+      yield* TestClock.adjust("16 minutes");
+      expect(yield* start).toBe("started");
+      expect(launches).toBe(1);
+    }),
+  );
+
+  it.effect("requests only the native Git installer, leaving license acceptance to the user", () =>
+    Effect.gen(function* () {
+      const calls: ProcessRunner.ProcessRunInput[] = [];
+      const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
+        calls.push(input);
+        return Effect.succeed(output(""));
+      };
+      expect(yield* installGit().pipe(computer("darwin", run, {}, {}, yield* temporaryHome))).toBe(
+        "started",
+      );
       expect(
         yield* installGit().pipe(
-          computer("linux", fail, { "gnome-software": "/usr/bin/gnome-software" }),
+          computer("win32", run, { "winget.exe": "winget.exe" }, {}, yield* temporaryHome),
         ),
-      ).toBe("manual");
+      ).toBe("started");
       expect(
-        yield* installGit().pipe(computer("darwin", () => Effect.succeed(output("", 1)), {})),
-      ).toBe("manual");
+        yield* installGit().pipe(
+          computer(
+            "linux",
+            run,
+            { "gnome-software": "/usr/bin/gnome-software" },
+            { WAYLAND_DISPLAY: "wayland-0" },
+            yield* temporaryHome,
+          ),
+        ),
+      ).toBe("started");
+      expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
+        ["/usr/bin/xcode-select", "--install"],
+        [
+          "winget.exe",
+          "install",
+          "--id",
+          "Git.Git",
+          "--exact",
+          "--source",
+          "winget",
+          "--interactive",
+        ],
+        ["/usr/bin/gnome-software", "--details-pkg=git"],
+      ]);
     }),
-);
+  );
 
-it.effect(
-  "reports an open interactive installer without interrupting it or waiting for completion",
-  () =>
-    Effect.gen(function* () {
-      const spawned = yield* Deferred.make<void>();
-      const done = yield* Deferred.make<void>();
-      const run = Effect.fnUntraced(function* (input: ProcessRunner.ProcessRunInput) {
-        input.onSpawn?.();
-        yield* Deferred.succeed(spawned, undefined);
-        yield* Deferred.await(done);
-        return output("");
-      });
-      const result = yield* installGit().pipe(
-        computer("win32", run, { "winget.exe": "winget.exe" }),
-        Effect.forkChild,
-      );
-      yield* Deferred.await(spawned);
-      yield* TestClock.adjust("2 seconds");
-      expect(yield* Fiber.join(result)).toBe("started");
-      yield* Deferred.succeed(done, undefined);
-    }),
-);
+  it.effect(
+    "falls back when the launcher fails or no supported graphical installer is available",
+    () =>
+      Effect.gen(function* () {
+        const fail = () => Effect.die("unexpected installer");
+        expect(yield* installGit().pipe(computer("win32", fail, {}))).toBe("manual");
+        expect(
+          yield* installGit().pipe(
+            computer("linux", fail, { "gnome-software": "/usr/bin/gnome-software" }),
+          ),
+        ).toBe("manual");
+        expect(
+          yield* installGit().pipe(
+            computer("darwin", () => Effect.succeed(output("", 1)), {}, {}, yield* temporaryHome),
+          ),
+        ).toBe("manual");
+      }),
+  );
+
+  it.effect(
+    "reports an open interactive installer without interrupting it or waiting for completion",
+    () =>
+      Effect.gen(function* () {
+        const spawned = yield* Deferred.make<void>();
+        const done = yield* Deferred.make<void>();
+        const run = Effect.fnUntraced(function* (input: ProcessRunner.ProcessRunInput) {
+          input.onSpawn?.();
+          yield* Deferred.succeed(spawned, undefined);
+          yield* Deferred.await(done);
+          return output("");
+        });
+        const home = yield* temporaryHome;
+        const result = yield* installGit().pipe(
+          computer("win32", run, { "winget.exe": "winget.exe" }, {}, home),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(spawned);
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Fiber.join(result)).toBe("started");
+        const again = yield* installGit().pipe(
+          computer(
+            "win32",
+            () => Effect.succeed(output("")),
+            { "winget.exe": "winget.exe" },
+            {},
+            home,
+          ),
+        );
+        yield* Deferred.succeed(done, undefined);
+        expect(again).toBe("busy");
+      }),
+  );
+});

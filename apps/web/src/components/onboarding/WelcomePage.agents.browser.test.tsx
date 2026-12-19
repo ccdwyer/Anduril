@@ -128,6 +128,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { TeamProjectSetup } from "./TeamProjectSetup";
+import { ComputerSetupButton } from "./ComputerSetupHost";
 import { Checklist } from "./ComputerSetupDialog";
 import { ComputerAgents, WelcomePage } from "./WelcomePage";
 
@@ -238,9 +240,11 @@ const ANTIGRAVITY_ON = {
 function setup(
   providers: ReadonlyArray<ServerProvider>,
   providerInstances: object = ANTIGRAVITY_ON,
+  permissions?: NonNullable<AuthSessionState["permissions"]>,
 ) {
   const session: AuthSessionState = {
     authenticated: true,
+    ...(permissions ? { permissions } : {}),
     scopes: [
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
@@ -965,4 +969,70 @@ it("checks Git and prepares only the selected project with consent, then recheck
     expect.any(AbortSignal),
   );
   expect(state.openTerminal).not.toHaveBeenCalled();
+});
+
+it.each([
+  "orchestration:operate",
+  "orchestration:read",
+  "access:write",
+  "filesystem:write",
+  "terminal:operate",
+])("hides setup without %s", async (missing) => {
+  const permissions = [
+    "environment:maintain",
+    "access:write",
+    "filesystem:read",
+    "filesystem:write",
+    "terminal:operate",
+    "orchestration:read",
+    "orchestration:operate",
+  ] as const;
+  setup(
+    [],
+    {},
+    permissions.filter((scope) => scope !== missing),
+  );
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ComputerSetupButton environmentId={primaryId} />
+      <TeamProjectSetup environmentId={primaryId} />
+    </RegistryContext.Provider>,
+  );
+  expect(screen.getByRole("button", { name: "Computer setup" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Choose folder" }).query()).toBeNull();
+});
+
+it("withdraws agent and project readiness through a pending or failed refresh", async () => {
+  setup([agent("codex", "Codex")]);
+  const projectId = ProjectId.make("website");
+  state.checkComputer.mockResolvedValue({
+    tools: { git: "2.54.0" },
+    project: { projectId, repository: "ready", dependencies: [] },
+    agentReady: true,
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Checklist
+        environmentId={primaryId}
+        current={projectId}
+        label={undefined}
+        projects={[]}
+        select={() => {}}
+        close={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(ready).toBeVisible();
+  const refresh = Promise.withResolvers<unknown>();
+  state.refreshProviders.mockReturnValueOnce(refresh.promise);
+  await click("Refresh");
+  expect(ready.query()).toBeNull();
+  expect(screen.getByText("Ready", { exact: true }).query()).toBeNull();
+  await act(async () => refresh.resolve(AsyncResult.failure(Cause.fail("offline"))));
+  await expect.element(screen.getByText("Could not refresh agents. Try again.")).toBeVisible();
+  expect(ready.query()).toBeNull();
+  expect(screen.getByText("Ready", { exact: true }).query()).toBeNull();
+  await click("Refresh");
+  await expect.element(ready).toBeVisible();
 });

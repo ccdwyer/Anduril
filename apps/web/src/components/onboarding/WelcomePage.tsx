@@ -165,7 +165,8 @@ export function WelcomePage({
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     gt`this computer`;
   const { readyCount } = useWelcomeAgents(environmentId);
-  const agentReady = readyCount > 0;
+  const [agentsCurrent, setAgentsCurrent] = useState(true);
+  const agentReady = agentsCurrent && readyCount > 0;
   // Projects and the phone wait for an agent, unless Settings opened the page to import projects.
   const projectsOpen = agentReady || reviewProjects;
   // The phone and `t3` on PATH belong to the primary computer, so only it offers them.
@@ -337,6 +338,7 @@ export function WelcomePage({
               </div>
             )}
             <AgentsSection
+              onCurrent={setAgentsCurrent}
               environmentId={environmentId}
               label={label}
               isPrimary={isPrimary}
@@ -590,16 +592,31 @@ const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-export function ComputerAgents({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function ComputerAgents({
+  environmentId,
+  onCurrent,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onCurrent?: (current: boolean) => void;
+}) {
   const gt = useGT();
   const label =
     useEnvironmentIdentities().find((entry) => entry.environmentId === environmentId)?.label ??
     gt`this computer`;
-  return <AgentsSection key={environmentId} environmentId={environmentId} label={label} compact />;
+  return (
+    <AgentsSection
+      key={environmentId}
+      environmentId={environmentId}
+      label={label}
+      compact
+      onCurrent={onCurrent}
+    />
+  );
 }
 
 /** The headline, with Set up all, and the agents: one first-class agent open at a time. */
 function AgentsSection({
+  onCurrent,
   environmentId,
   label,
   isPrimary = false,
@@ -611,6 +628,7 @@ function AgentsSection({
   readonly label: string;
   readonly isPrimary?: boolean;
   readonly compact?: boolean;
+  readonly onCurrent?: ((current: boolean) => void) | undefined;
   readonly setupInstanceId?: ProviderInstanceId | undefined;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled?: () => void;
@@ -633,6 +651,7 @@ function AgentsSection({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const refresh = async () => {
+    onCurrent?.(false);
     setRefreshing(true);
     setRefreshFailed(false);
     const result = await refreshProviders({
@@ -640,7 +659,8 @@ function AgentsSection({
       input: { refreshModels: true, reloadSecrets: true },
     });
     setRefreshing(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) setRefreshFailed(true);
+    if (result._tag !== "Success") setRefreshFailed(true);
+    else onCurrent?.(true);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
@@ -846,7 +866,7 @@ function AgentsSection({
     <>
       {!compact && (
         <WelcomeHeadline
-          readyCount={readyCount}
+          readyCount={refreshing || refreshFailed ? 0 : readyCount}
           label={isPrimary ? null : label}
           action={
             toSetUp.length > 1 ? (
@@ -888,10 +908,11 @@ function AgentsSection({
               role="alert"
             >{gt`Could not refresh agents. Try again.`}</p>
           )}
+
           {compact && readyCount === 0 && openId === null && !checking && (
             <p className="mb-2 text-sm text-muted-foreground">{gt`Choose one agent to start.`}</p>
           )}
-          {firstClass.map((provider) => (
+          {(refreshing || refreshFailed ? [] : firstClass).map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
               environmentId={environmentId}
@@ -917,7 +938,7 @@ function AgentsSection({
               settingsLink={(actionLabel) => settingsAction(provider, actionLabel)}
             />
           ))}
-          {found.map((provider) => (
+          {(refreshing || refreshFailed ? [] : found).map((provider) => (
             <AgentRow
               key={provider.instanceId}
               provider={provider}
@@ -955,7 +976,7 @@ function AgentsSection({
             </CollapsibleTrigger>
             <CollapsiblePanel>
               <div className={cn("grid grid-cols-1 gap-x-8", !compact && "sm:grid-cols-2")}>
-                {available.map((provider) => (
+                {(refreshing || refreshFailed ? [] : available).map((provider) => (
                   <AgentRow
                     key={provider.instanceId}
                     provider={provider}

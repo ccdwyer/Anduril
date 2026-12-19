@@ -30,6 +30,8 @@ const project = Schema.Struct({
         "ready",
       ]),
       manager: Schema.NullOr(Schema.String),
+      setting: Schema.optionalKey(Schema.Literals(["install.security.scanner", "bunfig.toml"])),
+      requiredVersion: Schema.optionalKey(Schema.String),
     }),
   ),
   fingerprint: Schema.String,

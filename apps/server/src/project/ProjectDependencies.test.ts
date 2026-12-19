@@ -14,6 +14,17 @@ const manifest = '{"dependencies":{"example":"^1.0.0"},"scripts":{"postinstall":
 const installed = '{"name":"example","version":"1.2.0"}';
 const packagePath = "node_modules/example/package.json";
 
+const versionProbe = Effect.succeed({
+  stdout: "10.9.1",
+  stderr: "",
+  code: ChildProcessSpawner.ExitCode(0),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -42,6 +53,7 @@ const fixture = Effect.gen(function* () {
     installDependencies(root, fingerprint).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: (input) => {
+          if (input.args.at(-1) === "--version") return versionProbe;
           calls.push(input);
           return action.pipe(
             Effect.orDie,
@@ -72,9 +84,17 @@ const fixture = Effect.gen(function* () {
   };
 });
 
-it.layer(NodeServices.layer)("ProjectDependencies", (it) => {
+it.layer(
+  Layer.merge(
+    NodeServices.layer,
+    Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: (input) =>
+        input.args.at(-1) === "--version" ? versionProbe : Effect.die("unexpected install"),
+    }),
+  ),
+)("ProjectDependencies", (it) => {
   it.effect(
-    "identifies unavailable tools, conflicting lockfiles and unsupported projects without executing anything",
+    "identifies unavailable tools, conflicting lockfiles and unsupported projects without installing anything",
     () =>
       Effect.gen(function* () {
         const f = yield* fixture;
@@ -178,6 +198,75 @@ it.layer(NodeServices.layer)("ProjectDependencies", (it) => {
         );
         expect(f.calls).toHaveLength(3);
       }),
+  );
+
+  it.effect("does not let a matching marker override stale package evidence", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("npm");
+      yield* f.write("package.json", manifest);
+      yield* f.write(packagePath, installed);
+      const { fingerprint } = yield* f.inspect;
+      assert.isNotNull(fingerprint);
+      yield* f.write("node_modules/.anduril-dependencies", fingerprint);
+      yield* (yield* FileSystem.FileSystem).utimes(f.root + "/" + packagePath, 1, 1);
+      expect((yield* f.inspect).kind).toBe("missing");
+    }),
+  );
+
+  it.effect("checks wildcard, alias and prerelease versions and rejects unverified tags", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("npm");
+      for (const range of ["2.x", "npm:other@^1", ">=2.0.0-beta.1", "latest"]) {
+        yield* f.write("package.json", JSON.stringify({ dependencies: { example: range } }));
+        yield* f.write(packagePath, installed);
+        expect((yield* f.inspect).kind, range).not.toBe("ready");
+      }
+    }),
+  );
+
+  it.effect("checks the actual manager version against the project pin", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("node");
+      yield* f.addExecutable("pnpm");
+      yield* f.write(
+        "package.json",
+        '{"packageManager":"pnpm@9.0.0","dependencies":{"example":"1.x"}}',
+      );
+      yield* f.write(packagePath, installed);
+      expect(yield* f.inspect).toMatchObject({ kind: "manager-missing", requiredVersion: "9.0.0" });
+      yield* f.write("package.json", manifest);
+      yield* f.addExecutable("npm");
+      yield* f.write(packagePath, installed);
+      expect(
+        (yield* f.inspect.pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: () =>
+              versionProbe.pipe(Effect.map((result) => ({ ...result, stdout: "broken launcher" }))),
+          }),
+        )).kind,
+      ).toBe("manager-missing");
+    }),
+  );
+
+  it.effect("accepts harmless Bun settings and identifies the scanner setting", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.addExecutable("bun");
+      yield* f.write("package.json", manifest);
+      yield* f.write("bun.lock", "");
+      yield* f.write("bunfig.toml", '# scanner\n[install]\nregistry = "https://security.invalid"');
+      expect((yield* f.inspect).kind).toBe("missing");
+      yield* f.write("bunfig.toml", 'install.security.scanner = "plugin"');
+      expect(yield* f.inspect).toMatchObject({
+        kind: "unsupported",
+        setting: "install.security.scanner",
+      });
+    }),
   );
 
   it.effect("uses Corepack when a project manager has no standalone launcher", () =>

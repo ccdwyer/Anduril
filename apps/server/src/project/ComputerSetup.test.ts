@@ -6,6 +6,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Path from "effect/Path";
 
 import { runFactoryMigrations } from "../factory/FactoryMigrations.ts";
@@ -82,7 +83,19 @@ it.layer(
     NodeServices.layer,
     database,
     Layer.succeed(ProcessRunner.ProcessRunner, {
-      run: () => Effect.die("Dependency setup must not launch installers in these fixtures"),
+      run: (input) =>
+        input.args.at(-1) === "--version" || input.args.includes("-c")
+          ? Effect.succeed({
+              stdout: input.args.includes("-c") ? "verified" : "10.9.1",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            })
+          : Effect.die("Dependency setup must not launch installers in these fixtures"),
     }),
   ),
 )("ComputerSetup", (it) => {
@@ -308,6 +321,19 @@ it.live("requires a working Git checkout with an initial commit before advertisi
     yield* fs.remove(workspaceRoot + "/.npmrc");
     yield* write("package.json", manifest);
     expect((yield* inspect).repository).toBe("ready");
+
+    yield* fs.remove(workspaceRoot + "/package.json");
+    expect((yield* inspect).repository).toBe("unsaved");
+    yield* write("package.json", '{"workspaces":["apps/*"]}');
+    yield* fs.makeDirectory(workspaceRoot + "/apps/web", { recursive: true });
+    yield* write("apps/web/package.json", manifest);
+    expect((yield* git("add", "apps")).code).toBe(0);
+    expect((yield* commit).code).toBe(0);
+    expect((yield* inspect).repository).toBe("ready");
+    yield* fs.remove(workspaceRoot + "/apps", { recursive: true });
+    expect((yield* inspect).repository).toBe("unsaved");
+    expect((yield* git("add", "-u")).code).toBe(0);
+    expect((yield* inspect).repository).toBe("unsaved");
 
     // Git still finds the commit but cannot compare the files with it.
     yield* write(".git/index", "damaged");
