@@ -1314,6 +1314,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     executionPinned: true,
     executionServerAllowed: false,
     repository: true,
+    ...(scenario === "local-delivery" ? { localRepository: true } : {}),
     ...(starter ? {} : { repositoryManaged: true }),
     worktree: true,
     webVerifier: scenario !== "missing-runner" && !findings,
