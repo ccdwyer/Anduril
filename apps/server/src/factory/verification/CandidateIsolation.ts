@@ -354,6 +354,13 @@ function prepareCommand({
     throw isolationError(
       "Verification blocked. The checkout, home or cache path is missing or unsafe. Recreate the verification workspace.",
     );
+  // Native pnpm uses /tmp for store locks even with a private TMPDIR. Linux already mounts a private /tmp.
+  if (isolationName === "sandbox-exec" && binary === "pnpm") {
+    const runtime = NodePath.join(home, ".pnpm-runtime");
+    if (!NodeFS.existsSync(runtime)) NodeFS.mkdirSync(runtime, { mode: 0o700 });
+    if (!NodeFS.lstatSync(runtime).isDirectory()) throw isolationError(isolationProblem);
+    env = { ...env, XDG_RUNTIME_DIR: runtime };
+  }
   const paths = (env.PATH ?? "").split(":").filter((dir) => NodePath.isAbsolute(dir));
   const files = new Set<string>();
   const trees = new Set<string>();
