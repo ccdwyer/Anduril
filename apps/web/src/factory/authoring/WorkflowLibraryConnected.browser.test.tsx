@@ -1,3 +1,4 @@
+import { confirmDialogsFor } from "../../confirmDialog";
 import "../../index.css";
 import {
   createIntakeWorkflow,
@@ -258,9 +259,19 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
         { ...published, reviewedDryRunId: "other-review" },
         { ...published, definition: { ...definition, version: 2 } },
         { ...published, definition: { ...definition, version: 1, name: "Wrong graph" } },
-        published,
       ])
         rpc.publish.mockResolvedValueOnce(AsyncResult.success({ published: record }));
+      for (const key of ["cancelled", "current"])
+        rpc.publish.mockResolvedValueOnce(
+          AsyncResult.fail(
+            new FactoryAuthoringError({
+              reason: "running_features",
+              message: "Check features",
+              runningFeatures: [{ key, title: "Checkout" }],
+            }),
+          ),
+        );
+      rpc.publish.mockResolvedValueOnce(AsyncResult.success({ published }));
       return AsyncResult.success({ draft });
     },
   );
@@ -348,11 +359,27 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
     expect(screen.getByTestId("canvas-notice").query()?.textContent).toContain("Could not confirm");
     expect(publish.query()).not.toBeNull();
   }
-  await confirm();
+  const dialogs = confirmDialogsFor(window);
+  using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
+  for (const answer of [false, true]) {
+    await confirm();
+    await vi.waitFor(() =>
+      expect(dialogs.read()).toMatchObject({
+        status: "confirming",
+        initialFocus: "cancel",
+        message: expect.stringContaining("Checkout"),
+      }),
+    );
+    dialogs.respond(dialogs.read(), answer);
+    dialogs.completeClose(dialogs.read());
+    if (!answer) await expect.element(publish).toBeEnabled();
+  }
+  await vi.waitFor(() => expect(rpc.publish).toHaveBeenCalledTimes(9));
   expect(rpc.publish).toHaveBeenLastCalledWith(
     expect.anything(),
     environmentId,
     expect.objectContaining({
+      confirmedFeatures: ["current"],
       reviewedDryRunId: "review",
       expectedCanonicalSha256: workflowDefinitionDigest(rpc.save.mock.calls.at(-1)?.[2].definition),
       expectedDraftRevision: 1,

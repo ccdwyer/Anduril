@@ -2,6 +2,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
+  FactoryAuthoringError,
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
@@ -23,6 +24,7 @@ import {
   type WorkflowExportFormat,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { intakeStarterDraftId } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -92,6 +94,7 @@ export interface FactoryDPanelsProps {
   readonly defaultOpen?: boolean;
 }
 
+const isAuthoringError = Schema.is(FactoryAuthoringError);
 const isDraftConflict = Schema.is(WorkflowDraftConflict);
 
 function mutationFailure(
@@ -509,14 +512,33 @@ function ActorAuthoring(
       setSelectedDraftId(null);
       setStarterAttempt({ expectedCanonicalSha256, reviewedDryRunId });
     }
-    const outcome = await publishReviewedDraft(
-      registry,
-      environmentId,
-      props.actorId,
-      target,
-      expectedCanonicalSha256,
-      reviewedDryRunId,
-    );
+    const publish = (confirmedFeatures?: readonly string[]) =>
+      publishReviewedDraft(
+        registry,
+        environmentId,
+        props.actorId,
+        target,
+        expectedCanonicalSha256,
+        reviewedDryRunId,
+        confirmedFeatures,
+      );
+    let outcome = await publish();
+    if (outcome.status === "failed" && AsyncResult.isFailure(outcome.result)) {
+      const error = Cause.squash(outcome.result.cause);
+      if (
+        isAuthoringError(error) &&
+        error.reason === "running_features" &&
+        error.runningFeatures?.length
+      ) {
+        const features = error.runningFeatures.map((f) => f.title).join("\n");
+        const confirmed = await requestConfirmDialog(
+          gt`Publishing will stop the remaining tickets in these features. Publish anyway?\n\n${{ features }}`,
+          { variant: "destructive", initialFocus: "cancel" },
+        );
+        if (!confirmed || canvas.current !== source) return {};
+        outcome = await publish(error.runningFeatures.map((f) => f.key));
+      }
+    }
     if (outcome.status === "unconfirmed") {
       refreshAuthoring();
       throw new Error(

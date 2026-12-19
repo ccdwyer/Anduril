@@ -25287,6 +25287,10 @@
   "0380ea52dfdc192c": "Det gick inte att skapa utkastet.",
   "e6ba0e862868d3da": "Det gick inte att bekräfta att utkastet skapades. Kontrollera biblioteket innan du försöker igen.",
   "46f8a47cd7ac97c5": "Testkörningen stämmer inte överens med arbetsflödet. Läs in utkastet på nytt och försök igen.",
+  "3f8a7d650e226948": [
+    "Publiceringen stoppar återstående ärenden för dessa funktioner. Vill du publicera ändå?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "Det gick inte att bekräfta versionsbytet. Kontrollera den aktiva versionen innan du försöker igen.",
   "48735353ef9f36dc": "Den aktiva versionen har ändrats. Jämför med den nu aktiva versionen innan du försöker igen.",
   "fa3f98fb2c0bdb4f": "Det aktiva arbetsflödet stämmer inte överens med den sparade versionen. Läs in det igen innan du redigerar.",
@@ -27472,6 +27476,11 @@
   "c995dbba7b67490a": "Det kombinerade bygget har ändrats. Be en ägare att kontrollera projektets gren.",
   "6a54a7d0c8388dbc": ["Väntar på att ", ["step"], " ska bli klar med ändringarna i samma filer."],
   "98a57ad0ab1a7f35": "Starten har inte bekräftats. Uppdatera tavlan innan du försöker igen.",
+  "7b03459b1caf2c6b": [
+    "Arbetsflödet ändrades efter att funktionen startade. Återgå till version ",
+    ["version"],
+    " i designverktyget och bygg sedan om ärendet. Du kan också stoppa funktionen och skicka in den igen."
+  ],
   "9ade5ca8c034adcd": "Bygget misslyckades. Bygg om ärendet.",
   "ef97f2ef7d614864": "Bygg om ärendet",
   "9634654c2b2f5c02": "Meddelande till byggaren (valfritt)",

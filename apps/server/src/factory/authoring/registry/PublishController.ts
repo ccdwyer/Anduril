@@ -110,6 +110,45 @@ const assertNoInlineCodeInDefinition = Effect.fn(
 
 const isFactoryAuthoringError = Schema.is(FactoryAuthoringError);
 
+const runningFeatures = Effect.fn("PublishController.runningFeatures")(
+  function* (sql: SqlClient.SqlClient, definition: WorkflowDefinitionV1) {
+    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
+    if (!installed) return [];
+    const rows = yield* sql<{ active_run_id: string; generation: number; title: string }>`
+    SELECT f.active_run_id,f.generation,coalesce(nullif(trim(w.redacted_summary),''),f.request_id) AS title
+    FROM factory_feature_runs f
+    JOIN factory_execution_correlations c ON c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+    JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
+    LEFT JOIN factory_work_items w ON w.project_id=f.project_id AND w.request_id=f.request_id AND w.idempotency_key=s.idempotency_key
+    WHERE f.project_id=${definition.projectId} AND c.workflow_id=${definition.workflowId}
+      AND f.retired=0 AND f.ready_head IS NULL AND c.status='running' AND s.status='pending'
+      AND c.workflow_digest IS NOT ${canonicalDefinitionSha256(definition)}
+    ORDER BY f.active_run_id`;
+    return rows.map((row) => ({
+      title: row.title,
+      key: sha256Hex(
+        JSON.stringify([
+          row.active_run_id,
+          row.generation,
+          row.title,
+          canonicalDefinitionSha256(definition),
+        ]),
+      ),
+    }));
+  },
+  Effect.catch((cause) =>
+    Effect.andThen(
+      Effect.logWarning("Could not check running features", { cause }),
+      Effect.fail(
+        new FactoryAuthoringError({
+          reason: "store",
+          message: "Could not check running features. Try publishing again.",
+        }),
+      ),
+    ),
+  ),
+);
+
 const make = Effect.gen(function* () {
   const acl = yield* AuthoringAclPort;
   const definitionStore = yield* WorkflowDefinitionStorePort;
@@ -455,6 +494,31 @@ const make = Effect.gen(function* () {
           );
         }
 
+        const db = Option.orElse(
+          yield* Effect.serviceOption(SqlClient.SqlClient),
+          () => constructedSql,
+        );
+        if (Option.isSome(db)) {
+          const affected = yield* runningFeatures(db.value, draft.definition);
+          if (affected.length) {
+            const current = yield* acl.getCallerEditorAccess(session, input.projectId);
+            if (!current.roles.includes("owner"))
+              return yield* new FactoryAuthoringError({
+                reason: "authoring_forbidden",
+                message: "A project owner must confirm publication while features are running.",
+              });
+            if (
+              input.confirmedFeatures?.length !== affected.length ||
+              affected.some((feature, i) => feature.key !== input.confirmedFeatures?.[i])
+            )
+              return yield* new FactoryAuthoringError({
+                reason: "running_features",
+                runningFeatures: affected,
+                message:
+                  "Publishing would stop work on running features. Review the affected features and confirm.",
+              });
+          }
+        }
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,

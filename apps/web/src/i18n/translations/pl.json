@@ -27159,6 +27159,10 @@
   "0380ea52dfdc192c": "Nie udało się utworzyć wersji roboczej.",
   "e6ba0e862868d3da": "Nie udało się potwierdzić utworzenia szkicu. Przed ponowną próbą sprawdź bibliotekę.",
   "46f8a47cd7ac97c5": "Symulacja nie odpowiada temu przepływowi pracy. Wczytaj szkic ponownie i spróbuj jeszcze raz.",
+  "3f8a7d650e226948": [
+    "Publikacja zatrzyma pozostałe zgłoszenia dotyczące tych funkcji. Mimo to opublikować?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "Nie udało się potwierdzić zmiany wersji. Sprawdź aktywną wersję przed ponowną próbą.",
   "48735353ef9f36dc": "Aktywna wersja się zmieniła. Przed ponowną próbą porównaj zmiany z obecną aktywną wersją.",
   "fa3f98fb2c0bdb4f": "Aktywny przepływ pracy nie jest zgodny z zapisaną wersją. Wczytaj go ponownie przed edycją.",
@@ -29416,6 +29420,11 @@
     "."
   ],
   "98a57ad0ab1a7f35": "Nie potwierdzono rozpoczęcia. Odśwież tablicę przed ponowną próbą.",
+  "7b03459b1caf2c6b": [
+    "Po rozpoczęciu pracy nad tą funkcją zmieniono przepływ pracy. W projektancie przywróć wersję ",
+    ["version"],
+    ", a następnie ponownie zbuduj to zgłoszenie. Możesz też zatrzymać funkcję i przesłać ją ponownie."
+  ],
   "9ade5ca8c034adcd": "Kompilacja nie powiodła się. Skompiluj to zgłoszenie ponownie.",
   "ef97f2ef7d614864": "Ponownie skompiluj zgłoszenie",
   "9634654c2b2f5c02": "Uwaga dla wykonawcy (opcjonalnie)",

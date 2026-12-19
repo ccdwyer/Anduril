@@ -25553,6 +25553,10 @@
   "0380ea52dfdc192c": "Der Entwurf konnte nicht erstellt werden.",
   "e6ba0e862868d3da": "Die Erstellung des Entwurfs konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Bibliothek.",
   "46f8a47cd7ac97c5": "Der Testlauf passt nicht zu diesem Workflow. Lade den Entwurf neu und versuche es erneut.",
+  "3f8a7d650e226948": [
+    "Durch die Veröffentlichung werden die verbleibenden Tickets dieser Funktionen gestoppt. Trotzdem veröffentlichen?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "Der Versionswechsel konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die aktive Version.",
   "48735353ef9f36dc": "Die aktive Version hat sich geändert. Vergleiche die Änderungen vor einem erneuten Versuch mit der aktuellen aktiven Version.",
   "fa3f98fb2c0bdb4f": "Der aktive Workflow stimmt nicht mit der gespeicherten Version überein. Lade ihn vor dem Bearbeiten neu.",
@@ -27774,6 +27778,11 @@
     " die Bearbeitung derselben Dateien abgeschlossen hat."
   ],
   "98a57ad0ab1a7f35": "Start nicht bestätigt. Aktualisiere das Board vor einem neuen Versuch.",
+  "7b03459b1caf2c6b": [
+    "Der Workflow wurde nach dem Start dieser Funktion geändert. Kehre im Designer zu Version ",
+    ["version"],
+    " zurück und erstelle dieses Ticket erneut. Oder stoppe die Funktion und reiche sie erneut ein."
+  ],
   "9ade5ca8c034adcd": "Build fehlgeschlagen. Erstelle dieses Ticket erneut.",
   "ef97f2ef7d614864": "Ticket erneut erstellen",
   "9634654c2b2f5c02": "Hinweis für den Builder (optional)",

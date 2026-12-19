@@ -506,6 +506,7 @@ export type FactoryAuthoringValidateDefinitionResult =
   typeof FactoryAuthoringValidateDefinitionResult.Type;
 
 export const FactoryAuthoringPublishDraftInput = Schema.Struct({
+  confirmedFeatures: Schema.optionalKey(Schema.Array(Schema.String)),
   reviewedDryRunId: DryRunId,
   expectedCanonicalSha256: Sha256Hex,
   expectedDraftRevision: Schema.optional(PositiveInt),
@@ -592,11 +593,15 @@ export class FactoryAuthoringError extends Schema.TaggedError<FactoryAuthoringEr
       "invalid_input",
       "store",
       "unimplemented",
+      "running_features",
       "repair_limit",
       "builds_disabled",
     ]),
     message: Schema.String,
     conflict: Schema.optional(WorkflowDraftConflict),
+    runningFeatures: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ key: Schema.String, title: Schema.String })),
+    ),
     validation: Schema.optional(WorkflowValidationResult),
   },
 ) {}

@@ -25529,6 +25529,10 @@
   "0380ea52dfdc192c": "Não foi possível criar o rascunho.",
   "e6ba0e862868d3da": "Não foi possível confirmar a criação do rascunho. Confira a biblioteca antes de tentar novamente.",
   "46f8a47cd7ac97c5": "A simulação não corresponde a este fluxo de trabalho. Recarregue o rascunho e tente novamente.",
+  "3f8a7d650e226948": [
+    "A publicação interromperá os tickets restantes destes recursos. Publicar mesmo assim?\n\n",
+    ["features"]
+  ],
   "b46ad2a7ccbddf03": "Não foi possível confirmar a mudança de versão. Confira a versão ativa antes de tentar novamente.",
   "48735353ef9f36dc": "A versão ativa mudou. Compare as alterações com a versão ativa atual antes de tentar novamente.",
   "fa3f98fb2c0bdb4f": "O fluxo de trabalho ativo não corresponde à versão salva. Recarregue antes de editar.",
@@ -27739,6 +27743,11 @@
   "c995dbba7b67490a": "A compilação combinada mudou. Peça a um proprietário que verifique a branch do projeto.",
   "6a54a7d0c8388dbc": ["Aguardando ", ["step"], " terminar de editar os mesmos arquivos."],
   "98a57ad0ab1a7f35": "Início não confirmado. Atualize o quadro antes de tentar novamente.",
+  "7b03459b1caf2c6b": [
+    "O fluxo de trabalho mudou após o início deste recurso. No Designer, volte para a versão ",
+    ["version"],
+    " e refaça a compilação deste ticket. Ou interrompa o recurso e envie-o novamente."
+  ],
   "9ade5ca8c034adcd": "Falha na compilação. Recompile este ticket.",
   "ef97f2ef7d614864": "Recompilar ticket",
   "9634654c2b2f5c02": "Nota para o agente de compilação (opcional)",

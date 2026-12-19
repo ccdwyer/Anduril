@@ -48,6 +48,7 @@ export const decodePlan = Schema.decodeUnknownEffect(
     ),
   ),
 );
+export const FEATURE_WORKFLOW_CHANGED = "The workflow changed after this feature started.";
 const invalid = () =>
   new WorkflowStarterError({
     reason: "invalid_input",
@@ -234,9 +235,13 @@ export const childContext = Effect.fn("FeatureAdmission.childContext")(
       return;
     }
     const projectId = published.definition.projectId;
+    if (row.workflow_digest !== published.canonicalSha256)
+      return yield* new WorkflowStarterError({
+        reason: "invalid_input",
+        message: FEATURE_WORKFLOW_CHANGED,
+      });
     if (
       Option.isNone(roles) ||
-      row.workflow_digest !== published.canonicalSha256 ||
       !(yield* canExecuteChatRequest(sql, roles.value, {
         projectId,
         pmActorId: row.pm_actor_id,

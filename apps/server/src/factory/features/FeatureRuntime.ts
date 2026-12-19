@@ -18,7 +18,12 @@ import { runGit } from "../execution/WorktreeSessionCoordinator.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
 import { dependentsOf } from "./FeaturePlan.ts";
-import { FEATURE_WAIT, decodePlan, mergeChecks } from "./FeatureAdmission.ts";
+import {
+  FEATURE_WAIT,
+  FEATURE_WORKFLOW_CHANGED,
+  decodePlan,
+  mergeChecks,
+} from "./FeatureAdmission.ts";
 import {
   findChildOverlaps,
   integrateFeature,
@@ -188,6 +193,13 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     workflowName: parent.workflowId,
     tickets,
   });
+  const changed = (error: string | null) => error === "invalid_input: " + FEATURE_WORKFLOW_CHANGED;
+  const [mismatch] =
+    parent.workflowVersion && view.children.some((child) => changed(child.lastError))
+      ? yield* sql`SELECT 1 FROM factory_workflow_published_pointers p
+      JOIN factory_workflow_definitions d ON d.project_id=p.project_id AND d.workflow_id=p.workflow_id AND d.version=p.active_version
+      WHERE p.project_id=${projectId} AND p.workflow_id=${parent.workflowId} AND d.canonical_sha256 IS NOT ${parent.workflowDigest}`
+      : [];
   const steps: IntegrationStepInput[] = [];
   const progress: Array<FactoryFeatureProgress["tickets"][number]> = [];
   let problem: Notice | null = null;
@@ -216,6 +228,9 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       id: ticket.id,
       title: ticket.title,
       revision: child.revision,
+      ...(mismatch && changed(child.lastError) && parent.workflowVersion
+        ? { workflowChangedFrom: parent.workflowVersion }
+        : {}),
       rebuilds: [ticket.id, ...dependentsOf(tickets, ticket.id)],
       ...(wait ? { waitingFor: child.waitingOn.map((w) => w.ticketId) } : {}),
       state:
