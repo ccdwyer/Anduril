@@ -18,7 +18,7 @@ import {
 } from "../authoring/registry/CanonicalSerializer.ts";
 import { resolveWorktreeBase } from "../execution/WorktreeSessionCoordinator.ts";
 import { WorkflowStarterError } from "../workflows/WorkflowStarterPort.ts";
-import { validateFeaturePlan } from "./FeaturePlan.ts";
+import { missingTicketCheck, validateFeaturePlan } from "./FeaturePlan.ts";
 
 export const FEATURE_WAIT = "Waiting for the feature tickets to pass their checks.";
 const ids = Schema.Array(Schema.String);
@@ -36,6 +36,7 @@ const decodeBody = Schema.decodeUnknownEffect(
     Schema.Struct({
       drafts: Schema.Array(Schema.Json),
       tickets: Schema.optional(Schema.Array(Schema.Json)),
+      wholeFeatureCheck: Schema.optionalKey(Schema.String),
     }),
   ),
 );
@@ -149,6 +150,22 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
     if (!body.tickets) return;
     const ordered = yield* orderedTickets(body.drafts, selected);
     if (selected.length === 1) return;
+    const scopes = yield* sql<{
+      step: string;
+    }>`SELECT json_extract(c.scope_step_ids_json,'$[0]') AS step
+      FROM factory_evidence_criteria c JOIN factory_ideation_sessions s
+        ON s.request_id=c.request_id AND s.intent_revision=c.intent_revision
+      WHERE s.session_id=${input.sessionId} AND json_array_length(c.scope_step_ids_json)=1`;
+    const message = missingTicketCheck(
+      ordered,
+      scopes.map((c) => c.step),
+    );
+    if (message) return yield* new WorkflowStarterError({ reason: "invalid_input", message });
+    if (
+      body.wholeFeatureCheck !== undefined &&
+      scopes.filter((c) => c.step === "whole-feature").length !== 1
+    )
+      return yield* invalid();
     const def = input.published.definition;
     if (
       !def.nodes.some(

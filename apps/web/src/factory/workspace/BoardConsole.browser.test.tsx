@@ -82,6 +82,14 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
                 {
                   id: "B",
                   title: "Billing",
+                  checks: [
+                    {
+                      criterionId: "payment",
+                      expectation: 'Displays "Payment"',
+                      result: "pass",
+                      artifactId: "proof:billing",
+                    },
+                  ],
                   state: "verified",
                   rebuilds: ["B", "A", "C"],
                   waitingFor: [],
@@ -132,6 +140,10 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   );
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
   await expect.element(screen.getByText("Waiting for Checkout, Tax")).toBeVisible();
+  await expect.element(screen.getByText(/Displays "Payment" · Passed/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open proof" }).element().getAttribute("href")).toBe(
+    "/api/factory/evidence/proof%3Abilling/content",
+  );
   await expect
     .element(screen.getByText(/The workflow changed after this feature started/))
     .toBeVisible();

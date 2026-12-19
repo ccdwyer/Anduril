@@ -605,9 +605,9 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       yield* runFactoryFeatureMigrations();
       const { dir } = yield* fixture;
-      yield* sql`CREATE TABLE factory_ideation_sessions(session_id, project_id, request_id, approved_draft_ids_json)`;
+      yield* sql`CREATE TABLE factory_ideation_sessions(session_id, project_id, request_id, approved_draft_ids_json,intent_revision)`;
       yield* sql`CREATE TABLE factory_ideation_versions(session_id,stage,accepted_by,version_number,content_json,content_sha256)`;
-      yield* sql`INSERT INTO factory_ideation_sessions VALUES('s','p','r','["A","B"]')`;
+      yield* sql`INSERT INTO factory_ideation_sessions VALUES('s','p','r','["A","B"]',0)`;
       yield* sql`INSERT INTO factory_ideation_versions VALUES('s','draft','owner',1,'{"drafts":[{"id":"A","title":"One"},{"id":"B","title":"Two"}]}','hash')`;
       const definition = createIntakeWorkflow(ProjectId.make("p"));
       const store = makeFakeWorkflowDefinitionStore();
@@ -637,6 +637,14 @@ it.effect(
       const raw = yield* decodeBody(draft!.content_json);
       const canonical = yield* encodeCanonical(canonicalizeJsonValue(raw));
       yield* sql`UPDATE factory_ideation_versions SET content_sha256=${sha256Hex(canonical)}`;
+      yield* sql`CREATE TABLE factory_evidence_criteria(request_id,intent_revision,scope_step_ids_json)`;
+      yield* sql`INSERT INTO factory_evidence_criteria VALUES('r',0,'["A"]'),('r',0,'["build"]'),('r',1,'["B"]')`;
+      assert.match(
+        (yield* Effect.flip(attempt(definition.nodes))).message,
+        /Two.*see or run.*join/i,
+      );
+      assert.isEmpty(yield* sql`SELECT * FROM factory_feature_runs`);
+      yield* sql`INSERT INTO factory_evidence_criteria VALUES('r',0,'["B"]')`;
       const reviewed = reviewStarter(definition.projectId, definition.version, {
         model: "claude-opus-4-6",
         effort: "high",

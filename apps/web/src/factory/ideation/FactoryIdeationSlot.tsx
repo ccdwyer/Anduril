@@ -77,6 +77,7 @@ const platforms = ["web", "ios", "android"] as const;
 const ticketId = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty());
 const isDraftContent = Schema.is(
   Schema.Struct({
+    wholeFeatureCheck: Schema.optionalKey(Schema.String),
     drafts: Schema.Array(
       Schema.Struct({
         id: ticketId,
@@ -907,7 +908,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           requireExplicitAnswers
           viewerRole={viewerRole}
           busy={busy}
-          onSubmitAnswers={(answers, tickets) => {
+          onSubmitAnswers={(answers, tickets, wholeFeatureCheck) => {
             let frozenRefused = false;
             return runAction(
               async () => {
@@ -930,6 +931,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                     stage: "discuss",
                     versionNumber: result.value.session.currentVersion,
                     tickets,
+                    ...(wholeFeatureCheck ? { wholeFeatureCheck } : {}),
                   });
                 frozenRefused = true;
                 // If this fails, the answered discussion still offers today's Accept step.
@@ -1060,6 +1062,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           versionNumber={session.currentVersion}
           hold={openQuestionCount > 0}
           drafts={drafts}
+          {...(isDraftContent(content) && content.wholeFeatureCheck
+            ? { wholeFeatureCheck: visibleAnswerText(content.wholeFeatureCheck) }
+            : {})}
           isOwner={isOwner && canStart}
           busy={busy}
           {...(requestChanges ? { onRequestChanges: requestChanges } : {})}
