@@ -3337,6 +3337,61 @@ it("limits personal PATH and absolute tools to the executable during restore", a
   }
 });
 
+it("lets a personal pnpm load its own distribution without exposing siblings", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "personal-pnpm-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const owner = NodePath.join(root, "owner");
+  const prefix = NodePath.join(owner, ".npm-global");
+  const pkg = NodePath.join(prefix, "lib/node_modules/pnpm");
+  const bin = NodePath.join(prefix, "bin");
+  try {
+    for (const dir of [checkout, bin, NodePath.join(pkg, "bin"), NodePath.join(pkg, "dist")])
+      NodeFS.mkdirSync(dir, { recursive: true });
+    vi.stubEnv("HOME", owner);
+    const secrets = ["lib/node_modules/sibling/secret", "share/secret", "bin/secret"].map((name) =>
+      NodePath.join(prefix, name),
+    );
+    for (const file of secrets) {
+      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+      NodeFS.writeFileSync(file, "private");
+    }
+    NodeFS.writeFileSync(NodePath.join(pkg, "dist/main.cjs"), 'module.exports = "loaded"');
+    NodeFS.writeFileSync(
+      NodePath.join(pkg, "bin/pnpm.cjs"),
+      `#!/usr/bin/env node
+const fs=require("node:fs");
+for (const file of process.argv.slice(2)) {
+  try { fs.readFileSync(file); process.exit(7); } catch {}
+}
+console.log(require("../dist/main.cjs"));
+try { fs.writeFileSync(require.resolve("../dist/main.cjs"), "bad"); process.exit(8); } catch {}
+`,
+      { mode: 0o755 },
+    );
+    NodeFS.symlinkSync("../lib/node_modules/pnpm/bin/pnpm.cjs", NodePath.join(bin, "pnpm"));
+    const result = await Isolation.runIsolated(
+      {
+        checkout,
+        cwd: checkout,
+        binary: "pnpm",
+        install: true,
+        args: secrets,
+        env: { HOME: checkout, TMPDIR: checkout, PATH: bin + ":" + process.env.PATH },
+      },
+      5000,
+      4096,
+      new AbortController().signal,
+    );
+    assert.strictEqual(result.code, 0, result.output);
+    assert.strictEqual(result.output.trim(), "loaded");
+  } finally {
+    vi.unstubAllEnvs();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("honors installed project pins before a newer managed Node and reports missing versions", async () => {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "managed-tool-")),
@@ -3359,7 +3414,7 @@ it("honors installed project pins before a newer managed Node and reports missin
       const bin = NodePath.join(owner, shim);
       NodeFS.mkdirSync(bin, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(bin, "node"), "#!/bin/sh\nexit 8\n", { mode: 0o755 });
-      for (const version of ["20.1.0", "22.1.0"]) {
+      for (const version of ["20.1.0", "22.1.0", "23.0.0"]) {
         const path = NodePath.join(owner, install, version, "bin");
         NodeFS.mkdirSync(path, { recursive: true });
         NodeFS.writeFileSync(NodePath.join(path, "node"), "#!/bin/sh\necho " + version + "\n", {
@@ -3384,7 +3439,22 @@ it("honors installed project pins before a newer managed Node and reports missin
       assert.strictEqual((await run()).output.trim(), "20.1.0");
       NodeFS.writeFileSync(config, body.replace("20.1.0", "21.9.0"));
       await expect(run()).rejects.toThrow(/node 21.9.0/);
+      for (const [alias, expected] of [
+        ["system", "23.0.0"],
+        ["latest", "23.0.0"],
+        ["lts", "22.1.0"],
+        ["lts/*", "22.1.0"],
+      ] as const) {
+        NodeFS.writeFileSync(config, body.replace("20.1.0", alias));
+        assert.strictEqual((await run()).output.trim(), expected, alias);
+      }
       NodeFS.unlinkSync(config);
+      const nvmrc = NodePath.join(checkout, ".nvmrc");
+      NodeFS.writeFileSync(nvmrc, "lts/*\n");
+      assert.strictEqual((await run()).output.trim(), "22.1.0");
+      NodeFS.writeFileSync(nvmrc, "lts/iron\n");
+      await expect(run()).rejects.toThrow("Install node lts/iron");
+      NodeFS.unlinkSync(nvmrc);
     }
   } finally {
     vi.unstubAllEnvs();
