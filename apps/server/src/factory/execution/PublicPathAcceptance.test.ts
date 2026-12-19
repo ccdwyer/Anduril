@@ -6,6 +6,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { hostShellWord } from "../../cli/invocation.ts";
 import { isolationName, isolationProblem } from "../verification/CandidateIsolation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -39,6 +40,7 @@ import {
   WorkflowNodeId,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as Net from "@t3tools/shared/Net";
 import {
@@ -418,6 +420,7 @@ esac
       ? { T3CODE_FACTORY_ANDROID_VERIFIER: "1", ANDROID_HOME: NodePath.join(home, "android-sdk") }
       : {}),
     ...(ios ? { T3CODE_FACTORY_IOS_VERIFIER: "1" } : {}),
+    ...(scenario === "findings" ? { T3CODE_FACTORY_ANDROID_VERIFIER: "0" } : {}),
     T3CODE_FACTORY_WEB_VERIFIER:
       scenario === "missing-runner" || scenario === "findings" ? "0" : "1",
     T3CODE_FACTORY_WEB_PREVIEW_DIR: NodePath.join(home, "previews"),
@@ -1260,8 +1263,19 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       times: 40,
     }),
   );
+  const home = hostShellWord(yield* HostProcess.Platform, server.home);
+  const restart = (platform: "android" | "ios") =>
+    `anduril serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
   assert.deepStrictEqual(readiness, {
     projectId,
+    ...(starter
+      ? {}
+      : {
+          phoneChecksCommands: {
+            ...(scenario.startsWith("android") || findings ? {} : { android: restart("android") }),
+            ...(scenario.startsWith("ios") ? {} : { ios: restart("ios") }),
+          },
+        }),
     actorId: principal.actorId,
     suggestedProducts: "web",
     workflowVersion: null,
