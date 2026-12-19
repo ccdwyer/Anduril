@@ -3,6 +3,28 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
 import { withoutFactorySecrets } from "@t3tools/shared/HostProcess";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { Command } from "effect/cli";
+import * as Effect from "effect/Effect";
+import { serveCommand } from "../cli/serverCommand.ts";
+
+it.effect("keeps web checks opt-in for terminal and service launches", () =>
+  Effect.gen(function* () {
+    const parsed: boolean[] = [];
+    const serve = serveCommand.pipe(
+      Command.withHandler(({ webChecks }) =>
+        Effect.sync(() => {
+          parsed.push(webChecks);
+        }),
+      ),
+    );
+    const run = Command.runWith(serve, { version: "0.0.0" });
+    yield* run([]);
+    yield* run(["--no-lan"]);
+    yield* run(["--web-checks"]);
+    expect(parsed).toEqual([false, false, true]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 const privateKeys = [
   "T3CODE_FACTORY_QUEUE_POSTGRES_URL",
