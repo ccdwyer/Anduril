@@ -6,6 +6,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { isolationProblem } from "../verification/CandidateIsolation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { appEnvName } from "@t3tools/contracts/appIdentity";
@@ -106,6 +107,7 @@ type Scenario =
   | "findings"
   | "broken-build"
   | "tool-at-start"
+  | "isolation-at-start"
   | "browser-at-start"
   | "missing-browser"
   | "missing-runner"
@@ -385,6 +387,9 @@ esac
   );
   const env = {
     HOME: home,
+    ...(scenario === "isolation-at-start"
+      ? { ANDURIL_VERIFIER_READ_ONLY_PATHS: NodePath.join(home, "absent-tool-folder") }
+      : {}),
     SHELL: shell,
     // Keep the installed browser accessible while isolating every provider's home.
     PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
@@ -1237,12 +1242,20 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
     projectId,
     readinessFor: principal.actorId,
-  });
+  }).pipe(
+    Effect.repeat({
+      until: (response) => response.readiness?.browserReady !== null,
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- A cold browser can still be starting when the Board responds.
+      schedule: Schedule.spaced("250 millis"),
+      times: 40,
+    }),
+  );
   assert.deepStrictEqual(readiness, {
     projectId,
     actorId: principal.actorId,
     workflowVersion: null,
     webBuild: "missing",
+    ...(scenario === "isolation-at-start" ? { isolationProblem } : {}),
     ...(scenario === "missing-runner" || findings
       ? { webVerifierDisabledBy: "web" }
       : { webBuildCommand: "node build.mjs", browserReady: scenario !== "browser-at-start" }),
@@ -3428,11 +3441,11 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
-it.live(
-  "holds a web build until its configured tool can start without charging a turn",
-  ({ task }) =>
+it.live.each(["tool-at-start", "isolation-at-start"] as const)(
+  "holds a web build without charging a turn for %s",
+  (scenario, { task }) =>
     Effect.gen(function* () {
-      const { server, submit } = yield* setup("tool-at-start", task.meta);
+      const { server, submit } = yield* setup(scenario, task.meta);
       const check = Effect.gen(function* () {
         const response = yield* HttpClient.execute(
           HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
@@ -3443,11 +3456,31 @@ it.live(
         assert.strictEqual(response.status, 200);
         return yield* response.json;
       });
-      assert.propertyVal(yield* check, "webToolProblem", "vite");
+      const result = yield* check;
+      if (scenario === "isolation-at-start") {
+        assert.propertyVal(result, "isolationProblem", isolationProblem);
+        assert.notProperty(result, "webToolProblem");
+      } else assert.propertyVal(result, "webToolProblem", "vite");
       const { accepted } = yield* submit("Secure checkout");
       yield* Deferred.await(server.admissionFailed);
       assert.isEmpty(server.providerReceipts());
       assert.strictEqual(server.mergedHead(), server.baseSha);
+      if (scenario === "isolation-at-start") {
+        const db = new NodeSqlite.DatabaseSync(
+          NodePath.join(server.home, "userdata", "statev2.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          assert.isOk(
+            db
+              .prepare("SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?")
+              .get("%" + isolationProblem),
+          );
+        } finally {
+          db.close();
+        }
+        return;
+      }
       NodeFS.writeFileSync(
         NodePath.join(server.home, "bin", "vite"),
         '#!/bin/sh\nif [ "$1" = "--version" ]; then test "$#" = 1 && test ! -e build.mjs; exit $?; fi\nexec node build.mjs\n',

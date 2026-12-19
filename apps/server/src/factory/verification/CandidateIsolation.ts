@@ -250,6 +250,21 @@ function toolPin(checkout: string, cwd: string, tool: string) {
   return undefined;
 }
 
+const nodeLtsMajors = new Map([
+  ["argon", "4"],
+  ["boron", "6"],
+  ["carbon", "8"],
+  ["dubnium", "10"],
+  ["erbium", "12"],
+  ["fermium", "14"],
+  ["gallium", "16"],
+  ["hydrogen", "18"],
+  ["iron", "20"],
+  ["jod", "22"],
+  ["krypton", "24"],
+  ["lithium", "26"],
+]);
+
 function managedTool(
   owner: string,
   checkout: string,
@@ -284,7 +299,11 @@ function managedTool(
   }
   if (pin === "latest" || pin === "system") pin = undefined;
   const evenNode = tools[0] === "node" && (pin === "lts" || pin === "lts/*");
-  const version = pin?.replace(/^v(?=\d)/, "");
+  const namedLts =
+    tools[0] === "node" && pin?.startsWith("lts/")
+      ? nodeLtsMajors.get(pin.slice(4).toLowerCase())
+      : undefined;
+  const version = namedLts ?? pin?.replace(/^v(?=\d)/, "");
   const match = tools
     .flatMap((tool) => NodeFS.globSync(manager + "/" + tool + "/*/bin/" + name, { cwd: owner }))
     .map((file) => ({

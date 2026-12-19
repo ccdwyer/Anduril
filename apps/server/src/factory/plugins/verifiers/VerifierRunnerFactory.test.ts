@@ -3157,6 +3157,23 @@ it.effect("refuses a mobile preset whose build or source path is not a plain pat
   ),
 );
 
+it("reports a broken launcher separately and skips the extra check for healthy tools", async () => {
+  const available = vi.spyOn(Isolation, "isolationAvailable").mockResolvedValue(false);
+  const run = vi
+    .spyOn(Isolation, "runIsolated")
+    .mockResolvedValueOnce({ code: 0, output: "", limited: false })
+    .mockRejectedValue(new Error("launcher unavailable"));
+  try {
+    assert.isUndefined(await webBuildToolProblem("node build.mjs"));
+    expect(available).not.toHaveBeenCalled();
+    assert.strictEqual(await webBuildToolProblem("node build.mjs"), Isolation.isolationProblem);
+    expect(available).toHaveBeenCalledOnce();
+  } finally {
+    run.mockRestore();
+    available.mockRestore();
+  }
+});
+
 it("checks Node and the selected manager in empty directories and never runs project arguments", async () => {
   const seen: string[] = [];
   const run = vi.spyOn(Isolation, "runIsolated").mockImplementation(async (input) => {
@@ -3171,6 +3188,7 @@ it("checks Node and the selected manager in empty directories and never runs pro
     assert.strictEqual(await webBuildToolProblem("npm ci && npm run build"), "npm");
     assert.strictEqual(await webBuildToolProblem("npm run build", true), "npm");
     assert.deepStrictEqual(seen, ["node", "npm"]);
+    assert.notStrictEqual(run.mock.calls[0]?.[3], run.mock.calls[1]?.[3]);
     run.mockRejectedValueOnce(new Error("launcher unavailable"));
     assert.strictEqual(await webBuildToolProblem("npm run build"), "node");
     assert.strictEqual(run.mock.calls.length, 3);
@@ -3538,8 +3556,16 @@ it("honors installed project pins before a newer managed Node and reports missin
       const nvmrc = NodePath.join(checkout, ".nvmrc");
       NodeFS.writeFileSync(nvmrc, "lts/*\n");
       assert.strictEqual((await run()).output.trim(), "22.1.0");
-      NodeFS.writeFileSync(nvmrc, "lts/iron\n");
-      await expect(run()).rejects.toThrow("Install node lts/iron");
+      for (const [alias, expected] of [
+        ["lts/iron", "20.1.0"],
+        ["lts/jod", "22.1.0"],
+      ] as const) {
+        NodeFS.writeFileSync(nvmrc, alias);
+        assert.strictEqual((await run()).output.trim(), expected);
+        assert.isUndefined(await webBuildToolProblem("node build.mjs", false, checkout));
+      }
+      NodeFS.writeFileSync(nvmrc, "lts/krypton\n");
+      await expect(run()).rejects.toThrow("Install node lts/krypton");
       NodeFS.unlinkSync(nvmrc);
     }
   } finally {

@@ -1029,6 +1029,7 @@ it("requires a working web build tool before reporting project readiness", async
     browserReady: true,
   } as const;
   state.checkComputer
+    .mockResolvedValueOnce({ ...healthy, isolationProblem: "Install bubblewrap" })
     .mockResolvedValueOnce({ ...healthy, webToolProblem: "npm" })
     .mockResolvedValue(healthy);
   await using screen = await render(
@@ -1044,6 +1045,9 @@ it("requires a working web build tool before reporting project readiness", async
     </RegistryContext.Provider>,
   );
   const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(screen.getByText("Install bubblewrap")).toBeVisible();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
   await expect.element(screen.getByText(/couldn’t start npm/)).toBeVisible();
   expect(ready.query()).toBeNull();
   await click("Check again");

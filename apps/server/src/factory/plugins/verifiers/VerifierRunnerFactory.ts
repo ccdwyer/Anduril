@@ -585,7 +585,6 @@ async function checkTool(binary: string, repo?: string) {
   try {
     root = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "build-tool-"));
     const base = await NodeFS.promises.realpath(root);
-    const deadline = AbortSignal.timeout(5000);
     for (const program of new Set(["node", binary])) {
       current = program;
       const checkout = NodePath.join(base, program);
@@ -612,7 +611,7 @@ async function checkTool(binary: string, repo?: string) {
         },
         5000,
         16 * 1024,
-        deadline,
+        AbortSignal.timeout(5000),
       );
       if (result.code !== 0 || result.limited) return program;
     }
@@ -633,7 +632,9 @@ export function webBuildToolProblem(command: string, cached = false, repo?: stri
   const key = JSON.stringify([binary, repo]);
   const previous = toolChecks.get(key);
   if (cached && previous && performance.now() < previous.expires) return previous.result;
-  const result = checkTool(binary, repo);
+  const result = checkTool(binary, repo).then(async (problem) =>
+    problem && !(await isolationAvailable()) ? isolationProblem : problem,
+  );
   for (const [id, entry] of toolChecks)
     if (entry.expires <= performance.now()) toolChecks.delete(id);
   toolChecks.set(key, { expires: performance.now() + 15_000, result });

@@ -184,6 +184,7 @@ export function ToolCheck({ state }: { state: Check }) {
           {!git && installer && <Download name="Git" url="https://git-scm.com/downloads" />}
         </div>
       )}
+      {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
       {info?.webChecksOptIn && <EnableWebChecks />}
       {info?.browserReady === false && info.project && (
