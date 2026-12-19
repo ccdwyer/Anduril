@@ -74,6 +74,7 @@ const make = Effect.gen(function* () {
   const guard = yield* ProjectAccessGuard;
   const sql = yield* SqlClient.SqlClient;
   const workers = yield* WorkerRegistryPort;
+  const scope = yield* Effect.scope;
   const checkProofStorage = yield* makeProofStorageCheck;
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
@@ -239,7 +240,7 @@ const make = Effect.gen(function* () {
         validateRepository,
         providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
       );
-      const browserReady = readiness.webVerifier ? yield* checkWebBrowser(true) : undefined;
+      const browserReady = readiness.webVerifier ? yield* checkWebBrowser(scope) : undefined;
       const proofStorage = yield* checkProofStorage;
       // Workflow and storage checks can outlive the signed-in member's project role.
       const principal = yield* checkMember;
