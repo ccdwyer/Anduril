@@ -107,6 +107,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/i18n-check.ts
 
+      # Expo loads app.config.ts through CommonJS, unlike the Vitest config tests.
+      - name: Load every mobile variant through Expo
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          for variant in development preview production; do
+            echo "Checking $variant"
+            APP_VARIANT="$variant" node_modules/.bin/expo config --type public --json |
+              jq -e --arg variant "$variant" '.extra.appVariant == $variant'
+          done
+
       # Runtime code reads hosted endpoints from the environment: see docs/self-hosting.md.
       - name: No upstream hosted endpoints
         if: ${{ !cancelled() }}
