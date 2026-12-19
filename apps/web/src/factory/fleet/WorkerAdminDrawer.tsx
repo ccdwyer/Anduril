@@ -416,33 +416,40 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     );
     const script = enrolled.localWorkerScript ?? "";
     const local = loopback ? localWorkerLauncher(target.os, script) : undefined;
-    const besideServer = !!local && target.distributed && onServer;
-    // A server that ships the worker installs it on another computer with one pasted line.
+    // Earlier source servers advertised downloads only through their local launcher.
     const installer =
-      !loopback && target.distributed && !!localWorkerLauncher(target.os, script)
-        ? workerInstallCommand(setupOrigin, payload)
-        : undefined;
+      target.os !== "windows" &&
+      target.distributed &&
+      !local &&
+      (enrolled.workerInstallerAvailable ??
+        (!loopback && !!localWorkerLauncher(target.os, script)));
+    const here = loopback && target.distributed && (!!local || installer);
     const command =
-      installer ??
-      workerCheckoutCommand(target.os, local ?? "scripts/factory/distributed/worker.mjs", payload) +
-        (besideServer ? " --on-coordinator" : "");
+      (installer
+        ? workerInstallCommand(setupOrigin, payload)
+        : workerCheckoutCommand(
+            target.os,
+            local ?? "scripts/factory/distributed/worker.mjs",
+            payload,
+          )) + (here && onServer ? " --on-coordinator" : "");
     setIssuedEnrollment({
       worker,
       credentialId,
       setupExpiresAtMs,
       listed: target.listed,
       command,
-      runsOn: besideServer
-        ? "this-server"
-        : local && target.distributed
-          ? "refused-here"
-          : local
-            ? "this-server"
-            : installer
-              ? "installer"
-              : target.os === "windows"
-                ? "powershell"
-                : "checkout",
+      runsOn:
+        here && onServer
+          ? "this-server"
+          : here
+            ? "refused-here"
+            : local
+              ? "this-server"
+              : installer
+                ? "installer"
+                : target.os === "windows"
+                  ? "powershell"
+                  : "checkout",
       ...(local ? { localWorkerScript: script } : {}),
     });
     await copyCommand(command, credentialId);
@@ -655,6 +662,24 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     ) : notice && feedbackWorker?.status !== "revoked" ? (
       <p role="status">{notice.message}</p>
     ) : null;
+  const addCheckFirst =
+    !!props.onRouteCheck && setup && "reason" in setup && setup.reason === "no_routes";
+  const enrollButton = (
+    <Button
+      size="sm-multiline"
+      variant={needsManifest ? "outline" : "default"}
+      type="button"
+      data-testid="enroll-submit-button"
+      disabled={!onEnrollWorker || mutationsDisabled}
+      onClick={(event) => void handleEnroll(event.currentTarget)}
+    >
+      {busyKey === "enroll"
+        ? gt`Enrolling…`
+        : needsManifest
+          ? gt`Add preconfigured worker and copy command`
+          : gt`Copy setup command`}
+    </Button>
+  );
   const removalNote = (
     <div
       data-testid="worker-revocation-honest-note"
@@ -832,6 +857,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                         <option value="one_worker_per_project">{gt`One worker per project`}</option>
                       </select>
                     </label>
+                    {addCheckFirst && enrollButton}
                   </div>
                 </details>
 
@@ -873,9 +899,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           ? gt`Register the routed check below. Registered checks apply to every project on this server.`
                           : gt`Ask the server owner to register the routed check in Connections → Workers.`
                         : props.onRouteCheck
-                          ? gt`No remote check is set up for this project. Set one up below. Workers pick it up without a server restart.`
+                          ? gt`Add a check so the other computer knows what to run after each build.`
                           : gt`No remote check is set up for this project. The server owner sets one up in Connections → Workers.`}{" "}
-                    {gt`Until then, the copied command stops without using its setup code, unless this worker has its own approved manifest.`}
+                    {!addCheckFirst &&
+                      gt`Until then, the copied command stops without using its setup code, unless this worker has its own approved manifest.`}
                   </p>
                 ) : null}
                 {setup?.pending?.length && props.onRegisterCheck ? (
@@ -887,6 +914,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     onRegister={props.onRegisterCheck}
                   />
                 ) : null}
+                {!needsManifest && enrollButton}
                 {props.onRouteCheck &&
                 props.environmentId &&
                 props.projectId &&
@@ -914,7 +942,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           onClick={(event) => void handleEnroll(event.currentTarget, tag)}
                         >
                           <span>
-                            {gt`Add worker and copy command`} · <code>{tag}</code>
+                            {gt`Copy setup command`} · <code>{tag}</code>
                           </span>
                         </Button>
                       ))}
@@ -937,20 +965,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     onRemove={props.onRemoveCheck}
                   />
                 ) : null}
-                <Button
-                  size="sm-multiline"
-                  variant={needsManifest ? "outline" : "default"}
-                  type="button"
-                  data-testid="enroll-submit-button"
-                  disabled={!onEnrollWorker || mutationsDisabled}
-                  onClick={(event) => void handleEnroll(event.currentTarget)}
-                >
-                  {busyKey === "enroll"
-                    ? gt`Enrolling…`
-                    : needsManifest
-                      ? gt`Add preconfigured worker and copy command`
-                      : gt`Add worker and copy command`}
-                </Button>
+                {needsManifest && !addCheckFirst && enrollButton}
                 {!feedbackWorker && feedback}
 
                 {issuedEnrollment !== null ? (
@@ -1003,8 +1018,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           : issuedEnrollment.runsOn === "refused-here"
                             ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
                             : issuedEnrollment.runsOn === "powershell"
-                              ? gt`Run this command in PowerShell, in the Factory checkout on the worker.`
-                              : gt`Run this command in the Factory checkout on the worker.`}
+                              ? gt`Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.`
+                              : gt`Download the Anduril source code on the worker, open its folder in a terminal and run this command.`}
                     </p>
                     {issuedEnrollment.copied === false ? (
                       <Textarea

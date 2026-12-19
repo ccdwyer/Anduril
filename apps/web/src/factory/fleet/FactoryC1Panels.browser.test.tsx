@@ -299,7 +299,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
         await userEvent.click(screen.getByText("Distributed checks only"));
       }
       expect(hint.query()).toBeNull();
-      expect(add.element().textContent).toBe("Add worker and copy command");
+      expect(add.element().textContent).toBe("Copy setup command");
     } finally {
       fixture.checkSetup = undefined;
     }
@@ -405,8 +405,9 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       fixture.globalOperator = true;
       await screen.rerender(panel());
       expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
-        "Set one up below. Workers pick it up without a server restart.",
+        "Add a check so the other computer knows what to run after each build.",
       );
+      await expect.element(screen.getByTestId("enroll-submit-button")).not.toBeVisible();
       expect(screen.container.textContent).toContain(
         "A check is a script in your project that tests each change",
       );
@@ -464,7 +465,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panel());
       expect(screen.getByTestId("worker-check-setup").query()).toBeNull();
       expect(screen.getByTestId("enroll-submit-button").element().textContent).toBe(
-        "Add worker and copy command",
+        "Copy setup command",
       );
       await userEvent.selectOptions(
         screen.getByTestId("route-check-select"),
@@ -557,7 +558,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
         />,
       );
       expect(screen.getByTestId("fleet-worker-status-host-0").element().textContent).toBe(
-        fixture.draining ? "Paused" : "Awaiting first check-in",
+        fixture.draining ? "Paused" : "Waiting for first check-in",
       );
       await act(() => vi.advanceTimersByTimeAsync(3000));
       expect(fixture.refresh.mock.calls.flat().sort()).toEqual([
@@ -582,7 +583,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     );
     await userEvent.click(screen.getByTestId("worker-admin-toggle"));
     expect(screen.getByTestId("worker-admin-row-host-0").element().textContent).toContain(
-      "Awaiting first check-in",
+      "Waiting for first check-in",
     );
     expect(screen.container.querySelector('[data-testid="worker-admin-row-host-1"]')).toBeNull();
     expect(screen.container.querySelector('[data-testid="worker-admin-row-host-2"]')).toBeNull();

@@ -809,7 +809,7 @@ export async function requireGit(env = environment(NodeOS.tmpdir())) {
 }
 const notReady = {
   no_routes:
-    "This server has no remote check for this project yet. In Connections → Workers, open Prepare coordinator settings, add the entry to ANDURIL_FACTORY_REMOTE_CHECKS on the server and restart it.",
+    "This server has no remote check for this project yet. In Connections → Workers, ask the server owner to choose Add a check, then run this command again.",
   invalid_routes:
     "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
   not_registered:

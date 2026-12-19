@@ -233,6 +233,7 @@ export type FactoryTestQuarantineStatus = typeof FactoryTestQuarantineStatus.Typ
 
 export const FactoryFleetListWorkersResult = Schema.Struct({
   localWorkerScript: Schema.optionalKey(Schema.String),
+  workerInstallerAvailable: Schema.optionalKey(Schema.Boolean),
   canManageFleet: Schema.optionalKey(Schema.Boolean),
   manageableWorkerIds: Schema.optionalKey(Schema.Array(WorkerId)),
   /** Whether the project's repository is confirmed, which registering a check needs. Operators only. */
@@ -310,6 +311,7 @@ export type FactoryFleetEnrollWorkerInput = typeof FactoryFleetEnrollWorkerInput
 export const FactoryFleetEnrollWorkerResult = Schema.Struct({
   worker: WorkerDescriptor,
   localWorkerScript: Schema.optionalKey(Schema.String),
+  workerInstallerAvailable: Schema.optionalKey(Schema.Boolean),
   setupExpiresAtMs: Schema.optionalKey(NonNegativeInt),
   enrollmentToken: TrimmedNonEmptyString,
   credentialId: WorkerCredentialId,
