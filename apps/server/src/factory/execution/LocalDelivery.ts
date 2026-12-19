@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FactoryRequestId } from "@t3tools/contracts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
+import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import { prepareLocalCheckout, CheckoutRefusal, isCheckoutRefusal } from "./LocalCheckout.ts";
 import {
   GitHubPrDeliveryError,
@@ -19,20 +20,8 @@ const refused = (message: string) =>
 const changed = "This build or its approval changed. Refresh and review the latest build.";
 const unknown = "Delivery could not be confirmed. Check your project files before trying again.";
 
-const intentCodec = Schema.fromJsonString(
-  Schema.Struct({
-    repoPath: Schema.String,
-    baseBranch: Schema.String,
-    baseSha: Schema.String,
-    headSha: Schema.String,
-    decisionId: Schema.String,
-    candidateId: Schema.String,
-    buildId: Schema.String,
-    revision: Schema.Number,
-  }),
-);
-type Intent = typeof intentCodec.Type;
-const encodeIntent = Schema.encodeEffect(intentCodec);
+type Intent = typeof localDeliveryIntent.Type;
+const encodeIntent = Schema.encodeEffect(localDeliveryIntent);
 const prepare = (intent: Intent) =>
   Effect.tryPromise({
     try: () => prepareLocalCheckout(intent),
@@ -154,7 +143,7 @@ export const recoverLocalDeliveries = Effect.fn("LocalDelivery.recover")(functio
   for (const row of pending) {
     yield* Effect.gen(function* () {
       const { correlation_id: id, local_delivery: raw } = row;
-      const intent = yield* Schema.decodeEffect(intentCodec)(raw);
+      const intent = yield* Schema.decodeEffect(localDeliveryIntent)(raw);
       const allowed = Effect.gen(function* () {
         if (!(yield* guard.assertWriteAllowed(FactoryRequestId.make(row.request_id))).allowed)
           return false;

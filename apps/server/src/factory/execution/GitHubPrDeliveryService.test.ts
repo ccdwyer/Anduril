@@ -5275,6 +5275,7 @@ describe("GitHubPrDeliveryService", () => {
           correlationId,
           projectId: "proj-1",
           requestId: "req-pr-1",
+          interpretedRunId: "run-1",
           intentRevision: 1,
           repoPath: folder,
           baseBranch: "main",
@@ -5355,6 +5356,32 @@ describe("GitHubPrDeliveryService", () => {
             (yield* sql`SELECT status FROM factory_execution_correlations`)[0]?.status,
             "merged",
           );
+          if (reason === "manual delivery") {
+            const merged = Option.getOrThrow(yield* ledger.getCorrelationById(correlationId));
+            const manifest = Option.getOrThrow(
+              yield* ledger.getLatestCandidateManifest(correlationId),
+            );
+            assert.isFalse(yield* ledger.isDeliveryCurrent(merged, manifest.candidateId));
+            const read = ledger.isLocalReceiptCurrent(merged, manifest);
+            assert.isTrue(yield* read);
+            assert.isFalse(
+              yield* ledger.isLocalReceiptCurrent(merged, { ...manifest, runId: "other" }),
+            );
+            const [row] = yield* sql<{
+              local_delivery: string;
+            }>`SELECT local_delivery FROM factory_execution_correlations`;
+            const raw = row!.local_delivery;
+            for (const bad of [
+              "{",
+              "{}",
+              raw.replace(candidate.candidateId, "another"),
+              raw.replace(headSha, baseSha),
+              raw.replace(candidate.buildId, "different"),
+            ]) {
+              yield* sql`UPDATE factory_execution_correlations SET local_delivery=${bad}`;
+              assert.isFalse(yield* read);
+            }
+          }
           return;
         }
         const result = yield* Effect.flip(delivery.addLocal(input));
