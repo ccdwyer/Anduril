@@ -230,6 +230,12 @@ export function PairingRouteSurface({
         description={describeAuthGate(auth?.bootstrapMethods ?? ["one-time-token"], messages)}
       />
 
+      {window.location.search === "?cleanup=incomplete" && (
+        <Alert variant="error">
+          <AlertDescription>{gt`You’re signed out, but some chats or drafts may still be saved in this browser. Clear this site’s data in your browser settings.`}</AlertDescription>
+        </Alert>
+      )}
+
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
         <div className="space-y-2">
           <label className="text-sm font-medium" htmlFor="pairing-token">

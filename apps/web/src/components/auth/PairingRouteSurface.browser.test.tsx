@@ -290,3 +290,16 @@ it("keeps the preview after hiding the link and accepts a new link in the same t
     fetch.mockRestore();
   }
 });
+
+it("warns when this browser could not clear saved chats or drafts", async () => {
+  const previous = window.location.href;
+  try {
+    window.history.replaceState(window.history.state, "", "/pair?cleanup=incomplete");
+    await using screen = await render(
+      <PairingRouteSurface auth={undefined} onAuthenticated={() => {}} />,
+    );
+    await expect.element(screen.getByText(/clear this site’s data/i)).toBeVisible();
+  } finally {
+    window.history.replaceState(window.history.state, "", previous);
+  }
+});

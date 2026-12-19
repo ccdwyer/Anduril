@@ -94,7 +94,7 @@ const layerForPage = Layer.unwrap(
     if (
       window.location.pathname === "/pair" &&
       !window.location.hash &&
-      !window.location.search &&
+      (!window.location.search || window.location.search === "?cleanup=incomplete") &&
       !window.desktopBridge &&
       !isHostedStaticApp() &&
       !isLocalEnvironmentDisabled()

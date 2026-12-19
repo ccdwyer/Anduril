@@ -159,7 +159,19 @@ describe("PairingClientsList", () => {
     using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
     using request = vi
       .spyOn(window, "fetch")
-      .mockImplementation(async () => new Response(null, { status: 403 }));
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          authenticated: true,
+          sessionId: "current",
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "session",
+          },
+        }),
+      );
     const props = list({ endpointUrl: null, shareOpen: false }).props;
     const current = {
       ...pairingLink,
@@ -198,7 +210,7 @@ describe("PairingClientsList", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent("Could not confirm sign-out. Reload this page and try again.");
-    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
     expect(
       screen
         .getByRole("button", { name: "Revoke", exact: true })
