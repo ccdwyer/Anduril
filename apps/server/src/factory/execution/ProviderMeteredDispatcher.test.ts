@@ -160,6 +160,7 @@ describe("ProviderMeteredDispatcher", () => {
     ["timed_out", "fail"],
     ["provider_failed", "fail"],
     ["output_contract_failed", "fail"],
+    ["effort_unavailable", "hold"],
     ["outcome_unknown", "hold"],
     ["budget_cap_reached", "hold"],
     ["frozen", "hold"],

@@ -11,7 +11,7 @@ import { executionDefaults } from "./MemberProviders.ts";
 
 export const builderModelManifest: PluginManifest = {
   name: FACTORY_BUILDER_MODEL_PLUGIN,
-  version: "1.0.0",
+  version: "1.1.0",
   kind: "harness",
   capabilities: [],
   secretNames: [],
@@ -22,6 +22,7 @@ export const builderModelManifest: PluginManifest = {
     properties: {
       providerFamily: { type: "string", enum: ["claude", "codex", "grok", "gemini"] },
       model: { type: "string", minLength: 1 },
+      effort: { type: "string", minLength: 1 },
     },
   },
 };

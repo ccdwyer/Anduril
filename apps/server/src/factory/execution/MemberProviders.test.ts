@@ -491,6 +491,81 @@ describe("member provider routing", () => {
     );
   });
 
+  it.effect(
+    "passes advertised effort to Codex and distinguishes a cold catalog from a removed level",
+    () => {
+      const codex = provider("codex");
+      let catalog: readonly ServerProvider[] = [{ ...codex, models: [] }];
+      const turns: unknown[] = [];
+      const transport = makeLiveAgentTurnTransportLayer({ forceEnabled: true }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderRegistry, {
+              getProviders: Effect.sync(() => catalog),
+              awaitingFirstCheck: Effect.succeed([]),
+            }),
+            Layer.mock(ThreadManagementService, {}),
+            Layer.mock(ThreadLaunchService, {
+              launch: (input) => {
+                turns.push(input.modelSelection.options);
+                return Effect.fail(
+                  new ThreadLaunchError({
+                    operation: "create-thread",
+                    projectId,
+                    threadId: input.threadId!,
+                    commandId: input.commandId,
+                    cause: "fake turn",
+                  }),
+                );
+              },
+            }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        yield* runExecutionLedgerMigrations();
+        const dispatcher = yield* ProviderMeteredDispatcher;
+        const dispatch = dispatcher.dispatchStep({ ...req, projectId, requestId, effort: "high" });
+        assert.include((yield* Effect.flip(dispatch)).message, "Try again");
+        catalog = [codex];
+        assert.include((yield* Effect.flip(dispatch)).message, "Default model");
+        assert.deepStrictEqual(turns, []);
+        catalog = [
+          {
+            ...codex,
+            models: [
+              {
+                ...codex.models[0]!,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "reasoningEffort",
+                      label: "Effort",
+                      type: "select",
+                      options: [
+                        { id: "medium", label: "Medium", isDefault: true },
+                        { id: "high", label: "High" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ];
+        assert.deepStrictEqual(builderModelChoices(catalog)[0]?.efforts, [
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+        ]);
+        yield* Effect.flip(dispatch);
+        assert.deepStrictEqual(turns, [[{ id: "reasoningEffort", value: "high" }]]);
+      }).pipe(
+        Effect.provide(dispatcherLayer.pipe(Layer.provide(transport), Layer.provideMerge(db))),
+        config(),
+      );
+    },
+  );
+
   it.effect("only reserves a unique, available local driver advertising the requested model", () =>
     Effect.gen(function* () {
       yield* runExecutionLedgerMigrations();

@@ -154,6 +154,7 @@ const trace: FactoryExecutionGetRunTraceResult = {
       status: "completed",
       provider: "codex",
       model: "fixture-model",
+      effort: "high",
       pricingSource: "provider_reported",
       costUsd: 0.42,
       durationMs: 800,
@@ -195,7 +196,7 @@ describe("Factory run explorer", () => {
     await userEvent.click(screen.getByTestId("trace-node-build"));
     await expect
       .poll(() => screen.getByTestId("trace-inspector").element().textContent)
-      .toContain("fixture-model");
+      .toContain("fixture-model · Effort: high");
     expect(screen.container.textContent).toContain("Checkout rendered.");
     expect(screen.container.textContent).not.toContain("Cross-scope output.");
     expect(screen.container.textContent).toContain("Compiled checkout");

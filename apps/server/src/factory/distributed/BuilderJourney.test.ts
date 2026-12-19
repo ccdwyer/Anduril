@@ -41,6 +41,10 @@ import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as Dispatch from "../execution/ProviderMeteredDispatcher.ts";
+import { builderModelManifest } from "../execution/BuilderModel.ts";
+import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
+import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
+import * as PluginRegistry from "../plugins/host/PluginRegistry.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runSchedulerMigrations } from "../fleet/scheduler/SchedulerMigrations.ts";
@@ -218,6 +222,7 @@ function coordinator(
   filename: string,
   postgres: SqlClient.SqlClient | undefined,
   route?: Awaited<ReturnType<typeof fixture>>["route"],
+  local?: Dispatch.AgentTurnTransportPort["Service"],
 ) {
   const remoteQueue = postgres ? Layer.succeed(QueueClient, postgres) : Layer.empty;
   const db = NodeSqliteClient.layer({ filename });
@@ -268,7 +273,7 @@ function coordinator(
     registry,
     ledger,
     budget,
-    transport,
+    local ? Layer.succeed(Dispatch.AgentTurnTransportPort, local) : transport,
     leases,
     worktrees,
   );
@@ -503,6 +508,155 @@ async function journey(postgres?: SqlClient.SqlClient) {
     await NodeFSP.rm(root, { recursive: true, force: true });
   }
 }
+
+it.each([
+  { name: "unchanged setting", first: "high", second: "high", pin: {} },
+  { name: "changed setting", first: "high", second: "low", pin: {} },
+  { name: "legacy choice", first: undefined, second: "low", pin: {} },
+  { name: "pinned model", first: "high", second: undefined, pin: { model } },
+  {
+    name: "pinned options",
+    first: "high",
+    second: "medium",
+    pin: { options: [{ id: "reasoningEffort", value: "medium" }] },
+  },
+])(
+  "resumes a held builder on the same request after restart ($name)",
+  async ({ first, second, pin }) => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "effort-"));
+    try {
+      const { repoPath, worktreeRoot } = await fixture(root);
+      const file = NodePath.join(root, "state.db");
+      const store = makeFakeWorkflowDefinitionStore();
+      const next = WorkflowNodeId.make("finish");
+      const step = {
+        nodeId: node.nodeId,
+        kind: "step" as const,
+        label: "Build",
+        extensions: { prompt },
+      };
+      const published = store.seedPublished({
+        ...definition,
+        nodes: [step, { ...step, nodeId: next, extensions: { prompt, ...pin } }],
+        edges: [{ edgeId: "next", fromNodeId: node.nodeId, toNodeId: next }],
+      });
+      const turns: Array<string | undefined> = [];
+      const result = (turnId: string) => ({
+        threadId: "thread",
+        turnId,
+        text,
+        status: "completed" as const,
+        usage: { inputTokens: 120, outputTokens: 31 },
+      });
+      const services = () =>
+        Layer.merge(interpreterLayer(worktreeRoot, store), PluginRegistry.layer).pipe(
+          Layer.provideMerge(
+            coordinator(file, undefined, undefined, {
+              preflight: (request) =>
+                request.effort === "removed"
+                  ? Effect.fail(
+                      new Dispatch.AgentTurnTransportError({
+                        reason: "invalid_input",
+                        rejectedBeforeLaunch: "effort_unavailable",
+                        message: "Choose another effort.",
+                      }),
+                    )
+                  : Effect.void,
+              dispatchTurn: (request) =>
+                Effect.gen(function* () {
+                  turns.push(request.effort);
+                  yield* request.onAccepted!("thread", request.stepId);
+                  if (turns.length === 1) return yield* Effect.die(stopped);
+                  return result(request.stepId);
+                }),
+              readAcceptedTurn: (_project, _thread, turnId) => Effect.succeed(result(turnId)),
+            }),
+          ),
+        );
+      const save = (effort?: string) =>
+        Effect.flatMap(PluginHostPort, (host) =>
+          host.bindProject({
+            projectId,
+            pluginName: builderModelManifest.name,
+            config: { providerFamily: "codex", model, ...(effort ? { effort } : {}) },
+            secretBindings: {},
+          }),
+        );
+      const start = Effect.flatMap(WorkflowInterpreterPort, (interpreter) =>
+        interpreter.startInterpretedRun({
+          projectId,
+          workflowId,
+          runId,
+          requestId,
+          input,
+          idempotencyKey: "start",
+        }),
+      );
+      await Effect.gen(function* () {
+        yield* runInterpreterMigrations();
+        yield* runWorkflowCompositionMigrations();
+        yield* runFactoryExecutionMigrations();
+        yield* runOrgPolicyMigrations();
+        yield* runFleetMigrations();
+        yield* runSchedulerMigrations();
+        yield* runFactoryPluginMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE projects(id TEXT PRIMARY KEY,workspace_root TEXT NOT NULL)`;
+        yield* sql`INSERT INTO projects VALUES(${projectId},${repoPath})`;
+        yield* (yield* Ledger.ExecutionLedgerStore).createCorrelation({
+          correlationId,
+          projectId,
+          requestId,
+          interpretedRunId: runId,
+          pmActorId: actorId,
+          workflowId,
+          workflowVersion: 1,
+          workflowDigest: published.canonicalSha256,
+          repoPath,
+          baseBranch: "main",
+          worktreeRoot,
+          status: "running",
+        });
+        yield* (yield* PluginHostPort).registerPlugin(builderModelManifest);
+        yield* save("removed");
+        expect(yield* Effect.flip(start)).toBeInstanceOf(Dispatch.DispatchHold);
+        expect(turns).toEqual([]);
+        expect(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).toEqual([]);
+        yield* save(first);
+        const interrupted = yield* Effect.exit(start);
+        if (Exit.isSuccess(interrupted)) throw new Error("Expected interruption");
+        expect(Cause.squash(interrupted.cause)).toBe(stopped);
+        expect(turns).toEqual([first]);
+        if (!first) {
+          const [row] = yield* sql<{
+            tariff_json: string;
+          }>`SELECT tariff_json FROM factory_dispatch_outbox`;
+          expect(row?.tariff_json).not.toContain("effort");
+        }
+      }).pipe(Effect.provide(services()), Effect.runPromise);
+      await Effect.gen(function* () {
+        if (first !== second) yield* save("low");
+        expect((yield* start).status).toBe("completed");
+        expect(turns).toEqual([first, second]);
+        const sql = yield* SqlClient.SqlClient;
+        expect(yield* sql`SELECT effort_level FROM factory_run_outcomes`).toEqual([
+          { effort_level: first === second ? first : null },
+        ]);
+        const saved = Option.getOrThrow(
+          yield* (yield* Ledger.ExecutionLedgerStore).getCorrelationById(correlationId),
+        );
+        yield* (yield* Worktrees.WorktreeSessionCoordinator).cleanupSession({
+          repoPath,
+          worktreeRoot,
+          workspacePath: saved.workspacePath!,
+        });
+      }).pipe(Effect.provide(services()), Effect.runPromise);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 const url = HostProcess.Environment.defaultValue().FACTORY_TEST_POSTGRES_URL;
 // The Codex worker currently supports only POSIX process groups.
 it.skipIf(platform === "win32")(

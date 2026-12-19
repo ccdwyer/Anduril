@@ -120,6 +120,14 @@ const supportsRequest = (provider: ServerProvider, request: ProviderRequest) =>
 
 const FAMILIES = Object.keys(PROVIDER_DRIVER_ALIASES) as SupportedExecutionProvider[];
 
+export const builderEffortDescriptor = (model: ServerProvider["models"][number]) => {
+  const descriptor = model.capabilities?.optionDescriptors?.find(
+    (option) =>
+      option.id === "reasoningEffort" || option.id === "effort" || option.role === "reasoning",
+  );
+  return descriptor?.type === "select" && descriptor.options.length ? descriptor : undefined;
+};
+
 /** Models a connected provider can build with, for the Board's default model choice. */
 export const builderModelChoices = (providers: readonly ServerProvider[]) => {
   const seen = new Set<string>();
@@ -134,11 +142,23 @@ export const builderModelChoices = (providers: readonly ServerProvider[]) => {
       const key = family && JSON.stringify([family, model.slug]);
       if (!family || !key || seen.has(key)) return [];
       seen.add(key);
+      const descriptor = builderEffortDescriptor(model);
+      const defaultId =
+        descriptor?.currentValue ?? descriptor?.options.find((option) => option.isDefault)?.id;
       return [
         {
           providerFamily: family,
           model: model.slug,
           label: model.name,
+          ...(descriptor
+            ? {
+                efforts: descriptor.options.map(({ id, label }) => ({
+                  id,
+                  label,
+                  ...(id === defaultId ? { isDefault: true } : {}),
+                })),
+              }
+            : {}),
         },
       ];
     }),

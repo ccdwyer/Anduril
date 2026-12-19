@@ -14,6 +14,7 @@ import {
   FactoryRequestId,
   FactoryStepId,
   ProjectId,
+  ProviderOptionSelections,
   SlotId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
@@ -103,6 +104,7 @@ const ProviderModelTariffSchema = Schema.Struct({
   fallbackTurnEstimateUsd: rate,
 });
 export type ProviderModelTariff = typeof ProviderModelTariffSchema.Type;
+const decodeStepOptions = Schema.decodeUnknownOption(ProviderOptionSelections);
 const isTariff = Schema.is(ProviderModelTariffSchema);
 const isSavedTariff = Schema.is(
   Schema.Struct({
@@ -509,6 +511,7 @@ export class AgentTurnTransportError extends Schema.TaggedError<AgentTurnTranspo
       Schema.Literals([
         "workspace_not_leased",
         "provider_failed",
+        "effort_unavailable",
         "budget_cap_reached",
         "frozen",
         "step_stopped",
@@ -549,6 +552,7 @@ export interface AgentTurnDispatchRequest {
   readonly attemptId: string;
   readonly providerFamily: SupportedExecutionProvider;
   readonly model: string;
+  readonly effort?: string | undefined;
   readonly prompt: string;
   readonly workspacePath?: string | null;
   readonly threadId?: string | null;
@@ -623,6 +627,7 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
     reason: Schema.Literals([
       "unsupported_provider",
       "pricing_unknown",
+      "effort_unavailable",
       "budget_cap_reached",
       "frozen",
       "step_stopped",
@@ -670,6 +675,7 @@ export const stepRefusalOutcome = (
     // Builds were switched off: nothing retries or waits, and the step says so.
     case "builds_disabled":
       return "fail";
+    case "effort_unavailable":
     case "outcome_unknown":
     case "budget_cap_reached":
     case "frozen":
@@ -693,6 +699,7 @@ export interface DispatchMeteredStepInput<A = Schema.Json, I = unknown> {
   readonly attemptId: string;
   readonly providerFamily: ExecutionProviderFamily;
   readonly model: string;
+  readonly effort?: string | undefined;
   readonly prompt: string;
   /**
    * Background sent after the prompt: repo instructions, decisions. It is read again on every
@@ -1184,6 +1191,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       readonly attemptId: string;
       readonly providerFamily: SupportedExecutionProvider;
       readonly model: string;
+      readonly effort?: string | undefined;
       readonly prompt: string;
       readonly reference?: string | undefined;
       readonly workspacePath: string | null;
@@ -1202,6 +1210,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         input.workspacePath,
         input.threadId,
         input.role,
+        ...(input.effort ? [input.effort] : []),
       ]);
       const existing = yield* ledger.getDispatchById(dispatchId).pipe(Effect.mapError(ledgerError));
       if (Option.isSome(existing)) {
@@ -1252,6 +1261,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         attemptId: input.attemptId,
         providerFamily: input.providerFamily,
         model: input.model,
+        ...(input.effort ? { effort: input.effort } : {}),
         prompt:
           input.reference === undefined ? input.prompt : `${input.prompt}\n\n${input.reference}`,
         workspacePath: input.workspacePath,
@@ -1264,7 +1274,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             Effect.mapError(
               (error) =>
                 new ProviderDispatchError({
-                  reason: "provider_failed",
+                  reason: error.rejectedBeforeLaunch ?? "provider_failed",
                   dispatchId,
                   message: nothingCharged(error.message),
                 }),
@@ -1288,7 +1298,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             requestId: input.requestId,
             inputDigest,
             continuationThreadId: input.threadId,
-            tariff: { ...tariff, tariffVersion: version },
+            tariff: {
+              ...tariff,
+              tariffVersion: version,
+              ...(input.effort ? { effort: input.effort } : {}),
+            },
             budget,
             verifyLease: input.verifyLease,
           },
@@ -1457,6 +1471,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       attemptId: input.attemptId,
       providerFamily: input.providerFamily,
       model: input.model,
+      ...(input.effort ? { effort: input.effort } : {}),
       prompt: input.prompt,
       reference: input.reference,
       workspacePath: input.workspacePath ?? null,
@@ -1534,6 +1549,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       attemptId: `${input.attemptId}:repair`,
       providerFamily: input.providerFamily,
       model: input.model,
+      ...(input.effort ? { effort: input.effort } : {}),
       prompt: repairPrompt,
       workspacePath: input.workspacePath ?? null,
       threadId: firstTurn.threadId,
@@ -1610,18 +1626,17 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         // A sent task's turn limit and the repair limit. A step already dispatched is a replay:
         // it recovers that receipt and sends no turn, so only a new step is counted.
         const isBuilderStep = context.node.role === "builder" || context.node.role == null;
+        let prior: { providerFamily: string; model: string; effort: string | null } | undefined;
         let repairRounds = 0;
         if (Option.isSome(ambientSql)) {
           const db = ambientSql.value;
-          let replay = false;
           const exceeded = yield* Effect.gen(function* () {
-            const dispatched = yield* db`
-              SELECT 1 FROM factory_dispatch_outbox
+            [prior] = yield* db<NonNullable<typeof prior>>`
+              SELECT provider_family AS providerFamily, model, json_extract(tariff_json,'$.effort') AS effort FROM factory_dispatch_outbox
               WHERE correlation_id = ${corr.correlationId}
                 AND attempt_id = ${`${context.runId}:${context.node.nodeId}`}
             `;
-            replay = dispatched.length > 0;
-            if (replay) return null;
+            if (prior) return null;
             if (isBuilderStep)
               repairRounds = yield* countRepairRounds(db, corr.correlationId, corr.intentRevision);
             return yield* checkDetachedBudget(db, corr.requestId);
@@ -1636,7 +1651,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             ),
           );
           // A new step waits for builds before any lease or worktree; a replay only reads its receipt.
-          if (!replay)
+          if (!prior)
             yield* ledger
               .verifyBuilds(corr.projectId)
               .pipe(
@@ -1658,21 +1673,23 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             });
         }
 
-        const saved = Option.isSome(ambientSql)
-          ? yield* readSavedBuilderModel(ambientSql.value, corr.projectId).pipe(
-              Effect.tapError((cause) =>
-                Effect.logWarning("Failed to read the project's default model", { cause }),
-              ),
-              Effect.mapError(
-                () =>
-                  new FactoryAuthoringError({
-                    reason: "store",
-                    message:
-                      "Could not read this project's default model, so no turn was started. Try again.",
-                  }),
-              ),
-            )
-          : null;
+        const saved =
+          prior ??
+          (Option.isSome(ambientSql)
+            ? yield* readSavedBuilderModel(ambientSql.value, corr.projectId).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to read the project's default model", { cause }),
+                ),
+                Effect.mapError(
+                  () =>
+                    new FactoryAuthoringError({
+                      reason: "store",
+                      message:
+                        "Could not read this project's default model, so no turn was started. Try again.",
+                    }),
+                ),
+              )
+            : null);
         const defaultProviderFamily = saved?.providerFamily ?? hookOptions.defaultProviderFamily;
         const ext = (context.node.extensions ?? {}) as Record<string, unknown>;
         const rawProvider =
@@ -1697,6 +1714,18 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             message: defaultModelUnsetMessage(rawProvider),
           });
         }
+
+        const stepOptions = ext.options;
+        const stepEffort = Option.getOrUndefined(decodeStepOptions(stepOptions))?.find(
+          ({ id }) => id === "reasoningEffort" || id === "effort",
+        )?.value;
+        const effort = prior
+          ? prior.effort
+          : typeof stepEffort === "string"
+            ? stepEffort
+            : !modelOverride && stepOptions === undefined
+              ? saved?.effort
+              : undefined;
 
         const correlationId = corr.correlationId;
         const projectId = ProjectId.make(corr.projectId);
@@ -2129,6 +2158,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                       attemptId,
                       providerFamily: rawProvider,
                       model,
+                      ...(effort ? { effort } : {}),
                       prompt,
                       ...(reference === undefined ? {} : { reference }),
                       workspacePath,
@@ -2141,7 +2171,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                           stepRefusalOutcome(err.reason) === "fail"
                             ? `Step "${context.node.nodeId}" stopped: ${err.message} (code ${err.reason})`
                             : `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`;
-                        if (err.reason === "outcome_unknown" || err.debitPending)
+                        if (
+                          err.reason === "effort_unavailable" ||
+                          err.reason === "outcome_unknown" ||
+                          err.debitPending
+                        )
                           return new DispatchHold({
                             reason: "store",
                             message,

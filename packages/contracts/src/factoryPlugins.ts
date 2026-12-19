@@ -415,6 +415,7 @@ export const FactoryBuilderProvider = Schema.Literals(["claude", "codex", "grok"
 export const FactoryBuilderModelConfig = Schema.Struct({
   providerFamily: FactoryBuilderProvider,
   model: TrimmedNonEmptyString,
+  effort: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
 export const MIN_MODEL_TOKEN_PRICE = 0.0001;

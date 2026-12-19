@@ -58,7 +58,7 @@ it.effect("reads only the pinned workflow and scoped receipts under query_only",
         yield* sql`PRAGMA query_only = OFF`;
       }),
     );
-    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='1'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0,turn_id='accepted',tariff_json='{"effort":"high"}' WHERE dispatch_id='1'`;
     const settled = yield* readRunTrace(
       sql,
       input,
@@ -69,6 +69,7 @@ it.effect("reads only the pinned workflow and scoped receipts under query_only",
     assert.isNull(settled.dispatches[0]?.pendingDebitDispatchId);
     assert.isNull(settled.dispatches[0]?.estimatedCostUsd);
     assert.isNull(settled.dispatches[0]?.pricingNote);
+    assert.strictEqual(settled.dispatches[0]?.effort, "high");
     // A provider that ran subagents without reporting their usage is charged an estimate for them.
     yield* sql`UPDATE factory_dispatch_outbox
       SET usage_json='{"inputTokens":1,"outputTokens":1,"unmeasuredTurns":2,"unreportedSubagentTurns":2}'
