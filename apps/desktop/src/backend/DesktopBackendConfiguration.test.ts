@@ -116,6 +116,7 @@ const withHarness = <A, E, R>(
     | DesktopBackendConfiguration.DesktopBackendConfiguration
   >,
   prepared = true,
+  environmentOptions?: Parameters<typeof layerEnvironment>[1],
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -130,7 +131,7 @@ const withHarness = <A, E, R>(
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
           Layer.provideMerge(DesktopWslServerTree.layerTest()),
-          Layer.provideMerge(layerEnvironment(baseDir)),
+          Layer.provideMerge(layerEnvironment(baseDir, environmentOptions)),
         ),
       ),
     );
@@ -249,6 +250,13 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.captureOutput, true);
         assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
+        assert.equal(first.env.T3CODE_FACTORY, "1");
+        assert.equal(first.env.T3CODE_FACTORY_VERIFIERS_ENABLED, "1");
+        assert.equal(
+          first.env.T3CODE_FACTORY_WEB_PREVIEW_DIR,
+          environment.path.join(environment.stateDir, "factory", "web-previews"),
+        );
+        assert.isUndefined(first.env.T3CODE_FACTORY_EXECUTION_ENABLED);
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
         assert.isUndefined(first.env.T3CODE_DESKTOP_LAN_HOST);
@@ -277,7 +285,34 @@ describe("DesktopBackendConfiguration", () => {
           first.bootstrap.desktopBootstrapToken,
         );
       }),
-    ),
+    ).pipe(Effect.provideService(HostProcess.Environment, {})),
+  );
+
+  it.effect("keeps desktop Factory overrides and leaves development launches alone", () =>
+    Effect.gen(function* () {
+      const launch = Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        return (yield* configuration.resolvePrimary).env;
+      });
+      const disabled = yield* withHarness(launch).pipe(
+        Effect.provideService(HostProcess.Environment, { T3CODE_FACTORY: "0" }),
+      );
+      assert.equal(disabled.T3CODE_FACTORY, "0");
+      assert.isUndefined(disabled.T3CODE_FACTORY_VERIFIERS_ENABLED);
+      assert.isUndefined(disabled.T3CODE_FACTORY_WEB_PREVIEW_DIR);
+      const custom = yield* withHarness(launch).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_FACTORY_VERIFIERS_ENABLED: "0",
+          T3CODE_FACTORY_WEB_PREVIEW_DIR: "/custom/previews",
+        }),
+      );
+      assert.equal(custom.T3CODE_FACTORY_VERIFIERS_ENABLED, "0");
+      assert.equal(custom.T3CODE_FACTORY_WEB_PREVIEW_DIR, "/custom/previews");
+      const dev = yield* withHarness(launch, true, { isPackaged: false });
+      assert.isUndefined(dev.T3CODE_FACTORY);
+      assert.isUndefined(dev.T3CODE_FACTORY_VERIFIERS_ENABLED);
+      assert.isUndefined(dev.T3CODE_FACTORY_WEB_PREVIEW_DIR);
+    }),
   );
 
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
@@ -312,6 +347,7 @@ describe("DesktopBackendConfiguration", () => {
                   observedDistros.push(distro);
                   return Option.some("/repo");
                 },
+                getUserHome: () => Option.some("/home/test"),
                 ensureNodePty: (distro) => {
                   observedDistros.push(distro);
                   return {
@@ -339,10 +375,22 @@ describe("DesktopBackendConfiguration", () => {
       );
 
       assert.equal(config.runningDistro, "Ubuntu");
+      assert.equal(
+        config.env.T3CODE_FACTORY_WEB_PREVIEW_DIR,
+        "/home/test/.anduril/userdata/factory/web-previews",
+      );
+      assert.equal(config.env.T3CODE_FACTORY_WEB_VERIFIER, "0");
       assert.deepEqual(config.args.slice(0, 5), ["-d", "Ubuntu", "--cd", "~", "--exec"]);
       assert.deepEqual(observedDistros, ["Ubuntu", "Ubuntu", "Ubuntu"]);
       assert.isTrue(Option.isNone(config.preflightFailure));
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_FACTORY_WEB_PREVIEW_DIR: "C:\\Windows\\previews",
+        T3CODE_FACTORY_WEB_VERIFIER: "0",
+      }),
+    ),
   );
 
   it.effect("resolveWsl launches a packaged backend from the WSL-local runtime cache", () => {
@@ -419,10 +467,17 @@ describe("DesktopBackendConfiguration", () => {
           assert.notInclude(config.args, "/usr/bin/node");
           assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
           assert.equal(config.wslT3Home, t3Home);
+          assert.equal(config.env.T3CODE_FACTORY, "1");
+          assert.equal(config.env.T3CODE_FACTORY_VERIFIERS_ENABLED, "1");
+          assert.equal(
+            config.env.T3CODE_FACTORY_WEB_PREVIEW_DIR,
+            `${t3Home}/userdata/factory/web-previews`,
+          );
+          assert.include(config.env.WSLENV?.split(":") ?? [], "T3CODE_FACTORY_WEB_PREVIEW_DIR");
           assert.equal(legacyCleanupCount, 1);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),
-    );
+    ).pipe(Effect.provideService(HostProcess.Environment, {}));
   });
 
   it.effect("resolveWsl changes the cache id when the packaged archive changes", () => {

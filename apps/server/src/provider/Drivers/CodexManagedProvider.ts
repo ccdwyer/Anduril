@@ -378,7 +378,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
       ),
     );
+  const structured = nativeGeneration.generateStructuredText;
   const textGeneration: ProviderInstance["textGeneration"] = {
+    ...(structured
+      ? { generateStructuredText: (value) => protect("generateStructuredText", structured(value)) }
+      : {}),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

@@ -29,6 +29,8 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import { teamAgentsFor } from "../../../factory/features/TeamComputers.ts";
+import { checkProjectReady } from "../../../project/ComputerSetup.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -867,7 +869,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const result = { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      if (!input.checkTeamReadiness) return result;
+      const { client } = yield* McpInvocationContext.McpInvocationContext;
+      if (!client?.linked || client.access === "read-only") return result;
+      const teamAgents = yield* teamAgentsFor(
+        page.projects,
+        yield* ProviderRegistry.ProviderRegistry,
+        yield* ServerSettings.ServerSettingsService,
+        checkProjectReady,
+        McpInvocationContext.clientModeCeiling(client).runtimeMode,
+      ).pipe(Effect.orElseSucceed(() => []));
+      return { ...result, teamAgents };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

@@ -2537,6 +2537,37 @@ it("tells an owner how to publish the default workflow and names their next setu
   expect(summary.textContent).toContain("Next: Builds switched on");
 });
 
+it("guides a local owner from connecting an agent to consenting to builds on the server", async () => {
+  readyProject();
+  state.maintain = true;
+  state.serverAllowed = false;
+  state.provider = "unsupported";
+  state.modelChoices = [];
+  state.execution = false;
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  await using screen = await render(setupBoard());
+  const connect = screen.getByRole("link", { name: "Set up an agent" });
+  await expect.element(connect).toBeVisible();
+  expect(connect.element().getAttribute("href")).toBe("/welcome#agents:env");
+  expect(screen.getByRole("switch").query()).toBeNull();
+  state.provider = "configured";
+  await act(state.change);
+  await expect.element(screen.getByRole("switch")).toBeVisible();
+  await expect
+    .element(screen.getByText("Switching on also allows builds on this server."))
+    .toBeVisible();
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Show all", exact: true }));
+  await expect.element(screen.getByRole("heading", { name: "Optional" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
+  await expect.element(screen.getByRole("switch")).toBeVisible();
+  expect(state.save).not.toHaveBeenCalled();
+});
+
 it("orders setup so Next never offers a step before the step it depends on", async () => {
   readyProject();
   state.bound = false;

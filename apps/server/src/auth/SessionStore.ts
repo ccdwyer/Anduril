@@ -21,6 +21,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
@@ -422,6 +423,8 @@ export class SessionStore extends Context.Service<
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
       readonly renewalWindow?: Duration.Duration;
+      /** Until a pending invitation is accepted, its row expires before its signed cookie. */
+      readonly pendingUntil?: DateTime.Utc;
     }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
     /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
     readonly renew: (
@@ -565,6 +568,7 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
 }
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -614,17 +618,18 @@ const make = Effect.gen(function* () {
       );
   }
 
+  // Socket watchers read through a separate WAL connection and must see the committed row.
   const emitUpsert = (clientSession: AuthClientSession) =>
     PubSub.publish(changesPubSub, {
       type: "clientUpserted",
       clientSession,
-    }).pipe(Effect.asVoid);
+    }).pipe(Effect.asVoid, sql.afterCommit);
 
   const emitRemoved = (sessionId: AuthSessionId) =>
     PubSub.publish(changesPubSub, {
       type: "clientRemoved",
       sessionId,
-    }).pipe(Effect.asVoid);
+    }).pipe(Effect.asVoid, sql.afterCommit);
 
   const loadActiveSession = Effect.fn("SessionStore.loadActiveSession")(function* (
     sessionId: AuthSessionId,
@@ -744,9 +749,11 @@ const make = Effect.gen(function* () {
       const expiresAt = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
       });
-      const sessionExpiresAt = input?.renewalWindow
-        ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
-        : expiresAt;
+      const sessionExpiresAt =
+        input?.pendingUntil ??
+        (input?.renewalWindow
+          ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
+          : expiresAt);
       const claims: SessionClaims = {
         v: 1,
         kind: "session",
@@ -1206,11 +1213,13 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
-        yield* Ref.update(connectedSessionsRef, (current) => {
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        });
+        yield* sql.afterCommit(
+          Ref.update(connectedSessionsRef, (current) => {
+            const next = new Map(current);
+            next.delete(sessionId);
+            return next;
+          }),
+        );
         yield* emitRemoved(sessionId);
       }
       return revoked;

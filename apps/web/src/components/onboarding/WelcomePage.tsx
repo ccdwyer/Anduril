@@ -24,6 +24,7 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   isManagedDriverAllowed,
   ProviderDriverKind,
   ThreadId,
@@ -39,6 +40,7 @@ import {
   ChevronRightIcon,
   FolderSearchIcon,
   PlusIcon,
+  RefreshCwIcon,
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
@@ -119,6 +121,7 @@ import {
   SetupAgentRow,
   useWelcomeSetup,
 } from "./WelcomeAgentSetup";
+import { TeamProjectSetup } from "./TeamProjectSetup";
 import { ACPRegistryIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -328,6 +331,11 @@ export function WelcomePage({
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
+            {isPrimary && !reviewProjects && setupInstanceId === undefined && (
+              <div className="mb-8 empty:hidden">
+                <TeamProjectSetup environmentId={environmentId} disabled={isImporting} />
+              </div>
+            )}
             <AgentsSection
               environmentId={environmentId}
               label={label}
@@ -360,7 +368,7 @@ export function WelcomePage({
                 <span />
               ) : (
                 <span className="text-sm text-muted-foreground/60">
-                  {gt`Projects · after your first agent is ready`}
+                  {gt`Import projects · after your first agent is ready`}
                 </span>
               )}
               <div className="flex items-center gap-3">
@@ -430,7 +438,7 @@ function WelcomeHeadline({
           label === null
             ? gt`Set up your agents.`
             : gt`Set up your agents on ${{ computer: label }}.`,
-          gt`Install, sign in, paste a code.`,
+          gt`Choose one agent to start.`,
         ];
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -486,14 +494,31 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
 function WelcomeSection({
   title,
   children,
+  compact = false,
+  action,
 }: {
   readonly title: string;
+  readonly compact?: boolean;
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
-    <section className="grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
-      <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-start">
-        <h2 className="text-sm leading-10 text-muted-foreground">{title}</h2>
+    <section
+      className={cn(
+        "grid min-w-0",
+        !compact && "gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-center justify-between gap-2",
+          !compact && "sm:flex-col sm:items-start sm:justify-start",
+        )}
+      >
+        <h2 className={cn("text-sm leading-10", compact ? "font-medium" : "text-muted-foreground")}>
+          {title}
+        </h2>
+        {action}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -565,20 +590,30 @@ const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
+export function ComputerAgents({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const label =
+    useEnvironmentIdentities().find((entry) => entry.environmentId === environmentId)?.label ??
+    gt`this computer`;
+  return <AgentsSection key={environmentId} environmentId={environmentId} label={label} compact />;
+}
+
 /** The headline, with Set up all, and the agents: one first-class agent open at a time. */
 function AgentsSection({
   environmentId,
   label,
-  isPrimary,
+  isPrimary = false,
+  compact = false,
   setupInstanceId,
   onImportSourceEnabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly isPrimary: boolean;
-  readonly setupInstanceId: ProviderInstanceId | undefined;
+  readonly isPrimary?: boolean;
+  readonly compact?: boolean;
+  readonly setupInstanceId?: ProviderInstanceId | undefined;
   // The project scan only reads agents that are on, so turning one on can find more history.
-  readonly onImportSourceEnabled: () => void;
+  readonly onImportSourceEnabled?: () => void;
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
@@ -594,6 +629,19 @@ function AgentsSection({
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
+  const canRefresh = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshFailed(false);
+    const result = await refreshProviders({
+      environmentId,
+      input: { refreshModels: true, reloadSecrets: true },
+    });
+    setRefreshing(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) setRefreshFailed(true);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
@@ -613,6 +661,7 @@ function AgentsSection({
     managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
   const stepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, setupModeLocked(provider));
+    if (compact && (step === "terminalInstall" || step === "terminalSignIn")) return "done";
     // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
     return step === "terminalSignIn" &&
       serverConfig !== null &&
@@ -622,6 +671,7 @@ function AgentsSection({
   };
   // Other rows keep their instance's mode; only a first-class row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
+    if (compact) return null;
     const step = welcomeSetupStep(provider, settings, true);
     return (step === "terminalInstall" || step === "terminalSignIn") &&
       terminalCommandFor(provider, serverConfig) !== null
@@ -677,7 +727,7 @@ function AgentsSection({
       return false;
     }
     void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
-    if (isImportSource(provider.driver)) onImportSourceEnabled();
+    if (isImportSource(provider.driver)) onImportSourceEnabled?.();
     return true;
   };
 
@@ -703,6 +753,11 @@ function AgentsSection({
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
+  const primaryAgent =
+    readyCount > 0 || openId !== null
+      ? undefined
+      : (toSetUp.find((provider) => stepOf(provider) === "signIn") ??
+        toSetUp.find((provider) => stepOf(provider) !== "wait"));
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
@@ -789,26 +844,53 @@ function AgentsSection({
 
   return (
     <>
-      <WelcomeHeadline
-        readyCount={readyCount}
-        label={isPrimary ? null : label}
-        action={
-          toSetUp.length > 1 ? (
+      {!compact && (
+        <WelcomeHeadline
+          readyCount={readyCount}
+          label={isPrimary ? null : label}
+          action={
+            toSetUp.length > 1 ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  !canSetUp ||
+                  toSetUp.every((provider) => setup.queue.includes(provider.instanceId))
+                }
+                onClick={() => setup.start(toSetUp.map((provider) => provider.instanceId))}
+              >
+                <T>Set up all</T>
+              </Button>
+            ) : null
+          }
+        />
+      )}
+      <div className={compact ? "min-w-0" : "mt-10 border-t border-border/60"}>
+        <WelcomeSection
+          title={gt`Agents`}
+          compact={compact}
+          action={
             <Button
-              size="sm"
-              variant="outline"
-              disabled={
-                !canSetUp || toSetUp.every((provider) => setup.queue.includes(provider.instanceId))
-              }
-              onClick={() => setup.start(toSetUp.map((provider) => provider.instanceId))}
+              size="xs"
+              variant="ghost-muted"
+              disabled={!canRefresh || refreshing}
+              aria-busy={refreshing}
+              onClick={() => void refresh()}
             >
-              <T>Set up all</T>
+              <RefreshCwIcon aria-hidden />
+              {refreshing ? gt`Checking…` : gt`Refresh`}
             </Button>
-          ) : null
-        }
-      />
-      <div className="mt-10 border-t border-border/60">
-        <WelcomeSection title={gt`Agents`}>
+          }
+        >
+          {refreshFailed && (
+            <p
+              className="text-xs text-destructive"
+              role="alert"
+            >{gt`Could not refresh agents. Try again.`}</p>
+          )}
+          {compact && readyCount === 0 && openId === null && !checking && (
+            <p className="mb-2 text-sm text-muted-foreground">{gt`Choose one agent to start.`}</p>
+          )}
           {firstClass.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
@@ -822,10 +904,12 @@ function AgentsSection({
                 setup.queue.includes(provider.instanceId) &&
                 needsWork(provider.instanceId)
               }
-              primary={toSetUp[0] === provider && openId === null}
+              primary={primaryAgent === provider}
               canSetUp={canSetUp}
               terminalAvailable={
-                canOperateTerminal && terminalCommandFor(provider, serverConfig) !== null
+                !compact &&
+                canOperateTerminal &&
+                terminalCommandFor(provider, serverConfig) !== null
               }
               platform={serverConfig?.environment.platform.os ?? "unknown"}
               setup={setup}
@@ -870,7 +954,7 @@ function AgentsSection({
               <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
             </CollapsibleTrigger>
             <CollapsiblePanel>
-              <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+              <div className={cn("grid grid-cols-1 gap-x-8", !compact && "sm:grid-cols-2")}>
                 {available.map((provider) => (
                   <AgentRow
                     key={provider.instanceId}
@@ -926,7 +1010,7 @@ function AgentsSection({
               onCreated={(_instanceId, driver) => {
                 void refreshProviders({ environmentId, input: {} });
                 // A new Claude Code, Codex, or Pi instance can bring more history to import.
-                if (isImportSource(driver)) onImportSourceEnabled();
+                if (isImportSource(driver)) onImportSourceEnabled?.();
               }}
             />
           ) : null}

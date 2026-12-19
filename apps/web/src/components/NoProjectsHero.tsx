@@ -6,6 +6,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { TeamProjectSetup } from "./onboarding/TeamProjectSetup";
 import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -38,7 +39,7 @@ export function NoProjectsHero() {
                   ? gt`Add a project to start your first thread.`
                   : gt`Add a project, or start without one.`}
               </EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
                   <PlusIcon className="size-4" />
                   <T>Add project</T>
@@ -55,6 +56,9 @@ export function NoProjectsHero() {
                 )}
               </div>
             </EmptyHeader>
+            <div className="mt-6 empty:hidden">
+              <TeamProjectSetup environmentId={primaryEnvironmentId} />
+            </div>
           </div>
         </Empty>
       </div>

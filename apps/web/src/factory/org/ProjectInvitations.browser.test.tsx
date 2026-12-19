@@ -3,10 +3,14 @@ import { EnvironmentId, FactoryRolesError, ProjectId } from "@t3tools/contracts"
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
-import { JoinProject, ManageProjectInvitations } from "./ProjectInvitations";
+import { JoinProject, ManageProjectInvitations, TeamInvitationReview } from "./ProjectInvitations";
 const http = vi.hoisted(() => vi.fn<typeof import("../factoryHttp").fetchFactoryHttp>());
 vi.mock(import("../factoryHttp"), () => ({ fetchFactoryHttp: http }));
-const access = vi.hoisted(() => ({ level: "allowed" }));
+const access = vi.hoisted(() => ({ level: "allowed", desktop: false }));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  usePrimaryEnvironmentId: () => (access.desktop ? environmentId : null),
+}));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => access.level === "allowed",
@@ -39,6 +43,18 @@ vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (atom: unknown) => {
     const query = atom as { kind: string; args: { input: unknown } } | null;
+    if (access.desktop && query && !query.kind) {
+      return {
+        data: {
+          serverExposureState: {
+            mode: "network-accessible",
+            endpointUrl: "http://192.168.1.42:3773",
+          },
+        },
+        error: null,
+        isPending: false,
+      } as never;
+    }
     if (query?.kind === "roster") {
       roster.input = query.args.input;
       return { data: roster.data, error: null, isPending: !roster.data } as never;
@@ -697,13 +713,7 @@ it("offers manual copying for a confirmed invitation without carrying feedback t
   await userEvent.click(copy);
   await userEvent.fill(screen.getByLabelText("Invitation ID"), recipient);
   await userEvent.click(create);
-  await expect
-    .element(field)
-    .toHaveValue(
-      window.location.origin +
-        "/settings/access?machine=machine-alpha#factory-invite=" +
-        "z".repeat(43),
-    );
+  await expect.element(field).toHaveValue("z".repeat(43));
   oldCopy.resolve();
   await oldCopy.promise;
   await userEvent.click(copy);
@@ -930,7 +940,8 @@ it("creates a recipient-bound guest link and clears it on revocation", async () 
   await userEvent.click(screen.getByRole("button", { name: "Create invitation" }));
   const field = screen.getByLabelText("Invitation link or code");
   await expect.element(field).toBeVisible();
-  expect((field.element() as HTMLInputElement).value).toContain("#factory-invite=" + token);
+  // A localhost URL opens the recipient's own computer. Send the portable code instead.
+  expect((field.element() as HTMLInputElement).value).toBe(token);
   expect(http).toHaveBeenCalledWith(
     environmentId,
     "/api/factory/invitations",
@@ -1372,3 +1383,79 @@ it.each([
     }
   },
 );
+
+it("sends both secrets only in the link fragment and reviews the same project without exchanging IDs", async () => {
+  const credential = "factory-connect-" + "c".repeat(43);
+  const expiresAt = "2030-01-01T01:00:00.000Z";
+  http
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ enabled: false }))
+    .mockResolvedValueOnce(
+      Response.json({
+        invitation: { ...invitation, expiresAtMs: Date.parse(expiresAt) },
+        token,
+        pairing: { credential, expiresAt },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ invitation, displayName: null }))
+    .mockResolvedValueOnce(
+      Response.json({
+        projectId,
+        role: "developer",
+        actorId: "alex",
+        expiresAtMs: Date.parse(expiresAt),
+      }),
+    );
+  access.desktop = true;
+  vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
+  onTestFinished(() => {
+    access.desktop = false;
+    vi.unstubAllGlobals();
+  });
+  await using screen = await render(
+    <div className="mx-auto max-w-3xl p-4 text-sm">
+      <ManageProjectInvitations
+        environmentId={environmentId}
+        projectId={projectId}
+        disabled={false}
+      />
+    </div>,
+    { router: "/workflows#factory-invite" },
+  );
+  await expect.element(screen.getByText("New computer")).toBeVisible();
+  expect(screen.getByLabelText("Invitation ID").query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Create invitation" }));
+  await expect.element(screen.getByLabelText("Invitation link or code")).toBeVisible();
+  const field = screen.getByLabelText("Invitation link or code").element() as HTMLInputElement;
+  const url = new URL(field.value);
+  expect(url.origin + url.pathname + url.search).toBe("http://192.168.1.42:3773/pair");
+  expect(url.hash).toBe("#factory-connect=" + credential + "&factory-invite=" + token);
+  expect(JSON.parse(String(http.mock.calls[1]?.[2]?.body))).toEqual({
+    action: "connect",
+    projectId,
+    role: "developer",
+    duration: "day",
+  });
+  const previous = window.location.href;
+  onTestFinished(() => window.history.replaceState(window.history.state, "", previous));
+  window.history.replaceState(window.history.state, "", "#factory-team=" + token);
+  await act(async () => {
+    screen.router?.history.replace("/settings/access" + window.location.hash);
+  });
+  await screen.rerender(<TeamInvitationReview />);
+  await expect.element(screen.getByLabelText("Display name")).toBeVisible();
+  expect(screen.getByText("Copy my invitation ID").query()).toBeNull();
+  expect(screen.getByLabelText("Invitation link or code").query()).toBeNull();
+  await userEvent.fill(screen.getByLabelText("Display name"), "Alex");
+  await userEvent.click(screen.getByRole("button", { name: "Accept invitation" }));
+  expect(window.location.hash).toBe("#factory-team");
+  await act(async () => {
+    screen.router?.history.replace("/settings/access" + window.location.hash);
+  });
+  await expect.element(screen.getByRole("link", { name: "Open Factory workspace" })).toBeVisible();
+  expect(JSON.parse(String(http.mock.calls[3]?.[2]?.body))).toEqual({
+    action: "accept",
+    token,
+    displayName: "Alex",
+  });
+});

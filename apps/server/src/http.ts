@@ -86,6 +86,8 @@ import { WorkerRegistryPort } from "./factory/fleet/registry/WorkerRegistryPort.
 import * as C2Gateways from "./factory/intake/IntakeGateways.ts";
 import * as DGateways from "./factory/authoring/AuthoringGateways.ts";
 import * as EGateways from "./factory/ops/OpsGateways.ts";
+import { handleComputerSetup, makeComputerSetup } from "./project/ComputerSetupHttp.ts";
+import { handleTeamRequests, TeamRequests } from "./factory/features/TeamRequests.ts";
 import { handleProjectInvitations } from "./factory/roles/ProjectInvitations.ts";
 import { handleMemberSettings } from "./factory/execution/MemberSettings.ts";
 import { handleWorkerJob, type WorkerJobOperation } from "./factory/distributed/WorkerHttp.ts";
@@ -1978,7 +1980,10 @@ const memberRoute = (
     | typeof handleTeam
     | typeof handleCollaboration
     | typeof handleMemberSettings
+    | ReturnType<typeof handleComputerSetup>
+    | ReturnType<typeof handleTeamRequests>
     | typeof handleProjectInvitations,
+  maxBytes = FACTORY_JSON_MAX_BODY_BYTES,
 ) =>
   HttpRouter.add(
     "POST",
@@ -1995,15 +2000,15 @@ const memberRoute = (
         request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json"
       )
         return HttpServerResponse.empty({ status: 415 });
-      if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES))
+      if (isContentLengthOverLimit(request, maxBytes))
         return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
       const bytes = yield* request.arrayBuffer.pipe(Effect.orElseSucceed(() => null));
-      if (!bytes || bytes.byteLength > FACTORY_JSON_MAX_BODY_BYTES)
+      if (!bytes || bytes.byteLength > maxBytes)
         return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
       const response = yield* handle(request, session);
       return HttpServerResponse.setHeader(response, "cache-control", "no-store");
     }).pipe(
-      withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+      withFactoryMaxBodySize(maxBytes),
       Effect.catchTags({
         EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
         EnvironmentInternalError: HttpServerRespondable.toResponse,
@@ -2011,6 +2016,18 @@ const memberRoute = (
       }),
     ),
   );
+export const layerComputerSetupRoute = Layer.unwrap(
+  makeComputerSetup().pipe(
+    Effect.map((run) => memberRoute("/api/factory/computer-setup", handleComputerSetup(run))),
+  ),
+);
+export const layerTeamRequestsRoute = Layer.unwrap(
+  TeamRequests.pipe(
+    Effect.map((service) =>
+      memberRoute("/api/factory/team-requests", handleTeamRequests(service), 2 * 1024 * 1024),
+    ),
+  ),
+);
 export const layerFactoryMemberRoutes = Layer.mergeAll(
   memberRoute("/api/factory/team", handleTeam),
   memberRoute("/api/factory/identity", handleMemberIdentity),

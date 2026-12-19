@@ -13,10 +13,12 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
+  PeerLinkError,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -25,6 +27,7 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
@@ -65,6 +68,7 @@ import {
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
+import { parsePairingUrlFields } from "./ConnectionsSettings.logic";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
@@ -88,17 +92,7 @@ const failureToast = (title: string, description: string, fullDescription?: bool
     }),
   );
 
-// A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
-// it is shown whole, since the part a user needs to act on can come last.
-const linkFailureToast = (title: string, failure: unknown) =>
-  failureToast(
-    title,
-    String(failure),
-    typeof failure === "object" &&
-      failure !== null &&
-      "_tag" in failure &&
-      failure._tag === "PeerLinkError",
-  );
+const isPeerLinkError = Schema.is(PeerLinkError);
 
 export function LinkedEnvironmentsSettings({
   environmentId,
@@ -336,7 +330,11 @@ export function LinkEnvironmentDialog({
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const formId = useId();
-  const link = useAtomCommand(peerLinkEnvironment.link, { label: LINK_COMMAND_LABEL });
+  const link = useAtomCommand(peerLinkEnvironment.link, {
+    label: LINK_COMMAND_LABEL,
+    reportFailure: false,
+    reportDefect: false,
+  });
   const linkOnTarget = useAtomCommand(peerLinkEnvironment.link, {
     label: "link environment back",
     // The failure cause holds the request, and with it the code; keep it out of the console.
@@ -365,6 +363,29 @@ export function LinkEnvironmentDialog({
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  const destination = needsAddress && URL.parse(address.trim());
+  const insecure =
+    destination &&
+    destination.protocol === "http:" &&
+    !isLocalLoopbackHost(destination.hostname) &&
+    !isTailnetHost(destination.hostname);
+  const changeAddress = (value: string, fields = parsePairingUrlFields(value)) => {
+    // A hosted pairing URL names its actual destination in the host parameter.
+    const host = fields && URL.parse(fields.host);
+    const next = fields ? (host?.origin ?? "") : (value.split(/[?#]/u, 1)[0] ?? "");
+    setAddress(next);
+    // Machines found after typing began must not hide the address being typed.
+    if (choice === null) setChoice(ANOTHER_ADDRESS);
+    if (fields || next.trim() !== address.trim()) {
+      setPasted({
+        key: `${selected}\n${next.trim()}`,
+        code:
+          host && (host.protocol === "https:" || host.protocol === "http:")
+            ? fields.pairingCode
+            : "",
+      });
+    }
+  };
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -416,7 +437,7 @@ export function LinkEnvironmentDialog({
   const ready =
     through !== null ||
     (selected !== null &&
-      (!needsAddress || address.trim().length > 0) &&
+      (!needsAddress || (address.trim().length > 0 && !insecure)) &&
       (canMint || pairingCode.trim().length > 0));
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -555,7 +576,12 @@ export function LinkEnvironmentDialog({
       }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
+      // Transport errors may contain the original request, including the pairing code.
+      const failure = squashAtomCommandFailure(result);
+      const message = isPeerLinkError(failure)
+        ? failure.message
+        : linkRequestFailureMessage(failure, m);
+      failureToast(gt`Could not link the environment`, message, isPeerLinkError(failure));
     }
   };
   return (
@@ -625,11 +651,16 @@ export function LinkEnvironmentDialog({
                   <T>Address</T>
                 </span>
                 <Input
+                  data-broadcast-field
                   value={address}
-                  onChange={(event) => {
-                    setAddress(event.target.value);
-                    // Machines found after typing began must not hide the address being typed.
-                    if (choice === null) setChoice(ANOTHER_ADDRESS);
+                  onChange={(event) => changeAddress(event.target.value)}
+                  onPaste={(event) => {
+                    // Replace even a prefilled address. Appending a link could send its code to the old host.
+                    const value = event.clipboardData.getData("text/plain");
+                    const fields = parsePairingUrlFields(value);
+                    if (!fields) return;
+                    event.preventDefault();
+                    changeAddress(value, fields);
                   }}
                   placeholder="https://box.example.ts.net"
                   disabled={busy}
@@ -637,6 +668,11 @@ export function LinkEnvironmentDialog({
                   nativeInput
                   spellCheck={false}
                 />
+                {machine === null && !pairingCode ? (
+                  <span className="block text-xs text-muted-foreground">
+                    <T>Paste a full pairing URL here to fill both fields automatically.</T>
+                  </span>
+                ) : null}
                 {machine !== null ? (
                   <span className="block text-xs text-muted-foreground">
                     <T>
@@ -647,7 +683,14 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             ) : null}
-            {needsAddress && through === null && address.trim() ? (
+            {insecure && through === null ? (
+              <p role="alert" className="text-xs text-warning">
+                <T>
+                  Choose the HTTPS or Tailscale link on the other computer. A regular network link
+                  cannot connect agents.
+                </T>
+              </p>
+            ) : needsAddress && through === null && address.trim() ? (
               <LinkAddressWarning address={address} />
             ) : null}
             {selected === null || canMint || through !== null ? null : waiting !== null &&
@@ -665,6 +708,7 @@ export function LinkEnvironmentDialog({
                 </span>
                 <Input
                   data-broadcast-field
+                  type="password"
                   value={pairingCode}
                   onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}
                   placeholder={

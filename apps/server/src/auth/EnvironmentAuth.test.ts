@@ -726,6 +726,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect(
+      "keeps a desktop owner's project binding when network sharing relaunches the app",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const launch = Effect.gen(function* () {
+            const auth = yield* EnvironmentAuth.EnvironmentAuth;
+            const token = yield* auth.exchangeBootstrapCredentialForAccessToken(
+              "desktop-bootstrap-token",
+              undefined,
+              requestMetadata,
+            );
+            return (yield* auth.authenticateHttpRequest(makeBearerRequest(token.access_token)))
+              .sessionId;
+          }).pipe(
+            Effect.provide(
+              EnvironmentAuth.layer.pipe(
+                Layer.provide(ManagedPolicy.layerTest()),
+                Layer.provide(ServerSecretStore.layer),
+                Layer.provide(ServerEnvironment.layerIdentity),
+              ),
+            ),
+          );
+          const original = yield* launch;
+          yield* sql`INSERT INTO factory_project_principals (
+            actor_id, subject, display_name, global_operator, updated_at_ms
+          ) VALUES ('owner', ${"session:" + original}, 'Owner', 1, 0)`;
+          const next = yield* launch;
+          expect(next).not.toBe(original);
+          expect(yield* sql`SELECT subject FROM factory_project_principals`).toEqual([
+            { subject: "session:" + next },
+          ]);
+          yield* sql`UPDATE auth_sessions SET revoked_at=issued_at WHERE session_id=${next}`;
+          yield* launch;
+          expect(yield* sql`SELECT subject FROM factory_project_principals`).toEqual([
+            { subject: "session:" + next },
+          ]);
+          yield* sql`ALTER TABLE factory_project_principals RENAME TO unused_principals`;
+          expect(yield* launch).not.toBe(next);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              SqlitePersistence.layerMemory,
+              layerServerConfig({
+                mode: "desktop",
+                desktopBootstrapToken: "desktop-bootstrap-token",
+              }),
+            ),
+          ),
+        ),
+    );
+
     it.effect("issues startup pairing URLs that bootstrap administrative sessions", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

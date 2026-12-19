@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexSettings, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -240,6 +240,30 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
+  );
+
+  it.effect("disables shell tools and subagents for structured planning", () =>
+    withFakeCodexEnv(
+      {
+        output: '{"tasks":[]}',
+        mcpServers: [{ name: "test", enabled: true }],
+        requireArg:
+          "--config features.shell_tool=false --config features.unified_exec=false --config features.multi_agent=false --config features.multi_agent_v2=false --config agents.enabled=false --config features.code_mode=false",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = textGeneration.generateStructuredText;
+          assert.isDefined(generate);
+          const plan = yield* generate({
+            cwd: process.cwd(),
+            prompt: "Suggest affected projects",
+            outputSchema: Schema.Struct({ tasks: Schema.Array(Schema.String) }),
+            projectId: ProjectId.make("team"),
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(plan).toEqual({ tasks: [] });
+        }),
+    ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>

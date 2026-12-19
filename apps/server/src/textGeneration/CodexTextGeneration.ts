@@ -50,6 +50,22 @@ const CODEX_NO_PLUGIN_ARGS = [
   "--config",
   "features.apps=false",
 ] as const;
+const CODEX_TOOL_FREE_ARGS = [
+  "features.shell_tool=false",
+  "features.unified_exec=false",
+  "features.multi_agent=false",
+  "features.multi_agent_v2=false",
+  "agents.enabled=false",
+  "features.code_mode=false",
+  "features.code_mode_host=false",
+  "features.computer_use=false",
+  "features.memories=false",
+  "features.goals=false",
+  "features.view_image=false",
+  "features.image_generation=false",
+  "project_doc_max_bytes=0",
+  'web_search="disabled"',
+].flatMap((setting) => ["--config", setting]);
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
@@ -72,6 +88,7 @@ type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
 const CODEX_THREAD_SOURCE = {
   generateThreadTitle: "thread_title",
+  generateStructuredText: "structured_text",
   generateCommitMessage: "commit_message",
   generatePrContent: "pr_content",
   generateBranchName: "branch_name",
@@ -371,6 +388,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
+          ...(operation === "generateStructuredText" ? CODEX_TOOL_FREE_ARGS : []),
           "--skip-git-repo-check",
           "-s",
           "read-only",
@@ -486,5 +504,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
   return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
     enforcesOutputSchema: true,
+    supportsToolFreeText: true,
   });
 });

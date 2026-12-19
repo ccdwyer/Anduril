@@ -499,26 +499,29 @@ function ProjectSetup({
   const confirmFirst = gt`Confirm ownership first.`;
   const assignOwner = projectOwner ? undefined : gt`Assign a project owner first.`;
   const panel = useRef<HTMLDetailsElement>(null);
+  const [showAll, setShowAll] = useState(false);
+  const linked = [
+    "factory-web-verifier",
+    "factory-ios-verifier",
+    "factory-android-verifier",
+    "factory-execution",
+    "factory-proof-storage",
+    "factory-web-preview",
+    "factory-preview-host",
+    "factory-capacity",
+    "factory-default-model",
+    "factory-repository",
+    "factory-submit-access",
+  ].includes(hash);
+  const guideOwner = owner && serverAdmin && !pendingOwnership && !inChat && !linked;
+  const simplified = guideOwner && !showAll;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The asynchronous roster can mount after router hash scrolling.
   useEffect(() => {
     if (!panel.current) return;
-    const linked = [
-      "factory-web-verifier",
-      "factory-ios-verifier",
-      "factory-android-verifier",
-      "factory-execution",
-      "factory-proof-storage",
-      "factory-web-preview",
-      "factory-preview-host",
-      "factory-capacity",
-      "factory-default-model",
-      "factory-repository",
-      "factory-submit-access",
-    ].includes(hash);
     if (linked || pendingOwnership) panel.current.open = true;
     if (pendingOwnership) panel.current.scrollIntoView({ block: "nearest" });
     else if (linked) panel.current.querySelector("#" + hash)?.scrollIntoView({ block: "start" });
-  }, [hash, pendingOwnership]);
+  }, [hash, linked, pendingOwnership]);
   const permissions = [
     [gt`Queue a build`, setup.actions?.queueBuild],
     [gt`Publish a preview`, setup.actions?.publishPreview],
@@ -630,6 +633,7 @@ function ProjectSetup({
             projectId={setup.projectId}
             actorId={setup.actorId}
             canManage={owner}
+            simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
               canSaveVerifier && setup.webVerifier && setup.webBuild === "missing"
@@ -854,7 +858,11 @@ function ProjectSetup({
       why: gt`When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.`,
       ready: setup.execution,
       responsible:
-        setup.executionPinned || !setup.executionServerAllowed ? administrator : undefined,
+        setup.executionPinned ||
+        setup.executionUnreadable ||
+        (!setup.executionServerAllowed && !serverAdmin)
+          ? administrator
+          : undefined,
       detail:
         !owner && !setup.execution && !setup.executionPinned && assignOwner ? (
           assignOwner
@@ -910,6 +918,7 @@ function ProjectSetup({
     owner &&
     !pendingOwnership &&
     remaining.find((item) => !item.responsible && !item.waiting && item.needs !== false);
+  const guided = simplified && !!nextStep;
   const manages = owner || globalOperator;
   const startable =
     !manages &&
@@ -944,7 +953,7 @@ function ProjectSetup({
   ] as const;
   if (inChat && remaining.every((item) => item.waiting)) return null;
   const checklist = (
-    <details ref={panel} className="leading-5 wrap-anywhere">
+    <details ref={panel} className="group/setup leading-5 wrap-anywhere">
       <summary className="cursor-pointer font-medium max-sm:truncate">
         {startable && <>{gt`Ready to start a request`} · </>}
         <span className={startable ? "font-normal text-muted-foreground" : undefined}>
@@ -957,131 +966,163 @@ function ProjectSetup({
           {lastWait ? (
             <> · {lastWait}</>
           ) : nextStep ? (
-            <> · {gt`Next: ${{ step: nextStep.label }}`}</>
+            <span className={guided ? "group-open/setup:hidden" : undefined}>
+              {" "}
+              · {gt`Next: ${{ step: nextStep.label }}`}
+            </span>
           ) : (
             finishers.length > 0 && <> · {gt`Waiting on ${{ people: finishers.join(", ") }}`}</>
           )}
         </span>
       </summary>
-      <p className="clear-both my-1 text-muted-foreground">
+      {guideOwner && nextStep && (
+        <div className="clear-both flex items-center justify-between gap-2 pt-2">
+          {guided ? <h3 className="text-sm font-semibold">{nextStep.label}</h3> : <span />}
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}
+          >
+            {showAll ? gt`Show less` : gt`Show all`}
+          </Button>
+        </div>
+      )}
+      <p hidden={guided} className="clear-both my-1 text-muted-foreground">
         {serverAdmin
           ? gt`This checks configuration without running a build. Restart the server after changing server settings.`
           : gt`This checks configuration without running a build. Ask the server administrator to restart the server after changing server settings.`}
       </p>
-      <h3 className="mt-2 font-medium">{gt`Required`}</h3>
-      <dl className="divide-y">
-        {required.map(({ id, label, why, ready, detail, responsible, waiting }) => (
-          <div
-            key={label}
-            id={id}
-            className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
-          >
-            <dt className="flex items-start gap-1.5 font-medium">
-              {ready ? (
-                <CheckIcon className="mt-1 size-3 shrink-0 text-success" aria-label={configured} />
-              ) : waiting ? (
-                <ClockIcon className="mt-1 size-3 shrink-0 text-muted-foreground" aria-hidden />
-              ) : (
-                <CircleIcon
-                  className="mt-1 size-3 shrink-0 text-warning"
-                  aria-label={gt`Setup required`}
-                />
-              )}
-              {label}
-            </dt>
-            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="basis-full text-muted-foreground">{why}</span>
-              {!ready && (
-                <strong className="text-muted-foreground">{responsible ?? ownerName}</strong>
-              )}
-              {pendingOwnership && !ready && !responsible ? confirmFirst : detail}
-            </dd>
-          </div>
-        ))}
+      <h3 hidden={guided} className="mt-2 font-medium">{gt`Required`}</h3>
+      <dl className={guided ? undefined : "divide-y"}>
+        {required.map((item) => {
+          const { id, label, why, ready, detail, responsible, waiting } = item;
+          return (
+            <div
+              key={label}
+              id={id}
+              className={
+                guided
+                  ? item === nextStep
+                    ? "grid gap-y-1 pb-3"
+                    : "hidden"
+                  : "grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
+              }
+            >
+              <dt className={guided ? "sr-only" : "flex items-start gap-1.5 font-medium"}>
+                {guided ? null : ready ? (
+                  <CheckIcon
+                    className="mt-1 size-3 shrink-0 text-success"
+                    aria-label={configured}
+                  />
+                ) : waiting ? (
+                  <ClockIcon className="mt-1 size-3 shrink-0 text-muted-foreground" aria-hidden />
+                ) : (
+                  <CircleIcon
+                    className="mt-1 size-3 shrink-0 text-warning"
+                    aria-label={gt`Setup required`}
+                  />
+                )}
+                {label}
+              </dt>
+              <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="basis-full text-muted-foreground">{why}</span>
+                {!guided && !ready && (
+                  <strong className="text-muted-foreground">{responsible ?? ownerName}</strong>
+                )}
+                {pendingOwnership && !ready && !responsible ? confirmFirst : detail}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
       {startRequestId &&
         setup.actions?.queueBuild === "allowed" &&
         required.every((item) => item.ready) && (
           <StartFactoryRequestLink startRequestId={startRequestId} />
         )}
-      <h3 className="mt-2 font-medium">{gt`Optional`}</h3>
-      <dl className="divide-y">
-        {!pendingOwnership &&
-          roster.mobileVerifiers &&
-          (["ios", "android"] as const).map((platform) => {
-            const hold = roster.mobileVerifiers?.[platform] ?? null;
-            const serverHold = hold === "server" || hold === "unavailable";
-            return (
-              <div
-                key={platform}
-                id={`factory-${platform}-verifier`}
-                className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
-              >
-                <dt>{platform === "ios" ? gt`iOS` : gt`Android`}</dt>
-                <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  {hold && (
-                    <strong className="text-muted-foreground">
-                      {serverHold ? administrator : ownerName}
-                    </strong>
-                  )}
-                  {owner && canSaveVerifier && hold !== "server" && hold !== "unavailable" ? (
-                    <MobileVerifierSettings
-                      environmentId={environmentId}
-                      projectId={setup.projectId}
-                      platform={platform}
-                      hold={hold}
-                      refresh={refresh}
-                    />
-                  ) : hold === "server" && serverAdmin ? (
-                    gt`Set this in the server environment, then restart the server.`
-                  ) : hold && !serverHold && assignOwner ? (
-                    assignOwner
-                  ) : hold ? (
-                    mobileVerifierFix(platform, hold, gt)
-                  ) : (
-                    configured
-                  )}
-                  {hold === "server" && (
-                    <code>
-                      {(setup.webVerifierDisabledBy === "all" ||
-                        setup.webVerifierDisabledBy === "both") &&
-                        "ANDURIL_FACTORY_VERIFIERS_ENABLED=1 · "}
-                      ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
-                    </code>
-                  )}
-                  {/* No device read exists before verify time; never imply one was checked. */}
-                  <span className="basis-full text-muted-foreground">
-                    {platform === "ios" ? gt`Simulator · Not checked` : gt`Emulator · Not checked`}
-                  </span>
-                </dd>
-              </div>
-            );
-          })}
-        {optional.map(([label, enabled, fix]) => (
-          <div key={fix} className="flex flex-wrap justify-between gap-x-3 py-1">
-            <dt>{label}</dt>
-            <dd>
-              {enabled ? (
-                configured
-              ) : (
-                <>
-                  {administrator} · <code>{fix}</code>
-                </>
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-2 font-medium">{gt`Your project permissions`}</p>
-      <p className="text-muted-foreground">{gt`Individual requests can require further approval. GitHub access was not tested.`}</p>
-      <dl className="divide-y">
-        {permissions.map(([label, status]) => (
-          <div key={label} className="flex flex-wrap justify-between gap-x-3 py-1">
-            <dt>{label}</dt>
-            <dd>{permissionStatus[status ?? "unavailable"]}</dd>
-          </div>
-        ))}
-      </dl>
+      <div hidden={guided}>
+        <h3 className="mt-2 font-medium">{gt`Optional`}</h3>
+        <dl className="divide-y">
+          {!pendingOwnership &&
+            roster.mobileVerifiers &&
+            (["ios", "android"] as const).map((platform) => {
+              const hold = roster.mobileVerifiers?.[platform] ?? null;
+              const serverHold = hold === "server" || hold === "unavailable";
+              return (
+                <div
+                  key={platform}
+                  id={`factory-${platform}-verifier`}
+                  className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
+                >
+                  <dt>{platform === "ios" ? gt`iOS` : gt`Android`}</dt>
+                  <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    {hold && (
+                      <strong className="text-muted-foreground">
+                        {serverHold ? administrator : ownerName}
+                      </strong>
+                    )}
+                    {owner && canSaveVerifier && hold !== "server" && hold !== "unavailable" ? (
+                      <MobileVerifierSettings
+                        environmentId={environmentId}
+                        projectId={setup.projectId}
+                        platform={platform}
+                        hold={hold}
+                        refresh={refresh}
+                      />
+                    ) : hold === "server" && serverAdmin ? (
+                      gt`Set this in the server environment, then restart the server.`
+                    ) : hold && !serverHold && assignOwner ? (
+                      assignOwner
+                    ) : hold ? (
+                      mobileVerifierFix(platform, hold, gt)
+                    ) : (
+                      configured
+                    )}
+                    {hold === "server" && (
+                      <code>
+                        {(setup.webVerifierDisabledBy === "all" ||
+                          setup.webVerifierDisabledBy === "both") &&
+                          "ANDURIL_FACTORY_VERIFIERS_ENABLED=1 · "}
+                        ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
+                      </code>
+                    )}
+                    {/* No device read exists before verify time; never imply one was checked. */}
+                    <span className="basis-full text-muted-foreground">
+                      {platform === "ios"
+                        ? gt`Simulator · Not checked`
+                        : gt`Emulator · Not checked`}
+                    </span>
+                  </dd>
+                </div>
+              );
+            })}
+          {optional.map(([label, enabled, fix]) => (
+            <div key={fix} className="flex flex-wrap justify-between gap-x-3 py-1">
+              <dt>{label}</dt>
+              <dd>
+                {enabled ? (
+                  configured
+                ) : (
+                  <>
+                    {administrator} · <code>{fix}</code>
+                  </>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 font-medium">{gt`Your project permissions`}</p>
+        <p className="text-muted-foreground">{gt`Individual requests can require further approval. GitHub access was not tested.`}</p>
+        <dl className="divide-y">
+          {permissions.map(([label, status]) => (
+            <div key={label} className="flex flex-wrap justify-between gap-x-3 py-1">
+              <dt>{label}</dt>
+              <dd>{permissionStatus[status ?? "unavailable"]}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </details>
   );
   if (!inChat) return checklist;

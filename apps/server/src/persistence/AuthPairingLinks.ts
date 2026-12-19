@@ -21,6 +21,8 @@ import {
  * Keep peer-link subjects under the same prefix so older servers refuse them too.
  */
 export const MCP_APPROVAL_SUBJECT_PREFIX = "mcp-approval:";
+/** Dedicated namespace for a teammate link, its session subject and the matching invitation id. */
+export const FACTORY_PAIRING_PREFIX = "factory-connect-";
 export const ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 /** Marks the administrator links `pair --first-owner` mints, which stop working once Factory has a principal. */
 export const FIRST_OWNER_PAIRING_LABEL = "first owner";
@@ -214,6 +216,23 @@ export const make = Effect.gen(function* () {
           ? Effect.succeed(false)
           : factoryHasPrincipal.pipe(Effect.orElseSucceed(() => true)),
       ),
+    );
+
+  // A teammate link must still have an authorized issuer when the device connects, before
+  // Factory gets a chance to check the invitation again at membership acceptance.
+  const canPairTeammate = (credential: string, now: number) =>
+    sql`SELECT 1 FROM auth_pairing_links a
+      JOIN factory_project_invitations i ON i.invite_id = ${FACTORY_PAIRING_PREFIX} || a.id
+      JOIN factory_project_principals p ON p.actor_id = i.issuer_id
+      WHERE a.credential = ${credential} AND i.revoked_at_ms IS NULL
+        AND i.accepted_at_ms IS NULL AND i.expires_at_ms > ${now}
+        AND (p.global_operator = 1 OR EXISTS (
+          SELECT 1 FROM factory_project_memberships m
+          WHERE m.actor_id = p.actor_id AND m.project_id = i.project_id AND m.role = 'owner'
+            AND (m.expires_at_ms IS NULL OR m.expires_at_ms > ${now})
+        ))`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => false),
     );
 
   const createPairingLinkRow = SqlSchema.void({
@@ -585,30 +604,42 @@ export const make = Effect.gen(function* () {
 
   // Read in the same IMMEDIATE transaction as the spend, so no claim can commit between them.
   const consumeAvailable: AuthPairingLinkRepository["Service"]["consumeAvailable"] = (input) =>
-    sql.withTransaction(consumeAvailablePairingLinkRow(input)).pipe(
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "AuthPairingLinkRepository.consumeAvailable:query",
-          "AuthPairingLinkRepository.consumeAvailable:decodeRow",
-        ),
-      ),
-      Effect.flatMap((rowOption) =>
-        Option.match(rowOption, {
-          onNone: () => Effect.succeedNone,
-          onSome: (row) =>
-            decodeAuthPairingLinkDbRow(row).pipe(
-              Effect.mapError((cause) =>
-                PersistenceDecodeError.fromSchemaError(
-                  "AuthPairingLinkRepository.consumeAvailable:decodeRow",
-                  cause,
-                  { pairingLinkId: row.id },
-                ),
-              ),
-              Effect.asSome,
-            ),
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (
+            input.credential.startsWith(FACTORY_PAIRING_PREFIX) &&
+            !(yield* canPairTeammate(input.credential, input.now.epochMilliseconds))
+          ) {
+            return Option.none();
+          }
+          return yield* consumeAvailablePairingLinkRow(input);
         }),
-      ),
-    );
+      )
+      .pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "AuthPairingLinkRepository.consumeAvailable:query",
+            "AuthPairingLinkRepository.consumeAvailable:decodeRow",
+          ),
+        ),
+        Effect.flatMap((rowOption) =>
+          Option.match(rowOption, {
+            onNone: () => Effect.succeedNone,
+            onSome: (row) =>
+              decodeAuthPairingLinkDbRow(row).pipe(
+                Effect.mapError((cause) =>
+                  PersistenceDecodeError.fromSchemaError(
+                    "AuthPairingLinkRepository.consumeAvailable:decodeRow",
+                    cause,
+                    { pairingLinkId: row.id },
+                  ),
+                ),
+                Effect.asSome,
+              ),
+          }),
+        ),
+      );
 
   const listActive: AuthPairingLinkRepository["Service"]["listActive"] = (input) =>
     listActivePairingLinkRows(input).pipe(

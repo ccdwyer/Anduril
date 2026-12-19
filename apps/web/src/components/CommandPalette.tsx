@@ -96,6 +96,7 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useReducer,
@@ -115,6 +116,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
+import { completeOnboarding } from "../onboarding/firstRun";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -140,6 +142,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { openComputerSetup } from "./onboarding/ComputerSetupHost";
 import { factoryLocation, isFactoryRoot } from "../factory/workspace/factoryLocation";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -341,6 +344,7 @@ function openIntentView(
         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
       };
     case "search":
+    case "team-project":
     case "change-workspace-folder":
     case undefined:
       return null;
@@ -497,6 +501,10 @@ function OpenCommandPaletteDialog(props: {
   const [workspaceFolder] = useState(() =>
     props.openIntent?.kind === "change-workspace-folder" ? props.openIntent.target : null,
   );
+  const [teamEnvironmentId] = useState(() =>
+    props.openIntent?.kind === "team-project" ? props.openIntent.environmentId : null,
+  );
+  const folderEnvironmentId = workspaceFolder?.thread.environmentId ?? teamEnvironmentId;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
   const [initialSearch] = useState(() => {
@@ -504,9 +512,9 @@ function OpenCommandPaletteDialog(props: {
     if (props.openIntent?.kind === "search") {
       return { query: props.openIntent.query, linkedThreadSearch: props.openIntent };
     }
-    if (workspaceFolder !== null) {
+    if (folderEnvironmentId !== null) {
       const owner = environments.find(
-        (environment) => environment.environmentId === workspaceFolder.thread.environmentId,
+        (environment) => environment.environmentId === folderEnvironmentId,
       );
       const path = getAddProjectInitialQuery(owner?.serverConfig?.settings.addProjectBaseDirectory);
       return {
@@ -741,15 +749,40 @@ function OpenCommandPaletteDialog(props: {
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
     return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
   };
+  const openTeamProject = async (
+    { environmentId, projectId }: ScopedProjectRef,
+    projectOpen: ReturnType<typeof captureProjectOpen>,
+  ) => {
+    const stillPicking = () =>
+      projectOpen.isCurrent() &&
+      useCommandPaletteStore.getState().openIntent === props.openIntent &&
+      router.latestLocation.pathname === projectOpen.pathname;
+    if (!stillPicking()) return;
+    const fromWelcome = /^\/welcome\/?$/.test(projectOpen.pathname);
+    if (fromWelcome) {
+      await completeOnboarding().catch(() => {
+        toastManager.add({
+          type: "error",
+          title: gt`Your settings could not be saved. Try again.`,
+        });
+      });
+    }
+    if (stillPicking()) {
+      await navigate({ ...factoryLocation(environmentId, projectId), replace: fromWelcome });
+      openComputerSetup({ environmentId, projectId });
+    }
+  };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
+    if (teamEnvironmentId !== null) return openTeamProject(projectRef, projectOpen);
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
       await openProjectNewThread(projectRef);
+      if (projectRef.environmentId === primaryEnvironmentId) openComputerSetup(projectRef);
     }
   };
   const openAddedProject = async (
@@ -874,9 +907,7 @@ function OpenCommandPaletteDialog(props: {
       })
       .toSorted(compareAddProjectEnvironmentBaseOrder)[0] ?? null;
   const browseEnvironmentId =
-    workspaceFolder?.thread.environmentId ??
-    addProjectEnvironmentId ??
-    defaultAddProjectEnvironmentId;
+    folderEnvironmentId ?? addProjectEnvironmentId ?? defaultAddProjectEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -2469,6 +2500,13 @@ function OpenCommandPaletteDialog(props: {
           reportProjectFailure(gt`Failed to unarchive project`, result, messages),
         );
       }
+      if (teamEnvironmentId !== null) {
+        using projectOpen = captureProjectOpen();
+        onProjectOpen(projectOpen.claim);
+        await openTeamProject(scopeProjectRef(existing.environmentId, existing.id), projectOpen);
+        closeProjectView();
+        return;
+      }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
         return;
@@ -2526,7 +2564,7 @@ function OpenCommandPaletteDialog(props: {
         projectId,
         title: inferProjectTitleFromPath(cwd),
         workspaceRoot: cwd,
-        createWorkspaceRootIfMissing: true,
+        createWorkspaceRootIfMissing: teamEnvironmentId === null,
         defaultModelSelection: null,
       },
     });
@@ -3104,7 +3142,7 @@ function OpenCommandPaletteDialog(props: {
     displayedGroups = [];
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
-  } else if (isBrowsing || workspaceFolder !== null) {
+  } else if (isBrowsing || folderEnvironmentId !== null) {
     displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
@@ -3112,7 +3150,7 @@ function OpenCommandPaletteDialog(props: {
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
 
   const inputPlaceholder =
-    workspaceFolder !== null
+    folderEnvironmentId !== null
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
         ? gt`Project name`
@@ -3144,7 +3182,7 @@ function OpenCommandPaletteDialog(props: {
     (!isCloneDestinationStep || canCloneProject) &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase);
   const willCreateProjectPath =
-    workspaceFolder === null &&
+    folderEnvironmentId === null &&
     canSubmitBrowsePath &&
     !isBrowsePending &&
     browseAccessError === null &&
@@ -3154,7 +3192,7 @@ function OpenCommandPaletteDialog(props: {
   const useMetaForMod = isMacPlatform(navigator.platform);
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
   const submitActionLabel =
-    workspaceFolder !== null
+    folderEnvironmentId !== null
       ? gt`Use folder`
       : isCloneDestinationStep
         ? willCreateProjectPath
@@ -3454,7 +3492,7 @@ function OpenCommandPaletteDialog(props: {
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
     const folderSelectionIsStale = () =>
-      (addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
+      (addProjectCloneFlow?.step === "confirm" || folderEnvironmentId !== null) &&
       (useCommandPaletteStore.getState() !== paletteAtPick ||
         cloneLookupGeneration.current !== flowGeneration);
 
@@ -3485,10 +3523,14 @@ function OpenCommandPaletteDialog(props: {
       }
     } catch {
       setIsPickingProjectFolder(false);
+      if (teamEnvironmentId !== null && !folderSelectionIsStale()) {
+        toastManager.add({ type: "error", title: gt`Couldn't open the folder picker` });
+      }
       return;
     }
     setIsPickingProjectFolder(false);
     if (!pickedPath || folderSelectionIsStale()) {
+      if (!pickedPath && teamEnvironmentId !== null) closeProjectView();
       return;
     }
     if (parseWslUncPath(pickedPath)) {
@@ -3590,6 +3632,15 @@ function OpenCommandPaletteDialog(props: {
     }
     await submitBrowseFolder(pickedPath, closeProjectView, "picked");
   };
+
+  const pickTeamFolder = useEffectEvent(handleOpenProjectFromFileManager);
+  const pickerOpened = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the desktop folder dialog once for this team setup request. Browsers use the palette itself.
+  useEffect(() => {
+    if (!teamEnvironmentId || !canOpenProjectFromFileManager || pickerOpened.current) return;
+    pickerOpened.current = true;
+    void pickTeamFolder();
+  }, [teamEnvironmentId, canOpenProjectFromFileManager]);
 
   const submitButtonId = useId();
   const browseSubmitLabel =

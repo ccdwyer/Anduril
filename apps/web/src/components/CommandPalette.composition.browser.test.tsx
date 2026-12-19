@@ -6,6 +6,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
+import { TeamProjectSetup } from "./onboarding/TeamProjectSetup";
 import { CommandPalette } from "./CommandPalette";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -62,6 +63,7 @@ vi.mock("@effect/atom-react", async (original) => ({
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
+vi.mock("../onboarding/firstRun", () => ({ completeOnboarding: async () => {} }));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
@@ -199,6 +201,34 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+
+it("opens the picked folder on its own Board without starting a chat or adding it on another computer", async () => {
+  setup();
+  scopes.hasRemote = true;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/team",
+  });
+  await using screen = await render(
+    <CommandPalette>
+      <TeamProjectSetup environmentId={environmentId} />
+    </CommandPalette>,
+    { router: "/welcome" },
+  );
+  await screen.getByRole("button", { name: "Choose folder" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/workflows"));
+  const created = scopes.addProject.mock.calls[0]?.[0];
+  expect(created).toMatchObject({
+    environmentId,
+    input: { workspaceRoot: "/workspace/team", createWorkspaceRootIfMissing: false },
+  });
+  expect(screen.router?.state.location.search).toMatchObject({
+    env: environmentId,
+    factoryProject: created?.input.projectId,
+    section: "board",
+  });
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+});
 
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();

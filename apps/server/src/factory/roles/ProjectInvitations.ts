@@ -1,18 +1,30 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Issue 256-bit random invitation tokens, retaining only SHA-256 digests.
 import * as NodeCrypto from "node:crypto";
 import {
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  AuthSessionId,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
   type FactoryProjectRole,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
-import { MCP_CLIENT_SUBJECT, type AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { FACTORY_PAIRING_PREFIX } from "../../persistence/AuthPairingLinks.ts";
+import { SessionStore } from "../../auth/SessionStore.ts";
+import {
+  EnvironmentAuth,
+  MCP_CLIENT_SUBJECT,
+  type AuthenticatedSession,
+} from "../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "./ProjectRolePort.ts";
 import {
   appendRoleAudit,
@@ -22,6 +34,12 @@ import {
   ProjectRoleStore,
 } from "./ProjectRoleStore.ts";
 
+const invitationFields = {
+  projectId: ProjectId,
+  role: Schema.Literals(["pm", "developer"]),
+  submitWork: Schema.optionalKey(Schema.Boolean),
+  duration: Schema.Literals(["day", "week", "permanent"]),
+};
 const Command = Schema.Union([
   Schema.Struct({ action: Schema.Literal("identity") }),
   Schema.Struct({
@@ -32,12 +50,10 @@ const Command = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("create"),
-    projectId: ProjectId,
+    ...invitationFields,
     recipient: Schema.String,
-    role: Schema.Literals(["pm", "developer"]),
-    submitWork: Schema.optionalKey(Schema.Boolean),
-    duration: Schema.Literals(["day", "week", "permanent"]),
   }),
+  Schema.Struct({ action: Schema.Literal("connect"), ...invitationFields }),
   Schema.Struct({ action: Schema.Literal("list"), projectId: ProjectId }),
   Schema.Struct({
     action: Schema.Literal("revoke"),
@@ -88,7 +104,7 @@ const summary = (invite: Invitation) => ({
 
 export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(function* (
   request: HttpServerRequest.HttpServerRequest,
-  session: Pick<AuthenticatedSession, "subject" | "sessionId" | "scopes">,
+  session: Pick<AuthenticatedSession, "subject" | "sessionId" | "scopes" | "expiresAt">,
 ) {
   const subject = session.subject.trim();
   if (
@@ -107,6 +123,14 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
   const command = yield* request.json.pipe(Effect.orElseSucceed(() => null));
   if (!valid(command)) return invalid();
   const { memberIdentity } = yield* ProjectRoleStore;
+  const teammate = subject.startsWith(FACTORY_PAIRING_PREFIX);
+  if (memberIdentity.enabled && (command.action === "connect" || teammate)) return denied();
+  if (
+    command.action === "connect" &&
+    (!session.scopes.includes(AuthAccessWriteScope) ||
+      !session.scopes.includes(AuthOrchestrationReadScope))
+  )
+    return denied();
   const sql = yield* SqlClient.SqlClient;
   const result = yield* sql
     .withTransaction(
@@ -140,7 +164,7 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
         ) {
           const rows =
             yield* sql`SELECT p.actor_id FROM factory_project_principals p WHERE p.actor_id=${actorId} AND
-       (p.global_operator=1 OR EXISTS (SELECT 1 FROM factory_project_memberships m WHERE m.project_id=${projectId} AND m.actor_id=p.actor_id AND m.role='owner'))`;
+       (p.global_operator=1 OR EXISTS (SELECT 1 FROM factory_project_memberships m WHERE m.project_id=${projectId} AND m.actor_id=p.actor_id AND m.role='owner' AND (m.expires_at_ms IS NULL OR m.expires_at_ms > ${now})))`;
           return rows.length > 0;
         });
         if (command.action === "profile") {
@@ -166,6 +190,9 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
           });
         if (command.action === "accept" || command.action === "inspect") {
           if (!/^[\w-]{43}$/.test(command.token)) return unavailable("invalid");
+          // A new browser proves the original pairing with its unique subject. Its membership
+          // and any subsequent invitations belong to the session, like ordinary paired devices.
+          const pairingAddress = teammate ? invitationRecipient(subject) : address;
           // Only the addressed recipient learns why their own link stopped working.
           const ended = Effect.fn("ProjectInvitations.ended")(function* () {
             const [past] = yield* sql<{
@@ -173,7 +200,7 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
               revoked_at_ms: number | null;
               expires_at_ms: number;
             }>`SELECT accepted_at_ms,revoked_at_ms,expires_at_ms FROM factory_project_invitations
-      WHERE token_hash=${digest(command.token)} AND recipient_hash=${address}`;
+      WHERE token_hash=${digest(command.token)} AND recipient_hash IN (${address},${pairingAddress})`;
             if (!past) return unavailable();
             if (past.accepted_at_ms !== null) return unavailable("used");
             // An unexpired, unused invitation is also void once its issuer stops managing the project.
@@ -183,7 +210,7 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
           });
           const [invite] =
             yield* sql<Invitation>`SELECT invite_id,project_id,role,issuer_id,recipient_hash,expires_at_ms,guest_duration_ms,submit_work
-      FROM factory_project_invitations WHERE token_hash=${digest(command.token)} AND recipient_hash=${address}
+      FROM factory_project_invitations WHERE token_hash=${digest(command.token)} AND recipient_hash IN (${address},${pairingAddress})
       AND revoked_at_ms IS NULL AND accepted_at_ms IS NULL AND expires_at_ms > ${now}`;
           if (invite && invite.issuer_id === actor?.actor_id) return unavailable();
           if (!invite || !(yield* isOwner(invite.issuer_id, invite.project_id)))
@@ -211,6 +238,17 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
             (command.displayName.length > 80 || /[\p{Cc}\p{Cf}]/u.test(command.displayName))
           )
             return invalid();
+          if (invite.invite_id.startsWith(FACTORY_PAIRING_PREFIX)) {
+            if (!teammate || !session.expiresAt || binding !== sessionKey) return denied();
+            const sessions = yield* Effect.serviceOption(SessionStore);
+            if (Option.isNone(sessions)) return denied();
+            const extended = yield* sessions.value.extend(
+              session.sessionId,
+              DateTime.toUtc(session.expiresAt),
+              Duration.zero,
+            );
+            if (Option.isNone(extended)) return unavailable();
+          }
           const actorId = actor?.actor_id ?? "member-" + NodeCrypto.randomBytes(16).toString("hex");
           const claimed =
             yield* sql`UPDATE factory_project_invitations SET accepted_at_ms=${now},accepted_by=${actorId}
@@ -246,34 +284,77 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
           });
         }
         if (!actor || !(yield* isOwner(actor.actor_id, command.projectId))) return denied();
-        if (command.action === "create") {
+        if (command.action === "create" || command.action === "connect") {
           if (command.role !== "pm" && command.submitWork !== undefined) return invalid();
-          if (!/^[a-f0-9]{64}$/.test(command.recipient) || command.recipient === address)
-            return invalid();
+          let pairing;
+          let recipient;
+          if (command.action === "connect") {
+            const auth = yield* Effect.serviceOption(EnvironmentAuth);
+            if (Option.isNone(auth)) return denied();
+            pairing = yield* auth.value
+              .createPairingLink({
+                subject: FACTORY_PAIRING_PREFIX + NodeCrypto.randomBytes(16).toString("hex"),
+                scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+                ttl: Duration.minutes(5),
+              })
+              .pipe(Effect.catchTags({ ManagedPolicyRefusedError: () => Effect.succeed(null) }));
+            if (!pairing) return denied();
+            recipient = invitationRecipient(pairing.subject);
+          } else {
+            recipient = command.recipient;
+            if (!/^[a-f0-9]{64}$/.test(recipient) || recipient === address) return invalid();
+          }
           const token = NodeCrypto.randomBytes(32).toString("base64url");
           const invite: Invitation = {
-            invite_id: NodeCrypto.randomBytes(16).toString("hex"),
+            invite_id: pairing
+              ? FACTORY_PAIRING_PREFIX + pairing.id
+              : NodeCrypto.randomBytes(16).toString("hex"),
             issuer_id: actor.actor_id,
             project_id: command.projectId,
             role: command.role,
             submit_work: command.submitWork ? 1 : 0,
-            recipient_hash: command.recipient,
-            expires_at_ms: now + day,
+            recipient_hash: recipient,
+            expires_at_ms: pairing?.expiresAt.epochMilliseconds ?? now + day,
             guest_duration_ms:
               command.duration === "day" ? day : command.duration === "week" ? 7 * day : null,
           };
           yield* sql`UPDATE factory_project_invitations SET revoked_at_ms=${now}, revoked_by=${actor.actor_id}
-      WHERE project_id=${command.projectId} AND recipient_hash=${command.recipient} AND role=${command.role}
+      WHERE project_id=${command.projectId} AND recipient_hash=${recipient} AND role=${command.role}
       AND accepted_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${now}`;
           yield* sql`INSERT INTO factory_project_invitations(invite_id,token_hash,project_id,issuer_id,recipient_hash,role,guest_duration_ms,created_at_ms,expires_at_ms,submit_work)
-      VALUES(${invite.invite_id},${digest(token)},${command.projectId},${actor.actor_id},${command.recipient},${command.role},${invite.guest_duration_ms},${now},${invite.expires_at_ms},${invite.submit_work})`;
-          return respond({ token, invitation: summary(invite) });
+      VALUES(${invite.invite_id},${digest(token)},${command.projectId},${actor.actor_id},${recipient},${command.role},${invite.guest_duration_ms},${now},${invite.expires_at_ms},${invite.submit_work})`;
+          return respond({
+            token,
+            invitation: summary(invite),
+            ...(pairing
+              ? {
+                  pairing: {
+                    credential: pairing.credential,
+                    expiresAt: DateTime.formatIso(pairing.expiresAt),
+                  },
+                }
+              : {}),
+          });
         }
         if (command.action === "revoke") {
           const changed =
             yield* sql`UPDATE factory_project_invitations SET revoked_at_ms=${now}, revoked_by=${actor.actor_id}
       WHERE project_id=${command.projectId} AND invite_id=${command.inviteId} AND accepted_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${now} RETURNING invite_id`;
-          return changed.length ? respond({ revoked: true }) : unavailable();
+          if (!changed.length) return unavailable();
+          if (command.inviteId.startsWith(FACTORY_PAIRING_PREFIX)) {
+            const auth = yield* Effect.serviceOption(EnvironmentAuth);
+            if (Option.isNone(auth)) return yield* Effect.fail("pairing_auth_unavailable");
+            const id = command.inviteId.slice(FACTORY_PAIRING_PREFIX.length);
+            if (!(yield* auth.value.revokePairingLink(id))) {
+              const [pending] = yield* sql<{
+                session_id: string;
+              }>`SELECT s.session_id FROM auth_sessions s
+                JOIN auth_pairing_links a ON a.subject=s.subject
+                WHERE a.id=${id} AND a.consumed_at IS NOT NULL AND s.revoked_at IS NULL`;
+              if (pending) yield* auth.value.revokeSession(AuthSessionId.make(pending.session_id));
+            }
+          }
+          return respond({ revoked: true });
         }
         const rows =
           yield* sql<Invitation>`SELECT invite_id,project_id,role,issuer_id,recipient_hash,expires_at_ms,guest_duration_ms,submit_work FROM factory_project_invitations

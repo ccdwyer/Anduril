@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { RegistryContext } from "@effect/atom-react";
 import {
   FACTORY_BUILDER_MODEL_PLUGIN,
@@ -102,7 +103,12 @@ export function DefaultModelSetup({
       ) : setup.modelChoices === undefined ? (
         <span>{gt`Couldn't load the models. Refresh to try again.`}</span>
       ) : choices.length === 0 ? (
-        <span>{gt`Connect an AI provider in Settings → Providers, then refresh to choose a model.`}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" render={<Link to="/welcome" hash={`agents:${environmentId}`} />}>
+            {gt`Set up an agent`}
+          </Button>
+          <Button size="xs" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
+        </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor={selectId}>{gt`Model`}</label>

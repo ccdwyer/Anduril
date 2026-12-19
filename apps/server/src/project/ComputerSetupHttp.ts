@@ -1,0 +1,88 @@
+import {
+  AuthAccessWriteScope,
+  AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthTerminalOperateScope,
+  ComputerSetupCommand,
+  type ComputerSetupResponse,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { teamAgentsFor } from "../factory/features/TeamComputers.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { ProjectService } from "./ProjectService.ts";
+import { checkComputerTools, installGit } from "./ComputerTools.ts";
+import { disablePreparation, inspectProjectSetup, prepareProject } from "./ComputerSetup.ts";
+
+const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
+export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
+  const projects = yield* ProjectService;
+  const providers = yield* ProviderRegistry;
+  const settings = yield* ServerSettingsService;
+  const changing = new Set<string>();
+  const run = Effect.fn("ComputerSetup.run")(function* (cmd: ComputerSetupCommand) {
+    if (cmd.action === "install-git") return { installer: yield* installGit() };
+    if (cmd.projectId === undefined) return { tools: yield* checkComputerTools() };
+    const found = yield* projects.getById(cmd.projectId);
+    if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
+      return { error: "unavailable" } as const;
+    const project = found.value;
+    const tools = yield* checkComputerTools();
+    if (cmd.action === "disable") yield* disablePreparation(project);
+    if (cmd.action === "prepare") {
+      const error = yield* prepareProject(project, cmd.fingerprint);
+      if (error) return { error } as const;
+    }
+    const agents = yield* teamAgentsFor([project], providers, settings, () =>
+      Effect.succeed(true),
+    ).pipe(Effect.orElseSucceed(() => []));
+    return {
+      tools,
+      agentReady: agents.length > 0,
+      project: yield* inspectProjectSetup(project, tools.git),
+    };
+  });
+  const ctx = yield* Effect.context<Effect.Services<ReturnType<typeof run>>>();
+  return (
+    command: ComputerSetupCommand,
+    session: Pick<AuthenticatedSession, "scopes">,
+  ): Effect.Effect<ComputerSetupResponse> => {
+    if (
+      !session.scopes.includes(AuthEnvironmentMaintainScope) ||
+      !session.scopes.includes(AuthAccessWriteScope) ||
+      !session.scopes.includes(AuthFilesystemReadScope) ||
+      (command.action !== "check" &&
+        (!session.scopes.includes(AuthFilesystemWriteScope) ||
+          !session.scopes.includes(AuthTerminalOperateScope)))
+    )
+      return Effect.succeed({ error: "denied" });
+    const action = run(command).pipe(
+      Effect.provideContext(ctx),
+      Effect.orElseSucceed(() => ({ error: "unavailable" as const })),
+    );
+    if (command.action === "check") return action;
+    const key = command.action === "install-git" ? "installer" : "project:" + command.projectId;
+    return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
+      if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
+      changing.add(key);
+      return action.pipe(Effect.ensuring(Effect.sync(() => changing.delete(key))));
+    });
+  };
+});
+
+export const handleComputerSetup = (run: Effect.Success<ReturnType<typeof makeComputerSetup>>) =>
+  Effect.fn("ComputerSetup.handle")(function* (
+    request: HttpServerRequest.HttpServerRequest,
+    session: AuthenticatedSession,
+  ) {
+    const parsed = decode(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
+    const reply = Option.isSome(parsed)
+      ? yield* run(parsed.value, session)
+      : { error: "invalid" as const };
+    return HttpServerResponse.jsonUnsafe(reply, { status: reply.error === "denied" ? 403 : 200 });
+  });

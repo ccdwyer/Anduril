@@ -6,6 +6,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useCommandPaletteStore } from "../commandPaletteStore";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -44,6 +45,10 @@ function ChatIndexRouteView() {
 }
 
 function IndexDraftLanding() {
+  // The new project can reach the sidebar before the folder picker opens its Board.
+  const pickingTeamProject = useCommandPaletteStore(
+    (state) => state.openIntent?.kind === "team-project",
+  );
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -82,7 +87,9 @@ function IndexDraftLanding() {
       (starting && project.environmentId === primary?.environmentId),
   );
   const mostRecentProject =
-    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+    pickingTeamProject || (waitingForPrimary && !timedOut)
+      ? null
+      : (availableProject ?? recentProjects[0] ?? null);
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index

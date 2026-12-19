@@ -433,8 +433,12 @@ it("confirms the repository and web verification in one action when a build comm
 it("keeps choosing the repository without web verification", async () => {
   prepare();
   await using screen = await render(
-    <RepositorySetup {...props} webBuildCommand="node build.mjs" />,
+    <RepositorySetup {...props} simplified webBuildCommand="node build.mjs" />,
   );
+  expect(screen.getByRole("textbox", { name: "Base branch" }).query()).toBeNull();
+  await userEvent.click(screen.getByText("Advanced", { exact: true }));
+  await expect.element(screen.getByRole("textbox", { name: "Base branch" })).toBeVisible();
+  expect(state.save).not.toHaveBeenCalled();
   await userEvent.click(
     screen.getByRole("button", { name: "Use this repository without the browser check" }),
   );

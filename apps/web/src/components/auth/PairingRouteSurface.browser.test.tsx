@@ -23,7 +23,11 @@ vi.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
 }));
 
-import { HostedPairingRouteSurface, PairingRouteSurface } from "./PairingRouteSurface";
+import {
+  HostedPairingRouteSurface,
+  PairingRouteSurface,
+  TeamPairingSurface,
+} from "./PairingRouteSurface";
 
 it("pairs with a new link opened in the same tab without a reload", async () => {
   state.urlCredential = "first-link";
@@ -110,4 +114,17 @@ it("sends a link's pairing token only after the user confirms the backend", asyn
       pairingCode: "one-time",
     }),
   );
+});
+
+it("never exchanges a team link automatically or replaces an existing sign-in", async () => {
+  const credential = "factory-connect-" + "c".repeat(43);
+  const hash = "factory-connect=" + credential + "&factory-invite=" + "i".repeat(43);
+  state.submit.mockReset().mockRejectedValueOnce(new state.Rejected("expired"));
+  await using screen = await render(<TeamPairingSurface hash={hash} connected />);
+  expect(screen.getByRole("button", { name: "Review invitation" }).query()).toBeNull();
+  await screen.rerender(<TeamPairingSurface hash={hash} connected={false} />);
+  expect(state.submit).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Review invitation" }).click();
+  await expect.element(screen.getByText(/Ask the project owner for a new one/)).toBeVisible();
+  expect(state.submit).toHaveBeenCalledExactlyOnceWith(credential);
 });

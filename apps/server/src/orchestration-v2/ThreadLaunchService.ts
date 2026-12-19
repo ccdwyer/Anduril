@@ -58,6 +58,8 @@ import {
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ComputerSetup from "../project/ComputerSetup.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -374,6 +376,10 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sql = yield* SqlClient.SqlClient;
+  const setupServices =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof ComputerSetup.prepareWorktreeDependencies>>
+    >();
   const recordSpawner = (threadId: ThreadId, spawnerThreadId: ThreadId) =>
     recordThreadSpawner(threadId, spawnerThreadId).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
@@ -1050,6 +1056,31 @@ const make = Effect.gen(function* () {
         yield* leftOutDetail === undefined
           ? setupTracker.stageStatus(threadId, "checkout", "done")
           : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+
+        // A recorded checkout is reused on retry. Keep it unbound until its dependencies
+        // are ready so a failure or cancellation cleans it up before another attempt.
+        if (runId !== null) {
+          yield* setupTracker.stageStatus(
+            threadId,
+            "setup-script",
+            "running",
+            "Checking project dependencies",
+          );
+          const ready = yield* ComputerSetup.prepareWorktreeDependencies(
+            input.projectId,
+            project.workspaceRoot,
+            worktreePath,
+          ).pipe(Effect.provide(setupServices));
+          if (!ready) {
+            return yield* mapError(
+              input,
+              "run-setup-script",
+              threadId,
+            )(
+              "Could not prepare project dependencies. Check Computer setup on the computer with this project.",
+            );
+          }
+        }
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
@@ -1207,7 +1238,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
-      yield* setupTracker.stageStatus(threadId, "setup-script", "running");
+      yield* setupTracker.stageStatus(threadId, "setup-script", "running", null);
       const setup =
         worktreePath === null || (yield* projectCommandsNow) !== "permitted"
           ? ({ status: "no-script" } as const)
@@ -2088,4 +2119,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ThreadLaunchService, make);
+export const layer = Layer.effect(ThreadLaunchService, make).pipe(
+  Layer.provide(ProcessRunner.layer),
+);

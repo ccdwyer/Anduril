@@ -1,5 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
   AuthSessionId,
   AuthOrchestrationOperateScope,
   ProjectId,
@@ -9,12 +12,18 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { EnvironmentAuth, type AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
+import { SessionStore } from "../../auth/SessionStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { handleProjectInvitations } from "./ProjectInvitations.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../ops/audit/ComplianceMigrations.ts";
@@ -32,7 +41,11 @@ const session = (id: string) => ({
   sessionId: AuthSessionId.make(id),
   scopes: [AuthOrchestrationOperateScope],
 });
-const call = Effect.fn("inviteTest.call")(function* (id: string, body: unknown, status = 200) {
+const call = Effect.fn("inviteTest.call")(function* (
+  id: string | Pick<AuthenticatedSession, "sessionId" | "scopes" | "subject" | "expiresAt">,
+  body: unknown,
+  status = 200,
+) {
   const req = HttpServerRequest.fromWeb(
     new Request("http://localhost/api/factory/invitations", {
       method: "POST",
@@ -40,7 +53,9 @@ const call = Effect.fn("inviteTest.call")(function* (id: string, body: unknown, 
       body: JSON.stringify(body),
     }),
   );
-  const response = HttpServerResponse.toWeb(yield* handleProjectInvitations(req, session(id)));
+  const response = HttpServerResponse.toWeb(
+    yield* handleProjectInvitations(req, typeof id === "string" ? session(id) : id),
+  );
   assert.strictEqual(response.status, status);
   assert.strictEqual(response.headers.get("cache-control"), "no-store");
   return yield* Effect.promise(async (): Promise<unknown> => response.json());
@@ -389,4 +404,152 @@ it.effect("names the project only for the addressed recipient", () =>
     yield* sql`UPDATE projection_projects SET deleted_at='2026-12-12' WHERE project_id=${projectId}`;
     assert.notProperty(yield* call("alice", { action: "inspect", token }), "projectName");
   }).pipe(Effect.provide(services)),
+);
+
+const connectedServices = Store.layerWith({}).pipe(
+  Layer.provideMerge(
+    layerEnvironmentAuthTest.pipe(
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "anduril-team-connect-" })),
+    ),
+  ),
+  Layer.provide(NodeServices.layer),
+);
+const readConnection = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    token: Schema.String,
+    invitation: Schema.Struct({ inviteId: Schema.String, expiresAtMs: Schema.Number }),
+    pairing: Schema.Struct({ credential: Schema.String, expiresAt: Schema.String }),
+  }),
+);
+const admin = {
+  ...session("owner"),
+  scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthAccessWriteScope],
+};
+const connect = { action: "connect", projectId, role: "pm", duration: "week", submitWork: true };
+const browser = { deviceType: "desktop" as const };
+it.effect(
+  "pairs one new browser, retaining its session only after accepting the reviewed project invitation",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* setup();
+      const auth = yield* EnvironmentAuth;
+      const sessions = yield* SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* call({ ...admin, sessionId: AuthSessionId.make("stranger") }, connect, 403);
+      for (const missing of admin.scopes) {
+        yield* call(
+          { ...admin, scopes: admin.scopes.filter((scope) => scope !== missing) },
+          connect,
+          403,
+        );
+      }
+      assert.lengthOf(yield* auth.listPairingLinks(), 0);
+      const { token, pairing, invitation } = yield* readConnection(yield* call(admin, connect));
+      assert.strictEqual(Date.parse(pairing.expiresAt), invitation.expiresAtMs);
+      const rows = yield* sql<{ credential: string }>`SELECT credential FROM auth_pairing_links`;
+      assert.notInclude(JSON.stringify(rows), pairing.credential);
+      const pending = JSON.stringify(yield* call("owner", { action: "list", projectId }));
+      assert.notInclude(pending, pairing.credential);
+      assert.notInclude(pending, token);
+      const existing = yield* auth.createBrowserSession(
+        (yield* auth.issuePairingCredential()).credential,
+        browser,
+      );
+      yield* Effect.flip(
+        auth.createBrowserSession(pairing.credential, browser, existing.sessionToken),
+      );
+      yield* sessions.verify(existing.sessionToken);
+      yield* Effect.flip(
+        auth.exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, browser),
+      );
+      yield* Effect.flip(auth.createBrowserSession(rows[0]!.credential, browser));
+      const joined = yield* auth.createBrowserSession(pairing.credential, browser);
+      yield* Effect.flip(auth.createBrowserSession(pairing.credential, browser));
+      const socketRequest = HttpServerRequest.fromWeb(
+        new Request("http://localhost/ws", {
+          headers: { cookie: sessions.cookieName + "=" + joined.sessionToken },
+        }),
+      );
+      const guest = yield* auth.authenticateHttpRequest(socketRequest);
+      assert.strictEqual(
+        (yield* auth.authenticateWebSocketUpgrade(socketRequest, "rpc")).sessionId,
+        guest.sessionId,
+      );
+      assert.deepStrictEqual(guest.scopes, [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      const accept = { action: "accept", token, displayName: "Alice" };
+      yield* call("bob", accept, 410);
+      yield* call(guest, { action: "inspect", token });
+      assert.isTrue(Option.isNone(yield* store.resolveActor(guest)));
+      const socket = yield* Effect.forkChild(sessions.awaitInvalidation(guest.sessionId), {
+        startImmediately: true,
+      });
+      yield* call(guest, accept);
+      yield* call(guest, accept, 410);
+      const actor = Option.getOrThrow(yield* store.resolveActor(guest));
+      assert.deepStrictEqual(actor.rolesByProject[projectId], ["pm"]);
+      assert.isTrue(yield* store.hasSubmissionGrant!(actor.actorId, projectId));
+      yield* TestClock.adjust(Duration.minutes(6));
+      assert.strictEqual(
+        (yield* auth.authenticateWebSocketUpgrade(socketRequest, "rpc")).sessionId,
+        guest.sessionId,
+      );
+      assert.isUndefined(socket.pollUnsafe());
+      yield* store
+        .revokeRole({ projectId, actorId: actor.actorId })
+        .pipe(Effect.provideService(Store.MembershipSession, admin));
+      yield* Fiber.join(socket);
+      assert.strictEqual(
+        (yield* Effect.flip(sessions.verify(joined.sessionToken)))._tag,
+        "SessionTokenRevokedError",
+      );
+    }).pipe(Effect.provide(connectedServices)),
+);
+it.effect(
+  "cancels an unused link or its pending browser session, and never pairs after issuer demotion",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* setup();
+      const auth = yield* EnvironmentAuth;
+      const sessions = yield* SessionStore;
+      const issue = () => call(admin, connect).pipe(Effect.flatMap(readConnection));
+      const revoke = (inviteId: string) => call(admin, { action: "revoke", projectId, inviteId });
+      const unopened = yield* issue();
+      yield* revoke(unopened.invitation.inviteId);
+      assert.lengthOf(yield* auth.listPairingLinks(), 0);
+      yield* Effect.flip(auth.createBrowserSession(unopened.pairing.credential, browser));
+      const opened = yield* issue();
+      const pending = yield* auth.createBrowserSession(opened.pairing.credential, browser);
+      const pendingSession = yield* sessions.verify(pending.sessionToken);
+      const pendingSocket = yield* Effect.forkChild(
+        sessions.awaitInvalidation(pendingSession.sessionId),
+        { startImmediately: true },
+      );
+      yield* revoke(opened.invitation.inviteId);
+      yield* Fiber.join(pendingSocket);
+      assert.strictEqual(
+        (yield* Effect.flip(sessions.verify(pending.sessionToken)))._tag,
+        "SessionTokenRevokedError",
+      );
+      const abandoned = yield* issue();
+      const waiting = yield* auth.createBrowserSession(abandoned.pairing.credential, browser);
+      const waitingSession = yield* sessions.verify(waiting.sessionToken);
+      const waitingSocket = yield* Effect.forkChild(
+        sessions.awaitInvalidation(waitingSession.sessionId),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust(Duration.minutes(5));
+      yield* Fiber.join(waitingSocket);
+      assert.strictEqual(
+        (yield* Effect.flip(sessions.verify(waiting.sessionToken)))._tag,
+        "SessionTokenExpiredError",
+      );
+      const stale = yield* issue();
+      yield* store.setRole({ projectId, actorId: SteeringAuthorId.make("second"), role: "owner" });
+      yield* store.revokeRole({ projectId, actorId: SteeringAuthorId.make("owner") });
+      yield* Effect.flip(auth.createBrowserSession(stale.pairing.credential, browser));
+    }).pipe(Effect.provide(connectedServices)),
 );

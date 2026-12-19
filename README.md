@@ -2,9 +2,19 @@
 
 Anduril is a software factory for shipping code with coding agents. It is this repository's product name. The workspace is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (`@t3tools/monorepo`): a local server that drives the agent CLIs already signed in on the machine, and web, desktop, and mobile clients that talk to that server.
 
-The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. Factory services stay off until the server is started with `ANDURIL_FACTORY=1`.
+The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. Standalone servers opt in with `ANDURIL_FACTORY=1`.
 
 The command-line package is still named `anduril`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
+
+## Set up your team without a terminal
+
+Choose one computer to coordinate work. In Anduril, use **Set up a team project → Choose folder**, take ownership on the Board and select **Invite a teammate**. People join in a browser. Keep the coordinator running.
+
+On each computer that will write code, choose **Add project** and select a local copy. **Computer setup** checks Git, shows which agents need installation or sign-in, and offers to install supported project packages. You can reopen it from the Board or **Settings → Sharing & access**.
+
+To share work across Macs, Linux PCs and Windows PCs, open **Team request → Team projects → Link a computer** on the coordinator. Choose which project copies the team may use. Teammates describe a change, review the suggested projects and start one agent per selected project. The coordinator picks available computers. Each agent works in a separate Git worktree for review.
+
+[Follow the desktop setup guide](docs/factory/team-setup.md) for invitations, computer pairing, permissions and your first request.
 
 ## Contents
 
@@ -34,7 +44,7 @@ A factory project has an owner, a repository binding, a published workflow, and 
 2. **Ideate.** The ideation session moves through `discuss`, `feasibility`, `plan`, `draft`, `spec_review`, `revise`, and `ready_for_build`. Questions are for the product owner or for an engineer. A short path is available only when the session offers one. Screenshot marks can be attached to a reviewed build.
 3. **Answer, or let a mode answer.** **YEET** fills open product questions that already have a recommended answer. Only the ideation session owner can turn YEET on or off. **YOLO** fills engineer questions (using the recommendation, or a recorded fallback when the question is not a setup question), routine product questions, and, after an hour, owner-decides product questions that have a recommendation. YOLO also accepts open engineer notes, and after five minutes in `revise` it can accept the revised draft. Visible-text and `edit-*` questions are left for a person. Turning a mode off leaves the "built in YOLO" or "built in YEET" mark in place once a build stage has recorded it. Neither mode approves a release, skips a verifier, or merges a pull request.
 4. **Queue the work.** **Queue this work** submits the frozen brief through manual intake (`factory.intake.manual`). The same unchanged submission keeps the same work item. Sentry, Bugsnag, and other intake plugins can open work items without that chat. The outbox starts the project's published intake workflow. The reserved default is `factory.intake.triage`: a build step and an owner release gate.
-5. **Run the workflow.** The SQL interpreter (`FactoryWorkflowInterpreter`) executes the published graph on one coordinator. Builder and reviewer steps run on a leased Git worktree through `ProviderMeteredDispatcher`. Live provider turns stay disabled until `ANDURIL_FACTORY_EXECUTION_ENABLED=1`. Usage is metered against project budgets. A person can steer a running request; a material steer advances the intent revision and invalidates evidence for the old revision.
+5. **Run the workflow.** The SQL interpreter (`FactoryWorkflowInterpreter`) executes the published graph on one coordinator. Builder and reviewer steps run on a leased Git worktree through `ProviderMeteredDispatcher`. Live provider turns require the server and project build switches or an explicit server override. Usage is metered against project budgets. A person can steer a running request; a material steer advances the intent revision and invalidates evidence for the old revision.
 6. **Verify.** When verifiers are enabled, each platform plugin checks the candidate at the reviewed commit against the frozen criteria and stores artifacts and a verdict. A candidate without matching proof cannot be approved for delivery.
 7. **Preview.** A verified web build can be staged for an HTTP preview. Device installs go through the EAS preview transport and, when a link is issued, `GET /api/factory/mobile-install/<token>`. The iOS and Android verifier plugins do not use EAS credentials.
 8. **Deliver.** A person who meets the release gate (`gate_approver` or stronger, on the workflow's `review` / `release` gate) approves the candidate. `GitHubPrDeliveryService` can open the pull request, wait for review and CI, and squash-merge. Repeating the same delivery returns the existing result. **Revert** is a separate checked operation: a stale merge is refused, and a conflicting tree is parked as `conflict_parked`.
@@ -180,6 +190,8 @@ Project roles, from weaker to stronger: `pm`, `developer`, `workflow_admin`, `op
 
 ## Prerequisites and setup
 
+For an installed app, start with [desktop team setup](docs/factory/team-setup.md). The following instructions are for building Anduril from source.
+
 The development runbook is [docs/operations/00_development.md](docs/operations/00_development.md). Versions the factory bills of materials require:
 
 | Tool    | Version in this repo                                               |
@@ -208,7 +220,7 @@ git clone -c core.longpaths=true <this-repo-url>
 Optional tools, depending on what you run:
 
 - **Rust** (stable) for `native/resource-monitor`. Dev starts without process telemetry if Cargo is missing.
-- **Playwright Chromium** (`playwright-core` `1.64.1`, already a server dependency) for the web verifier.
+- **Playwright Chromium**, Google Chrome or Microsoft Edge for the web verifier.
 - **Docker Compose** for [infra/factory](infra/factory/README.md).
 - **Xcode 16+** on macOS, `xcrun simctl`, and a WebDriverAgent (or another configured accessibility bridge) for the iOS verifier. The production preset must name a simulator UDID, of a simulator kept for verification only ([why](#devices-for-mobile-verification)).
 - **Android SDK platform-tools** and a booted emulator whose serial is in the preset, for the Android verifier, kept for verification only ([why](#devices-for-mobile-verification)). `adb` is the driver that can read the screen.
@@ -288,10 +300,12 @@ Never point a dev server at `~/.anduril/userdata`. That directory is a live inst
 
 ### Factory switches
 
+The packaged desktop app also enables verification and supplies a web preview folder by default. Network sharing and builds start off.
+
 | Variable                                                                                                                          | Role                                                                                                                                                                                                                      |
 | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ANDURIL_FACTORY`                                                                                                                 | Master switch. Off unless set. `ANDURIL_FACTORY=1` enables factory services.                                                                                                                                              |
-| `ANDURIL_FACTORY_EXECUTION_ENABLED`                                                                                               | `=1` allows live metered provider turns. Otherwise dispatch fails closed.                                                                                                                                                 |
+| `ANDURIL_FACTORY`                                                                                                                 | On by default in the packaged desktop app. Set to `1` on standalone servers.                                                                                                                                              |
+| `ANDURIL_FACTORY_EXECUTION_ENABLED`                                                                                               | Unset uses the Board switches. `1` enables all projects. Other values disable all projects.                                                                                                                               |
 | `ANDURIL_FACTORY_VERIFIERS_ENABLED`                                                                                               | `=1` turns on the verification pipeline.                                                                                                                                                                                  |
 | `ANDURIL_FACTORY_WEB_VERIFIER`                                                                                                    | Web runs when verifiers are on, unless this is `0`.                                                                                                                                                                       |
 | `ANDURIL_FACTORY_IOS_VERIFIER`                                                                                                    | `=1` required for the iOS runner.                                                                                                                                                                                         |

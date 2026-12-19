@@ -5,6 +5,7 @@ import { distributedReasonMigration } from "./distributed/ReasonMigration.ts";
 import { collaborationMigration } from "./collaboration/Migration.ts";
 import { errorWatchMigration } from "./errorwatch/ErrorWatchMigration.ts";
 import { setupGrantsMigration } from "./setup/SetupGrants.ts";
+import { teamMigration } from "./features/TeamStore.ts";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -288,8 +289,17 @@ const migrations = {
     yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_at_ms INTEGER`;
   }),
   "22_SetupGrants": setupGrantsMigration,
+  "23_TeamRequests": teamMigration,
+  "24_ComputerSetup": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_computer_setup (
+      project_id TEXT PRIMARY KEY NOT NULL,
+      workspace_root TEXT NOT NULL,
+      fingerprint TEXT NOT NULL
+    ) WITHOUT ROWID`;
+  }),
 };
-const LATEST_FACTORY_MIGRATION_ID = 22;
+const LATEST_FACTORY_MIGRATION_ID = 24;
 
 const run = Migrator.make({});
 

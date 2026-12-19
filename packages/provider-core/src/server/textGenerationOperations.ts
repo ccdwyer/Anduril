@@ -123,6 +123,7 @@ export function fromRunner(
   runner: Runner,
   options?: {
     readonly timesResponse?: boolean;
+    readonly supportsToolFreeText?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
   },
@@ -244,7 +245,19 @@ export function fromRunner(
     });
   });
 
+  const generateStructuredText: NonNullable<ProviderTextGeneration["generateStructuredText"]> = (
+    input,
+  ) =>
+    run({
+      cwd: input.cwd,
+      prompt: input.prompt,
+      modelSelection: input.modelSelection,
+      outputSchema: input.outputSchema,
+      operation: "generateStructuredText",
+    });
+
   return {
+    ...(options?.supportsToolFreeText ? { generateStructuredText } : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

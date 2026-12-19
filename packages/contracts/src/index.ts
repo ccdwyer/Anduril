@@ -93,6 +93,8 @@ export * from "./factoryDecisionsRpc.ts";
 export * from "./factoryConnector.ts";
 export * from "./factoryFleet.ts";
 export * from "./factoryRoles.ts";
+export * from "./factoryTeamRequests.ts";
+export * from "./computerSetup.ts";
 export * from "./factoryCheckpoints.ts";
 export * from "./factoryIntake.ts";
 export * from "./factoryInbox.ts";

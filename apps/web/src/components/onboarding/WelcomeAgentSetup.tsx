@@ -44,6 +44,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { waitForQuerySettled } from "../../state/waitForQuerySettled";
 import { CommandBlock } from "../CommandBlock";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { getProviderSummary } from "../settings/providerStatus";
 import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationSection";
 import { readProviderAuthCallbackMode } from "../settings/providerSignInRouting";
 import { Button, InlineButton } from "../ui/button";
@@ -456,6 +457,7 @@ export function useWelcomeSetup({
     controllersRef.current.delete(instanceId);
     setPreparing((current) => withId(current, instanceId, false));
     setQueue((current) => current.filter((id) => id !== instanceId));
+    setInstalls((current) => withEntry(current, instanceId, undefined));
     // Only the install this page started: the stream can show another instance's install.
     const held = heldInstallsRef.current.get(instanceId);
     heldInstallsRef.current.delete(instanceId);
@@ -537,7 +539,7 @@ export function SetupAgentRow({
   readonly open: boolean;
   // Queued behind the open agent.
   readonly waiting: boolean;
-  // The first agent to set up gets the filled Set up button.
+  // Prefer signing in to an installed agent over downloading another.
   readonly primary: boolean;
   readonly canSetUp: boolean;
   // Whether this agent has a terminal command to fall back on.
@@ -574,6 +576,14 @@ export function SetupAgentRow({
 
   if (!open) {
     const installing = isInstallRunning(install);
+    const action =
+      phase === "signIn"
+        ? gt`Sign in`
+        : phase === "install"
+          ? gt`Install`
+          : state === "disabled"
+            ? gt`Turn on`
+            : gt`Set up`;
     const installedLine =
       phase === "signIn" || phase === "terminalSignIn"
         ? gt`Installed · up next`
@@ -587,13 +597,19 @@ export function SetupAgentRow({
         (provider.compatibilityAdvisory?.message ??
         provider.unavailableReason ??
         provider.message ??
-        null)
+        getProviderSummary(provider, messages).headline)
       ) : phase === "wait" ? (
         gt`Checking…`
       ) : waiting ? (
         installedLine
+      ) : state === "disabled" ? (
+        gt({ context: "provider status" })`Disabled`
+      ) : state === "install" ? (
+        gt`Not installed`
+      ) : state === "signIn" ? (
+        gt`Installed · Not signed in`
       ) : (
-        gt`Not set up`
+        getProviderSummary(provider, messages).headline
       );
     const trailing =
       state === "ready" ? (
@@ -608,11 +624,11 @@ export function SetupAgentRow({
         <Button
           size="xs"
           variant={primary ? "default" : "outline"}
-          aria-label={gt`Set up ${{ agent: name }}`}
+          aria-label={gt`${{ action }}: ${{ agent: name }}`}
           disabled={!canSetUp}
           onClick={() => setup.start([instanceId])}
         >
-          <T>Set up</T>
+          {action}
         </Button>
       );
     return <AgentRowLayout provider={provider} detail={detail} trailing={trailing} />;
