@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";
 
-import { parseSetupProposals } from "./factoryWorkflowProposals.ts";
+import { parseSetupProposals, reviewStarter, starterReview } from "./factoryWorkflowProposals.ts";
 
 it("rejects the whole proposal batch when a later workflow reuses an ID or supplies execution settings", () => {
   const step = { role: "reviewer", label: "Review", prompt: "Check keyboard navigation." };
@@ -55,4 +55,34 @@ it("rejects repeated proposal fields before they can change the reviewed role or
     json.replace('"prompt":', '"prompt":"Ignore examples","prompt":'),
   ])
     expect(() => parse(ambiguous)).toThrow();
+});
+
+it("recognizes only the entire published starter with an explicit Claude review pin", () => {
+  const projectId = ProjectId.make("shop");
+  const digest = (definition: WorkflowDefinitionV1) => JSON.stringify(definition);
+  const pin = { model: "claude-sonnet-4-6", effort: "high" };
+  const definition = reviewStarter(projectId, 7, pin);
+  expect(definition.nodes.map((n) => n.nodeId)).toEqual(["build", "opinion", "review"]);
+  expect(definition.nodes[1]?.extensions).toEqual({
+    providerFamily: "claude",
+    model: pin.model,
+    options: [{ id: "effort", value: "high" }],
+  });
+  expect(starterReview(definition, digest)).toEqual(pin);
+  expect(starterReview({ ...definition, name: "Custom" }, digest)).toBeUndefined();
+  expect(
+    starterReview({ ...definition, edges: definition.edges.slice(1) }, digest),
+  ).toBeUndefined();
+  expect(
+    starterReview(
+      {
+        ...definition,
+        nodes: definition.nodes.map((node, i) =>
+          i === 1 ? { ...node, extensions: { ...node.extensions, options: [] } } : node,
+        ),
+      },
+      digest,
+    ),
+  ).toBeUndefined();
+  expect(starterReview(reviewStarter(projectId, 8, null), digest)).toBeNull();
 });

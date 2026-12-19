@@ -210,3 +210,68 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
     },
   } as const;
 });
+
+export interface ReviewPin {
+  readonly model: string;
+  readonly effort: string;
+}
+
+export function reviewStarter(
+  projectId: ProjectId,
+  version: number,
+  pin: ReviewPin | null,
+): WorkflowDefinitionV1 {
+  const starter = { ...createIntakeWorkflow(projectId), version };
+  if (!pin) return starter;
+  const build = starter.nodes[0]!;
+  const gate = starter.nodes[1]!;
+  const opinion = WorkflowNodeId.make("opinion");
+  return {
+    ...starter,
+    nodes: [
+      build,
+      {
+        kind: "step",
+        nodeId: opinion,
+        role: "reviewer",
+        label: "Second review",
+        extensions: {
+          providerFamily: "claude",
+          model: pin.model,
+          options: [{ id: "effort", value: pin.effort }],
+        },
+      },
+      gate,
+    ],
+    edges: [
+      { edgeId: "build-opinion", fromNodeId: build.nodeId, toNodeId: opinion },
+      { edgeId: "opinion-review", fromNodeId: opinion, toNodeId: gate.nodeId },
+    ],
+    layout: { ...starter.layout, [opinion]: { x: 360, y: 80 }, [gate.nodeId]: { x: 640, y: 80 } },
+  };
+}
+
+// Undefined means customized. Only the complete canonical graph opts into an advisory turn.
+export function starterReview(
+  definition: WorkflowDefinitionV1,
+  digest: (definition: WorkflowDefinitionV1) => string,
+): ReviewPin | null | undefined {
+  let pin: ReviewPin | null = null;
+  if (definition.nodes.length === 3) {
+    const ext = definition.nodes[1]?.extensions;
+    const model = ext?.model;
+    const option = Array.isArray(ext?.options) ? ext.options[0] : undefined;
+    const effort = option && typeof option === "object" && "value" in option ? option.value : null;
+    if (
+      typeof model !== "string" ||
+      !/^claude-[a-z0-9-]+$/.test(model) ||
+      typeof effort !== "string" ||
+      !/^(low|medium|high|xhigh|max)$/.test(effort)
+    )
+      return undefined;
+    pin = { model, effort };
+  }
+  return digest(reviewStarter(definition.projectId, definition.version, pin)) === digest(definition)
+    ? pin
+    : undefined;
+}
