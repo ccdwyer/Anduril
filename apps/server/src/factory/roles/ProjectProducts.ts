@@ -75,13 +75,7 @@ export const suggestProducts = Effect.fn("ProjectProducts.suggest")(
       (yield* has("android", "Directory"));
     const web =
       !!deps.next || !!deps["@angular/core"] || !!deps.nuxt || (yield* has("index.html", "File"));
-    return phone
-      ? web
-        ? ("both" as const)
-        : ("phone" as const)
-      : web
-        ? ("web" as const)
-        : ("other" as const);
+    return phone ? (web ? ("both" as const) : ("phone" as const)) : web ? ("web" as const) : null;
   },
   Effect.orElseSucceed(() => null),
 );

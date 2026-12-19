@@ -746,6 +746,18 @@ it("identifies who can unblock a starter before sending any mutations", async ()
       "Ask a project owner to choose a project command.",
     );
     rpc.role = "owner";
+    rpc.override = {
+      projectCommandsReady: true,
+      isolationProblem: "Install bubblewrap to isolate builds.",
+    };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(card.element().textContent).toContain("Install bubblewrap");
+    rpc.override = { projectCommandsReady: true, webToolProblem: "npm" };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(card.element().textContent).toContain("npm");
+    rpc.override = { webVerifier: false, webVerifierDisabledBy: "web" };
     rpc.products = {
       projectProducts: { choice: "phone", updatedAtMs: 1, phones: ["ios"] },
       mobileVerifiers: { ios: null, android: "missing" },

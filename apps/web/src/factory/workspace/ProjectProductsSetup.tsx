@@ -41,9 +41,9 @@ export function ProjectProductsSetup({
     both: gt`Both`,
     other: gt`Something else, like a library, tool or server`,
   };
-  const selected =
-    picked ?? choice ?? (setup.suggestedProducts === "other" ? undefined : setup.suggestedProducts);
-  const app = choice ?? setup.suggestedProducts;
+  const suggestion = setup.suggestedProducts === "other" ? null : setup.suggestedProducts;
+  const selected = picked ?? choice ?? suggestion;
+  const app = choice ?? suggestion;
   const phoneBound =
     roster.projectProducts?.phones.length ||
     setup.mobileVerifierBindings?.some(
@@ -118,8 +118,8 @@ export function ProjectProductsSetup({
   return (
     <fieldset disabled={status === "saving"} className="flex flex-wrap items-center gap-2">
       <legend>{gt`What does this project make?`}</legend>
-      {!choice && setup.suggestedProducts && (
-        <p className="basis-full">{gt`Suggested from your project: ${{ product: labels[setup.suggestedProducts] }}`}</p>
+      {!choice && suggestion && (
+        <p className="basis-full">{gt`Suggested from your project: ${{ product: labels[suggestion] }}`}</p>
       )}
       {(["web", "phone", "both", "other"] as const).map((value) => (
         <label key={value} className="flex items-center gap-1">
