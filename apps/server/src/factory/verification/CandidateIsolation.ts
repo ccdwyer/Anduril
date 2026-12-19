@@ -252,15 +252,24 @@ function managedTool(owner: string, checkout: string, cwd: string, name: string,
       `Cannot read the project’s version pin for ${name}. Check the tool configuration files in the checkout.`,
     );
   }
-  const installed = tools
-    .flatMap((tool) => NodeFS.globSync(manager + "/" + tool + "/*/bin/" + name, { cwd: owner }))
-    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  if (pin === "latest" || pin === "system") pin = undefined;
+  const evenNode = tools[0] === "node" && (pin === "lts" || pin === "lts/*");
   const version = pin?.replace(/^v(?=\d)/, "");
-  const match = installed.find((file) => {
-    const v = NodePath.basename(NodePath.dirname(NodePath.dirname(file))).replace(/^v(?=\d)/, "");
-    return !version || v === version || v.startsWith(version + ".");
-  });
-  if (match) return NodePath.join(owner, match);
+  const match = tools
+    .flatMap((tool) => NodeFS.globSync(manager + "/" + tool + "/*/bin/" + name, { cwd: owner }))
+    .map((file) => ({
+      file,
+      installed: NodePath.basename(NodePath.dirname(NodePath.dirname(file))).replace(
+        /^v(?=\d)/,
+        "",
+      ),
+    }))
+    .filter(({ installed }) => {
+      if (evenNode) return Number(installed.split(".")[0]) % 2 === 0;
+      return !version || installed === version || installed.startsWith(version + ".");
+    })
+    .sort((a, b) => b.installed.localeCompare(a.installed, undefined, { numeric: true }))[0];
+  if (match) return NodePath.join(owner, match.file);
   if (pin)
     throw isolationError(
       `Install ${tools[0]} ${pin.slice(0, 64)} on the verification worker to run ${name}. The project's pinned version is unavailable.`,
@@ -307,9 +316,10 @@ function prepareCommand({
     dir ? [NodeFS.existsSync(dir) ? NodeFS.realpathSync(dir) : NodePath.resolve(dir)] : [],
   );
   const contains = (a: string, b: string) => a === "/" || b === a || b.startsWith(a + "/");
-  const addToolFolder = (dir: string) => {
+  const addToolFolder = (dir: string, canonical = false) => {
     const real = NodeFS.realpathSync(dir);
     if (
+      (canonical && real !== dir) ||
       contains(real, owner) ||
       privateRoots.some((root) => contains(real, root) || contains(root, real)) ||
       !NodeFS.statSync(real).isDirectory()
@@ -374,7 +384,8 @@ function prepareCommand({
     files.add(file);
     files.add(real);
     const pkg = real.match(/^(.+\/node_modules\/(?:npm|pnpm|corepack|yarn|vite))\//)?.[1];
-    if (pkg && !contains(owner, real)) addToolFolder(pkg);
+    // The resolved package root must still name the same package when mounted.
+    if (pkg) addToolFolder(pkg, true);
     const bin = NodePath.dirname(real);
     if (NodePath.basename(bin) === "bin" && !bin.startsWith("/usr/") && bin !== "/bin") {
       const prefix = NodePath.dirname(bin);
