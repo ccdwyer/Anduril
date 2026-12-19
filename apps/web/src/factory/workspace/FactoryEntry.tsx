@@ -1127,6 +1127,20 @@ function ProjectSetup({
     !pendingOwnership &&
     remaining.find((item) => !item.responsible && !item.waiting && item.needs !== false);
   const guided = simplified && !!nextStep;
+  const activatedStep = useRef<HTMLElement | null>(null);
+  const nextId = nextStep ? nextStep.id : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A completed step hides its focused button. Keep Tab inside the guide unless the user moved away.
+  useEffect(() => {
+    const previous = activatedStep.current;
+    if (!previous || previous.id === nextId) return;
+    activatedStep.current = null;
+    if (
+      panel.current?.open &&
+      (document.activeElement === document.body || previous.contains(document.activeElement))
+    ) {
+      panel.current.querySelector<HTMLElement>(guided ? "h3" : "summary")?.focus();
+    }
+  }, [nextId, guided]);
   const manages = owner || globalOperator;
   const startable =
     !manages &&
@@ -1207,7 +1221,13 @@ function ProjectSetup({
       </summary>
       {guideOwner && nextStep && (
         <div className="clear-both flex items-center justify-between gap-2 pt-2">
-          {guided ? <h3 className="text-sm font-semibold">{nextStep.label}</h3> : <span />}
+          {guided ? (
+            <h3 tabIndex={-1} className="text-sm font-semibold">
+              {nextStep.label}
+            </h3>
+          ) : (
+            <span />
+          )}
           <Button
             size="xs"
             variant="ghost"
@@ -1237,6 +1257,10 @@ function ProjectSetup({
             <div
               key={label}
               id={id}
+              onKeyDownCapture={(event) => {
+                if (guided && (event.key === "Enter" || event.key === " "))
+                  activatedStep.current = event.currentTarget;
+              }}
               className={
                 guided
                   ? item === nextStep

@@ -30,7 +30,7 @@ import { useRefetchOnRequestActivity } from "./useRefetchOnRequestActivity";
 import {
   admissionGuidance,
   approvalGuidance,
-  runProgress,
+  chatProgress,
   stoppedRunGuidance,
   verifierFix,
 } from "./WorkItemQueuePanel";
@@ -289,7 +289,7 @@ export function ChatIntake(props: ChatIntakeProps) {
           </>
         ),
       };
-    const progress = runProgress(ticket, gt, rosterName);
+    const progress = chatProgress(ticket, gt, rosterName);
     const unlinked = !item.workflowRunId && !operation?.runId;
     const issue =
       operation?.intake &&
