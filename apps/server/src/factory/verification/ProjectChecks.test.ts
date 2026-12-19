@@ -61,7 +61,8 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
         return git("rev-parse", "HEAD");
       };
       git("init", "-q");
-      write("package.json", encode({ scripts: { test: "exit 1" } }));
+      const failingCommand = 'node -e "process.exit(1)"';
+      write("package.json", encode({ scripts: { test: failingCommand } }));
       const base = commit();
       const run = (head: string, limits?: { timeoutMs?: number; outputBytes?: number }) =>
         runProjectCheck(scratch, repo, base, { script: "test", head }, limits);
@@ -111,13 +112,77 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
         repo,
         base,
         { script: "test", head },
-        { requiredCommand: "exit 1" },
+        { requiredCommand: failingCommand },
       );
       assert.equal(required.status, "failed", "A candidate cannot replace the base command");
       assert.include(required.changed, "package.json");
       assert.include(required.changed, "package-lock.json");
       assert.include(required.changed, "run.test.cjs");
       assert.include(required.changed, "vitest.config.ts");
+      const requiredAt = (candidate: string) =>
+        runProjectCheck(
+          scratch,
+          repo,
+          base,
+          { script: "test", head: candidate },
+          { requiredCommand: failingCommand },
+        );
+      write("pass.sh", "#!/bin/sh\nexit 0\n");
+      NodeFS.chmodSync(NodePath.join(repo, "pass.sh"), 0o755);
+      write("ok.cjs", "if (process.env.npm_lifecycle_event) process.exit(0)");
+      NodeFS.mkdirSync(NodePath.join(repo, "w"));
+      write("w/package.json", encode({ name: "w", version: "1.0.0", scripts: { test: "exit 0" } }));
+      write("package.json", encode({ scripts: { test: failingCommand }, workspaces: ["w"] }));
+      write(
+        "package-lock.json",
+        encode({
+          lockfileVersion: 3,
+          packages: {
+            "": { workspaces: ["w"] },
+            w: { version: "1.0.0" },
+            "node_modules/w": { resolved: "w", link: true },
+          },
+        }),
+      );
+      for (const setting of [
+        "script-shell=./pass.sh",
+        "node-options=--require ./ok.cjs",
+        "workspace=w",
+      ]) {
+        write(".npmrc", setting);
+        const checked = yield* requiredAt(commit());
+        assert.equal(checked.status, "failed", setting + " " + encode(checked));
+        assert.include(checked.log, failingCommand);
+      }
+      for (let i = 0; i < 24; i++) write("a" + i + ".test.js", "");
+      write("package.json", encode({ scripts: { test: "exit 0" }, dependencies: { w: "file:w" } }));
+      write(
+        "package-lock.json",
+        encode({
+          lockfileVersion: 3,
+          packages: {
+            "": { dependencies: { w: "file:w" } },
+            w: { version: "1.0.0" },
+            "node_modules/w": { resolved: "w", link: true },
+          },
+        }),
+      );
+      write(
+        "run.test.cjs",
+        "require('node:assert').equal(require('./node_modules/w/package.json').version,'1.0.0')",
+      );
+      const dependency = yield* runProjectCheck(
+        scratch,
+        repo,
+        head,
+        { script: "test", head: commit() },
+        { requiredCommand: "node run.test.cjs" },
+      );
+      assert.equal(dependency.status, "passed", encode(dependency));
+      assert.lengthOf(dependency.changed, 20);
+      assert.equal(dependency.changedCount, 28);
+      assert.includeMembers(dependency.changed, ["package.json", "package-lock.json", ".npmrc"]);
+      git("restore", "--source=" + head, "--", ".");
       const frozen = (candidate: string, timeoutMs?: number) =>
         runProjectCheck(
           scratch,

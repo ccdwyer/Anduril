@@ -457,6 +457,7 @@ export const ProjectJudgment = Schema.Struct({
       command: Schema.String,
       status: ProjectCheck.fields.status,
       changed: Schema.Array(Schema.String),
+      changedCount: Schema.Int,
     }),
   ),
   confirmed: Schema.optionalKey(Schema.Struct({ actor: Schema.String, atMs: Schema.Number })),

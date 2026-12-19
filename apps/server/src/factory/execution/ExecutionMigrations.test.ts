@@ -19,6 +19,37 @@ import {
 } from "./ExecutionMigrations.ts";
 
 describe("ExecutionMigrations", () => {
+  it.effect("upgrades 33 without converting existing checks, jobs or admitted requests", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryExecutionMigrations();
+      yield* sql`DROP TABLE factory_project_admissions`;
+      yield* sql`DROP TABLE factory_project_results`;
+      yield* sql`DROP TABLE factory_project_judgments`;
+      yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id=34`;
+      yield* sql`INSERT INTO factory_execution_correlations
+        (correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms)
+        VALUES ('corr','project','request','admitted',1000,1000)`;
+      yield* sql`INSERT INTO factory_candidate_jobs(candidate_id,intent_revision) VALUES ('candidate',1)`;
+      yield* sql`INSERT INTO factory_project_checks(candidate_id,script,command,head,status)
+        VALUES ('candidate','test','npm test','head','passed')`;
+      const rows = Effect.gen(function* () {
+        return [
+          yield* sql`SELECT * FROM factory_execution_correlations`,
+          yield* sql`SELECT * FROM factory_candidate_jobs`,
+          yield* sql`SELECT * FROM factory_project_checks`,
+        ];
+      });
+      const before = yield* rows;
+      assert.deepEqual(yield* runFactoryExecutionMigrations(), [[34, "ProjectJudgment"]]);
+      assert.deepEqual(yield* rows, before);
+      assert.isEmpty(yield* sql`SELECT * FROM factory_project_admissions`);
+      assert.isEmpty(yield* sql`SELECT * FROM factory_project_results`);
+      yield* sql`PRAGMA query_only=ON`;
+      assert.deepEqual(yield* runFactoryExecutionMigrations(), []);
+      assert.deepEqual(yield* rows, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect("opens a fresh home and upgrades the same schema from 32", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

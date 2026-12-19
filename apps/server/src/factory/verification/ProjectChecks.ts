@@ -40,6 +40,73 @@ interface Job {
 const related =
   /(^|\/)(__tests__|tests?|specs?|e2e|cypress|__snapshots__)\/|(^|\/)(package-lock\.json|npm-shrinkwrap\.json|\.npmrc|\.eslintrc.*|tsconfig.*\.json|(?:jest|vitest|vite|playwright|eslint|cypress|babel)\.config\..+)$|\.(test|spec|snap)(\.|$)/i;
 
+const dependencyFields = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+  "peerDependenciesMeta",
+  "overrides",
+];
+
+// npm reads configuration during both installation and execution. Only dependency choices
+// belong to the candidate. Never write through a link in the disposable checkout.
+const prepareRequiredCheck = Effect.fn("ProjectChecks.prepareRequired")(function* (
+  repo: string,
+  base: string,
+  copy: string,
+  changed: readonly string[],
+) {
+  const manifest = decodePackage(
+    yield* runGitChecked(repo, ["cat-file", "blob", base + ":package.json"], "read base package"),
+  );
+  const configs = new Set([".npmrc", ...changed.filter((name) => /(^|\/)\.npmrc$/i.test(name))]);
+  for (const name of configs) {
+    const entry = yield* runGitChecked(
+      repo,
+      ["--literal-pathspecs", "ls-tree", base, "--", name],
+      "inspect npm configuration",
+    );
+    if (entry && !/^100(?:644|755) blob /.test(entry))
+      return yield* Effect.fail("snapshot" as const);
+    const contents = entry
+      ? yield* runGitChecked(
+          repo,
+          ["cat-file", "blob", base + ":" + name],
+          "read npm configuration",
+        )
+      : undefined;
+    yield* Effect.tryPromise({
+      try: async () => {
+        const file = NodePath.join(copy, name);
+        const parent = NodePath.dirname(file);
+        if (!parent.startsWith(copy + NodePath.sep) && parent !== copy)
+          throw new Error("Invalid config path");
+        const real = await NodeFSP.realpath(parent).catch(() => null);
+        if (real === null && contents === undefined) return;
+        if (real !== parent) throw new Error("Invalid config folder");
+        await NodeFSP.rm(file, { force: true });
+        if (contents !== undefined) await NodeFSP.writeFile(file, contents, { flag: "wx" });
+      },
+      catch: () => "snapshot" as const,
+    });
+  }
+  yield* Effect.tryPromise({
+    try: async () => {
+      const file = NodePath.join(copy, "package.json");
+      if (!(await NodeFSP.lstat(file)).isFile()) throw new Error("Missing package manifest");
+      const candidate = decodePackage(await NodeFSP.readFile(file, "utf8"));
+      const pkg = { ...manifest };
+      for (const field of dependencyFields) {
+        if (Object.hasOwn(candidate, field)) pkg[field] = candidate[field];
+        else delete pkg[field];
+      }
+      await NodeFSP.writeFile(file, encode(pkg));
+    },
+    catch: () => "snapshot" as const,
+  });
+});
+
 export const runProjectCheck = Effect.fn("ProjectChecks.run")(
   function* (
     root: string | undefined,
@@ -52,7 +119,7 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
       outputBytes = WEB_BUILD_OUTPUT_BYTES,
     }: { requiredCommand?: string; timeoutMs?: number; outputBytes?: number } = {},
   ) {
-    const empty = { log: "", changed: [] as string[] };
+    const empty = { log: "", changed: [] as string[], changedCount: 0 };
     if (!/^[a-f0-9]{40,64}$/.test(head) || !/^[a-f0-9]{40,64}$/.test(base))
       return { ...empty, status: "snapshot" as const };
     const paths = yield* runGitChecked(
@@ -69,14 +136,17 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     const changed = paths.split("\0").filter((name) => related.test(name));
     if (requiredCommand !== undefined) {
       // Keep the lock and lifecycle changes visible even if a large diff fills the filename list.
+      changed.unshift(...changed.filter((name) => /(^|\/)\.npmrc$/i.test(name)));
       if (changed.includes("package-lock.json")) changed.unshift("package-lock.json");
       if ([script, "pre" + script, "post" + script].some((key) => scripts[key] !== original[key]))
         changed.unshift("package.json");
     } else if (encode(scripts) !== encode(original)) changed.unshift("package.json");
+    const unique = [...new Set(changed)];
     const result = (status: ProjectCheck["status"], log = "") => ({
       status,
       log,
-      changed: [...new Set(changed.slice(0, 20).map((p) => p.slice(0, 240)))],
+      changed: unique.slice(0, 20).map((p) => p.slice(0, 240)),
+      changedCount: unique.length,
     });
     if (!present(scripts, script)) return result("missing");
     if (
@@ -87,20 +157,9 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     if (!(yield* Effect.promise(isolationAvailable))) return result("isolation");
     const copy = yield* snapshotCandidate(repo, head, root).pipe(Effect.orElseSucceed(() => null));
     if (!copy) return result("snapshot");
+    if (requiredCommand !== undefined) yield* prepareRequiredCheck(repo, base, copy, unique);
     const failure = yield* restoreWebDependencies(copy);
     if (failure) return result(/tool|PATH|install Node/i.test(failure.detail) ? "tool" : "restore");
-    if (requiredCommand !== undefined) {
-      // Run the admitted scripts (including hooks and nested npm scripts) with the candidate's dependencies.
-      yield* Effect.tryPromise({
-        try: async () => {
-          const file = NodePath.join(copy, "package.json");
-          if (!(await NodeFSP.lstat(file)).isFile()) throw new Error("Missing package manifest");
-          const pkg = decodePackage(await NodeFSP.readFile(file, "utf8"));
-          await NodeFSP.writeFile(file, encode({ ...pkg, scripts: original }));
-        },
-        catch: () => "snapshot" as const,
-      });
-    }
     const output = yield* Effect.tryPromise({
       try: (signal) =>
         runIsolated(
@@ -139,7 +198,12 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     );
   },
   Effect.scoped,
-  Effect.orElseSucceed(() => ({ status: "snapshot" as const, changed: [], log: "" })),
+  Effect.orElseSucceed(() => ({
+    status: "snapshot" as const,
+    changed: [],
+    changedCount: 0,
+    log: "",
+  })),
 );
 
 export const readChecks = Effect.fn("ProjectChecks.read")(

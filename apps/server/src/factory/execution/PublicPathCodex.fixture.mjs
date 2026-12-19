@@ -207,6 +207,13 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         if (cache && NodeFS.lstatSync(cache, { throwIfNoEntry: false })?.isSymbolicLink())
           NodeFS.unlinkSync(cache);
         const original = NodeFS.readFileSync(page, "utf8");
+        const removeScript = original.startsWith("// remove test script");
+        if (removeScript) {
+          const file = NodePath.join(cwd, "package.json");
+          const pkg = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+          delete pkg.scripts.test;
+          NodeFS.writeFileSync(file, JSON.stringify(pkg));
+        }
         if (input.ticketId) {
           if (input.ticketId === "B" && !original.includes("Secure checkout"))
             throw Error("Missing prerequisite");
@@ -242,6 +249,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
             "Add checkout banner",
             "--",
             NodePath.basename(page),
+            ...(removeScript ? ["package.json"] : []),
             ...(process.env.FIXTURE_TOUCH_MOBILE === "1" ? [mobile] : []),
           ],
           { cwd },

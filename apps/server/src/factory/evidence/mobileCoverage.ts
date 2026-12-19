@@ -228,3 +228,18 @@ export const mobileCoverage = Effect.fn("mobileCoverage")(function* (
     notes: [...notes].filter(([platform]) => !required.has(platform)).map(([, note]) => note),
   };
 });
+
+// With no file filter, every bound phone app needs coverage, including bindings awaiting review.
+export const projectCheckConflict = Effect.fn("mobileCoverage.projectCheckConflict")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+) {
+  const { required } = yield* mobileCoverage(sql, projectId, []);
+  if (!required.length) return;
+  const platforms = required.map(({ platform }) => names[platform]).join(" and ");
+  return (
+    "Choose Phone app or Both in project setup, or turn off " +
+    platforms +
+    " verification before choosing project checks only."
+  );
+});

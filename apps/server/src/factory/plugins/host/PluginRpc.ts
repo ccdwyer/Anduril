@@ -1,3 +1,4 @@
+import { projectCheckConflict } from "../../evidence/mobileCoverage.ts";
 import { offeredScripts } from "../../execution/ProjectCheckSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
@@ -724,6 +725,21 @@ const make = Effect.gen(function* () {
             message:
               "Only a project owner can choose what this project makes. Refresh and try again.",
           });
+        if (input.config.choice === "other") {
+          const conflict = yield* projectCheckConflict(sqlOpt.value, input.projectId).pipe(
+            Effect.catchTags({
+              SqlError: () =>
+                Effect.fail(
+                  new FactoryPluginError({
+                    reason: "store",
+                    message: "Could not read phone verification settings.",
+                  }),
+                ),
+            }),
+          );
+          if (conflict)
+            return yield* new FactoryPluginError({ reason: "invalid_config", message: conflict });
+        }
       }
       if (
         offered &&

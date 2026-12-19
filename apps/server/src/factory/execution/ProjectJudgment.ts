@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { projectCheckConflict } from "../evidence/mobileCoverage.ts";
 import { present, scriptsAt } from "./ProjectCheckSettings.ts";
 import { resolveWorktreeBase, runGitChecked } from "./WorktreeSessionCoordinator.ts";
 import type { CandidateManifestRecord } from "./ExecutionLedgerStore.ts";
@@ -67,6 +68,9 @@ export const admitProjectChecks = Effect.fn("ProjectJudgment.admit")(
     const [prior] = yield* sql`SELECT 1 FROM factory_work_items WHERE request_id=${request}
       UNION ALL SELECT 1 FROM factory_execution_correlations WHERE request_id=${request} LIMIT 1`;
     if (prior) return false;
+    const conflict = yield* projectCheckConflict(sql, project);
+    if (conflict)
+      return yield* new FactoryIntakeError({ reason: "invalid_input", message: conflict });
     const selectedScripts = yield* sql<{
       script: string;
     }>`SELECT j.key AS script FROM factory_plugin_project_bindings b,json_each(b.config_json) j
