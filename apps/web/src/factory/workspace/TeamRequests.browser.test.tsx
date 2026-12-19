@@ -391,3 +391,57 @@ it("offers a fresh review for only the assignments known never to have started",
   expect(page.getByLabelText("Task for Store").query()).toBeNull();
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  {
+    locale: "en",
+    open: "Team request",
+    progress: "Progress",
+    time: "Last checked 2m ago",
+    refused: /The agent did not start/,
+    failed: /link the computer again/,
+  },
+  {
+    locale: "es",
+    open: "Solicitud de equipo",
+    progress: "Progreso",
+    time: "Última comprobación hace 2 min",
+    refused: /El agente no se inició/,
+    failed: /vuelve a vincular el equipo/,
+  },
+])(
+  "shows relative check times, guidance and stored plain text in $locale",
+  async ({ locale, open, progress, time, refused, failed }) => {
+    const agent = request.children[0]!;
+    const at = "2026-12-19T08:30:00.000Z";
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at) + 120_000);
+    const send = vi
+      .fn<typeof teamRequest>()
+      .mockResolvedValueOnce({ catalog })
+      .mockResolvedValueOnce({
+        requests: [
+          {
+            ...request,
+            children: [
+              { ...agent, status: "unknown", notice: { code: "last-checked", at } },
+              {
+                ...agent,
+                key: "refused",
+                status: "not-started",
+                notice: { code: "launch-refused" },
+              },
+              { ...agent, key: "lost", status: "failed", notice: { code: "check-failed" } },
+              { ...agent, key: "old", status: "failed", result: "Previous failure details" },
+            ],
+          },
+        ],
+      });
+    await using screen = await render(<TeamRequests {...owner} request={send} />, { locale });
+    await screen.getByRole("button", { name: open }).click();
+    await button(progress).click();
+    await expect.element(page.getByText(time)).toBeVisible();
+    await expect.element(page.getByText(refused)).toBeVisible();
+    await expect.element(page.getByText(failed)).toBeVisible();
+    await expect.element(page.getByText("Previous failure details")).toBeVisible();
+  },
+);

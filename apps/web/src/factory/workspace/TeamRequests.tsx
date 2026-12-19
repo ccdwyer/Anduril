@@ -25,6 +25,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { randomUUID } from "../../lib/utils";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import {
@@ -598,6 +599,16 @@ function watching(agent: Agent) {
   return activeAgent(agent) || agent.status === "unknown";
 }
 
+function TeamNotice({ notice }: { notice: NonNullable<Agent["notice"]> }) {
+  const gt = useGT();
+  const relative = useRelativeTimeState(notice.code === "last-checked" ? notice.at : null);
+  if (notice.code === "launch-refused")
+    return gt`The agent did not start. Check the project and send a new request.`;
+  if (notice.code === "check-failed")
+    return gt`Could not check this request. Check access and link the computer again. The agent may still be running.`;
+  return relative.status === "relative" ? gt`Last checked ${{ time: relative.label }}` : null;
+}
+
 function Progress({
   environmentId,
   projectId,
@@ -658,8 +669,10 @@ function Progress({
                   </span>
                 </div>
                 <p>{agent.task}</p>
-                {agent.result && (
-                  <p className="whitespace-pre-wrap text-muted-foreground">{agent.result}</p>
+                {(agent.notice || agent.result) && (
+                  <p className="whitespace-pre-wrap text-muted-foreground">
+                    {agent.notice ? <TeamNotice notice={agent.notice} /> : agent.result}
+                  </p>
                 )}
                 {agent.threadId &&
                   (environmentId === agent.environmentId ? (
