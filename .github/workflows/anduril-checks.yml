@@ -164,7 +164,7 @@ jobs:
   # it from a green run with `node scripts/anduril/shard-weights.ts <run id>`.
   # The test files take about 73 minutes on a runner, so twelve shards get about 6 each.
   # Files too long for one shard (SPLIT_FILES in scripts/anduril/test-skips.ts) run
-  # in parts instead, split by test.
+  # in six parts of 13–14 expanded cases each (about six minutes before setup).
   test_server:
     name: Server tests ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -186,9 +186,12 @@ jobs:
           - { name: "10", args: "--shard 10/12" }
           - { name: "11", args: "--shard 11/12" }
           - { name: "12", args: "--shard 12/12" }
-          - { name: "split 1", args: "--part 1/3" }
-          - { name: "split 2", args: "--part 2/3" }
-          - { name: "split 3", args: "--part 3/3" }
+          - { name: "split 1", args: "--part 1/6" }
+          - { name: "split 2", args: "--part 2/6" }
+          - { name: "split 3", args: "--part 3/6" }
+          - { name: "split 4", args: "--part 4/6" }
+          - { name: "split 5", args: "--part 5/6" }
+          - { name: "split 6", args: "--part 6/6" }
     steps:
       - &checkout-source
         name: Checkout
