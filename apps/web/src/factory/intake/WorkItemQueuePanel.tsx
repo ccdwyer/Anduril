@@ -23,6 +23,7 @@ type Translate = ReturnType<typeof useGT>;
 
 export interface WorkItemQueuePanelProps {
   readonly projectId: ProjectId;
+  readonly reviewRequestId?: string;
   readonly serverOffsetMs?: number;
   readonly workItems: ReadonlyArray<FactoryWorkItem>;
   readonly operations?: ReadonlyArray<FactoryWorkItemOperation>;
@@ -245,6 +246,17 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
     default:
       return null;
   }
+}
+
+// Chat also shows the candidate review. Its checks can finish between queue polls.
+export function chatProgress(
+  ticket: Ticket | undefined,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  return ticket?.reason === "checking" || ticket?.reason === "verified"
+    ? gt`See Review build for the latest check results.`
+    : runProgress(ticket, gt, name);
 }
 
 export function runProgress(
@@ -586,7 +598,11 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
       item: ticket.item,
       operation: ticket.operation,
       dispatchRun: ticket.item.workflowRunId ?? budgetStarterId(ticket),
-      guidance: stoppedRunGuidance(ticket, gt) ?? runProgress(ticket, gt),
+      guidance:
+        stoppedRunGuidance(ticket, gt) ??
+        (ticket.item.requestId === props.reviewRequestId
+          ? chatProgress(ticket, gt)
+          : runProgress(ticket, gt)),
     }));
   const unlinked = matching.filter(
     ({ dispatchRun, operation }) => !dispatchRun && !operation?.runId,

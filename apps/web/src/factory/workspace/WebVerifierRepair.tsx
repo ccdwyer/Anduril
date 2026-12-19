@@ -19,7 +19,7 @@ type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 interface Props {
   environmentId: EnvironmentId;
   setup: Setup;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }
 
 const isWebPreset = Schema.is(WebVerifierPresetConfig);
@@ -69,9 +69,9 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
   const binding = query.data?.bindings.find(
     (b) => b.projectId === projectId && b.pluginName === plugin?.name,
   );
-  function reload() {
+  function reload(saved?: boolean) {
     query.refresh();
-    refresh();
+    refresh(saved);
   }
   if (query.error || !binding || !plugin || binding.updatedAtMs !== setup.webBindingUpdatedAtMs)
     return query.isPending ? (
@@ -79,7 +79,7 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
     ) : (
       <>
         {gt`Could not check the web preset. Refresh or contact the server administrator.`}
-        <Button size="xs" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+        <Button size="xs" variant="outline" onClick={() => reload()}>{gt`Refresh`}</Button>
       </>
     );
 
@@ -114,19 +114,22 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
         config,
       });
       const saved = AsyncResult.isSuccess(result) && result.value.binding;
-      setStatus(
+      if (
         saved &&
-          saved.projectId === projectId &&
-          saved.pluginName === binding.pluginName &&
-          saved.enabled &&
-          saved.updatedAtMs > binding.updatedAtMs
-          ? "saved"
-          : "failed",
-      );
+        saved.projectId === projectId &&
+        saved.pluginName === binding.pluginName &&
+        saved.enabled &&
+        saved.updatedAtMs > binding.updatedAtMs
+      ) {
+        setStatus("saved");
+        reload(true);
+        return;
+      }
     } catch {
-      setStatus("failed");
+      // The write may still have landed.
     }
-    reload();
+    setStatus("failed");
+    reload(false);
   };
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">

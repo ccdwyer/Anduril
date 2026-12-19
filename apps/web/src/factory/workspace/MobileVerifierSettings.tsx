@@ -29,7 +29,7 @@ export function MobileVerifierSettings({
   platform: Platform;
   hold: Exclude<Hold, "server" | "unavailable"> | null;
   suggest?: boolean;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -51,9 +51,9 @@ export function MobileVerifierSettings({
   const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
-  const reload = () => {
+  const reload = (saved?: boolean) => {
     query.refresh();
-    refresh();
+    refresh(saved);
   };
   if (query.error || !query.data)
     return query.isPending ? (
@@ -61,7 +61,7 @@ export function MobileVerifierSettings({
     ) : (
       <>
         {gt`Could not check the ${{ platform: name }} settings. Refresh or contact the server administrator.`}
-        <Button size="xs" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+        <Button size="xs" variant="outline" onClick={() => reload()}>{gt`Refresh`}</Button>
       </>
     );
   const binding = query.data.bindings.find(
@@ -241,14 +241,14 @@ export function MobileVerifierSettings({
         setEdits({});
         setStatus("idle");
         setMode("view");
-        reload();
+        reload(true);
         return;
       }
     } catch {
       // Reported below; the write may still have landed, so the refresh shows what is saved.
     }
     setStatus("failed");
-    reload();
+    reload(false);
   };
   const cancel = () => {
     setEdits({});

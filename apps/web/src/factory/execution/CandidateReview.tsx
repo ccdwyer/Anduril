@@ -54,6 +54,7 @@ interface CandidateReviewProps {
   requestId: FactoryRequestId;
   drawer: DecisionRecordDrawerProps;
   evidence: ReactNode;
+  building: boolean;
   canOpen: boolean;
   canDeliverFor: (role: "owner" | "gate_approver") => boolean;
   isOwner: boolean;
@@ -93,6 +94,7 @@ export function CandidateReview({
   requestId,
   drawer,
   evidence,
+  building,
   canOpen,
   canDeliverFor,
   isOwner,
@@ -283,6 +285,8 @@ export function CandidateReview({
                 {gt`Owner`} · <bdi>{pmName}</bdi>
                 {candidates.error ? <p>{candidates.error}</p> : null}
               </div>
+            ) : building ? (
+              gt`The build is still running. Check results will appear here when they are ready.`
             ) : (
               (runs.error ?? candidates.error ?? gt`Waiting for a build for this request.`)
             ))}

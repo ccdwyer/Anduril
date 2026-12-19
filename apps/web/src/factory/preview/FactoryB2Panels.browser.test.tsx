@@ -847,7 +847,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         },
       ],
     };
-    const panel = (request = requestId, project = projectId, run = runId) => (
+    const panel = (request = requestId, project = projectId, run = runId, reviewOpen = true) => (
       <FactoryB2Panels
         environmentId={EnvironmentId.make("env")}
         requestId={request}
@@ -855,7 +855,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         projectId={project}
         activeThreadId={ThreadId.make(request)}
         composerConnection={null}
-        reviewOpen
+        reviewOpen={reviewOpen}
       />
     );
     const report = (accepted: boolean, buildId: string) => {
@@ -1017,6 +1017,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
     fixture.report = report(true, "current");
+    fixture.correlation = null;
+    await screen.rerender(panel(requestId, projectId, runId, false));
+    expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
     const identity = { requestId, projectId, correlationId: "corr" };
     fixture.correlation = {
       correlation: { ...identity, interpretedRunId: runId, intentRevision: 2 },
@@ -1035,6 +1038,10 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       },
       verification: { status: "verified" },
     };
+    fixture.candidate = { ...candidate, verification: { status: "pending" } };
+    await screen.rerender(panel());
+    expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
+    expect(approve.query()).toBeNull();
     fixture.candidate = candidate;
     await screen.rerender(panel());
     await expect.element(approve).toBeVisible();
@@ -1233,11 +1240,16 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.previews = { cards: [preview] };
     for (const change of [
       { ...candidate, verification: { status: "blocked" } },
+      { ...candidate, verification: { status: "failed" } },
       { ...candidate, manifest: { ...candidate.manifest, attemptId: "replacement" } },
       { ...candidate, manifest: { ...candidate.manifest, buildId: "replacement" } },
     ]) {
       fixture.candidate = change;
       await screen.rerender(panel());
+      expect(screen.getByTestId("verdict-suite-accounting").element().textContent).toContain(
+        "Passed: 0",
+      );
+      expect(screen.getByTestId("verdict-badge-checkout").element().textContent).not.toBe("pass");
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
       expect(acceptance.element().textContent).toContain("Run not accepted");
@@ -1532,6 +1544,31 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         },
       ],
     };
+    fixture.correlation = {
+      correlation: {
+        requestId,
+        projectId: "project",
+        interpretedRunId: runId,
+        correlationId: "corr",
+        intentRevision: 0,
+      },
+    };
+    fixture.candidate = {
+      manifest: {
+        requestId,
+        projectId: "project",
+        runId,
+        correlationId: "corr",
+        headSha: "head",
+        buildId: "build",
+        status: "committed",
+      },
+      verification: { status: "failed" },
+    };
+    fixture.access = {
+      members: [{ actorId: "owner", projectId: "project", roles: ["owner"] }],
+      readiness: { actorId: "owner", projectId: "project", actions: { deliverPr: "allowed" } },
+    };
     // The first owner of a fresh install holds the owner role without being a global operator.
     for (const [roles, mayDecide] of [
       [["owner"], true],
@@ -1551,7 +1588,11 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await expect.element(screen.getByTestId(`decision-item-${decisionId}`)).toBeVisible();
       if (mayDecide) {
         await expect
-          .element(screen.getByText("Open Review build to approve or reject this revision."))
+          .element(
+            screen.getByText(
+              "Checks failed. Open Review build to see what failed or reject this build.",
+            ),
+          )
           .toBeVisible();
         expect(screen.container.textContent).not.toContain("Read only");
       } else {

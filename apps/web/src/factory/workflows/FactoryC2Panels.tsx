@@ -184,6 +184,7 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
       {loadingQueue && <p role="status" className="text-xs">{gt`Loading history…`}</p>}
       {canRead && !intakeUnavailable && !loadingQueue && (
         <WorkItemQueuePanel
+          reviewRequestId={requestId}
           key={`queue:${actorKey}`}
           projectId={projectId}
           serverOffsetMs={toServerClock(environmentId, 0)}

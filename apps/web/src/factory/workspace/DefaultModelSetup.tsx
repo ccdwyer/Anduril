@@ -35,7 +35,7 @@ export function DefaultModelSetup({
   environmentId: EnvironmentId;
   setup: Setup;
   owner: boolean;
-  refresh: () => void;
+  refresh: (saved?: boolean) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -90,7 +90,7 @@ export function DefaultModelSetup({
       setPicked(null);
       setPickedEffort(null);
     }
-    refresh();
+    refresh(saved);
   };
 
   const families = [...new Set(choices.map((choice) => choice.providerFamily))];
@@ -126,7 +126,7 @@ export function DefaultModelSetup({
           <Button size="sm" render={<Link to="/welcome" hash={`agents:${environmentId}`} />}>
             {gt`Set up an agent`}
           </Button>
-          <Button size="xs" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
+          <Button size="xs" variant="outline" onClick={() => refresh()}>{gt`Refresh`}</Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
