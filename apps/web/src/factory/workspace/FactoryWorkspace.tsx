@@ -370,16 +370,6 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               {gt`Invite a teammate`}
             </Link>
           )}
-          {section === "board" && ready && canOperate && actorId && (
-            <Suspense fallback={null}>
-              <TeamRequests
-                key={JSON.stringify([environmentId, projectId, actorId])}
-                actorId={actorId}
-                environmentId={environmentId}
-                projectId={projectId}
-              />
-            </Suspense>
-          )}
           {section === "board" && current && (
             <div
               id={startRequestId}
@@ -498,18 +488,32 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                 onOpenChat={openChat}
               />
             ) : section === "team" && access.data?.principal ? (
-              <TeamPanel
-                key={JSON.stringify([environmentId, projectId, access.data.principal.actorId])}
-                environmentId={environmentId}
-                projectId={projectId}
-                actorId={access.data.principal.actorId}
-                operatorProjectTitle={
-                  access.data.principal.globalOperator ? current.title : undefined
-                }
-                roles={roles}
-                onInspect={inspect}
-                onOpenChat={openChat}
-              />
+              <>
+                <div className="px-3 pt-3">
+                  {actorId && (
+                    <Suspense fallback={null}>
+                      <TeamRequests
+                        key={JSON.stringify([environmentId, projectId, actorId])}
+                        actorId={actorId}
+                        environmentId={environmentId}
+                        projectId={projectId}
+                      />
+                    </Suspense>
+                  )}
+                </div>
+                <TeamPanel
+                  key={JSON.stringify([environmentId, projectId, access.data.principal.actorId])}
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  actorId={access.data.principal.actorId}
+                  operatorProjectTitle={
+                    access.data.principal.globalOperator ? current.title : undefined
+                  }
+                  roles={roles}
+                  onInspect={inspect}
+                  onOpenChat={openChat}
+                />
+              </>
             ) : section === "connections" ? (
               <ConnectionsPanel environmentId={environmentId} projectId={projectId} />
             ) : section === "lessons" && owner ? (

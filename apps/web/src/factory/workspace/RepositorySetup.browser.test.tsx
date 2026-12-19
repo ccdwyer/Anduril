@@ -75,11 +75,11 @@ function prepare() {
   );
 }
 
-it("explains how to add a local build without GitHub", async () => {
+it("does not promise local delivery for an unconfirmed folder", async () => {
   prepare();
   state.setup = { ...state.setup, repo: "" };
   await using screen = await render(<RepositorySetup {...props} />);
-  expect(screen.container.textContent).toContain("Add to my project");
+  expect(screen.container.textContent).not.toContain("Add to my project");
 });
 
 it("needs one owner action with no typing to confirm a detected repository", async () => {

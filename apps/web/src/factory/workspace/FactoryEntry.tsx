@@ -142,6 +142,7 @@ function BecomeOwner({ environmentId, setup, refresh, title }: SetupProps & { ti
       <span>{gt`As owner, you can manage access, publish workflows and receive escalations.`}</span>
       <Button
         size="compact"
+        id="factory-confirm-owner"
         disabled={pending}
         onClick={claim}
       >{gt`Become owner of this project`}</Button>
@@ -333,7 +334,7 @@ export function ProjectOwnerCheck({
             environmentId={environmentId}
             setup={setup}
             roster={roster.data}
-            startRequestId={startRequestId}
+            startRequestId={warn ? undefined : startRequestId}
             refresh={roster.refresh}
           />
         ) : (
@@ -1318,7 +1319,15 @@ function ProjectSetup({
       </div>
     </details>
   );
-  if (!inChat) return checklist;
+  if (!inChat)
+    return (
+      <>
+        {setup.repository && setup.localRepository && (
+          <p className="text-muted-foreground">{gt`After approval, choose “Add to my project” to update this folder.`}</p>
+        )}
+        {checklist}
+      </>
+    );
   const missing = remaining.find((item) => !item.waiting);
   return (
     <div className="max-h-[40vh] min-w-0 basis-full overflow-auto text-xs">

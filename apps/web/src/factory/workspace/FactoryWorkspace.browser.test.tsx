@@ -396,6 +396,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         previewHost: state.previewHost,
                         proofStorage: state.proofStorage,
                         pullRequestTarget: state.prs,
+                        localRepository: !state.prs,
                         actions: {
                           queueBuild: state.queue,
                           publishPreview: "unavailable",
@@ -2174,19 +2175,77 @@ it("lets an owner turn a configured mobile verifier off, keeping its preset", as
 
 function readinessStart(panel: Element | null | undefined) {
   return (
-    [...(panel?.querySelectorAll<HTMLElement>("a,button") ?? [])].find(
-      (control) => control.textContent?.trim() === "New request",
+    [...(panel?.querySelectorAll<HTMLElement>("a,button,span") ?? [])].find(
+      (control) =>
+        control.textContent?.trim() === "New request" ||
+        control.textContent?.startsWith("Choose “New request” above"),
     ) ?? null
   );
 }
 
-it("starts one empty chat in one action from the completed readiness checklist", async () => {
+it("keeps team requests on Team and explains only confirmed local delivery", async () => {
+  readyProject("pm");
+  state.prs = false;
+  await using screen = await render(setupBoard());
+  const team = screen.getByRole("button", { name: "Team request" });
+  expect(team.query()).toBeNull();
+  expect(screen.getByText(/update this folder/).element()).toBeVisible();
+  state.requestAccess.steer = "role_required";
+  await act(state.change);
+  expect(screen.container.textContent).toContain("Steer work");
+  const checklist = screen.getByText("Project setup").element().closest("details")!;
+  expect(readinessStart(checklist)).toBeNull();
+  expect(checklist.querySelector(":scope > span")?.textContent ?? "").not.toContain(
+    "Permission check unavailable",
+  );
+  state.requestAccess.steer = "allowed";
+  state.prs = true;
+  await screen.rerender(setupBoard());
+  expect(screen.getByText(/update this folder/).query()).toBeNull();
+  await screen.rerender(
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+    </SidebarProvider>,
+  );
+  await expect.element(team).toBeVisible();
+});
+
+it.each([390, 1280])(
+  "keeps one keyboard-accessible request above a scrolling checklist at %i",
+  async (width) => {
+    await page.viewport(width, 844);
+    try {
+      readyProject();
+      await using screen = await render(setupBoard());
+      await userEvent.click(screen.getByText("Project setup"));
+      const panel = screen.getByText("Project setup").element().closest("details")!;
+      const scroller = panel.parentElement!;
+      scroller.scrollTop = scroller.scrollHeight;
+      await vi.waitFor(() => expect(readinessStart(panel)?.tagName).toBe("SPAN"));
+      const button = screen.getByRole("button", { name: "New request" }).element();
+      expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+      expect(button.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+      const invite = screen.getByRole("link", { name: "Invite a teammate" }).element();
+      invite.focus();
+      await userEvent.keyboard("{Tab}");
+      expect(document.activeElement).toBe(button);
+      await userEvent.keyboard("{Tab}");
+      expect(document.activeElement).not.toBe(button);
+    } finally {
+      await page.viewport(1360, 900);
+    }
+  },
+);
+
+it("starts one empty chat from the header pointed to by the completed checklist", async () => {
   readyProject("pm");
   state.createChat.mockReset().mockResolvedValueOnce(AsyncResult.success({}));
   await using screen = await render(setupBoard());
   const setup = screen.getByText("Project setup");
   await userEvent.click(setup);
-  const start = readinessStart(setup.element().closest("details"));
+  await expect.element(screen.getByText(/Choose “New request” above/).first()).toBeVisible();
+  expect(readinessStart(setup.element().closest("details"))).toBeVisible();
+  const start = screen.getByRole("button", { name: "New request" }).element();
   expect(start).toBeVisible();
   expect(state.createChat).not.toHaveBeenCalled();
   await userEvent.click(start!);

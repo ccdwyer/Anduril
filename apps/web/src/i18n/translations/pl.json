@@ -5632,6 +5632,7 @@
   "43d2c9324afc3433": "Ustaw to w środowisku serwera, a następnie uruchom serwer ponownie.",
   "f5a4c726c8057b7c": "Twoje uprawnienia w projekcie",
   "77074a4df60371f3": "Poszczególne zgłoszenia mogą wymagać dodatkowej zgody. Nie sprawdzono dostępu do GitHub.",
+  "c06d3784f824ed33": "Po zatwierdzeniu wybierz „Dodaj do mojego projektu”, aby zaktualizować ten folder.",
   "0f145b39af636992": "Nie można dodawać pracy do kolejki, dopóki konfiguracja nie zostanie ukończona.",
   "f995564c6491f313": "Factory nie ma jeszcze właściciela. Otworzyłeś Anduril w aplikacji desktopowej, która uruchamia ten serwer, więc możesz przejąć własność. Zostaniesz właścicielem tego projektu i administratorem tego serwera, który może zarządzać każdym jego projektem.",
   "2e1a5ddb46fcca37": "Factory nie ma jeszcze właściciela. Ta przeglądarka zalogowała się linkiem utworzonym na komputerze, na którym działa ten serwer, więc możesz zostać właścicielem. Zostaniesz właścicielem tego projektu i administratorem tego serwera, który może zarządzać wszystkimi projektami na nim.",
@@ -15940,7 +15941,6 @@
   "aa04e51f972501d1": ["Użyj tego repozytorium i weryfikuj buildy webowe poleceniem ", ["command"]],
   "00eec2afbfeff281": "Użyj tego repozytorium",
   "01ad3dc976973d78": "Użyj tego repozytorium bez sprawdzenia w przeglądarce",
-  "5631df9cd596fa07": "Ten projekt nie jest połączony z GitHubem. Po zatwierdzeniu otwórz przegląd kompilacji i wybierz „Dodaj do mojego projektu”.",
   "0396541057e1e8b0": "Użyj kopii roboczej Git w bieżącym folderze projektu.",
   "f3eff94c0e755b22": "Podaj ścieżkę bezwzględną do zapisywalnego katalogu drzew roboczych poza wszystkimi kopiami roboczymi Git.",
   "51bc0ea34c300f96": "Przekroczono budżet",
@@ -24765,6 +24765,7 @@
   "24168ec3b820f167": "Tylko PM odpowiedzialny za zlecenie może wybrać krótką ścieżkę.",
   "63c84b830db5c602": ["Zaakceptuj wersję ", ["version"]],
   "61f086582ad9624f": "Tylko kierownik projektu odpowiedzialny za zgłoszenie może zaakceptować tę wersję.",
+  "1cc47b8fa4e21e42": ["Wybierz „", ["action"], "” powyżej, aby opisać zmianę."],
   "e1e1a83c18186492": "Brak modelu czatu dla nowych zgłoszeń. Poproś administratora serwera o włączenie modelu.",
   "c452b16de2206e9c": "To połączenie nie może rozpoczynać czatów. Poproś administratora o uprawnienia do obsługi.",
   "892d27d03a414906": [

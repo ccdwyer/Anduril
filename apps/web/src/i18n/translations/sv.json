@@ -4877,6 +4877,7 @@
   "43d2c9324afc3433": "Ange detta i servermiljön och starta sedan om servern.",
   "f5a4c726c8057b7c": "Dina projektbehörigheter",
   "77074a4df60371f3": "Enskilda förfrågningar kan kräva ytterligare godkännande. Åtkomst till GitHub har inte testats.",
+  "c06d3784f824ed33": "Efter godkännandet väljer du ”Lägg till i mitt projekt” för att uppdatera den här mappen.",
   "0f145b39af636992": "Arbete kan inte läggas i kö förrän konfigurationen är klar.",
   "f995564c6491f313": "Factory har ingen ägare ännu. Du öppnade Anduril i skrivbordsappen som kör den här servern, så du kan ta över ägarskapet. Du blir ägare av det här projektet och administratör för den här servern, med möjlighet att hantera alla dess projekt.",
   "2e1a5ddb46fcca37": "Factory har ingen ägare än. Den här webbläsaren loggade in med en länk som skapades på datorn där servern körs, så du kan bli ägare. Du blir ägare till det här projektet och administratör för servern, med rätt att hantera alla projekt på den.",
@@ -14716,7 +14717,6 @@
   "aa04e51f972501d1": ["Använd det här repot och verifiera webbbyggen med ", ["command"]],
   "00eec2afbfeff281": "Använd det här kodarkivet",
   "01ad3dc976973d78": "Använd det här repositoriet utan webbläsarkontrollen",
-  "5631df9cd596fa07": "Projektet är inte anslutet till GitHub. Öppna bygggranskningen efter godkännandet och välj ”Lägg till i mitt projekt”.",
   "0396541057e1e8b0": "Använd Git-arbetskopian i den aktuella projektmappen.",
   "f3eff94c0e755b22": "Ange en absolut sökväg till en skrivbar katalog för arbetsträd utanför alla Git-arbetskopior.",
   "51bc0ea34c300f96": "Budgeten överskriden",
@@ -23073,6 +23073,7 @@
   "24168ec3b820f167": "Endast den ansvariga PM:en kan välja snabbspår.",
   "63c84b830db5c602": ["Acceptera version ", ["version"]],
   "61f086582ad9624f": "Endast projektledaren som ansvarar för förfrågan kan acceptera den här versionen.",
+  "1cc47b8fa4e21e42": ["Välj ”", ["action"], "” ovan för att beskriva en ändring."],
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",
   "892d27d03a414906": [

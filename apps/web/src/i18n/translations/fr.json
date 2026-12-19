@@ -4969,6 +4969,7 @@
   "43d2c9324afc3433": "Définissez ce paramètre dans l’environnement du serveur, puis redémarrez le serveur.",
   "f5a4c726c8057b7c": "Vos autorisations sur le projet",
   "77074a4df60371f3": "Certaines demandes peuvent nécessiter une approbation supplémentaire. L’accès à GitHub n’a pas été vérifié.",
+  "c06d3784f824ed33": "Après approbation, choisissez « Ajouter à mon projet » pour mettre à jour ce dossier.",
   "0f145b39af636992": "Le travail ne peut pas être mis en file d’attente tant que la configuration n’est pas terminée.",
   "f995564c6491f313": "Factory n’a pas encore de propriétaire. Vous avez ouvert Anduril dans l’app de bureau qui exécute ce serveur, vous pouvez donc en prendre la propriété. Vous devenez propriétaire de ce projet et administrateur de ce serveur, capable de gérer tous ses projets.",
   "2e1a5ddb46fcca37": "Factory n’a pas encore de propriétaire. Ce navigateur s’est connecté avec un lien créé sur l’ordinateur qui exécute ce serveur, vous pouvez donc en devenir propriétaire. Vous devenez propriétaire de ce projet et administrateur de ce serveur, et pouvez gérer tous ses projets.",
@@ -14895,7 +14896,6 @@
   "aa04e51f972501d1": ["Utiliser ce dépôt et vérifier les builds web avec ", ["command"]],
   "00eec2afbfeff281": "Utiliser ce dépôt",
   "01ad3dc976973d78": "Utiliser ce dépôt sans la vérification dans le navigateur",
-  "5631df9cd596fa07": "Ce projet n’est pas connecté à GitHub. Après approbation, ouvrez la revue du build et choisissez « Ajouter à mon projet ».",
   "0396541057e1e8b0": "Utilisez la copie de travail Git du dossier actuel du projet.",
   "f3eff94c0e755b22": "Indiquez un chemin absolu accessible en écriture pour les arbres de travail, hors de toute copie de travail Git.",
   "51bc0ea34c300f96": "Budget dépassé",
@@ -23338,6 +23338,7 @@
   "24168ec3b820f167": "Seul le PM chargé de la demande peut choisir le chemin court.",
   "63c84b830db5c602": ["Accepter la version ", ["version"]],
   "61f086582ad9624f": "Seul le chef de projet chargé de la demande peut accepter cette version.",
+  "1cc47b8fa4e21e42": ["Sélectionnez « ", ["action"], " » en haut pour décrire une modification."],
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",
   "892d27d03a414906": [

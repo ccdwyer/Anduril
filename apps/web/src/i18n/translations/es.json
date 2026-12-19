@@ -4977,6 +4977,7 @@
   "43d2c9324afc3433": "Defínelo en el entorno del servidor y reinicia el servidor.",
   "f5a4c726c8057b7c": "Tus permisos del proyecto",
   "77074a4df60371f3": "Algunas solicitudes pueden requerir aprobación adicional. No se comprobó el acceso a GitHub.",
+  "c06d3784f824ed33": "Tras la aprobación, elige «Añadir a mi proyecto» para actualizar esta carpeta.",
   "0f145b39af636992": "No se puede poner trabajo en cola hasta que termine la configuración.",
   "f995564c6491f313": "Factory aún no tiene propietario. Abriste Anduril en la app de escritorio que ejecuta este servidor, así que puedes asumir la propiedad. Te convertirás en propietario de este proyecto y en administrador de este servidor, con capacidad para gestionar todos sus proyectos.",
   "2e1a5ddb46fcca37": "Factory todavía no tiene propietario. Este navegador inició sesión con un enlace creado en el ordenador donde se ejecuta este servidor, así que puedes convertirte en propietario. Serás el propietario de este proyecto y administrador de este servidor, con permiso para gestionar todos sus proyectos.",
@@ -14844,7 +14845,6 @@
   "aa04e51f972501d1": ["Usar este repositorio y verificar las compilaciones web con ", ["command"]],
   "00eec2afbfeff281": "Usar este repositorio",
   "01ad3dc976973d78": "Usar este repositorio sin la comprobación en el navegador",
-  "5631df9cd596fa07": "Este proyecto no está conectado a GitHub. Tras la aprobación, abre la revisión de la compilación y elige «Añadir a mi proyecto».",
   "0396541057e1e8b0": "Usa la copia de trabajo de Git de la carpeta actual del proyecto.",
   "f3eff94c0e755b22": "Elige una ruta absoluta con permisos de escritura para los árboles de trabajo, fuera de todas las copias de trabajo de Git.",
   "51bc0ea34c300f96": "Presupuesto superado",
@@ -23246,6 +23246,7 @@
   "24168ec3b820f167": "Solo el PM a cargo de la solicitud puede elegir la ruta corta.",
   "63c84b830db5c602": ["Aceptar versión ", ["version"]],
   "61f086582ad9624f": "Solo el responsable de proyecto a cargo de la solicitud puede aceptar esta versión.",
+  "1cc47b8fa4e21e42": ["Elige «", ["action"], "» arriba para describir un cambio."],
   "e1e1a83c18186492": "No hay ningún modelo de chat disponible para nuevas solicitudes. Pide al administrador del servidor que active uno.",
   "c452b16de2206e9c": "Esta conexión no puede iniciar chats. Pide al administrador permiso para operar.",
   "892d27d03a414906": [

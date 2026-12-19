@@ -720,7 +720,12 @@ function EmptyBoardRequest({
     current &&
     !roster.data?.members.some((m) => m.projectId === projectId && m.roles.includes("owner"));
   if (missingOwner && roster.data?.canBecomeOwner)
-    return <span>{gt`Confirm ownership first.`}</span>;
+    return (
+      <a
+        href="#factory-confirm-owner"
+        className="text-info underline"
+      >{gt`Confirm ownership first.`}</a>
+    );
   const requestAccess = current && startRequestId ? roster.data?.requestAccess : undefined;
   if (requestAccess?.steer === "role_required" || requestAccess?.approve === "role_required")
     return (

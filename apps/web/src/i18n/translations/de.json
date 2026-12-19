@@ -4970,6 +4970,7 @@
   "43d2c9324afc3433": "Lege dies in der Server-Umgebung fest und starte dann den Server neu.",
   "f5a4c726c8057b7c": "Deine Projektberechtigungen",
   "77074a4df60371f3": "Einzelne Anfragen können weitere Genehmigungen erfordern. Der GitHub-Zugriff wurde nicht geprüft.",
+  "c06d3784f824ed33": "Wähle nach der Freigabe „Zu meinem Projekt hinzufügen“, um diesen Ordner zu aktualisieren.",
   "0f145b39af636992": "Arbeit kann erst eingereiht werden, wenn die Einrichtung abgeschlossen ist.",
   "f995564c6491f313": "Factory hat noch keinen Inhaber. Du hast Anduril in der Desktop-App geöffnet, die diesen Server ausführt, daher kannst du Inhaber werden. Du wirst Inhaber dieses Projekts und Administrator dieses Servers und kannst jedes Projekt darauf verwalten.",
   "2e1a5ddb46fcca37": "Factory hat noch keinen Inhaber. Dieser Browser hat sich mit einem Link angemeldet, der auf dem Computer erstellt wurde, auf dem dieser Server läuft, daher kannst du Inhaber werden. Du wirst Inhaber dieses Projekts und Administrator dieses Servers und kannst jedes Projekt darauf verwalten.",
@@ -14935,7 +14936,6 @@
   ],
   "00eec2afbfeff281": "Dieses Repository verwenden",
   "01ad3dc976973d78": "Dieses Repository ohne Browserprüfung verwenden",
-  "5631df9cd596fa07": "Dieses Projekt ist nicht mit GitHub verbunden. Öffne nach der Freigabe die Build-Prüfung und wähle „Zu meinem Projekt hinzufügen“.",
   "0396541057e1e8b0": "Verwende den Git-Checkout im aktuellen Projektordner.",
   "f3eff94c0e755b22": "Wähle einen beschreibbaren, absoluten Verzeichnispfad für Worktrees außerhalb aller Git-Checkouts.",
   "51bc0ea34c300f96": "Budget überschritten",
@@ -23280,6 +23280,7 @@
   "24168ec3b820f167": "Nur die zuständige Projektleitung kann den kurzen Weg wählen.",
   "63c84b830db5c602": ["Version ", ["version"], " annehmen"],
   "61f086582ad9624f": "Nur die zuständige Projektleitung kann diese Version annehmen.",
+  "1cc47b8fa4e21e42": ["Wähle oben „", ["action"], "“, um eine Änderung zu beschreiben."],
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",
   "892d27d03a414906": [

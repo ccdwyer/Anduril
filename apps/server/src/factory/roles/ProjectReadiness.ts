@@ -481,6 +481,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     ...(webBuildCommand ? { webBuildCommand } : {}),
     ...(yield* executionReadiness(projectId, sql)),
     ...((yield* readAdminProjectRepository(projectId)) ? { repositoryManaged: true } : {}),
+    ...(binding && !binding.requiresConfirmation && !binding.repo ? { localRepository: true } : {}),
     repository:
       !binding?.requiresConfirmation &&
       !!repo &&
