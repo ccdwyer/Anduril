@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
@@ -417,23 +418,144 @@ export const FactoryIdeationListScreenshotAnnotationsResult = Schema.Struct({
 export type FactoryIdeationListScreenshotAnnotationsResult =
   typeof FactoryIdeationListScreenshotAnnotationsResult.Type;
 
-/**
- * The short path's one check: text on the start screen, or (web only) text that appears after
- * clicking a button, optionally still there after a reload. A typed answer is one line, so the
- * action form is stored as three lines. The frozen wording must match the web verifier's
- * `parseButtonAction` grammar; a server test feeds it through that parser.
- */
+export const webStepLimit = 5;
+export const webStepTextLimit = 64;
+const WebCheckStep = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["button", "link", "tick", "untick"]),
+    name: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["type", "select"]),
+    name: Schema.String,
+    value: Schema.String,
+  }),
+]);
+export type WebCheckStep = typeof WebCheckStep.Type;
+const WebCheckSequence = Schema.Struct({
+  steps: Schema.Array(WebCheckStep),
+  gone: Schema.Boolean,
+  reload: Schema.Boolean,
+});
+export type WebCheckSequence = typeof WebCheckSequence.Type;
+const readSequence = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ text: Schema.String, sequence: WebCheckSequence })),
+);
+
 export interface FactoryVisibleCheck {
   readonly text: string;
   readonly action?: { readonly button: string; readonly reload: boolean };
+  readonly sequence?: WebCheckSequence;
 }
 
 const plainLine = (text: string) => !!text && text.length <= 256 && !/["\\\r\n]/.test(text);
 
-export const encodeVisibleAnswer = ({ text, action }: FactoryVisibleCheck) =>
-  action ? [text, action.button, action.reload ? "reload" : ""].join("\n") : text;
+const verbs = {
+  button: "Press button",
+  link: "Follow link",
+  tick: "Tick",
+  untick: "Untick",
+  type: "Type",
+  select: "Choose",
+};
+const past = {
+  button: "Pressed",
+  link: "Followed",
+  tick: "Ticked",
+  untick: "Unticked",
+  type: "Typed",
+  select: "Chose",
+};
+
+export function webStepSentence(step: WebCheckStep, completed = false) {
+  const verb = (completed ? past : verbs)[step.kind];
+  const value = "value" in step ? `"${step.value}" ${step.kind === "type" ? "in" : "from"} ` : "";
+  return `${verb} ${value}"${step.name}".`;
+}
+
+function webExpectation(text: string, sequence: WebCheckSequence) {
+  return [
+    ...sequence.steps.map((step) => webStepSentence(step)),
+    `Then "${text}" is ${sequence.gone ? "gone" : "shown"}${sequence.reload ? ", even after reload" : ""}.`,
+  ].join(" ");
+}
+
+// Quoted fields cannot contain quotes. Only the exact rendering of a bounded sequence is executable.
+export function parseWebExpectation(
+  sentence: string,
+): { text: string; sequence: WebCheckSequence } | null {
+  if (sentence.length > 1000) return null;
+  const parts = sentence.split(/(?<=")\. /);
+  const [, text, outcome] = parts.pop()!.split('"');
+  if (!text || !outcome || !parts.length || parts.length > webStepLimit) return null;
+  const valid = (field: string) =>
+    plainLine(field) && field.trim() === field && !/\p{Cc}/u.test(field);
+  if (!valid(text)) return null;
+  const steps: WebCheckStep[] = [];
+  for (const part of parts) {
+    const [prefix, first, , second] = part.split('"');
+    const kind = (Object.keys(verbs) as WebCheckStep["kind"][]).find(
+      (key) => prefix === verbs[key] + " ",
+    );
+    if (!kind || !first || !valid(first) || first.length > webStepTextLimit) return null;
+    if (kind === "type" || kind === "select") {
+      if (!second || !valid(second) || second.length > webStepTextLimit) return null;
+      steps.push({ kind, name: second, value: first });
+    } else steps.push({ kind, name: first });
+  }
+  const sequence = {
+    steps,
+    gone: outcome.startsWith(" is gone"),
+    reload: outcome.endsWith(", even after reload."),
+  };
+  return webExpectation(text, sequence) === sentence ? { text, sequence } : null;
+}
+
+export function matchesWebSteps(
+  platform: string | undefined,
+  steps: readonly string[],
+  expectation: string,
+) {
+  const check = parseWebExpectation(expectation);
+  return (
+    !check ||
+    (platform === "web" &&
+      steps.length === check.sequence.steps.length &&
+      check.sequence.steps.every((step, i) => steps[i] === webStepSentence(step)))
+  );
+}
+
+// Four lines cannot be mistaken for either legacy answer shape.
+const sequencePrefix = "Web steps\n\n\n";
+export const encodeVisibleAnswer = ({ text, action, sequence }: FactoryVisibleCheck) =>
+  sequence
+    ? sequencePrefix + JSON.stringify({ text, sequence })
+    : action
+      ? [text, action.button, action.reload ? "reload" : ""].join("\n")
+      : text;
+
+export function webCheckDraft(answer: string) {
+  if (!answer.startsWith(sequencePrefix) || answer.length > 4096) return null;
+  const draft = Option.getOrNull(readSequence(answer.slice(sequencePrefix.length)));
+  return draft && draft.sequence.steps.length > 0 && draft.sequence.steps.length <= webStepLimit
+    ? draft
+    : null;
+}
 
 export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null {
+  if (answer.startsWith(sequencePrefix)) {
+    const draft = webCheckDraft(answer);
+    if (!draft) return null;
+    const { text, sequence } = draft;
+    if (
+      !plainLine(text) ||
+      sequence.steps.some(
+        (step) => !plainLine(step.name) || ("value" in step && !plainLine(step.value)),
+      )
+    )
+      return null;
+    return parseWebExpectation(webExpectation(text, sequence));
+  }
   const [text = "", button, reload, ...rest] = answer.split("\n").map((line) => line.trim());
   if (!plainLine(text) || rest.length) return null;
   if (button === undefined) return { text };
@@ -442,7 +564,12 @@ export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null 
   return { text, action: { button, reload: reload === "reload" } };
 }
 
-export function visibleCriterion({ text, action }: FactoryVisibleCheck) {
+export function visibleCriterion({ text, action, sequence }: FactoryVisibleCheck) {
+  if (sequence)
+    return {
+      steps: sequence.steps.map((step) => webStepSentence(step)),
+      expectedObservations: [webExpectation(text, sequence)],
+    };
   return action
     ? {
         steps: [`Click "${action.button}".`],
@@ -452,6 +579,11 @@ export function visibleCriterion({ text, action }: FactoryVisibleCheck) {
       }
     : { steps: ["Inspect the start screen."], expectedObservations: [`Displays "${text}"`] };
 }
+
+export const briefSuggestsRemoval = (brief: string) =>
+  /\b(?:remov(?:e[ds]?|ing)|clear(?:s|ed|ing)?|delet(?:e[ds]?|ing)|hid(?:es?|ing)|clos(?:e[ds]?|ing))\b/i.test(
+    brief,
+  );
 
 /** Deterministic and deliberately broad: a match only preselects the action shape. */
 export const briefNamesAction = (brief: string) =>

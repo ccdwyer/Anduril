@@ -8,6 +8,8 @@ import * as NodeUtil from "node:util";
 
 import {
   ArtifactId,
+  matchesWebSteps,
+  parseWebExpectation,
   Sha256Hex,
   SteeringAuthorId,
   TrimmedNonEmptyString,
@@ -1905,8 +1907,9 @@ const pendingReview = Effect.fn("VerifierRunnerFactory.pendingReview")(function*
           scenario.stepId?.trim() !== criterion.scopeStepIds[0] ||
           scenario.expectedObservations.join("; ").trim() !== criterion.expectationText ||
           (scenario.setup.trim() !== "" && scenario.setup.trim() !== "Open the candidate build.") ||
-          scenario.steps.length !== 1 ||
-          !executesStep(criterion, scenario.steps[0]!.trim())
+          (parseWebExpectation(criterion.expectationText)
+            ? !matchesWebSteps(criterion.platform, scenario.steps, criterion.expectationText)
+            : scenario.steps.length !== 1 || !executesStep(criterion, scenario.steps[0]!.trim()))
         );
       }));
   const annotations: Array<(typeof pending)[number]> = [];

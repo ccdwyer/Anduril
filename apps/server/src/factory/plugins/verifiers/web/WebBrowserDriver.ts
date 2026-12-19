@@ -3,7 +3,14 @@ import * as NodeHttp from "node:http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTPS DOM probe adapter for https:// preview targets.
 import * as NodeHttps from "node:https";
 
-import type { CriterionSpec, VerifierLoginConfig } from "@t3tools/contracts";
+import {
+  parseWebExpectation,
+  visibleCriterion,
+  webStepSentence,
+  type WebCheckStep,
+  type CriterionSpec,
+  type VerifierLoginConfig,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +29,8 @@ import {
 } from "../../../evidence/HttpDiagnostics.ts";
 
 import {
+  checkVisibleText,
+  containsExcludedText,
   parseButtonAction,
   parseVisibleAssertion,
   type ScreenText,
@@ -70,6 +79,7 @@ export interface WebBrowserPageObservation {
   /** Count of concrete assertions/probes executed against the rendered page. */
   readonly assertionsExecuted?: number;
   readonly actionScreenshots?: ReadonlyArray<Uint8Array>;
+  readonly sequence?: SequenceReceipt;
   readonly buttonAction?: {
     readonly button: string;
     readonly present: string;
@@ -1124,6 +1134,249 @@ const readRenderedLabels = async (locator: Locator) => {
   }
 };
 
+const isDriverError = Schema.is(WebBrowserDriverError);
+const stepError = (message: string, options?: ErrorOptions) => {
+  const error = new WebBrowserDriverError({ reason: "evaluation_failed", message });
+  error.cause = options?.cause;
+  return error;
+};
+
+type WebExpectation = NonNullable<ReturnType<typeof parseWebExpectation>>;
+
+interface SequenceReceipt {
+  readonly expectation: string;
+  readonly completed: readonly string[];
+  readonly controlMs: number;
+  readonly matched: boolean;
+  readonly anchor?: string;
+  readonly afterReload?: boolean;
+}
+
+async function performStep(page: Page, step: WebCheckStep, timeout: number) {
+  const role = {
+    button: "button",
+    link: "link",
+    tick: "checkbox",
+    untick: "checkbox",
+    type: "textbox",
+    select: "combobox",
+  } as const;
+  const named = { name: step.name, exact: true };
+  const target = page.getByRole(role[step.kind], named);
+  const count = await target.count();
+  if (count !== 1)
+    throw stepError(
+      count
+        ? `Found ${count} matching controls. Give each a different name.`
+        : "No matching control was found.",
+    );
+  const options = { timeout };
+  if (!(await target.isVisible()) || !(await target.isEnabled(options)))
+    throw stepError("The control is hidden or disabled.");
+  const valid = await target.evaluate(
+    (el, kind) => {
+      const view = el.ownerDocument.defaultView!;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (el instanceof view.HTMLInputElement && ["file", "password"].includes(el.type))
+        return false;
+      if (kind === "type")
+        return (
+          el instanceof view.HTMLTextAreaElement ||
+          (el instanceof view.HTMLInputElement && ["text", "email", "tel", "url"].includes(el.type))
+        );
+      if (kind === "select") return el instanceof view.HTMLSelectElement && !el.multiple;
+      return !el.closest("a[download]");
+    },
+    step.kind,
+    options,
+  );
+  if (!valid)
+    throw stepError(
+      "This control cannot be used. Passwords, files and downloads are not supported.",
+    );
+  if (step.kind === "button" || step.kind === "link") {
+    const [label] = await readRenderedLabels(target);
+    const inputLabel = await target.evaluate((el) =>
+      el instanceof el.ownerDocument.defaultView!.HTMLInputElement ? el.value : null,
+    );
+    if (!label || label.generatedWords || (inputLabel ?? label.visibleText) !== step.name)
+      throw stepError("The visible label does not match the requested name.");
+    await target.click(options);
+  } else {
+    const labels = await target.evaluate((el) => {
+      const view = el.ownerDocument.defaultView!;
+      const native =
+        el instanceof view.HTMLInputElement ||
+        el instanceof view.HTMLTextAreaElement ||
+        el instanceof view.HTMLSelectElement;
+      const associated = native ? [...(el.labels ?? [])] : [el];
+      for (const id of el.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
+        const label = el.ownerDocument.getElementById(id);
+        if (label) associated.push(label);
+      }
+      return associated
+        .filter((label) =>
+          label.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        )
+        .map((label) => label.innerText.replace(/\s+/g, " ").trim());
+    });
+    if (!labels.includes(step.name)) throw stepError("A matching visible field label is required.");
+    if (step.kind === "type") await target.fill(step.value, options);
+    else if (step.kind === "select") {
+      const option = target.getByRole("option", { name: step.value, exact: true });
+      if (
+        (await option.count()) !== 1 ||
+        !(await option.isEnabled(options)) ||
+        (await option.innerText(options)).trim() !== step.value
+      )
+        throw stepError("Choose one enabled option with that exact label.");
+      await target.selectOption({ label: step.value }, options);
+    } else {
+      const checked = step.kind === "tick";
+      if ((await target.isChecked(options)) === checked)
+        throw stepError("The checkbox was already in that state.");
+      await target.setChecked(checked, options);
+    }
+  }
+}
+
+async function runSequence(
+  page: Page,
+  check: WebExpectation,
+  input: OpenWebBrowserSessionInput,
+  screenshots: Uint8Array[],
+  guard: () => void,
+): Promise<SequenceReceipt> {
+  const {
+    text,
+    sequence: { steps, gone, reload },
+  } = check;
+  const wait = input.resultTimeoutMs ?? Math.min(input.timeoutMs, DEFAULT_RESULT_WAIT_MS);
+  const completed: string[] = [];
+  let failedWrite = false;
+  const writes = new Set<Request>();
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) writes.add(request);
+  });
+  page.on("requestfinished", (request) => writes.delete(request));
+  page.on("requestfailed", (request) => {
+    if (writes.delete(request)) failedWrite = true;
+  });
+  const settle = async () => {
+    const until = performance.now() + input.timeoutMs;
+    while (writes.size && performance.now() < until) await page.waitForTimeout(25);
+    guard();
+    if (writes.size || failedWrite) throw stepError("The page did not finish saving.");
+  };
+  const read = async () => {
+    guard();
+    const [body] = await readRenderedLabels(page.locator("body"));
+    if (
+      !body?.visibleText ||
+      page.frames().length !== 1 ||
+      (await page
+        .locator("body")
+        .evaluate(
+          (el) =>
+            el.ownerDocument.readyState !== "complete" ||
+            !!el.ownerDocument.querySelector('[aria-busy="true"]'),
+        ))
+    )
+      throw stepError("Could not confirm the page finished loading.");
+    const failures: string[] = [];
+    const unclear = checkVisibleText({ present: text }, body.visibleText, failures, [], {
+      unjudged: "unjudgedText" in body ? body.unjudgedText : undefined,
+    });
+    if (unclear.length) throw stepError(unclear.join(" "));
+    const present = failures.length === 0;
+    if (
+      !present &&
+      (containsExcludedText(
+        text,
+        body.visibleText,
+        await readGeneratedLabels(page.locator("body, body *")),
+      ) ||
+        containsExcludedText(text, "", await readClosedShadowText(page)) ||
+        (await readDrawnCanvas(page)))
+    )
+      throw stepError("Could not rule out other copies of the text.");
+    return {
+      present,
+      labels: body.screenText.boxes
+        .map((box) => box.text)
+        .filter(
+          (label) =>
+            !containsExcludedText(text, label) &&
+            /[\p{L}\p{N}]/u.test(label) &&
+            body.visibleText.includes(label),
+        ),
+    };
+  };
+  let anchors: string[] = [];
+  const observe = async (control: boolean) => {
+    const until = performance.now() + wait;
+    let state = await read();
+    let left = until - performance.now();
+    while (left > 0 && (control || gone || !state.present)) {
+      if (control && state.present !== gone)
+        throw stepError(
+          `"${text}" was ${gone ? "missing" : "visible"} without the final step. Its effect could not be verified.`,
+        );
+      await page.waitForTimeout(Math.min(75, left));
+      state = await read();
+      left = until - performance.now();
+    }
+    if (control && state.present !== gone)
+      throw stepError("The result changed without the final step.");
+    if (control) anchors = state.labels;
+    else if (gone) {
+      anchors = anchors.filter((label) => state.labels.includes(label));
+      if (!anchors.length)
+        throw stepError("No other text from the original page remained visible.");
+    }
+    return state.present !== gone;
+  };
+  for (const [index, step] of steps.entries()) {
+    try {
+      guard();
+      if (index === steps.length - 1) {
+        await observe(true);
+        await settle();
+        screenshots.push(await page.screenshot({ fullPage: true }));
+        if ((await read()).present !== gone)
+          throw stepError("The result changed before the final step.");
+      } else screenshots.push(await page.screenshot({ fullPage: true }));
+      await performStep(page, step, input.timeoutMs);
+      await settle();
+      completed.push(webStepSentence(step, true));
+    } catch (error) {
+      guard();
+      throw stepError(
+        `Step ${index + 1}: ${webStepSentence(step)} ${isDriverError(error) ? error.message : "The page changed or the control could not be used. Check its name and try again."}`,
+        { cause: error },
+      );
+    }
+  }
+  const matched = await observe(false);
+  await settle();
+  let afterReload: boolean | undefined;
+  if (matched && reload) {
+    screenshots.push(await page.screenshot({ fullPage: true }));
+    const response = await page.reload({ waitUntil: "networkidle", timeout: input.timeoutMs });
+    if (!response?.ok()) throw stepError("The page failed to reload.");
+    afterReload = await observe(false);
+    await settle();
+  }
+  return {
+    expectation: visibleCriterion(check).expectedObservations[0]!,
+    completed,
+    controlMs: wait,
+    matched,
+    ...(gone ? { anchor: anchors[0]! } : {}),
+    ...(afterReload !== undefined ? { afterReload } : {}),
+  };
+}
+
 export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
   openSession: Effect.fn("WebBrowserDriver.playwright.openSession")(function* (input) {
     const redaction = input.httpRedaction ?? DEFAULT_HTTP_REDACTION;
@@ -1191,7 +1444,12 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
         yield* validateWebTargetUrl(inspectInput.url);
         return yield* Effect.tryPromise({
           try: async () => {
+            const check = parseWebExpectation(inspectInput.criterion.expectationText);
+            const action = parseButtonAction(inspectInput.criterion.expectationText);
             const context = await browser.newContext({
+              ...(check || action
+                ? { acceptDownloads: false, serviceWorkers: "block" as const }
+                : {}),
               viewport: inspectInput.viewport,
               ...(inspectInput.headers !== undefined
                 ? { extraHTTPHeaders: { ...inspectInput.headers } }
@@ -1227,6 +1485,47 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 }
               });
 
+              const origin = new URL(inspectInput.url).origin;
+              let violation = "";
+              const guard = () => {
+                if (violation || new URL(page.url()).origin !== origin)
+                  throw stepError(violation || "The page left the candidate site.");
+                if (consoleErrors.length || networkErrors.length)
+                  throw stepError("The page reported an error during the check.");
+              };
+              if (check || action) {
+                await context.route("**/*", (route) => {
+                  if (
+                    route.request().isNavigationRequest() &&
+                    new URL(route.request().url()).origin !== origin
+                  ) {
+                    violation = "Navigation outside the candidate site was blocked.";
+                    return route.abort();
+                  }
+                  return route.continue();
+                });
+                page.on("framenavigated", (frame) => {
+                  if (frame === page.mainFrame() && new URL(frame.url()).origin !== origin)
+                    violation = "The page left the candidate site.";
+                });
+                context.on("page", () => {
+                  violation = "Opening another page is not supported.";
+                });
+                page.on("dialog", (dialog) => {
+                  violation = "A dialog interrupted this check.";
+                  void dialog.dismiss();
+                });
+                page.on("filechooser", () => {
+                  violation = "File uploads are not supported.";
+                });
+                page.on("download", (download) => {
+                  violation = "Downloads are not supported.";
+                  void download.cancel();
+                });
+                page.on("crash", () => {
+                  violation = "The page crashed.";
+                });
+              }
               const response = await page.goto(inspectInput.url, {
                 waitUntil: "networkidle",
                 timeout: input.timeoutMs,
@@ -1254,8 +1553,10 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 }
               }
 
-              const action = parseButtonAction(inspectInput.criterion.expectationText);
               const actionScreenshots: Uint8Array[] = [];
+              const sequence = check
+                ? await runSequence(page, check, input, actionScreenshots, guard)
+                : undefined;
               let assertionsExecuted = 0;
               let buttonAction: WebBrowserPageObservation["buttonAction"];
               if (action) {
@@ -1307,6 +1608,11 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 if (!alreadyVisible) {
                   actionScreenshots.push(await page.screenshot({ fullPage: true, type: "png" }));
                   const button = page.getByRole("button", { name: action.button, exact: true });
+                  const matches = await button.count();
+                  if (matches > 1)
+                    throw stepError(
+                      `Step 1: ${matches} buttons are called "${action.button}", so the check cannot tell which one to press. Give them different names or check a different button.`,
+                    );
                   try {
                     buttonVisible = await button.evaluate(
                       (element, expected) => {
@@ -1443,6 +1749,7 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               const generatedLabels: string[] = [];
               let drawnCanvas = false;
               if (
+                check ||
                 inspectInput.hasReviewMarks ||
                 parseVisibleAssertion(inspectInput.criterion.expectationText)?.absent
               ) {
@@ -1488,9 +1795,17 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 );
               }
               const screenshotBuffer = await page.screenshot({ fullPage: true, type: "png" });
+              if (check || (action && violation)) guard();
               return {
                 url: page.url(),
                 ...(buttonAction ? { buttonAction, actionScreenshots, assertionsExecuted } : {}),
+                ...(sequence
+                  ? {
+                      sequence,
+                      actionScreenshots,
+                      assertionsExecuted: actionScreenshots.length + 1,
+                    }
+                  : {}),
                 httpStatus,
                 title,
                 domHtml,
@@ -1511,13 +1826,15 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
             }
           },
           catch: (cause) =>
-            new WebBrowserDriverError({
-              reason: "navigation_failed",
-              message: redactUrlsInText(
-                `Playwright inspection failed for ${inspectInput.url}: ${String(cause)}`,
-                redaction,
-              ),
-            }),
+            isDriverError(cause)
+              ? cause
+              : new WebBrowserDriverError({
+                  reason: "navigation_failed",
+                  message: redactUrlsInText(
+                    `Playwright inspection failed for ${inspectInput.url}: ${String(cause)}`,
+                    redaction,
+                  ),
+                }),
         });
       }),
       close: () =>

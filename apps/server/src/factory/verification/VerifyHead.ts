@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import {
   CriterionId,
+  parseWebExpectation,
   type CriterionPlatform,
   type CriterionSpec,
   FactoryIntentRevision,
@@ -95,7 +96,11 @@ export const parseCriteriaText = (text: string) => {
     if (tag) line = line.slice(tag[0].length).trim();
     if (line === "") continue;
     criteria.push({ text: line.slice(0, MAX_CRITERION_LENGTH), platform });
-    if (parseVisibleAssertion(line) === null && parseButtonAction(line) === null)
+    if (
+      parseVisibleAssertion(line) === null &&
+      parseButtonAction(line) === null &&
+      !(platform !== "ios" && platform !== "android" && parseWebExpectation(line))
+    )
       warnings.push(
         `"${line}" is not in the supported grammar, so the verifiers will report it as blocked. Write it as 'The screen shows "…"' or 'After tapping "…", the page shows "…"'.`,
       );

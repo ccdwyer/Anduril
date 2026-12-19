@@ -8,6 +8,10 @@ import * as NodePath from "node:path";
 
 import {
   TrimmedNonEmptyString,
+  parseWebExpectation,
+  webStepSentence,
+  briefNamesAction,
+  briefSuggestsRemoval,
   type ArtifactBinding,
   type ArtifactId,
   type BlockedCause,
@@ -148,6 +152,17 @@ const ConsoleArtifactPayload = Schema.Struct({
   httpStatus: Schema.Number,
   buildDigest: Schema.optional(Schema.String),
   assertionsExecuted: Schema.optional(Schema.Number),
+  sequence: Schema.optional(
+    Schema.Struct({
+      expectation: Schema.String,
+      completed: Schema.Array(Schema.String),
+      controlMs: Schema.Number,
+      matched: Schema.Boolean,
+      anchor: Schema.optional(Schema.String),
+      afterReload: Schema.optional(Schema.Boolean),
+      screenshotIds: Schema.Array(Schema.String),
+    }),
+  ),
   buttonAction: Schema.optional(
     Schema.Struct({
       button: Schema.String,
@@ -641,6 +656,64 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     failures.push(`layout issues: ${observation.layoutIssues.join("; ")}`);
   }
 
+  const check = parseWebExpectation(criterion.expectationText);
+  if (check) {
+    const {
+      text,
+      sequence: { steps, gone, reload },
+    } = check;
+    const receipt = observation.sequence;
+    const count = steps.length + Number(reload && receipt?.matched);
+    if (
+      !receipt ||
+      receipt.expectation !== criterion.expectationText ||
+      !Number.isSafeInteger(receipt.controlMs) ||
+      receipt.controlMs <= 0 ||
+      receipt.completed.length !== steps.length ||
+      steps.some((step, i) => receipt.completed[i] !== webStepSentence(step, true)) ||
+      typeof receipt.matched !== "boolean" ||
+      (reload && receipt.matched && typeof receipt.afterReload !== "boolean") ||
+      observation.assertionsExecuted !== count + 1
+    )
+      return noCheck(criterion, "The recorded steps or control do not match this check.");
+    if (
+      observation.actionScreenshots?.length !== count ||
+      observation.actionScreenshots.some((shot) => !shot.byteLength) ||
+      !observation.screenshotPng?.byteLength
+    )
+      return missingScreenshot(criterion);
+    if (
+      failures.length ||
+      !observation.visibleText.trim() ||
+      (gone && (!receipt.anchor?.trim() || !observation.visibleText.includes(receipt.anchor)))
+    )
+      return noCheck(criterion, "The original page could not be confirmed after the steps.");
+    const undecided = checkVisibleText(
+      gone ? { present: receipt.anchor!, absent: text } : { present: text },
+      observation.visibleText,
+      failures,
+      observation.generatedLabels,
+      { unjudged: observation.unjudgedText, drawnCanvas: observation.drawnCanvas ?? false },
+    );
+    if (undecided.length) return noCheck(criterion, undecided.join(" "));
+    const passed =
+      receipt.matched && (!reload || receipt.afterReload === true) && failures.length === 0;
+    const seen = passed
+      ? gone
+        ? "was gone"
+        : "was shown"
+      : gone
+        ? "was still shown"
+        : "was not shown";
+    return {
+      verdict: passed ? "pass" : "fail",
+      executed: true,
+      assertionsExecuted: count + 1,
+      expectedSummary: criterion.expectationText,
+      observedSummary: `${receipt.completed.join(" ")} "${text}" ${seen}${reload && receipt.matched ? " after reload" : ""}.${gone ? ` "${receipt.anchor}" stayed visible.` : ""}`,
+      blockedCause: null,
+    };
+  }
   const action = parseButtonAction(criterion.expectationText);
   const assertion = action ?? parseVisibleAssertion(criterion.expectationText);
   if (!assertion || ("health" in assertion && assertion.health === "crashes")) {
@@ -711,13 +784,17 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
       ? observation.assertionsExecuted
       : 1 + Number(!!assertion.absent) + Number(!!assertion.health);
 
+  const scope =
+    !action && (briefNamesAction(criterion.title) || briefSuggestsRemoval(criterion.title))
+      ? "This check only looked for text. No button was pressed. "
+      : "";
   if (failures.length > 0) {
     return {
       verdict: "fail",
       executed: true,
       assertionsExecuted,
       expectedSummary: criterion.expectationText,
-      observedSummary: `Observed failure at ${observation.url}: ${failures.join(" | ")}.`,
+      observedSummary: `${scope}Observed failure at ${observation.url}: ${failures.join(" | ")}.`,
       blockedCause: null,
     };
   }
@@ -727,7 +804,7 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     executed: true,
     assertionsExecuted,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified at ${observation.url} (${action ? "button transition" : "visible text"}, HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}"). ${WEB_TEXT_CHECK_LIMITS}`,
+    observedSummary: `${scope}${action ? `Pressed "${action.button}". ` : ""}"${assertion.present}" was shown${action?.reload ? " after reload" : ""}. Verified at ${observation.url} (${action ? "button transition" : "visible text"}, HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}"). ${WEB_TEXT_CHECK_LIMITS}`,
     blockedCause: null,
   };
 };
@@ -1050,10 +1127,17 @@ const make = Effect.gen(function* () {
             );
 
             if (inspectExit._tag === "Failure") {
-              const observed = redactUrlsInText(
-                `Browser inspection failed for ${effectiveTargetUrl}: ${inspectExit.failure.message}`,
-                redaction,
-              );
+              const blockedCause =
+                inspectExit.failure.reason === "evaluation_failed"
+                  ? "no_check_executed"
+                  : "driver_unavailable";
+              const observed =
+                inspectExit.failure.reason === "evaluation_failed"
+                  ? redactUrlsInText(inspectExit.failure.message, redaction)
+                  : redactUrlsInText(
+                      `Browser inspection failed for ${effectiveTargetUrl}: ${inspectExit.failure.message}`,
+                      redaction,
+                    );
               for (const mark of applicableMarks) {
                 if (!resolvedMarksById.has(mark.markId)) {
                   resolvedMarksById.set(mark.markId, {
@@ -1080,7 +1164,7 @@ const make = Effect.gen(function* () {
                   executed: false,
                   expectedSummary: criterion.expectationText,
                   observedSummary: observed,
-                  blockedCause: "driver_unavailable",
+                  blockedCause,
                   artifactIds: [],
                   recordedAtMs,
                 })
@@ -1091,7 +1175,7 @@ const make = Effect.gen(function* () {
                 observed,
                 verdict: "blocked",
                 executed: false,
-                blockedCause: "driver_unavailable",
+                blockedCause,
                 artifactIds: [],
               });
               continue;
@@ -1203,6 +1287,7 @@ const make = Effect.gen(function* () {
                 httpStatus: pageObs.httpStatus,
                 ...(servedDigest ? { buildDigest: servedDigest } : {}),
                 ...(assertionsExecuted !== undefined ? { assertionsExecuted } : {}),
+                ...(pageObs.sequence ? { sequence: { ...pageObs.sequence, screenshotIds } } : {}),
                 ...(pageObs.buttonAction
                   ? { buttonAction: { ...pageObs.buttonAction, screenshotIds } }
                   : {}),

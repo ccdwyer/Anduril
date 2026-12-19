@@ -5,6 +5,7 @@ import {
   CommandId,
   CriterionId,
   decodeVisibleAnswer,
+  matchesWebSteps,
   encodeVisibleAnswer,
   FactoryFeatureTickets,
   FactoryIntentRevision,
@@ -324,6 +325,7 @@ const QUOTED_SPAN =
 /** The brief's only quoted span, offered as the visible text. Two spans are ambiguous. */
 const describeCheck = (platform: string, answer: string) => {
   const check: FactoryVisibleCheck = decodeVisibleAnswer(answer) ?? { text: answer };
+  if (check.sequence) return visibleCriterion(check).expectedObservations[0]!.slice(0, -1);
   return check.action
     ? `after clicking "${check.action.button}", the ${platform} page shows "${check.text}"${check.action.reload ? " and still shows it after reload" : ""}`
     : `${platform} start screen displays "${check.text}"`;
@@ -1640,6 +1642,7 @@ const make = Effect.gen(function* () {
         c.criterionId.trim().length === 0 ||
         c.title.trim().length === 0 ||
         c.steps.length === 0 ||
+        !matchesWebSteps(c.platform, c.steps, c.expectedObservations.join("; ").trim()) ||
         c.expectedObservations.length === 0 ||
         c.steps.some((step) => !step.trim()) ||
         c.expectedObservations.some((observation) => !observation.trim()) ||
@@ -2269,7 +2272,7 @@ const make = Effect.gen(function* () {
           "Use one line of plain text, up to 256 characters, without double quotes or backslashes.",
       });
     }
-    if (check.action && change.platform !== "web") {
+    if ((check.action || check.sequence) && change.platform !== "web") {
       return yield* new IdeationError({
         reason: "invalid_input",
         message:
