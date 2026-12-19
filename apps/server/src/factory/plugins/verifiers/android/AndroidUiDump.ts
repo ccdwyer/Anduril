@@ -76,11 +76,17 @@ export const parseUiAutomatorDump = (
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
   // The driver closed LogBox on this screen, so the app is a React Native dev build.
-  options?: { readonly reactNativeDev?: boolean },
+  options?: { readonly reactNativeDev?: boolean; readonly screenshotPng?: Uint8Array | undefined },
 ): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
   const windows = [...xml.matchAll(/<window((?:\s+[\w:-]+="[^"]*")*)\s*>([\s\S]*?)<\/window>/g)];
   if (windows.length === 0)
-    return parseNodes(xml, screenSize, packageName, options?.reactNativeDev);
+    return parseNodes(
+      xml,
+      screenSize,
+      packageName,
+      options?.reactNativeDev,
+      options?.screenshotPng,
+    );
   const listed: Array<DumpWindow> = windows.map(([, raw, body]) => {
     const attrs = attrsOf(raw!);
     const seen = [...body!.matchAll(/\svisible-to-user="(true|false)"/g)].map((m) => m[1]);
@@ -126,9 +132,10 @@ export const parseUiAutomatorDump = (
   });
   const parsed = parseNodes(
     `<hierarchy>${combined}</hierarchy>`,
-    screenSize,
+    screenSize ?? (display.width && display.height ? display : undefined),
     packageName,
     options?.reactNativeDev,
+    options?.screenshotPng,
     windowOf,
   );
   return {
@@ -183,6 +190,7 @@ const parseNodes = (
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
   reactNativeDev = false,
+  screenshotPng?: Uint8Array,
   // Each node's window bounds, by index, in a --windows dump.
   windowOf: ReadonlyArray<ScreenFrame | undefined> = [],
 ): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
@@ -295,21 +303,24 @@ const parseNodes = (
       : new Set<number>();
   const order = drawnFirst(placed);
   const position = new Map(order.map((index, at) => [index, at]));
-  for (const at of underLaterLayers(
+  for (const [at, layer] of underLaterLayers(
     order.map((index) => {
       const node = placed[index]!;
       return {
         parent: node.parent < 0 ? -1 : position.get(node.parent)!,
-        visible: node.shown && !devOverlays.has(index),
+        visible: node.shown,
+        devOverlay: devOverlays.has(index),
         frame: node.frame,
         text: node.text,
+        spinner: /ProgressBar$/.test(nodes[index]!.className),
         content: node.text !== "" || CONTENT_CLASS.test(nodes[index]!.className),
       };
     }),
-    screen,
+    screen ?? placed[0]?.frame,
+    screenshotPng,
   )) {
     const index = order[at]!;
-    nodes[index] = { ...nodes[index]!, underLayer: true };
+    nodes[index] = { ...nodes[index]!, ...layer };
   }
   const screenText = nodes.length > 0 ? innermostScreenText(placed, screen) : undefined;
   return { nodes, ...(screenText ? { screenText } : {}) };

@@ -32,6 +32,7 @@ import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import {
   checkVisibleText,
+  mobileCoverReason,
   screenGate,
   topTexts,
   unsupportedAssertion,
@@ -630,12 +631,14 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
       ? checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
           unjudged,
           screen: true,
+          coverReason: mobileCoverReason(observation.uiHierarchy),
           unreadSurface: coveringWindow(observation),
         })
       : back?.present
         ? checkVisibleText({ present: back.present }, visible, failures, [], {
             unjudged,
             screen: true,
+            coverReason: mobileCoverReason(observation.uiHierarchy),
           })
         : [];
     if (failures.length === 0 && undecided.length > 0)

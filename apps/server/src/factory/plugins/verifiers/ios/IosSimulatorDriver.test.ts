@@ -1491,6 +1491,35 @@ it.effect("waits past the launch splash, and never judges one that does not go (
     );
     assert.isUndefined(stuck.unsettled);
 
+    const rect = { x: 0, y: 0, width: 390, height: 844 };
+    const loading = JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        rect,
+        children: [
+          {
+            type: "XCUIElementTypeStaticText",
+            label: "Item notes",
+            rect: { x: 20, y: 150, width: 200, height: 50 },
+          },
+          {
+            type: "XCUIElementTypeOther",
+            rect,
+            children: [
+              {
+                type: "XCUIElementTypeActivityIndicator",
+                rect: { x: 180, y: 400, width: 30, height: 30 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const cleared = yield* scriptedDevice({
+      front: ({ reads }) => APP(reads < 5 ? loading : home),
+    }).session(null);
+    assert.include(cleared.visibleTexts, "Item list");
+
     // A readiness marker: a steady screen without it is still starting.
     const form = fixture("wda-form.source.json");
     const marked = yield* scriptedDevice({

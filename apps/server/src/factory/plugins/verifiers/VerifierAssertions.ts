@@ -1,6 +1,7 @@
 import type { CriterionSpec, MobileScreenMarker } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { decodePng } from "./web/InkCheck.ts";
 
 export const noCheck = (criterion: CriterionSpec, observedSummary: string) => ({
   verdict: "blocked" as const,
@@ -111,15 +112,17 @@ export function checkVisibleText(
     readonly drawnCanvas?: boolean;
     /** A native screen, where the hidden layer is another view. */
     readonly screen?: boolean;
+    readonly coverReason?: string | undefined;
     /** Something on screen whose text the tree may lack, such as a web view; no text is judged absent. */
     readonly unreadSurface?: string | undefined;
   } = {},
 ): Array<string> {
   const undecided: Array<string> = [];
   const underLayer = (text: string) =>
-    uncertain.screen
+    uncertain.coverReason ??
+    (uncertain.screen
       ? `"${text}" is on the screen but under another view the verifier cannot see through, so whether a person can read it was not checked.`
-      : `"${text}" is on the page over an image or under a layer the verifier cannot see through, so whether a person can read it was not checked.`;
+      : `"${text}" is on the page over an image or under a layer the verifier cannot see through, so whether a person can read it was not checked.`);
   const shows = (text: string) =>
     assertion.substring ? text.includes(assertion.present) : showsLabel(text, assertion.present);
   if (!shows(visible)) {
@@ -474,6 +477,8 @@ export interface LayeredNode {
   readonly frame?: ScreenFrame | undefined;
   /** Has text, or draws something such as an image or a spinner. */
   readonly content: boolean;
+  readonly spinner: boolean;
+  readonly devOverlay: boolean;
   readonly text: string;
 }
 
@@ -501,15 +506,51 @@ const insideOf = (over: ScreenFrame, under: ScreenFrame) =>
   over.y + over.height <= under.y + under.height + 1 &&
   over.width * over.height < under.width * under.height;
 
-/**
- * Visible text nodes a later subtree may cover: it overlaps them and shows content, or spans the
- * screen with content drawn after it (a cover whose children a dump hoisted). Bridges report no
- * hit-test, so these are undecided. Empty hosts drawn last (portals, toasts) cover nothing.
- */
+export interface MobileLayer {
+  readonly underLayer?: boolean;
+  readonly cover?: "loading" | "empty" | "flat";
+}
+
+const loadingView = "The screen is covered by a loading view. Wait for it to finish and try again.";
+
+export const mobileCoverReason = (nodes: ReadonlyArray<MobileLayer>) =>
+  nodes.some((node) => node.cover === "loading")
+    ? loadingView
+    : nodes.some((node) => node.cover === "flat")
+      ? "The screen is covered where the text should appear. Wait for it to clear and try again."
+      : undefined;
+
+// A uniform patch can rule text out. Even a one-step colour difference is inconclusive.
+const flatFrame = (
+  pixels: NonNullable<ReturnType<typeof decodePng>>,
+  screen: ScreenFrame,
+  frame: ScreenFrame,
+) => {
+  const sx = pixels.width / screen.width;
+  const sy = pixels.height / screen.height;
+  const left = Math.max(0, Math.ceil((frame.x - screen.x) * sx));
+  const top = Math.max(0, Math.ceil((frame.y - screen.y) * sy));
+  const right = Math.min(pixels.width, Math.floor((frame.x + frame.width - screen.x) * sx));
+  const bottom = Math.min(pixels.height, Math.floor((frame.y + frame.height - screen.y) * sy));
+  if (right <= left || bottom <= top) return false;
+  const [r, g, b] = pixels.rgb(left, top);
+  for (let y = top; y < bottom; y++)
+    for (let x = left; x < right; x++) {
+      const [red, green, blue] = pixels.rgb(x, y);
+      if (r !== red || g !== green || b !== blue) return false;
+    }
+  return true;
+};
+
+/** A later empty host can be transparent. Only check pixels when the tree cannot decide. */
 export function underLaterLayers(
   nodes: ReadonlyArray<LayeredNode>,
   screen?: ScreenFrame,
-): ReadonlySet<number> {
+  screenshotPng?: Uint8Array,
+): ReadonlyMap<number, MobileLayer> {
+  const spans = (frame: ScreenFrame) =>
+    screen !== undefined && overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
+  const loading = nodes.map((node) => node.visible && node.spinner);
   const end = nodes.map((_, index) => index);
   const shows = nodes.map((node) => node.visible && node.content);
   for (let index = nodes.length - 1; index >= 0; index--) {
@@ -517,27 +558,47 @@ export function underLaterLayers(
     if (parent < 0 || parent >= index) continue;
     end[parent] = Math.max(end[parent]!, end[index]!);
     shows[parent] = shows[parent]! || shows[index]!;
+    if (loading[index]) loading[parent] = true;
   }
   // Whether anything from this index on shows content.
   const contentFrom = nodes.map(() => false).concat(false);
   for (let index = nodes.length - 1; index >= 0; index--)
     contentFrom[index] =
       contentFrom[index + 1]! || (nodes[index]!.visible && nodes[index]!.content);
-  const spans = (frame: ScreenFrame) =>
-    screen !== undefined && overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
-  const covered = new Set<number>();
+  const covered = new Map<number, MobileLayer>();
+  let pixels: ReturnType<typeof decodePng> | null = null;
   nodes.forEach((node, index) => {
     if (!node.visible || !node.text.trim() || !node.frame) return;
     for (let later = end[index]! + 1; later < nodes.length; later++) {
       const over = nodes[later]!;
       if (
-        over.visible &&
-        over.frame &&
-        drawnOver(over.frame, node.frame) &&
-        !insideOf(over.frame, node.frame) &&
-        (shows[later] || (spans(over.frame) && contentFrom[end[later]! + 1]!))
+        !over.visible ||
+        !over.frame ||
+        !drawnOver(over.frame, node.frame) ||
+        insideOf(over.frame, node.frame)
+      )
+        continue;
+      const whole = spans(over.frame);
+      const after = end[later]! + 1;
+      if (over.devOverlay && contentFrom[after]) continue;
+      if (
+        whole &&
+        (loading[later] || (!shows[later] && nodes[after]?.spinner && nodes[after].visible))
       ) {
-        covered.add(index);
+        covered.set(index, { underLayer: true, cover: "loading" });
+        return;
+      }
+      if (shows[later] || (whole && contentFrom[after])) {
+        covered.set(index, { underLayer: true });
+        return;
+      }
+      if (whole && screen) {
+        if (!screenshotPng) covered.set(index, { cover: "empty" });
+        else {
+          if (pixels === null) pixels = decodePng(screenshotPng);
+          if (pixels && flatFrame(pixels, screen, node.frame))
+            covered.set(index, { underLayer: true, cover: "flat" });
+        }
         return;
       }
     }
