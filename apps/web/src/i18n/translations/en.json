@@ -3684,6 +3684,8 @@
   "309c378adb33a556": "A project owner or operator can choose Resume in Connections → Workers → This server.",
   "4a25f32f0c994efa": "Remote checks are unavailable, so this build cannot be verified until a worker is back.",
   "ce2d651d470a534f": "Ask a project operator to check Connections → Workers.",
+  "f3b1e536d34abeae": "Restore the earlier workflow version to keep the finished tickets, or submit a new request.",
+  "258da447bc7ad9c5": "Ask a project owner to restore the earlier workflow version to keep the finished tickets.",
   "187384086b997234": "The build stopped. Review the workflow and any charges, then submit a new request.",
   "f75f66bfc1fc949a": "The builder stopped without saving a change.",
   "e14a46977af9e10f": "Builder’s note:",

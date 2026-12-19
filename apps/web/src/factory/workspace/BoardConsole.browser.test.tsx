@@ -191,6 +191,31 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   expect(screen.container.textContent).not.toMatch(
     /Checking the combined build|Waiting for Checkout|Rebuild this ticket/,
   );
+  for (const [restoreWorkflow, copy] of [
+    ["owner", "Restore the earlier workflow version"],
+    ["ask", "Ask a project owner to restore"],
+  ] as const) {
+    await screen.rerender(
+      view(
+        decodeBoard({
+          ...paused,
+          operations: paused.operations?.map((op) =>
+            op.feature
+              ? {
+                  ...op,
+                  restoreWorkflow,
+                  stoppedStartAction: "resubmit",
+                  run: "failed",
+                  execution: "failed",
+                  verification: null,
+                }
+              : op,
+          ),
+        }),
+      ),
+    );
+    expect(guidance.element().textContent).toContain(copy);
+  }
   await screen.rerender(
     view(
       decodeBoard({

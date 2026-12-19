@@ -1,4 +1,8 @@
-import { rebuildOptions, requestRebuild } from "../../features/FeatureRecovery.ts";
+import {
+  canRetryFeatureParent,
+  rebuildOptions,
+  requestRebuild,
+} from "../../features/FeatureRecovery.ts";
 import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
 import { meetsGateRole } from "../../roles/GatePolicy.ts";
 import { isProjectRoot } from "../../roles/RequestRoot.ts";
@@ -348,6 +352,7 @@ const make = Effect.gen(function* () {
           principal?.actorId,
           approvalRoles,
           Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
+          Option.getOrUndefined(bridge)?.getDelegate()?.getVersion,
         );
         // A failed start can still await an outbox acknowledgement after the run has ended.
         const finished = (op: FactoryWorkItemOperation) =>
@@ -761,8 +766,20 @@ const make = Effect.gen(function* () {
             yield* db`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
           if (installed && row.requestId) {
             const [live] =
-              yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND retired=0`;
-            if (live) return yield* refuse("Open this feature on the Board to rebuild one ticket.");
+              yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND (retired=0 OR active_run_id=${row.runId})`;
+            if (live && row.intake !== "failed")
+              return yield* refuse("Open this feature on the Board to rebuild one ticket.");
+            if (
+              live &&
+              (!principal ||
+                !(yield* canRetryFeatureParent(
+                  db,
+                  input.projectId,
+                  input.workItemId,
+                  Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
+                )))
+            )
+              return yield* refuse("Check the feature on the Board before trying again.");
           }
           if (row.refusedLiveRun)
             return yield* refuse(
