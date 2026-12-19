@@ -70,6 +70,31 @@ describe("IdeationEngine", () => {
         assert.strictEqual(refused.reason, "stale_version");
       }
       const sql = yield* SqlClient.SqlClient;
+      const multi = yield* answered("req:atomic-feature");
+      const plan = {
+        ...accept,
+        sessionId: multi.sessionId,
+        versionNumber: multi.currentVersion,
+        tickets: [
+          { id: "A", title: "Hours", text: "Open 9 to 5", dependsOn: [] },
+          { id: "B", title: "Days", text: "Weekdays", dependsOn: ["A"] },
+        ],
+      };
+      yield* sql`CREATE TRIGGER refuse_feature BEFORE INSERT ON factory_ideation_versions WHEN NEW.stage='draft' BEGIN SELECT RAISE(ABORT,'unavailable'); END`;
+      assert.isTrue(yield* Effect.isFailure(engine.acceptVersion(plan)));
+      yield* sql`DROP TRIGGER refuse_feature`;
+      assert.deepStrictEqual(yield* engine.getSession(multi.sessionId), multi);
+      const draftedPlan = yield* engine.acceptVersion(plan);
+      assert.deepStrictEqual(yield* engine.acceptVersion(plan), draftedPlan);
+      const approve = {
+        sessionId: multi.sessionId,
+        actorId,
+        versionNumber: draftedPlan.currentVersion,
+        selectedDraftIds: ["B"],
+      };
+      assert.isTrue(yield* Effect.isFailure(engine.approveDrafts(approve)));
+      const single = yield* engine.approveDrafts({ ...approve, selectedDraftIds: ["A"] });
+      assert.strictEqual(single.frozenCriteria?.[0]?.stepId, "build");
       yield* sql`CREATE TRIGGER refuse_freeze BEFORE INSERT ON factory_evidence_criteria BEGIN SELECT RAISE(ABORT, 'unavailable'); END`;
       assert.isTrue(
         Exit.isFailure(

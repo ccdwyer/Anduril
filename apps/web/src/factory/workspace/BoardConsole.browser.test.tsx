@@ -1,5 +1,5 @@
 import "~/index.css";
-import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -74,8 +74,14 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       ...(workItemId === "Healthy"
         ? {
             feature: {
-              tickets: [{ ticket: "Address", state: "Waiting for Checkout" }],
-              notice: "Review the combined build.",
+              id: "feature",
+              generation: 0,
+              canRebuild: true,
+              tickets: [
+                { id: "B", title: "Billing", state: "verified", waitingFor: [] },
+                { id: "A", title: "Address", state: "waiting", waitingFor: ["Checkout", "Tax"] },
+              ],
+              notice: { code: "checking" },
             },
           }
         : {}),
@@ -84,6 +90,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   });
   await using screen = await render(
     <BoardConsole
+      environmentId={EnvironmentId.make("local")}
       tickets={projectTickets(data, projectId)}
       describe={(ticket) => ticket.reason}
       open={vi.fn()}
@@ -106,7 +113,18 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
     "Ask a project owner to check who can review",
   );
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
-  await expect.element(screen.getByText("Waiting for Checkout")).toBeVisible();
-  await expect.element(screen.getByText("Review the combined build.")).toBeVisible();
+  await expect.element(screen.getByText("Waiting for Checkout, Tax")).toBeVisible();
+  await expect.element(screen.getByText("Checking the combined build.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));
+  await userEvent.fill(
+    screen.getByLabelText("Note for the builder (optional)"),
+    "Keep both fields",
+  );
+  await expect.element(screen.getByText(/Charges may apply/)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Confirm rebuild" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm rebuild" }))
+    .not.toBeInTheDocument();
   await expect.element(guidance).not.toBeInTheDocument();
 });

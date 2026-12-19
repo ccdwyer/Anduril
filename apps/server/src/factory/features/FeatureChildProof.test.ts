@@ -1,3 +1,4 @@
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { createIntakeWorkflow, FactoryIntentRevision, ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Layer from "effect/Layer";
@@ -89,7 +90,7 @@ const world = (patch: Partial<World> = {}): World => ({
   ...patch,
 });
 
-const proofIn = (w: World) => {
+const proofIn = (w: World, requestId = child.requestId) => {
   const evaluated: unknown[] = [];
   const read = <A>(value: A) =>
     w.ledgerFails
@@ -131,7 +132,10 @@ const proofIn = (w: World) => {
       });
     },
   });
-  return { run: proofOfChild({ ledger, coordinator, verdicts }, child), evaluated };
+  return {
+    run: proofOfChild({ ledger, coordinator, verdicts }, { ...child, requestId }),
+    evaluated,
+  };
 };
 
 it.effect("verified only for the current, verified, unwaived candidate of the named run", () =>
@@ -230,6 +234,8 @@ it.effect(
       const failure = yield* FeatureChildProofPort.use((port) => port.proofOf(child)).pipe(
         Effect.flip,
         Effect.provide(FeatureChildProofLive),
+        Effect.provideService(ArtifactStorePort, only<ArtifactStorePort["Service"]>({})),
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
       );
       assert.strictEqual(failure.reason, "store");
       assert.include(failure.message, "unavailable");
@@ -297,7 +303,15 @@ it.effect(
         }),
       ),
     );
-    const proofLayer = FeatureChildProofLive.pipe(Layer.provide(Layer.merge(starter, stand_ins)));
+    const proofLayer = FeatureChildProofLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          starter,
+          stand_ins,
+          Layer.succeed(ArtifactStorePort, only<ArtifactStorePort["Service"]>({})),
+        ),
+      ),
+    );
     const deps = Layer.mergeAll(starter, stand_ins, proofLayer);
     const features = Layer.mergeAll(
       featureSchedulerLayer.pipe(Layer.provide(deps)),
@@ -400,4 +414,11 @@ it.effect(
       );
     }).pipe(Effect.provide(Layer.merge(features, starter)));
   },
+);
+
+it.effect("never accepts a managed ticket without the feature database", () =>
+  Effect.gen(function* () {
+    const failure = yield* Effect.flip(proofIn(world(), "freq:managed").run);
+    assert.include(failure.message, "unavailable");
+  }),
 );

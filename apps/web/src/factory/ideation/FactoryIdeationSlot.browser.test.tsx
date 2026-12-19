@@ -1850,7 +1850,7 @@ it("sends dependent tickets for review without queuing or approving them", async
   try {
     await using screen = await render(slot());
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
-    await screen.getByRole("button", { name: "Add · Ticket" }).click();
+    await screen.getByRole("button", { name: "Add ticket" }).click();
     await screen.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
     await screen.getByRole("checkbox", { name: "Ticket 1" }).click();
     await screen.getByTestId("submit-answers-btn").click();
