@@ -1,3 +1,4 @@
+import { readProjectJudgment } from "./ProjectJudgment.ts";
 import {
   CHAT_RELEASE_STEP_ID,
   chatReleaseDecisionId,
@@ -69,6 +70,7 @@ export const makeEligibility = (deps: {
     function* (
       input: Parameters<GitHubPrDeliveryService["Service"]["verifyDeliveryEligibility"]>[0],
       checkAccess?: DeliverMergedPrInput["checkAccess"],
+      humanDelivery = false,
     ) {
       const corrOpt = yield* ledger.getCorrelationById(input.correlationId).pipe(
         Effect.mapError(
@@ -133,7 +135,7 @@ export const makeEligibility = (deps: {
       ) {
         blockingReasons.push("candidate_identity_mismatch");
       }
-      // Every path ships only this candidate's verified job. Proof reads alone accept stale passes.
+      // Background review and repair never carry a human delivery authorization.
       const job = yield* ledger
         .getCandidateVerification(manifest.candidateId)
         .pipe(
@@ -142,7 +144,18 @@ export const makeEligibility = (deps: {
               new GitHubPrDeliveryError({ reason: "eligibility_failed", message: err.message }),
           ),
         );
-      if (job?.status !== "verified" || job.intentRevision !== correlation.intentRevision) {
+      const judgment =
+        job?.status === "project_checks_passed" &&
+        humanDelivery &&
+        checkAccess &&
+        Option.isSome(sqlOpt)
+          ? yield* readProjectJudgment(sqlOpt.value, manifest, input.decisionId)
+          : undefined;
+      const judged = judgment?.passed && judgment.confirmed;
+      if (
+        (job?.status !== "verified" && !judged) ||
+        job?.intentRevision !== correlation.intentRevision
+      ) {
         blockingReasons.push("unverified_candidate");
       }
       const blockedDetail =
@@ -230,41 +243,53 @@ export const makeEligibility = (deps: {
       }
 
       // A change to a bound mobile app needs a check on that platform; web proof alone cannot ship it.
-      const { required } = Option.isSome(sqlOpt)
-        ? yield* mobileCoverage(
-            sqlOpt.value,
-            manifest.projectId,
-            manifest.changedPaths,
-            manifest,
-          ).pipe(
-            Effect.mapError(
-              (err) =>
-                new GitHubPrDeliveryError({
-                  reason: "eligibility_failed",
-                  message: `Verifier bindings could not be read: ${err.message}`,
-                }),
-            ),
-          )
-        : { required: [] };
+      const { required } =
+        !judged && Option.isSome(sqlOpt)
+          ? yield* mobileCoverage(
+              sqlOpt.value,
+              manifest.projectId,
+              manifest.changedPaths,
+              manifest,
+            ).pipe(
+              Effect.mapError(
+                (err) =>
+                  new GitHubPrDeliveryError({
+                    reason: "eligibility_failed",
+                    message: `Verifier bindings could not be read: ${err.message}`,
+                  }),
+              ),
+            )
+          : { required: [] };
       // Permissions can change during blob reads and verdicts can change during authorization.
-      const proof = yield* checkCandidateProof(
-        manifest,
-        required.length > 0
-          ? { ...input, previewPlatforms: required.map((requirement) => requirement.platform) }
-          : input,
-        verdicts,
-        artifacts,
-        blockingReasons.length === 0 && checkAccess ? () => checkAccess(correlation) : undefined,
-      ).pipe(
-        Effect.mapError((err) =>
-          err._tag === "GitHubPrDeliveryError"
-            ? err
-            : new GitHubPrDeliveryError({
-                reason: "eligibility_failed",
-                message: `Verdict evaluation failed: ${err.message}`,
-              }),
-        ),
-      );
+      if (judged && checkAccess) yield* checkAccess(correlation);
+      const proof = judged
+        ? {
+            artifactCount: 0,
+            executedCriteriaCount: 0,
+            waivedCriteriaCount: 0,
+            blockingReasons: [],
+            platforms: [] as string[],
+          }
+        : yield* checkCandidateProof(
+            manifest,
+            required.length > 0
+              ? { ...input, previewPlatforms: required.map((requirement) => requirement.platform) }
+              : input,
+            verdicts,
+            artifacts,
+            blockingReasons.length === 0 && checkAccess
+              ? () => checkAccess(correlation)
+              : undefined,
+          ).pipe(
+            Effect.mapError((err) =>
+              err._tag === "GitHubPrDeliveryError"
+                ? err
+                : new GitHubPrDeliveryError({
+                    reason: "eligibility_failed",
+                    message: `Verdict evaluation failed: ${err.message}`,
+                  }),
+            ),
+          );
       blockingReasons.push(...proof.blockingReasons);
       const unchecked = required.find(
         (requirement) => requirement.unavailable || !proof.platforms.includes(requirement.platform),
@@ -274,6 +299,8 @@ export const makeEligibility = (deps: {
         details.push(unchecked.detail);
       }
       const decision = yield* readDecision(input.decisionId);
+      if (judged && decision?.decidedBy !== judged.actor)
+        blockingReasons.push("judgment_actor_mismatch");
       if (decision === undefined) {
         blockingReasons.push(`approval_decision_not_found:${input.decisionId}`);
       } else {
@@ -372,6 +399,7 @@ export const makeEligibility = (deps: {
         eligible: blockingReasons.length === 0,
         correlation,
         manifest,
+        ...(judged ? { projectCommands: judgment.commands.map((c) => c.command) } : {}),
         artifactCount: proof.artifactCount,
         executedCriteriaCount: proof.executedCriteriaCount,
         waivedCriteriaCount: proof.waivedCriteriaCount,
@@ -392,6 +420,7 @@ export const makeEligibility = (deps: {
       checkAccess && (stage === "pre_push" || stage === "pre_create")
         ? (current) => checkAccess(current, "open_pr")
         : checkAccess,
+      input.humanDelivery === true,
     );
     // A write GitHub may already have taken is still read back and recorded on a settled
     // request, so a landed merge stays revertable. Every new write passes a write stage here.

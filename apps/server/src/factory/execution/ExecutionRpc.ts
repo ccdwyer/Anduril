@@ -2,6 +2,7 @@
 import * as NodePath from "node:path";
 
 import {
+  AuthOrchestrationOperateScope,
   decisionGateRole,
   FactoryExecutionRevertCheckRefusal,
   FactoryGitHubIssue,
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import { DecisionReadPort } from "../evidence/decisions/DecisionReadPort.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { localCheckoutFolder } from "./LocalCheckout.ts";
@@ -507,7 +509,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         message: "Candidate does not belong to this execution.",
       });
     }
-    if (verification?.status === "verified") {
+    if (verification?.status === "verified" || verification?.status === "project_checks_passed") {
       const { correlation } = yield* getCorrelation(
         { correlationId: manifest.correlationId },
         session,
@@ -535,6 +537,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         };
       }
       const reverify =
+        verification.status === "verified" &&
         options.candidateReverify &&
         (yield* options.candidateReverify(manifest, {
           actorId: principal.actorId,
@@ -669,6 +672,9 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     });
 
     return {
+      humanDelivery:
+        session.subject !== MCP_CLIENT_SUBJECT &&
+        session.scopes.includes(AuthOrchestrationOperateScope),
       checkAccess,
       correlationId: input.correlationId,
       repo: serverRepo,
@@ -805,6 +811,9 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       yield* prDelivery
         .addLocal({
           ...input,
+          humanDelivery:
+            session.subject !== MCP_CLIENT_SUBJECT &&
+            session.scopes.includes(AuthOrchestrationOperateScope),
           repo: "",
           baseBranch: input.baseBranch ?? "",
           viewerActorId: principal.actorId,

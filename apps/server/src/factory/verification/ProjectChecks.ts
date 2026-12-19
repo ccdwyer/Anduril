@@ -22,6 +22,9 @@ import {
 } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { isolationAvailable, runIsolated } from "./CandidateIsolation.ts";
 
+const decodePackage = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const decodeCheck = Schema.decodeUnknownSync(
   Schema.Struct({
     ...ProjectCheck.fields,
@@ -39,14 +42,15 @@ const related =
 
 export const runProjectCheck = Effect.fn("ProjectChecks.run")(
   function* (
-    root: string,
+    root: string | undefined,
     repo: string,
     base: string,
-    { script, head }: Pick<Job, "script" | "head">,
+    { script, head }: { script: FactoryCheckScript | "check" | "build"; head: string },
     {
+      requiredCommand,
       timeoutMs = 600_000,
       outputBytes = WEB_BUILD_OUTPUT_BYTES,
-    }: { timeoutMs?: number; outputBytes?: number } = {},
+    }: { requiredCommand?: string; timeoutMs?: number; outputBytes?: number } = {},
   ) {
     const empty = { log: "", changed: [] as string[] };
     if (!/^[a-f0-9]{40,64}$/.test(head) || !/^[a-f0-9]{40,64}$/.test(base))
@@ -56,21 +60,47 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
       ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head, "--"],
       "compare checks",
     );
-    const scripts = yield* scriptsAt(repo, head).pipe(Effect.orElseSucceed(() => ({})));
-    const original = yield* scriptsAt(repo, base).pipe(Effect.orElseSucceed(() => ({})));
+    const scripts: Readonly<Record<string, string>> = yield* scriptsAt(repo, head).pipe(
+      Effect.orElseSucceed(() => ({})),
+    );
+    const original: Readonly<Record<string, string>> = yield* scriptsAt(repo, base).pipe(
+      Effect.orElseSucceed(() => ({})),
+    );
     const changed = paths.split("\0").filter((name) => related.test(name));
-    if (encode(scripts) !== encode(original)) changed.unshift("package.json");
+    if (requiredCommand !== undefined) {
+      // Keep the lock and lifecycle changes visible even if a large diff fills the filename list.
+      if (changed.includes("package-lock.json")) changed.unshift("package-lock.json");
+      if ([script, "pre" + script, "post" + script].some((key) => scripts[key] !== original[key]))
+        changed.unshift("package.json");
+    } else if (encode(scripts) !== encode(original)) changed.unshift("package.json");
     const result = (status: ProjectCheck["status"], log = "") => ({
       status,
       log,
       changed: [...new Set(changed.slice(0, 20).map((p) => p.slice(0, 240)))],
     });
     if (!present(scripts, script)) return result("missing");
+    if (
+      requiredCommand !== undefined &&
+      (!present(original, script) || original[script] !== requiredCommand)
+    )
+      return result("missing");
     if (!(yield* Effect.promise(isolationAvailable))) return result("isolation");
     const copy = yield* snapshotCandidate(repo, head, root).pipe(Effect.orElseSucceed(() => null));
     if (!copy) return result("snapshot");
     const failure = yield* restoreWebDependencies(copy);
     if (failure) return result(/tool|PATH|install Node/i.test(failure.detail) ? "tool" : "restore");
+    if (requiredCommand !== undefined) {
+      // Run the admitted scripts (including hooks and nested npm scripts) with the candidate's dependencies.
+      yield* Effect.tryPromise({
+        try: async () => {
+          const file = NodePath.join(copy, "package.json");
+          if (!(await NodeFSP.lstat(file)).isFile()) throw new Error("Missing package manifest");
+          const pkg = decodePackage(await NodeFSP.readFile(file, "utf8"));
+          await NodeFSP.writeFile(file, encode({ ...pkg, scripts: original }));
+        },
+        catch: () => "snapshot" as const,
+      });
+    }
     const output = yield* Effect.tryPromise({
       try: (signal) =>
         runIsolated(

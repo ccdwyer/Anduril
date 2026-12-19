@@ -193,6 +193,7 @@ it.effect("anything short of that keeps dependents waiting, with the reason", ()
       ],
       ["superseded", { currentRevision: 2 }],
       ["pending", { job: undefined }],
+      ["pending", { job: { intentRevision: 1, status: "project_checks_passed", detail: null } }],
       ["pending", { job: { intentRevision: 1, status: "running", detail: null } }],
       ["unverified", { job: { intentRevision: 1, status: "failed", detail: "tests failed" } }],
       ["unverified", { job: { intentRevision: 1, status: "blocked", detail: "no worker" } }],

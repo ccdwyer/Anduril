@@ -5,6 +5,7 @@ import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "./factor
 import {
   SteeringAuthorId,
   SteeringDecisionAction,
+  SteeringDecide,
   SteeringDecisionBinding,
   SteeringDecisionId,
 } from "./factorySteering.ts";
@@ -79,6 +80,7 @@ export const FactoryDecisionsDecideInput = Schema.Struct({
   decisionId: SteeringDecisionId,
   action: SteeringDecisionAction,
   seenBinding: SteeringDecisionBinding,
+  projectJudgment: SteeringDecide.fields.projectJudgment,
   rationale: Schema.String,
   alternativesConsidered: Schema.Array(Schema.String),
 });

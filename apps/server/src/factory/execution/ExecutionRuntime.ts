@@ -66,6 +66,7 @@ import { makeRemoteResume } from "./RemoteResume.ts";
 
 import { readRunTrace } from "./RunTrace.ts";
 
+import { readProjectJudgment } from "./ProjectJudgment.ts";
 import { readChecks, retryCheck } from "../verification/ProjectChecks.ts";
 import * as ExecutionRpc from "./ExecutionRpc.ts";
 
@@ -425,8 +426,29 @@ export const layerWith = (
               .pipe(
                 Effect.mapError(mapExecutionRpcError),
                 Effect.flatMap((result) =>
-                  readChecks(sql, result.manifest.candidateId).pipe(
-                    Effect.map((projectChecks) => ({ ...result, projectChecks })),
+                  Effect.all([
+                    readChecks(sql, result.manifest.candidateId),
+                    readProjectJudgment(sql, result.manifest),
+                  ]).pipe(
+                    Effect.map(([projectChecks, projectJudgment]) => {
+                      if (
+                        result.verification?.status === "project_checks_passed" &&
+                        !projectJudgment?.passed
+                      )
+                        return {
+                          manifest: result.manifest,
+                          projectChecks,
+                          verification: {
+                            status: "stale" as const,
+                            detail: "The project check results no longer match this build.",
+                          },
+                        };
+                      return {
+                        ...result,
+                        projectChecks,
+                        ...(projectJudgment ? { projectJudgment } : {}),
+                      };
+                    }),
                   ),
                 ),
               ),

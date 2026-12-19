@@ -49,7 +49,7 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
         SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN (
           'factory_run_outcomes', 'factory_interpreter_runs', 'factory_execution_correlations',
           'factory_dispatch_outbox', 'factory_evidence_verdicts', 'factory_candidate_manifests',
-          'factory_candidate_jobs'
+          'factory_candidate_jobs','factory_project_admissions'
         )
       `).map((row) => row.name),
     );
@@ -102,6 +102,12 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
       yield* Effect.logInfo("Run outcome not recorded: the run has no request", { runId });
       return "skipped" as const;
     }
+
+    if (
+      tables.has("factory_project_admissions") &&
+      (yield* sql`SELECT 1 FROM factory_project_admissions WHERE request_id=${requestId}`).length
+    )
+      return "skipped" as const;
 
     // The dispatcher names every attempt `${runId}:${nodeId}`; their costs are what BudgetTracker debited.
     const attemptPrefix = `${runId}:`;

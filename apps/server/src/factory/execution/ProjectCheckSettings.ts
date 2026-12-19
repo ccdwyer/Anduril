@@ -40,7 +40,10 @@ export const scriptsAt = Effect.fn("ProjectChecks.scriptsAt")(function* (
   );
   return Option.getOrUndefined(decode(raw))?.scripts ?? {};
 });
-export function present(scripts: Readonly<Record<string, string>>, script: FactoryCheckScript) {
+export function present(
+  scripts: Readonly<Record<string, string>>,
+  script: FactoryCheckScript | "check" | "build",
+) {
   const value = scripts[script]?.trim();
   return !!value && !(script === "test" && /no test specified/i.test(value));
 }

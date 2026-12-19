@@ -368,6 +368,7 @@ export class GitHubPrDeliveryError extends Schema.TaggedError<GitHubPrDeliveryEr
 ) {}
 
 export interface DeliverMergedPrInput {
+  readonly humanDelivery?: boolean;
   /** RPC sessions can lose project or request access while waiting for GitHub. */
   readonly checkAccess?: (
     correlation: ExecutionCorrelationRecord,
@@ -418,6 +419,7 @@ export interface EligibilityCheckResult {
   readonly eligible: boolean;
   readonly correlation: ExecutionCorrelationRecord;
   readonly manifest: CandidateManifestRecord;
+  readonly projectCommands?: readonly string[];
   readonly artifactCount: number;
   readonly executedCriteriaCount: number;
   readonly waivedCriteriaCount: number;
@@ -492,22 +494,35 @@ export const renderFactoryPrBody = (input: {
   readonly decisionId: string;
   readonly executedCriteriaCount: number;
   readonly waivedCriteriaCount: number;
+  readonly projectCommands?: readonly string[];
   readonly artifactCount: number;
   readonly requestMarker: string;
 }): string => {
   const lines: Array<string> = [
     "## Summary",
-    sanitizeUntrustedPrText(input.summary.trim() || "Factory verified change."),
+    sanitizeUntrustedPrText(
+      input.summary.trim() ||
+        (input.projectCommands ? "Project change." : "Factory verified change."),
+    ),
     "",
-    "## Verification & Provenance at PR Creation",
+    input.projectCommands
+      ? "## Project checks and human review"
+      : "## Verification & Provenance at PR Creation",
     `- Correlation ID: \`${input.correlation.correlationId}\``,
     `- Request ID: \`${input.correlation.requestId}\``,
     `- Head SHA: \`${input.manifest.headSha}\``,
     `- Build ID: \`${input.manifest.buildId}\``,
     `- Intent Revision: \`${input.correlation.intentRevision}\``,
     `- Approval Decision: \`${input.decisionId}\``,
-    `- Executed Criteria: ${input.executedCriteriaCount - input.waivedCriteriaCount} passed, ${input.waivedCriteriaCount} waived (0 failed, 0 blocked)`,
-    `- Verified Evidence Artifacts: ${input.artifactCount}`,
+    ...(input.projectCommands
+      ? [
+          "- The project's own commands passed: " + input.projectCommands.join(", ") + ".",
+          "- A person judged the criteria individually. The commands did not establish feature coverage.",
+        ]
+      : [
+          `- Executed Criteria: ${input.executedCriteriaCount - input.waivedCriteriaCount} passed, ${input.waivedCriteriaCount} waived (0 failed, 0 blocked)`,
+          `- Verified Evidence Artifacts: ${input.artifactCount}`,
+        ]),
   ];
 
   if (input.correlation.yoloBuilt || input.correlation.yeetBuilt) {

@@ -131,7 +131,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       const scope = "Confirmed banner: " + title;
       const instructions = params.input.map((item) => item.text).join("\n");
       const cwd = NodeFS.realpathSync(params.cwd);
-      const page = NodePath.join(cwd, "index.html");
+      const page = NodePath.join(
+        cwd,
+        NodeFS.existsSync(NodePath.join(cwd, "cli.mjs")) ? "cli.mjs" : "index.html",
+      );
       const show = `document.getElementById("status").textContent=${JSON.stringify(title)}`;
       // FIXTURE_ACTION=timer: the button does nothing and a timer writes the text by itself.
       const banner = clear
@@ -238,7 +241,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
             "-m",
             "Add checkout banner",
             "--",
-            "index.html",
+            NodePath.basename(page),
             ...(process.env.FIXTURE_TOUCH_MOBILE === "1" ? [mobile] : []),
           ],
           { cwd },
