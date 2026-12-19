@@ -95,3 +95,14 @@ it("requires desktop, both mobile clients, packages and scripts on shared change
   }
   expect(workflow.split("  checks:\n")[1]).toMatch(/needs: \[[^\]]*\btest_workspace\b/);
 });
+
+it("requires the first web build in the enabled workflow", () => {
+  const workflow = NodeFS.readFileSync(
+    new URL("../../.github/workflows/anduril-checks.yml", import.meta.url),
+    "utf8",
+  );
+  const job = workflow.split("  first_run:\n")[1]?.split(/^  \w+:/m)[0] ?? "";
+  expect(job).not.toMatch(/^    if:|continue-on-error:/m);
+  expect(job).toContain("node --test apps/server/scripts/verify-first-run.ts");
+  expect(workflow.split("  checks:\n")[1]).toMatch(/needs: \[[^\]]*\bfirst_run\b/);
+});

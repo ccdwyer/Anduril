@@ -109,6 +109,13 @@ NodeTest.test(
         locale: "en-US",
       });
       page.setDefaultTimeout(30_000);
+      let visiblePage = page;
+      let step = "Start the server";
+      const enter = (name: string, current = page) => {
+        step = name;
+        visiblePage = current;
+        t.diagnostic(name);
+      };
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
@@ -135,44 +142,51 @@ NodeTest.test(
           });
           lines.once("close", () => reject(new Error("Server exited before pairing")));
         });
+        enter("Pair the first browser");
         await page.goto(pairing);
         const text = (value: string) => page.getByText(value, { exact: true }).first();
         await text("Ready").waitFor();
         const reused = await browser.newPage({ locale: "en-US" });
+        enter("Refuse the used link", reused);
         await reused.goto(pairing);
         await reused.getByText(/ask the owner for a new link/).waitFor();
         await reused.close();
+        enter("Choose the Shop folder");
         await text("Choose folder").click();
         await text("Shop").click();
         await text("Use folder").click();
         await page.getByText(/take ownership on the Board first/).waitFor();
         NodeAssert.equal(await text("Install browser").count(), 0);
         await text("Close").click();
+        enter("Take ownership and select the repository");
         await text("Become the first owner of this project").click();
         await text("Use this repository").click();
+        enter("Install the browser and retry");
         await page.locator("#factory-web-verifier").getByText("Computer setup").click();
         await text("Install browser").click();
         await page.getByText(/The browser could not start/).waitFor();
         await text("Try again").click();
         await text("This computer is ready for this project.").waitFor();
         await text("Done").click();
+        enter("Enable checks and publish the workflow");
         await text("Turn on the browser check").click();
         await text("Publish recommended workflow").click();
-        await page
-          .locator("select")
-          .filter({ hasText: "gpt-5.4" })
-          .selectOption({ label: "gpt-5.4" });
+        enter("Choose the build model");
+        await page.getByLabel("Model", { exact: true }).selectOption({ label: "gpt-5.4" });
         await text("Use this model").click();
         await page.getByRole("switch", { checked: false }).waitFor();
+        enter("Open a request before setup finishes");
         await text("New request").click();
         const draft = page.getByPlaceholder(/Example: Add/);
-        const step = page.getByRole("link", { name: "Next: Builds switched on" });
-        await step.waitFor();
+        const shortcut = page.getByRole("link", { name: "Next: Builds switched on" });
+        await shortcut.waitFor();
         await draft.fill("Show Secure checkout on the home page");
-        await step.click();
+        enter("Finish setup without losing the draft");
+        await shortcut.click();
         await page.getByRole("switch", { checked: false }).click();
-        await step.waitFor({ state: "hidden" });
+        await shortcut.waitFor({ state: "hidden" });
         NodeAssert.equal(await draft.inputValue(), "Show Secure checkout on the home page");
+        enter("Confirm required steps on the Board");
         await text("Factory board").click();
         await page
           .locator("summary")
@@ -182,14 +196,17 @@ NodeTest.test(
         await page.goBack();
         await draft.waitFor();
         NodeAssert.equal(await draft.inputValue(), "Show Secure checkout on the home page");
+        enter("Answer and queue the request");
         await text("Continue to questions").click();
         await page.getByPlaceholder("Write your answer…").fill("Secure checkout");
         await text("Accept and queue").click();
+        enter("Review the verified change");
         await text("Review this build for delivery?").waitFor({ timeout: 60_000 });
         await text("Review build").click();
         await text("Verified").waitFor({ timeout: 60_000 });
         await text("Passed: 1").waitFor();
         await page.getByText(/Local builds only\. Configure origin for pull requests\./).waitFor();
+        enter("Check phone approval controls and provider receipts");
         await page.setViewportSize({ width: 390, height: 844 });
         NodeAssert.equal(await text("No messages yet").count(), 0);
         await page
@@ -198,6 +215,52 @@ NodeTest.test(
         NodeAssert.ok(await page.getByRole("button", { name: "Approve revision 0" }).isEnabled());
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
         git("diff", "--exit-code", "HEAD");
+      } catch (error) {
+        // Pairing URLs appear in Playwright call logs. Only report known, visible UI copy.
+        const shown = await visiblePage
+          .locator("body")
+          .innerText({ timeout: 1000 })
+          .catch(() => "");
+        const labels = [
+          "Pair with this environment",
+          "ask the owner for a new link",
+          "Ready",
+          "Choose folder",
+          "Use folder",
+          "Become the first owner of this project",
+          "Computer setup",
+          "Install browser",
+          "Try again",
+          "Done",
+          "Use this repository",
+          "Turn on the browser check",
+          "Publish recommended workflow",
+          "Model to price",
+          "Use this model",
+          "Builds switched on",
+          "Ready to build",
+          "New request",
+          "Continue to questions",
+          "Accept and queue",
+          "Review this build for delivery?",
+          "Review build",
+          "Verified",
+          "Passed: 1",
+          "Approve revision 0",
+          "Run not accepted",
+          "Setup required",
+          "Sign in",
+          "Check again",
+        ].filter((label) => shown.includes(label));
+        const reason =
+          error instanceof Error && error.message.includes("strict mode violation")
+            ? "multiple controls matched"
+            : error instanceof Error && error.name === "TimeoutError"
+              ? "timed out"
+              : "unexpected result";
+        NodeAssert.fail(
+          `${step} failed (${reason}). Visible page labels: ${labels.join(", ") || "none recognized"}.`,
+        );
       } finally {
         child.kill();
         const deadline = AbortSignal.timeout(5000);

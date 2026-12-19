@@ -190,7 +190,8 @@ jobs:
           - { name: "split 2", args: "--part 2/3" }
           - { name: "split 3", args: "--part 3/3" }
     steps:
-      - name: Checkout
+      - &checkout-source
+        name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -200,12 +201,14 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+ and dependencies
+      - &restore-dependencies
+        name: Setup Vite+ and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
 
-      - name: Install the Linux candidate sandbox
+      - &candidate-sandbox
+        name: Install the Linux candidate sandbox
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
           bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 /usr/bin/true
@@ -224,22 +227,26 @@ jobs:
             }
           ' "$report"
 
-      - name: Resolve Playwright version
+      - &browser-version
+        name: Resolve Playwright version
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - &chromium-cache
+        name: Cache Chromium
         id: chromium_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: anduril-playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
 
-      - name: Install Chromium for server browser integration tests
+      - &install-chromium
+        name: Install Chromium for server browser integration tests
         if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
 
-      - name: Install missing Chromium system dependencies
+      - &browser-libraries
+        name: Install missing Chromium system dependencies
         run: |
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
           test -n "$browser"
@@ -300,12 +307,54 @@ jobs:
       - name: Test
         run: node scripts/anduril/test-skips.ts web --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
+  first_run:
+    name: First web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout-source
+      - *restore-dependencies
+      - *candidate-sandbox
+      - *browser-version
+      - *chromium-cache
+      - *install-chromium
+      - *browser-libraries
+
+      - name: Build the server and web client
+        run: |
+          vp run --filter t3 build:bundle
+          vp run --filter @t3tools/web build
+
+      - name: Walk through a first web build
+        timeout-minutes: 2
+        run: node --test apps/server/scripts/verify-first-run.ts
+
+      - name: Check startup chunks and boot the built client
+        timeout-minutes: 1
+        run: |
+          node apps/web/scripts/verify-eager-chunks.ts
+          node apps/web/scripts/verify-built-boot.ts
+
+      - name: Check generated client and server assets
+        timeout-minutes: 1
+        run: |
+          vp run --filter @t3tools/source-control-github generate --check
+          vp run --filter t3 generate --check
+          vp run --filter @t3tools/issue-tracker-linear generate --check
+          vp run html-render:generate --check
+
+      - name: Test preview and release workflow helpers
+        timeout-minutes: 1
+        run: |
+          python3 -B .github/scripts/stage-preview-bundle.test.py
+          node --test --test-concurrency=2 .github/scripts/*.test.{mjs,cjs}
+
   # One required check for branch protection. `always()` so a cancelled or failed job
   # still produces a failing result here instead of a skip.
   checks:
     name: Anduril checks
     if: ${{ always() }}
-    needs: [workflows, static, test_server, test_web, test_workspace]
+    needs: [workflows, static, test_server, test_web, test_workspace, first_run]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
