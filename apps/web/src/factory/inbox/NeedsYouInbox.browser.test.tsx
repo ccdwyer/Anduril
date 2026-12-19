@@ -293,6 +293,7 @@ it("names a blocked build in the board's words, and is empty only when every req
     eve: [failed, android, gate],
     fay: quiet(3, "few"),
     gil: quiet(201, "full"),
+    hal: [],
   };
   using _list = answerRpc(
     FACTORY_INTAKE_WS_METHODS.listWorkItems,
@@ -309,6 +310,7 @@ it("names a blocked build in the board's words, and is empty only when every req
       {Object.keys(lists).map((actor) => (
         <NeedsYouInbox
           key={actor}
+          hideEmpty={actor !== "fay"}
           actorId={SteeringAuthorId.make(actor)}
           environmentId={ENVIRONMENT_ID}
           onInspect={vi.fn()}
@@ -337,6 +339,7 @@ it("names a blocked build in the board's words, and is empty only when every req
     .poll(() => gateRow.element().textContent, { timeout: 10_000 })
     .toContain("Waiting on Gate approver: Dave, Zed");
   expect(gateRow.element().textContent).not.toMatch(/alice|gone/);
+  await expect.poll(() => inboxes.all().length).toBe(3);
   const empty = "No open alerts.";
   await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();
   await expect.element(inboxes.nth(2).getByText(pastPage)).toBeVisible();

@@ -3730,6 +3730,16 @@
   "479dd94fc326eb82": "Vérification de l’approbation et de l’accès au projet…",
   "53146d06b340e30c": "Impossible de confirmer votre compte Factory. Actualisez la page pour vérifier l’accès.",
   "1b818dd3077e563a": "Demandez à un propriétaire du projet l’autorisation de soumettre des demandes.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": [["more"], " de plus"],
+        "other": [["more"], " de plus"]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "Plus d’outils Factory",
   "7f3a13d788af05d3": "Équipe et paramètres",
   "b98104483d196d8d": "Vous pouvez rédiger un descriptif. Demandez au propriétaire du projet l’autorisation de soumettre du travail.",
@@ -4737,6 +4747,7 @@
   "2b7d31f27255f001": "délai dépassé",
   "bad631e30269beeb": "annuler avec le parent",
   "f9ca5fe28e3584e9": "Aucune limite définie",
+  "4ac15787def5899e": "Choisir où recevoir les alertes",
   "a87093e1a321f6c6": "Certaines alertes n’ont pas été remises",
   "206b6009cc75e8e6": "Les alertes ne parviennent à personne",
   "801cc839d88fbdf0": [
@@ -4746,7 +4757,6 @@
   ],
   "2d6267c6e65d3390": "Les dépassements de budget et les vérifications bloquées ne parviennent à personne. Ajoutez une règle active « Échec ou budget dépassé » sans filtre, avec une destination qui fonctionne.",
   "63a897893f1c2cf6": "Ouvrir les paramètres de notification",
-  "3286f20057d83448": "Configurer les alertes",
   "00c00b281e46263d": ["Commande bloquée signalée le ", ["time"], ". Vérifiez-la dans le chat."],
   "b8b88bbf0b793e1a": [
     "Le travail a repris malgré un arrêt. Signalé le ",
@@ -14789,11 +14799,14 @@
   "bf15af429fd010e8": "Publié sans vérification du build",
   "3972df95792238dd": "Ouvrir la source",
   "f0fade8dcfb695be": "Aucune exécution active n’est liée à ce ticket.",
+  "2b27f8604d85ad56": "Sélectionnez « Reprendre » en haut avant de lancer une nouvelle demande.",
+  "10299dd6d31634ce": "Attendez la reprise de Factory avant de lancer une nouvelle demande.",
   "51a572fedd45c77a": "Demandez à un opérateur global de désigner un propriétaire du projet.",
   "9f6c523d5c8281ea": "En cours",
   "2e0ddcb3fb5fa303": "En attente d’attribution",
   "3fa7a821c641dd75": "Aucune étape en cours",
   "b59a06a070861340": "Opérations du projet",
+  "aaa1fdd20c8390e8": "Outils du tableau",
   "7bfe6d72241ff293": "Filtres",
   "9e05ee92475b547f": "Rechercher des tickets",
   "b336a9dc9e557cbf": "Rechercher des tickets, des personnes ou des exécutions",
@@ -14814,6 +14827,7 @@
   "557176c34a3a1cb2": "Cet environnement ne signale que les données de réception.",
   "194f41c7ed89d954": "Synthèse du tableau",
   "b29b8a0de3d42d93": "Aucun ticket ouvert dans les projets que vous pouvez consulter.",
+  "5dc3ad619337b79e": "Aucune demande pour le moment",
   "e0b6cfe902247059": "Aucun ticket pour l’instant",
   "db639ce836756591": "Aucun ticket ne correspond à ces filtres.",
   "b790dc198ff16b01": "Approbateur",
@@ -23338,7 +23352,11 @@
   "24168ec3b820f167": "Seul le PM chargé de la demande peut choisir le chemin court.",
   "63c84b830db5c602": ["Accepter la version ", ["version"]],
   "61f086582ad9624f": "Seul le chef de projet chargé de la demande peut accepter cette version.",
-  "1cc47b8fa4e21e42": ["Sélectionnez « ", ["action"], " » en haut pour décrire une modification."],
+  "950098795815503d": [
+    "Sélectionnez « ",
+    ["action"],
+    " » en haut pour décrire une modification et vérifier le plan avant le début du travail."
+  ],
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",
   "892d27d03a414906": [

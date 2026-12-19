@@ -3707,6 +3707,16 @@
   "479dd94fc326eb82": "Verificando a aprovação e o acesso ao projeto…",
   "53146d06b340e30c": "Não foi possível confirmar sua conta do Factory. Atualize a página para verificar o acesso.",
   "1b818dd3077e563a": "Peça a um proprietário do projeto permissão para enviar solicitações.",
+  "1a8b47fb48c3a218": [
+    [
+      "more",
+      "plural",
+      {
+        "one": ["Mais ", ["more"]],
+        "other": ["Mais ", ["more"]]
+      }
+    ]
+  ],
   "6759fba8b9afeca6": "Mais ferramentas do Factory",
   "7f3a13d788af05d3": "Equipe e configurações",
   "b98104483d196d8d": "Você pode preparar um resumo. Peça a um proprietário do projeto permissão para enviar trabalho.",
@@ -4743,6 +4753,7 @@
   "2b7d31f27255f001": "tempo esgotado",
   "bad631e30269beeb": "cancelar com o pai",
   "f9ca5fe28e3584e9": "Nenhum limite definido",
+  "4ac15787def5899e": "Escolha onde receber alertas",
   "a87093e1a321f6c6": "Alguns alertas não foram entregues",
   "206b6009cc75e8e6": "Os alertas não chegam a ninguém",
   "801cc839d88fbdf0": [
@@ -4752,7 +4763,6 @@
   ],
   "2d6267c6e65d3390": "Estouros de orçamento e verificações bloqueadas não chegam a ninguém. Adicione uma regra ativa “Com falha ou acima do orçamento” sem filtros e com um destino que funcione.",
   "63a897893f1c2cf6": "Abrir configurações de notificação",
-  "3286f20057d83448": "Configurar alertas",
   "00c00b281e46263d": ["Comando bloqueado encaminhado em ", ["time"], ". Confira no chat."],
   "b8b88bbf0b793e1a": [
     "O trabalho foi retomado após uma ordem de parada. Encaminhado em ",
@@ -14772,11 +14782,14 @@
   "bf15af429fd010e8": "Publicado sem verificação de build",
   "3972df95792238dd": "Abrir origem",
   "f0fade8dcfb695be": "Nenhuma execução ativa está vinculada a este ticket.",
+  "2b27f8604d85ad56": "Escolha “Retomar” acima antes de iniciar uma nova solicitação.",
+  "10299dd6d31634ce": "Aguarde a retomada do Factory antes de iniciar uma nova solicitação.",
   "51a572fedd45c77a": "Peça a um operador global para atribuir um proprietário ao projeto.",
   "9f6c523d5c8281ea": "Em andamento",
   "2e0ddcb3fb5fa303": "Aguardando atribuição",
   "3fa7a821c641dd75": "Nenhuma etapa atual",
   "b59a06a070861340": "Operações do projeto",
+  "aaa1fdd20c8390e8": "Ferramentas do quadro",
   "7bfe6d72241ff293": "Filtros",
   "9e05ee92475b547f": "Pesquisar tickets",
   "b336a9dc9e557cbf": "Pesquisar tickets, pessoas ou execuções",
@@ -14797,6 +14810,7 @@
   "557176c34a3a1cb2": "Este ambiente informa apenas dados de entrada.",
   "194f41c7ed89d954": "Resumo do quadro",
   "b29b8a0de3d42d93": "Nenhum ticket aberto nos projetos que você pode ler.",
+  "5dc3ad619337b79e": "Nenhuma solicitação ainda",
   "e0b6cfe902247059": "Nenhum ticket ainda",
   "db639ce836756591": "Nenhum ticket corresponde a estes filtros.",
   "b790dc198ff16b01": "Aprovador",
@@ -23268,7 +23282,11 @@
   "24168ec3b820f167": "Somente o PM responsável pode escolher o Caminho curto.",
   "63c84b830db5c602": ["Aceitar versão ", ["version"]],
   "61f086582ad9624f": "Somente o gerente de projeto responsável pela solicitação pode aceitar esta versão.",
-  "1cc47b8fa4e21e42": ["Escolha “", ["action"], "” acima para descrever uma alteração."],
+  "950098795815503d": [
+    "Escolha “",
+    ["action"],
+    "” acima para descrever uma alteração e revisar o plano antes do início do trabalho."
+  ],
   "e1e1a83c18186492": "Não há um modelo de chat disponível para novas solicitações. Peça ao administrador do servidor que ative um.",
   "c452b16de2206e9c": "Esta conexão não pode iniciar chats. Peça ao administrador permissão para operar.",
   "892d27d03a414906": [

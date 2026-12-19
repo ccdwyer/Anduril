@@ -25,7 +25,9 @@ import {
 } from "lucide-react";
 import { BoardConsole, HoldNotice } from "./BoardConsole";
 import { factoryLocation } from "./factoryLocation";
-import { useState } from "react";
+import { type ReactNode, useId, useState } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Button } from "../../components/ui/button";
 import { randomUUID } from "../../lib/utils";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
@@ -59,6 +61,7 @@ import {
   startFailureNextStep,
 } from "../intake/WorkItemQueuePanel";
 import { reasonRole, requestRole } from "@t3tools/shared/factoryBoardStatus";
+import { factorySteeringEnvironment } from "../steering/steeringRpc";
 import { FactoryControlStatus } from "./FactoryControlStatus";
 import {
   boardLanes,
@@ -98,6 +101,8 @@ function workflowColumns(tickets: Ticket[], unassigned: string, idle: string) {
 }
 
 export interface OperationsBoardProps {
+  linked?: boolean;
+  renderNotices?: (empty: boolean, quiet: boolean) => ReactNode;
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId?: SteeringAuthorId | undefined;
@@ -705,6 +710,9 @@ function EmptyBoardRequest({
   startRequestId,
 }: Pick<OperationsBoardProps, "environmentId" | "projectId" | "actorId" | "startRequestId">) {
   const gt = useGT();
+  const control = useEnvironmentQuery(
+    factorySteeringEnvironment.control({ environmentId, input: {} }),
+  );
   const roster = useEnvironmentQuery(
     actorId
       ? factoryRolesEnvironment.listProjectMembers({
@@ -713,6 +721,14 @@ function EmptyBoardRequest({
         })
       : null,
   );
+  if (control.data?.mode === "freeze" || control.data?.mode === "drain")
+    return (
+      <span>
+        {control.data.canLift
+          ? gt`Choose “Resume” above before starting a new request.`
+          : gt`Wait until Factory resumes before starting a new request.`}
+      </span>
+    );
   const setup = roster.data?.readiness;
   const current = !roster.error && setup?.actorId === actorId && setup?.projectId === projectId;
   const access = current ? setup.actions?.queueBuild : undefined;
@@ -773,6 +789,8 @@ function ProjectBoard({
   actorId,
   startRequestId,
   projectNames,
+  linked,
+  renderNotices,
   onInspect,
   onOpenChat,
 }: OperationsBoardProps) {
@@ -815,6 +833,13 @@ function ProjectBoard({
   );
   const tickets =
     query.data && !query.error ? projectTickets(query.data, inbox ? undefined : projectId) : [];
+  const [toolsOpen, setToolsOpen] = useLocalStorage("factory.board.tools", false, Schema.Boolean);
+  const toolsId = useId();
+  const [toggleFocused, setToggleFocused] = useState(false);
+  const empty = query.isSuccess && !inbox && tickets.length === 0;
+  const quiet =
+    empty && !linked && !selected && !focus && !search && !source && !severity && mode === "board";
+  const collapsed = quiet && !toolsOpen;
   const page = tickets.slice(0, limit);
   const sources = [
     ...new Set([...page.map(({ item }) => item.source), ...(source ? [source] : [])]),
@@ -980,14 +1005,31 @@ function ProjectBoard({
       </button>
     );
   };
-  return (
+  const board = (
     <section
       data-testid="factory-operations"
       aria-label={gt`Project operations`}
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 text-sm"
+      className={`flex min-h-0 min-w-0 flex-col gap-3 text-sm ${collapsed ? "" : "h-full flex-1"}`}
     >
-      <FactoryControlStatus environmentId={environmentId} />
-      <div className="flex flex-wrap items-center gap-2">
+      {(quiet || toggleFocused) && (
+        <Button
+          className="-ms-2 self-start"
+          variant="ghost"
+          size="xs"
+          aria-expanded={!collapsed}
+          aria-controls={toolsId}
+          aria-disabled={!quiet}
+          onFocus={() => setToggleFocused(true)}
+          onBlur={() => setToggleFocused(false)}
+          onClick={() => {
+            if (quiet) setToolsOpen(!toolsOpen);
+          }}
+        >
+          {gt`Board tools`} <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+        </Button>
+      )}
+      <FactoryControlStatus environmentId={environmentId} hideOpen={collapsed} />
+      <div id={toolsId} hidden={collapsed} className="flex flex-wrap items-center gap-2">
         {actorId && (
           <Button
             size="sm"
@@ -1129,6 +1171,7 @@ function ProjectBoard({
         <>
           <div
             role="group"
+            hidden={collapsed}
             aria-label={gt`Filter by status`}
             className={`flex flex-wrap items-center gap-1 ${folded}`}
           >
@@ -1166,7 +1209,10 @@ function ProjectBoard({
               <Button size="xs" variant="link" onClick={clearFilters}>{gt`Clear filters`}</Button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <div
+            hidden={collapsed}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+          >
             <span role="status">{gt`Showing ${{ shown: visible.length }} of ${{ loaded: page.length }} loaded tickets`}</span>
             {inbox && <span>{gt`Oldest first`}</span>}
             {spend !== null ? (
@@ -1237,7 +1283,11 @@ function ProjectBoard({
               {page.length === 0 ? (
                 <>
                   <p className="font-medium">
-                    {inbox ? gt`No open tickets in projects you can read.` : gt`No tickets yet`}
+                    {inbox
+                      ? gt`No open tickets in projects you can read.`
+                      : quiet
+                        ? gt`No requests yet`
+                        : gt`No tickets yet`}
                   </p>
                   {!inbox && (
                     <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
@@ -1247,12 +1297,14 @@ function ProjectBoard({
                         actorId={actorId}
                         startRequestId={startRequestId}
                       />
-                      <Link
-                        className="text-info underline"
-                        {...factoryLocation(environmentId, projectId, "connections")}
-                      >
-                        {gt`Connections`}
-                      </Link>
+                      {quiet ? null : (
+                        <Link
+                          className="text-info underline"
+                          {...factoryLocation(environmentId, projectId, "connections")}
+                        >
+                          {gt`Connections`}
+                        </Link>
+                      )}
                     </div>
                   )}
                 </>
@@ -1326,5 +1378,11 @@ function ProjectBoard({
         </>
       )}
     </section>
+  );
+  return (
+    <>
+      {renderNotices?.(empty, quiet)}
+      {board}
+    </>
   );
 }

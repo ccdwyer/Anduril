@@ -97,7 +97,7 @@ function RequestPointer({
     };
   }, [anchor]);
   return visible ? (
-    <span>{gt`Choose “${{ action: label }}” above to describe a change.`}</span>
+    <span>{gt`Choose “${{ action: label }}” above to describe a change and review the plan before work starts.`}</span>
   ) : (
     children
   );

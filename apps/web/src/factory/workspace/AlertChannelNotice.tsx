@@ -9,9 +9,11 @@ import { factoryLocation } from "./factoryLocation";
 
 /** Says on the board when budget breaches and blocked verifications reach no one. */
 export function AlertChannelNotice({
+  emptyProject,
   environmentId,
   projectId,
 }: {
+  emptyProject: boolean;
   environmentId: EnvironmentId;
   projectId: ProjectId;
 }) {
@@ -20,7 +22,15 @@ export function AlertChannelNotice({
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "action" } }));
   const channel = query.data?.alertChannel;
   if (!channel || (channel.configured && channel.undeliveredAlerts === 0)) return null;
-  const notice = (
+  if (emptyProject && !channel.hasApprovedBuild && channel.undeliveredAlerts === 0) {
+    return (
+      <Link
+        {...factoryLocation(environmentId, projectId, "connections")}
+        className="text-xs text-info underline"
+      >{gt`Choose where alerts go`}</Link>
+    );
+  }
+  return (
     <div
       role="alert"
       className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md border border-warning/32 bg-warning-surface px-3 py-2 text-xs text-warning-foreground wrap-anywhere"
@@ -38,12 +48,5 @@ export function AlertChannelNotice({
         className="ml-auto text-info"
       >{gt`Open notification settings`}</Link>
     </div>
-  );
-  if (channel.hasApprovedBuild || channel.undeliveredAlerts > 0) return notice;
-  return (
-    <details className="mb-2 text-xs">
-      <summary className="cursor-pointer text-muted-foreground">{gt`Set up alerts`}</summary>
-      {notice}
-    </details>
   );
 }

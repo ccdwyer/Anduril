@@ -56,10 +56,24 @@ const decode = Schema.decodeUnknownSync(
   }),
 );
 
+async function readTeam(
+  response: Response,
+  projectId: ProjectId,
+  actorId: SteeringAuthorId,
+  snoozed: boolean,
+) {
+  if (!response.ok) throw new Error();
+  const next = decode(await response.json());
+  if (next.actorId !== actorId || next.projectId !== projectId || !!next.snoozed !== snoozed)
+    throw new Error();
+  return next;
+}
+
 interface Props {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId: SteeringAuthorId;
+  projectName?: string;
   operatorProjectTitle?: string | undefined;
   roles: readonly FactoryProjectRole[];
   onInspect: (id: FactoryRequestId) => void;
@@ -70,6 +84,7 @@ export function TeamPanel({
   environmentId,
   projectId,
   actorId,
+  projectName,
   operatorProjectTitle,
   roles,
   onInspect,
@@ -130,10 +145,7 @@ export function TeamPanel({
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
         });
         transient = response.status >= 500 || response.status === 408 || response.status === 429;
-        if (!response.ok) throw new Error();
-        const next = decode(await response.json());
-        if (next.actorId !== actorId || next.projectId !== projectId || !!next.snoozed !== snoozed)
-          throw new Error();
+        const next = await readTeam(response, projectId, actorId, snoozed);
         if (!controller.signal.aborted && !refreshAgain) {
           setFailed(false);
           setData(next);
@@ -146,14 +158,13 @@ export function TeamPanel({
           }
           setFailed(true);
         }
-      } finally {
-        pending = false;
-        if (!controller.signal.aborted) {
-          setPaging(false);
-          if (refreshAgain) {
-            refreshAgain = false;
-            void load();
-          }
+      }
+      pending = false;
+      if (!controller.signal.aborted) {
+        setPaging(false);
+        if (refreshAgain) {
+          refreshAgain = false;
+          void load();
         }
       }
     }
@@ -418,6 +429,7 @@ export function TeamPanel({
             )}
             <MemberSettingsPanel {...scope} members={data.members} />
             <OrgOperatorPanels
+              projectName={projectName}
               {...scope}
               actorRoles={roles}
               onMembersChange={() => {

@@ -28,6 +28,7 @@ const PAGE = 200;
 type Row = Ticket & { readonly needsYou: FactoryNeedsYou };
 
 export interface NeedsYouInboxProps {
+  hideEmpty?: boolean;
   environmentId: EnvironmentId;
   actorId: SteeringAuthorId;
   projectNames?: ReadonlyMap<ProjectId, string>;
@@ -167,6 +168,7 @@ function Owner({
 
 /** M5-1: everything across projects that waits on a person, longest wait first. */
 export function NeedsYouInbox({
+  hideEmpty,
   environmentId,
   actorId,
   projectNames,
@@ -195,6 +197,7 @@ export function NeedsYouInbox({
   // of them leaves one out; other blocked builds are found only within the page the server read.
   const truncated = rows.length > PAGE;
   const pastPage = !truncated && (query.data?.workItems.length ?? 0) > PAGE;
+  if (hideEmpty && query.data && !query.error && !pastPage && rows.length === 0) return null;
   return (
     <section data-testid="needs-you-inbox" className="space-y-2 rounded-xl border p-3 text-sm">
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

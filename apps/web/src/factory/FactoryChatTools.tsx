@@ -7,7 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useEnvironmentQuery } from "../state/query";
@@ -133,6 +133,7 @@ export function FactoryChatTools(props: Props) {
   const summary = (step?: { id: string; label: string; responsible?: string | undefined }) => {
     const count =
       Number(stopped) + Math.max(waiting.length, pending.length) + Number(running) + Number(!!step);
+    const more = count - 1;
     const action = (label: string, selector?: string) => (
       <button
         type="button"
@@ -198,7 +199,21 @@ export function FactoryChatTools(props: Props) {
     return (
       <span className="min-w-0 wrap-anywhere" role="status">
         {next}
-        {count > 1 && <> · +{count - 1}</>}
+        {more > 0 && (
+          <>
+            {" "}
+            ·{" "}
+            {action(
+              gt`${plural(
+                { more },
+                {
+                  one: part`${{ more }} more`,
+                  other: part`${{ more }} more`,
+                },
+              )}`,
+            )}
+          </>
+        )}
       </span>
     );
   };
