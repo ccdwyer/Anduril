@@ -52,6 +52,7 @@ const makeEngine = () => {
     dropStartReply: new Set<string>(),
     failBeforeStart: new Set<string>(),
     refuseStart: new Map<string, WorkflowStarterError["reason"]>(),
+    refuseCancel: new Set<string>(),
     dropCancelReply: new Set<string>(),
   };
   const hooks = { onStart: undefined as ((key: string) => Effect.Effect<void>) | undefined };
@@ -97,6 +98,8 @@ const makeEngine = () => {
         if (run === undefined) {
           return yield* new WorkflowStarterError({ reason: "not_found", message: "no such run" });
         }
+        if (state.refuseCancel.has(runId))
+          return yield* new WorkflowStarterError({ reason: "engine", message: "Still running" });
         run.cancelled = true;
         if (!state.cancelled.includes(runId)) state.cancelled.push(runId);
         if (state.dropCancelReply.delete(runId)) {
@@ -1805,4 +1808,186 @@ it.effect(
         );
       }).pipe(Effect.provide(Layer.mergeAll(scheduler, budget, dispatcher, ledger, disk)));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const replacement = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO factory_feature_runs(feature_id,active_run_id,project_id,request_id,plan_json,base_sha,selected,generation,ready_head)
+    VALUES('feat-1','replacement','proj-1','req-pm-1','[]','base',1,1,'int-B')`;
+  return sql;
+});
+const staleOwner = { activeRunId: "original", generation: 0 };
+
+it.effect("a stale pass cannot retire the replacement or cancel its tickets", () =>
+  inProcess(
+    ":memory:",
+    makeEngine(),
+    makeProof(),
+    Effect.gen(function* () {
+      const scheduler = yield* FeatureScheduler;
+      yield* scheduler.record(plan());
+      const sql = yield* replacement;
+      assert.isTrue(yield* Effect.isFailure(scheduler.retire("feat-1", staleOwner)));
+      assert.lengthOf(yield* sql`SELECT * FROM factory_feature_children WHERE status='planned'`, 3);
+      assert.isTrue(
+        yield* Effect.isFailure(
+          scheduler.retire("feat-1", { activeRunId: "replacement", generation: 0 }),
+        ),
+      );
+      yield* sql`UPDATE factory_feature_runs SET restart_key='restarting'`;
+      assert.isTrue(
+        yield* Effect.isFailure(
+          scheduler.retire("feat-1", { activeRunId: "replacement", generation: 1 }),
+        ),
+      );
+      yield* sql`UPDATE factory_feature_runs SET restart_key=NULL`;
+      yield* scheduler.retire("feat-1", { activeRunId: "replacement", generation: 1 });
+      assert.lengthOf(yield* sql`SELECT * FROM factory_feature_runs WHERE retired=1`, 1);
+      assert.lengthOf(
+        yield* sql`SELECT * FROM factory_feature_children WHERE status='superseded'`,
+        3,
+      );
+    }),
+  ),
+);
+
+it.effect("a stale pass cannot record another revision over a confirmed correction", () =>
+  inProcess(
+    ":memory:",
+    makeEngine(),
+    makeProof(),
+    Effect.gen(function* () {
+      const scheduler = yield* FeatureScheduler;
+      yield* scheduler.record(plan({ tickets: [ticket("A", [], "corrected")] }));
+      const sql = yield* replacement;
+      const attempt = (owner: typeof staleOwner) =>
+        Effect.isFailure(scheduler.record(plan({ tickets: [ticket("A")], owner })));
+      assert.isTrue(yield* attempt(staleOwner));
+      assert.isTrue(yield* attempt({ activeRunId: "replacement", generation: 0 }));
+      assert.isTrue(yield* attempt({ activeRunId: "original", generation: 1 }));
+      yield* sql`UPDATE factory_feature_runs SET restart_key='restarting'`;
+      assert.isTrue(yield* attempt({ activeRunId: "replacement", generation: 1 }));
+      yield* sql`UPDATE factory_feature_runs SET retired=1,restart_key=NULL`;
+      assert.isTrue(yield* attempt({ activeRunId: "replacement", generation: 1 }));
+      assert.lengthOf(yield* sql`SELECT * FROM factory_feature_children`, 1);
+    }),
+  ),
+);
+
+it.effect("an unstarted ticket releases its reservation when prerequisite proof goes away", () => {
+  const engine = makeEngine();
+  const proof = makeProof();
+  return inProcess(
+    ":memory:",
+    engine,
+    proof,
+    Effect.gen(function* () {
+      const scheduler = yield* FeatureScheduler;
+      const first = yield* scheduler.plan(plan());
+      const a = child(first, "A");
+      const b = child(first, "B");
+      proof.byRequest.set(a.requestId, verified(a.runId!, "head-1"));
+      engine.state.failBeforeStart.add(b.childKey);
+      yield* scheduler.advance("feat-1");
+      proof.byRequest.set(a.requestId, { state: "unverified" });
+      yield* scheduler.advance("feat-1");
+      const sql = yield* SqlClient.SqlClient;
+      assert.lengthOf(
+        yield* sql`SELECT * FROM factory_feature_children WHERE status='planned' AND start_attempted=1`,
+        0,
+      );
+      assert.strictEqual(engine.state.runsCreated, 2);
+    }),
+  );
+});
+
+it.effect("managed approval refuses the wrong run, restart, stale head and retired request", () => {
+  const proof = makeProof();
+  return inProcess(
+    ":memory:",
+    makeEngine(),
+    proof,
+    Effect.gen(function* () {
+      const scheduler = yield* FeatureScheduler;
+      const first = yield* scheduler.plan(plan());
+      for (const id of ["A", "C"]) {
+        const t = child(first, id);
+        proof.byRequest.set(t.requestId, verified(t.runId!, id));
+      }
+      const b = child(yield* scheduler.advance("feat-1"), "B");
+      proof.byRequest.set(b.requestId, verified(b.runId!, "B"));
+      const integration = integrationOf({ A: "A", B: "B", C: "C" });
+      yield* scheduler.recordIntegration({
+        featureId: "feat-1",
+        integration,
+        proof: proofOf(integration),
+      });
+      const sql = yield* replacement;
+      yield* sql`CREATE TABLE factory_execution_correlations(outer_run_id,interpreted_run_id,project_id,request_id)`;
+      yield* sql`INSERT INTO factory_execution_correlations VALUES('replacement','interp-run-current','proj-1','req-pm-1')`;
+      const save = (owner: typeof staleOwner) =>
+        scheduler.recordIntegration({
+          featureId: "feat-1",
+          integration,
+          proof: proofOf(integration),
+          owner,
+        });
+      const current = { activeRunId: "replacement", generation: 1 };
+      assert.isTrue(yield* Effect.isFailure(save(current)));
+      yield* sql`UPDATE factory_feature_runs SET intended_head=ready_head`;
+      assert.isTrue(yield* Effect.isFailure(save(staleOwner)));
+      yield* save(current);
+      const check = (runId = "current") => approvalOf("req-pm-1", runId, integration.head);
+      assert.deepInclude(yield* check(), { approvable: true });
+      const refused = { inFeature: true, approvable: false } as const;
+      assert.deepInclude(yield* check("previous"), refused);
+      yield* sql`UPDATE factory_feature_runs SET ready_head='other'`;
+      assert.deepInclude(yield* check(), refused);
+      yield* sql`UPDATE factory_feature_runs SET ready_head='int-B',restart_key='restarting'`;
+      assert.deepInclude(yield* check(), refused);
+      yield* sql`UPDATE factory_feature_runs SET restart_key=NULL`;
+      yield* sql`UPDATE factory_feature_children SET status='superseded'`;
+      assert.deepInclude(yield* check(), refused);
+      yield* sql`UPDATE factory_feature_runs SET retired=1`;
+      assert.deepInclude(yield* check(), refused);
+    }),
+  );
+});
+
+it.effect(
+  "a replacement waits for the running dependent to stop even after its new parent passes",
+  () => {
+    const engine = makeEngine();
+    const proof = makeProof();
+    return inProcess(
+      ":memory:",
+      engine,
+      proof,
+      Effect.gen(function* () {
+        const scheduler = yield* FeatureScheduler;
+        const a = child(yield* scheduler.plan(plan()), "A");
+        proof.byRequest.set(a.requestId, verified(a.runId!, "first"));
+        const b = child(yield* scheduler.advance("feat-1"), "B");
+        assert.isDefined(b.runId);
+        engine.state.refuseCancel.add(b.runId!);
+        const changed = yield* scheduler.plan(
+          plan({ tickets: [ticket("A", [], "corrected"), ticket("B", ["A"]), ticket("C")] }),
+        );
+        const nextA = child(changed, "A");
+        proof.byRequest.set(a.requestId, verified(nextA.runId!, "second"));
+        const waiting = child(yield* scheduler.advance("feat-1"), "B");
+        assert.deepInclude(waiting.waitingOn, { ticketId: "B", reason: "previous_run_stopping" });
+        assert.isFalse(engine.state.startCalls.some((c) => c.key === waiting.childKey));
+        engine.state.refuseCancel.clear();
+        engine.hooks.onStart = (key) =>
+          Effect.sync(() => {
+            assert.strictEqual(key, waiting.childKey);
+            assert.include(engine.state.cancelled, b.runId!);
+          });
+        const nextB = child(yield* scheduler.advance("feat-1"), "B");
+        assert.strictEqual(nextB.status, "dispatched");
+        assert.notStrictEqual(nextB.runId, b.runId);
+      }),
+    );
+  },
 );

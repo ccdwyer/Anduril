@@ -18,8 +18,10 @@ Unknown proof, a moved branch or a stopped request holds delivery. A failed chec
 correction, never an automatic paid retry.
 
 Only an approved ticket plan opts into integration. Older draft lists and a single selected
-ticket use the ordinary workflow. Unknown paths serialize starts without changing the
-declared dependencies. Two known, disjoint sets of files can start together.
+ticket use the ordinary workflow. Tickets with unknown or overlapping paths build on
+the verified commits of earlier tickets. Only known, disjoint paths can start together.
+If those declarations miss a conflict, the confirmed correction records the earlier
+changes needed as prerequisites. The Board lists the affected tickets before payment.
 
 A builder can confirm a paid rebuild on the Board and include a correction. The request
 and feature keep their identities. A generation check rejects a repeated click, and a

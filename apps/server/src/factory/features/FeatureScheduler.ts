@@ -86,7 +86,13 @@ export interface FeatureTicketInput extends FeatureTicket {
   readonly content: Schema.Json;
 }
 
+interface FeatureOwner {
+  readonly activeRunId: string;
+  readonly generation: number;
+}
+
 export interface PlanFeatureInput {
+  readonly owner?: FeatureOwner;
   readonly featureId: string;
   readonly projectId: string;
   /** The PM request that owns the feature. Its budget, and the project's, pay for every child. */
@@ -207,18 +213,25 @@ export class FeatureScheduler extends Context.Service<
      * Supersedes children whose prerequisites changed, stops superseded runs, and starts every
      * child whose prerequisites are verified.
      */
-    readonly advance: (featureId: string) => Effect.Effect<FeatureView, FeatureSchedulerError>;
+    readonly advance: (
+      featureId: string,
+      owner?: FeatureOwner,
+    ) => Effect.Effect<FeatureView, FeatureSchedulerError>;
     /** Runs a failed, stopped or unverified ticket again under a new revision and key. */
     readonly retry: (
       featureId: string,
       ticketId: string,
     ) => Effect.Effect<FeatureView, FeatureSchedulerError>;
     /** Retires a live feature: its runs are stopped and its builds no longer count as feature builds. */
-    readonly retire: (featureId: string) => Effect.Effect<FeatureView, FeatureSchedulerError>;
+    readonly retire: (
+      featureId: string,
+      owner?: FeatureOwner,
+    ) => Effect.Effect<FeatureView, FeatureSchedulerError>;
     /** Startup: advances every feature with unfinished children. One failing feature is skipped. */
     readonly reconcile: () => Effect.Effect<ReadonlyArray<FeatureView>, FeatureSchedulerError>;
     /** Keeps the feature's latest integration and the verdict of each intermediate head checked. */
     readonly recordIntegration: (input: {
+      readonly owner?: FeatureOwner;
       readonly featureId: string;
       readonly integration: IntegratedFeature;
       readonly proof: IntegrationProof;
@@ -269,7 +282,14 @@ export const readFeatureMembership = Effect.fn("FeatureScheduler.readFeatureMemb
       ORDER BY kind DESC
       LIMIT 1
     `;
-    return row?.kind ?? "none";
+    if (row) return row.kind;
+    const [installed] = yield* sql`SELECT 1 FROM sqlite_master WHERE name='factory_feature_runs'`;
+    if (installed) {
+      const [managed] =
+        yield* sql`SELECT 1 FROM factory_feature_runs WHERE request_id=${requestId}`;
+      if (managed) return "aggregate" as const;
+    }
+    return "none" as const;
   },
   Effect.mapError(
     (error) => new FeatureSchedulerError({ reason: "store", message: error.message }),
@@ -591,6 +611,24 @@ const makeReads = Effect.gen(function* () {
       SELECT feature_id FROM factory_feature_children WHERE request_id = ${requestId} LIMIT 1
     `);
     if (owner === undefined) {
+      const [managed] = yield* store(
+        sql`SELECT 1 FROM factory_feature_runs WHERE request_id=${requestId}`,
+      );
+      if (managed) {
+        const [current] = yield* store(sql<{
+          feature_id: string;
+        }>`SELECT f.feature_id FROM factory_feature_runs f
+          JOIN factory_execution_correlations c ON c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
+          WHERE f.request_id=${requestId} AND f.retired=0 AND f.restart_key IS NULL AND f.ready_head=${headSha}
+            AND c.interpreted_run_id=${runId}`);
+        if (!current)
+          return refuse(
+            "integration_changed",
+            null,
+            "This review no longer belongs to the current combined build.",
+          );
+        return yield* aggregateApproval([current.feature_id], headSha);
+      }
       const owned = yield* store(sql<{ readonly feature_id: string }>`
         SELECT DISTINCT feature_id FROM factory_feature_children
         WHERE parent_request_id = ${requestId} AND status IN ('planned', 'dispatched', 'failed')
@@ -657,6 +695,34 @@ const make = Effect.gen(function* () {
   const { sql, store, loadRows, proofOf, checkBuiltOn } = yield* makeReads;
   const starter = yield* WorkflowStarterPort;
   const budget = yield* BudgetEnforcementPort;
+
+  const checkOwner = Effect.fn("FeatureScheduler.checkOwner")(function* (
+    featureId: string,
+    owner: FeatureOwner | undefined,
+  ) {
+    const [row] = yield* store(sql<{
+      active_run_id: string;
+      generation: number;
+      retired: number;
+      restart_key: string | null;
+      project_id: string;
+    }>`
+      SELECT active_run_id,generation,retired,restart_key,project_id FROM factory_feature_runs WHERE feature_id=${featureId}`);
+    if (!row && !owner) return;
+    if (
+      !row ||
+      !owner ||
+      row.active_run_id !== owner.activeRunId ||
+      row.generation !== owner.generation ||
+      row.retired ||
+      row.restart_key !== null
+    )
+      return yield* new FeatureSchedulerError({
+        reason: "invalid_state",
+        message: "This feature has been replaced or stopped.",
+      });
+    return row;
+  });
 
   const noticesOf = Effect.fn("FeatureScheduler.noticesOf")(function* (
     rows: ReadonlyArray<ChildRow>,
@@ -1051,9 +1117,7 @@ const make = Effect.gen(function* () {
               WHERE t.status='planned' AND t.start_attempted=1 AND t.project_id=${row.project_id}
               AND (${Number(!!usage.projectBudget)} OR (${Number(!!usage.requestBudget)} AND t.feature_id=${row.feature_id})) LIMIT 1`;
             if (busy) {
-              waiting.set(row.ticket_id, [
-                { ticketId: row.ticket_id, reason: "budget_cap_reached" },
-              ]);
+              waiting.set(row.ticket_id, [{ ticketId: row.ticket_id, reason: "slot" }]);
               return undefined;
             }
             const [full] =
@@ -1149,7 +1213,7 @@ const make = Effect.gen(function* () {
    * An advance that finds the feature held returns what is recorded; the holder goes again for it.
    */
   const advance: FeatureScheduler["Service"]["advance"] = Effect.fn("FeatureScheduler.advance")(
-    function* (featureId) {
+    function* (featureId, owner) {
       const holder = NodeCrypto.randomUUID();
       const taken = yield* takeHold(featureId, holder);
       if (taken === undefined) {
@@ -1163,6 +1227,7 @@ const make = Effect.gen(function* () {
         return viewOf(rows, new Map(), yield* spendOf(rows), yield* noticesOf(rows));
       }
       return yield* Effect.gen(function* () {
+        if (owner) yield* checkOwner(featureId, owner);
         let asked = taken;
         while (true) {
           const view = yield* advancePass(featureId);
@@ -1194,33 +1259,12 @@ const make = Effect.gen(function* () {
       rows.filter((row) => row.status === "superseding").map((row) => row.ticket_id),
     );
     const waiting = new Map<string, ReadonlyArray<WaitingOn>>();
-    const ordered = yield* store(sql<{
-      ticket: string;
-      prior: string;
-    }>`SELECT t.value->>'id' AS ticket, p.value AS prior
-      FROM factory_feature_runs f, json_each(f.plan_json) t, json_each(t.value,'$.serialAfter') p
-      WHERE f.feature_id=${featureId}`);
     const dispatch = Effect.fn("FeatureScheduler.dispatch")(function* (ticketId: string) {
       const row = current.get(ticketId)!;
       if (row.status !== "planned") return;
       const blockers: Array<WaitingOn> = [];
-      for (const edge of ordered) {
-        if (edge.ticket !== ticketId) continue;
-        const prior = current.get(edge.prior);
-        if (
-          !prior ||
-          prior.status !== "dispatched" ||
-          (yield* proofOf(prior))?.state !== "verified"
-        ) {
-          blockers.push({ ticketId: edge.prior, reason: "not_started" });
-        }
-      }
       let builtOn: ReadonlyArray<BuiltOn>;
       if (row.start_attempted === 1) {
-        if (blockers.length) {
-          waiting.set(ticketId, blockers);
-          return;
-        }
         // The key is spent on its recorded input. If the run exists, adopt it without a start.
         const existing = yield* Effect.result(starter.getRunStatus(runIdOf(row.child_key)));
         if (existing._tag === "Failure") return;
@@ -1238,6 +1282,10 @@ const make = Effect.gen(function* () {
         // Never created: start it only while what it was built on still holds.
         const blocker = yield* checkBuiltOn(row, current, new Map());
         if (blocker !== undefined) {
+          if (Option.isNone(existing.success))
+            yield* store(sql`UPDATE factory_feature_children
+            SET start_attempted=0,built_on_json='[]',last_error=NULL,updated_at_ms=${nowMs}
+            WHERE child_key=${row.child_key} AND status='planned' AND start_attempted=1`);
           waiting.set(ticketId, [
             {
               ticketId: blocker.ticketId,
@@ -1329,6 +1377,7 @@ const make = Effect.gen(function* () {
       yield* store(
         sql.withTransaction(
           Effect.gen(function* () {
+            yield* checkOwner(input.featureId, input.owner);
             const { changes, replaced } = yield* resolvePlan(input);
             if (replaced !== undefined) yield* retireRows(replaced, nowMs);
             for (const { ticket, previous, next } of changes) {
@@ -1360,27 +1409,42 @@ const make = Effect.gen(function* () {
     function* (input) {
       yield* record(input);
       if (input.replacesFeatureId !== undefined) yield* advance(input.replacesFeatureId);
-      return yield* advance(input.featureId);
+      return yield* advance(input.featureId, input.owner);
     },
   );
 
   const retire: FeatureScheduler["Service"]["retire"] = Effect.fn("FeatureScheduler.retire")(
-    function* (featureId) {
+    function* (featureId, owner) {
       const nowMs = yield* Clock.currentTimeMillis;
-      const rows = yield* loadRows(featureId);
-      if (rows.length === 0) {
-        return yield* new FeatureSchedulerError({
-          reason: "not_found",
-          message: `No scheduled feature ${featureId}.`,
-        });
-      }
-      if (!rows.some(isLive)) {
-        return yield* new FeatureSchedulerError({
-          reason: "invalid_state",
-          message: `Feature ${featureId} is already retired.`,
-        });
-      }
-      yield* store(sql.withTransaction(retireRows(featureId, nowMs)));
+      const emptyProject = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const managed = yield* checkOwner(featureId, owner);
+            const rows = yield* loadRows(featureId);
+            if (!managed && !rows.some(isLive))
+              return yield* new FeatureSchedulerError({
+                reason: rows.length ? "invalid_state" : "not_found",
+                message: rows.length
+                  ? `Feature ${featureId} is already retired.`
+                  : `No scheduled feature ${featureId}.`,
+              });
+            if (managed)
+              yield* sql`UPDATE factory_feature_runs SET retired=1 WHERE feature_id=${featureId}
+          AND active_run_id=${managed.active_run_id} AND generation=${managed.generation} AND retired=0 AND restart_key IS NULL`;
+            yield* retireRows(featureId, nowMs);
+            return rows.length ? undefined : managed?.project_id;
+          }),
+        ),
+      );
+      if (emptyProject)
+        return {
+          featureId,
+          projectId: emptyProject,
+          children: [],
+          superseded: [],
+          retired: true,
+          spend: null,
+        };
       return yield* advance(featureId);
     },
   );
@@ -1441,7 +1505,7 @@ const make = Effect.gen(function* () {
 
   const recordIntegration: FeatureScheduler["Service"]["recordIntegration"] = Effect.fn(
     "FeatureScheduler.recordIntegration",
-  )(function* ({ featureId, integration, proof }) {
+  )(function* ({ featureId, integration, proof, owner }) {
     const rows = yield* loadRows(featureId);
     if (rows.length === 0)
       return yield* new FeatureSchedulerError({
@@ -1478,23 +1542,34 @@ const make = Effect.gen(function* () {
     yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`
+          const [recorded] = yield* sql`
             INSERT INTO factory_feature_integrations (
               feature_id, project_id, branch, base_sha, head_sha, steps_json, verified,
               first_failure_json, recorded_at_ms
-            ) VALUES (
+            ) SELECT
               ${featureId}, ${rows[0]!.project_id}, ${integration.branch}, ${integration.baseSha},
               ${integration.head}, ${encodeJson(steps)}, ${verified},
               ${failure === undefined ? null : encodeJson({ ticketId: failure.ticketId, detail: failure.detail ?? "" })},
               ${nowMs}
-            )
+            WHERE ${
+              owner
+                ? sql`EXISTS (SELECT 1 FROM factory_feature_runs WHERE feature_id=${featureId}
+              AND generation=${owner.generation} AND active_run_id=${owner.activeRunId} AND retired=0
+              AND restart_key IS NULL AND intended_head=${integration.head} AND ready_head=${integration.head})`
+                : sql`NOT EXISTS (SELECT 1 FROM factory_feature_runs WHERE feature_id=${featureId})`
+            }
             ON CONFLICT (feature_id) DO UPDATE SET
               project_id = excluded.project_id, branch = excluded.branch,
               base_sha = excluded.base_sha, head_sha = excluded.head_sha,
               steps_json = excluded.steps_json, verified = excluded.verified,
               first_failure_json = excluded.first_failure_json,
-              recorded_at_ms = excluded.recorded_at_ms
+              recorded_at_ms = excluded.recorded_at_ms RETURNING feature_id
           `;
+          if (!recorded)
+            return yield* new FeatureSchedulerError({
+              reason: "invalid_state",
+              message: "This integration no longer belongs to the active build.",
+            });
           for (const step of proof.steps) {
             if (step.reused) continue;
             yield* sql`

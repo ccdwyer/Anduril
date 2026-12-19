@@ -192,6 +192,8 @@ export const FactoryFeatureProgress = Schema.Struct({
         "proof",
       ]),
       waitingFor: Schema.optionalKey(Schema.Array(Schema.String)),
+      revision: Schema.optionalKey(NonNegativeInt),
+      rebuilds: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
   notice: Schema.NullOr(FactoryFeatureNotice),

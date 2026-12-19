@@ -4,6 +4,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { canonicalizeJsonValue, sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
+import { createIntakeWorkflow, ProjectId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { admitFeature, FEATURE_WAIT } from "./FeatureAdmission.ts";
+import * as Schema from "effect/Schema";
+import { runFactoryFeatureMigrations } from "./FeatureMigrations.ts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -17,6 +25,8 @@ import {
   type IntegrationStepInput,
 } from "./FeatureIntegration.ts";
 
+const decodeBody = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+const encodeCanonical = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const git = (cwd: string, ...args: string[]) =>
   NodeChildProcess.execFileSync(
     "git",
@@ -159,6 +169,7 @@ it.effect(
       assert.deepInclude(result, {
         ok: false,
         reason: "conflict",
+        conflictingTickets: ["A"],
         ticketId: "C",
         paths: ["shared.txt"],
       });
@@ -561,4 +572,81 @@ it.effect("accepts a child based on the merged heads of two prerequisites", () =
         ["a", "b", "c"],
       );
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a confirmed rebuild after publication but before saving readiness gets its own branch",
+  () =>
+    Effect.gen(function* () {
+      const { dir, base, commitOn } = yield* fixture;
+      const build = (generation: number, value: string) =>
+        integrateFeature({
+          ...input(dir, base, [
+            { ticketId: "A", headSha: commitOn(base, value, { "a.txt": value }) },
+          ]),
+          generation,
+        });
+      const original = yield* build(0, "first");
+      assert.isTrue(original.ok);
+      const rebuilt = yield* build(1, "second");
+      assert.isTrue(rebuilt.ok);
+      if (!original.ok || !rebuilt.ok) return;
+      assert.notStrictEqual(original.branch, rebuilt.branch);
+      assert.strictEqual(show(dir, original.branch, "a.txt"), "first");
+      assert.strictEqual(show(dir, rebuilt.branch, "a.txt"), "second");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "preserves older multi-draft workflows but requires an explicit release gate for a ticket plan",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryFeatureMigrations();
+      const { dir } = yield* fixture;
+      yield* sql`CREATE TABLE factory_ideation_sessions(session_id, project_id, request_id, approved_draft_ids_json)`;
+      yield* sql`CREATE TABLE factory_ideation_versions(session_id,stage,accepted_by,version_number,content_json,content_sha256)`;
+      yield* sql`INSERT INTO factory_ideation_sessions VALUES('s','p','r','["A","B"]')`;
+      yield* sql`INSERT INTO factory_ideation_versions VALUES('s','draft','owner',1,'{"drafts":[{"id":"A","title":"One"},{"id":"B","title":"Two"}]}','hash')`;
+      const definition = createIntakeWorkflow(ProjectId.make("p"));
+      const store = makeFakeWorkflowDefinitionStore();
+      const published = store.seedPublished(definition);
+      const attempt = (nodes: typeof definition.nodes) =>
+        admitFeature(sql, {
+          featureId: "f",
+          key: "k",
+          projectId: "p",
+          requestId: "r",
+          sessionId: "s",
+          actorId: "owner",
+          selected: true,
+          repoPath: dir,
+          baseBranch: "main",
+          published: { ...published, definition: { ...definition, nodes } },
+        });
+      const [build, review] = definition.nodes;
+      if (!build || !review || review.kind !== "approval_gate")
+        return assert.fail("Missing intake gate");
+      const steps = [build, { ...build, nodeId: review.nodeId }];
+      yield* attempt(steps);
+      yield* sql`UPDATE factory_ideation_versions SET content_json=json_set(content_json,'$.tickets',json_extract(content_json,'$.drafts'))`;
+      const [draft] = yield* sql<{
+        content_json: string;
+      }>`SELECT content_json FROM factory_ideation_versions`;
+      const raw = yield* decodeBody(draft!.content_json);
+      const canonical = yield* encodeCanonical(canonicalizeJsonValue(raw));
+      yield* sql`UPDATE factory_ideation_versions SET content_sha256=${sha256Hex(canonical)}`;
+      assert.strictEqual((yield* Effect.flip(attempt(definition.nodes))).message, FEATURE_WAIT);
+      assert.lengthOf(
+        yield* sql`SELECT feature_id FROM factory_feature_runs WHERE feature_id='f'`,
+        1,
+      );
+      for (const nodes of [
+        steps,
+        [build, { ...review, approvalGate: { ...review.approvalGate, gateId: "other" } }],
+      ]) {
+        const error = yield* Effect.flip(attempt(nodes));
+        assert.strictEqual(error.reason, "invalid_input");
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

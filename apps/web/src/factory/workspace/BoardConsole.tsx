@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { restartIntakeWorkItem } from "../intake/intakeRpc";
 import { FeatureTickets } from "./FeatureTickets";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -32,12 +33,14 @@ export function BoardConsole({
   tickets,
   environmentId,
   refresh,
+  restart,
   describe,
   open,
 }: {
   tickets: Ticket[];
   environmentId?: EnvironmentId;
   refresh?: () => void;
+  restart?: typeof restartIntakeWorkItem;
   describe: (ticket: Ticket) => string;
   open: (ticket: Ticket) => void;
 }) {
@@ -144,6 +147,7 @@ export function BoardConsole({
             operation={op}
             environmentId={environmentId}
             refresh={refresh}
+            restart={restart}
           />
         )}
         {current.reason === "unknown" ? (
