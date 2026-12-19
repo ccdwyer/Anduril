@@ -1656,13 +1656,14 @@ describe("Candidate review from chat", () => {
     "gives a next step for %s without exposing diagnostics",
     async (kind) => {
       reset();
+      const detail = kind === "login" ? "gh auth login" : "tool diagnostic";
       state.open.mockResolvedValueOnce(
         AsyncResult.failure(
           Cause.fail(
             new FactoryExecutionError({
               reason: "execution_failed",
               message: "raw failure",
-              githubIssue: { kind, detail: "tool diagnostic" },
+              githubIssue: { kind, detail },
             }),
           ),
         ),
@@ -1671,24 +1672,28 @@ describe("Candidate review from chat", () => {
       await userEvent.click(screen.getByTestId("factory-review-build"));
       await userEvent.click(screen.getByRole("button", { name: "Open a pull request" }));
       await userEvent.click(screen.getByRole("button", { name: "Confirm", exact: true }));
+      const review = screen.getByTestId("candidate-review");
       await expect
         .element(
-          screen
-            .getByText(
-              {
-                tool: /Install GitHub CLI/,
-                login: /gh auth login/,
-                push: /write access/,
-                create: /open pull requests/,
-                branch: /already in use/,
-              }[kind],
-            )
-            .last(),
+          review.getByText(
+            {
+              tool: /Install GitHub CLI/,
+              login: /gh auth login in a terminal/,
+              push: /write access/,
+              create: /open pull requests/,
+              branch: /already in use/,
+            }[kind],
+          ),
         )
         .toBeVisible();
-      await expect.element(screen.getByText("tool diagnostic")).not.toBeVisible();
-      await userEvent.click(screen.getByTestId("candidate-review").getByText("Technical details"));
-      await expect.element(screen.getByText("tool diagnostic")).toBeVisible();
+      const identifiers = review.getByText("Technical details").element().closest("details")!;
+      expect(identifiers.textContent).toContain("Head abc");
+      expect(identifiers.open).toBe(false);
+      const diagnostic = review.getByText(detail, { exact: true });
+      await expect.element(diagnostic).not.toBeVisible();
+      await userEvent.click(review.getByText("Error details"));
+      await expect.element(diagnostic).toBeVisible();
+      expect(identifiers.open).toBe(false);
     },
   );
   it.each(["waiting", "history", "unavailable"] as const)(

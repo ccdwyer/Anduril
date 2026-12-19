@@ -1111,7 +1111,7 @@ export function CandidateReview({
       ) : null}
       {technical ? (
         <details>
-          <summary>{gt`Technical details`}</summary>
+          <summary>{gt`Error details`}</summary>
           <code className="wrap-anywhere">{technical}</code>
         </details>
       ) : null}
