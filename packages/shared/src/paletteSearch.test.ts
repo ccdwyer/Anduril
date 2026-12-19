@@ -231,15 +231,15 @@ describe("scoreThreadSearch", () => {
           branch: "t3/diagnose-connect",
           projectTitle: "t3code",
         }),
-        thread("Anduril Connect Tunnel Lifecycle Review", { projectTitle: "t3code" }),
+        thread("T3 Code Connect Tunnel Lifecycle Review", { projectTitle: "t3code" }),
       ])[0],
-    ).toBe("Anduril Connect Tunnel Lifecycle Review");
+    ).toBe("T3 Code Connect Tunnel Lifecycle Review");
     expect(
       rankTitles("t3code", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "t3code", branch: "t3code/sidebar" }),
-        thread("Anduril vs Gemini Token Volume", { projectTitle: "slophouse" }),
+        thread("T3 Code vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("Anduril vs Gemini Token Volume");
+    ).toBe("T3 Code vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {

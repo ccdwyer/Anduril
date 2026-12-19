@@ -72,6 +72,7 @@ vi.mock("../features/read-aloud/playback", () => ({
     stop: vi.fn(),
   },
 }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },
   useAudioPlayer: () => audio.player,

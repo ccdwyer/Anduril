@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- checks the workflow GitHub actually runs.
+import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseAllowlist, planWorkflows, type RepoWorkflow } from "./github-workflows.ts";
@@ -73,4 +75,23 @@ describe("planWorkflows", () => {
     expect(plan.missing).toEqual([".github/workflows/anduril-checks.yml"]);
     expect(plan.disable.map((entry) => entry.path)).toEqual([".github/workflows/ci.yml"]);
   });
+});
+
+it("requires desktop, both mobile clients, packages and scripts on shared changes", () => {
+  const workflow = NodeFS.readFileSync(
+    new URL("../../.github/workflows/anduril-checks.yml", import.meta.url),
+    "utf8",
+  );
+  const job = workflow.split("  test_workspace:\n")[1]?.split(/^  \w+:/m)[0] ?? "";
+  expect(job).not.toMatch(/^    if:/m);
+  for (const filter of [
+    "@t3tools/desktop",
+    "@t3tools/mobile",
+    "@t3tools/mobile-nitro",
+    "'./packages/*'",
+    "@t3tools/scripts",
+  ]) {
+    expect(job.replace(/\s+/g, " ")).toContain(`--filter ${filter} `);
+  }
+  expect(workflow.split("  checks:\n")[1]).toMatch(/needs: \[[^\]]*\btest_workspace\b/);
 });
