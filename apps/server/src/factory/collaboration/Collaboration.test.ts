@@ -1121,6 +1121,8 @@ it.effect("says when a settled build's steps after its PR will not run on reopen
     yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
     yield* sql`UPDATE factory_execution_correlations SET pr_number=NULL`;
     expect((yield* snapshot).settledStepsLeft).toBeUndefined();
+    yield* sql`UPDATE factory_execution_correlations SET local_delivery='{}',merge_commit_sha='approved'`;
+    expect((yield* snapshot).settledStepsLeft).toBe("merged");
   }).pipe(Effect.provide(Layer.mergeAll(db, roles, access, setup))),
 );
 

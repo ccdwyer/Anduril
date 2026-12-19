@@ -423,7 +423,7 @@ function QueueAction({
       {stepsLeftAfterPr && change.action === "reopen" && (
         <p className="w-full text-xs text-warning-foreground">
           {stepsLeftAfterPr === "merged" ? (
-            <>{gt`This build was settled after its pull request was merged, before its later workflow steps ran. Reopening keeps the merge as it is and starts no new run, so those steps will not run.`}</>
+            <>{gt`This build was settled after its changes were merged, before its later workflow steps ran. Reopening keeps the merge as it is and starts no new run, so those steps will not run.`}</>
           ) : (
             <>{gt`This build was settled after it opened its pull request, before its later workflow steps ran. Reopening sends the pull request back to review, and those steps will not run again.`}</>
           )}

@@ -966,6 +966,7 @@ describe("Factory operations board", () => {
       state.queued = { intake: "settled", settlementRevision: 3, stepsLeftAfterPr: "merged" };
       await screen.rerender(view());
       expect(ticket.element().textContent).toContain("keeps the merge as it is");
+      expect(ticket.element().textContent).toContain("settled after its changes were merged");
       expect(ticket.element().textContent).not.toContain("back to review");
     } finally {
       state.queued = null;

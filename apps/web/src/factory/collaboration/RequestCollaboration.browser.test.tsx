@@ -116,13 +116,13 @@ it("warns that reopen will not run the steps a settle stopped after the pull req
   // A merged pull request cannot go back to review: the notice says what reopen does instead.
   answer(() => Response.json({ ...start, settledStepsLeft: "merged" }));
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  await expect.element(screen.getByText(/settled after its pull request was merged/)).toBeVisible();
+  await expect.element(screen.getByText(/settled after its changes were merged/)).toBeVisible();
   await expect.element(screen.getByText(/keeps the merge as it is/)).toBeVisible();
   await expect.element(screen.getByText(/back to review/)).not.toBeInTheDocument();
   answer(() => Response.json(start));
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await expect
-    .element(screen.getByText(/settled after its pull request was merged/))
+    .element(screen.getByText(/settled after its changes were merged/))
     .not.toBeInTheDocument();
 });
 

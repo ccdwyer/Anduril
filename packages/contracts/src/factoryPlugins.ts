@@ -410,6 +410,10 @@ export const NotificationRule = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type NotificationRule = typeof NotificationRule.Type;
+export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.project.products");
+export const FactoryProducts = Schema.Literals(["web", "phone", "both"]);
+export type FactoryProducts = typeof FactoryProducts.Type;
+
 export const FACTORY_BUILDER_MODEL_PLUGIN = TrimmedNonEmptyString.make("factory.builder.model");
 export const FactoryBuilderProvider = Schema.Literals(["claude", "codex", "grok", "gemini"]);
 export const FactoryBuilderModelConfig = Schema.Struct({

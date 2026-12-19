@@ -1268,6 +1268,18 @@ describe("IdeationEngine", () => {
       assert.strictEqual(correction.reason, "invalid_input", "A correction must name its app too");
       assert.deepStrictEqual(yield* engine.getSession(ios.sessionId), ios);
 
+      yield* sql`INSERT INTO factory_plugins VALUES ('factory.project.products','1','harness','[]','[]','{}',0)`;
+      for (const project of ["proj:phone", "proj:two", "proj:empty"]) {
+        yield* bind(project, "factory.project.products", 1);
+        yield* sql`UPDATE factory_plugin_project_bindings SET config_json='{"choice":"phone"}' WHERE project_id=${project}`;
+      }
+      yield* bind("proj:phone", "factory.verifier.ios", 1);
+      yield* bind("proj:two", "factory.verifier.ios", 1);
+      yield* bind("proj:two", "factory.verifier.android", 1);
+      assert.deepStrictEqual(openQuestion(yield* start("proj:phone")), ["visible-ios-0"]);
+      assert.deepStrictEqual(openQuestion(yield* start("proj:phone", "web")), ["visible-web-0"]);
+      assert.include((yield* Effect.flip(start("proj:two"))).message, "Choose iOS or Android");
+      assert.include((yield* Effect.flip(start("proj:empty"))).message, "set up");
       // No enabled mobile verifier: unchanged, the change is for web.
       assert.deepStrictEqual(openQuestion(yield* start("proj:paused-ios")), ["visible-web-0"]);
       assert.deepStrictEqual(openQuestion(yield* start("proj:web-only")), ["visible-web-0"]);

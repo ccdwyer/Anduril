@@ -22,6 +22,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Terminal from "effect/Terminal";
+import * as Queue from "effect/Queue";
+import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
@@ -45,7 +48,7 @@ import {
 } from "../serverRuntimeState.ts";
 import { readFirstOwnerSetup } from "../factory/roles/FirstOwner.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { ServePortOccupiedError } from "./pair.ts";
+import { recoveryAddresses, ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -160,7 +163,156 @@ const latestPairingLink = (baseDir: string) => {
   }
 };
 
+const pairingState = (baseDir: string) => {
+  const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT id, consumed_at, revoked_at FROM auth_pairing_links ORDER BY id")
+      .all();
+  } finally {
+    db.close();
+  }
+};
+
 describe("t3 pair", () => {
+  it.effect("refuses owner recovery in agent shells before discovery even with a setup grant", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pair-guard-"));
+      try {
+        yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir]));
+        const before = pairingState(baseDir);
+        const secrets = NodePath.join(baseDir, "userdata", "secrets");
+        NodeFS.mkdirSync(secrets, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(secrets, "factory-setup-grant.json"),
+          JSON.stringify({
+            grantId: "test",
+            projectId: "alpha",
+            expiresAtMs: 4_102_444_800_000,
+            pem: "test",
+          }),
+        );
+        for (const marker of [
+          "ANDURIL_AGENT_SHELL",
+          "T3CODE_THREAD_ID",
+          "ANDURIL_THREAD_ID",
+          "CLAUDECODE",
+          "CLAUDE_CODE_ENTRYPOINT",
+          "CODEX_THREAD_ID",
+        ]) {
+          const error = yield* provideCliTestLayers(
+            runCli(["pair", "--recover-owner", "--base-dir", baseDir]),
+          ).pipe(Effect.provideService(HostProcess.Environment, { [marker]: "set" }), Effect.flip);
+          assert.include(renderError(error), "agent's shell");
+          assert.deepEqual(pairingState(baseDir), before);
+        }
+      } finally {
+        NodeFS.rmSync(baseDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect(
+    "requires an interactive typed confirmation before printing a five-minute recovery link",
+    () =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pair-confirm-"));
+          const streams = [process.stdin, process.stdout].map((stream) => ({
+            stream,
+            descriptor: Object.getOwnPropertyDescriptor(stream, "isTTY"),
+          }));
+          try {
+            const state = yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+              firstOwner: "eligible",
+            });
+            const path = NodePath.join(baseDir, "userdata", "server-runtime.json");
+            yield* persistServerRuntimeState({
+              path,
+              state: { ...baseState, pid: process.pid, port: state.port, origin },
+            });
+            let printed = false;
+            let warned = false;
+            const run = (answer: string) =>
+              provideCliTestLayers(
+                runCli(["pair", "--base-dir", baseDir, "--recover-owner"]).pipe(
+                  Effect.provideService(HostProcess.Environment, {}),
+                  Effect.provideService(
+                    Terminal.Terminal,
+                    Terminal.make({
+                      columns: Effect.succeed(100),
+                      rows: Effect.succeed(24),
+                      size: Queue.unbounded<Terminal.Size, Cause.Done>(),
+                      readLine: Effect.succeed(answer),
+                      readInput: Effect.gen(function* () {
+                        const keys = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
+                        for (const name of [...answer, "return"])
+                          yield* Queue.offer(keys, {
+                            input: Option.some(name === "return" ? "\r" : name),
+                            key: { name, ctrl: false, meta: false, shift: false },
+                          });
+                        return keys;
+                      }),
+                      display: (text) =>
+                        Effect.sync(() => {
+                          if (text.includes("signed out") && text.includes("Owner")) warned = true;
+                          if (text.includes("/pair#recoverOwner=")) printed = true;
+                        }),
+                    }),
+                  ),
+                ),
+              );
+            for (const { stream } of streams)
+              Object.defineProperty(stream, "isTTY", { value: false, configurable: true });
+            assert.include(
+              renderError(yield* run("RECOVER").pipe(Effect.flip)),
+              "without redirecting",
+            );
+            for (const { stream } of streams)
+              Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+            assert.include(
+              renderError(yield* run("RECOVER").pipe(Effect.flip)),
+              "Update and restart",
+            );
+            yield* persistServerRuntimeState({ path, state });
+            yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir]));
+            seedFactoryPrincipals(baseDir, true);
+            const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir));
+            try {
+              db.exec(
+                "CREATE TABLE IF NOT EXISTS factory_project_memberships (actor_id TEXT,project_id TEXT,role TEXT,updated_at_ms INTEGER,expires_at_ms INTEGER)",
+              );
+              db.exec(
+                `INSERT INTO auth_sessions(session_id,subject,scopes,method,issued_at,expires_at) VALUES ('owner','one-time-token','["orchestration:operate"]','browser-session-cookie','2026-01-01','2026-01-02')`,
+              );
+            } finally {
+              db.close();
+            }
+            const before = pairingState(baseDir);
+            assert.include(renderError(yield* run("no").pipe(Effect.flip)), "Cancelled");
+            assert.deepEqual(pairingState(baseDir), before);
+            assert.isTrue(warned);
+            assert.isFalse(printed);
+            yield* run("RECOVER");
+            assert.isTrue(printed);
+            const link = latestPairingLink(baseDir);
+            assert.equal(
+              Date.parse(link?.expires_at ?? "") - Date.parse(link?.created_at ?? ""),
+              300000,
+            );
+          } finally {
+            for (const { stream, descriptor } of streams) {
+              if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
+              else Reflect.deleteProperty(stream, "isTTY");
+            }
+            NodeFS.rmSync(baseDir, { recursive: true, force: true });
+          }
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>
@@ -226,6 +378,36 @@ describe("t3 pair", () => {
             ),
           );
 
+          const addresses = (environmentId: string, redirects = false) =>
+            recoveryAddresses(
+              {
+                ...baseState,
+                origin,
+                tailscaleServePort: 9443,
+                connectTunnel: {
+                  hostname: "connect.invalid",
+                  pid: process.pid,
+                  unreachable: false,
+                },
+              },
+              environmentId,
+              origin,
+            ).pipe(
+              Effect.provide(FetchHttpClient.layer),
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FetchHttpClient.Fetch, async (_input, init) =>
+                redirects && init?.redirect === "manual"
+                  ? Response.redirect("https://other.invalid", 302)
+                  : Response.json(testDescriptor),
+              ),
+            );
+          assert.deepEqual(yield* addresses(testDescriptor.environmentId), [
+            origin,
+            "https://pair-test.tail.ts.net:9443",
+            "https://connect.invalid",
+          ]);
+          assert.deepEqual(yield* addresses("other"), [origin]);
+          assert.deepEqual(yield* addresses(testDescriptor.environmentId, true), [origin]);
           expect(serving).toBe(true);
           assert.include(output, "Pairing URL: https://pair-test.tail.ts.net:8443/pair#token=");
         }),

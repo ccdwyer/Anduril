@@ -30,10 +30,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as Terminal from "effect/Terminal";
+import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { publishedTailscaleUrl } from "../environment/DirectEndpoints.ts";
+import { agentShellMarker } from "./agentShell.ts";
+import { listOwners, mintRecovery } from "../factory/roles/OwnerRecovery.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
 import { FIRST_OWNER_PAIRING_LABEL } from "../persistence/AuthPairingLinks.ts";
 import * as ServerConfig from "../config.ts";
@@ -288,6 +293,7 @@ const probeEnvironmentDescriptor: (
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.timeout(PAIR_PROBE_TIMEOUT),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
@@ -511,6 +517,8 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
+    } else if (probed._tag === "not-a-t3-server") {
+      return yield* new ServePortOccupiedError({ servePort: input.servePort });
     } else {
       notes.push(
         "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
@@ -608,9 +616,124 @@ const firstOwnerFlag = Flag.Boolean("first-owner").pipe(
   Flag.withDefault(false),
 );
 
+class RecoveryError extends Schema.TaggedError<RecoveryError>()("RecoveryError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+const recoveryError = (detail: string) => new RecoveryError({ detail });
+
+const confirmRecovery = Effect.fn("pair.confirmRecovery")(function* (
+  state: PersistedServerRuntimeState,
+  config: ServerConfig.ServerConfig["Service"],
+) {
+  if (!state.ownerRecovery || !state.firstOwner)
+    return yield* recoveryError(
+      "This server does not support owner recovery. Update and restart it, then try again.",
+    );
+  if (state.firstOwner === "factory_off")
+    return yield* recoveryError("Factory is off on this server.");
+  if (state.firstOwner !== "eligible")
+    return yield* recoveryError(
+      state.firstOwner === "identity_provider"
+        ? "Sign in with the identity provider configured on this server."
+        : "Sign in as the initial owner configured on this server.",
+    );
+  const database = SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config)));
+  const owners = yield* listOwners().pipe(
+    Effect.provide(database),
+    Effect.mapError(() =>
+      recoveryError("Could not read project owners. Check the server and try again."),
+    ),
+  );
+  if (!owners.length)
+    return yield* recoveryError(
+      "No project owner with a saved session was found. If this is a new server, run anduril pair --first-owner.",
+    );
+  const choices = owners.map((owner) => ({
+    title: [
+      owner.shortId ? `${owner.displayName} (#${owner.shortId})` : owner.displayName,
+      owner.titles.join(", ") || "All projects",
+      ...(!owner.lastConnected || owner.shortId ? [`Signed in ${owner.issued}`] : []),
+      ...(owner.lastConnected ? [`Last connected ${owner.lastConnected}`] : []),
+      ...(owner.revoked
+        ? [
+            `This session was signed out on ${owner.revoked}. An administrator may have signed it out.`,
+          ]
+        : []),
+    ].join(" · "),
+    value: owner.snapshot,
+  }));
+  const selected =
+    choices.length === 1
+      ? choices[0]!.value
+      : yield* Prompt.run(
+          Prompt.Select({ message: "Whose access do you want to recover?", choices }),
+        );
+  const name = choices.find((choice) => choice.value === selected)!.title;
+  const answer = yield* Prompt.run(
+    Prompt.String({
+      message: `${name}\nRecover access for this owner? Their other browsers will be signed out when the link is confirmed. Type RECOVER to continue`,
+    }),
+  );
+  if (answer !== "RECOVER") return yield* recoveryError("Cancelled. No recovery link was created.");
+  return mintRecovery(selected).pipe(
+    Effect.provide(database),
+    Effect.mapError(() =>
+      recoveryError("Could not recover this owner. Check their access and try again."),
+    ),
+  );
+});
+
+export const recoveryAddresses = Effect.fn("pair.recoveryAddresses")(function* (
+  state: PersistedServerRuntimeState,
+  environmentId: string,
+  pairingBaseUrl: string,
+) {
+  const addresses = new Set([
+    new URL(state.devUrl ?? state.origin).origin,
+    new URL(pairingBaseUrl).origin,
+  ]);
+  if (state.tailscaleServePort) {
+    const published = yield* publishedTailscaleUrl(environmentId, state.tailscaleServePort);
+    if (Option.isSome(published)) addresses.add(new URL(published.value).origin);
+  }
+  const tunnel = state.connectTunnel;
+  if (tunnel && !tunnel.unreachable && isProcessAlive(tunnel.pid)) {
+    const origin = `https://${tunnel.hostname}`;
+    const probe = yield* probeEnvironmentDescriptor(origin);
+    if (probe._tag === "descriptor" && probe.descriptor.environmentId === environmentId)
+      addresses.add(origin);
+  }
+  return [...addresses];
+});
+
+const recoveryOutput = (addresses: readonly string[], credential: string) => {
+  const lines = addresses.map((origin) => {
+    const url = new URL("/pair", origin);
+    url.hash = new URLSearchParams({ recoverOwner: credential }).toString();
+    const label = isLoopbackHost(url.hostname)
+      ? addresses.length === 1
+        ? "This link works only on this computer"
+        : "On this computer"
+      : url.protocol === "https:"
+        ? "Remote browser"
+        : "On your trusted network";
+    return `${label}  ${url.href}`;
+  });
+  return `Keep this private. Open one link within 5 minutes. It works once.\n${lines.join("\n")}\n`;
+};
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   firstOwner: firstOwnerFlag,
+  recoverOwner: Flag.Boolean("recover-owner").pipe(
+    Flag.withDescription("Restore a project owner's access from the server's own terminal."),
+    Flag.withDefault(false),
+  ),
   scopes: scopesFlag,
   ttl: ttlFlag,
   label: labelFlag,
@@ -625,6 +748,25 @@ export const pairCommand = Command.make("pair", {
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
 
+      if (flags.recoverOwner) {
+        if (agentShellMarker(yield* HostProcess.Environment))
+          return yield* recoveryError(
+            "Owner recovery cannot run inside an agent's shell. Run it in your own terminal on the server.",
+          );
+        if (!(process.stdin.isTTY && process.stdout.isTTY))
+          return yield* recoveryError(
+            "Run owner recovery in your own terminal without redirecting input or output.",
+          );
+        if (
+          flags.firstOwner ||
+          flags.scopes.length ||
+          Option.isSome(flags.ttl) ||
+          Option.isSome(flags.label)
+        )
+          return yield* recoveryError(
+            "Run anduril pair --recover-owner without other pairing options.",
+          );
+      }
       if (flags.firstOwner && flags.scopes.length > 0)
         return yield* new FirstOwnerFlagsError({ flag: "--scope" });
       if (flags.firstOwner && Option.isSome(flags.ttl))
@@ -651,6 +793,10 @@ export const pairCommand = Command.make("pair", {
         });
       }
 
+      const config = yield* makePairServerConfig({ target, logLevel });
+      const recovery = flags.recoverOwner
+        ? yield* confirmRecovery(target.state, config)
+        : undefined;
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
       if (flags.tailscale) {
@@ -690,7 +836,17 @@ export const pairCommand = Command.make("pair", {
         }
       }
 
-      const config = yield* makePairServerConfig({ target, logLevel });
+      if (recovery) {
+        const addresses = yield* recoveryAddresses(
+          target.state,
+          target.descriptor.environmentId,
+          pairingBaseUrl,
+        );
+        if (flags.tailscale) for (const note of notes) yield* Console.log(note);
+        return yield* (yield* Terminal.Terminal).display(
+          recoveryOutput(addresses, yield* recovery),
+        );
+      }
       const issued = yield* mintPairingLink({
         config,
         firstOwner: flags.firstOwner && target.state.firstOwner,

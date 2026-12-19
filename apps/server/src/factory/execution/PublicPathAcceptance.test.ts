@@ -19,6 +19,7 @@ import {
   type FactoryExecutionGetCandidateManifestResult,
   type FactoryExecutionGetRunTraceResult,
   FactoryIntakeError,
+  FACTORY_PRODUCTS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
   FactoryRequestId,
   FactoryRunId,
@@ -102,6 +103,7 @@ type Scenario =
   | "same-title"
   | "restart"
   | "starter"
+  | "local-delivery"
   | "default"
   | "owner-selected"
   | "findings"
@@ -365,7 +367,9 @@ esac
 `,
     { mode: 0o755 },
   );
-  NodeFS.symlinkSync(process.execPath, NodePath.join(directory, "node"));
+  if (scenario === "local-delivery")
+    NodeFS.copyFileSync(process.execPath, NodePath.join(directory, "node"));
+  else NodeFS.symlinkSync(process.execPath, NodePath.join(directory, "node"));
   if (scenario === "tool-at-start")
     NodeFS.writeFileSync(NodePath.join(directory, "vite"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   NodeFS.mkdirSync(repoPath);
@@ -436,7 +440,7 @@ esac
           T3CODE_FACTORY_WORKTREE_ROOT: NodePath.join(home, "worktrees"),
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
             [projectId]: {
-              repo: "fixture/checkout",
+              ...(scenario === "local-delivery" ? {} : { repo: "fixture/checkout" }),
               repoPath,
               baseBranch: "main",
               worktreeRoot: NodePath.join(home, "worktrees"),
@@ -533,8 +537,10 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
   git("add", ".");
   git("commit", "-m", "Create checkout");
   git("clone", "--quiet", "--bare", repoPath, bareOrigin);
-  git("remote", "add", "origin", bareOrigin);
-  git("remote", "set-url", "--push", "origin", "git@fixture.invalid:fixture/checkout.git");
+  if (scenario !== "local-delivery") {
+    git("remote", "add", "origin", bareOrigin);
+    git("remote", "set-url", "--push", "origin", "git@fixture.invalid:fixture/checkout.git");
+  }
   const issue = (subject: string) =>
     NodeChildProcess.execFileSync(
       process.execPath,
@@ -1253,6 +1259,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   assert.deepStrictEqual(readiness, {
     projectId,
     actorId: principal.actorId,
+    suggestedProducts: "web",
     workflowVersion: null,
     webBuild: "missing",
     ...(scenario === "isolation-at-start" ? { isolationProblem } : {}),
@@ -1261,7 +1268,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       : { webBuildCommand: "node build.mjs", browserReady: scenario !== "browser-at-start" }),
     localWorker: "on_demand",
     proofStorage: "protected",
-    pullRequestTarget: true,
+    pullRequestTarget: scenario !== "local-delivery",
     actions: {
       queueBuild: "allowed",
       publishPreview: "allowed",
@@ -3445,7 +3452,7 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
   "holds a web build without charging a turn for %s",
   (scenario, { task }) =>
     Effect.gen(function* () {
-      const { server, submit } = yield* setup(scenario, task.meta);
+      const { server, submit, admin } = yield* setup(scenario, task.meta);
       const check = Effect.gen(function* () {
         const response = yield* HttpClient.execute(
           HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
@@ -3461,6 +3468,25 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
         assert.propertyVal(result, "isolationProblem", isolationProblem);
         assert.notProperty(result, "webToolProblem");
       } else assert.propertyVal(result, "webToolProblem", "vite");
+      const { binding } = yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: null,
+        config: { choice: "phone" },
+      });
+      const phone = yield* check;
+      assert.notProperty(phone, "webToolProblem");
+      assert.notProperty(phone, "browserReady");
+      const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
+        projectId,
+        readinessFor: SteeringAuthorId.make(owner),
+      });
+      assert.notProperty(readiness, "webToolProblem");
+      assert.notProperty(readiness, "browserReady");
+      if (scenario === "isolation-at-start") {
+        assert.propertyVal(phone, "isolationProblem", isolationProblem);
+        assert.strictEqual(readiness?.isolationProblem, isolationProblem);
+      }
       const { accepted } = yield* submit("Secure checkout");
       yield* Deferred.await(server.admissionFailed);
       assert.isEmpty(server.providerReceipts());
@@ -3481,6 +3507,13 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
         }
         return;
       }
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: binding.updatedAtMs,
+        config: { choice: "web" },
+      });
+      assert.propertyVal(yield* check, "webToolProblem", "vite");
       NodeFS.writeFileSync(
         NodePath.join(server.home, "bin", "vite"),
         '#!/bin/sh\nif [ "$1" = "--version" ]; then test "$#" = 1 && test ! -e build.mjs; exit $?; fi\nexec node build.mjs\n',
@@ -5094,6 +5127,43 @@ const approveRelease = Effect.fn("PublicPath.approveRelease")(function* (
   };
   return { manifest, input };
 });
+
+it.live("adds the approved local build to the project folder without a remote", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("local-delivery", task.meta);
+    const { server, admin, pm, requestId } = context;
+    const { manifest, input } = yield* approveRelease(context, "Secure checkout", requestId);
+    const review = yield* admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual(review.checkoutFolder, NodePath.basename(server.repoPath));
+    const request = { ...input, baseBranch: "main" };
+    yield* Effect.flip(pm["factory.execution.addLocal"](request));
+    yield* Effect.flip(
+      admin["factory.execution.addLocal"]({ ...request, expectedHeadSha: server.baseSha }),
+    );
+    const { correlation } = yield* admin["factory.execution.addLocal"](request);
+    assert.strictEqual(correlation.mergeCommitSha, manifest.headSha);
+    assert.isTrue(correlation.localDelivery);
+    assert.isNull(correlation.prNumber);
+    assert.strictEqual(
+      NodeChildProcess.execFileSync("git", ["rev-parse", "main"], {
+        cwd: server.repoPath,
+        encoding: "utf8",
+      }).trim(),
+      manifest.headSha,
+    );
+    const browser = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch()),
+      (b) => Effect.promise(() => b.close()),
+    );
+    yield* Effect.promise(async () => {
+      const page = await browser.newPage();
+      await page.goto(new URL("file://" + server.repoPath + "/index.html").href);
+      assert.include(await page.locator("body").innerText(), "Secure checkout");
+    });
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
 
 const approveAndOpenPr = Effect.fn("PublicPath.approveAndOpenPr")(function* (
   context: Effect.Success<ReturnType<typeof setup>>,

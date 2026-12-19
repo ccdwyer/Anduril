@@ -406,6 +406,8 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
+  } else if (window.location.hash.startsWith("#recoverOwner=")) {
+    return { status: "requires-auth", auth: undefined };
   } else if (peekPairingTokenFromUrl()) {
     explicitPairingRequested = isStartupPairing() ? "startup" : "explicit";
   }

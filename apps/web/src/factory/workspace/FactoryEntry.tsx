@@ -46,6 +46,8 @@ import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRole
 import { RepositorySetup } from "./RepositorySetup";
 import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
 import { WebVerifierSettings } from "./WebVerifierSettings";
+import { projectChecks } from "./projectChecks";
+import { ProjectProductsSetup } from "./ProjectProductsSetup";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
 import { BuildsSetup } from "./BuildsSetup";
@@ -528,6 +530,8 @@ function ProjectSetup({
   const panel = useRef<HTMLDetailsElement>(null);
   const [showAll, setShowAll] = useState(false);
   const linked = [
+    "factory-products",
+    "factory-phone-verifier",
     "factory-web-verifier",
     "factory-ios-verifier",
     "factory-android-verifier",
@@ -646,6 +650,27 @@ function ProjectSetup({
   const browserReady = setup.browserReady === undefined || setup.browserReady === true;
   const webReady =
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
+  const checks = projectChecks(roster);
+  const workflowChecks =
+    !!checks.choice && (!checks.web || webReady) && (!checks.phone || checks.phoneConfigured);
+  const products = (
+    <ProjectProductsSetup
+      environmentId={environmentId}
+      roster={roster}
+      refresh={refresh}
+      webHold={hash === "factory-web-verifier" && checks.choice === "phone"}
+      editable={owner && canSaveConnection}
+    />
+  );
+  const settingsLink = (id: string, label: string) => (
+    <Link
+      {...factoryLocation(environmentId, setup.projectId, "board")}
+      hash={id}
+      className="underline"
+    >
+      {label}
+    </Link>
+  );
   const required = [
     {
       id: "factory-repository",
@@ -665,7 +690,11 @@ function ProjectSetup({
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
-              canSaveConnection && setup.webVerifier && browserReady && setup.webBuild === "missing"
+              checks.web &&
+              canSaveConnection &&
+              setup.webVerifier &&
+              browserReady &&
+              setup.webBuild === "missing"
                 ? setup.webBuildCommand
                 : undefined
             }
@@ -708,6 +737,48 @@ function ProjectSetup({
         </>
       ),
     },
+    ...(!checks.choice
+      ? [
+          {
+            id: "factory-products",
+            label: gt`Project type`,
+            why: gt`This decides which checks to set up. Existing requests stay the same.`,
+            ready: false,
+            detail: products,
+          },
+        ]
+      : []),
+    ...(checks.phone
+      ? [
+          {
+            id: "factory-phone-verifier",
+            label: gt`Phone check`,
+            why: gt`Set up iOS, Android, or both for the apps you build.`,
+            ready: checks.phoneConfigured,
+            blocksQueue: true,
+            detail: (
+              <>
+                <span className="basis-full">
+                  {checks.phoneConfigured
+                    ? gt`Phone settings checked. The tools and device on this computer have not been checked.`
+                    : gt`Finish setting up your phone checks below.`}
+                </span>
+                {(["ios", "android"] as const).map((os) => (
+                  <span key={os}>
+                    {settingsLink(
+                      "factory-" + os + "-verifier",
+                      os === "ios" ? gt`iOS settings` : gt`Android settings`,
+                    )}
+                    {checks.phones.includes(os) && roster.mobileVerifiers?.[os] !== null && (
+                      <> · {gt`Needs setup`}</>
+                    )}
+                  </span>
+                ))}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       id: "factory-web-verifier",
       label: gt`Browser check`,
@@ -749,8 +820,7 @@ function ProjectSetup({
       why: gt`The steps every request follows, from plan to build to review.`,
       blocksQueue: true,
       ready: typeof setup.workflowVersion === "number",
-      // The recommended workflow takes its web preset from the verifier.
-      needs: webReady || verifierUnavailable,
+      needs: workflowChecks || (checks.web && verifierUnavailable),
       detail: (
         <>
           {typeof setup.workflowVersion === "number" ? (
@@ -762,7 +832,14 @@ function ProjectSetup({
           ) : (
             gt`Could not check the published workflow. Refresh or contact the server administrator.`
           )}
-          {author && webReady && setup.workflowVersion === null && (
+          {setup.workflowVersion === null && checks.choice === "both" && (
+            <>
+              {!webReady && settingsLink("factory-web-verifier", gt`Finish the browser check`)}
+              {!checks.phoneConfigured &&
+                settingsLink("factory-phone-verifier", gt`Finish the phone check`)}
+            </>
+          )}
+          {author && workflowChecks && setup.workflowVersion === null && (
             <PublishRecommendedWorkflow
               environmentId={environmentId}
               projectId={setup.projectId}
@@ -778,7 +855,7 @@ function ProjectSetup({
             >
               {setup.workflowVersion !== null
                 ? gt`Designer`
-                : webReady
+                : workflowChecks
                   ? gt`Customize workflow`
                   : gt`Publish the recommended workflow in Designer`}
             </Link>
@@ -929,7 +1006,7 @@ function ProjectSetup({
       responsible: administrator,
       detail: storageStatus[setup.proofStorage ?? "unavailable"],
     },
-  ];
+  ].filter((item) => checks.web || item.id !== "factory-web-verifier");
   const previewSteps = [
     {
       id: "factory-web-preview",
@@ -1002,8 +1079,9 @@ function ProjectSetup({
   const checklist = (
     <details ref={panel} className="group/setup leading-5 wrap-anywhere">
       <summary className="cursor-pointer font-medium max-sm:truncate">
-        {remaining.length === 0 && !startable && <>{gt`Ready to build`} · </>}
-        {startable && <>{gt`Ready to start a request`} · </>}
+        {remaining.length === 0 && checks.phone && <>{gt`Phone settings checked`} · </>}
+        {remaining.length === 0 && !checks.phone && !startable && <>{gt`Ready to build`} · </>}
+        {startable && !checks.phone && <>{gt`Ready to start a request`} · </>}
         <span className={startable ? "font-normal text-muted-foreground" : undefined}>
           {gt`Project setup`}
         </span>{" "}
@@ -1041,6 +1119,12 @@ function ProjectSetup({
           ? gt`This checks configuration without running a build. Restart the server after changing server settings.`
           : gt`This checks configuration without running a build. Ask the server administrator to restart the server after changing server settings.`}
       </p>
+      {checks.choice && (
+        <div id="factory-products" className="flex flex-wrap items-center gap-2 py-1">
+          <strong>{gt`Project type`}</strong>
+          {products}
+        </div>
+      )}
       <h3 hidden={guided} className="mt-2 font-medium">{gt`Required`}</h3>
       <dl className={guided ? undefined : "divide-y"}>
         {required.map((item) => {
@@ -1092,16 +1176,21 @@ function ProjectSetup({
       <div hidden={guided}>
         <h3 className="mt-2 font-medium">{gt`Optional`}</h3>
         <dl className="divide-y">
-          {previewSteps.map(({ id, label, why, ready, detail, responsible }) => (
-            <div key={id} id={id} className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]">
-              <dt className="font-medium">{label}</dt>
-              <dd className="min-w-0">
-                <p className="text-muted-foreground">{why}</p>
-                {!ready && <strong>{responsible} </strong>}
-                {detail}
-              </dd>
-            </div>
-          ))}
+          {checks.web &&
+            previewSteps.map(({ id, label, why, ready, detail, responsible }) => (
+              <div
+                key={id}
+                id={id}
+                className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
+              >
+                <dt className="font-medium">{label}</dt>
+                <dd className="min-w-0">
+                  <p className="text-muted-foreground">{why}</p>
+                  {!ready && <strong>{responsible} </strong>}
+                  {detail}
+                </dd>
+              </div>
+            ))}
           {!pendingOwnership &&
             roster.mobileVerifiers &&
             (["ios", "android"] as const).map((platform) => {
@@ -1371,6 +1460,10 @@ export function FactoryAccessIssue({
     <>
       {gt`Ask a project owner for an invitation. Find your invitation ID in Settings → Access.`}{" "}
       <JoinFactoryLink environmentId={environmentId} />
+      <span className="mt-3 block">
+        {gt`If this is your server and you lost access, run this command on the computer running the server.`}
+        <code className="mt-1 block select-all text-xs">{APP_CLI_NAME} pair --recover-owner</code>
+      </span>
     </>
   );
 }

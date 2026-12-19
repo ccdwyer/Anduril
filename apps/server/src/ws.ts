@@ -3852,6 +3852,8 @@ export const layerFactoryExecutionIdeationWsRpc = (
           executionRpc.getCorrelation(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: (input) =>
           executionRpc.getCandidateManifest(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.addLocal]: (input) =>
+          executionRpc.addLocal(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.openPr]: (input) =>
           executionRpc.openPr(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.checkPr]: (input) =>

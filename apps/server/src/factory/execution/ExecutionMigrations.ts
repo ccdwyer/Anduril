@@ -648,6 +648,11 @@ const FACTORY_EXECUTION_MIGRATIONS = {
       PRIMARY KEY(provider,model)
     ) WITHOUT ROWID`;
   }),
+  "32_LocalDelivery": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery TEXT`;
+    yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN local_delivery_issue TEXT`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

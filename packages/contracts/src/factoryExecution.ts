@@ -20,6 +20,7 @@ export const FACTORY_EXECUTION_WS_METHODS = {
   getRunTrace: "factory.execution.getRunTrace",
   getCorrelation: "factory.execution.getCorrelation",
   getCandidateManifest: "factory.execution.getCandidateManifest",
+  addLocal: "factory.execution.addLocal",
   openPr: "factory.execution.openPr",
   checkPr: "factory.execution.checkPr",
   deliverMergedPr: "factory.execution.deliverMergedPr",
@@ -226,6 +227,8 @@ export const FactoryExecutionCorrelationView = Schema.Struct({
   prBranch: Schema.NullOr(Schema.String),
   prHeadSha: Schema.NullOr(Schema.String),
   prDecisionId: Schema.optional(Schema.NullOr(Schema.String)),
+  localDelivery: Schema.optional(Schema.Boolean),
+  localDeliveryIssue: Schema.optional(Schema.NullOr(Schema.String)),
   pendingDelivery: Schema.optional(Schema.NullOr(Schema.Literals(["create", "merge"]))),
   repairHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
   repairReason: Schema.optional(Schema.NullOr(Schema.Literals(["ci_failed", "changes_requested"]))),
@@ -392,6 +395,8 @@ export const FactoryBugfixProofView = Schema.Struct({
 export type FactoryBugfixProofView = typeof FactoryBugfixProofView.Type;
 
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
+  /** A folder name, null for a closed branch, or omitted if the location is unknown. */
+  checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),
   manifest: FactoryExecutionCandidateManifestView,
   verification: Schema.optional(
     Schema.Struct({

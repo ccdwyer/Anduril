@@ -133,6 +133,10 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
         checkAccess = input.checkAccess;
         return Effect.succeed({ ...opened!, repo: input.repo, baseBranch: input.baseBranch });
       },
+      addLocal: (input) => {
+        checkAccess = input.checkAccess;
+        return Effect.void;
+      },
       deliverMergedPr: (input) => {
         checkAccess = input.checkAccess;
         if (input.title === "Loosened reviews")
@@ -285,6 +289,47 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
 };
 
 describe("ExecutionRpc", () => {
+  it.effect("rechecks local delivery rights and routes a newly linked project to GitHub", () => {
+    const local = { repoPath: "/project", baseBranch: "main" };
+    let binding: ExecutionRpc.ServerProjectWorkspaceBinding = local;
+    const env = makeTestLayer(() => binding);
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const rpc = yield* ExecutionRpc.ExecutionRpc;
+      const correlation = yield* ledger.createCorrelation({
+        ...local,
+        correlationId: "local",
+        projectId: "proj-a",
+        requestId: "req-a-1",
+        intentRevision: 1,
+      });
+      const input = {
+        correlationId: "local",
+        baseBranch: "main",
+        decisionId: SteeringDecisionId.make("decision"),
+        title: "Add",
+        summary: "Verified",
+        expectedHeadSha: "abc",
+        expectedBuildId: "build",
+        expectedIntentRevision: FactoryIntentRevision.make(1),
+      };
+      const session = { subject: "op-proj-a", scopes: [] as never };
+      yield* rpc.addLocal(input, session);
+      const check = env.getCheckAccess();
+      if (!check) return yield* Effect.die("Missing delivery check");
+      yield* check(correlation);
+      env.setRequestAllowed(false);
+      yield* Effect.flip(check(correlation));
+      env.setRequestAllowed(true);
+      binding = { ...local, repo: "org/project" };
+      yield* Effect.flip(check(correlation));
+      yield* Effect.flip(rpc.addLocal(input, session));
+      const view = yield* rpc.getCorrelation({ correlationId: "local" }, session);
+      assert.strictEqual(view.correlation.repo, "org/project");
+    }).pipe(Effect.provide(env.layer));
+  });
+
   it.effect("rotates past inaccessible PRs and rechecks the saved chat owner and workspace", () => {
     const env = makeTestLayer();
     return Effect.gen(function* () {

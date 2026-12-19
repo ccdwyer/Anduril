@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionChoice } from "./model.ts";
-import { FactoryBuilderProvider, FactoryModelPrice } from "./factoryPlugins.ts";
+import { FactoryProducts, FactoryBuilderProvider, FactoryModelPrice } from "./factoryPlugins.ts";
 import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
@@ -107,6 +107,13 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
   requestAccess: Schema.optionalKey(
     Schema.Struct({ steer: SetupPermission, approve: SetupPermission }),
   ),
+  projectProducts: Schema.optionalKey(
+    Schema.Struct({
+      choice: FactoryProducts,
+      updatedAtMs: NonNegativeInt,
+      phones: Schema.Array(Schema.Literals(["ios", "android"])),
+    }),
+  ),
   mobileVerifiers: Schema.optionalKey(
     Schema.Struct({
       ios: Schema.NullOr(FactoryVerifierHold),
@@ -122,6 +129,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
     Schema.Struct({
       actorId: SteeringAuthorId,
       projectId: ProjectId,
+      suggestedProducts: Schema.optionalKey(Schema.NullOr(FactoryProducts)),
       mobileVerifierBindings: Schema.optionalKey(Schema.Array(Schema.Literals(["ios", "android"]))),
       workflowVersion: Schema.optionalKey(
         Schema.NullOr(Schema.Union([PositiveInt, Schema.Literal("unavailable")])),

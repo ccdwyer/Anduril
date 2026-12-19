@@ -347,7 +347,7 @@ function RepositoryForm({
   const advanced = (
     <>
       {!draft.repo && (
-        <p>{gt`This project isn't connected to GitHub, so approved changes stay on their own branch.`}</p>
+        <p>{gt`This project isn’t connected to GitHub. After approval, open the build review and choose “Add to my project”.`}</p>
       )}
       {fields.map(([key, label]) => (
         <label key={key} className="block space-y-1">

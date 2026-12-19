@@ -95,6 +95,7 @@ interface MockEnvState {
   conflict?: boolean;
   feedback?: "ci_failed" | "changes_requested";
   approvedVersion?: number;
+  localHead?: string;
   verifiedVersion?: number;
   atBoundary?: (stage: Boundary) => Effect.Effect<void>;
   onProofRead?: () => void;
@@ -210,7 +211,9 @@ const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
       scopeStepIds: [FactoryStepId.make("step-build")],
       sourceThreadId: ThreadId.make(state.chatGate ? "req-pr-1" : "thr-1"),
       intentRevision: FactoryIntentRevision.make(1),
-      headRevision: TrimmedNonEmptyString.make(`head-sha-${state.approvedVersion ?? 1}`),
+      headRevision: TrimmedNonEmptyString.make(
+        state.localHead ?? `head-sha-${state.approvedVersion ?? 1}`,
+      ),
       build: TrimmedNonEmptyString.make(`build-${state.approvedVersion ?? 1}`),
       supersedes: null,
       supersededBy: state.superseded || seeded?.superseded ? SteeringDecisionId.make("new") : null,
@@ -343,7 +346,9 @@ const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
             bytes: MINIMAL_PNG_BYTES.byteLength,
             binding: {
               buildId: TrimmedNonEmptyString.make(`build-${state.verifiedVersion ?? 1}`),
-              headRevision: TrimmedNonEmptyString.make(`head-sha-${state.verifiedVersion ?? 1}`),
+              headRevision: TrimmedNonEmptyString.make(
+                state.localHead ?? `head-sha-${state.verifiedVersion ?? 1}`,
+              ),
               attemptId: FactoryAttemptId.make("att-1"),
               criterionId: CriterionId.make("c-1"),
               toolCallId: TrimmedNonEmptyString.make("tc-1"),
@@ -5206,6 +5211,167 @@ describe("GitHubPrDeliveryService", () => {
       }).pipe(Effect.provide(makeTestLayer(state)));
     },
   );
+
+  it.effect.each([
+    "approval withdrawn",
+    "candidate replaced",
+    "retry partial",
+    "retry before write",
+    "stale intent",
+    "manual delivery",
+  ])("checks current proof and saved local delivery for %s", (reason) => {
+    const state: MockEnvState = {
+      decisionApproved: true,
+      verdictAccepted: true,
+      executedCount: 1,
+      artifactValid: true,
+      remotePrs: [],
+      createCalls: 0,
+      mergeCalls: 0,
+      failReadbackAmbiguous: false,
+    };
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+      const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "local-proof-"));
+      try {
+        const git = (...args: string[]) =>
+          NodeChildProcess.execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
+        git("init", "-q", "-b", "main");
+        git(
+          "-c",
+          "user.name=test",
+          "-c",
+          "user.email=test@invalid",
+          "-c",
+          "commit.gpgSign=false",
+          "commit",
+          "-qm",
+          "base",
+          "--allow-empty",
+        );
+        const baseSha = git("rev-parse", "main");
+        git("switch", "-qc", "candidate");
+        NodeFS.writeFileSync(NodePath.join(folder, "a.ts"), "approved");
+        git("add", "a.ts");
+        git(
+          "-c",
+          "user.name=test",
+          "-c",
+          "user.email=test@invalid",
+          "-c",
+          "commit.gpgSign=false",
+          "commit",
+          "-qm",
+          "candidate",
+        );
+        const headSha = git("rev-parse", "HEAD");
+        state.localHead = headSha;
+        git("switch", "-q", "main");
+        const correlationId = "corr-local";
+        yield* ledger.createCorrelation({
+          correlationId,
+          projectId: "proj-1",
+          requestId: "req-pr-1",
+          intentRevision: 1,
+          repoPath: folder,
+          baseBranch: "main",
+          baseSha,
+        });
+        const candidate = {
+          baselineFindings: [],
+          candidateId: "cand-local",
+          correlationId,
+          projectId: "proj-1",
+          requestId: "req-pr-1",
+          runId: "run-1",
+          stepId: "step-build",
+          attemptId: "att-1",
+          workerId: "w-1",
+          leaseId: "lease-1",
+          leaseFence: 1,
+          baseSha,
+          headSha,
+          branchName: "factory/local",
+          workspacePath: folder,
+          buildId: "build-1",
+          buildDigest: "b".repeat(64),
+          changedPaths: ["a.ts"],
+        };
+        yield* ledger.recordCandidateManifest(candidate);
+        let reads = 0;
+        const input: GitHubPrDeliveryService.DeliverMergedPrInput = {
+          correlationId,
+          repo: "",
+          baseBranch: "main",
+          title: "Add",
+          summary: "Verified",
+          decisionId: SteeringDecisionId.make("gate:run-1:approve:dec-1"),
+          viewerActorId: SteeringAuthorId.make("pm-1"),
+          expectedHeadSha: headSha,
+          expectedBuildId: "build-1",
+          expectedIntentRevision: FactoryIntentRevision.make(1),
+          checkAccess: () =>
+            Effect.gen(function* () {
+              if (++reads !== 2) return;
+              if (reason === "approval withdrawn") state.decisionApproved = false;
+              else if (reason === "candidate replaced")
+                yield* ledger
+                  .recordCandidateManifest({
+                    ...candidate,
+                    candidateId: "new",
+                    attemptId: "att-2",
+                    headSha: "new-head",
+                    buildId: "new-build",
+                  })
+                  .pipe(Effect.orDie);
+            }),
+        };
+        if (reason === "manual delivery") git("merge", "--ff-only", "candidate");
+        if (reason.startsWith("retry") || reason === "stale intent") {
+          const raw = JSON.stringify({
+            repoPath: folder,
+            baseBranch: "main",
+            baseSha,
+            headSha,
+            decisionId: reason === "stale intent" ? "old" : input.decisionId,
+            candidateId: candidate.candidateId,
+            buildId: "build-1",
+            revision: 1,
+          });
+          yield* sql`UPDATE factory_execution_correlations SET local_delivery=${raw}`;
+          const denied = yield* Effect.flip(
+            delivery.openPr({ ...input, repo: "org/app", checkAccess: () => Effect.void }),
+          );
+          assert.include(denied.message, "local delivery");
+          if (reason === "retry partial") git("read-tree", "-m", "-u", "main", "candidate");
+        }
+        if (reason !== "approval withdrawn" && reason !== "candidate replaced") {
+          yield* delivery.addLocal(input);
+          assert.strictEqual(git("rev-parse", "main"), headSha);
+          assert.strictEqual(
+            (yield* sql`SELECT status FROM factory_execution_correlations`)[0]?.status,
+            "merged",
+          );
+          return;
+        }
+        const result = yield* Effect.flip(delivery.addLocal(input));
+        assert.strictEqual(
+          result.message,
+          "This build or its approval changed. Refresh and review the latest build.",
+        );
+        assert.strictEqual(git("rev-parse", "main"), baseSha);
+        assert.isNull(
+          (yield* sql`SELECT local_delivery FROM factory_execution_correlations`)[0]
+            ?.local_delivery,
+        );
+      } finally {
+        NodeFS.rmSync(folder, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(makeTestLayer(state)));
+  });
 
   it.effect(
     "refuses delivery when verdict is unexecuted/blocked or approval invalid, and parks on unknown readback",

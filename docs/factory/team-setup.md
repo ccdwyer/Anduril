@@ -81,6 +81,20 @@ To name the first owner in advance instead, the server administrator sets `ANDUR
 
 If you’re a global operator assigning the first owner to someone else, follow **Team** or **Role Policies** in the ownership notice. Select **owner**, review the member and their new permissions, then select **Grant owner**. Opening the link leaves permissions unchanged.
 
+### Recover owner access after losing a browser
+
+If this is your own standalone server and you cleared your cookies or lost a device, keep Anduril running. On the server’s computer, open your own terminal as the user who runs Anduril.
+
+1. Run `anduril pair --recover-owner`. If there are several owners, choose your name. Check the name and type `RECOVER`.
+2. Open the private link in the browser you want to use within five minutes. Only the newest link works. Anyone with the link can take over your access, so keep it out of chats and screenshots.
+3. Check the name on the page before confirming. This replaces the current browser’s sign-in and signs out your previous session. Opening the page alone changes nothing. Your projects, permissions, history and previous approvals stay with you. Other owners can see the recovery in the role audit.
+
+If this browser belongs to someone else, use a private window or a different browser. Ask for new copies of any pending invitations you received, using your new invitation ID. Set up notifications again on the new device. Choose the address you normally use. All the addresses share one use. If the server already publishes through Tailscale Serve, its verified HTTPS address appears automatically. If only a local address appears and you use Tailscale, run `anduril pair --recover-owner --tailscale` to publish this server on your tailnet and get a fresh link.
+
+If the command is unknown or the server doesn’t support recovery, update both and restart the server. If your server uses an identity provider or a configured initial owner, sign in that way. Recovery requires a saved session record for the owner.
+
+An agent’s shell cannot run the command, even with a setup grant. This check stops an AI agent from using the command accidentally or on request. A program running as the server’s operating system user can still edit the database directly. Protect that account.
+
 ### Invite someone already connected
 
 1. Connect both clients to the same environment using separate sign-ins. Both connections need permission to operate. If either is read-only, ask the server administrator for that permission before exchanging an invitation. The recipient selects **Join a Factory project** from the workspace access message or **Settings → Access**, then selects **Copy my invitation ID**, which copies the ID and keeps it on screen. Send the ID to the project owner. For a session-bound identity, use the same sign-in throughout.

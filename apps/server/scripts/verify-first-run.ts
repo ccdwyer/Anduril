@@ -25,7 +25,7 @@ async function freePort() {
 }
 
 NodeTest.test(
-  "a first owner can request a checked change and review it before delivery",
+  "a first owner can request, review and add a checked change to the project",
   { timeout: 150_000 },
   async (t) => {
     const home = NodeFS.realpathSync(
@@ -85,7 +85,12 @@ NodeTest.test(
       env: { FIXTURE_RECEIPTS: receipts, FIXTURE_WORKTREES: NodePath.join(home, "worktrees") },
     });
     const git = (...args: string[]) =>
-      NodeChildProcess.execFileSync("git", args, { cwd, env, stdio: "ignore" });
+      NodeChildProcess.execFileSync("git", args, {
+        cwd,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
     git("init", "-b", "main");
     git("init", "--bare", "-b", "main", remote);
     NodeFS.writeFileSync(NodePath.join(cwd, "index.html"), "<!doctype html><h1>Shop</h1>");
@@ -99,6 +104,7 @@ NodeTest.test(
     );
     git("add", ".");
     git("-c", "user.name=Shop", "-c", "user.email=fixture", "commit", "-m", "Start shop");
+    const base = git("rev-parse", "main");
     git("remote", "add", "origin", remote);
     git("push", "-u", "origin", "main");
 
@@ -181,8 +187,12 @@ NodeTest.test(
         running = start();
         const freshLink = await running.pairing;
         await page.goto(freshLink);
-        await page.waitForURL((url) => url.pathname !== "/pair" && !url.hash.includes("token="));
-        // With a saved project the home page opens chat. Return to the project we just set up.
+        // Pairing replaces the URL with "/" before reloading. Let that reload open the
+        // saved project's draft so it cannot interrupt the navigation back to the Board.
+        await page.waitForURL(
+          (url) => url.pathname.startsWith("/draft/") && !url.hash.includes("token="),
+        );
+        enter("Return to the saved project Board");
         await page.goto(board);
         await text("Use this repository").waitFor();
         NodeAssert.ok(!page.url().includes("token="));
@@ -197,6 +207,10 @@ NodeTest.test(
         await replay.getByText(/ask the owner for a new link/).waitFor();
         await replay.close();
         enter("Select the repository and install the browser");
+        const guidance = text(
+          "This project isn’t connected to GitHub. After approval, open the build review and choose “Add to my project”.",
+        );
+        await guidance.waitFor({ state: "attached" });
         await text("Use this repository").click();
         await page.locator("#factory-web-verifier").getByText("Computer setup").click();
         await text("Install browser").click();
@@ -241,11 +255,14 @@ NodeTest.test(
         await text("Review build").click();
         await text("Verified").waitFor({ timeout: 60_000 });
         await text("Passed: 1").waitFor();
-        await page
-          .getByText(
-            /This project isn't connected to GitHub, so approved changes stay on their own branch\./,
-          )
-          .waitFor();
+        const review = page.getByTestId("candidate-review");
+        await review.getByText(/Approve this build in Decisions before adding it/).waitFor();
+        const approvedHead = await review
+          .locator("p")
+          .filter({ hasText: /^Head / })
+          .locator("code")
+          .innerText();
+        NodeAssert.notEqual(approvedHead, base);
         enter("Check phone approval controls and provider receipts");
         await page.setViewportSize({ width: 390, height: 844 });
         NodeAssert.equal(await text("No messages yet").count(), 0);
@@ -255,6 +272,23 @@ NodeTest.test(
         NodeAssert.ok(await page.getByRole("button", { name: "Approve revision 0" }).isEnabled());
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
         git("diff", "--exit-code", "HEAD");
+        enter("Approve and add the checked build from the phone");
+        await page.getByRole("button", { name: "Approve revision 0" }).click();
+        const add = review.getByRole("button", { name: "Add to my project" });
+        await add.waitFor();
+        NodeAssert.equal(git("rev-parse", "main"), base);
+        git("diff", "--exit-code", "HEAD");
+        await add.click();
+        await review.getByText("Added to your project", { exact: true }).waitFor();
+        enter("Check the approved commit and files in Shop");
+        NodeAssert.equal(git("rev-parse", "main"), approvedHead);
+        NodeAssert.equal(git("--git-dir", remote, "rev-parse", "main"), base);
+        NodeAssert.match(
+          NodeFS.readFileSync(NodePath.join(cwd, "index.html"), "utf8"),
+          /Secure checkout/,
+        );
+        git("diff", "--exit-code", "HEAD");
+        NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
       } catch (error) {
         // Pairing URLs appear in Playwright call logs. Only report known, visible UI copy.
         const shown = await visiblePage
@@ -290,6 +324,8 @@ NodeTest.test(
           "Verified",
           "Passed: 1",
           "Approve revision 0",
+          "Add to my project",
+          "Added to your project",
           "Run not accepted",
           "Setup required",
           "Sign in",

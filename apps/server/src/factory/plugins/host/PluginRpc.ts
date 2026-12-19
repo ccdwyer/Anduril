@@ -4,6 +4,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
+  FACTORY_PRODUCTS_PLUGIN,
   FactoryBuilderModelConfig,
   FACTORY_NOTIFICATIONS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
@@ -675,6 +676,21 @@ const make = Effect.gen(function* () {
         if (refusal)
           return yield* new FactoryPluginError({ reason: "not_permitted", message: refusal });
       }
+      if (input.pluginName === FACTORY_PRODUCTS_PLUGIN) {
+        const latest = yield* requireOperator(session, input.projectId);
+        if (
+          !latest.projectOwner ||
+          latest.actorId !== auth.actorId ||
+          input.expectedUpdatedAtMs === undefined ||
+          input.enabled === false ||
+          Option.isNone(sqlOpt)
+        )
+          return yield* new FactoryPluginError({
+            reason: "not_permitted",
+            message:
+              "Only a project owner can choose what this project makes. Refresh and try again.",
+          });
+      }
       if (input.pluginName === FACTORY_REPOSITORY_PLUGIN && Option.isSome(sqlOpt)) {
         // The owner or project may have changed while Git was inspecting the checkout.
         const latest = yield* requireOperator(session, input.projectId);
@@ -703,6 +719,7 @@ const make = Effect.gen(function* () {
       if (
         isVerifier ||
         input.pluginName === FACTORY_REPOSITORY_PLUGIN ||
+        input.pluginName === FACTORY_PRODUCTS_PLUGIN ||
         input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN
       )
         yield* auditVerifierChange(auth.actorId, current, binding);
@@ -753,6 +770,11 @@ const make = Effect.gen(function* () {
       return yield* new FactoryPluginError({
         reason: "invalid_config",
         message: "Choose a default model instead.",
+      });
+    if (input.pluginName === FACTORY_PRODUCTS_PLUGIN)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Choose what this project makes instead.",
       });
     if (input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN)
       return yield* new FactoryPluginError({

@@ -27,6 +27,7 @@ const rpc = vi.hoisted(() => ({
   ready: undefined as string | undefined,
   role: "owner",
   override: {} as Partial<NonNullable<FactoryRolesListProjectMembersResult["readiness"]>>,
+  products: {} as Pick<FactoryRolesListProjectMembersResult, "projectProducts" | "mobileVerifiers">,
   members: null as unknown,
   validate: vi.fn(),
   save: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock(import("../ideation/StartFactoryRequest"), async (original) => ({
 }));
 function projectReadiness() {
   return {
+    ...rpc.products,
     members: [
       { projectId: "project-first", actorId: "owner", roles: [rpc.role] },
       { projectId: "project-first", actorId: "other", roles: ["owner"] },
@@ -732,6 +734,28 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     expect(card.element().textContent).toContain(
       "Ask the server administrator to turn on the browser check",
     );
+    rpc.products = {
+      projectProducts: { choice: "phone", updatedAtMs: 1, phones: ["ios"] },
+      mobileVerifiers: { ios: null, android: "missing" },
+    };
+    await screen.rerender(panels());
+    expect(prepare.query()).not.toBeNull();
+    expect(card.element().textContent).not.toContain("test the web page");
+    rpc.products = {
+      ...rpc.products,
+      projectProducts: { choice: "both", updatedAtMs: 2, phones: ["ios"] },
+    };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(card.element().textContent).toContain("turn on the browser check");
+    rpc.override = { webVerifier: true };
+    rpc.products = { ...rpc.products, mobileVerifiers: { ios: "disabled", android: "missing" } };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(
+      card.getByRole("link", { name: "Open project setup" }).element().getAttribute("href"),
+    ).toMatch(/#factory-phone-verifier$/);
+    rpc.products = {};
     for (const [webBuild, reason] of [
       ["invalid", "Repair the web preset"],
       ["review", "Review the updated browser check settings"],
@@ -791,6 +815,7 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     await screen.rerender(panels());
     expect(card.getByRole("link", { name: "Open project setup" }).query()).toBeNull();
     expect(card.element().textContent).toContain("Project setup unavailable");
+    rpc.products = {};
     rpc.override = {};
     await screen.rerender(panels());
     await expect.element(prepare).toBeEnabled();

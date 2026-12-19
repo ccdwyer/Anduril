@@ -20,7 +20,7 @@ interface Item {
   readonly lastAction: string;
   readonly runId: string | null;
   readonly runStatus: string | null;
-  readonly prNumber: number | null;
+  readonly deliveredOrOpen: number | null;
   readonly briefChanged: number;
 }
 
@@ -51,7 +51,7 @@ export const stepsLeftAfterPr = Effect.fn("QueuedBuildSettlement.stepsLeftAfterP
           FROM factory_execution_correlations c
           JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id
           JOIN factory_interpreter_runs i ON i.run_id=c.interpreted_run_id
-          WHERE c.project_id=${project} AND c.request_id=${request} AND c.pr_number IS NOT NULL
+          WHERE c.project_id=${project} AND c.request_id=${request} AND (c.pr_number IS NOT NULL OR (c.status='merged' AND c.local_delivery IS NOT NULL))
             AND s.status='cancelled' AND i.status<>'completed' LIMIT 1)`
       : sql`NULL`;
 });
@@ -94,15 +94,15 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
   if (cmd.action === "reopen" && !(yield* isProjectRoot(sql, r, p))) return 409;
   const [correlations] = yield* sql`SELECT 1 FROM sqlite_schema
     WHERE type='table' AND name='factory_execution_correlations'`;
-  const prNumber = correlations
-    ? sql`(SELECT c.pr_number FROM factory_execution_correlations c
+  const deliveredOrOpen = correlations
+    ? sql`(SELECT c.pr_number IS NOT NULL OR (c.status='merged' AND c.local_delivery IS NOT NULL) FROM factory_execution_correlations c
         WHERE c.project_id=w.project_id AND c.request_id=w.request_id)`
     : sql`NULL`;
   const [item] = yield* sql<Item>`
     SELECT o.outbox_id AS "outboxId", o.status, o.attempts, o.dispatched_run_id AS "dispatchedRunId",
       o.idempotency_key AS key, w.workflow_run_id AS "workflowRunId",
       COALESCE(last.revision,0) AS "lastRevision", COALESCE(last.action,'reopen') AS "lastAction",
-      s.run_id AS "runId", s.status AS "runStatus", ${prNumber} AS "prNumber",
+      s.run_id AS "runId", s.status AS "runStatus", ${deliveredOrOpen} AS "deliveredOrOpen",
       (${queuedBriefChanged(sql)}) AS "briefChanged"
     FROM factory_work_items w
     JOIN factory_intake_outbox o ON o.work_item_id=w.work_item_id AND o.project_id=w.project_id
@@ -124,7 +124,7 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
   if (item.status === "claimed" && item.runId === null) return 409;
   const starter = yield* Effect.serviceOption(WorkflowStarterPort);
   if (cmd.action === "settle" && live(item.runStatus) && Option.isNone(starter)) return 503;
-  const requeue = cmd.action === "reopen" && !untouched && item.prNumber === null;
+  const requeue = cmd.action === "reopen" && !untouched && !item.deliveredOrOpen;
   if (
     cmd.action === "reopen" &&
     (live(item.runStatus) || ((requeue || untouched) && item.briefChanged))

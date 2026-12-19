@@ -25,6 +25,7 @@ import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
+import { productsManifest, readProjectProducts } from "../../roles/ProjectProducts.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -525,7 +526,7 @@ it.effect("only a project owner sets up a verifier; operators still bind other p
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("only a project owner chooses the default model, and only by saving a new choice", () => {
+it.effect("only a project owner chooses the default model and what the project makes", () => {
   const roleStore = makeFakeProjectRoleStore();
   const projectId = ProjectId.make("proj:model");
   const owner = SteeringAuthorId.make("owner:alice");
@@ -534,9 +535,18 @@ it.effect("only a project owner chooses the default model, and only by saving a 
     subject,
     scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
   });
+  const recorded: string[] = [];
   const layer = PluginRpc.layer.pipe(
     Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
-    Layer.provideMerge(Layer.mock(AuditLogPort, { append: () => Effect.succeed({} as never) })),
+    Layer.provideMerge(
+      Layer.mock(AuditLogPort, {
+        append: (event) =>
+          Effect.sync(() => {
+            recorded.push(event.summary);
+            return {} as never;
+          }),
+      }),
+    ),
     Layer.provideMerge(PluginRegistry.layer),
     Layer.provideMerge(SteeringIdentity.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
@@ -549,6 +559,47 @@ it.effect("only a project owner chooses the default model, and only by saving a 
     yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
     const host = yield* PluginHostPort;
     const rpc = yield* PluginRpc.PluginRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* host.registerPlugin(productsManifest);
+    const saveProducts = (
+      subject: string,
+      choice: string,
+      expectedUpdatedAtMs: number | null = null,
+    ) =>
+      rpc.bindPluginProject(
+        {
+          projectId,
+          pluginName: productsManifest.name,
+          config: { choice },
+          enabled: true,
+          expectedUpdatedAtMs,
+        },
+        session(subject),
+      );
+    assert.strictEqual(
+      (yield* Effect.flip(saveProducts("user:oscar", "phone"))).reason,
+      "not_permitted",
+    );
+    assert.isUndefined(yield* readProjectProducts(projectId, sql));
+    const phone = yield* saveProducts("user:alice", "phone");
+    assert.strictEqual((yield* readProjectProducts(projectId, sql))?.choice, "phone");
+    assert.strictEqual(
+      (yield* Effect.flip(saveProducts("user:alice", "web"))).reason,
+      "invalid_config",
+    );
+    yield* saveProducts("user:alice", "both", phone.binding.updatedAtMs);
+    assert.strictEqual((yield* readProjectProducts(projectId, sql))?.choice, "both");
+    assert.strictEqual(
+      (yield* Effect.flip(
+        rpc.setPluginEnabled(
+          { projectId, pluginName: productsManifest.name, enabled: false },
+          session("user:oscar"),
+        ),
+      )).reason,
+      "invalid_config",
+    );
+    assert.lengthOf(recorded, 2);
+    assert.include(recorded[1]!, 'choice "phone" → "both"');
     const pluginName = builderModelManifest.name;
     yield* host.registerPlugin(builderModelManifest);
     const choose = (

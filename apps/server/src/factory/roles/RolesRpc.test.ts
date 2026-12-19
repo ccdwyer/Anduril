@@ -1158,20 +1158,36 @@ it.effect(
       const session = { subject: "individual", scopes: [AuthOrchestrationOperateScope] };
       yield* store.registerPrincipal({ actorId, subject: session.subject, displayName: "Owner" });
       yield* store.setRole({ actorId, projectId, role: "owner" });
-      const inspect = rpc.listProjectMembers({ projectId, readinessFor: actorId }, session).pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({
-            T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
-            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: { repoPath } }),
-          }),
-        ),
+      const inspectProject = rpc
+        .listProjectMembers({ projectId, readinessFor: actorId }, session)
+        .pipe(
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
+              T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: { repoPath } }),
+            }),
+          ),
+        );
+      const inspect = inspectProject.pipe(
         Effect.map(({ readiness }) => {
           assert.notInclude(JSON.stringify(readiness), tmp);
           assert.notInclude(JSON.stringify(readiness), "sensitive");
           return readiness?.webBuildCommand;
         }),
       );
+      const suggestion = inspectProject.pipe(
+        Effect.map((result) => result.readiness?.suggestedProducts),
+      );
+      assert.isNull(yield* suggestion);
+      const entry = path.join(repoPath, "index.html");
+      yield* fs.writeFileString(entry, "");
+      assert.strictEqual(yield* suggestion, "web");
+      yield* fs.makeDirectory(path.join(repoPath, "ios"));
+      assert.strictEqual(yield* suggestion, "both");
+      yield* fs.remove(entry);
+      assert.strictEqual(yield* suggestion, "phone");
+      assert.isUndefined((yield* inspectProject).projectProducts);
       assert.isUndefined(yield* inspect);
       const script = path.join(repoPath, "build.mjs");
       yield* fs.writeFileString(script, "throw Error('never run')");

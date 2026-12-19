@@ -455,16 +455,21 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         (question) => question.questionId === `visible-${value}-${annotation.intentRevision}`,
       ),
     );
-  const choosePlatform = mobileChoices.length > 0;
+  const products = freshBrief && verifiers ? roster.data?.projectProducts : undefined;
+  const phones = products?.choice === "phone" ? products.phones : undefined;
+  const choosePlatform = !!phones || mobileChoices.length > 0;
   const platform =
     selectedPlatform ??
     session?.frozenCriteria?.[0]?.platform ??
     markedPlatform ??
-    (choosePlatform ? undefined : "web");
+    (phones?.length === 1 ? phones[0] : choosePlatform ? undefined : "web");
   const offeredPlatforms = choosePlatform
     ? platforms.filter(
         (value) =>
-          value === "web" || value === platform || mobileChoices.some((choice) => choice === value),
+          value === "web" ||
+          value === platform ||
+          phones?.includes(value) ||
+          mobileChoices.some((choice) => choice === value),
       )
     : platforms;
   const version = session ? currentVersion(session) : undefined;
@@ -592,7 +597,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         </div>
         {!platform && (
           <p role="status" className="text-muted-foreground">
-            {gt`This project verifies its mobile app. Choose which app the change is for.`}
+            {phones?.length === 0
+              ? gt`Ask a project owner to set up an iOS or Android check on the Board.`
+              : gt`This project verifies its mobile app. Choose which app the change is for.`}
           </p>
         )}
         {(!approved || editing) && verifierNotice}

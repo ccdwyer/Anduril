@@ -110,6 +110,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.addLocal]: AuthOrchestrationOperateScope,
   [FACTORY_EXECUTION_WS_METHODS.openPr]: AuthOrchestrationOperateScope,
   [FACTORY_EXECUTION_WS_METHODS.checkPr]: AuthOrchestrationOperateScope,
   [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: AuthOrchestrationOperateScope,
