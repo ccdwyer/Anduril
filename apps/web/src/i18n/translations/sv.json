@@ -3734,6 +3734,8 @@
   "309c378adb33a556": "En projektägare eller operatör kan välja Återuppta under Anslutningar → Arbetsnoder → Den här servern.",
   "4a25f32f0c994efa": "Fjärrkontroller är inte tillgängliga, så bygget kan inte verifieras förrän en arbetsnod är tillbaka.",
   "ce2d651d470a534f": "Be en projektoperatör att kontrollera Anslutningar → Arbetsnoder.",
+  "f3b1e536d34abeae": "Återställ den tidigare versionen av arbetsflödet för att behålla slutförda ärenden eller skicka en ny begäran.",
+  "258da447bc7ad9c5": "Be en projektägare att återställa den tidigare versionen av arbetsflödet för att behålla slutförda ärenden.",
   "187384086b997234": "Bygget stoppades. Granska arbetsflödet och eventuella avgifter och skicka sedan en ny begäran.",
   "f75f66bfc1fc949a": "Agenten stoppades utan att spara någon ändring.",
   "e14a46977af9e10f": "Agentens kommentar:",

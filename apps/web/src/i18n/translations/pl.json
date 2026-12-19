@@ -4449,6 +4449,8 @@
   "309c378adb33a556": "Właściciel lub operator projektu może wybrać Wznów w Połączenia → Agenty robocze → Ten serwer.",
   "4a25f32f0c994efa": "Zdalne kontrole są niedostępne, więc tej kompilacji nie da się zweryfikować, dopóki agent roboczy nie wróci.",
   "ce2d651d470a534f": "Poproś operatora projektu o sprawdzenie Połączenia → Agenty robocze.",
+  "f3b1e536d34abeae": "Przywróć wcześniejszą wersję przepływu pracy, aby zachować ukończone zgłoszenia, lub wyślij nowe żądanie.",
+  "258da447bc7ad9c5": "Poproś właściciela projektu o przywrócenie wcześniejszej wersji przepływu pracy, aby zachować ukończone zgłoszenia.",
   "187384086b997234": "Kompilacja została zatrzymana. Sprawdź przepływ pracy i ewentualne opłaty, a następnie wyślij nowe zgłoszenie.",
   "f75f66bfc1fc949a": "Agent zakończył pracę bez zapisania zmian.",
   "e14a46977af9e10f": "Uwaga agenta:",

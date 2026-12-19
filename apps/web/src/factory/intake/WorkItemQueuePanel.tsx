@@ -435,6 +435,10 @@ export function failedRunNextStep(
   noProvider = false,
 ) {
   if (operation?.stoppedStartAction === "retry") return startFailureNextStep(operation, gt);
+  if (operation?.restoreWorkflow)
+    return operation.restoreWorkflow === "owner"
+      ? gt`Restore the earlier workflow version to keep the finished tickets, or submit a new request.`
+      : gt`Ask a project owner to restore the earlier workflow version to keep the finished tickets.`;
   if (operation?.stoppedStartAction === "resubmit") {
     return (
       <>
