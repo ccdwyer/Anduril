@@ -1,5 +1,6 @@
 import {
   LOCAL_COORDINATOR_WORKER_ID,
+  FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryFleetError,
   NonNegativeInt,
   TrimmedNonEmptyString,
@@ -258,6 +259,18 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           ? DEFAULT_WINDOWS_CAPABILITIES
           : DEFAULT_MAC_CAPABILITIES);
   const setup = distributed ? props.checkSetup : undefined;
+  const snapshot = (props.snapshotAtMs ?? 0) + (props.serverOffsetMs ?? 0);
+  const connected = workers.filter(
+    (worker) =>
+      worker.workerId !== LOCAL_COORDINATOR_WORKER_ID &&
+      worker.labels.dispatch === "distributed" &&
+      worker.status === "active" &&
+      props.projectId &&
+      worker.allowedProjectIds?.includes(props.projectId) &&
+      worker.lastCheckInAtMs !== null &&
+      worker.lastCheckInAtMs <= snapshot &&
+      snapshot - worker.lastCheckInAtMs <= FLEET_CHECK_IN_TIMEOUT_MS,
+  );
   const requirements = setup && "capabilities" in setup ? setup.capabilities : [];
   const missingCapability =
     requirements.length > 0 &&
@@ -1019,6 +1032,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 setup &&
                 (!("reason" in setup) || setup.reason === "no_routes") ? (
                   <RouteCheck
+                    connected={props.expired || !props.snapshotAtMs ? undefined : connected}
                     environmentId={props.environmentId}
                     projectId={props.projectId}
                     disabled={mutationsDisabled}

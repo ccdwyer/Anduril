@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import type { FactoryBugfixProofUnprovenReason, FactoryBugfixProofView } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
@@ -53,9 +54,11 @@ export function BugfixProofPanel({ proof }: { proof: FactoryBugfixProofView }) {
               : gt`The fix could not be proven either way.`}
       </p>
       {proof.outcome === "unproven" && <p>{gt`A person must confirm the fix.`}</p>}
-      <p>
-        {gt`Base`} <code>{proof.baseSha}</code> · {gt`Head`} <code>{proof.headSha}</code>
-      </p>
+      <TechnicalDetails>
+        <p>
+          {gt`Base`} <code>{proof.baseSha}</code> · {gt`Head`} <code>{proof.headSha}</code>
+        </p>
+      </TechnicalDetails>
       {fixed.length > 0 && (
         <div>
           <p className="font-medium">{gt`Failed on base, passed on head`}</p>

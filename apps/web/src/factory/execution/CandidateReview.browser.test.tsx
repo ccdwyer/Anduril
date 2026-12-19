@@ -579,6 +579,15 @@ describe("Candidate review from chat", () => {
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
     const review = screen.getByTestId("candidate-review");
+    const details = review.getByText("Technical details");
+    const identifiers = details.element().closest("details")!;
+    expect(identifiers.open).toBe(false);
+    expect(identifiers.textContent).toContain("factory/checkout");
+    expect(identifiers.textContent).toContain("Head abc");
+    expect(identifiers.textContent).toContain("Build build");
+    await userEvent.click(details);
+    expect(identifiers.open).toBe(true);
+    await userEvent.click(details);
     expect(review.element().textContent).toContain("2 files on main");
     expect(review.element().textContent).toContain("Storefront");
     expect(review.element().textContent).not.toContain("no merge recorded");
