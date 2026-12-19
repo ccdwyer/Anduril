@@ -7,7 +7,7 @@ import {
   FactoryRolesError,
   ProjectId,
 } from "@t3tools/contracts";
-import { ProjectChecks } from "./ProjectChecks";
+import { ProjectChecks } from "./ProjectCheckSettings";
 import { FactoryAccessIssue, FactoryEntry } from "./FactoryEntry";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useReducer, useSyncExternalStore } from "react";
