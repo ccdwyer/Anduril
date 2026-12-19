@@ -29,6 +29,7 @@ export const checkCandidateProof = Effect.fn("checkCandidateProof")(function* <E
   >,
   input: {
     viewerActorId: SteeringAuthorId;
+    onMobileProof?: (bytes: Uint8Array) => void;
     onConsoleProof?: (bytes: Uint8Array) => void;
     expectedIntentRevision: FactoryIntentRevision;
     disallowExceptions?: boolean;
@@ -136,6 +137,14 @@ export const checkCandidateProof = Effect.fn("checkCandidateProof")(function* <E
       ) {
         blockingReasons.push(`artifact_unretrievable_or_invalid:${artId}`);
       } else if (artifact.kind === "console_log") input.onConsoleProof?.(proof.success.bytes);
+      else if (
+        artifact.kind === "accessibility_tree" &&
+        input.onMobileProof &&
+        evalResult.criteria.some(
+          (c) => c.criterionId === verdict.criterionId && platforms?.includes(c.platform),
+        )
+      )
+        input.onMobileProof(proof.success.bytes);
     }
   }
   if (

@@ -849,3 +849,66 @@ it.effect("grant-setup --revoke ends every grant and deletes the grant file", ()
     assert.include(revoked.lines, "Revoked the setup grant in force.");
   }),
 );
+
+it.effect("try-check pins the original script and candidate commit in a quoted project path", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "factory-check-" });
+    const repo = path.join(root, "shop's demo");
+    yield* fs.makeDirectory(repo);
+    const { runGitChecked } = yield* Effect.promise(
+      () => import("../factory/execution/WorktreeSessionCoordinator.ts"),
+    );
+    const git = (...args: string[]) =>
+      runGitChecked(repo, ["-c", "user.name=test", "-c", "user.email=test", ...args], "test");
+    const commit = (script: string, code: string) =>
+      Effect.gen(function* () {
+        yield* fs.writeFileString(
+          path.join(repo, "package.json"),
+          JSON.stringify({ scripts: { test: script } }),
+        );
+        yield* fs.writeFileString(path.join(repo, "check.cjs"), code);
+        yield* git("add", ".");
+        yield* git("commit", "-qm", "fixture");
+        return yield* git("rev-parse", "HEAD");
+      });
+    yield* git("init", "-q");
+    yield* fs.writeFileString(
+      path.join(repo, "package-lock.json"),
+      '{"lockfileVersion":3,"packages":{"":{}}}',
+    );
+    const base = yield* commit("node check.cjs", "process.exit(1)");
+    const head = yield* commit("exit 1", "process.exit(0)");
+    yield* fs.writeFileString(path.join(repo, "check.cjs"), "process.exit(2)");
+    const run = (id: string) =>
+      Command.runWith(factoryCommand, { version: "0.0.0" })([
+        "try-check",
+        "--repo",
+        repo,
+        "--base",
+        base,
+        "--head",
+        id,
+        "--script",
+        "test",
+      ]);
+    assert.isTrue(yield* Effect.isFailure(run(base)));
+    const { isolationAvailable } = yield* Effect.promise(
+      () => import("../factory/verification/CandidateIsolation.ts"),
+    );
+    if (yield* Effect.promise(isolationAvailable)) {
+      yield* run(head);
+      assert.include(yield* TestConsole.logLines, "npm test passed on " + head);
+    } else {
+      assert.isTrue(yield* Effect.isFailure(run(head)));
+      assert.include((yield* TestConsole.errorLines).join(" "), "sandbox is unavailable");
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(ThreadToolSessionConnector, () =>
+      Effect.die("No server connection expected"),
+    ),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
+);

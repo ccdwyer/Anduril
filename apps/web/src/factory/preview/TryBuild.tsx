@@ -1,5 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  projectCommand,
+  projectScripts,
   FactoryRequestId,
   TrimmedNonEmptyString,
   type CriterionSpec,
@@ -9,6 +11,7 @@ import {
   type OpenBuildResult,
   type ProjectId,
 } from "@t3tools/contracts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
@@ -23,16 +26,22 @@ function OpenBuild({
   environmentId,
   requestId,
   candidateId,
+  platform = "web",
 }: {
   environmentId: EnvironmentId;
   requestId: string;
   candidateId: string;
+  platform?: CriterionSpec["platform"];
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
   const [status, setStatus] = useState<OpenBuildResult | "opening" | null>(null);
   const messages = {
+    revealed: gt`Use the selected file within 15 minutes. Opening another app copy replaces it.`,
+    app_missing: gt`This build’s app file is no longer saved. Ask the owner to verify this build again.`,
+    app_large: gt`This app is too large to copy here. Ask the owner for a smaller test build.`,
+    file_manager: gt`Ask the server owner to sign in to the desktop and check that the file manager opens.`,
     opening: gt`Opening this build…`,
     opened: gt`Opened in a separate window. Close it when you’re done.`,
     remote: gt`On the computer running Anduril, open its localhost address to try this build.`,
@@ -50,6 +59,7 @@ function OpenBuild({
     const result = await openFactoryBuild(registry, environmentId, {
       requestId: FactoryRequestId.make(requestId),
       candidateId: TrimmedNonEmptyString.make(candidateId),
+      ...(platform === "web" ? {} : { platform }),
       ...(status === "missing" ? { reproduce: true as const } : {}),
     }).catch(() => null);
     setStatus(result && AsyncResult.isSuccess(result) ? result.value : "unavailable");
@@ -58,9 +68,31 @@ function OpenBuild({
   return (
     <div className="space-y-1">
       <Button size="compact" disabled={status === "opening"} onClick={() => void open()}>
-        {status === "missing" ? gt`Rebuild and open` : gt`Open this build`}
+        {platform === "ios"
+          ? gt`Show iOS app`
+          : platform === "android"
+            ? gt`Show Android app`
+            : status === "missing"
+              ? gt`Rebuild and open`
+              : gt`Open this build`}
       </Button>
-      <p className="text-muted-foreground">{gt`Opens on the server computer. Outside sites are blocked, so some images or services may be missing.`}</p>
+      {platform === "web" ? (
+        <p className="text-muted-foreground">{gt`Opens on the server computer. Outside sites are blocked, so some images or services may be missing.`}</p>
+      ) : (
+        <ol className="list-decimal pl-5 text-muted-foreground">
+          <li>{gt`Use a test device without personal data. Installing can replace an existing app.`}</li>
+          <li>
+            {platform === "ios"
+              ? gt`On the server Mac, open Xcode → Open Developer Tool → Simulator. If Xcode or the simulated iPhone is missing, ask the owner to set it up.`
+              : gt`On the server computer, open Android Studio → Device Manager. Press Play beside a virtual phone. If Android Studio or the virtual phone is missing, ask the owner to set it up.`}
+          </li>
+          <li>
+            {platform === "ios"
+              ? gt`Drag Review.app from Finder onto the simulated iPhone. Tap the app’s icon on the Home Screen. This file cannot run on a real iPhone.`
+              : gt`Drag Review.apk from the folder onto the virtual phone. Swipe up and tap the app’s icon. This file was checked only on an emulator. Ask the owner for a phone build.`}
+          </li>
+        </ol>
+      )}
       {status && (
         <p role="status">
           {typeof status === "object" ? (
@@ -111,11 +143,15 @@ export function TryBuild({
       refresh={query.refresh}
       criteria={criteria}
     >
-      <OpenBuild
-        environmentId={environmentId}
-        requestId={requestId}
-        candidateId={candidate.candidateId}
-      />
+      {[...new Set(criteria.map((c) => c.platform))].map((platform) => (
+        <OpenBuild
+          key={platform}
+          platform={platform}
+          environmentId={environmentId}
+          requestId={requestId}
+          candidateId={candidate.candidateId}
+        />
+      ))}
       {preview}
     </TrySteps>
   );
@@ -245,5 +281,68 @@ export function TrySteps({
         })}
       </ol>
     </section>
+  );
+}
+
+export function TryCommands({
+  candidate,
+  commands,
+}: {
+  candidate: FactoryExecutionCandidateManifestView;
+  commands: readonly { command: string }[];
+}) {
+  const gt = useGT();
+  const [copied, setCopied] = useState<boolean>();
+  const { workspacePath, headSha, baseSha } = candidate;
+  const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+  const scripts = commands.map(({ command }) =>
+    projectScripts.find((script) => projectCommand(script) === command),
+  );
+  if (
+    !sha.test(headSha) ||
+    !sha.test(baseSha) ||
+    !workspacePath?.startsWith("/") ||
+    /[\x00-\x1f\x7f]/.test(workspacePath) ||
+    scripts.includes(undefined)
+  )
+    return <p>{gt`Ask the owner to check the project folder and the original project checks.`}</p>;
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const text = scripts
+    .map(
+      (script) =>
+        APP_CLI_NAME +
+        " factory try-check --repo " +
+        quote(workspacePath) +
+        " --base " +
+        quote(baseSha) +
+        " --head " +
+        quote(headSha) +
+        " --script " +
+        quote(String(script)),
+    )
+    .join(" &&\n");
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium">{gt`Run the project checks yourself`}</summary>
+      <p>{gt`On the server computer, paste these commands into Terminal and press Enter. If anduril is missing, ask the owner to install the Anduril command line tools.`}</p>
+      <p>{gt`Each check runs AI-written code in a disposable copy. Setup can download packages. The sandbox blocks network access during the check and protects your project files. Without it the check stops.`}</p>
+      <pre className="whitespace-pre-wrap wrap-anywhere">{text}</pre>
+      <Button
+        size="compact"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+          } catch {
+            setCopied(false);
+          }
+        }}
+      >{gt`Copy commands`}</Button>
+      {copied !== undefined && (
+        <p role="status">
+          {copied ? gt`Copied` : gt`Select the commands above and copy them manually.`}
+        </p>
+      )}
+    </details>
   );
 }

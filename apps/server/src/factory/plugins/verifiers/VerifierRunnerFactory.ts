@@ -64,6 +64,7 @@ import {
   configureIosDebugBundle,
   keepReusableBuild,
   makeMobileBuildReuse,
+  mobileProjectKey,
   mobileBuildReuseKey,
   type MobileBuildReuse,
   parseMobileBuildCommand,
@@ -1442,10 +1443,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     reuse && toolCacheDir
       ? yield* Effect.tryPromise({
           try: async () => {
-            const key = NodeCrypto.createHash("sha256")
-              .update(runInput.projectId)
-              .digest("hex")
-              .slice(0, 16);
+            const key = mobileProjectKey(runInput.projectId);
             await NodeFS.promises.mkdir(toolCacheDir, { recursive: true, mode: 0o700 });
             const root = await NodeFS.promises.realpath(toolCacheDir);
             const project = NodePath.join(root, key);
@@ -1843,8 +1841,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
   if (mismatch) return failed(mismatch, "build_mismatch");
   if (gradleStore && !reused)
     yield* Effect.promise(() => gradleStore.learn(toolCache.GRADLE_USER_HOME));
+  let artifactDigest = reused?.digest;
   if (keptAt && reuse && reuseKey && !reused) {
     const digest = yield* Effect.promise(() => keepReusableBuild(realArtifact, keptAt));
+    artifactDigest = digest ?? undefined;
     if (digest)
       reuse.set(keptAt, {
         key: reuseKey,
@@ -1860,7 +1860,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     freshBuild: {
       artifactPath: realArtifact,
       headRevision: head,
-      recipe,
+      recipe: artifactDigest ? { ...recipe, artifactDigest } : recipe,
       ...(wdaListener === undefined ? {} : { wdaListenerPid: wdaListener }),
     } satisfies FreshMobileBuild,
     log: scrubbedLog(),
