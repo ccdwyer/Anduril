@@ -351,6 +351,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
         gt`Check the verifier setup. The build review shows whether this build can be verified again.`
       );
     case "verificationFailed":
+      if (ticket.operation?.feature) return null;
       return gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`;
     case "failed":
       return failedRunNextStep(ticket.operation, gt);
@@ -392,21 +393,21 @@ function QueueAction({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...change, mutationId }),
       });
-      if (response.status === 204) return;
-      setProblem(
-        response.status === 423
-          ? gt`Queue changes are paused. Ask the server administrator when normal operation will resume.`
-          : response.status === 403
-            ? gt`Ask a project owner to grant this permission.`
-            : gt`Check the latest queue state before trying again.`,
-      );
-      if (response.status !== 409) setPending(false);
+      if (response.status !== 204) {
+        setProblem(
+          response.status === 423
+            ? gt`Queue changes are paused. Ask the server administrator when normal operation will resume.`
+            : response.status === 403
+              ? gt`Ask a project owner to grant this permission.`
+              : gt`Check the latest queue state before trying again.`,
+        );
+        if (response.status !== 409) setPending(false);
+      }
     } catch {
       setProblem(gt`Check the latest queue state before trying again.`);
       setPending(false);
-    } finally {
-      refresh();
     }
+    refresh();
   }
   return (
     <>
@@ -562,34 +563,44 @@ function TicketPanel({
             <p className="text-xs leading-5">{gt`A budget charge is pending. Ask a project operator to check the dispatch before retrying.`}</p>
           )}
         </SheetHeader>
-        <dl className="min-h-0 flex-1 overflow-auto border-y px-6 py-2 text-xs">
-          {ticket.reason === "quarantined" && actorId && request && (
-            <div>
-              <dt className="font-medium">{gt`Team workspace`}</dt>
-              <dd>
-                <Discussion
-                  key={JSON.stringify([item.projectId, request])}
-                  environmentId={environmentId}
-                  projectId={item.projectId}
-                  requestId={request}
-                  expectedActorId={actorId}
-                  onInboxChange={refresh}
-                />
-              </dd>
-            </div>
+        <div className="min-h-0 flex-1 overflow-auto border-y px-6 py-2 text-xs">
+          {op?.feature && (
+            <FeatureTickets
+              key={op.feature.id + ":" + op.feature.generation}
+              operation={op}
+              environmentId={environmentId}
+              refresh={refresh}
+            />
           )}
-          {facts.map(([label, value]) =>
-            value == null ? null : (
-              <div
-                key={label}
-                className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 border-b border-border/50 py-2.5 last:border-0"
-              >
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="wrap-anywhere font-medium tabular-nums">{value}</dd>
+          <dl>
+            {ticket.reason === "quarantined" && actorId && request && (
+              <div>
+                <dt className="font-medium">{gt`Team workspace`}</dt>
+                <dd>
+                  <Discussion
+                    key={JSON.stringify([item.projectId, request])}
+                    environmentId={environmentId}
+                    projectId={item.projectId}
+                    requestId={request}
+                    expectedActorId={actorId}
+                    onInboxChange={refresh}
+                  />
+                </dd>
               </div>
-            ),
-          )}
-        </dl>
+            )}
+            {facts.map(([label, value]) =>
+              value == null ? null : (
+                <div
+                  key={label}
+                  className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 border-b border-border/50 py-2.5 last:border-0"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="wrap-anywhere font-medium tabular-nums">{value}</dd>
+                </div>
+              ),
+            )}
+          </dl>
+        </div>
         <div className="flex flex-wrap items-center gap-2 p-4">
           {verifier && (
             <Link
@@ -624,14 +635,6 @@ function TicketPanel({
                 }}
               />
             )}
-          {op?.feature && (
-            <FeatureTickets
-              key={op.feature.id + ":" + op.feature.generation}
-              operation={op}
-              environmentId={environmentId}
-              refresh={refresh}
-            />
-          )}
           <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           <BugKindChoice
             environmentId={environmentId}
