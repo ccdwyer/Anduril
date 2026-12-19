@@ -22710,7 +22710,7 @@
   "a5209a9bdce734d3": "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
   "33c8a7af9ff3cf18": "Register the routed check below. Registered checks apply to every project on this server.",
   "2e3f79651169824c": "Ask the server owner to register the routed check in Connections → Workers.",
-  "77146ab42abd2115": "Add a check so the other computer knows what to run after each build.",
+  "188c54c979f27eb4": "Add a check to run after each build.",
   "e724112c4f55f27c": "No remote check is set up for this project. The server owner sets one up in Connections → Workers.",
   "aa6a7d7596e5d36e": "Until then, the copied command stops without using its setup code, unless this worker has its own approved manifest.",
   "ff6d8d7fc9cab1c9": "Choose a capability this machine supports. You’ll approve the executable in the terminal.",

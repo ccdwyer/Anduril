@@ -24548,7 +24548,7 @@
   "a5209a9bdce734d3": "Ustawienie ANDURIL_FACTORY_REMOTE_CHECKS na serwerze jest nieprawidłowe. Popraw je i uruchom serwer ponownie.",
   "33c8a7af9ff3cf18": "Zarejestruj poniżej skierowane sprawdzenie. Zarejestrowane sprawdzenia dotyczą wszystkich projektów na tym serwerze.",
   "2e3f79651169824c": "Poproś właściciela serwera o zarejestrowanie skierowanego sprawdzenia w Połączenia → Workery.",
-  "77146ab42abd2115": "Dodaj kontrolę, aby drugi komputer wiedział, co uruchomić po każdej kompilacji.",
+  "188c54c979f27eb4": "Dodaj kontrolę uruchamianą po każdej kompilacji.",
   "e724112c4f55f27c": "Dla tego projektu nie skonfigurowano zdalnego sprawdzenia. Konfiguruje je właściciel serwera w sekcji Połączenia → Agenty robocze.",
   "aa6a7d7596e5d36e": "Do tego czasu skopiowane polecenie zatrzyma się bez użycia swojego kodu konfiguracji, chyba że ten proces roboczy ma własny zatwierdzony manifest.",
   "ff6d8d7fc9cab1c9": "Wybierz funkcję obsługiwaną przez ten komputer. Plik wykonywalny zatwierdzisz w terminalu.",

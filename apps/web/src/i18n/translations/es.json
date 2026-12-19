@@ -23030,7 +23030,7 @@
   "a5209a9bdce734d3": "El ajuste ANDURIL_FACTORY_REMOTE_CHECKS del servidor no es válido. Corrígelo y reinicia el servidor.",
   "33c8a7af9ff3cf18": "Registra abajo la comprobación enrutada. Las comprobaciones registradas se aplican a todos los proyectos de este servidor.",
   "2e3f79651169824c": "Pide al propietario del servidor que registre la comprobación enrutada en Conexiones → Workers.",
-  "77146ab42abd2115": "Añade una comprobación para que el otro equipo sepa qué ejecutar después de cada compilación.",
+  "188c54c979f27eb4": "Añade una comprobación que se ejecute después de cada compilación.",
   "e724112c4f55f27c": "No hay ninguna comprobación remota configurada para este proyecto. El propietario del servidor la configura en Conexiones → Trabajadores.",
   "aa6a7d7596e5d36e": "Hasta entonces, el comando copiado se detiene sin usar su código de configuración, salvo que este worker tenga su propio manifiesto aprobado.",
   "ff6d8d7fc9cab1c9": "Elige una capacidad compatible con este equipo. Aprobarás el ejecutable en la terminal.",

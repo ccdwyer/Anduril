@@ -23052,7 +23052,7 @@
   "a5209a9bdce734d3": "A configuração ANDURIL_FACTORY_REMOTE_CHECKS do servidor é inválida. Corrija-a e reinicie o servidor.",
   "33c8a7af9ff3cf18": "Registre abaixo a verificação roteada. Verificações registradas valem para todos os projetos deste servidor.",
   "2e3f79651169824c": "Peça ao proprietário do servidor para registrar a verificação roteada em Conexões → Workers.",
-  "77146ab42abd2115": "Adicione uma verificação para que o outro computador saiba o que executar após cada compilação.",
+  "188c54c979f27eb4": "Adicione uma verificação para executar após cada compilação.",
   "e724112c4f55f27c": "Nenhuma verificação remota está configurada para este projeto. O proprietário do servidor a configura em Conexões → Workers.",
   "aa6a7d7596e5d36e": "Até lá, o comando copiado é encerrado sem usar o código de configuração, a menos que este worker tenha o próprio manifesto aprovado.",
   "ff6d8d7fc9cab1c9": "Escolha um recurso compatível com esta máquina. Você aprovará o executável no terminal.",
