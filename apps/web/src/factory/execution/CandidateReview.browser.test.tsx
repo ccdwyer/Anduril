@@ -573,7 +573,7 @@ describe("Candidate review from chat", () => {
         await expect.element(reason).toHaveFocus();
         expect(drawer.element().querySelector("details")?.open).toBe(false);
         await userEvent.fill(reason, "Reviewed the preview");
-        await userEvent.click(drawer.getByRole("button", { name: "Approve revision 2" }));
+        await userEvent.click(drawer.getByRole("button", { name: "Approve this build" }));
         expect(drawer.element().textContent).not.toContain("Add to my project");
         state.approved = true;
         await screen.rerender(reviewSlot("checking"));
@@ -2344,7 +2344,7 @@ describe("Candidate review from chat", () => {
         expect(screen.container.textContent).toContain("tests failed");
       if (scenario.status === "failed")
         expect(screen.container.textContent).toContain(
-          "Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.",
+          "Review the failed checks below before deciding what to do.",
         );
       if (!scenario.requestId) {
         const panel = screen.getByTestId("candidate-review").element();

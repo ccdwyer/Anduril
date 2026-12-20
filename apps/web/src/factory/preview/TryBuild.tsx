@@ -122,6 +122,7 @@ function OpenBuild({
 }
 
 export function TryBuild({
+  onAskForFix,
   environmentId,
   projectId,
   requestId,
@@ -135,6 +136,7 @@ export function TryBuild({
   candidate: Pick<FactoryExecutionCandidateManifestView, "runId" | "candidateId">;
   criteria: readonly CriterionSpec[];
   preview: React.ReactNode;
+  onAskForFix?: TryStepsProps["onAskForFix"];
 }) {
   const query = useEnvironmentQuery(
     factoryIntakeEnvironment.listWorkItems({
@@ -153,6 +155,7 @@ export function TryBuild({
       );
   return (
     <TrySteps
+      onAskForFix={onAskForFix}
       unavailable={!query.isSuccess}
       environmentId={environmentId}
       operation={operation}
@@ -174,6 +177,7 @@ export function TryBuild({
 }
 
 interface TryStepsProps {
+  onAskForFix?: ((note: string, ticket?: string) => void) | undefined;
   unavailable?: boolean;
   restart?: React.ComponentProps<typeof FeatureTickets>["restart"];
   environmentId: EnvironmentId;
@@ -201,6 +205,7 @@ export function TrySteps(props: TryStepsProps) {
 }
 
 function Checklist({
+  onAskForFix,
   environmentId,
   operation,
   refresh,
@@ -315,14 +320,21 @@ function Checklist({
                         onChange={(e) => setNote(e.currentTarget.value)}
                       />
                     </label>
-                    {canRebuild && note.trim() && (
+                    {onAskForFix && (
+                      <Button
+                        size="compact"
+                        disabled={!note.trim() || unavailable}
+                        onClick={() => onAskForFix(note, ticket?.id)}
+                      >{gt`Ask for a fix`}</Button>
+                    )}
+                    {!onAskForFix && canRebuild && note.trim() && (
                       <Button
                         size="compact"
                         disabled={unavailable}
                         onClick={() => setConfirm(true)}
                       >{gt`Review rebuild`}</Button>
                     )}
-                    {(!feature || (ticket && !canRebuild)) && (
+                    {!onAskForFix && (!feature || (ticket && !canRebuild)) && (
                       <p>{gt`Share this note with the project owner before approval.`}</p>
                     )}
                   </div>

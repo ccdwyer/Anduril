@@ -1524,6 +1524,12 @@ it.effect(
       );
       assert.strictEqual(result, "failed");
 
+      const [failure] = yield* sql<{
+        detail: string;
+      }>`SELECT detail FROM factory_candidate_jobs WHERE status='failed'`;
+      assert.isTrue(failure?.detail.startsWith(observed));
+      assert.isFalse(failure?.detail.includes("Criterion checkout"));
+
       const [outcome] = yield* sql<{
         readonly verdict_fail: number;
         readonly harness_family: string;

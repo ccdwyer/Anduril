@@ -15,6 +15,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   createIntakeWorkflow,
+  DecisionRecordView,
   DryRunId,
   encodeVisibleAnswer,
   type FactoryExecutionGetCandidateManifestResult,
@@ -896,6 +897,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     | "reviewedTickets"
     | "featureStarted"
     | "paidCheckpoint"
+    | "failedCorrection"
     | "featureHoldReleased"
     | "featureRetired"
     | "featureBlocked"
@@ -916,6 +918,9 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   );
   const status = db.prepare(
     {
+      failedCorrection: `SELECT 1 FROM factory_intake_outbox o
+        JOIN factory_workflow_starter_runs s ON s.run_id=o.dispatched_run_id
+        WHERE o.work_item_id=? AND o.status='dispatched' AND s.status='failed'`,
       pinnedChat: "SELECT 1 FROM factory_interpreter_runs WHERE project_id=? AND status='running'",
       reviewHold: "SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?",
       checkRetried: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
@@ -3711,11 +3716,15 @@ it.live("fails an Android request whose app crashes after it starts on the emula
       task.meta,
     );
     assert.strictEqual(verified.verification?.status, "failed", shown);
-    assert.match(
-      verified.verification?.detail ?? "",
-      /^A check failed\. Review the recorded observations, correct the candidate and rebuild\. Criterion visible:ideation:[0-9a-f-]+:0 failed\.$/,
+    const failure = report.verdicts.find((v) => v.verdict === "fail");
+    assert.isDefined(failure);
+    assert.isNotEmpty(failure.observedSummary);
+    assert.strictEqual(
+      verified.verification?.detail,
+      failure.observedSummary.trim().slice(0, 1000),
       shown,
     );
+    assert.notInclude(verified.verification?.detail ?? "", failure.criterionId);
     assert.isFalse(report.acceptance.accepted, shown);
     // It reached the device and started the app before the crash was read.
     assert.isTrue(
@@ -6077,6 +6086,185 @@ const deliveredReview = Effect.fn("PublicPath.deliveredReview")(function* (
   assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
 });
 
+it.live.each(["reject", "send_back", "restart between corrections"] as const)(
+  "sends a review back once or stops it permanently and requires fresh approval for delivery (%s)",
+  (action, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, pm, requestId, submit } = yield* setup("local-delivery", task.meta);
+      const { accepted } = yield* submit("Secure checkout", undefined, requestId, "web");
+      const review = Effect.gen(function* () {
+        yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+        const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+        const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+        const gate = decisions.find(
+          (d) => d.state === "open" && d.headRevision === manifest.headSha,
+        );
+        assert.isDefined(gate);
+        assert.isDefined(gate.sendBack);
+        const command = {
+          decisionId: gate.decisionId,
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          alternativesConsidered: [],
+          rationale: "Add a second paragraph.",
+          correction: { candidateId: manifest.candidateId },
+        };
+        const deliver = {
+          title: "Review checkout",
+          summary: "Add the banner and paragraph",
+          correlationId: correlation.correlationId,
+          decisionId: gate.decisionId,
+          expectedHeadSha: manifest.headSha,
+          expectedBuildId: manifest.buildId,
+          expectedIntentRevision: gate.intentRevision,
+          baseBranch: "main",
+        };
+        return { manifest, gate, command, deliver };
+      });
+      const first = yield* review;
+      const fix = {
+        ...first.command,
+        commandId: CommandId.make("fix-1"),
+        action: "send_back" as const,
+      };
+      if (action === "reject") {
+        const { correction: _correction, ...command } = first.command;
+        const stop = { ...command, action, commandId: CommandId.make("stop") };
+        const result = yield* admin["factory.decisions.decide"](stop);
+        assert.strictEqual(result.decision.action, "reject");
+        const { client } = yield* connect(yield* server.restart(), owner);
+        assert.isTrue((yield* client["factory.decisions.decide"](stop)).duplicate);
+        yield* Effect.flip(client["factory.decisions.decide"](fix));
+        yield* Effect.flip(client["factory.execution.addLocal"](first.deliver));
+        assert.lengthOf(server.providerReceipts(), 1);
+        return;
+      }
+      yield* Effect.flip(pm["factory.decisions.decide"](fix));
+      yield* Effect.flip(
+        admin["factory.decisions.decide"]({ ...fix, rationale: "x".repeat(1001) }),
+      );
+      const cap = (turns: number) =>
+        admin["factory.org.setBudgetCap"]({
+          projectId,
+          scopeKind: "request",
+          requestId: FactoryRequestId.make(requestId),
+          scopeId: TrimmedNonEmptyString.make(requestId),
+          cap: { maxCostUsd: 10, maxTurns: PositiveInt.make(turns) },
+        });
+      yield* cap(1);
+      const blocked = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      assert.isOk(
+        blocked.decisions.find((d) => d.decisionId === fix.decisionId)?.sendBack?.blocked,
+      );
+      yield* Effect.flip(admin["factory.decisions.decide"](fix));
+      yield* cap(10);
+      if (action === "restart between corrections")
+        NodeFS.writeFileSync(NodePath.join(server.home, "stall-turn.no-commit"), "");
+      const sent = yield* admin["factory.decisions.decide"](fix);
+      assert.isFalse(sent.duplicate);
+      // The phone still decodes the original decision fields and action literals.
+      assert.strictEqual(sent.decision.sentBackNote, fix.rationale);
+      assert.strictEqual(sent.decision.commandId, fix.commandId);
+      assert.strictEqual(sent.decision.decidedBy, owner);
+      const {
+        sendBack: _sendBack,
+        sentBackNote: _sentBackNote,
+        ...legacyFields
+      } = DecisionRecordView.fields;
+      const legacyDecision = Schema.Struct({
+        ...legacyFields,
+        permittedActions: Schema.NonEmptyArray(Schema.Literals(["approve", "reject"])),
+        action: Schema.NullOr(Schema.Literals(["approve", "reject", "superseded"])),
+      });
+      const decoded = yield* Schema.decodeEffect(legacyDecision)(sent.decision);
+      assert.strictEqual(decoded.action, "superseded");
+      assert.strictEqual(decoded.state, "closed");
+      assert.isFalse(decoded.approvalValid);
+      assert.isTrue((yield* admin["factory.decisions.decide"](fix)).duplicate);
+      yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          ...fix,
+          commandId: CommandId.make("race"),
+          action: "approve",
+        }),
+      );
+      yield* Effect.flip(admin["factory.execution.addLocal"](first.deliver));
+      const workItemId = accepted.workItem.workItemId;
+      if (action === "restart between corrections") {
+        yield* waitForCommit(server.home, "failedCorrection", workItemId);
+        const retry = yield* admin["factory.intake.restartWorkItem"]({ projectId, workItemId });
+        assert.strictEqual(retry.restarted, "run");
+      }
+      const second = yield* review;
+      assert.notStrictEqual(second.manifest.headSha, first.manifest.headSha);
+      assert.strictEqual(second.manifest.baseSha, server.baseSha);
+      assert.notStrictEqual(second.manifest.runId, first.manifest.runId);
+      const reviewedDiff = server.git(
+        "diff",
+        second.manifest.baseSha,
+        second.manifest.headSha,
+        "--",
+        "index.html",
+      );
+      assert.include(reviewedDiff, "Secure checkout");
+      assert.include(reviewedDiff, "Weekly shopping");
+      assert.strictEqual(second.gate.sendBack?.version, 2);
+      assert.strictEqual(second.gate.sendBack?.previousNote, fix.rationale);
+      if (action === "restart between corrections") {
+        const restarted = yield* admin["factory.intake.listWorkItems"]({ projectId });
+        assert.strictEqual(
+          restarted.workItems.find((w) => w.workItemId === workItemId)?.idempotencyKey,
+          accepted.workItem.idempotencyKey + "#send-back-2#restart-1",
+        );
+        yield* admin["factory.decisions.decide"]({
+          ...second.command,
+          commandId: CommandId.make("fix-2"),
+          action: "send_back",
+          rationale: "Add a footer.",
+        });
+        const third = yield* review;
+        assert.strictEqual(third.gate.sendBack?.version, 3);
+        assert.strictEqual(third.manifest.baseSha, server.baseSha);
+        const diff = server.git("diff", server.baseSha, third.manifest.headSha, "--", "index.html");
+        assert.include(diff, "Secure checkout");
+        assert.include(diff, "Weekly shopping");
+        assert.include(diff, "<footer>Shopping list</footer>");
+        const final = yield* admin["factory.intake.listWorkItems"]({ projectId });
+        assert.strictEqual(
+          final.workItems.find((w) => w.workItemId === workItemId)?.idempotencyKey,
+          accepted.workItem.idempotencyKey + "#send-back-3",
+        );
+        return;
+      }
+      yield* admin["factory.decisions.decide"]({
+        ...second.command,
+        commandId: CommandId.make("approve-2"),
+        action: "approve",
+      });
+      const late = {
+        ...second.command,
+        commandId: CommandId.make("late"),
+        action: "send_back" as const,
+      };
+      yield* Effect.flip(admin["factory.decisions.decide"](late));
+      yield* admin["factory.execution.addLocal"](second.deliver);
+      yield* Effect.flip(admin["factory.decisions.decide"](late));
+      const page = NodeFS.readFileSync(NodePath.join(server.repoPath, "index.html"), "utf8");
+      assert.include(page, "Secure checkout");
+      assert.include(page, "Weekly shopping");
+      const { client } = yield* connect(yield* server.restart(), owner);
+      assert.isTrue((yield* client["factory.decisions.decide"](fix)).duplicate);
+      assert.lengthOf(server.providerReceipts(), 2);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live("adds the approved local build to the project folder without a remote", ({ task }) =>
   Effect.gen(function* () {
     const context = yield* setup("local-delivery", task.meta);
@@ -7142,6 +7330,66 @@ it.live(
       assert.lengthOf(server.providerReceipts(), 5);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
   240_000,
+);
+
+it.live(
+  "sends a failed combined review back to one ticket and rechecks the new integration",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup("feature-verification", task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      const read = Effect.gen(function* () {
+        yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+        const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+        const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+        const gate = decisions.find((d) => d.state === "open");
+        assert.isDefined(gate);
+        assert.strictEqual(gate.headRevision, manifest.headSha);
+        return { gate, manifest };
+      });
+      const { gate, manifest } = yield* read;
+      assert.strictEqual(gate.sendBack?.tickets.find((t) => t.id === "A")?.rebuilds, 2);
+      const fix = {
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("fix-combined"),
+        action: "send_back" as const,
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Keep the address available after continuing.",
+        alternativesConsidered: [],
+        correction: { candidateId: manifest.candidateId, ticketId: "A" },
+      };
+      yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          ...fix,
+          correction: { candidateId: manifest.candidateId },
+        }),
+      );
+      yield* admin["factory.decisions.decide"](fix);
+      assert.isTrue((yield* admin["factory.decisions.decide"](fix)).duplicate);
+      const after = yield* read;
+      assert.notStrictEqual(after.manifest.runId, manifest.runId);
+      assert.strictEqual(after.gate.sendBack?.version, 2);
+      const report = yield* admin["factory.evidence.getRunReport"]({
+        requestId,
+        runId: FactoryRunId.make(after.manifest.runId),
+      });
+      assert.strictEqual(report.accounting.passed, 4);
+      assert.deepStrictEqual(
+        server
+          .providerReceipts()
+          .map((r) => r.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "A", "B", "B", "C"],
+      );
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
