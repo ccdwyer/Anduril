@@ -223,7 +223,7 @@ it("says when more requests are waiting than one page lists, and only then", asy
     waiting(`w-${index}`, ProjectId.make("alpha"), t0 + index, "cat"),
   );
   const oneWaiting = Array.from({ length: 201 }, (_, index) => {
-    const row = waiting(`q-${index}`, ProjectId.make("alpha"), t0 + index, "amy");
+    const row = waiting(`q-${index}`, ProjectId.make("alpha"), t0 + index, "dan");
     if (index === 0) return row;
     const { needsYou: _quiet, ...quiet } = row.operation;
     return { ...row, operation: quiet };
@@ -253,7 +253,9 @@ it("says when more requests are waiting than one page lists, and only then", asy
   );
   const inboxes = screen.getByTestId("needs-you-inbox");
   await expect.element(inboxes.first().getByText("99+")).toBeVisible();
-  expect(inboxes.first().element().textContent).toContain("201 requests need you");
+  expect(inboxes.first().element().textContent).toContain("At least 201 requests need you");
+  await expect.element(inboxes.last().getByText("1+")).toBeVisible();
+  expect(inboxes.last().element().textContent).toContain("At least 1 request needs you");
   const note = "More than 200 requests are waiting. Some are not listed.";
   await expect.element(inboxes.first().getByText(note)).toBeVisible();
   await expect.element(inboxes.last().getByTestId("needs-you-q-0")).toBeVisible();
@@ -286,7 +288,7 @@ it("names a blocked build in the board's words, and is empty only when every req
   };
   const quiet = (count: number, prefix: string) =>
     Array.from({ length: count }, (_, index) => {
-      const row = waiting(`${prefix}-${index}`, ProjectId.make("alpha"), t0 + index, "amy");
+      const row = waiting(`${prefix}-${index}`, ProjectId.make("alpha"), t0 + index, "dan");
       return { ...row, operation: { ...row.operation, needsYou: null } };
     });
   const blocked = waiting("android", ProjectId.make("alpha"), t0 + 1, "amy");

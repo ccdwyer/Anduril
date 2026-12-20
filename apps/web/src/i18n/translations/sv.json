@@ -4444,6 +4444,16 @@
   "cad708379ab5b015": "En verifieringskontroll misslyckades",
   "9a121d0873edd41f": ["Misslyckades i ", ["failing"], ", godkändes i ", ["passing"]],
   "e45955b278eea3aa": ["Servern avvisade beslutet: ", ["reason"]],
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Minst ", ["count"], " förfrågan behöver din uppmärksamhet"],
+        "other": ["Minst ", ["count"], " förfrågningar behöver din uppmärksamhet"]
+      }
+    ]
+  ],
   "e974fdde05aa2454": [
     [
       "count",

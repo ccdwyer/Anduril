@@ -14604,6 +14604,16 @@
   "d6ede84fe50a80b8": "Granska bygget",
   "c3b74ba91e0e8485": "Status ej tillgänglig",
   "c13666e0c9dc13b6": "Det här ärendet väntar inte längre på dig.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Minst ", ["count"], " förfrågan behöver din uppmärksamhet"],
+        "other": ["Minst ", ["count"], " förfrågningar behöver din uppmärksamhet"]
+      }
+    ]
+  ],
   "e974fdde05aa2454": [
     [
       "count",

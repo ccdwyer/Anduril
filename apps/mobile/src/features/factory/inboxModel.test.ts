@@ -399,15 +399,17 @@ describe("phone inbox", () => {
       ),
     ).toEqual({ status: "changed", review: updated, clearNote: false });
   });
-  it("counts personal rows across servers only when every read succeeded", () => {
+  it("reports only a lower bound when a server is unavailable or a page is cut off", () => {
     const { row } = review();
-    const rows = [row, row];
-    const online = { answer: { rows: [row] } };
-    expect(homeInboxCount({ servers: [online, online], rows })).toBe(2);
+    const online = { rows: [row], more: false };
+    expect(homeInboxCount([online, online])).toEqual({ count: 2, partial: false });
     for (const answer of ["offline", "loading", "unknown"]) {
-      expect(homeInboxCount({ servers: [online, { answer }], rows: [row] })).toBe(0);
+      expect(homeInboxCount([online, answer])).toEqual({ count: 1, partial: true });
+      expect(homeInboxCount([answer, answer])).toBeNull();
+      expect(homeInboxCount([{ rows: [], more: false }, answer])).toBeNull();
     }
-    expect(homeInboxCount({ servers: [online], rows: [] })).toBe(0);
+    expect(homeInboxCount([{ ...online, more: true }])).toEqual({ count: 1, partial: true });
+    expect(homeInboxCount([{ rows: [], more: false }])).toBeNull();
   });
   it("shows an offline server on Home only after Factory access and forgets revoked access", () => {
     const states = new Map<string, string | Review["principal"]>([

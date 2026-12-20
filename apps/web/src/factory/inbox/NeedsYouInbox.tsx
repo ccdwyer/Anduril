@@ -122,7 +122,7 @@ export function NeedsYouInbox({
   onOpenChat,
 }: NeedsYouInboxProps) {
   const gt = useGT();
-  const { query, rows, count } = useInboxRows(environmentId, principal);
+  const { query, rows, total } = useInboxRows(environmentId, principal);
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
   const slaCount = (state: FactorySlaState) =>
@@ -131,14 +131,14 @@ export function NeedsYouInbox({
   // Holds, decisions, budget and reconcile waits are read before quiet work, so only more than a page
   // of them leaves one out; other blocked builds are found only within the page the server read.
   const truncated = rows.length > PAGE;
-  const pastPage = !truncated && (query.data?.workItems.length ?? 0) > PAGE;
+  const pastPage = !truncated && total.partial;
   if (hideEmpty && query.data && !query.error && !pastPage && rows.length === 0) return null;
   return (
     <section data-testid="needs-you-inbox" className="space-y-2 rounded-xl border p-3 text-sm">
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="inline-flex items-center gap-2 font-medium">
           {gt`Needs you`}
-          <InboxBadge count={count} />
+          <InboxBadge total={total} />
         </h2>
         {rows.length > 0 && (
           <span className="text-muted-foreground">

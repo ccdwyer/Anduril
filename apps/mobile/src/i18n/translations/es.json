@@ -14766,6 +14766,16 @@
   "d6ede84fe50a80b8": "Revisar compilación",
   "c3b74ba91e0e8485": "Estado no disponible",
   "c13666e0c9dc13b6": "Este elemento ya no necesita tu atención.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Al menos ", ["count"], " solicitud necesita tu atención"],
+        "other": ["Al menos ", ["count"], " solicitudes necesitan tu atención"]
+      }
+    ]
+  ],
   "e974fdde05aa2454": [
     [
       "count",

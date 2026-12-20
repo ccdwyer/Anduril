@@ -14807,6 +14807,16 @@
   "d6ede84fe50a80b8": "Vérifier la compilation",
   "c3b74ba91e0e8485": "Statut indisponible",
   "c13666e0c9dc13b6": "Cet élément n’attend plus votre réponse.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Au moins ", ["count"], " demande nécessite votre attention"],
+        "other": ["Au moins ", ["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
   "e974fdde05aa2454": [
     [
       "count",

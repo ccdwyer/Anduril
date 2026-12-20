@@ -1,3 +1,4 @@
+import { createInboxLists, inboxQuery } from "./inboxLists";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   createEnvironmentCommand,
@@ -16,11 +17,9 @@ import {
   FACTORY_EVIDENCE_WS_METHODS as evidence,
   FACTORY_EXECUTION_WS_METHODS as execution,
   FACTORY_PREVIEW_WS_METHODS as preview,
-  PositiveInt,
-  type ProjectPrincipal,
   type VerificationArtifact,
 } from "@t3tools/contracts";
-import { inboxRows, PAGE, bySince, type Row } from "@t3tools/shared/factoryInbox";
+import { inboxRows, bySince, type Row } from "@t3tools/shared/factoryInbox";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { Base64, Hex } from "effect/encoding";
@@ -30,23 +29,12 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentProjects } from "../../state/projects";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
-import { displayableProof, inboxAccess, listStatus, serverState, type Review } from "./inboxModel";
+import { displayableProof, inboxAccess, serverState, type Review } from "./inboxModel";
 
 export const identity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "factory:identity",
   tag: roles.whoami,
   refreshIntervalMs: 30000,
-});
-const list = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "factory:inbox",
-  tag: intake.listWorkItems,
-  refreshIntervalMs: 10000,
-  idleTtlMs: 0,
-});
-const query = (principal: ProjectPrincipal) => ({
-  inboxActorId: principal.actorId,
-  includeOperations: true,
-  limit: PositiveInt.make(PAGE + 1),
 });
 export const decisionReceipt = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "factory:receipt",
@@ -83,21 +71,9 @@ export const inboxAccessAtom = Atom.make(
     ),
 );
 
-const perServer = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const principal = get(access(environmentId));
-    if (typeof principal === "string") return principal;
-    const target = list({ environmentId, input: query(principal) });
-    const result = get(target);
-    if (!AsyncResult.isSuccess(result)) return listStatus(result);
-    if (!result.value.operations || result.value.operations.some((op) => op.needsYou === undefined))
-      return "unknown";
-    const rows = inboxRows(result.value).filter((r) =>
-      personalWait(r.needsYou, principal, r.item.projectId),
-    );
-    return { target, rows, actor: principal.actorId, more: result.value.workItems.length > PAGE };
-  }),
-);
+const { perServer, homeInboxCountAtom } = createInboxLists(connectionAtomRuntime, inboxAccessAtom);
+
+export { homeInboxCountAtom };
 
 export const inboxAtom = Atom.make((get) => {
   const servers = [...get(environmentPresentations.presentationsAtom)].flatMap(
@@ -146,7 +122,7 @@ export const readReview = createRuntimeCommand(connectionAtomRuntime, {
     const { projectId } = item;
     const { principal } = yield* rpc(environmentId, roles.whoami, {});
     if (!inboxAccess(principal)) return null;
-    const page = yield* rpc(environmentId, intake.listWorkItems, query(principal));
+    const page = yield* rpc(environmentId, intake.listWorkItems, inboxQuery(principal));
     const row = inboxRows(page).find(
       (r) =>
         r.item.workItemId === item.workItemId &&

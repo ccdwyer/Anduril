@@ -15880,6 +15880,18 @@
   "d6ede84fe50a80b8": "Sprawdź kompilację",
   "c3b74ba91e0e8485": "Status niedostępny",
   "c13666e0c9dc13b6": "Ten element już nie czeka na Twoją odpowiedź.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Co najmniej ", ["count"], " prośba wymaga Twojej uwagi"],
+        "few": ["Co najmniej ", ["count"], " prośby wymagają Twojej uwagi"],
+        "many": ["Co najmniej ", ["count"], " próśb wymaga Twojej uwagi"],
+        "other": ["Co najmniej ", ["count"], " próśb wymaga Twojej uwagi"]
+      }
+    ]
+  ],
   "e974fdde05aa2454": [
     [
       "count",

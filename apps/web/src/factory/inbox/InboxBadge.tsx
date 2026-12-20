@@ -1,7 +1,7 @@
 import { useAtomSet } from "@effect/atom-react";
 import { PositiveInt, type EnvironmentId, type ProjectPrincipal } from "@t3tools/contracts";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
-import { inboxCount, personalWait } from "@t3tools/shared/factoryInboxCount";
+import { inboxCount, personalWait, type InboxTotal } from "@t3tools/shared/factoryInboxCount";
 import { useGT } from "gt-react";
 import { useEffect } from "react";
 import { Badge } from "../../components/ui/badge";
@@ -28,12 +28,12 @@ export function useInboxRows(environmentId: EnvironmentId, principal: ProjectPri
   const count = rows.filter((row) =>
     personalWait(row.needsYou, principal, row.item.projectId),
   ).length;
-  return { query, rows, count };
+  return { query, rows, total: { count, partial: (query.data?.workItems.length ?? 0) > PAGE } };
 }
 
-export function InboxBadge({ count }: { count: number }) {
+export function InboxBadge({ total }: { total: InboxTotal }) {
   const gt = useGT();
-  const badge = inboxCount(count, gt);
+  const badge = inboxCount(total, gt);
   return (
     badge && (
       <>
@@ -56,14 +56,14 @@ export function InboxNavigationCount({
   workspace?: boolean;
 }) {
   const gt = useGT();
-  const { count } = useInboxRows(environmentId, principal);
+  const { total } = useInboxRows(environmentId, principal);
   const setTitle = useAtomSet(factoryInboxTitleAtom);
-  const label = inboxCount(count, gt)?.label ?? null;
+  const label = inboxCount(total, gt)?.label ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The app owns document.title outside React.
   useEffect(() => {
     if (!workspace) return;
     setTitle(label);
     return () => setTitle(null);
   }, [workspace, label, setTitle]);
-  return <InboxBadge count={count} />;
+  return <InboxBadge total={total} />;
 }

@@ -25,8 +25,13 @@ export function personalWait(
   }
 }
 
-export function inboxCount(count: number, gt: GT) {
-  if (!count) return null;
-  const label = gt`${plural({ count }, { one: part`${{ count }} request needs you`, other: part`${{ count }} requests need you` })}`;
-  return { text: count > 99 ? "99+" : String(count), label };
+export type InboxTotal = { count: number; partial: boolean };
+
+export function inboxCount(total: InboxTotal | null, gt: GT) {
+  if (!total?.count) return null;
+  const { count, partial } = total;
+  const label = partial
+    ? gt`${plural({ count }, { one: part`At least ${{ count }} request needs you`, other: part`At least ${{ count }} requests need you` })}`
+    : gt`${plural({ count }, { one: part`${{ count }} request needs you`, other: part`${{ count }} requests need you` })}`;
+  return { text: count > 99 ? "99+" : partial ? `${count}+` : String(count), label };
 }

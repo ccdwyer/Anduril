@@ -26,14 +26,20 @@ export function inboxAccess(principal: ProjectPrincipal) {
   );
 }
 
-export function homeInboxCount({
-  servers,
-  rows,
-}: {
-  servers: readonly { answer: string | object }[];
-  rows: readonly Row[];
-}) {
-  return servers.some(({ answer }) => typeof answer === "string") ? 0 : rows.length;
+export function homeInboxCount(
+  answers: readonly (string | { rows: readonly Row[]; more: boolean })[],
+) {
+  let count = 0;
+  let partial = false;
+  for (const answer of answers) {
+    if (typeof answer === "string") {
+      partial = true;
+    } else {
+      count += answer.rows.length;
+      partial ||= answer.more;
+    }
+  }
+  return count ? { count, partial } : null;
 }
 
 export function serverState(connected: boolean, failure: unknown) {
