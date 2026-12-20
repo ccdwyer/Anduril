@@ -1,4 +1,5 @@
 import "../../index.css";
+import { ChatIntake } from "../intake/ChatIntake";
 import { createContext, use } from "react";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -335,6 +336,28 @@ it.for([
     });
   },
 );
+
+it("keeps a confirmed submission out of the queue form while the list catches up", async () => {
+  prepare();
+  state.step = 4;
+  const approved = (
+    <ChatIntake
+      {...chat}
+      quick={{
+        sessionId: state.sessionId,
+        revision: state.revision,
+        hash: "a".repeat(64),
+        queuedWorkItemId: "wi:one",
+      }}
+    />
+  );
+  await using screen = await render(approved);
+  expect(screen.getByTestId("queue-approved-work").query()).toBeNull();
+  await expect
+    .element(screen.getByTestId("approved-work-receipt"))
+    .toHaveTextContent("Queued for a build.");
+  expect(state.submit).not.toHaveBeenCalled();
+});
 
 it("says before queuing that This server is paused or remote checks are unavailable", async () => {
   prepare();

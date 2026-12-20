@@ -270,8 +270,10 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
           runId: candidate.runId,
         });
       // A run that ended before its verifiers did records its outcome once their verdicts are in.
-      if (row !== undefined && row.status !== "pending" && candidate)
+      if (row !== undefined && row.status !== "pending" && candidate) {
+        yield* coordinator.notifyStatusChange(FactoryRequestId.make(candidate.requestId));
         yield* recordTerminalRunOutcome(sql, candidate.runId);
+      }
       return row?.status ?? "superseded";
     });
     if (!candidate || job.intent_revision === null)

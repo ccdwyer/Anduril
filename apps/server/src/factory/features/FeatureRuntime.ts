@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import { ExecutionLedgerStore, isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
@@ -79,6 +80,24 @@ interface Run {
   status: string;
   retired: number;
 }
+
+export const saveFeatureProgress = Effect.fn("FeatureRuntime.saveProgress")(function* (
+  run: Pick<Run, "feature_id" | "active_run_id" | "generation">,
+  json: string,
+  initial = false,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [changed] = yield* sql<{
+    request_id: string;
+  }>`UPDATE factory_feature_runs SET progress_json=${json}
+    WHERE feature_id=${run.feature_id} AND generation=${run.generation} AND active_run_id=${run.active_run_id}
+      AND retired=0 AND restart_key IS NULL AND ${initial ? sql`progress_json='[]'` : sql`progress_json<>${json}`}
+    RETURNING request_id`;
+  if (changed)
+    yield* (yield* FactoryCoordinator).notifyStatusChange(
+      FactoryRequestId.make(changed.request_id),
+    );
+});
 
 const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
   const sql = yield* SqlClient.SqlClient;
@@ -195,7 +214,7 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       })),
     })),
   );
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json='[]'`;
+  yield* saveFeatureProgress(run, initial, true);
   const view = yield* scheduler.plan({
     owner,
     featureId,
@@ -293,7 +312,7 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
     });
   }
   const json = encode(progress);
-  yield* sql`UPDATE factory_feature_runs SET progress_json=${json} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json<>${json}`;
+  yield* saveFeatureProgress(run, json);
   if (problem?.code === "conflict") {
     yield* sql`UPDATE factory_feature_runs SET failure=${encode(problem)},notice=NULL
       WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id}

@@ -496,7 +496,13 @@ export const layerWith = (
               },
               session,
             )
-            .pipe(Effect.map(withPrHost), Effect.mapError(mapExecutionRpcError)),
+            .pipe(
+              Effect.tap(({ correlation }) =>
+                coordinator.notifyStatusChange(FactoryRequestId.make(correlation.requestId)),
+              ),
+              Effect.map(withPrHost),
+              Effect.mapError(mapExecutionRpcError),
+            ),
         ),
         openPr: Effect.fn("ExecutionRpcGateway.openPr")((input, session) =>
           rpc

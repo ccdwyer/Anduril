@@ -379,11 +379,20 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     member?.actorId === props.actorId &&
     member.projectId === projectId &&
     member.access === "allowed";
-  // Why "Accept and queue" froze but did not queue, for the approved brief it froze.
-  const [queueFailure, setQueueFailure] = useState<{
+  const [submission, setSubmission] = useState<{
+    sessionId: string;
+    revision: number;
     hash: string;
-    failure: FactoryIntakeError | "unknown";
+    failure?: FactoryIntakeError | "unknown";
+    workItemId?: string;
   }>();
+  const receipt =
+    submission &&
+    submission.sessionId === session?.sessionId &&
+    submission.revision === session.intentRevision &&
+    submission.hash === session.frozenCriteriaSha256
+      ? submission
+      : undefined;
   // Queue permission is separate. A PM can plan work without permission to submit it.
   const requestHold = !freshBrief
     ? undefined
@@ -761,7 +770,8 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                 sessionId: session.sessionId,
                 revision: session.intentRevision,
                 hash: approved,
-                queueFailure: queueFailure?.hash === approved ? queueFailure.failure : undefined,
+                queueFailure: receipt?.failure,
+                queuedWorkItemId: receipt?.workItemId,
               }}
             />
           </>
@@ -1010,15 +1020,24 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                     ...queued,
                     requestId,
                   }).catch(() => undefined);
-                  const failed =
-                    !outcome || !AsyncResult.isSuccess(outcome)
-                      ? (shownQueueRefusal(
-                          outcome && AsyncResult.isFailure(outcome)
-                            ? Option.getOrNull(Cause.findErrorOption(outcome.cause))
-                            : null,
-                        ) ?? "unknown")
-                      : undefined;
-                  setQueueFailure(failed ? { hash, failure: failed } : undefined);
+                  const key = {
+                    sessionId: frozen.sessionId,
+                    revision: frozen.intentRevision,
+                    hash,
+                  };
+                  setSubmission(
+                    outcome && AsyncResult.isSuccess(outcome)
+                      ? { ...key, workItemId: outcome.value.workItem.workItemId }
+                      : {
+                          ...key,
+                          failure:
+                            shownQueueRefusal(
+                              outcome && AsyncResult.isFailure(outcome)
+                                ? Option.getOrNull(Cause.findErrorOption(outcome.cause))
+                                : null,
+                            ) ?? "unknown",
+                        },
+                  );
                 }
                 return accepted;
               },

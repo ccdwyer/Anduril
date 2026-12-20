@@ -294,6 +294,7 @@ function featureProgress(feature: FactoryFeatureProgress, gt: Translate) {
   if (blocker && "state" in blocker)
     return blocker.title + " · " + ticketStatus(blocker, feature, gt);
   if (blocker) return featureGuidance(feature, gt);
+  if (!feature.tickets.length) return gt`Building tickets`;
   const verified = feature.tickets.filter((t) => t.state === "verified").length;
   return (
     (feature.notice?.code === "checking"

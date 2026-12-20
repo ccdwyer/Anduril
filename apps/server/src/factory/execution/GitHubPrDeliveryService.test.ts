@@ -5457,6 +5457,9 @@ describe("GitHubPrDeliveryService", () => {
             (yield* sql`SELECT status FROM factory_execution_correlations`)[0]?.status,
             "merged",
           );
+          const duplicate = yield* Effect.flip(delivery.addLocal(input));
+          assert.strictEqual(duplicate.reason, "eligibility_failed");
+          assert.strictEqual(git("rev-parse", "main"), headSha);
           if (reason === "manual delivery") {
             const merged = Option.getOrThrow(yield* ledger.getCorrelationById(correlationId));
             const manifest = Option.getOrThrow(

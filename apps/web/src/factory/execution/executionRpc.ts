@@ -20,6 +20,7 @@ import {
 import type { AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { refreshOnFactoryChange } from "../inbox/inboxRpc";
 import { factoryActivityEnvironment } from "../activity/state";
 
 export const factoryExecutionEnvironment = {
@@ -43,6 +44,7 @@ export const factoryExecutionEnvironment = {
   getCandidateManifest: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:factory:execution-manifest",
     tag: FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
+    refreshTrigger: refreshOnFactoryChange,
     refreshIntervalMs: 5000,
     isFinal: ({ verification, projectChecks }) =>
       !projectChecks?.some((check) => check.status === "pending" || check.status === "running") &&

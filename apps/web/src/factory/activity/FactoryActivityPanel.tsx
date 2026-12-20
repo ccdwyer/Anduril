@@ -44,8 +44,8 @@ type FactoryActivityPanelProps =
     };
 
 /**
- * B1-5: what one request's builder is doing, for the PM. It shows nothing until the request has
- * factory activity. While this browser is offline it keeps the last state it received and says so,
+ * B1-5: what one request's builder is doing, for the PM. The Board can report progress before
+ * the first activity. While this browser is offline it keeps the last state it received and says so,
  * so a dropped connection never reads as the runner losing contact.
  */
 export function FactoryActivityPanel(props: FactoryActivityPanelProps) {

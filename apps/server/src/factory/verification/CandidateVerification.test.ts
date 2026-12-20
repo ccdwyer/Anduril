@@ -155,6 +155,7 @@ it.effect.each([
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(FactoryCoordinator, {
+            notifyStatusChange: () => Effect.void,
             currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
           }),
           Layer.mock(LeasePort, {
@@ -297,6 +298,7 @@ const verifyWith = (
       Layer.mergeAll(
         LeaseStore.layer,
         Layer.mock(FactoryCoordinator, {
+          notifyStatusChange: () => Effect.void,
           currentIntentRevision: () => Effect.succeed(ids.intentRevision),
         }),
         Layer.mock(FactoryVerificationPipeline, { runVerificationForAttempt }),
@@ -395,6 +397,7 @@ const rerun = (commandId: string, actorId = "pm", platforms: ReadonlyArray<strin
     Effect.provide(
       Layer.mergeAll(
         Layer.mock(FactoryCoordinator, {
+          notifyStatusChange: () => Effect.void,
           currentIntentRevision: () => Effect.succeed(ids.intentRevision),
         }),
         // No criteria is not lost proof, so a verified job stays out of reach of a rerun.
@@ -699,6 +702,7 @@ it.effect("a candidate queued before builds were switched off stops for good, sa
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(FactoryCoordinator, {
+            notifyStatusChange: () => Effect.void,
             currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
           }),
           Layer.mock(LeasePort, {
@@ -758,6 +762,7 @@ it.effect.each(["worker_draining", "store"] as const)(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(FactoryCoordinator, {
+              notifyStatusChange: () => Effect.void,
               currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
             }),
             Layer.mock(LeasePort, {
@@ -850,6 +855,7 @@ it.effect.each([
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(FactoryCoordinator, {
+              notifyStatusChange: () => Effect.void,
               currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
             }),
             Layer.mock(LeasePort, {
@@ -916,6 +922,7 @@ it.effect.each(["before claim", "during acquisition", "during verifier setup"] a
           Layer.mergeAll(
             LeaseStore.layer,
             Layer.mock(FactoryCoordinator, {
+              notifyStatusChange: () => Effect.void,
               currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
             }),
             Layer.mock(FactoryVerificationPipeline, {
@@ -995,6 +1002,7 @@ it.effect("a worker with no headless slots waits without starving another projec
         Layer.mergeAll(
           LeaseStore.layer,
           Layer.mock(FactoryCoordinator, {
+            notifyStatusChange: () => Effect.void,
             currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
           }),
           Layer.mock(FactoryVerificationPipeline, {
@@ -1615,6 +1623,7 @@ it.effect(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(FactoryCoordinator, {
+              notifyStatusChange: () => Effect.void,
               currentIntentRevision: () => Effect.succeed(ids.intentRevision),
             }),
             Layer.mock(VerdictPort, {
@@ -1703,6 +1712,7 @@ it.effect.each([
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(FactoryCoordinator, {
+            notifyStatusChange: () => Effect.void,
             currentIntentRevision: () => Effect.succeed(ids.intentRevision),
           }),
           Layer.mock(VerdictPort, {
