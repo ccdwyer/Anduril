@@ -19,7 +19,7 @@ import { attemptRunOf, meteredRequestOf, reservedDispatch } from "../execution/D
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
-import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
+import { readControlMode } from "./FactoryDrainControl.ts";
 import { LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -203,7 +203,6 @@ export const layer = Layer.effect(
       if (projectId === undefined) return null;
       const metered = yield* meteredRequestOf(sql, projectId, threadId, runId);
       if (!metered) return null;
-      if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
       if ((yield* heldThreadOf(threadId)) !== null) return REFUSALS.step_stopped;
       const [binding] = yield* sql<{
         status: string;
