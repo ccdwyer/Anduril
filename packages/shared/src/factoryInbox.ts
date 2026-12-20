@@ -1,5 +1,6 @@
 import {
   FactoryNeedsYou,
+  type DecisionRecordView,
   type FactoryEvidenceGetRunReportResult,
   type VerificationArtifact,
   type FactoryExecutionGetCandidateManifestResult,
@@ -646,4 +647,22 @@ export function comparisonMessage(
           : result.reason === "phone"
             ? gt`Not compared. Phone builds aren’t compared yet.`
             : gt`Not compared. The check couldn’t run on the starting version.`;
+}
+
+export function reviewTicket(fix: DecisionRecordView["sendBack"], selected?: string) {
+  return fix?.tickets.length === 1
+    ? fix.tickets[0]
+    : fix?.tickets.find((ticket) => ticket.id === selected);
+}
+
+export function reviewDecisionText(gt: Translate) {
+  return {
+    sent: gt`Sent back`,
+    rejected: gt`Rejected`,
+    send: gt`Send back with a note`,
+    stop: gt`Stop here`,
+    approve: gt`Approve this build`,
+    cost: gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`,
+    end: gt`Stop here ends this request without delivering the build or starting another one.`,
+  };
 }

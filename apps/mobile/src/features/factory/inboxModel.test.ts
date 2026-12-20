@@ -7,6 +7,7 @@ import {
 import { comparisonFor, inboxRows } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
+  answered,
   decisionAttempt,
   reviewHeader,
   reviewChanged,
@@ -122,6 +123,29 @@ function review() {
   } as unknown as Review;
 }
 
+function correctionReview(
+  candidateId: string,
+  tickets: NonNullable<Review["decisions"][number]["sendBack"]>["tickets"],
+): Review {
+  const r = review();
+  return {
+    ...r,
+    candidate: {
+      ...r.candidate,
+      manifest: {
+        ...r.candidate.manifest,
+        candidateId: candidateId as typeof r.candidate.manifest.candidateId,
+      },
+    },
+    decisions: [
+      {
+        ...r.decisions[0]!,
+        sendBack: { candidateId, tickets, blocked: null, version: 1, previousNote: null },
+      },
+    ],
+  };
+}
+
 describe("phone inbox", () => {
   it("uses the entire refreshed row for the summary, warnings, builder note and spend", () => {
     const r = review();
@@ -180,12 +204,11 @@ describe("phone inbox", () => {
     expect(await submit).toBe("unknown");
     const read = vi.fn(async () => r);
     const gate = r.decisions[0]!;
-    if (input.action === "send_back") throw new Error("The phone cannot send builds back yet.");
     const confirmed = {
       ...gate,
       state: "closed" as const,
       commandId: input.commandId,
-      action: input.action,
+      action: "approve" as const,
       decidedBy: actor,
     };
     const restored = await resumeReview(key, actor, async () => confirmed, read);
@@ -439,6 +462,118 @@ describe("phone inbox", () => {
     }
     expect(send).not.toHaveBeenCalled();
   });
+  it("only offers a correction for the current build and an explicit valid ticket", async () => {
+    const r = review();
+    const send = vi.fn(async (_: FactoryDecisionsDecideInput) => true);
+    const submit = (opened: Review, note: string, ticket?: string, fresh = opened) =>
+      decisionAttempt()(
+        opened,
+        "send_back",
+        note,
+        async () => fresh,
+        () => CommandId.make("fix"),
+        send,
+        ticket,
+      );
+    const first = { id: "first", title: "Banner", rebuilds: 2 };
+    const second = { id: "second", title: "Footer", rebuilds: 1 };
+    const multi = correctionReview("candidate", [first, second]);
+    const gate = multi.decisions[0]!;
+    const blocked = {
+      ...multi,
+      decisions: [{ ...gate, sendBack: { ...gate.sendBack!, blocked: "Paused" } }],
+    };
+    expect(reviewActions(r)?.sendBack).toBeUndefined();
+    expect(reviewActions(blocked)?.sendBack?.blocked).toBe("Paused");
+    await submit(r, "Fix");
+    await submit(blocked, "Fix", "first");
+    await submit(multi, "Fix");
+    await submit(multi, "Fix", "other");
+    await submit(multi, "Fix", "second", blocked);
+    await submit(multi, "  ", "second");
+    await submit(multi, "x".repeat(1001), "second");
+    await submit({ ...r, decisions: multi.decisions }, "Fix", "second");
+    expect(send).not.toHaveBeenCalled();
+    expect(await submit(multi, "x".repeat(1000), "second")).toBe("sent");
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      action: "send_back",
+      rationale: "x".repeat(1000),
+      correction: { candidateId: "candidate", ticketId: "second" },
+    });
+    expect(await submit(correctionReview("one", [first]), "x")).toBe("sent");
+    expect(send.mock.calls[1]?.[0].correction).toEqual({ candidateId: "one", ticketId: "first" });
+  });
+
+  it("replays the same correction, recognizes its superseded receipt and allows the next build", async () => {
+    const r = correctionReview("one", []);
+    const actor = r.principal.actorId;
+    const key = submissionKey("correction", actor, r.row);
+    const make = vi.fn(() => CommandId.make("fix:" + make.mock.calls.length));
+    const send = vi.fn(async (input: FactoryDecisionsDecideInput) => {
+      rememberSubmission(key, { input, local: true });
+      return false;
+    });
+    const read = async () => r;
+    expect(await decisionAttempt()(r, "send_back", " Fix ", read, make, send)).toBe("unknown");
+    const input = send.mock.calls[0]![0];
+    expect(input.correction).toEqual({ candidateId: "one" });
+    const gate = r.decisions[0]!;
+    const retry = await resumeReview(key, actor, async () => gate, read);
+    await decisionAttempt(retry.saved?.input)(r, "send_back", "Fix", read, make, send);
+    expect(send.mock.calls[1]?.[0]).toBe(input);
+    const receipt = {
+      ...gate,
+      state: "closed" as const,
+      action: "superseded" as const,
+      sentBackNote: "Fix",
+      commandId: input.commandId,
+      decidedBy: actor,
+    };
+    expect(answered(gate)).toBe(false);
+    expect(answered(receipt)).toBe(true);
+    expect(answered({ ...receipt, sentBackNote: "" })).toBe(false);
+    expect(answered({ ...receipt, action: "reject" })).toBe(true);
+    expect(matchesReceipt(input, actor, { ...receipt, sentBackNote: "different" })).toBe(false);
+    expect(
+      (
+        await resumeReview(
+          key,
+          actor,
+          async () => receipt,
+          async () => null,
+        )
+      ).status,
+    ).toBe("sent");
+    const next = correctionReview("two", []);
+    const later = {
+      ...next,
+      decisions: [receipt, { ...next.decisions[0]!, decisionId: SteeringDecisionId.make("later") }],
+    };
+    expect(
+      await resumeReview(
+        key,
+        actor,
+        async () => receipt,
+        async () => later,
+      ),
+    ).toMatchObject({ status: "changed", clearNote: true });
+    await decisionAttempt()(later, "send_back", "Again", async () => later, make, send);
+    expect(send.mock.calls[2]?.[0]).toMatchObject({
+      decisionId: "later",
+      correction: { candidateId: "two" },
+    });
+    expect(make).toHaveBeenCalledTimes(2);
+    expect(
+      (
+        await resumeReview(
+          key,
+          actor,
+          async () => ({ ...receipt, decisionId: later.decisions[1]!.decisionId }),
+          async () => null,
+        )
+      ).status,
+    ).toBe("elsewhere");
+  });
   it("locks before rereading and retries a lost reply with the identical bound command", async () => {
     const attempt = decisionAttempt();
     const make = vi.fn(() => CommandId.make("decide:test"));
@@ -454,10 +589,9 @@ describe("phone inbox", () => {
     expect(send.mock.calls[1]?.[0]).toBe(send.mock.calls[0]?.[0]);
     const input = send.mock.calls[0]![0];
     const { principal, decisions } = review();
-    if (input.action === "send_back") throw new Error("The phone cannot send builds back yet.");
     const receipt = {
       ...decisions[0]!,
-      action: input.action,
+      action: "reject" as const,
       state: "closed" as const,
       decidedBy: principal.actorId,
       commandId: input.commandId,

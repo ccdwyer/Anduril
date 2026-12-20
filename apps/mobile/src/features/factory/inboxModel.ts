@@ -11,7 +11,12 @@ import {
   type FactoryDecisionsDecideInput,
   type FactoryPreviewListByRequestResult,
 } from "@t3tools/contracts";
-import { checkReportedProof, matchesAcceptedChecks, type Row } from "@t3tools/shared/factoryInbox";
+import {
+  reviewTicket,
+  checkReportedProof,
+  matchesAcceptedChecks,
+  type Row,
+} from "@t3tools/shared/factoryInbox";
 
 export function inboxAccess(principal: ProjectPrincipal) {
   return (
@@ -179,6 +184,10 @@ export function reviewActions(review: Review) {
     decision: d,
     approve: !!approved && d.permittedActions.includes("approve"),
     reject: d.permittedActions.includes("reject"),
+    sendBack:
+      d.permittedActions.includes("reject") && d.sendBack?.candidateId === build.candidateId
+        ? d.sendBack
+        : undefined,
   };
 }
 
@@ -210,10 +219,21 @@ export function matchesReceipt(
     response.decisionId === input.decisionId &&
     response.commandId === input.commandId &&
     response.decidedBy === actor &&
-    response.action === input.action &&
+    (input.action === "send_back"
+      ? response.action === "superseded" && response.sentBackNote === input.rationale
+      : response.action === input.action) &&
     response.headRevision === input.seenBinding.headRevision &&
     response.build === input.seenBinding.build &&
     response.intentRevision === input.seenBinding.intentRevision
+  );
+}
+
+export function answered(decision: DecisionRecordView | null) {
+  return (
+    decision?.state === "closed" &&
+    (decision.action === "approve" ||
+      decision.action === "reject" ||
+      (decision.action === "superseded" && !!decision.sentBackNote))
   );
 }
 
@@ -233,6 +253,13 @@ export function receiptStatus(
     decision.intentRevision === input.seenBinding.intentRevision
   )
     return "ready";
+  if (
+    decision?.state === "closed" &&
+    decision.decisionId === input.decisionId &&
+    decision.commandId !== input.commandId &&
+    answered(decision)
+  )
+    return "elsewhere";
   return decision ? "changed" : "unknown";
 }
 
@@ -241,18 +268,27 @@ export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
   let done = false;
   return async (
     opened: Review,
-    action: "approve" | "reject",
+    action: FactoryDecisionsDecideInput["action"],
     note: string,
     read: () => Promise<Review | null>,
     commandId: () => FactoryDecisionsDecideInput["commandId"],
     send: (input: FactoryDecisionsDecideInput) => Promise<boolean>,
+    ticketId?: string,
   ) => {
-    if (busy || done || !note.trim()) return "ignored";
+    if (busy || done || !note.trim() || (action === "send_back" && note.length > 1000))
+      return "ignored";
     busy = true;
     try {
       const fresh = await read();
       const actions = fresh && reviewActions(fresh);
-      if (!fresh || !actions?.[action] || reviewKey(opened) !== reviewKey(fresh)) return "changed";
+      if (!fresh || !actions || reviewKey(opened) !== reviewKey(fresh)) return "changed";
+      let correction: FactoryDecisionsDecideInput["correction"];
+      if (action === "send_back") {
+        const fix = actions.sendBack;
+        const ticket = reviewTicket(fix, ticketId);
+        if (!fix || fix.blocked !== null || (fix.tickets.length && !ticket)) return "changed";
+        correction = { candidateId: fix.candidateId, ...(ticket ? { ticketId: ticket.id } : {}) };
+      } else if (!actions[action]) return "changed";
       const { decisionId, intentRevision, headRevision, build } = actions.decision;
       const seenBinding = { intentRevision, headRevision, build };
       if (
@@ -260,6 +296,8 @@ export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
         (previous.decisionId !== decisionId ||
           JSON.stringify(previous.seenBinding) !== JSON.stringify(seenBinding) ||
           previous.action !== action ||
+          previous.correction?.candidateId !== correction?.candidateId ||
+          previous.correction?.ticketId !== correction?.ticketId ||
           previous.rationale !== note.trim())
       )
         return "changed";
@@ -267,6 +305,7 @@ export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
         commandId: commandId(),
         decisionId,
         action,
+        ...(correction ? { correction } : {}),
         seenBinding,
         rationale: note.trim(),
         alternativesConsidered: [],
@@ -341,7 +380,11 @@ export async function resumeReview(
     const gate = review && reviewActions(review)?.decision;
     if (status !== "ready" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
       if (submissions.get(key) === saved) submissions.delete(key);
-      return { status: "changed", review, clearNote: newDecision } as const;
+      return {
+        status: status === "elsewhere" ? "elsewhere" : "changed",
+        review,
+        clearNote: newDecision || status === "elsewhere",
+      } as const;
     }
     return { status: "ready", review, saved } as const;
   }

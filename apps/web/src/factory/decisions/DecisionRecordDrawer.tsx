@@ -1,3 +1,4 @@
+import { reviewTicket, reviewDecisionText } from "@t3tools/shared/factoryInbox";
 import type {
   DecisionRecordView,
   SteeringDecisionAction,
@@ -41,9 +42,13 @@ export interface DecisionRecordDrawerProps {
   readonly readOnlyNote?: (decision: DecisionRecordView) => string | null | undefined;
 }
 
-function decisionStateLabel(decision: DecisionRecordView, gt: Translate): string {
+function decisionStateLabel(
+  decision: DecisionRecordView,
+  gt: Translate,
+  text: ReturnType<typeof reviewDecisionText>,
+): string {
   if (decision.supersededBy !== null || decision.action === "superseded") {
-    return decision.sentBackNote ? gt`Sent back` : gt`Superseded`;
+    return decision.sentBackNote ? text.sent : gt`Superseded`;
   }
   if (decision.state === "open") {
     return gt`Open`;
@@ -52,7 +57,7 @@ function decisionStateLabel(decision: DecisionRecordView, gt: Translate): string
     return decision.approvalValid ? gt`Approved` : gt`Approved (stale)`;
   }
   if (decision.action === "reject") {
-    return gt`Rejected`;
+    return text.rejected;
   }
   return gt`Closed`;
 }
@@ -80,6 +85,7 @@ function decisionBadgeClass(decision: DecisionRecordView): string {
  */
 export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const gt = useGT();
+  const text = reviewDecisionText(gt);
   const { decisions, defaultOpen = true, onDecide } = props;
   const [drawerOpen, setDrawerOpen] = useState(defaultOpen);
   const [expandedId, setExpandedId] = useState<SteeringDecisionId | null>(
@@ -230,10 +236,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
               (props.canDecide?.(decision, "reject") ?? true) &&
               onDecide !== undefined;
             const fix = canReject ? decision.sendBack : undefined;
-            const ticket =
-              fix?.tickets.length === 1
-                ? fix.tickets[0]
-                : fix?.tickets.find((t) => t.id === ticketById[key]);
+            const ticket = reviewTicket(fix, ticketById[key]);
             const isBusy = busyDecisionId === decision.decisionId;
 
             return (
@@ -255,7 +258,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       data-testid={`decision-badge-${decision.decisionId}`}
                       className={`inline-flex items-center rounded border px-1.5 py-0.5 text-3xs font-medium ${decisionBadgeClass(decision)}`}
                     >
-                      {decisionStateLabel(decision, gt)}
+                      {decisionStateLabel(decision, gt, text)}
                     </span>
                     <span className="font-medium text-foreground">{decision.title}</span>
                   </button>
@@ -377,7 +380,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                             {fix.previousNote && (
                               <p className="font-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</p>
                             )}
-                            <p>{gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`}</p>
+                            <p>{text.cost}</p>
                             {fix.tickets.length > 0 && (
                               <fieldset className="space-y-1">
                                 <legend>{gt`Which ticket needs a fix?`}</legend>
@@ -400,7 +403,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               </fieldset>
                             )}
                             {fix.blocked && <p role="alert">{fix.blocked}</p>}
-                            <p>{gt`Stop here ends this request without delivering the build or starting another one.`}</p>
+                            <p>{text.end}</p>
                           </div>
                         )}
                         <label className="block space-y-1">
@@ -478,7 +481,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               onClick={() => void handleDecide(decision, "approve")}
                             >
                               {decision.build && !decision.decisionId.startsWith("waiver-")
-                                ? gt`Approve this build`
+                                ? text.approve
                                 : gt`Approve`}
                             </Button>
                           ) : null}
@@ -495,7 +498,9 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                 rationaleById[key]!.length > 1000
                               }
                               onClick={() => void handleDecide(decision, "send_back", ticket?.id)}
-                            >{gt`Send back with a note`}</Button>
+                            >
+                              {text.send}
+                            </Button>
                           )}
                           {canReject ? (
                             <Button
@@ -511,7 +516,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               disabled={busyDecisionId !== null || !rationaleById[key]?.trim()}
                               onClick={() => void handleDecide(decision, "reject")}
                             >
-                              {fix ? gt`Stop here` : gt`Reject`}
+                              {fix ? text.stop : gt`Reject`}
                             </Button>
                           ) : null}
                         </div>
