@@ -1679,6 +1679,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.artifacts = { artifacts: [capture] };
     await screen.rerender(panel());
     expect(review.element().textContent).toContain("Added to your project");
+    expect(openBuild.query()).toBeNull();
     expect(review.element().textContent).toContain("Verified");
     expect(acceptance.element().textContent).toContain("Run accepted");
     for (const artifacts of [

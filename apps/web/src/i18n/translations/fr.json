@@ -14994,6 +14994,8 @@
   "bd9b4308f90f153b": "Actualiser les preuves",
   "22e52109cc5c0a55": " · Invalidé",
   "31e83b96a3b07799": "Aucune observation enregistrée.",
+  "3fec8407d59d72df": ["Cette vérification reprend des étapes de ", ["names"], "."],
+  "2b80626e54790dcc": "Choisissez un ticket à reconstruire.",
   "49baa779b7aff137": "Chargement des preuves…",
   "fb40ec84146a576a": "Aucune preuve de vérification pour cette étape pour l’instant.",
   "737e9280e6a0b30a": "Aucun point de contrôle de l’interpréteur n’est encore disponible.",
@@ -27881,6 +27883,7 @@
   "95c92d59a436ca7b": "Utilisez uniquement le texte et les boutons ajoutés par les tickets ci-dessus ou déjà présents dans l’application.",
   "c0a5985a42b82f25": "Choisissez un test différent de ceux des tickets individuels.",
   "5dec82e3355e613f": "Utiliser ce test pour toute la fonctionnalité",
+  "cf6778e198428223": ["Terminez la vérification du ticket ", ["number"], "."],
   "75c44f5680c340ef": "Demandez à un propriétaire d’activer les compilations.",
   "4c1320a5dd972980": [
     "Demandez à un propriétaire de vérifier ",
@@ -27925,6 +27928,7 @@
   "9634654c2b2f5c02": "Note pour l’agent de compilation (facultatif)",
   "4fab293610df0de3": "Ce ticket et ceux qui en dépendent seront recompilés. Des frais peuvent s’appliquer.",
   "ba0ebd4687c81d47": "Confirmer la recompilation",
+  "389e188540722347": "Chaque ticket a réussi séparément, mais les modifications ne fonctionnent pas encore ensemble.",
   "8077d6efcae6cf94": "Chargement des tickets",
   "17559582c055e161": ["Vérification des réglages ", ["platform"], "…"],
   "bb215c80fbdace18": [

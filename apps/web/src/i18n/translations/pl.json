@@ -16041,6 +16041,8 @@
   "bd9b4308f90f153b": "Odśwież dowody",
   "22e52109cc5c0a55": " · Unieważniono",
   "31e83b96a3b07799": "Nie zarejestrowano obserwacji.",
+  "3fec8407d59d72df": ["Ten test wykorzystuje kroki ze zgłoszeń ", ["names"], "."],
+  "2b80626e54790dcc": "Wybierz zgłoszenie do ponownego zbudowania.",
   "49baa779b7aff137": "Wczytywanie dowodów…",
   "fb40ec84146a576a": "Brak dowodów weryfikacji dla tego kroku.",
   "737e9280e6a0b30a": "Punkt kontrolny interpretera nie jest jeszcze dostępny.",
@@ -29495,6 +29497,7 @@
   "95c92d59a436ca7b": "Użyj tylko tekstu i przycisków dodawanych w powyższych zgłoszeniach lub już dostępnych w aplikacji.",
   "c0a5985a42b82f25": "Wybierz inny test niż w poszczególnych zgłoszeniach.",
   "5dec82e3355e613f": "Użyj tego testu dla całej funkcji",
+  "cf6778e198428223": ["Dokończ test dla zgłoszenia nr ", ["number"], "."],
   "75c44f5680c340ef": "Poproś właściciela o włączenie kompilacji.",
   "4c1320a5dd972980": ["Poproś właściciela o sprawdzenie ", ["names"], " w ustawieniach projektu."],
   "3b62592fdbacf701": [
@@ -29531,6 +29534,7 @@
   "9634654c2b2f5c02": "Uwaga dla wykonawcy (opcjonalnie)",
   "4fab293610df0de3": "To zgłoszenie i zależne od niego zgłoszenia zostaną ponownie skompilowane. Mogą zostać naliczone opłaty.",
   "ba0ebd4687c81d47": "Potwierdź ponowną kompilację",
+  "389e188540722347": "Każde zgłoszenie przeszło test osobno, ale zmiany jeszcze nie działają razem.",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "17559582c055e161": ["Sprawdzanie ustawień systemu ", ["platform"], "…"],
   "bb215c80fbdace18": [
