@@ -334,6 +334,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       starterStatus: string | null;
       deliveredOrOpen: number | null;
       previousLease: number;
+      collected: number;
       correction: number | null;
       waitingForTickets: number | null;
       undone: number | null;
@@ -349,6 +350,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   >`
     SELECT
       s.status AS starterStatus, ${previousLease} AS previousLease,
+      CASE WHEN o.status='claimed' AND s.status='pending' AND c.intent_revision=${revision}
+        AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')
+        THEN EXISTS(SELECT 1 FROM factory_dispatch_outbox d
+          WHERE d.correlation_id=c.correlation_id AND d.project_id=c.project_id AND d.request_id=c.request_id
+            AND d.attempt_id IN (r.run_id || ':' || d.node_id,r.run_id || ':' || d.node_id || ':repair')
+            AND d.input_digest IS NOT NULL AND d.turn_id IS NOT NULL AND d.status='completed'
+            AND d.settled_at_ms IS NOT NULL AND d.debit_pending=0
+            AND d.node_id=r.current_node_id
+            AND (instr(s.error_message,'Outcome and cost for ' || d.dispatch_id || ' are unconfirmed.')>0
+              OR (s.error_message IS NULL AND o.last_error IS NULL AND ${previousLease})))
+      END AS collected,
       CASE WHEN json_valid(o.payload_json) THEN
         json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
         AND json_extract(o.payload_json,'$.reviewCorrection.version')>=2 END AS correction,
@@ -573,6 +585,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       featureJson,
       starterStatus,
       previousLease,
+      collected,
       correction,
       waitingForTickets,
       refused,
@@ -596,7 +609,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         op.settlementMayStop =
           starterStatus === null || starterStatus === "pending" || starterStatus === "running";
       }
-      if (previousLease) op.resuming = true;
+      if (
+        collected &&
+        (op.intake === "retry_pending" || op.intake === "claimed") &&
+        !op.dispatchHold
+      ) {
+        op.intake = "claimed";
+        op.startError = null;
+        if (!op.verification && !op.pendingApprovals) op.checkingResult = true;
+      }
+      if (previousLease && !op.pendingApprovals && !op.checkingResult && !op.verification)
+        op.resuming = true;
       if (correction) op.revising = true;
       if (undone === 1) op.deliveryUndone = true;
       if (featureJson)

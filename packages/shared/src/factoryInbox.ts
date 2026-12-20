@@ -270,6 +270,7 @@ export function ticketStatus(
     case "queued":
       return gt`Queued`;
     case "building":
+      if (t.checkingResult) return gt`Checking build`;
       return t.restartAttemptId
         ? gt`Building again after the interruption. This may incur charges.`
         : gt`Building`;
