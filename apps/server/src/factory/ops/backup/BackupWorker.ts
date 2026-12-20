@@ -15,7 +15,7 @@ export const runBackupWorker = (base: string, keep: number) =>
                 : error._tag === "BackupBundleError" && error.sha256
                   ? "proof"
                   : "failed",
-        onSuccess: () => "ok",
+        onSuccess: (result) => ("pruneWarning" in result && result.pruneWarning ? "saved" : "ok"),
       }),
     ),
   );

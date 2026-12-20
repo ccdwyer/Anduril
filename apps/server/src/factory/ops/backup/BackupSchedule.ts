@@ -8,23 +8,20 @@ import { BackupStatus, type BackupCommand } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import * as NodeCrypto from "node:crypto";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../../config.ts";
 import { storagePath } from "./StoragePath.ts";
-import { cleanStage, latestBackup, lockBackup, savePrivate } from "./BackupStorage.ts";
+import {
+  type Preferences,
+  loadSettings,
+  settingsFile,
+  cleanStage,
+  latestBackup,
+  lockBackup,
+  savePrivate,
+} from "./BackupStorage.ts";
 
-const Preferences = Schema.Struct({
-  daily: Schema.Boolean,
-  dismissed: Schema.Boolean,
-  keep: BackupStatus.fields.keep,
-  attempted: Schema.Number,
-  running: Schema.Boolean,
-  failure: BackupStatus.fields.failure,
-  notify: Schema.Boolean,
-});
-type Preferences = typeof Preferences.Type;
-const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Preferences));
 const messages = {
   busy: "Another backup is running. Wait for it to finish, then try again.",
   changed: "Files kept changing. Wait for changes to finish, then try again.",
@@ -34,19 +31,36 @@ const messages = {
     "Check free space, folder permissions and missing chat files on the server, then try again.",
   interrupted: "The backup stopped before it finished. Try again.",
 };
-export function readPreferences(base: string): Preferences {
-  const file = storagePath(base, ".backup-settings.json");
-  return NodeFS.existsSync(file)
-    ? decode(NodeFS.readFileSync(file, "utf8"))
-    : {
-        daily: false,
-        keep: 7,
-        dismissed: false,
-        running: false,
-        attempted: 0,
-        failure: null,
-        notify: false,
-      };
+const defaults: Preferences = {
+  daily: false,
+  keep: 7,
+  dismissed: false,
+  running: false,
+  attempted: 0,
+  failure: null,
+  notify: false,
+};
+export function readPreferences(base: string) {
+  const stat = NodeFS.statSync(settingsFile(base), { throwIfNoEntry: false });
+  if (!stat) return defaults;
+  try {
+    return loadSettings(base);
+  } catch {
+    return {
+      ...defaults,
+      corrupt: true,
+      failure: { message: messages.interrupted, at: stat.mtimeMs },
+    };
+  }
+}
+
+export function workerResult(stdout: string) {
+  const token =
+    stdout
+      .replace(/\r?\n$/, "")
+      .split(/\r?\n/)
+      .at(-1) ?? "";
+  return token === "ok" || token === "saved" || Object.hasOwn(messages, token) ? token : "failed";
 }
 
 export const due = (state: Preferences, now: number) =>
@@ -55,6 +69,7 @@ export const due = (state: Preferences, now: number) =>
 export const makeBackupSchedule = Effect.fn("BackupSchedule.make")(function* () {
   const { baseDir: base, stateDir } = yield* ServerConfig;
   const executable = yield* HostProcess.ExecutablePath;
+  const { SystemRoot, TEMP, TMP, TMPDIR, PATH } = yield* HostProcess.Environment;
   const standalone = yield* HostProcess.IsExecutable;
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../../../bin.ts" : "./bin.mjs", import.meta.url),
@@ -68,13 +83,22 @@ export const makeBackupSchedule = Effect.fn("BackupSchedule.make")(function* () 
             executable,
             [...(standalone ? [] : [entry]), "__factory-backup", base, String(keep)],
             {
-              env: { ELECTRON_RUN_AS_NODE: "1" },
+              env: { SystemRoot, TEMP, TMP, TMPDIR, PATH, ELECTRON_RUN_AS_NODE: "1" },
               windowsHide: true,
               signal,
               encoding: "utf8",
-              maxBuffer: 8192,
+              maxBuffer: 1024 * 1024,
+              timeout: 7_200_000,
+              killSignal: "SIGKILL",
             },
-            (error, stdout) => resolve(error ? "failed" : stdout.trim()),
+            (error, stdout) =>
+              resolve(
+                error
+                  ? error.signal || error.killed
+                    ? "interrupted"
+                    : "failed"
+                  : workerResult(stdout),
+              ),
           );
         }),
     );
@@ -88,26 +112,62 @@ export const backupSchedule = Effect.fn("BackupSchedule.create")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const scope = yield* Effect.scope;
+  const windows = yield* HostProcess.isWindows;
   let active = false;
   let waiting = false;
-  const save = (state: Preferences) =>
-    savePrivate(storagePath(base, ".backup-settings.json"), state);
-  const finish = (result: string, now: number) => {
-    const state = readPreferences(base);
-    const message = Object.hasOwn(messages, result)
-      ? messages[result as keyof typeof messages]
-      : messages.failed;
-    save({
-      ...state,
-      running: false,
-      failure: result === "ok" ? null : { message, at: now },
-      notify: result !== "ok",
-    });
+  let busyUntil = 0;
+  const save = (state: Preferences) => {
+    const file = settingsFile(base);
+    if ("corrupt" in state) NodeFS.renameSync(file, file + ".invalid-" + NodeCrypto.randomUUID());
+    savePrivate(file, state);
+  };
+  const settle = (now: number, outcome?: string, previous = 0, forced = false) => {
+    let result = "interrupted";
+    const lock = lockBackup(base);
+    if (!lock && !outcome) return;
+    try {
+      if (lock) cleanStage(base);
+      result =
+        outcome ??
+        ((latestBackup(base, windows).latest?.at ?? 0) >= readPreferences(base).attempted
+          ? "ok"
+          : "interrupted");
+    } catch {
+      result = "interrupted";
+    } finally {
+      lock?.close();
+      const state = readPreferences(base);
+      if (!("corrupt" in state)) {
+        if (result === "busy") {
+          busyUntil = now + 15_000;
+          save({ ...state, running: false, attempted: previous });
+        } else {
+          const ok = result === "ok" || result === "saved";
+          const message = messages[result as keyof typeof messages] ?? messages.failed;
+          const notice = [
+            result === "saved" && "Backup saved. Older copies could not be removed.",
+            forced &&
+              "Build checks were still running after six hours, so the backup started anyway.",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          save({
+            ...state,
+            running: false,
+            notice,
+            failure: ok ? null : { message, at: now },
+            notify: !ok,
+          });
+        }
+      }
+    }
   };
   const run = Effect.fn("BackupSchedule.run")(
-    function* (keep: number) {
-      const result = yield* launch(keep);
-      finish(result, yield* Clock.currentTimeMillis);
+    function* (state: Preferences, forced: boolean) {
+      const result = yield* launch(state.keep).pipe(
+        Effect.catchCause(() => Effect.succeed("interrupted")),
+      );
+      settle(yield* Clock.currentTimeMillis, result, state.attempted, forced);
     },
     Effect.ensuring(
       Effect.sync(() => {
@@ -115,35 +175,40 @@ export const backupSchedule = Effect.fn("BackupSchedule.create")(function* (
       }),
     ),
   );
-  const start = Effect.fn("BackupSchedule.start")(function* (now: number, automatic: boolean) {
+  const start = Effect.fn("BackupSchedule.start")(function* (
+    now: number,
+    automatic: boolean,
+    forced = false,
+  ) {
     const state = readPreferences(base);
-    if (active || state.running || (automatic && !due(state, now))) return;
+    if (active || state.running) {
+      if (!automatic) busyUntil = now + 15_000;
+      return;
+    }
+    if (automatic && !due(state, now)) return;
+    busyUntil = 0;
     save({ ...state, attempted: now, running: true });
     active = true;
     waiting = false;
-    yield* run(state.keep).pipe(Effect.forkIn(scope));
+    yield* run(state, forced).pipe(Effect.forkIn(scope));
   });
   const tick = Effect.gen(function* () {
     if (!enabled || active) return;
     const state = readPreferences(base);
     const now = yield* Clock.currentTimeMillis;
-    if (state.running && !active) {
-      const lock = lockBackup(base);
-      if (!lock) return;
-      try {
-        cleanStage(base);
-        finish((latestBackup(base).latest?.at ?? 0) >= state.attempted ? "ok" : "interrupted", now);
-      } finally {
-        lock.close();
-      }
+    if (
+      state.running ||
+      ("corrupt" in state && NodeFS.existsSync(storagePath(base, ".backup-stage")))
+    ) {
+      settle(now);
       return;
     }
     if (!due(state, now)) return;
     const busy =
       yield* sql`SELECT 1 WHERE EXISTS(SELECT 1 FROM factory_candidate_jobs WHERE status IN ('pending','running'))
       OR EXISTS(SELECT 1 FROM factory_project_checks WHERE status IN ('pending','running'))`;
-    waiting = busy.length > 0;
-    if (!waiting) yield* start(now, true);
+    waiting = busy.length > 0 && now - state.attempted < 30 * 3_600_000;
+    if (!waiting) yield* start(now, true, busy.length > 0);
   });
   yield* tick.pipe(
     Effect.catchCause(() => Effect.logWarning("Could not check the daily backup.")),
@@ -152,7 +217,8 @@ export const backupSchedule = Effect.fn("BackupSchedule.create")(function* (
   );
   return Effect.fn("BackupSchedule.command")(function* (command: BackupCommand) {
     if (!enabled) return null;
-    if (command.action === "start") yield* start(yield* Clock.currentTimeMillis, false);
+    const now = yield* Clock.currentTimeMillis;
+    if (command.action === "start") yield* start(now, false);
     let state = readPreferences(base);
     if (command.action === "alert") {
       if (!state.notify || !state.failure) return null;
@@ -161,7 +227,7 @@ export const backupSchedule = Effect.fn("BackupSchedule.create")(function* (
     }
     if (command.action === "keep") state = { ...state, keep: command.count };
     if (command.action === "daily") {
-      state = { ...state, daily: command.enabled };
+      state = { ...state, daily: command.enabled, attempted: state.attempted || now - 86_400_000 };
       if (!state.daily) waiting = false;
     }
     if (command.action === "dismiss") state = { ...state, dismissed: true };
@@ -174,7 +240,8 @@ export const backupSchedule = Effect.fn("BackupSchedule.create")(function* (
       running,
       failure,
       waiting,
-      ...latestBackup(base),
+      notice: now < busyUntil ? messages.busy : state.notice,
+      ...latestBackup(base, windows),
     } satisfies BackupStatus;
   });
 });

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Private filesystem staging and a process-scoped SQLite lock independent of the live database.
+import { BackupStatus } from "@t3tools/contracts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -6,6 +7,24 @@ import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import { sha256File } from "./BackupFiles.ts";
 import { storagePath } from "./StoragePath.ts";
+
+export const Preferences = Schema.Struct({
+  daily: Schema.Boolean,
+  dismissed: Schema.Boolean,
+  keep: BackupStatus.fields.keep,
+  attempted: Schema.Number,
+  running: Schema.Boolean,
+  failure: BackupStatus.fields.failure,
+  notice: BackupStatus.fields.notice,
+  notify: Schema.Boolean,
+});
+export type Preferences = typeof Preferences.Type;
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Preferences));
+export const settingsFile = (base: string) => storagePath(base, ".backup-settings.json");
+export const loadSettings = (base: string) =>
+  decode(NodeFS.readFileSync(settingsFile(base), "utf8"));
+export const privateDirectory = (stat: NodeFS.Stats, windows: boolean) =>
+  stat.isDirectory() && (windows || !(stat.mode & 0o077));
 
 export const backupFolder = (base: string) => NodeFS.realpathSync(base) + "-backups";
 
@@ -31,7 +50,7 @@ export function savePrivate(file: string, data: unknown) {
   }
 }
 
-const identity = (stat: NodeFS.Stats) => [stat.dev, stat.ino, stat.birthtimeMs].join("/");
+const identity = (stat: NodeFS.Stats) => [stat.dev, stat.ino].join("/");
 const Stage = Schema.Struct({
   name: Schema.String,
   parent: Schema.String,
@@ -43,15 +62,20 @@ const decodeStage = Schema.decodeUnknownSync(Schema.fromJsonString(Stage));
 export function cleanStage(base: string) {
   const marker = storagePath(base, ".backup-stage");
   if (!NodeFS.existsSync(marker)) return;
-  const record = decodeStage(NodeFS.readFileSync(marker, "utf8"));
-  const parent = record.managed ? backupFolder(base) : NodePath.join(base, "backups");
-  if (
-    !/^\.stage-[a-f0-9-]{36}$/.test(record.name) ||
-    identity(NodeFS.lstatSync(parent)) !== record.parent
-  )
-    throw new Error("Backup folder changed");
-  NodeFS.rmSync(NodePath.join(parent, record.name), { recursive: true, force: true });
-  NodeFS.unlinkSync(marker);
+  try {
+    const record = decodeStage(NodeFS.readFileSync(marker, "utf8"));
+    const parent = record.managed ? backupFolder(base) : NodePath.join(base, "backups");
+    if (
+      !/^\.stage-[a-f0-9-]{36}$/.test(record.name) ||
+      identity(NodeFS.lstatSync(parent)) !== record.parent
+    )
+      throw new Error("Backup folder changed");
+    NodeFS.rmSync(NodePath.join(parent, record.name), { recursive: true, force: true });
+    NodeFS.unlinkSync(marker);
+  } catch (error) {
+    NodeFS.renameSync(marker, marker + ".invalid-" + NodeCrypto.randomUUID());
+    throw error;
+  }
 }
 
 export function startStage(base: string, parent: string, managed: boolean) {
@@ -87,11 +111,11 @@ const decodeList = Schema.decodeUnknownSync(
 );
 type Entry = typeof RecordSchema.Type;
 
-function archives(base: string) {
+function archives(base: string, windows: boolean) {
   const file = storagePath(base, ".backup-files.json");
   const folder = backupFolder(base);
   const stat = NodeFS.lstatSync(folder, { throwIfNoEntry: false });
-  const key = stat?.isDirectory() && !(stat.mode & 0o077) ? identity(stat) : null;
+  const key = stat && privateDirectory(stat, windows) ? identity(stat) : null;
   const list = NodeFS.existsSync(file) ? decodeList(NodeFS.readFileSync(file, "utf8")) : null;
   const path = (entry: Entry) => NodePath.join(folder, entry.id + ".tar.gz");
   const known =
@@ -111,8 +135,8 @@ function archives(base: string) {
   return { file, key, known, path, missing };
 }
 
-export function latestBackup(base: string) {
-  const { known, path, missing } = archives(base);
+export function latestBackup(base: string, windows = false) {
+  const { known, path, missing } = archives(base, windows);
   const first = known[0];
   return {
     missing,
@@ -131,31 +155,49 @@ export function recordBackup(
   base: string,
   file: string,
   keep: number,
+  digest: string,
   localCode: readonly string[],
   externalQueue: boolean,
+  windows: boolean,
 ) {
-  const list = archives(base);
+  const list = archives(base, windows);
   const info = NodeFS.lstatSync(file);
   const entry = {
     id: NodePath.basename(file, ".tar.gz"),
     size: info.size,
     identity: identity(info) + "/" + info.mtimeMs,
-    digest: sha256File(file),
+    digest,
     at: info.mtimeMs,
     localCode,
     externalQueue,
   };
   if (!list.key || list.path(entry) !== file || !isEntry(entry)) throw new Error("Invalid backup");
+  for (const path of windows ? [file] : [file, backupFolder(base)]) {
+    const fd = NodeFS.openSync(path, windows ? "r+" : "r");
+    try {
+      NodeFS.fsyncSync(fd);
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  }
+  if (NodeFS.statSync(file).size !== entry.size || sha256File(file) !== entry.digest)
+    throw new Error("Backup changed");
   const records = [entry, ...list.known];
   const save = () => savePrivate(list.file, { folder: list.key, records });
   save();
-  if (list.missing) return;
-  for (const old of records.slice(keep).reverse()) {
-    if (sha256File(list.path(old)) !== old.digest || !NodeFS.existsSync(file)) break;
-    NodeFS.unlinkSync(list.path(old));
-    records.pop();
+  if (list.missing) return false;
+  try {
+    const limit = NodeFS.existsSync(settingsFile(base)) ? loadSettings(base).keep : keep;
+    for (const old of records.slice(limit).reverse()) {
+      if (sha256File(list.path(old)) !== old.digest || !NodeFS.existsSync(file)) return true;
+      NodeFS.unlinkSync(list.path(old));
+      records.pop();
+      save();
+    }
+    return false;
+  } catch {
+    return true;
   }
-  save();
 }
 
 export function inspectInputs(state: string, files: readonly string[], folder: string) {
@@ -173,6 +215,7 @@ export function inspectInputs(state: string, files: readonly string[], folder: s
     }
   }
   for (const name of [...files, "attachments"]) scan(NodePath.join(state, name), true);
+  // Creator and checkHome compare every copied proof below with its digest in the SQLite snapshot.
   for (const name of [
     "statev2.sqlite",
     "statev2.sqlite-wal",

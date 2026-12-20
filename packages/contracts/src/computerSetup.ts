@@ -102,6 +102,7 @@ export const BackupStatus = Schema.Struct({
   keep: BackupCount,
   running: Schema.Boolean,
   waiting: Schema.Boolean,
+  notice: Schema.optional(Schema.String),
   missing: Schema.Boolean,
   latest: Schema.NullOr(
     Schema.Struct({

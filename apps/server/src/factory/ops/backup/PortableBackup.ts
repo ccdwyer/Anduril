@@ -7,6 +7,7 @@ import { recordRepositories } from "./RepositoryIdentity.ts";
 import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { hasTable, newerLedger, supportedLedgers } from "./BackupCompatibility.ts";
 import { attachmentName, referencedAttachments } from "./BackupAttachments.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -24,6 +25,7 @@ import {
   cleanStage,
   inspectInputs,
   lockBackup,
+  privateDirectory,
   recordBackup,
   startStage,
 } from "./BackupStorage.ts";
@@ -180,7 +182,7 @@ export const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: s
   return manifest;
 }, Effect.provide(Restore.layer));
 
-function privateFolder(base: string, dbPath: string, managed: boolean) {
+function privateFolder(base: string, dbPath: string, managed: boolean, windows: boolean) {
   if (!NodeFS.statSync(dbPath, { throwIfNoEntry: false })?.isFile())
     throw new BackupError({
       message: `No database found at ${dbPath}. Check --base-dir and try again.`,
@@ -211,7 +213,7 @@ function privateFolder(base: string, dbPath: string, managed: boolean) {
   }
   if (!NodeFS.existsSync(folder)) NodeFS.mkdirSync(folder, { mode: 0o700 });
   const stat = NodeFS.lstatSync(folder);
-  if (!stat.isDirectory() || (stat.mode & 0o077) !== 0)
+  if (!privateDirectory(stat, windows))
     throw new BackupError({
       message: `The backups folder must be private. Restrict access to ${folder} to your account.`,
     });
@@ -235,7 +237,11 @@ const snapshot = Effect.fn("PortableBackup.snapshot")(
   function* (base: string, managed: boolean) {
     const state = NodePath.join(base, "userdata");
     const dbPath = NodePath.join(state, "statev2.sqlite");
-    const parent = yield* attempt(() => privateFolder(base, dbPath, managed), storageError);
+    const windows = yield* HostProcess.isWindows;
+    const parent = yield* attempt(
+      () => privateFolder(base, dbPath, managed, windows),
+      storageError,
+    );
     const inspect = () => inspectInputs(state, [...files, vault], parent);
     const before = yield* attempt(inspect, storageError);
     if (!before.enough) return yield* noSpace;
@@ -335,9 +341,12 @@ const snapshot = Effect.fn("PortableBackup.snapshot")(
           ],
         );
         const output = NodePath.join(parent, manifest.backupId + ".tar.gz");
+        const digest = managed ? sha256File(file) : "";
+        if (managed) await Tar.list({ file, strict: true, gzip: true });
         NodeFS.linkSync(file, output);
         return {
           file: output,
+          digest,
           repositoryWarnings,
           externalQueue: config.queue === "external",
           missingAttachments: Object.keys(config).filter((key) => key.startsWith("missing:"))
@@ -366,20 +375,23 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(function* (
     Effect.retry({ times: 2, while: (error) => error === changed }),
   );
   if (keep !== undefined) {
-    const localCode =
-      "repositoryWarnings" in result && Array.isArray(result.repositoryWarnings)
-        ? result.repositoryWarnings.flatMap((item: unknown) =>
-            item && typeof item === "object" && "title" in item && typeof item.title === "string"
-              ? [item.title]
-              : [],
-          )
-        : [];
-    yield* attempt(
-      () => recordBackup(base, result.file, keep, localCode, result.externalQueue),
+    const windows = yield* HostProcess.isWindows;
+    const pruneWarning = yield* attempt(
+      () =>
+        recordBackup(
+          base,
+          result.file,
+          keep,
+          result.digest,
+          result.repositoryWarnings.map(({ title }) => title),
+          result.externalQueue,
+          windows,
+        ),
       storageError,
     );
+    return { ...result, pruneWarning };
   }
-  return result;
+  return { ...result, pruneWarning: false };
 }, Effect.scoped);
 
 export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (

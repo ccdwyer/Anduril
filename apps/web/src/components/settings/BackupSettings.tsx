@@ -84,6 +84,11 @@ export function BackupSettings({ environmentId }: { environmentId: EnvironmentId
         }
         description={gt`Backups contain private chats, code snippets and secrets. Save your project repositories separately. If you lose this computer, you lose its backups too. Copy the file from the server to a private external drive.`}
       >
+        {status.notice ? (
+          <p role="status" className="text-sm">
+            {status.notice}
+          </p>
+        ) : null}
         {failure ? (
           <p role="alert" className="text-sm text-destructive">
             {new Date(failure.at).toLocaleString()} · {failure.message}
