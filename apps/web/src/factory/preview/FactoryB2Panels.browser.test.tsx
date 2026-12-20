@@ -48,6 +48,7 @@ const fixture = vi.hoisted(() => ({
   actorError: null as string | null,
   correlation: null as unknown,
   candidate: null as unknown,
+  pollingManifest: vi.fn(() => "candidate"),
   loadReport: vi.fn(() => "report"),
   reportError: null as string | null,
   correlationError: null as string | null,
@@ -111,7 +112,7 @@ vi.mock(import("../execution/executionRpc"), async (original) => {
         permissionAtom: () => allowed,
       },
       getCorrelation: (() => "correlation") as never,
-      getCandidateManifest: (() => "candidate") as never,
+      getCandidateManifest: fixture.pollingManifest as never,
       getStoppedCandidate: (() => "candidate") as never,
     },
   };
@@ -231,6 +232,64 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
 
     expect(screen.container.querySelector('[data-testid="factory-b2-panels"]')).toBeNull();
     expect(typeof publishFactoryPreview).toBe("function");
+  });
+
+  it("rereads proof and decisions when verification finishes with review closed", async () => {
+    const requestId = FactoryRequestId.make("request:live");
+    const projectId = ProjectId.make("project");
+    const runId = FactoryRunId.make("run:live");
+    const scope = { requestId, projectId, correlationId: "live" };
+    const panel = () => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={requestId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={null}
+        reviewOpen={false}
+      />
+    );
+    fixture.correlation = {
+      correlation: { ...scope, interpretedRunId: runId, status: "waiting_approval" },
+    };
+    fixture.decisions = {
+      decisions: [
+        {
+          requestId,
+          project: projectId,
+          decisionId: `gate:${runId}:review:release`,
+          stepId: "step:review",
+          state: "open",
+          title: "Review this build for delivery?",
+          owner: "owner",
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: [],
+          alternativesConsidered: [],
+        },
+      ],
+    };
+    const manifest = { ...scope, runId, candidateId: "current", status: "committed" };
+    fixture.candidate = { manifest, verification: { status: "running" } };
+    fixture.pollingManifest.mockClear();
+    try {
+      await using screen = await render(panel());
+      expect(fixture.pollingManifest).toHaveBeenCalledWith({
+        environmentId: "env",
+        input: { correlationId: "live" },
+      });
+      expect(screen.container.textContent).not.toContain("Review this build for delivery?");
+      fixture.refresh.mockClear();
+      fixture.candidate = { manifest, verification: { status: "verified" } };
+      await screen.rerender(panel());
+      for (const query of ["artifacts", "decisions", "report"]) {
+        expect(fixture.refresh).toHaveBeenCalledWith(query);
+      }
+      expect(screen.container.textContent).toContain("Review this build for delivery?");
+    } finally {
+      fixture.candidate = null;
+      fixture.correlation = null;
+      fixture.decisions = null;
+    }
   });
 
   it("refreshes on reconnect and limits temporary lookup failures to thirty seconds", async () => {

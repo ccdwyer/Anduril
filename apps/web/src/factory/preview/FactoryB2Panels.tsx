@@ -177,10 +177,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (!wrongRun &&
       matchesRequest &&
       ["failed", "timed_out", "cancelled"].includes(correlation.status));
-  const manifest =
-    readOnly || !currentReview
-      ? factoryExecutionEnvironment.getStoppedCandidate
-      : factoryExecutionEnvironment.getCandidateManifest;
+  const manifest = readOnly
+    ? factoryExecutionEnvironment.getStoppedCandidate
+    : factoryExecutionEnvironment.getCandidateManifest;
   const candidates = useEnvironmentQuery(
     matchesRequest
       ? manifest({
