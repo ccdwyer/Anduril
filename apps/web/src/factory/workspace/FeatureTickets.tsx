@@ -1,4 +1,5 @@
 import { featureGuidance, ticketStatus } from "@t3tools/shared/factoryInbox";
+import { ComparisonNote } from "../evidence/ComparisonNote";
 import { RegistryContext } from "@effect/atom-react";
 import {
   type EnvironmentId,
@@ -136,6 +137,9 @@ export function FeatureTickets({
                     rel="noreferrer"
                     className="underline"
                   >{gt`Open proof`}</a>
+                )}
+                {t.state === "verified" && check.comparison && (
+                  <ComparisonNote result={check.comparison} scope="ticket" />
                 )}
               </p>
             ))}

@@ -27645,5 +27645,14 @@
   "76739958eba81171": [
     "Vänta tills arbetet med var och en av dessa funktioner har slutförts eller stoppats innan du ändrar den andra granskningen. ",
     ["features"]
-  ]
+  ],
+  "47779fde57dd5606": "Kontrollen godkändes redan före bygget och visar därför inte vad det här ärendet ändrade.",
+  "42880b93c1c1ac1e": "Kontrollen godkändes redan före bygget och visar därför inte vad den här funktionen ändrade.",
+  "d0721e2d2bb93dce": "Kontrollen godkändes redan före bygget och visar därför inte vilken effekt ändringen hade.",
+  "2c7f1b71495914e3": "Jämför med ursprungsversionen…",
+  "f9dce245338a57b0": "Ingen jämförelse. Det gick inte att bygga ursprungsversionen.",
+  "4d84e31a57c645a1": "Ingen jämförelse. Det gick inte att öppna sidan i ursprungsversionen.",
+  "6ff643129afccf65": "Ingen jämförelse. Jämförelsen tog för lång tid.",
+  "1fc67d6a58320450": "Ingen jämförelse. Mobilbyggen jämförs inte än.",
+  "520b82a638970d10": "Ingen jämförelse. Det gick inte att köra kontrollen på ursprungsversionen."
 }

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import type { WebVerifierPresetConfig } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import {
@@ -71,8 +72,12 @@ const directory = (base: string, id: Identity) =>
 
 const filesAttempt = <A>(read: () => Promise<A>) =>
   Effect.tryPromise({ try: read, catch: () => null });
+type BuildSettings = { projectId: string; preset: WebVerifierPresetConfig };
+const stamp = ({ projectId, preset }: BuildSettings, digest: string) =>
+  key(JSON.stringify([projectId, preset, digest]));
+
 export const retainBuild = Effect.fn("BuildFiles.retain")(
-  function* (base: string, build: VerifiedWebBuild) {
+  function* (base: string, build: VerifiedWebBuild & { settings?: BuildSettings }) {
     const info = yield* filesAttempt(() => computeBuildDirectoryDigest(build.buildDir));
     if (!info || info.digest !== build.buildDigest) return;
     const dir = directory(base, build);
@@ -82,6 +87,12 @@ export const retainBuild = Effect.fn("BuildFiles.retain")(
       NodeFSP.writeFile(NodePath.join(dir, ".size"), String(size), { mode: 0o600 }),
     );
     if (size !== "too_large") yield* stageVerifiedWebBuild(dir, build);
+    if (build.settings && size !== "too_large")
+      yield* filesAttempt(() =>
+        NodeFSP.writeFile(NodePath.join(dir, ".settings"), stamp(build.settings!, info.digest), {
+          mode: 0o600,
+        }),
+      );
     const now = yield* Clock.currentTimeMillis;
     yield* filesAttempt(async () => {
       await NodeFSP.utimes(dir, now / 1000, now / 1000);
@@ -91,7 +102,7 @@ export const retainBuild = Effect.fn("BuildFiles.retain")(
   (effect) => Effect.ignore(effect),
 );
 
-export const loadBuild = Effect.fn("BuildFiles.load")(
+const inspectBuild = Effect.fn("BuildFiles.inspect")(
   function* (base: string, id: Identity) {
     const dir = directory(base, id);
     const stat = yield* filesAttempt(() => NodeFSP.lstat(dir));
@@ -106,6 +117,28 @@ export const loadBuild = Effect.fn("BuildFiles.load")(
     const info = yield* filesAttempt(() => computeBuildDirectoryDigest(NodePath.join(dir, digest)));
     if (!info || info.digest !== digest) return;
     if (sizeOf(info) === "too_large") return "too_large" as const;
+    return { info, digest, route, dir };
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+export const matchingBuild = Effect.fn("BuildFiles.matching")(
+  function* (base: string, id: Identity, settings: BuildSettings) {
+    const saved = yield* inspectBuild(base, id);
+    if (!saved || saved === "too_large") return;
+    const receipt = yield* filesAttempt(() =>
+      NodeFSP.readFile(NodePath.join(saved.dir, ".settings"), "utf8"),
+    );
+    if (receipt === stamp(settings, saved.digest)) return saved.info;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+export const loadBuild = Effect.fn("BuildFiles.load")(
+  function* (base: string, id: Identity) {
+    const saved = yield* inspectBuild(base, id);
+    if (!saved || saved === "too_large") return saved;
+    const { info, digest, route } = saved;
     const files = new Map<string, Buffer>();
     for (const file of info.files.values()) {
       const bytes = yield* filesAttempt(() =>

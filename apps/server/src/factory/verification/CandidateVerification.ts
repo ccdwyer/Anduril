@@ -27,6 +27,7 @@ import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { MAX_LEASE_TTL_MS } from "../fleet/leases/LeaseStore.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
+import { compareNext } from "./CheckComparisons.ts";
 import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { mobileCoverage } from "../evidence/mobileCoverage.ts";
 import { raiseOperatorAlertLogged } from "../notifications/OperatorAlerts.ts";
@@ -438,6 +439,16 @@ export const layer = Layer.effectDiscard(
     const config = yield* Effect.serviceOption(ServerConfig);
     if (Option.isSome(config)) {
       const sql = yield* SqlClient.SqlClient;
+      const verifiers = yield* Config.String("T3CODE_FACTORY_VERIFIERS_ENABLED").pipe(
+        Effect.orElseSucceed(() => "0"),
+      );
+      if (verifiers === "1")
+        yield* Effect.forkScoped(
+          compareNext(config.value.providerStatusCacheDir).pipe(
+            Effect.catchCause(() => Effect.logWarning("Check comparison unavailable")),
+            Effect.repeat(Schedule.spaced(2000)),
+          ),
+        );
       const root = config.value.providerStatusCacheDir + "/project-checks";
       yield* Effect.forkScoped(
         recoverChecks(sql, root).pipe(

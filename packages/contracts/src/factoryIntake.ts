@@ -172,6 +172,13 @@ export const FactoryFeatureNotice = Schema.Struct({
   check: Schema.optionalKey(Schema.String),
   tickets: Schema.optionalKey(Schema.Array(Schema.String)),
 });
+export const FactoryCheckComparison = Schema.Struct({
+  criterionId: Schema.String,
+  state: Schema.Literals(["comparing", "already_true", "not_already_true", "not_compared"]),
+  reason: Schema.optionalKey(Schema.Literals(["build", "page", "timeout", "phone", "unavailable"])),
+});
+export type FactoryCheckComparison = typeof FactoryCheckComparison.Type;
+
 export const FactoryFeatureProgress = Schema.Struct({
   id: Schema.String,
   generation: NonNegativeInt,
@@ -198,6 +205,7 @@ export const FactoryFeatureProgress = Schema.Struct({
           Schema.Struct({
             criterionId: Schema.String,
             expectation: Schema.String,
+            comparison: Schema.optionalKey(FactoryCheckComparison),
             result: Schema.optionalKey(Schema.Literals(["pass", "fail", "blocked"])),
             artifactId: Schema.optionalKey(Schema.String),
           }),
@@ -214,6 +222,8 @@ export const FactoryFeatureProgress = Schema.Struct({
 export type FactoryFeatureProgress = typeof FactoryFeatureProgress.Type;
 export const FactoryWorkItemOperation = Schema.Struct({
   feature: Schema.optionalKey(FactoryFeatureProgress),
+  comparisonCandidateId: Schema.optionalKey(Schema.String),
+  comparisons: Schema.optionalKey(Schema.Array(FactoryCheckComparison)),
   workItemId: WorkItemId,
   projectId: ProjectId,
   requestId: Schema.NullOr(FactoryRequestId),
