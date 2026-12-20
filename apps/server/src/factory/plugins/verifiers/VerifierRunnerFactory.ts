@@ -1552,7 +1552,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         : Effect.acquireUseRelease(
             Effect.promise(async () => {
               const dir = await NodeFS.promises.mkdtemp(
-                NodePath.join(NodeOS.tmpdir(), "anduril-registry-"),
+                NodePath.join(NodePath.dirname(snapshot), "registry-"),
               );
               const file = NodePath.join(dir, "npmrc");
               await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });

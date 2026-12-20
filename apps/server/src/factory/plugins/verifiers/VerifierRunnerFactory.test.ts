@@ -2362,7 +2362,14 @@ it.effect(
         "env.mjs": `import * as fs from "node:fs";
 fs.writeFileSync("env.json", JSON.stringify(process.env));
 fs.writeFileSync("gradle.properties", fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
-for (const folder of [process.env.GRADLE_USER_HOME + "/caches/modules-2/files-2.1", process.env.GRADLE_USER_HOME + "/caches/build-cache-1", process.env.CP_CACHE_DIR + "/Pods/External/Fixture"]) {
+for (const folder of [
+  process.env.GRADLE_USER_HOME + "/caches/modules-2/files-2.1",
+  process.env.GRADLE_USER_HOME + "/caches/build-cache-1",
+  process.env.CP_CACHE_DIR + "/Pods/External/Fixture",
+  process.env.CP_HOME_DIR,
+  process.env.npm_config_cache,
+  process.env.VP_HOME,
+]) {
   fs.mkdirSync(folder, {recursive:true});
   fs.writeFileSync(folder + "/fixture.txt", "from a previous build", {flag:"wx"});
 }
@@ -2528,7 +2535,13 @@ it.effect("restores where the app's package is, with the package manager it name
     ] as const)
       NodeFS.writeFileSync(
         NodePath.join(tools, name),
-        `#!/bin/sh\ncase "$*" in "${args}"|"${args} "*) ;; *) exit 2 ;; esac\nmkdir -p node_modules && touch node_modules/.${name}\n`,
+        `#!/bin/sh
+case "$*" in "${args}"|"${args} "*) ;; *) exit 2 ;; esac
+if [ "${name}" = pnpm ]; then
+  [ "$4" = --store-dir ] && [ "$5" = "$(dirname "$HOME")/tools/pnpm-store" ] || exit 3
+  mkdir -p "$5" && mkdir "$5/fixture" || exit 4
+fi
+mkdir -p node_modules && touch node_modules/.${name}\n`,
         { mode: 0o755 },
       );
     vi.stubEnv(
@@ -2701,6 +2714,13 @@ it.effect(
         ".: node build.mjs",
       ]);
       assert.deepStrictEqual(built.freshBuild.recipe?.buildEnv, { APP_FLAVOR: "beta" });
+      // A killed verifier leaves the install home and store inside its reclaimable root.
+      const registryDir = NodeFS.readFileSync(
+        NodePath.join(built.repoPath, "registry-dir"),
+        "utf8",
+      ).trim();
+      assert.strictEqual(NodePath.dirname(registryDir), NodePath.dirname(built.repoPath));
+      assert.isFalse(NodeFS.existsSync(registryDir));
       // The install read the registry token; the stored log never holds it.
       assert.include(built.log, "@example:registry=http://127.0.0.1:4873/");
       assert.notInclude(built.log, token);
