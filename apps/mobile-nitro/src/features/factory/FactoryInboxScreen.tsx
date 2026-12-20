@@ -58,6 +58,10 @@ export function requestStatusText(status: RequestStatus, m: MessageResolver): st
         return m(
           msg`“${{ title: status.wait.building }}” is building in this project. This waits its turn and starts automatically.`,
         );
+      if (status.wait?.workerSlotsFull)
+        return m(
+          msg`All worker slots on this computer are in use (${{ count: status.wait.running }}). This request starts automatically when one is free.`,
+        );
       if (status.wait)
         return m(
           msg`This computer is already running ${{ count: status.wait.running }} builds. This waits its turn and starts automatically.`,

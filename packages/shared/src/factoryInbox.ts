@@ -521,6 +521,8 @@ export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: T
   if (!wait) return null;
   if ("building" in wait)
     return gt`“${{ title: wait.building }}” is building in this project. This waits its turn and starts automatically.`;
+  if (wait.workerSlotsFull)
+    return gt`All worker slots on this computer are in use (${{ count: wait.running }}). This request starts automatically when one is free.`;
   return gt`This computer is already running ${{ count: wait.running }} builds. This waits its turn and starts automatically.`;
 }
 

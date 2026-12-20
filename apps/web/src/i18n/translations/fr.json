@@ -27997,6 +27997,11 @@
     ["title"],
     " » est en cours dans ce projet. Cette demande démarrera automatiquement à son tour."
   ],
+  "e93a4765ec29403e": [
+    "Tous les emplacements de travail de cet ordinateur sont occupés (",
+    ["count"],
+    "). La demande démarrera automatiquement dès qu’une place se libérera."
+  ],
   "399292e7ad9d3235": [
     "Cet ordinateur exécute déjà ",
     ["count"],

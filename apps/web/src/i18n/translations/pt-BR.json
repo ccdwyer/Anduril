@@ -27926,6 +27926,11 @@
     ["title"],
     "” está em andamento neste projeto. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
   ],
+  "e93a4765ec29403e": [
+    "Todas as vagas de execução neste computador estão ocupadas (",
+    ["count"],
+    "). A solicitação será iniciada automaticamente quando uma vaga for liberada."
+  ],
   "399292e7ad9d3235": [
     "Este computador já está executando ",
     ["count"],

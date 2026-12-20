@@ -275,7 +275,10 @@ export const FactoryWorkItemOperation = Schema.Struct({
   queueWait: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({ building: Schema.String }),
-      Schema.Struct({ running: NonNegativeInt }),
+      Schema.Struct({
+        running: NonNegativeInt,
+        workerSlotsFull: Schema.optionalKey(Schema.Literal(true)),
+      }),
     ]),
   ),
   /** This server's worker is paused, so the build waits without spending attempts. */

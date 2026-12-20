@@ -55,7 +55,11 @@ import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort, VerdictPortError } from "../evidence/verdicts/VerdictPort.ts";
 import { rerunCandidateVerification } from "./CandidateRerun.ts";
-import { trackCandidateVerdicts, verifyNextCandidate } from "./CandidateVerification.ts";
+import {
+  releaseFinishedBuilders,
+  trackCandidateVerdicts,
+  verifyNextCandidate,
+} from "./CandidateVerification.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import { runBugfixProofMigrations } from "./BugfixProofMigrations.ts";
 import { FailureMiningPort } from "../improvement/mining/FailureMiningPort.ts";
@@ -1792,14 +1796,31 @@ it.effect.each([
   ),
 );
 
-it.effect("only the settled local builder's completed continuation releases a pre-boot lease", () =>
+const recoverBuilders = releaseFinishedBuilders().pipe(Effect.provide(LeaseStore.layer));
+
+const setupInterruptedBuilder = (manifest: boolean) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const local = LOCAL_COORDINATOR_WORKER_ID;
-    yield* setupCandidate({ ...baseCandidate, workerId: local });
+    if (manifest) yield* setupCandidate({ ...baseCandidate, workerId: local });
+    else {
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* (yield* Ledger.ExecutionLedgerStore).createCorrelation({
+        correlationId: "correlation",
+        projectId: "project",
+        requestId: "request",
+        interpretedRunId: "run",
+        status: "running",
+      });
+    }
+    yield* runFactorySteeringMigrations();
+    yield* sql`CREATE TABLE factory_interpreter_runs(run_id TEXT,project_id TEXT,status TEXT)`;
+    yield* sql`INSERT INTO factory_interpreter_runs VALUES ('run','project','running')`;
+    yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id TEXT, thread_id TEXT, status TEXT)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT)`;
-    yield* sql`CREATE TABLE factory_attempts(run_id TEXT,request_id TEXT,active INTEGER,step_id TEXT,lease_fence INTEGER)`;
-    yield* sql`INSERT INTO factory_attempts VALUES ('continued','request',1,'build',1)`;
+    yield* sql`CREATE TABLE factory_attempts(run_id TEXT,request_id TEXT,active INTEGER,step_id TEXT,lease_fence INTEGER,attempt_id TEXT)`;
+    yield* sql`INSERT INTO factory_attempts VALUES ('continued','request',1,'build',1,'native')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}'),
       ('continued','thread','running',json_object('restartContinuationOfRunId','original','userMessageId','message:restart-continuation:original'))`;
     yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
@@ -1810,9 +1831,18 @@ it.effect("only the settled local builder's completed continuation releases a pr
       VALUES('lease',${local},'project','request','run','build','attempt','slot:local:attempt','headless',1,
         ${"emitter:local:" + local},1,1,100000,1)`;
     yield* TestClock.setTime(100);
-    const verify = verifyWith(() =>
-      recordPass(sql, "pass", 1).pipe(
-        Effect.as(evidenceFrom(passEvaluation("pass", "head", "build"))),
+    return { sql, local };
+  });
+
+it.effect("only the settled local builder's completed continuation releases a pre-boot lease", () =>
+  Effect.gen(function* () {
+    const { sql, local } = yield* setupInterruptedBuilder(true);
+    const verify = Effect.andThen(
+      recoverBuilders,
+      verifyWith(() =>
+        recordPass(sql, "pass", 1).pipe(
+          Effect.as(evidenceFrom(passEvaluation("pass", "head", "build"))),
+        ),
       ),
     );
     assert.isNull(yield* verify);
@@ -1838,4 +1868,106 @@ it.effect("only the settled local builder's completed continuation releases a pr
     yield* sql`UPDATE factory_dispatch_outbox SET settled_at_ms=2`;
     assert.strictEqual(yield* verify, "verified");
   }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect.each([
+  ["stop", "failed", "interrupted", "cancelled", 0],
+  ["cap", "budget_exceeded", "budget_halted", "interrupted", 0],
+  ["settle", "cancelled", "interrupted", "cancelled", 0],
+  ["restart limit", "failed", "interrupted", "interrupted", 3],
+  ["failed continuation", "failed", "failed", "failed", 1],
+] as const)(
+  "releases the old local fence only after %s is final",
+  ([, terminal, dispatch, last, depth]) =>
+    Effect.gen(function* () {
+      const { sql } = yield* setupInterruptedBuilder(false);
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='continued'`;
+      let id = "original";
+      for (let i = 1; i <= depth; i++) {
+        const next = "continued-" + i;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES (${next},'thread','cancelled',
+        json_object('restartContinuationOfRunId',${id},'userMessageId','message:restart-continuation:'||${id}))`;
+        id = next;
+      }
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status=${last} WHERE run_id=${id}`;
+      yield* sql`UPDATE factory_attempts SET active=0, run_id=${id}`;
+      yield* sql`UPDATE factory_dispatch_outbox SET status=${dispatch},settled_at_ms=5`;
+      const sweep = recoverBuilders.pipe(
+        Effect.andThen(sql`SELECT 1 FROM factory_fleet_leases WHERE active=1`),
+        Effect.map((rows) => rows.length),
+      );
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE factory_execution_correlations SET status=${terminal}`;
+      yield* sql`UPDATE factory_interpreter_runs SET status=${terminal}`;
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox VALUES ('effect:restart-continuation:'||${id},'thread','pending')`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status='running'`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='queued' WHERE run_id=${id}`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status=${last} WHERE run_id=${id}`;
+      yield* sql`INSERT INTO factory_steering_turn_ends(attempt_id,turn_epoch,ended_at,continuation)
+        VALUES ('native',1,'now','starting')`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation='started'`;
+      yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=1`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0`;
+      yield* sql`UPDATE factory_execution_correlations SET pending_delivery='create'`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE factory_execution_correlations SET pending_delivery=NULL`;
+      yield* sql`UPDATE factory_fleet_leases SET slot_id='verify:candidate',emitter_id='verify:candidate'`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`UPDATE factory_fleet_leases SET slot_id='slot:local:attempt',emitter_id='emitter:local:'||worker_id`;
+      yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,input_digest,created_at_ms,updated_at_ms)
+      VALUES('repair','correlation','build','build','attempt:repair','codex','m','reserved','project','request','input',1,1)`;
+      assert.strictEqual(yield* sweep, 1);
+      yield* sql`DELETE FROM factory_dispatch_outbox WHERE dispatch_id='repair'`;
+      assert.strictEqual(yield* sweep, 0);
+      assert.deepStrictEqual(yield* sql`SELECT released_at_ms FROM factory_fleet_leases`, [
+        { released_at_ms: 100 },
+      ]);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("a settled feature ticket keeps its checkout until its own manifest commits", () =>
+  Effect.gen(function* () {
+    const { sql, local } = yield* setupInterruptedBuilder(false);
+    yield* runFactoryFeatureMigrations();
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+        request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,start_attempted,
+        created_at_ms,updated_at_ms,parent_request_id)
+      VALUES ('child','feature','project','A',1,0,'request','workflow',${"a".repeat(64)},'[]','{}','dispatched','outer',1,1,1,'parent')`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=2`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='continued'`;
+    yield* sql`UPDATE factory_attempts SET active=0`;
+    yield* recoverBuilders;
+    assert.deepStrictEqual(yield* sql`SELECT active FROM factory_fleet_leases`, [{ active: 1 }]);
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    yield* ledger.recordCandidateManifest({ ...baseCandidate, workerId: local });
+    yield* recoverBuilders;
+    assert.deepStrictEqual(yield* sql`SELECT active FROM factory_fleet_leases`, [{ active: 0 }]);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect.each(["check", "dependency setup"])(
+  "a crashed %s keeps its verifier fence and claim",
+  (phase) =>
+    Effect.gen(function* () {
+      const { sql } = yield* setupInterruptedBuilder(true);
+      yield* sql`UPDATE factory_candidate_jobs SET status='running',claimed_at_ms=1,detail=${phase}`;
+      yield* sql`UPDATE factory_fleet_leases SET slot_id='verify:candidate',emitter_id='verify:candidate',expires_at_ms=300001`;
+      yield* recoverBuilders;
+      assert.deepStrictEqual(yield* sql`SELECT active FROM factory_fleet_leases`, [{ active: 1 }]);
+      const verify = verifyWith(() => Effect.die("premature check"));
+      assert.isNull(yield* verify);
+      yield* sql`UPDATE factory_fleet_leases SET active=0,released_at_ms=100`;
+      yield* TestClock.setTime(300000);
+      assert.isNull(yield* verify);
+      assert.deepStrictEqual(yield* sql`SELECT claimed_at_ms FROM factory_candidate_jobs`, [
+        { claimed_at_ms: 1 },
+      ]);
+    }).pipe(Effect.provide(inMemoryLedger)),
 );

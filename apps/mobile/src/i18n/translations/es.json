@@ -8190,6 +8190,11 @@
     ["title"],
     "» en este proyecto. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
   ],
+  "e93a4765ec29403e": [
+    "Todos los puestos de trabajo de este equipo están ocupados (",
+    ["count"],
+    "). La solicitud se iniciará automáticamente cuando se libere uno."
+  ],
   "399292e7ad9d3235": [
     "Este equipo ya está ejecutando ",
     ["count"],

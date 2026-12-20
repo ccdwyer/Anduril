@@ -650,6 +650,41 @@ export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
   Effect.mapError(mapStoreError("Read recovering builds")),
 );
 
+// A placement and its lease occupy one slot. Also reserve room for builders
+// preparing a checkout before LeaseStore can enforce the limit.
+export const fullWorkerSlots = Effect.fn("IntakeStore.fullWorkerSlots")(
+  function* (
+    sql: SqlClient.SqlClient,
+    running: Iterable<WorkItemId>,
+    nowMs: number,
+    installed?: Effect.Success<ReturnType<typeof outboxTables>>,
+  ) {
+    const tables = installed ?? (yield* outboxTables(sql));
+    if (tables?.fleet !== 2) return;
+    const worker = LOCAL_COORDINATOR_WORKER_ID;
+    const placements = tables.scheduler
+      ? sql`UNION SELECT slot_id FROM factory_scheduler_slots
+      WHERE worker_id=${worker} AND pool_kind='headless' AND occupied_by_request_id IS NOT NULL`
+      : sql``;
+    const [full] = yield* sql<{ used: number }>`
+      WITH leases AS (
+        SELECT slot_id, project_id, request_id FROM factory_fleet_leases
+        WHERE worker_id=${worker} AND pool_kind='headless' AND active=1
+          AND released_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${nowMs}
+      ), occupancy AS (
+        SELECT (SELECT COUNT(*) FROM (SELECT slot_id FROM leases ${placements}))
+          + (SELECT COUNT(*) FROM factory_work_items w
+            WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...running])}))
+            AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.project_id=w.project_id AND l.request_id=w.request_id)) AS used
+      )
+      SELECT used FROM factory_fleet_workers, occupancy WHERE worker_id=${worker} AND status='active'
+        AND headless_slots_total <= used
+    `;
+    return full?.used;
+  },
+  Effect.mapError(mapStoreError("Read local worker capacity")),
+);
+
 const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
   sql: SqlClient.SqlClient,
   reclaim = false,
@@ -701,8 +736,6 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
     budgetHeld,
     controlHeld,
     orphanedBefore,
-    fleet: tables?.fleet === 2,
-    scheduler: !!tables?.scheduler,
     quarantine: tables?.quarantine,
     hasStarter,
     receipt,
@@ -1306,8 +1339,6 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
           }
           const {
             tables,
-            fleet,
-            scheduler,
             budgetHeld,
             controlHeld,
             orphanedBefore,
@@ -1343,29 +1374,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                     AND work_item_id IN (SELECT value FROM json_each(${encodeJsonValue(occupancy.collectable)})))`
               : sql`0`;
           const eligible = full ? reclaim : sql`(${freeAfterRecovery} OR ${reclaim} OR ${collect})`;
-          let atCapacity = false;
-          if (active && fleet) {
-            // Count starts still preparing a workspace as well as occupied slots. A placement
-            // and its lease use the same slot. LeaseStore rechecks capacity at acquisition.
-            const worker = LOCAL_COORDINATOR_WORKER_ID;
-            const placements = scheduler
-              ? sql`UNION SELECT slot_id FROM factory_scheduler_slots
-              WHERE worker_id=${worker} AND pool_kind='headless' AND occupied_by_request_id IS NOT NULL`
-              : sql``;
-            const [fleetFull] = yield* sql`
-              WITH leases AS (
-                SELECT slot_id, project_id, request_id FROM factory_fleet_leases
-                WHERE worker_id=${worker} AND pool_kind='headless' AND active=1
-                  AND released_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${nowMs}
-              )
-              SELECT 1 FROM factory_fleet_workers WHERE worker_id=${worker} AND status='active'
-                AND headless_slots_total <= (SELECT COUNT(*) FROM (SELECT slot_id FROM leases ${placements}))
-                  + (SELECT COUNT(*) FROM factory_work_items w
-                    WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...(occupancy?.running ?? active.values())])}))
-                    AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.project_id=w.project_id AND l.request_id=w.request_id))
-            `;
-            atCapacity = !!fleetFull;
-          }
+          const atCapacity =
+            active &&
+            (yield* fullWorkerSlots(sql, occupancy?.running ?? active.values(), nowMs, tables)) !==
+              undefined;
           const orphaned =
             claimOptions?.orphanedBeforeMs === undefined
               ? sql`0`
