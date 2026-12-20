@@ -50,7 +50,7 @@ async function metadataStamp(metadata, signal) {
 
 // The agent sees the pinned revision, but only the worktree is inside its write sandbox.
 // A separate, pinned index captures all edits including new, non-ignored files.
-export async function prepareBuilder(repo, scratch, env, revision, signal) {
+export async function prepareBuilder(repo, scratch, env, revision, signal, gitPath) {
   const metadata = NodePath.join(scratch, "metadata");
   const pointer = NodePath.join(repo, ".git");
   await NodeFSP.rename(pointer, metadata);
@@ -59,7 +59,7 @@ export async function prepareBuilder(repo, scratch, env, revision, signal) {
   const git = async (...args) => {
     signal.throwIfAborted();
     const { stdout } = await execFile(
-      "git",
+      gitPath,
       [
         "--no-replace-objects",
         "--git-dir=" + metadata,

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
+import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -565,12 +566,7 @@ export const parseWebBuildCommand = (
 };
 
 export const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
-  PATH: (process.env.PATH ?? "/usr/bin:/bin")
-    .split(NodePath.delimiter)
-    .filter(
-      (path) => NodePath.isAbsolute(path) && !path.split(NodePath.sep).includes("node_modules"),
-    )
-    .join(NodePath.delimiter),
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
   HOME: repoPath,
   TMPDIR: repoPath,
   TZ: "UTC",
@@ -636,7 +632,7 @@ export function webBuildToolProblem(command: string, cached = false, repo?: stri
   const previous = toolChecks.get(key);
   if (cached && previous && performance.now() < previous.expires) return previous.result;
   const result = checkTool(binary, repo).then(async (problem) =>
-    problem && !(await isolationAvailable()) ? isolationProblem : problem,
+    problem && !(await isolationAvailable(repo)) ? isolationProblem : problem,
   );
   for (const [id, entry] of toolChecks)
     if (entry.expires <= performance.now()) toolChecks.delete(id);
@@ -684,14 +680,16 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
     try: async (signal) => {
       const snapshot = NodePath.join(root, "candidate");
       await NodeFS.promises.mkdir(NodePath.join(root, "home"));
+      const gitPath = resolveGit([repoPath], { writable: [root] });
       const git = async (cwd: string, args: string[]) =>
         NodeUtil.promisify(NodeChildProcess.execFile)(
-          "git",
+          gitPath,
           ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
           {
             cwd,
             env: {
               ...buildWebBuildEnv(root),
+              ...gitEnvironment,
               GIT_ALLOW_PROTOCOL: "file",
             },
             signal,
@@ -740,11 +738,13 @@ const runBuildStep = (
   binary: string,
   args: readonly string[],
   restoring: boolean,
+  original: string,
 ): Effect.Effect<BuildStepFailure | null> =>
   Effect.promise(async (signal): Promise<BuildStepFailure | null> => {
     const result = await runIsolated(
       {
         checkout: repoPath,
+        original,
         cwd: repoPath,
         binary,
         args,
@@ -793,7 +793,7 @@ const runBuildStep = (
   });
 
 export const restoreWebDependencies = Effect.fn("VerifierRunnerFactory.restoreWebDependencies")(
-  function* (repoPath: string) {
+  function* (repoPath: string, original: string) {
     for (const name of ["package.json", "package-lock.json"]) {
       const regular = yield* Effect.promise(() =>
         NodeFS.promises.lstat(NodePath.join(repoPath, name)).then(
@@ -811,20 +811,22 @@ export const restoreWebDependencies = Effect.fn("VerifierRunnerFactory.restoreWe
       "npm",
       ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
       true,
+      original,
     );
   },
 );
 const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPresetBuild")(
-  function* (repoPath: string, buildCommand: string, outputDir: string) {
+  function* (repoPath: string, buildCommand: string, outputDir: string, original: string) {
     const parsed = parseWebBuildCommand(buildCommand);
     if (!parsed) {
       return blockedStep(
         "Unsupported build command. Use a single build command or npm ci && npm run build for locked dependencies.",
       );
     }
-    if (!(yield* Effect.promise(isolationAvailable))) return blockedStep(isolationProblem);
+    if (!(yield* Effect.promise(() => isolationAvailable(original))))
+      return blockedStep(isolationProblem);
     if (parsed.restore) {
-      const failure = yield* restoreWebDependencies(repoPath);
+      const failure = yield* restoreWebDependencies(repoPath, original);
       if (failure) return failure;
       if (
         yield* Effect.promise(() =>
@@ -839,7 +841,7 @@ const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPre
         );
       }
     }
-    return yield* runBuildStep(repoPath, parsed.binary, parsed.args, false);
+    return yield* runBuildStep(repoPath, parsed.binary, parsed.args, false, original);
   },
 );
 
@@ -885,7 +887,7 @@ export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPres
       return blockedStep(
         "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
       );
-    const failure = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir);
+    const failure = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir, repoPath);
     if (failure) return failure;
     if (
       inspect &&
@@ -993,23 +995,23 @@ export interface MobileBuildRefusal {
   readonly log?: string;
 }
 
-const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.promise(() =>
-    NodeUtil.promisify(NodeChildProcess.execFile)(
-      "git",
-      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
-      { cwd, timeout: 30_000, encoding: "utf8" },
-    ).then(
-      ({ stdout }) => stdout,
-      () => null,
-    ),
-  );
+const gitOutput = (cwd: string, args: ReadonlyArray<string>, original = cwd) =>
+  Effect.tryPromise({
+    try: () =>
+      NodeUtil.promisify(NodeChildProcess.execFile)(
+        resolveGit([cwd, original]),
+        ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+        { cwd, env: gitEnvironment, timeout: 30_000, encoding: "utf8" },
+      ).then(({ stdout }) => stdout),
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
 
 const MOBILE_OUTPUT_DRAIN_MS = 2_000;
 
 type MobileBuildLog = ReturnType<typeof makeBuildLog>;
 
 interface MobileBuildStep {
+  readonly original: string;
   readonly cache: string;
   readonly isolation: string[];
   readonly registryFile?: string;
@@ -1042,6 +1044,7 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     log,
     secrets,
     checkout,
+    original,
     registryFile,
     cache,
     isolation,
@@ -1094,6 +1097,7 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     const network = install || native;
     const command = isolatedCommand({
       checkout,
+      original,
       cwd,
       binary,
       args,
@@ -1219,6 +1223,7 @@ const MAX_RECORDED_BUILD_FILES = 200;
 // The head's blob of every file the build command names and of the project's build files.
 const buildRecipeAt = Effect.fn("VerifierRunnerFactory.buildRecipeAt")(function* (
   snapshot: string,
+  original: string,
   head: string,
   command: string,
   argv: ReadonlyArray<string>,
@@ -1229,7 +1234,7 @@ const buildRecipeAt = Effect.fn("VerifierRunnerFactory.buildRecipeAt")(function*
       return path.startsWith("../") || NodePath.posix.isAbsolute(path) ? [] : [path];
     }),
   );
-  const tree = (yield* gitOutput(snapshot, ["ls-tree", "-r", "--full-tree", head])) ?? "";
+  const tree = (yield* gitOutput(snapshot, ["ls-tree", "-r", "--full-tree", head], original)) ?? "";
   const files = tree.split("\n").flatMap((line) => {
     const [, type, blob, path] = /^\d+ (\w+) ([0-9a-f]+)\t(.+)$/.exec(line) ?? [];
     return type === "blob" && path && blob && (named.has(path) || BUILD_FILE.test(path))
@@ -1405,8 +1410,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     ),
   );
   const secrets: Array<string> = registryToken ? [registryToken] : [];
-  if (!(yield* Effect.promise(isolationAvailable))) return refuse(isolationProblem);
+  if (!(yield* Effect.promise(() => isolationAvailable(runInput.repoPath))))
+    return refuse(isolationProblem);
   const buildStep = {
+    original: runInput.repoPath,
     cache: cacheDir,
     isolation,
     checkout: snapshot,
@@ -1438,6 +1445,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     );
   let recipe: MobileBuildRecipe = yield* buildRecipeAt(
     snapshot,
+    runInput.repoPath,
     head,
     preset.buildCommand ?? `expo recipe (${configuration})`,
     commandSteps.flat(),
@@ -2236,6 +2244,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             // The web preset's schema requires it.
             runInput.preset.buildCommand ?? "",
             resolvedBuildDir,
+            runInput.repoPath,
           );
           if (buildRes) {
             return yield* blockedBuild("build_mismatch", buildRes.detail);
@@ -2324,6 +2333,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         return yield* plugin.verify({
           ...runInput,
           repoPath: verificationPath,
+          originalRepo: runInput.repoPath,
           secrets,
           ...(webOpts.evaluator !== undefined ? { evaluator: webOpts.evaluator } : {}),
           ...(candidateBuildDir !== undefined ? { candidateBuildDir } : {}),
@@ -2441,7 +2451,11 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
     };
   }
   return {
-    input: { repoPath: TrimmedNonEmptyString.make(built.repoPath), freshBuild: built.freshBuild },
+    input: {
+      originalRepo: runInput.repoPath,
+      repoPath: TrimmedNonEmptyString.make(built.repoPath),
+      freshBuild: built.freshBuild,
+    },
     logFor,
   };
 });

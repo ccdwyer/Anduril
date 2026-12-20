@@ -1040,7 +1040,7 @@ export const removeSwiftPmLocksUnder = async (root: string, tempDir: string) => 
 export const darwinUserTempDir = async (platform: NodeJS.Platform) =>
   platform !== "darwin"
     ? null
-    : NodeUtil.promisify(NodeChildProcess.execFile)("getconf", ["DARWIN_USER_TEMP_DIR"], {
+    : NodeUtil.promisify(NodeChildProcess.execFile)("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], {
         encoding: "utf8",
         timeout: 5_000,
       }).then(

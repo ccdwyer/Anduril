@@ -8,6 +8,7 @@ import { validateAndroidLaunchUrl } from "../../plugins/verifiers/android/Androi
 import { ANDROID_VERIFIER_PLUGIN_NAME } from "../../plugins/verifiers/android/manifest.ts";
 import { validateIosLaunchUrl } from "../../plugins/verifiers/ios/IosSimulatorDriver.ts";
 import { IOS_VERIFIER_PLUGIN_NAME } from "../../plugins/verifiers/ios/manifest.ts";
+import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { phoneInput } from "./PhoneCheck.ts";
 
 export const mobilePlatforms = ["ios", "android"] as const;
@@ -70,7 +71,9 @@ export const readMobileSetup = Effect.fn("Intake.readMobileSetup")(function* (
     platform === "ios"
       ? yield* Effect.isSuccess(validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes))
       : yield* Effect.isSuccess(validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes));
-  return valid ? phoneInput(preset) : "invalid";
+  if (!valid) return "invalid";
+  const workspace = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
+  return phoneInput(preset, workspace?.repoPath);
 });
 
 export const readMobileVerifier = Effect.fn("Intake.readMobileVerifier")(function* (

@@ -1,3 +1,4 @@
+import { scriptPath } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs optional project-supplied account setup script for iOS simulator runs.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTP fixture endpoint for iOS test accounts.
@@ -47,6 +48,7 @@ export interface PrepareIosAccountInput {
   readonly config: VerifierAccountProviderConfig;
   readonly login: VerifierLoginConfig;
   readonly repoPath: string;
+  readonly originalRepo?: string | undefined;
   readonly secrets?: Readonly<Record<string, string>>;
 }
 
@@ -88,16 +90,17 @@ const runScript = (
   command: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  original: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
   secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const safePath = process.env["PATH"] ?? "/usr/bin:/bin";
+    const safePath = scriptPath(cwd, original);
     NodeChildProcess.execFile(
       command,
       [...args],
-      { cwd, env: { PATH: safePath, ...env }, timeout: timeoutMs },
+      { cwd, env: { ...env, PATH: safePath }, timeout: timeoutMs },
       (error, stdout, stderr) => {
         if (error !== null) {
           const redactedStderr = stderr ? redactSensitiveText(stderr.trim(), secrets) : "";
@@ -194,6 +197,7 @@ export const makeLiveIosAccountProvider = (): IosAccountProvider["Service"] => (
             resolvedCommand,
             cfg.args ?? [],
             input.repoPath,
+            input.originalRepo ?? input.repoPath,
             secretEnv,
             cfg.timeoutMs ?? 15_000,
             input.secrets,

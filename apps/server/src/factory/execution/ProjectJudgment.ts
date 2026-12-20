@@ -78,7 +78,7 @@ export const admitProjectChecks = Effect.fn("ProjectJudgment.admit")(
       WHERE b.project_id=${project} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1 AND b.requires_review=0 AND j.type='true'`;
     const required = names.filter((name) => selectedScripts.some((row) => row.script === name));
     if (!required.length || required.length !== selectedScripts.length) return yield* refusal();
-    if (!(yield* Effect.promise(isolationAvailable)))
+    if (!(yield* Effect.promise(() => isolationAvailable(repo))))
       return yield* new FactoryIntakeError({ reason: "invalid_input", message: isolationProblem });
     const base = yield* resolveWorktreeBase(repo, "refs/heads/" + branch);
     const scripts = yield* scriptsAt(repo, base);

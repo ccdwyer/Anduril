@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pin committed Git objects with bounded, non-shell reads.
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -233,14 +234,11 @@ const sha256 = (value: string | Buffer) =>
 
 // The project checkout's own Git config is not trusted: no lazy fetch from a partial clone, no
 // transport (per-protocol keys outrank protocol.allow, so each is set), no credential helper or ssh.
-const gitEnvironment = () => ({
-  PATH: process.env.PATH,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_NO_LAZY_FETCH: "1",
+const offlineGit = {
+  ...gitEnvironment,
   GIT_PROTOCOL_FROM_USER: "0",
   GIT_ALLOW_PROTOCOL: "",
-});
+};
 const gitLockdown = [
   "protocol.allow=never",
   ...["file", "ext", "ssh", "git", "http", "https"].map(
@@ -255,37 +253,37 @@ const regularFileBytes = async (root: string, file: string) => {
   return readRegularFile(file);
 };
 const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: string) =>
-  Effect.promise(async () => {
-    const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
-    if (!root) return null;
-    const file = NodePath.resolve(root, scriptRelPath);
-    if (!file.startsWith(root + NodePath.sep)) return null;
-    const onDisk = await regularFileBytes(root, file);
-    if (onDisk && sha256(onDisk) === digest) return onDisk;
-    const committed = await exec(
-      "git",
-      [
-        "--no-replace-objects",
-        "-c",
-        "core.fsmonitor=false",
-        ...gitLockdown,
-        "cat-file",
-        "blob",
-        `HEAD:${scriptRelPath}`,
-      ],
-      {
-        cwd: root,
-        encoding: "buffer",
-        maxBuffer: MAX_SERVED_FILE_BYTES,
-        timeout: 10_000,
-        env: gitEnvironment(),
-      },
-    ).then(
-      ({ stdout }) => stdout,
-      () => null,
-    );
-    return committed && sha256(committed) === digest ? committed : null;
-  });
+  Effect.tryPromise({
+    try: async () => {
+      const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
+      if (!root) return null;
+      const file = NodePath.resolve(root, scriptRelPath);
+      if (!file.startsWith(root + NodePath.sep)) return null;
+      const onDisk = await regularFileBytes(root, file);
+      if (onDisk && sha256(onDisk) === digest) return onDisk;
+      const { stdout } = await exec(
+        resolveGit([root]),
+        [
+          "--no-replace-objects",
+          "-c",
+          "core.fsmonitor=false",
+          ...gitLockdown,
+          "cat-file",
+          "blob",
+          `HEAD:${scriptRelPath}`,
+        ],
+        {
+          cwd: root,
+          encoding: "buffer",
+          maxBuffer: MAX_SERVED_FILE_BYTES,
+          timeout: 10_000,
+          env: offlineGit,
+        },
+      );
+      return sha256(stdout) === digest ? stdout : null;
+    },
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
 
 /**
  * The registered bytes of a check this worker is offered and that runs on the server's snapshot,
@@ -314,7 +312,7 @@ const committedRevision = (workspace: Workspace, script: string, digest: string)
       const git = async (...args: string[]) =>
         (
           await exec(
-            "git",
+            resolveGit([workspace.workspacePath]),
             ["--no-replace-objects", "--literal-pathspecs", "-c", "core.fsmonitor=false", ...args],
             {
               cwd: workspace.workspacePath,
@@ -322,13 +320,7 @@ const committedRevision = (workspace: Workspace, script: string, digest: string)
               timeout: 10_000,
               encoding: "buffer",
               maxBuffer: 4 * 1024 * 1024,
-              env: {
-                PATH: process.env.PATH,
-                GIT_CONFIG_NOSYSTEM: "1",
-                GIT_CONFIG_GLOBAL: "/dev/null",
-                GIT_OPTIONAL_LOCKS: "0",
-                GIT_TERMINAL_PROMPT: "0",
-              },
+              env: offlineGit,
             },
           )
         ).stdout;

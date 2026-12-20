@@ -1045,6 +1045,9 @@ it("names a missing Node or Git prerequisite and how to fix it", async (t) => {
   const env = { PATH: root, HOME: root };
   await expect(requireGit(env)).rejects.toThrow("Git is not");
   if (NodePath.sep === "/") {
+    const relative = NodePath.relative(NodeOS.tmpdir(), root);
+    await NodeFSP.writeFile(NodePath.join(root, "git"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await expect(requireGit({ ...env, PATH: relative })).rejects.toThrow("Git is not");
     // macOS ships a git shim that fails until the command line tools are installed.
     await NodeFSP.writeFile(NodePath.join(root, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     await expect(requireGit(env)).rejects.toThrow("run the same command again");

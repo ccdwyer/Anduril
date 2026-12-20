@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Hashes a script in the project checkout before registering it.
+import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -23,11 +24,7 @@ import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWor
 import { putRoute, removeRoute } from "./CheckRoutes.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const gitEnvironment = () => ({
-  PATH: process.env.PATH,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_OPTIONAL_LOCKS: "0",
-});
+
 const refuse = (message: string) => new FactoryFleetError({ reason: "invalid_input", message });
 const storeFailure = () =>
   new FactoryFleetError({ reason: "store", message: "The registered checks could not be read." });
@@ -45,7 +42,7 @@ const committedScript = (repository: string, scriptRelPath: string) =>
       if ((stats.mode & 0o111) === 0) return { problem: "not_executable" as const, file };
       const bytes = await NodeFSP.readFile(file);
       const committed = await exec(
-        "git",
+        resolveGit([root]),
         [
           "--no-replace-objects",
           "-c",
@@ -59,7 +56,7 @@ const committedScript = (repository: string, scriptRelPath: string) =>
           encoding: "buffer",
           maxBuffer: 16 * 1024 * 1024,
           timeout: 10_000,
-          env: gitEnvironment(),
+          env: gitEnvironment,
         },
       ).then(
         ({ stdout }) => stdout,
@@ -139,11 +136,11 @@ export const listCheckScripts = Effect.fn("TrustedChecks.listScripts")(function*
   if (!binding?.repoPath || binding.requiresConfirmation) return [];
   const listed = yield* Effect.tryPromise({
     try: () =>
-      exec("git", ["--no-replace-objects", "ls-files", "-s", "-z"], {
+      exec(resolveGit([binding.repoPath!]), ["--no-replace-objects", "ls-files", "-s", "-z"], {
         cwd: binding.repoPath,
         maxBuffer: 32 * 1024 * 1024,
         timeout: 10_000,
-        env: gitEnvironment(),
+        env: gitEnvironment,
       }),
     catch: () => refuse("The project checkout could not be read."),
   });

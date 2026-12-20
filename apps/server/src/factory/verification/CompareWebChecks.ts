@@ -54,6 +54,7 @@ export const compareWebChecks = Effect.fn("CompareWebChecks.run")(function* (
       target.hash = route.hash;
       const session = yield* Effect.acquireRelease(
         makePlaywrightWebBrowserDriver().openSession({
+          projectRoots: [input.repo, dir],
           driver: preset.browserDriver ?? "chromium",
           headless: preset.headless ?? true,
           timeoutMs: preset.timeoutMs ?? 30_000,

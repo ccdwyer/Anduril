@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Checks out the head being verified with real git and digests it.
+import { resolveGit, toolLookup, fetchEnvironment } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -114,22 +115,32 @@ interface GitResult {
 }
 
 /** A fetch needs the user's own git setup (remotes, credentials), unlike local reads. */
-const fetchGit = (cwd: string, args: ReadonlyArray<string>): Effect.Effect<GitResult> =>
-  Effect.callback((resume) => {
-    const child = NodeChildProcess.execFile(
-      "git",
-      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
-      {
-        cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-        timeout: 120_000,
-        encoding: "utf8",
-      },
-      (error, stdout) =>
-        resume(Effect.succeed({ stdout, code: error === null ? 0 : (error.code as number) || 1 })),
-    );
-    return Effect.sync(() => child.kill());
-  });
+const fetchGit = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+): Effect.Effect<GitResult, VerifyHeadError> =>
+  toolLookup(() => ({ gitPath: resolveGit([cwd]), env: fetchEnvironment(cwd) })).pipe(
+    Effect.mapError((message) => new VerifyHeadError({ reason: "unavailable", message })),
+    Effect.flatMap(({ gitPath, env }) =>
+      Effect.callback<GitResult>((resume) => {
+        const child = NodeChildProcess.execFile(
+          gitPath,
+          ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+          {
+            cwd,
+            env,
+            timeout: 120_000,
+            encoding: "utf8",
+          },
+          (error, stdout) =>
+            resume(
+              Effect.succeed({ stdout, code: error === null ? 0 : (error.code as number) || 1 }),
+            ),
+        );
+        return Effect.sync(() => child.kill());
+      }),
+    ),
+  );
 
 const gitLine = (cwd: string, args: ReadonlyArray<string>) =>
   runGit(cwd, args).pipe(
@@ -232,6 +243,9 @@ const resolveHead = Effect.fn("VerifyHead.resolveHead")(function* (
     /[\s\0~^:?*[\\]/.test(trimmed.replace(/^pr:/i, ""))
   )
     return yield* fail("invalid_input", `"${ref}" is not a commit, branch or pr:N reference.`);
+  yield* toolLookup(() => resolveGit([repoPath])).pipe(
+    Effect.mapError((message) => new VerifyHeadError({ reason: "unavailable", message })),
+  );
   const pr = PULL_REQUEST_REF.exec(trimmed);
   if (pr) return yield* resolvePullRequest(repoPath, pr[1]!);
   const base = baseBranch ?? null;

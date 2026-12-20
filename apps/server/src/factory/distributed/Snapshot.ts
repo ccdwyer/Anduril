@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Build a bounded snapshot from a committed Git tree.
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
-import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AgentTurnTransportError } from "../execution/ProviderMeteredDispatcher.ts";
@@ -14,7 +14,7 @@ export const packRevision = (cwd: string, revision: string) =>
       const git = (args: string[], input?: string) =>
         new Promise<Buffer>((resolve, reject) => {
           const child = NodeChildProcess.execFile(
-            "git",
+            resolveGit([cwd]),
             ["--no-replace-objects", ...args],
             {
               cwd,
@@ -22,13 +22,7 @@ export const packRevision = (cwd: string, revision: string) =>
               timeout: 30000,
               maxBuffer: maximum,
               encoding: "buffer",
-              env: {
-                PATH: process.env.PATH,
-                GIT_CONFIG_GLOBAL: NodeOS.devNull,
-                GIT_CONFIG_NOSYSTEM: "1",
-                GIT_NO_LAZY_FETCH: "1",
-                GIT_TERMINAL_PROMPT: "0",
-              },
+              env: gitEnvironment,
             },
             (error, out) => (error ? reject(error) : resolve(out)),
           );

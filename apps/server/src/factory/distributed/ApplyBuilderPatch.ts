@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Isolated Git index and atomic branch compare-and-swap for leased worktrees.
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -86,7 +87,7 @@ export const applyBuilderPatch = (
         (extra: NodeJS.ProcessEnv) =>
         (...args: string[]) =>
           exec(
-            "git",
+            resolveGit([cwd]),
             [
               "--no-replace-objects",
               "-c",
@@ -103,13 +104,8 @@ export const applyBuilderPatch = (
               timeout: 15000,
               maxBuffer: 1024 * 1024,
               env: {
-                PATH: process.env.PATH,
-                GIT_CONFIG_GLOBAL: NodeOS.devNull,
-                GIT_CONFIG_NOSYSTEM: "1",
-                GIT_OPTIONAL_LOCKS: "0",
-                GIT_TERMINAL_PROMPT: "0",
+                ...gitEnvironment,
                 GIT_ALLOW_PROTOCOL: "",
-                GIT_NO_LAZY_FETCH: "1",
                 GIT_AUTHOR_NAME: "Factory builder",
                 GIT_AUTHOR_EMAIL: "builder@factory.invalid",
                 GIT_COMMITTER_NAME: "Factory builder",

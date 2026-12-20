@@ -144,7 +144,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     const { web, disabledBy, choice } = yield* computerCheckTargets(sql, project);
     const problem = web
       ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
-      : (choice === "phone" || choice === "other") && !(yield* Effect.promise(isolationAvailable))
+      : (choice === "phone" || choice === "other") &&
+          !(yield* Effect.promise(() => isolationAvailable(project.workspaceRoot)))
         ? isolationProblem
         : undefined;
     const actor = web
@@ -176,7 +177,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       ...webToolStatus(problem),
       ...(web
         ? {
-            browserReady: cmd.action === "install-browser" || (yield* checkWebBrowser()),
+            browserReady:
+              cmd.action === "install-browser" || (yield* checkWebBrowser(project.workspaceRoot)),
             canInstallBrowser,
           }
         : {}),

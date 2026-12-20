@@ -11,18 +11,20 @@ import { makePlaywrightWebBrowserDriver } from "../factory/plugins/verifiers/web
 import { projectExecutable } from "./ComputerTools.ts";
 import { ProcessRunner } from "../processRunner.ts";
 
-const probe = Effect.suspend(() =>
-  Effect.acquireUseRelease(
-    makePlaywrightWebBrowserDriver().openSession({
-      headless: true,
-      driver: "playwright",
-      targetUrl: "http://127.0.0.1/",
-      timeoutMs: 10_000,
-    }),
-    () => Effect.succeed(true),
-    (session) => session.close(),
-  ).pipe(Effect.orElseSucceed(() => false)),
-);
+const probe = (repo?: string) =>
+  Effect.suspend(() =>
+    Effect.acquireUseRelease(
+      makePlaywrightWebBrowserDriver().openSession({
+        projectRoots: repo ? [repo] : [],
+        headless: true,
+        driver: "playwright",
+        targetUrl: "http://127.0.0.1/",
+        timeoutMs: 10_000,
+      }),
+      () => Effect.succeed(true),
+      (session) => session.close(),
+    ).pipe(Effect.orElseSucceed(() => false)),
+  );
 
 export function makeBrowserChecks(launch: Effect.Effect<boolean>) {
   let last: { ready: boolean; expires: number } | undefined;
@@ -58,30 +60,37 @@ export function makeBrowserChecks(launch: Effect.Effect<boolean>) {
   return { fresh, board };
 }
 
-const checks = new WeakMap<ServerConfig["Service"], ReturnType<typeof makeBrowserChecks>>();
-const serverChecks = Effect.gen(function* () {
+const checks = new WeakMap<
+  ServerConfig["Service"],
+  Map<string, ReturnType<typeof makeBrowserChecks>>
+>();
+const serverChecks = Effect.fn("WebCheckBrowser.serverChecks")(function* (repo?: string) {
   const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-  if (!config) return makeBrowserChecks(probe);
-  let server = checks.get(config);
+  if (!config) return makeBrowserChecks(probe(repo));
+  const byRepo = checks.get(config) ?? new Map<string, ReturnType<typeof makeBrowserChecks>>();
+  checks.set(config, byRepo);
+  const key = repo ?? "";
+  let server = byRepo.get(key);
   if (!server) {
-    server = makeBrowserChecks(probe);
-    checks.set(config, server);
+    server = makeBrowserChecks(probe(repo));
+    if (byRepo.size >= 64) byRepo.delete(byRepo.keys().next().value!);
+    byRepo.set(key, server);
   }
   return server;
 });
 
-export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* () {
-  return yield* (yield* serverChecks).fresh;
+export const checkWebBrowser = Effect.fn("WebCheckBrowser.check")(function* (repo?: string) {
+  return yield* (yield* serverChecks(repo)).fresh;
 });
 
 export const makeBoardBrowserCheck = Effect.gen(function* () {
   const scope = yield* Effect.scope;
-  return (yield* serverChecks).board(scope);
+  return (repo?: string) => Effect.flatMap(serverChecks(repo), (checks) => checks.board(scope));
 });
 
 export const installWebBrowser = Effect.fn("WebCheckBrowser.install")(
   function* (workspaceRoot: string) {
-    if (yield* checkWebBrowser()) return true;
+    if (yield* checkWebBrowser(workspaceRoot)) return true;
     const runner = yield* ProcessRunner;
     const cli = yield* Effect.try({
       try: () =>
@@ -103,7 +112,7 @@ export const installWebBrowser = Effect.fn("WebCheckBrowser.install")(
       timeout: "10 minutes",
       maxOutputBytes: 1024 * 1024,
     });
-    return result.code === 0 && !result.timedOut && (yield* checkWebBrowser());
+    return result.code === 0 && !result.timedOut && (yield* checkWebBrowser(workspaceRoot));
   },
   Effect.orElseSucceed(() => false),
 );

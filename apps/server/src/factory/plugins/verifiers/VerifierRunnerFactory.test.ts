@@ -1320,8 +1320,7 @@ it.effect(
       const posix = (yield* HostProcess.Platform) !== "win32";
       if (posix) {
         // A disposable npm stand-in exercises the two process boundaries without a registry.
-        const bin = NodePath.join(tmpRoot, "tools");
-        NodeFS.mkdirSync(bin);
+        const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "web-tools-"));
         NodeFS.writeFileSync(
           NodePath.join(bin, "npm"),
           [
@@ -1362,6 +1361,7 @@ it.effect(
           }
         } finally {
           vi.unstubAllEnvs();
+          NodeFS.rmSync(bin, { recursive: true, force: true });
         }
       }
       const verifiedCount = posix ? 2 : 1;
@@ -3332,6 +3332,50 @@ it("isolates candidate files, network and children while allowing an explicit re
       for (const pid of children) assert.throws(() => process.kill(pid, 0), /ESRCH/);
   } finally {
     listener.close();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps the launcher and named tools outside writable verification folders", () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tool-roots-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const home = NodePath.join(root, "home");
+  const bin = NodePath.join(root, "bin");
+  const alias = NodePath.join(root, "alias");
+  const local = NodePath.join(checkout, "node_modules", ".bin");
+  try {
+    for (const dir of [home, bin, local]) NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.symlinkSync(home, alias);
+    for (const dir of [home, local]) {
+      for (const name of ["node", "marker-tool"]) {
+        NodeFS.writeFileSync(NodePath.join(dir, name), "marker", { mode: 0o755 });
+      }
+    }
+    NodeFS.symlinkSync(NodePath.join(home, "marker-tool"), NodePath.join(bin, "marker-tool"));
+    const input = {
+      checkout,
+      cwd: checkout,
+      binary: "marker-tool",
+      args: [],
+      env: {
+        HOME: home,
+        TMPDIR: home,
+        PATH: [local, alias, bin, process.env.PATH].join(NodePath.delimiter),
+        NODE_OPTIONS: "--trace-warnings",
+      },
+    };
+    assert.match(JSON.stringify(Isolation.isolatedCommand(input)), /marker-tool could not start/);
+    NodeFS.unlinkSync(NodePath.join(bin, "marker-tool"));
+    NodeFS.writeFileSync(NodePath.join(bin, "marker-tool"), "host marker", { mode: 0o755 });
+    const command = Isolation.isolatedCommand(input);
+    if ("problem" in command) assert.fail(command.problem);
+    assert.strictEqual(command.args.at(-1), NodePath.join(bin, "marker-tool"));
+    assert.notInclude(command.env.PATH, local);
+    assert.notInclude(command.env.PATH, alias);
+    assert.notProperty(command.env, "NODE_OPTIONS");
+  } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });

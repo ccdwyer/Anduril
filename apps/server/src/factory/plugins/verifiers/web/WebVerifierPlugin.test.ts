@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- Uses node:crypto/fs/http/os/path and fetch for deterministic test fixtures and loopback server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -411,21 +412,49 @@ it.effect(
 it.effect("only tries an installed desktop browser for a missing, unpinned Chromium", () =>
   Effect.gen(function* () {
     const desktop = { ...(yield* ServerConfig), mode: "desktop" as const };
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browser-marker-"));
     const open = makePlaywrightWebBrowserDriver().openSession({
+      projectRoots: [root],
       driver: "chromium",
       targetUrl: "http://127.0.0.1:4173",
       headless: true,
       timeoutMs: 15_000,
     });
+    const { registry } = NodeModule.createRequire(import.meta.url)(
+      "playwright-core/lib/coreBundle",
+    ) as {
+      registry: { registry: { findExecutable(name: string): { executablePath(): string } } };
+    };
+    using lookup = vi.spyOn(registry.registry, "findExecutable");
+    lookup.mockImplementation(() => ({ executablePath: () => process.execPath }));
     using launch = vi.spyOn(chromium, "launch");
+    try {
+      NodeFS.mkdirSync(NodePath.join(root, ".git"));
+      const marker = NodePath.join(root, "browser");
+      NodeFS.writeFileSync(marker, "marker", { mode: 0o755 });
+      lookup.mockReturnValueOnce({ executablePath: () => marker });
+      const blocked = yield* Effect.flip(open).pipe(Effect.provideService(ServerConfig, desktop));
+      assert.include(blocked.message, "outside the project");
+      assert.strictEqual(launch.mock.calls.length, 0);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
     const missing = new Error("browserType.launch: Executable doesn't exist at /browser");
     launch.mockRejectedValue(missing);
     yield* Effect.flip(open);
     yield* Effect.flip(open).pipe(
       Effect.provideService(ServerConfig, desktop),
-      Effect.provideService(HostProcess.Environment, { PLAYWRIGHT_BROWSERS_PATH: "/pinned" }),
+      Effect.provideService(HostProcess.Environment, {
+        PLAYWRIGHT_BROWSERS_PATH: "/pinned",
+        NODE_OPTIONS: "--trace-warnings",
+      }),
     );
     assert.strictEqual(launch.mock.calls.length, 2);
+    assert.notProperty(launch.mock.calls[1]?.[0]?.env, "NODE_OPTIONS");
+    assert.strictEqual(
+      launch.mock.calls[0]?.[0]?.executablePath,
+      NodeFS.realpathSync(process.execPath),
+    );
 
     launch.mockClear();
     launch.mockRejectedValueOnce(missing).mockRejectedValueOnce(new Error("Sandbox failed"));

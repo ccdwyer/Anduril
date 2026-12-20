@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to verify digests and spawn non-shell trusted actions.
+import { scriptPath, toolLookup } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -207,11 +208,12 @@ const resolveVerifiedExecutable = (input: {
   });
 
 const buildScrubbedEnv = (
+  workspace: string,
   realCwd: string,
   metadata?: Readonly<Record<string, string>>,
 ): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    PATH: scriptPath(workspace),
     HOME: realCwd,
     TMPDIR: process.env.TMPDIR ?? "/tmp",
     LANG: "C",
@@ -391,7 +393,7 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
       }
 
       // 2. Verify executable realpath containment & on-disk SHA-256 directly before spawn
-      const { realScriptPath, realCwd } = yield* resolveVerifiedExecutable({
+      const { realWorkspaceRoot, realScriptPath, realCwd } = yield* resolveVerifiedExecutable({
         workspaceRoot: input.workspaceRoot,
         scriptRelPath: descriptor.scriptRelPath,
         expectedSha256: descriptor.contentSha256,
@@ -399,11 +401,17 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
       });
 
       const timeoutMs = Math.max(50, input.timeoutMs ?? defaultTimeoutMs);
-      const env = buildScrubbedEnv(realCwd, {
-        ...input.envMetadata,
-        FACTORY_ACTION_ID: descriptor.actionId,
-        FACTORY_ACTION_VERSION: String(descriptor.version),
-      });
+      const env = yield* toolLookup(() =>
+        buildScrubbedEnv(realWorkspaceRoot, realCwd, {
+          ...input.envMetadata,
+          FACTORY_ACTION_ID: descriptor.actionId,
+          FACTORY_ACTION_VERSION: String(descriptor.version),
+        }),
+      ).pipe(
+        Effect.mapError(
+          (message) => new TrustedScriptExecutionError({ reason: "verification_failed", message }),
+        ),
+      );
 
       if (input.beforeLaunch) yield* input.beforeLaunch;
       const run = yield* spawnVerifiedScript({

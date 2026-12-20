@@ -1,7 +1,10 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Distinguish a missing browser from an unsafe installation before desktop fallback.
+import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTP/HTTPS DOM probe adapter for http:// and https:// preview targets.
 import * as NodeHttp from "node:http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTPS DOM probe adapter for https:// preview targets.
 import * as NodeHttps from "node:https";
+import { installedTool, hostToolEnvironment } from "../../../verification/TrustedTools.ts";
 import * as NodeModule from "node:module";
 
 import {
@@ -119,6 +122,7 @@ export interface WebBrowserSession {
 }
 
 export interface OpenWebBrowserSessionInput {
+  readonly projectRoots?: readonly string[];
   readonly driver: "chromium" | "playwright" | "argent";
   readonly headless: boolean;
   readonly targetUrl: string;
@@ -1448,17 +1452,37 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
       env.npm_package_config_playwright_browsers_path;
     const browser = yield* Effect.tryPromise({
       try: async () => {
-        const pw = NodeModule.createRequire(import.meta.url)(
-          "playwright-core",
-        ) as typeof import("playwright-core");
+        const load = NodeModule.createRequire(import.meta.url);
+        const pw = load("playwright-core") as typeof import("playwright-core");
+        // chromium.executablePath() names full Chromium even on shell-only installations.
+        const { registry } = load("playwright-core/lib/coreBundle") as {
+          registry: {
+            registry: { findExecutable(name: string): { executablePath(): string | undefined } };
+          };
+        };
+        const browserExecutable = (name: string) => {
+          const path = registry.registry.findExecutable(name).executablePath();
+          if (!path) return undefined;
+          if (!NodeFS.existsSync(path))
+            throw new Error(
+              "browserType.launch: Executable doesn't exist at the installed location",
+            );
+          return installedTool(path, input.projectRoots);
+        };
         // timeoutMs bounds the page under test. A cold Chromium start on a busy host can
         // take longer than a short page timeout, and blocking then would blame no real fault.
         const options = {
+          env: hostToolEnvironment(env, input.projectRoots),
           headless: input.headless,
           timeout: Math.max(input.timeoutMs, CHROMIUM_LAUNCH_TIMEOUT_MS),
         };
         try {
-          return await pw.chromium.launch(options);
+          const executablePath = browserExecutable(
+            input.headless ? "chromium-headless-shell" : "chromium",
+          );
+          if (!executablePath)
+            throw new Error("Install Chromium outside the project to run this check.");
+          return await pw.chromium.launch({ ...options, executablePath });
         } catch (cause) {
           // Desktop ships Playwright without its browser. Never retry a sandbox or policy failure.
           if (
@@ -1471,7 +1495,14 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
         }
         for (const channel of ["chrome", "msedge"]) {
           try {
-            return await pw.chromium.launch({ ...options, channel, chromiumSandbox: true });
+            const executablePath = browserExecutable(channel);
+            if (!executablePath) continue;
+            return await pw.chromium.launch({
+              ...options,
+              executablePath,
+              channel,
+              chromiumSandbox: true,
+            });
           } catch (cause) {
             if (
               !(cause instanceof Error) ||
@@ -1487,7 +1518,13 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
       catch: (cause) =>
         new WebBrowserDriverError({
           reason: "launch_failed",
-          message: `Failed to launch Chromium via playwright-core: ${String(cause)}`,
+          message:
+            cause instanceof Error &&
+            cause.message.startsWith("browserType.launch: Executable doesn't exist at ")
+              ? "Install Chromium outside the project to run this check."
+              : cause instanceof Error && cause.message.startsWith("Install ")
+                ? cause.message
+                : `Failed to launch Chromium via playwright-core: ${String(cause)}`,
         }),
     });
     if (!browser)

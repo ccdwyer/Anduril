@@ -1,3 +1,4 @@
+import { scriptPath } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Executes optional project-supplied account setup script configured in preset.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves realpath for repository containment check on account setup scripts.
@@ -63,6 +64,7 @@ export interface PrepareWebAccountInput {
   readonly config: VerifierAccountProviderConfig;
   readonly login: VerifierLoginConfig;
   readonly repoPath: string;
+  readonly originalRepo?: string | undefined;
   readonly secrets?: Readonly<Record<string, string>>;
 }
 
@@ -202,16 +204,17 @@ const runExecFile = (
   command: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  original: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
   secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const safePath = process.env["PATH"] ?? "/usr/bin:/bin";
+    const safePath = scriptPath(cwd, original);
     NodeChildProcess.execFile(
       command,
       [...args],
-      { cwd, env: { PATH: safePath, ...env }, timeout: timeoutMs },
+      { cwd, env: { ...env, PATH: safePath }, timeout: timeoutMs },
       (error, stdout, stderr) => {
         if (error !== null) {
           const redactedStderr = stderr ? redactSensitiveText(stderr.trim(), secrets) : "";
@@ -308,6 +311,7 @@ export const makeLiveWebAccountProvider = (): WebAccountProvider["Service"] => (
             resolvedCommand,
             scriptConfig.args ?? [],
             input.repoPath,
+            input.originalRepo ?? input.repoPath,
             secretEnv,
             scriptConfig.timeoutMs ?? 15_000,
             input.secrets,

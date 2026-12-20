@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads git HEAD, computes SHA-256 digests, and serves immutable candidate build directories on loopback.
-import * as NodeOS from "node:os";
+import { resolveGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -88,6 +88,7 @@ export class WebTargetInspector extends Context.Service<
   {
     readonly inspectTarget: (input: {
       readonly repoPath: string;
+      readonly originalRepo?: string | undefined;
       readonly preset: WebVerifierPresetConfig;
       readonly buildDir?: string;
     }) => Effect.Effect<WebTargetIdentity, WebVerifierError>;
@@ -533,20 +534,15 @@ export const serveCandidateBuildDir: (
   };
 });
 
-const execGitRevParseHead = (repoPath: string): Promise<string> =>
+const execGitRevParseHead = (repoPath: string, original = repoPath): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      "git",
+      resolveGit([repoPath, original]),
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
       {
         cwd: repoPath,
         timeout: 10_000,
-        env: {
-          PATH: process.env.PATH,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: NodeOS.devNull,
-          GIT_NO_REPLACE_OBJECTS: "1",
-        },
+        env: gitEnvironment,
       },
       (error, stdout, stderr) => {
         if (error !== null) {
@@ -564,10 +560,11 @@ export const computeDirectoryBuildId = async (repoPath: string): Promise<string 
 export const layerLiveWebTargetInspector = Layer.succeed(WebTargetInspector, {
   inspectTarget: Effect.fn("WebTargetInspector.live.inspectTarget")(function* ({
     repoPath,
+    originalRepo,
     buildDir,
   }) {
     const headRevision = yield* Effect.tryPromise({
-      try: () => execGitRevParseHead(repoPath),
+      try: () => execGitRevParseHead(repoPath, originalRepo),
       catch: (cause) =>
         new WebVerifierError({
           reason: "target_inspection_failed",
@@ -875,6 +872,7 @@ const evaluateWebMarkDispositions: WebMarkEvaluator = (marks, observation, crite
 };
 
 export interface VerifyWebRunInput extends VerifierRunInput {
+  readonly originalRepo?: string;
   readonly secrets?: Readonly<Record<string, string>>;
   readonly evaluator?: WebCriterionEvaluator;
   /** Optional immutable candidate build directory to verify digest & serve on an ephemeral loopback port. */
@@ -1010,6 +1008,7 @@ const make = Effect.gen(function* () {
     // 1. Verify target git headRevision & buildId match requested head before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
       repoPath: input.repoPath,
+      originalRepo: input.originalRepo,
       preset,
       ...(input.candidateBuildDir ? { buildDir: input.candidateBuildDir } : {}),
     });
@@ -1040,6 +1039,7 @@ const make = Effect.gen(function* () {
         config: preset.accountProvider,
         login: preset.login,
         repoPath: input.repoPath,
+        originalRepo: input.originalRepo,
         ...(input.secrets !== undefined ? { secrets: input.secrets } : {}),
       }),
     );
@@ -1094,6 +1094,7 @@ const make = Effect.gen(function* () {
         // 3. Open browser session (supports http:// and https://; launch failure -> blocked).
         const sessionExit = yield* Effect.result(
           browserDriver.openSession({
+            projectRoots: [input.repoPath, input.originalRepo ?? input.repoPath],
             driver: preset.browserDriver ?? "chromium",
             headless: preset.headless ?? true,
             targetUrl: effectiveTargetUrl,
