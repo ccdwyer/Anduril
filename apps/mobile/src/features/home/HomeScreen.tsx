@@ -1,3 +1,4 @@
+import { FactoryInboxEntry } from "../factory/FactoryInbox";
 import { CatalogRecovery } from "../connection/CatalogRecovery";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
@@ -1003,6 +1004,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
+      {!hasSearchQuery && !selectionMode ? <FactoryInboxEntry /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

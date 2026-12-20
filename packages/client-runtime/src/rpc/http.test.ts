@@ -16,6 +16,20 @@ const metadataClient = (httpClient: HttpClient.HttpClient, httpBaseUrl: string) 
   );
 
 describe("environment HTTP API clients", () => {
+  it.effect("signs and requests the same proof path on the selected server", () =>
+    Effect.gen(function* () {
+      const origin = "https://selected.test";
+      const params = { artifactId: "build:step" };
+      const signed = makeEnvironmentHttpApiUrlBuilder(origin).factoryMedia.proof({ params });
+      const requested: string[] = [];
+      const client = yield* makeEnvironmentHttpApiGroupClient(origin, "factoryMedia").pipe(
+        Effect.provideService(HttpClient.HttpClient, recordingClient(requested)),
+      );
+      yield* Effect.ignore(client.proof({ params, headers: {}, responseMode: "response-only" }));
+      expect(requested).toEqual([signed]);
+      expect(signed).toBe(origin + "/api/factory/evidence/build%3Astep/content");
+    }),
+  );
   it.effect("are reused per HTTP client and origin, and send through their own", () =>
     Effect.gen(function* () {
       const toFirst: Array<string> = [];
