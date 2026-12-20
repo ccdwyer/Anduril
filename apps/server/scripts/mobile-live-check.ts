@@ -69,7 +69,7 @@ const USAGE = `Usage: node apps/server/scripts/mobile-live-check.ts [options]
                                 build itself. Nothing is created or deleted
   --scenario <id>               run only this scenario (repeatable): ${SCENARIOS.map((s) => s.id).join(", ")}
   --wda <path>                  WebDriverAgent: packages/webdriveragent in an appium-ios checkout (required for iOS)
-  --tool-cache <dir>            build and tool downloads kept between runs (default: a folder in the temp dir)
+  --tool-cache <dir>            finished apps and verified public Gradle downloads (default: a folder in the temp dir)
   --out <dir>                   where results go (default artifacts/mobile-live-check/<time>)
   --android-image <id>          sdkmanager image id; default: the newest installed one for this CPU
   --ios-device-type <name>      simulator device type (default "iPhone 17 Pro")
