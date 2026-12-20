@@ -256,10 +256,30 @@ esac
     const profilePath = NodePath.join(home, ".anduril-workers", profile + ".json");
     const settings = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
     const running = await configuration(settings);
+    const live = NodeChildProcess.spawn(
+      process.execPath,
+      [NodePath.join(import.meta.dirname, "worker.mjs"), "--start", profile],
+      { env: { HOME: home, PATH: home + ":/usr/bin:/bin" } },
+    );
+    const stopped = new Promise((resolve) => live.once("close", resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        live.once("exit", () => reject(new Error("Builder exited before checking in")));
+        live.stdout.on("data", (data) => {
+          if (data.toString().includes("Check-in confirmed")) resolve();
+        });
+      });
+      await expect(run("--repair-builder", profile)).rejects.toThrow("Ctrl+C");
+    } finally {
+      live.kill();
+      await stopped;
+    }
     const updated = fake + "# update\n";
     await NodeFSP.writeFile(NodePath.join(home, "codex"), updated);
     await once(running, signal());
     expect(reports.at(-1)[0]).toBe("setup");
+    await run("--repair-builder", profile);
+    expect(reports.at(-1)[0]).toBe("snapshot");
     await run("--setup", setup, "--builder", "demo-model");
     expect(reports.at(-1)[0]).toBe("snapshot");
     expect(reports.at(-1)[1].actions[0].contentSha256).toBe(hash(updated));

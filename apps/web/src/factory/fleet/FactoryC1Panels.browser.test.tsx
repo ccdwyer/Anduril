@@ -304,10 +304,12 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
           "os.macos, xcode.build",
         );
       } else {
-        await userEvent.click(screen.getByText("Distributed checks only"));
+        await userEvent.click(screen.getByText("Dedicated to builds or checks"));
       }
       expect(hint.query()).toBeNull();
-      expect(add.element().textContent).toBe("Copy setup command");
+      expect(add.element().textContent).toBe(
+        "capabilities" in setup ? "Copy checks-only command" : "Copy setup command",
+      );
     } finally {
       fixture.checkSetup = undefined;
     }
@@ -538,7 +540,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panel());
       expect(screen.getByTestId("worker-check-setup").query()).toBeNull();
       expect(screen.getByTestId("enroll-submit-button").element().textContent).toBe(
-        "Copy setup command",
+        "Copy checks-only command",
       );
       await userEvent.selectOptions(
         screen.getByTestId("route-check-select"),

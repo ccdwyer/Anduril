@@ -1202,6 +1202,7 @@ async function retireWorker(config) {
   const removals = [
     NodeFSP.rm(file, { force: true }).then(() => verifyAbsent(file)),
     NodeFSP.rm(file + ".repair", { force: true }),
+    NodeFSP.rm(file + ".running", { force: true }),
     wipeAbandonedCheckouts(config),
   ];
   if (config.generated) {
@@ -1795,6 +1796,7 @@ async function workerProfile(args, env, signal, options = {}) {
     if (scratch) await removeOwnedTree(scratch);
     await NodeFSP.rm(file, { force: true });
     await NodeFSP.rm(file + ".repair", { force: true });
+    await NodeFSP.rm(file + ".running", { force: true });
     await NodeFSP.rm(NodePath.join(directory, value + ".log"), { force: true });
     await removeUnusedPrograms(directory);
     console.log(
@@ -1861,6 +1863,7 @@ async function workerProfile(args, env, signal, options = {}) {
             JSON.stringify([settings.FACTORY_COORDINATOR_URL, settings.FACTORY_WORKER_ID]),
           ).slice(0, 24) === value,
       );
+      if (options.foreground) await requireStoppedBuilder(file);
       await installBuilder(file, settings.projectId, model, signal);
       return finishSetup(await startProfile(settings, file, signal), {
         ...options,
@@ -2114,6 +2117,21 @@ function leaderIdentity(pid) {
   return hash(start).slice(0, 24);
 }
 
+// A foreground repair starts another poller. The old one would keep reporting the old pin.
+async function requireStoppedBuilder(file) {
+  try {
+    const { pid, identity } = JSON.parse(await NodeFSP.readFile(file + ".running", "utf8"));
+    requireValid(Number.isSafeInteger(pid) && pid > 1);
+    process.kill(pid, 0);
+    if (leaderIdentity(pid) === identity)
+      throw new SetupFailure(
+        "Wait for any build to finish. Press Ctrl+C in the terminal running this worker, then run this repair command again.",
+      );
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+  }
+}
+
 function groupMayRemain(pid, identity) {
   try {
     process.kill(-pid, 0);
@@ -2193,6 +2211,11 @@ async function main() {
   });
   if (!config) return;
   if (!windows) config.guard = await groupGuard(config);
+  if (config.repairProfile && !single)
+    await savePrivate(config.profile + ".running", {
+      pid: process.pid,
+      identity: leaderIdentity(process.pid),
+    });
   let confirmed = false;
   const onCheckIn = () => {
     if (confirmed || !config.profile) return;
