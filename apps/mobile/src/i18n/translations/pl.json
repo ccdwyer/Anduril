@@ -15940,6 +15940,16 @@
   "b1054053fffc7043": "Stan zdalny niepotwierdzony",
   "fad06dc39bd4844c": "Wycofanie wymaga uwagi",
   "0e7cdc18a4ce6591": "Przed ponowną próbą poproś operatora o sprawdzenie gałęzi docelowej i wyniku wycofania.",
+  "466a10fa983c9093": [
+    "Kompilacja rozpocznie się automatycznie po zakończeniu kompilacji „",
+    ["title"],
+    "” w tym projekcie."
+  ],
+  "f9c559725ab54480": [
+    "Na tym komputerze trwają ",
+    ["count"],
+    " kompilacje, więc ta rozpocznie się automatycznie po zakończeniu jednej z nich."
+  ],
   "0347f2bc84664da0": "Limit członka zespołu",
   "9928aa240bc43636": "Budżet projektu",
   "d941bf007666c0ed": "Limit zlecenia",

@@ -509,6 +509,13 @@ export function runProgress(
 export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
   operation?.reverify === "proof_lost" || operation?.reverify === "settings_changed";
 
+export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: Translate) {
+  if (!wait) return null;
+  if ("building" in wait)
+    return gt`This starts automatically when “${{ title: wait.building }}” finishes building in this project.`;
+  return gt`This computer is running ${{ count: wait.running }} builds, so this starts automatically when one finishes.`;
+}
+
 export function statusText(
   ticket: Ticket,
   gt: Translate,
@@ -520,7 +527,7 @@ export function statusText(
     case "unknown":
       return gt`Status unavailable`;
     case "queued":
-      return gt`Awaiting dispatch`;
+      return queueWaitText(ticket.operation?.queueWait, gt) ?? gt`Awaiting dispatch`;
     case "deferred": {
       const untilMs = ticket.operation?.deferral?.untilMs;
       return untilMs == null

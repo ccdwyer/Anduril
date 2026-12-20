@@ -400,6 +400,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
       Layer.mergeAll(
         layerIntakeStore,
         layerManualPmPush,
+        layerIntakeOutboxWorker,
         layerIntakePoller,
         layerProjectRoles,
         forwardAmbientWorkflowBridge,
@@ -489,7 +490,10 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
                 Effect.repeat(Schedule.spaced(1000)),
               ),
             );
-          yield* Effect.forkScoped(outboxLoop);
+          // Each loop can pick up new arrivals while the others await long provider turns.
+          for (let slot = 0; slot < IntakeOutboxWorker.MAX_PARALLEL_BUILDS; slot++) {
+            yield* Effect.forkScoped(outboxLoop);
+          }
           yield* Effect.forkScoped(pollLoop);
         }),
       ).pipe(

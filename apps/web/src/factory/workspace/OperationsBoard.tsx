@@ -959,8 +959,12 @@ function ProjectBoard({
           {item.redactedSummary || item.incidentKey}
         </span>
         <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
-          <span className={`size-1.5 shrink-0 rounded-full ${dot[lane]}`} />
-          <span className="min-w-0 wrap-anywhere">{statusText(ticket, gt, knownName(name))}</span>
+          <span className="min-w-0 wrap-anywhere">
+            <span
+              className={`mr-1.5 inline-block size-1.5 rounded-full align-middle ${dot[lane]}`}
+            />
+            {statusText(ticket, gt, knownName(name))}
+          </span>
           {(op?.pendingCharges ?? 0) > 0 && <span>{gt`Budget charge pending`}</span>}
           {prNumber ? (
             <span className="inline-flex items-center gap-1">

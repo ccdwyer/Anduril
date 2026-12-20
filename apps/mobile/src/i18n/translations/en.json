@@ -14577,6 +14577,16 @@
   "b1054053fffc7043": "Remote state unconfirmed",
   "fad06dc39bd4844c": "Rollback needs attention",
   "0e7cdc18a4ce6591": "Have an operator verify the target branch and rollback result before retrying.",
+  "466a10fa983c9093": [
+    "This starts automatically when “",
+    ["title"],
+    "” finishes building in this project."
+  ],
+  "f9c559725ab54480": [
+    "This computer is running ",
+    ["count"],
+    " builds, so this starts automatically when one finishes."
+  ],
   "0347f2bc84664da0": "Member limit",
   "9928aa240bc43636": "Project budget",
   "d941bf007666c0ed": "Request cap",

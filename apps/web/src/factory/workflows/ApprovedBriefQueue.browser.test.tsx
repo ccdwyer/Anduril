@@ -409,6 +409,13 @@ it("says what holds a waiting build instead of pointing at the intake worker", a
     await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
     expect(receipt.element().textContent).toContain(text);
     expect(receipt.element().textContent).not.toContain("intake worker");
+    state.operations = [{ ...pending, queueWait: { building: "Blue sky" } }];
+    await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
+    expect(receipt.element().textContent).toContain(
+      health.thisServer === "running"
+        ? "This starts automatically when “Blue sky” finishes building in this project."
+        : text,
+    );
   }
 });
 

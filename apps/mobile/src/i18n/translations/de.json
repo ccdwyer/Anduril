@@ -14850,6 +14850,16 @@
   "b1054053fffc7043": "Remote-Status unbestätigt",
   "fad06dc39bd4844c": "Wiederherstellung erfordert Aufmerksamkeit",
   "0e7cdc18a4ce6591": "Lass einen Operator den Ziel-Branch und das Ergebnis der Wiederherstellung prüfen, bevor du es erneut versuchst.",
+  "466a10fa983c9093": [
+    "Dieser Build startet automatisch, sobald der Build für „",
+    ["title"],
+    "“ in diesem Projekt abgeschlossen ist."
+  ],
+  "f9c559725ab54480": [
+    "Auf diesem Computer laufen bereits ",
+    ["count"],
+    " Builds, daher startet dieser automatisch, sobald einer davon fertig ist."
+  ],
   "0347f2bc84664da0": "Mitgliederlimit",
   "9928aa240bc43636": "Projektbudget",
   "d941bf007666c0ed": "Anfragelimit",

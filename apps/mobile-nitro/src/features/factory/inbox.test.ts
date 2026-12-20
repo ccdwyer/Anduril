@@ -77,6 +77,16 @@ describe("factory inbox", () => {
     expect(inboxRows(result([item("a")], [op]))[0]?.group).toBe("finished");
   });
 
+  it("keeps the queue reason on the phone until a hold takes precedence", () => {
+    const wait = { building: "Shop" };
+    const pending = operation("a", { intake: "pending", run: null, queueWait: wait });
+    expect(requestStatus(pending)).toEqual({ kind: "queued", wait });
+    expect(requestStatus({ ...pending, workerPaused: true })).toEqual({
+      kind: "paused",
+      hold: "worker",
+    });
+  });
+
   it("names the steering hold a request is under", () => {
     expect(requestStatus(operation("a", { controlHold: "freeze" }))).toEqual({
       kind: "paused",

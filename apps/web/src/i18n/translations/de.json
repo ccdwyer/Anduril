@@ -26548,6 +26548,16 @@
   "6c2a9314018d4e77": "Bitte einen Projektinhaber, dir diese Berechtigung zu erteilen.",
   "c6bada71bd146587": "Diesen Build muss eine freigabeberechtigte Person des Projekts ausliefern.",
   "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
+  "466a10fa983c9093": [
+    "Dieser Build startet automatisch, sobald der Build für „",
+    ["title"],
+    "“ in diesem Projekt abgeschlossen ist."
+  ],
+  "f9c559725ab54480": [
+    "Auf diesem Computer laufen bereits ",
+    ["count"],
+    " Builds, daher startet dieser automatisch, sobald einer davon fertig ist."
+  ],
   "ca40fc0b2ea325b8": "Die Genehmigung ist ausgesetzt. Schließe die ausstehende Prüfung ab, um fortzufahren.",
   "48206698327a38b9": "Warten auf die Freigabe dieses Builds durch den Projektinhaber.",
   "2a84586a41d145c7": "Warten auf die Freigabe dieses Builds durch eine freigabeberechtigte Person im Projekt.",

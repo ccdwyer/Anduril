@@ -51,6 +51,7 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import type { C2RpcSession } from "../IntakeGateways.ts";
+import { IntakeOutboxWorker, MAX_PARALLEL_BUILDS } from "./IntakeOutboxWorker.ts";
 import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
 import { ManualPmPushService } from "../manual/ManualPmPushPlugin.ts";
 import { IntakePollerScheduler, type IntakePollerError } from "./IntakePollerScheduler.ts";
@@ -120,6 +121,7 @@ const mapPollerError = (error: IntakePollerError): FactoryIntakeError => {
 
 const make = Effect.gen(function* () {
   const store = yield* IntakeStorePort;
+  const worker = yield* Effect.serviceOption(IntakeOutboxWorker);
   const manualPush = yield* ManualPmPushService;
   const poller = yield* IntakePollerScheduler;
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
@@ -421,6 +423,23 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+        const active = new Map(Option.getOrUndefined(worker)?.activeProjects);
+        const building = new Map<ProjectId, string>();
+        for (const [project, id] of active) {
+          if (!projects.has(project)) continue;
+          const item =
+            itemsById.get(id) ??
+            Option.getOrUndefined(
+              yield* store.getWorkItem(id).pipe(Effect.mapError(mapStoreError)),
+            );
+          if (item?.projectId !== project) continue;
+          // Manual intake stores a redacted "[platform] title: summary" on the ticket.
+          const title =
+            item.source === "manual"
+              ? item.redactedSummary.replace(/^\[[^\]]+\] /, "").split(": ", 1)[0]
+              : item.redactedSummary;
+          building.set(project, title || item.redactedSummary || item.incidentKey);
+        }
         const comparisons = yield* boardComparisons(sql.value, history);
         const operations = yield* Effect.forEach(
           history,
@@ -469,6 +488,17 @@ const make = Effect.gen(function* () {
                     return rest;
                   }),
                 };
+            }
+            if (
+              op.intake === "pending" &&
+              active.get(op.projectId) !== op.workItemId &&
+              !op.deferral &&
+              !op.controlHold &&
+              !held.has(op.workItemId)
+            ) {
+              const title = building.get(op.projectId);
+              if (title) op.queueWait = { building: title };
+              else if (active.size === MAX_PARALLEL_BUILDS) op.queueWait = { running: active.size };
             }
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);

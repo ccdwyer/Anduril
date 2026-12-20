@@ -14660,6 +14660,16 @@
   "b1054053fffc7043": "Fjärrstatus obekräftad",
   "fad06dc39bd4844c": "Återställningen behöver åtgärdas",
   "0e7cdc18a4ce6591": "Låt en operatör verifiera målgrenen och återställningsresultatet innan du försöker igen.",
+  "466a10fa983c9093": [
+    "Det här bygget startar automatiskt när bygget för ”",
+    ["title"],
+    "” är klart i det här projektet."
+  ],
+  "f9c559725ab54480": [
+    "Den här datorn kör redan ",
+    ["count"],
+    " byggen, så det här startar automatiskt när ett av dem är klart."
+  ],
   "0347f2bc84664da0": "Medlemsgräns",
   "9928aa240bc43636": "Projektbudget",
   "d941bf007666c0ed": "Tak per begäran",

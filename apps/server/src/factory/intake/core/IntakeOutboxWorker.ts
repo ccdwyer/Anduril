@@ -1,12 +1,21 @@
-import { FactoryRequestId, type FactoryRunId, type IntakeOutboxId } from "@t3tools/contracts";
+import {
+  FactoryRequestId,
+  type FactoryRunId,
+  type IntakeOutboxId,
+  type ProjectId,
+  type WorkItemId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 
-import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
+import { IntakeStorePort, type IntakeOutboxRow, type IntakeStoreError } from "./IntakeStorePort.ts";
 import { WorkflowStarterPort } from "../../workflows/WorkflowStarterPort.ts";
+
+export const MAX_PARALLEL_BUILDS = 3;
 
 const isRequestId = Schema.is(FactoryRequestId);
 
@@ -55,6 +64,7 @@ export interface IntakeOutboxDrainResult {
 export class IntakeOutboxWorker extends Context.Service<
   IntakeOutboxWorker,
   {
+    readonly activeProjects: ReadonlyMap<ProjectId, WorkItemId>;
     readonly drainOnce: (
       options?: DrainOutboxOnceOptions,
     ) => Effect.Effect<IntakeOutboxDrainResult, IntakeOutboxWorkerError>;
@@ -72,6 +82,8 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
 ) {
   const store = yield* IntakeStorePort;
   const starter = yield* WorkflowStarterPort;
+  const activeProjects = new Map<ProjectId, WorkItemId>();
+  const claims = Semaphore.makeUnsafe(1);
   const defaultBatchLimit = Math.max(1, Math.trunc(options.batchLimit ?? 50));
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
@@ -92,20 +104,29 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
     const dispatchedRunIds: Array<FactoryRunId> = [];
     const failures: Array<OutboxDispatchFailure> = [];
 
-    // Admission can take longer than a lease. Leave later rows untouched until their turn.
-    while (claimedCount < limit) {
-      const nowMs = yield* currentTimeMs(drainOptions?.nowMs);
-      const [row] = yield* store
-        .claimPendingOutbox({
-          limit: 1,
-          nowMs,
-          reclaimBeforeMs: drainStartedAtMs,
-          ...(drainOptions?.orphanedBeforeMs === undefined
-            ? {}
-            : { orphanedBeforeMs: drainOptions.orphanedBeforeMs }),
-        })
-        .pipe(Effect.mapError(mapStoreError));
-      if (!row) break;
+    // Protect selection through registration only. A live start owns its project through
+    // acknowledgement, even after the durable crash-recovery lease expires.
+    const claim = claims.withPermits(1)(
+      Effect.gen(function* () {
+        if (activeProjects.size >= MAX_PARALLEL_BUILDS) return;
+        const nowMs = yield* currentTimeMs(drainOptions?.nowMs);
+        const [row] = yield* store
+          .claimPendingOutbox({
+            limit: 1,
+            nowMs,
+            activeProjects: new Map(activeProjects),
+            reclaimBeforeMs: drainStartedAtMs,
+            ...(drainOptions?.orphanedBeforeMs === undefined
+              ? {}
+              : { orphanedBeforeMs: drainOptions.orphanedBeforeMs }),
+          })
+          .pipe(Effect.mapError(mapStoreError));
+        if (row) activeProjects.set(row.projectId, row.workItemId);
+        return row;
+      }),
+    );
+    const dispatch = Effect.fnUntraced(function* (row: IntakeOutboxRow | undefined) {
+      if (!row) return false;
       claimedCount++;
       const startedResult = yield* starter
         .startWorkflow({
@@ -157,7 +178,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
               message:
                 "Could not record the admission failure. Check the current claim before retrying.",
             });
-            continue;
+            return true;
           }
         }
         failures.push({
@@ -166,7 +187,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
           stage: "start_workflow",
           message: startedResult.message,
         });
-        continue;
+        return true;
       }
 
       const payload = row.payload;
@@ -202,7 +223,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
           stage: "mark_dispatched",
           message: ackResult.message,
         });
-        continue;
+        return true;
       }
 
       dispatchedCount += 1;
@@ -210,6 +231,15 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         deduplicatedCount += 1;
       }
       dispatchedRunIds.push(startedResult.started.runId);
+      return true;
+    });
+    const next = Effect.acquireUseRelease(claim, dispatch, (row) =>
+      Effect.sync(() => {
+        if (row) activeProjects.delete(row.projectId);
+      }),
+    );
+    while (claimedCount < limit) {
+      if (!(yield* next)) break;
     }
 
     return {
@@ -223,6 +253,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
   });
 
   return IntakeOutboxWorker.of({
+    activeProjects,
     drainOnce,
   });
 });

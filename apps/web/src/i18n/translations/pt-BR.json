@@ -26523,6 +26523,16 @@
   "6c2a9314018d4e77": "Peça a um proprietário do projeto que conceda essa permissão.",
   "c6bada71bd146587": "Um aprovador do projeto precisa entregar este build.",
   "641abc6d6aaf8e16": "Alteração desfeita no projeto",
+  "466a10fa983c9093": [
+    "Este build começará automaticamente quando o build de “",
+    ["title"],
+    "” terminar neste projeto."
+  ],
+  "f9c559725ab54480": [
+    "Este computador está executando ",
+    ["count"],
+    " builds, então este começará automaticamente quando um deles terminar."
+  ],
   "ca40fc0b2ea325b8": "A aprovação está suspensa. Conclua a revisão pendente para continuar.",
   "48206698327a38b9": "Aguardando a aprovação desta compilação pelo proprietário do projeto.",
   "2a84586a41d145c7": "Aguardando a aprovação desta compilação por um aprovador do projeto.",

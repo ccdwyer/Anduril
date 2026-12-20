@@ -28161,6 +28161,16 @@
   "6c2a9314018d4e77": "Poproś właściciela projektu o przyznanie tego uprawnienia.",
   "c6bada71bd146587": "Tę kompilację musi dostarczyć osoba zatwierdzająca w projekcie.",
   "641abc6d6aaf8e16": "Cofnięto w projekcie",
+  "466a10fa983c9093": [
+    "Kompilacja rozpocznie się automatycznie po zakończeniu kompilacji „",
+    ["title"],
+    "” w tym projekcie."
+  ],
+  "f9c559725ab54480": [
+    "Na tym komputerze trwają ",
+    ["count"],
+    " kompilacje, więc ta rozpocznie się automatycznie po zakończeniu jednej z nich."
+  ],
   "ca40fc0b2ea325b8": "Zatwierdzanie jest wstrzymane. Aby kontynuować, zakończ oczekującą weryfikację.",
   "48206698327a38b9": "Oczekiwanie na zatwierdzenie tej kompilacji przez właściciela projektu.",
   "2a84586a41d145c7": "Oczekiwanie na zatwierdzenie tej kompilacji przez osobę zatwierdzającą w projekcie.",

@@ -14825,6 +14825,16 @@
   "b1054053fffc7043": "Estado remoto sin confirmar",
   "fad06dc39bd4844c": "La reversión requiere atención",
   "0e7cdc18a4ce6591": "Pide a un operador que verifique la rama de destino y el resultado de la reversión antes de volver a intentarlo.",
+  "466a10fa983c9093": [
+    "Esta compilación comenzará automáticamente cuando termine la de «",
+    ["title"],
+    "» en este proyecto."
+  ],
+  "f9c559725ab54480": [
+    "Este equipo está ejecutando ",
+    ["count"],
+    " compilaciones, así que esta comenzará automáticamente cuando termine una de ellas."
+  ],
   "0347f2bc84664da0": "Límite del miembro",
   "9928aa240bc43636": "Presupuesto del proyecto",
   "d941bf007666c0ed": "Límite por solicitud",

@@ -140,8 +140,21 @@ describe("C2-3 IntakeRpc", () => {
           Layer.mergeAll(storeLayer, registryLayer, PayloadRedactor.layer, pluginHostLayer),
         ),
       );
+      const activeProjects = new Map<ProjectId, WorkItemId>();
       const rpcLayer = layer.pipe(
-        Layer.provide(Layer.mergeAll(storeLayer, manualLayer, pollerLayer, rolesLayer, sqlite)),
+        Layer.provide(
+          Layer.mergeAll(
+            storeLayer,
+            manualLayer,
+            pollerLayer,
+            rolesLayer,
+            sqlite,
+            Layer.succeed(IntakeOutboxWorker.IntakeOutboxWorker, {
+              activeProjects,
+              drainOnce: () => Effect.die("unused"),
+            }),
+          ),
+        ),
       );
       const testLayer = Layer.mergeAll(
         sqlite,
@@ -609,7 +622,27 @@ describe("C2-3 IntakeRpc", () => {
           { projectId: PROJECT_ALPHA, includeOperations: true, source: "manual" },
           PM_ALICE_SESSION,
         );
+        const polledItem = aliceList.workItems.find((item) => item.source !== "manual")!;
+        activeProjects.set(PROJECT_ALPHA, polledItem.workItemId);
+        assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, {
+          building: polledItem.redactedSummary,
+        });
+        activeProjects.set(PROJECT_ALPHA, manualAlpha.workItem.workItemId);
+        const other = yield* rpc.listWorkItems(
+          { projectId: PROJECT_ALPHA, includeOperations: true },
+          PM_ALICE_SESSION,
+        );
+        assert.deepStrictEqual(
+          other.operations?.find((op) => op.workItemId === polledItem.workItemId)?.queueWait,
+          { building: "Checkout regression" },
+        );
+        activeProjects.clear();
+        for (const id of ["other", "third", "fourth"])
+          activeProjects.set(ProjectId.make(id), WorkItemId.make(id));
+        assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, { running: 3 });
+        activeProjects.clear();
         const pending = yield* loadBoard;
+        assert.isUndefined(pending.operations?.[0]?.queueWait);
         let boardLookups = 0;
         const switched = yield* rpc
           .listWorkItems(
