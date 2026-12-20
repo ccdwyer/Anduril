@@ -108,6 +108,49 @@ const fixture = Effect.gen(function* () {
   return { transport, request, revision, sql, workspacePath, git };
 });
 
+it.effect(
+  "holds the builder choice across reservation, even when changing back to this server",
+  () =>
+    Effect.gen(function* () {
+      const { request, sql } = yield* fixture;
+      let selected: typeof route | null = route;
+      const transport = makeReviewTransport(
+        {
+          ...local,
+          dispatchTurn: () =>
+            Effect.succeed({
+              threadId: "local",
+              turnId: "local",
+              text: "built",
+              status: "completed",
+            }),
+        },
+        sql,
+        [],
+        [],
+        sql,
+        () => Effect.succeed(selected),
+      );
+      const build = { ...request, role: "builder", preparationKey: {} };
+      yield* transport.preflight!(build);
+      selected = null;
+      const clock = yield* Clock.Clock;
+      const waiter = yield* transport
+        .dispatchTurn(build)
+        .pipe(
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.interrupt }),
+          Effect.forkChild,
+        );
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)));
+      assert.equal((yield* Jobs.queued(route.projectId))[0]?.workerId, route.workerId);
+      const next = { ...build, dispatchId: "another", preparationKey: {} };
+      yield* transport.preflight!(next);
+      selected = route;
+      assert.equal((yield* transport.dispatchTurn(next)).threadId, "local");
+      assert.lengthOf(yield* Jobs.list(route.projectId), 1);
+    }).pipe(config, Effect.scoped, Effect.provide(db)),
+);
+
 it.effect("waits before polling a review when the coordinator clock is ahead of the queue", () =>
   Effect.gen(function* () {
     const { transport, request } = yield* fixture;

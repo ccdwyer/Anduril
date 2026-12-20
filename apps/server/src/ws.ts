@@ -3653,6 +3653,7 @@ const layerFactoryWsRpc = (
         [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: (input) =>
           c1Rpc.reissueWorkerSetup(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.removeCheck]: (input) => c1Rpc.removeCheck(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.setBuilder]: (input) => c1Rpc.setBuilder(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.setCheckRoute]: (input) =>
           c1Rpc.setCheckRoute(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.listCheckScripts]: (input) =>

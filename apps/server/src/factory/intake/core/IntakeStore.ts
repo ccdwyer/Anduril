@@ -20,6 +20,7 @@ import {
   type IntakeTriggerKind,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import { waitingBuilders } from "../../distributed/BuilderChoice.ts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -1417,6 +1418,12 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
           const capacity = atCapacity ? sql`(${receipt} OR ${orphaned})` : sql`1`;
           // Aggregate once per drain selection, never once per waiting request. Claims
           // survive acknowledgement and failure, so restarting preserves project order.
+          const waiting = yield* waitingBuilders(sql).pipe(
+            Effect.mapError(mapStoreError("Read builder choices")),
+          );
+          const builderAvailable = waiting.size
+            ? sql`project_id NOT IN (SELECT value FROM json_each(${encodeJsonValue([...waiting.keys()])}))`
+            : sql`1`;
           const candidates = yield* sql<OutboxDbRow>`
             SELECT
               outbox_id, work_item_id, project_id, idempotency_key, workflow_name,
@@ -1428,7 +1435,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               FROM factory_intake_outbox WHERE claimed_at_ms IS NOT NULL GROUP BY project_id
             ) ON claimed_project = factory_intake_outbox.project_id
             WHERE (
-              status = 'pending'
+              (status = 'pending' AND ${builderAvailable})
               OR (status = 'claimed' AND claimed_at_ms IS NOT NULL
                 AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${orphaned} OR ${collect}))
             )

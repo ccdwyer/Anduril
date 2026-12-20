@@ -70,6 +70,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_FLEET_WS_METHODS.registerCheck]: AuthOrchestrationOperateScope,
   [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: AuthOrchestrationOperateScope,
   [FACTORY_FLEET_WS_METHODS.removeCheck]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.setBuilder]: AuthOrchestrationOperateScope,
   [FACTORY_FLEET_WS_METHODS.setCheckRoute]: AuthOrchestrationOperateScope,
   [FACTORY_ROLES_WS_METHODS.setProjectRole]: AuthOrchestrationOperateScope,
   [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: AuthOrchestrationOperateScope,

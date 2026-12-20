@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as ConfigProvider from "effect/ConfigProvider";
 import { HttpRouter, HttpServer } from "effect/http";
 
+import { builderOptions, chooseBuilder, waitingBuilders } from "./BuilderChoice.ts";
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
@@ -100,6 +101,7 @@ set -eu
 test -z "\${FACTORY_WORKER_TOKEN-}"
 test -z "\${OPENAI_API_KEY-}"
 test "$(cat "$CODEX_HOME/marker")" = disposable
+if [ "$*" = "login status" ]; then exit 0; fi
 test "$(cat marker)" = pinned
 grep -Fq "${prompt}"
 case " $* " in *" --sandbox workspace-write "*) ;; *) exit 2 ;; esac
@@ -223,6 +225,7 @@ function coordinator(
   postgres: SqlClient.SqlClient | undefined,
   route?: Awaited<ReturnType<typeof fixture>>["route"],
   local?: Dispatch.AgentTurnTransportPort["Service"],
+  selected = false,
 ) {
   const remoteQueue = postgres ? Layer.succeed(QueueClient, postgres) : Layer.empty;
   const db = NodeSqliteClient.layer({ filename });
@@ -242,7 +245,9 @@ function coordinator(
           ConfigProvider.fromEnv({
             env: {
               T3CODE_FACTORY_EXECUTION_ENABLED: "1",
-              T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(route ? [route] : []),
+              ...(selected
+                ? {}
+                : { T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(route ? [route] : []) }),
             },
           }),
         ),
@@ -280,7 +285,7 @@ function coordinator(
   return Dispatch.layer.pipe(Layer.provideMerge(deps));
 }
 
-async function journey(postgres?: SqlClient.SqlClient) {
+async function journey(postgres?: SqlClient.SqlClient, selected = false) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-journey-"));
   try {
     const { env, manifest, route, revision, repoPath, worktreeRoot, git } = await fixture(root);
@@ -319,16 +324,67 @@ async function journey(postgres?: SqlClient.SqlClient) {
       });
       const registry = yield* WorkerRegistryPort;
       const os = platform === "darwin" ? "macos" : "linux";
-      const enrolled = yield* registry.enroll({
-        workerId,
-        hostName: "builder.local",
-        os,
-        labels: { dispatch: "distributed" },
-        allowedProjectIds: [projectId],
-        capabilities: [`os.${os}`, "node.build"],
-        interactiveSlotsTotal: 0,
-        headlessSlotsTotal: 1,
-      });
+      const enroll = (workerId: WorkerId) =>
+        registry.enroll({
+          workerId,
+          hostName: "builder.local",
+          os,
+          labels: { dispatch: "distributed" },
+          allowedProjectIds: [projectId],
+          capabilities: [`os.${os}`, "node.build"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 1,
+        });
+      const enrolled = yield* enroll(workerId);
+      if (selected) {
+        const server = yield* Layer.build(
+          HttpRouter.serve(layerFactoryDistributedWorkerRoutes, {
+            disableListenLog: true,
+            disableLogger: true,
+          }).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+        );
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag !== "InetAddressV4") throw new Error("Expected loopback listener");
+        const poll = (id = workerId, token = enrolled.enrollmentToken) =>
+          Effect.promise(() =>
+            exec(process.execPath, [worker, "--once"], {
+              cwd: root,
+              timeout: 10000,
+              env: {
+                ...env,
+                FACTORY_COORDINATOR_URL: `http://127.0.0.1:${address.port}`,
+                FACTORY_WORKER_ID: id,
+                FACTORY_WORKER_TOKEN: token,
+                FACTORY_WORKER_MANIFEST: manifest,
+                OPENAI_API_KEY: "disposable-canary",
+              },
+            }),
+          );
+        const workers = yield* registry.listWorkers({ projectId });
+        const choose = chooseBuilder(sql, projectId, workerId, workers);
+        expect(yield* Effect.isFailure(choose)).toBe(true);
+        yield* poll();
+        expect((yield* builderOptions(sql, projectId, workers, true))?.builder.choices).toEqual([
+          { workerId, status: "ready" },
+        ]);
+        yield* choose;
+        yield* sql`UPDATE factory_builder_reports SET reported_at_ms=0`;
+        expect((yield* waitingBuilders(sql)).get(projectId)).toBe("builder.local");
+        yield* chooseBuilder(sql, projectId, null, workers);
+        expect((yield* waitingBuilders(sql)).size).toBe(0);
+        yield* poll();
+        const old = WorkerId.make("earlier-builder");
+        const earlier = yield* enroll(old);
+        yield* poll(old, earlier.enrollmentToken);
+        yield* chooseBuilder(sql, projectId, old, yield* registry.listWorkers({ projectId }));
+        yield* registry.revoke(old, "removed");
+        expect((yield* waitingBuilders(sql)).get(projectId)).toBe("builder.local");
+        expect(
+          (yield* builderOptions(sql, projectId, workers, true))?.builder.selected?.workerId,
+        ).toBe(old);
+        yield* choose;
+        expect((yield* waitingBuilders(sql)).size).toBe(0);
+      }
       const ledger = yield* Ledger.ExecutionLedgerStore;
       yield* ledger.createCorrelation({
         correlationId,
@@ -374,8 +430,24 @@ async function journey(postgres?: SqlClient.SqlClient) {
       ).toHaveLength(1);
       const leases = yield* LeasePort;
       expect(yield* leases.listLeases({ projectId, requestId, activeOnly: true })).toEqual([]);
+      if (selected) yield* chooseBuilder(sql, projectId, null, []);
       return enrolled.enrollmentToken;
-    }).pipe(Effect.provide(coordinator(filename, postgres, route)), Effect.runPromise);
+    }).pipe(
+      Effect.provide(coordinator(filename, postgres, route, undefined, selected)),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({
+          env: {
+            T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+            T3CODE_FACTORY_DEFAULT_MODEL: model,
+            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: repoPath }),
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+          },
+        }),
+      ),
+      Effect.scoped,
+      Effect.runPromise,
+    );
 
     // Replay must route through the durable receipt even if the operator removed this route.
     await Effect.gen(function* () {
@@ -674,9 +746,14 @@ it.skipIf(platform === "win32")(
   () => journey(),
 );
 
-it.skipIf(platform === "win32" || !url)(
-  "recovers a PostgreSQL builder job with a separate SQLite ledger and exactly one debit",
-  async () => {
+it.skipIf(platform === "win32")(
+  "chooses a signed-in builder after startup and keeps its dispatched turn across restart",
+  () => journey(undefined, true),
+);
+
+it.skipIf(platform === "win32" || !url).each([false, true])(
+  "recovers a PostgreSQL builder job with a separate SQLite ledger and exactly one debit (saved choice %s)",
+  async (selected) => {
     if (!url) return;
     const schema = "factory_builder_" + NodeCrypto.randomBytes(16).toString("hex");
     const layer = PgClient.layer({
@@ -688,7 +765,7 @@ it.skipIf(platform === "win32" || !url)(
       yield* Effect.acquireRelease(postgres`CREATE SCHEMA ${postgres(schema)}`, () =>
         postgres`DROP SCHEMA ${postgres(schema)} CASCADE`.pipe(Effect.orDie),
       );
-      yield* Effect.promise(() => journey(postgres));
+      yield* Effect.promise(() => journey(postgres, selected));
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
   },
 );

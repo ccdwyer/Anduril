@@ -35,7 +35,7 @@ import { DEFAULT_WORKFLOW_NAME } from "../intake/core/IntakeStorePort.ts";
 import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
-import { builderRoutes } from "../distributed/ReviewRouting.ts";
+import { usesRemoteBuilder } from "../distributed/BuilderChoice.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
 import { readBuildsPin, readBuildsState } from "../execution/BuildsSwitch.ts";
 import {
@@ -402,7 +402,9 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
         )
       : undefined;
   const preview = (yield* setting("T3CODE_FACTORY_WEB_PREVIEW_DIR")).trim();
-  const remoteBuilder = (yield* builderRoutes)?.some((route) => route.projectId === projectId);
+  const remoteBuilder = yield* usesRemoteBuilder(sql, projectId).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
   const saved = yield* readSavedBuilderModel(sql, projectId).pipe(Effect.orElseSucceed(() => null));
   const { providerFamily, model, source } = builderDefaults(
     saved,

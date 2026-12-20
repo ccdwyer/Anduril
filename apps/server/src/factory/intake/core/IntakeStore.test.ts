@@ -18,6 +18,7 @@ import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { FACTORY_FROZEN } from "../../steering/FactoryDrainControl.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import { checkoutUnavailable } from "./RepositorySetup.ts";
+import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
@@ -101,6 +102,31 @@ describe("C2-3 SQLite IntakeStore", () => {
     });
     assert.isNotNull(validateN11ItemIdempotencyKey(wrongTrigger));
   });
+
+  it.effect(
+    "waits for a removed builder without consuming an attempt until the owner chooses this server",
+    () =>
+      Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        yield* runFactoryExecutionMigrations();
+        yield* runFleetMigrations();
+        const store = yield* IntakeStorePort;
+        const sql = yield* SqlClient.SqlClient;
+        yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          nowMs: 1,
+          pluginName: "sentry",
+          items: [makeItem({})],
+        });
+        yield* sql`INSERT INTO factory_builder_choices VALUES(${PROJECT_ALPHA},'gone','Workshop','{}')`;
+        assert.isEmpty(yield* store.claimPendingOutbox({ nowMs: 2, limit: 1 }));
+        assert.deepEqual(yield* sql`SELECT status,attempts FROM factory_intake_outbox`, [
+          { status: "pending", attempts: 0 },
+        ]);
+        yield* sql`DELETE FROM factory_builder_choices`;
+        assert.lengthOf(yield* store.claimPendingOutbox({ nowMs: 3, limit: 1 }), 1);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 
   it.effect("keeps a pre-start claim first without occupying a builder", () =>
     Effect.gen(function* () {

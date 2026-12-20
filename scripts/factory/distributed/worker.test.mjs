@@ -57,6 +57,7 @@ async function fixture(t, script) {
   commit("file");
   const bytes = `#!/bin/sh
 set -eu
+if [ "$*" = "login status" ]; then exit 0; fi
 pwd > "${marker}"
 printf x >> "${marker}.runs"
 ${script}
@@ -162,6 +163,80 @@ async function coordinator(t, fixture, renew, finish) {
   });
   return { calls, config };
 }
+
+it.skipIf(NodePath.sep !== "/")(
+  "sets up a dedicated builder and proves sign-in without a turn or copying the account",
+  async (t) => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-setup-"));
+    t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
+    const fake = `#!/bin/sh
+set -eu
+test -z "\${FACTORY_WORKER_TOKEN-}\${OPENAI_API_KEY-}"
+test "$CODEX_HOME" != "$HOME/.codex"
+case "$*" in
+ "login status") test -f "$CODEX_HOME/signed-in";;
+ "login --device-auth") echo ok > "$CODEX_HOME/signed-in";;
+ *) exit 22;;
+esac
+`;
+    await NodeFSP.writeFile(NodePath.join(home, "codex"), fake, { mode: 0o700 });
+    const reports = [];
+    const api = NodeHttp.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (req.url.endsWith("/setup")) res.end(JSON.stringify({ token: "fwt1.fixture.credential" }));
+      else {
+        reports.push([req.headers["x-factory-builder"], JSON.parse(body)]);
+        res.writeHead(204).end();
+      }
+    });
+    await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
+    t.onTestFinished(() => new Promise((resolve) => api.close(resolve)));
+    const setup = Buffer.from(
+      JSON.stringify({
+        origin: "http://127.0.0.1:" + api.address().port,
+        workerId: "builder",
+        projectId: "demo",
+        code: "fws1_" + "z".repeat(43),
+      }),
+    ).toString("base64url");
+    const run = (...args) =>
+      new Promise((resolve, reject) =>
+        NodeChildProcess.execFile(
+          process.execPath,
+          [NodePath.join(import.meta.dirname, "worker.mjs"), ...args, "--on-coordinator", "--once"],
+          {
+            env: { HOME: home, PATH: home + ":/usr/bin:/bin", OPENAI_API_KEY: "disposable" },
+            timeout: 10000,
+          },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        ),
+      );
+    const output = await run("--setup", setup, "--builder", "demo-model");
+    expect(reports).toEqual([
+      [
+        "snapshot",
+        {
+          actions: [
+            {
+              actionId: "build.codex",
+              version: 1,
+              projectId: "demo",
+              contentSha256: hash(fake),
+              model: "demo-model",
+            },
+          ],
+        },
+      ],
+    ]);
+    const profile = output.match(/--start ([a-f0-9]+)/)[1];
+    const auth = NodePath.join(home, ".anduril-workers", profile + ".json.codex");
+    expect((await NodeFSP.stat(auth)).mode & 0o077).toBe(0);
+    await NodeFSP.unlink(NodePath.join(auth, "signed-in"));
+    await run("--start", profile);
+    expect(reports[1][0]).toBe("login");
+  },
+);
 
 it("runs the pasted setup command once and restarts from a private local profile", async (t) => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-setup-"));

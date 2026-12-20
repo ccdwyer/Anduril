@@ -696,6 +696,13 @@ const FACTORY_EXECUTION_MIGRATIONS = {
  text TEXT NOT NULL CHECK(length(text)<=8000), PRIMARY KEY(run_id,node_id,attempt_id,head_sha))`;
   }),
   "36_CheckComparisons": checkComparisons,
+  "37_BuilderChoices": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_builder_reports (
+      worker_id TEXT PRIMARY KEY, route TEXT NOT NULL, signed_in INTEGER NOT NULL, reported_at_ms INTEGER NOT NULL)`;
+    yield* sql`CREATE TABLE factory_builder_choices (
+      project_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, route TEXT NOT NULL)`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

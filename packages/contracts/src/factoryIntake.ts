@@ -278,6 +278,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   currentNode: Schema.NullOr(Schema.String),
   intake: Schema.NullOr(Schema.String),
   controlHold: Schema.optionalKey(Schema.NullOr(Schema.Literals(["drain", "freeze"]))),
+  waitingForBuilder: Schema.optionalKey(Schema.String),
   queueWait: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({ building: Schema.String }),

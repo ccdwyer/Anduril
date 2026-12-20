@@ -9,12 +9,15 @@ import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
+import { ReviewRoute } from "./AgentRoutes.ts";
+import { hasChoices } from "./BuilderChoice.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
 import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
+const encodeRoute = Schema.encodeEffect(Schema.fromJsonString(ReviewRoute));
 const { projectId, actionId, version, contentSha256 } = ActionPin.fields;
 const pin = Schema.Struct({
   projectId,
@@ -170,6 +173,35 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         if (occupied.length) return denied();
         const allowed = new Set<string>(projects);
         if (input.operation === "pull") {
+          if (yield* hasChoices(sql)) {
+            const [action] = input.body.actions;
+            const proof = request.headers["x-factory-builder"];
+            const capability =
+              worker.capabilities.find((c) => !c.startsWith("os.")) ?? worker.capabilities[0];
+            if (
+              input.body.actions.length === 1 &&
+              projects.length === 1 &&
+              action &&
+              action.projectId === projects[0] &&
+              action.actionId === "build.codex" &&
+              action.version === 1 &&
+              action.model &&
+              capability &&
+              (proof === "snapshot" || proof === "local" || proof === "login")
+            ) {
+              const route = yield* encodeRoute({
+                projectId: action.projectId,
+                workerId,
+                model: action.model,
+                contentSha256: action.contentSha256,
+                capability,
+                syncFromCoordinator: proof === "snapshot",
+              });
+              yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms)
+                VALUES(${workerId},${route},${proof === "login" ? 0 : 1},${yield* Clock.currentTimeMillis})
+                ON CONFLICT(worker_id) DO UPDATE SET route=excluded.route,signed_in=excluded.signed_in,reported_at_ms=excluded.reported_at_ms`;
+            } else yield* sql`DELETE FROM factory_builder_reports WHERE worker_id=${workerId}`;
+          }
           // A denial stops the worker process. Keep authenticated workers
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))

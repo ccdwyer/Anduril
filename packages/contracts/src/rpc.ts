@@ -119,6 +119,8 @@ import {
   FactoryFleetReissueWorkerSetupInput,
   FactoryFleetRemoveCheckInput,
   FactoryFleetRemoveCheckResult,
+  FactoryFleetSetBuilderInput,
+  FactoryFleetSetBuilderResult,
   FactoryFleetSetCheckRouteInput,
   FactoryFleetSetCheckRouteResult,
   FactoryFleetListCheckScriptsInput,
@@ -3405,6 +3407,11 @@ const WsFactoryFleetRemoveCheckRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.removeChe
   success: FactoryFleetRemoveCheckResult,
   error: factoryFleetError,
 });
+const WsFactoryFleetSetBuilderRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.setBuilder, {
+  payload: FactoryFleetSetBuilderInput,
+  success: FactoryFleetSetBuilderResult,
+  error: factoryFleetError,
+});
 const WsFactoryFleetSetCheckRouteRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.setCheckRoute, {
   payload: FactoryFleetSetCheckRouteInput,
   success: FactoryFleetSetCheckRouteResult,
@@ -4498,6 +4505,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryFleetRegisterCheckRpc,
   WsFactoryFleetReissueWorkerSetupRpc,
   WsFactoryFleetRemoveCheckRpc,
+  WsFactoryFleetSetBuilderRpc,
   WsFactoryFleetSetCheckRouteRpc,
   WsFactoryFleetListCheckScriptsRpc,
   WsFactoryFleetGetSchedulerStateRpc,
