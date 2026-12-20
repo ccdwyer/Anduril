@@ -165,7 +165,7 @@ export function WorkerAddressSetup({
               type="button"
               size="sm-multiline"
               disabled={disabled}
-              onClick={() => void change(blocked || owned ? "inspect" : "publish")}
+              onClick={() => void change(connection === "missing" ? "publish" : "inspect")}
             >
               {connection === "missing" ? gt`Let other computers connect` : gt`Try again`}
             </Button>

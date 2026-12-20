@@ -84,8 +84,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       .fn<typeof requestAddress>()
       .mockResolvedValueOnce({ address: "missing", owned: false })
       .mockResolvedValueOnce({ address: "permission", owned: false })
+      .mockResolvedValueOnce({ address: "missing", owned: false })
       .mockResolvedValueOnce({ address: "starting", owned: true })
       .mockResolvedValueOnce({ address: { origin }, owned: true })
+      .mockResolvedValueOnce({ address: "unavailable", owned: false })
       .mockResolvedValueOnce({ address: "missing", owned: false });
     await using screen = await render(
       <WorkerAdminDrawer
@@ -109,6 +111,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       .element(screen.getByTestId("worker-list-command"))
       .toHaveTextContent("sudo tailscale set --operator=$USER");
     await userEvent.click(screen.getByText("Try again"));
+    await userEvent.click(screen.getByText("Let other computers connect"));
     await expect.element(screen.getByText(/first certificate/)).toBeVisible();
     await expect.element(add).toBeDisabled();
     await userEvent.click(screen.getByText("Try again"));
@@ -116,15 +119,19 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     await expect.element(add).toBeEnabled();
     await userEvent.click(screen.getByText("Turn off private address"));
     await expect.element(screen.getByText(/disconnects workers and people/)).toBeVisible();
-    expect(setup).toHaveBeenCalledTimes(4);
+    expect(setup).toHaveBeenCalledTimes(5);
     await userEvent.click(screen.getByText("Turn off and disconnect"));
     await expect.element(add).toBeDisabled();
+    await userEvent.click(screen.getByText("Try again"));
+    await expect.element(screen.getByText("Let other computers connect")).toBeVisible();
     expect(setup.mock.calls.map(([, operation]) => operation)).toEqual([
       "inspect",
       "publish",
+      "inspect",
       "publish",
       "inspect",
       "remove",
+      "inspect",
     ]);
   });
 

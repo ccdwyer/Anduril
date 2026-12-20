@@ -725,6 +725,8 @@ export const inspectPrivateServePort = (name: string, port: number, proxy: strin
       if (Option.isNone(parsed)) return "unknown" as const;
       const config = parsed.value;
       const key = name + ":" + port;
+      const web = config?.Web?.[key];
+      const matching = web?.Handlers?.["/"]?.Proxy === proxy;
       const onPort = (host: string) => host.endsWith(":" + port);
       for (const site of [config, ...Object.values(config?.Foreground ?? {})]) {
         if (
@@ -737,10 +739,9 @@ export const inspectPrivateServePort = (name: string, port: number, proxy: strin
           ) ||
           (site !== config && site?.TCP?.[port])
         )
-          return "occupied" as const;
+          return matching ? ("conflict" as const) : ("occupied" as const);
       }
-      const web = config?.Web?.[key];
-      if (web?.Handlers?.["/"]?.Proxy === proxy) return "matching" as const;
+      if (matching) return "matching" as const;
       return web || config?.TCP?.[port] ? ("occupied" as const) : ("free" as const);
     }),
   );

@@ -2,6 +2,9 @@ import { workerServe } from "../../distributed/WorkerServe.ts";
 import { acquireServeLock } from "../../../environment/ServeLock.ts";
 import { canManageServerSetup } from "../../../project/ComputerSetupHttp.ts";
 import { INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
@@ -827,12 +830,15 @@ it.effect(
         Web?: Record<string, { Handlers: Record<string, { Proxy: string }> }>;
         TCP?: object;
         AllowFunnel?: object;
+        Foreground?: object;
       } = {};
       let id = "wrong";
       const offline = new Set<string>();
       const probes: string[] = [];
       let calls = 0;
       const changes: string[] = [];
+      const publishing = yield* Deferred.make<void>();
+      let delayPublish = false;
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
         const read = command.args[0] === "status";
@@ -845,6 +851,8 @@ it.effect(
           const line = command.args.join(" ");
           changes.push(line);
           if (line === "serve --bg --https=9443 http://127.0.0.1:4100") {
+            if (delayPublish)
+              return Deferred.succeed(publishing, undefined).pipe(Effect.andThen(Effect.never));
             routes = {
               Web: { [name + ":9443"]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4100" } } } },
             };
@@ -1043,6 +1051,20 @@ it.effect(
           address: { origin: expectedWorkerAddress },
           addressOwned: true,
         });
+        const published = routes;
+        for (const conflict of [
+          { AllowFunnel: { [name + ":9443"]: true } },
+          { Foreground: { session: { TCP: { "9443": { HTTPS: true } } } } },
+        ]) {
+          routes = { ...published, ...conflict };
+          assert.deepEqual(yield* workerServe("inspect"), { address: "occupied" });
+          assert.deepEqual(yield* workerServe("remove"), { address: "occupied" });
+          routes = published;
+          assert.deepEqual(yield* workerServe("inspect"), {
+            address: { origin: expectedWorkerAddress },
+            addressOwned: true,
+          });
+        }
         assert.lengthOf(changes, 1);
         assert.deepEqual(
           yield* workerServe("inspect").pipe(
@@ -1100,6 +1122,22 @@ it.effect(
             "/other": { Proxy: "http://127.0.0.1:4200" },
           });
         }
+        routes = {};
+        delayPublish = true;
+        const pending = yield* workerServe("publish").pipe(Effect.forkChild);
+        yield* Deferred.await(publishing);
+        yield* TestClock.adjust("11 seconds");
+        assert.deepEqual(yield* Fiber.join(pending), { address: "unavailable" });
+        assert.deepEqual(yield* workerServe("inspect"), {
+          address: "missing",
+          addressOwned: false,
+        });
+        routes = route("http://127.0.0.1:4100");
+        assert.deepEqual(yield* workerServe("inspect"), {
+          address: { origin: expectedWorkerAddress },
+          addressOwned: true,
+        });
+        assert.deepEqual(yield* workerServe("remove"), { address: "missing" });
       }).pipe(
         Effect.provideService(ServerConfig, { ...config, port: 4100, tailscaleServePort: 9443 }),
         Effect.provideService(ServerEnvironment, {

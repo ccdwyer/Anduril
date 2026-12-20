@@ -25,6 +25,7 @@ const receiptJson = Schema.fromJsonString(
     name: Schema.String,
     port: PortSchema,
     proxy: Schema.String,
+    pending: Schema.optionalKey(Schema.Boolean),
   }),
 );
 const decodeReceipt = Schema.decodeUnknownEffect(receiptJson);
@@ -76,30 +77,41 @@ export const workerServe = Effect.fn("WorkerServe.run")(
     const port = config.tailscaleServePort;
     const origin = new URL(buildTailscaleHttpsBaseUrl({ magicDnsName: name, servePort: port }))
       .origin;
+    const save = Effect.fn("WorkerServe.save")(function* (pending: boolean) {
+      yield* writeFileStringAtomically({
+        filePath,
+        contents: yield* encodeReceipt({ environmentId, name, port, proxy, pending }),
+      });
+    });
     let owned = false;
-    if (receipt && receipt.environmentId === environmentId && receipt.name === name) {
+    const sameServer = receipt && receipt.environmentId === environmentId && receipt.name === name;
+    if (sameServer) {
       const current = yield* inspectPrivateServePort(name, receipt.port, receipt.proxy);
       if (current === "unknown") return { address: "unavailable" } as const;
+      if (current === "conflict") return { address: "occupied" } as const;
       owned = current === "matching";
-      if (!owned) {
+      if (!owned && !(receipt.pending && current === "free")) {
         yield* fs.remove(filePath);
-        if (operation !== "publish") return { address: "stale" } as const;
-      } else if (operation === "remove") {
+        if (current !== "free" && operation !== "publish") return { address: "stale" } as const;
+      }
+      if (owned && operation === "remove") {
         yield* disableTailscaleServe({ servePort: receipt.port });
         const after = yield* inspectPrivateServePort(name, receipt.port, receipt.proxy);
+        if (after === "conflict") return { address: "occupied" } as const;
         if (after === "matching" || after === "unknown")
           return { address: "unavailable", addressOwned: true } as const;
         yield* fs.remove(filePath);
         return { address: "missing" } as const;
-      } else if (receipt.proxy !== proxy || receipt.port !== port) {
+      } else if (owned && (receipt.proxy !== proxy || receipt.port !== port)) {
         return { address: "stale", addressOwned: true } as const;
       }
+      if (owned && receipt.pending) yield* save(false);
     }
     if (!allowed) return { address: "policy", addressOwned: owned } as const;
     if (status.httpsServeEnabled === false)
       return { address: "disabled", addressOwned: owned } as const;
     const address = yield* checkWorkerAddress(owned ? origin : undefined);
-    if (receipt && !owned && address === "missing" && operation === "inspect")
+    if (receipt && !sameServer && address === "missing" && operation === "inspect")
       return { address: "stale" } as const;
     if (operation !== "publish" || address !== "missing" || owned)
       return { address, addressOwned: owned };
@@ -108,21 +120,18 @@ export const workerServe = Effect.fn("WorkerServe.run")(
     if (state !== "free")
       return { address: state === "unknown" ? "unavailable" : "occupied" } as const;
     // Record intent first. After a crash only an exact live match can authorize removal.
-    yield* writeFileStringAtomically({
-      filePath,
-      contents: yield* encodeReceipt({ environmentId, name, port, proxy }),
-    });
-    const result = yield* ensureTailscaleServe({ localHost, localPort, servePort: port }).pipe(
-      Effect.match({
-        onSuccess: () => undefined,
-        onFailure: problem,
-      }),
+    yield* save(true);
+    const failure = yield* ensureTailscaleServe({ localHost, localPort, servePort: port }).pipe(
+      Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
     );
     const after = yield* inspectPrivateServePort(name, port, proxy);
+    if (after === "conflict") return { address: "occupied" } as const;
     if (after !== "matching") {
-      if (after !== "unknown") yield* fs.remove(filePath);
-      return { address: result ?? ("starting" as const) };
+      if (after !== "unknown" && failure?._tag !== "TailscaleCommandTimeoutError")
+        yield* fs.remove(filePath);
+      return { address: failure ? problem(failure) : ("starting" as const) };
     }
+    yield* save(false);
     return { address: yield* checkWorkerAddress(origin), addressOwned: true };
   },
   Effect.scoped,
