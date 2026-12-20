@@ -180,6 +180,7 @@ describe("phone inbox", () => {
     expect(await submit).toBe("unknown");
     const read = vi.fn(async () => r);
     const gate = r.decisions[0]!;
+    if (input.action === "send_back") throw new Error("The phone cannot send builds back yet.");
     const confirmed = {
       ...gate,
       state: "closed" as const,
@@ -453,6 +454,7 @@ describe("phone inbox", () => {
     expect(send.mock.calls[1]?.[0]).toBe(send.mock.calls[0]?.[0]);
     const input = send.mock.calls[0]![0];
     const { principal, decisions } = review();
+    if (input.action === "send_back") throw new Error("The phone cannot send builds back yet.");
     const receipt = {
       ...decisions[0]!,
       action: input.action,
