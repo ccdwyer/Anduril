@@ -6,13 +6,22 @@ import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ProjectId } from "@t3tools/contracts";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Fleet from "../fleet/registry/FleetRegistryRpc.ts";
+import * as Registry from "../fleet/registry/WorkerRegistry.ts";
+import * as Leases from "../fleet/leases/LeaseStore.ts";
+import * as Roles from "../roles/ProjectRoleStore.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import { readBoardOperations } from "../intake/core/BoardOperations.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { ackSubscription, readSubscription } from "./Events.ts";
 import * as Jobs from "./JobStore.ts";
 import { acquireQueueWriter, installQueueFence } from "./QueueOwnership.ts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import { QueueClient } from "./QueueClient.ts";
-import { collectQueue } from "./QueueMaintenance.ts";
+import { collectQueue, makeQueueMonitor } from "./QueueMaintenance.ts";
 import { activateQueue, layer } from "./QueueRuntime.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import { distributedMigration } from "./Migration.ts";
@@ -144,7 +153,7 @@ it.skipIf(!url)(
 // Opt in separately because this test requires CREATEDB on a disposable cluster.
 const admin = HostProcess.Environment.defaultValue().FACTORY_TEST_QUEUE_ADMIN_URL;
 it.skipIf(!admin)(
-  "boots and reopens the production queue layer on a dedicated database",
+  "keeps a running job across PostgreSQL coordinator restarts and reports a database outage on Board and Workers",
   async () => {
     if (!admin) return;
     const name = "queue_boot_" + SecureRandom.uuidV4Unsafe().replaceAll("-", "");
@@ -158,24 +167,126 @@ it.skipIf(!admin)(
       yield* Effect.gen(function* () {
         yield* runFactoryMigrations();
         const local = yield* SqlClient.SqlClient;
-        const boot = Effect.gen(function* () {
-          const queue = yield* QueueClient;
-          assert.notStrictEqual(queue, local);
-          const [row] = yield* queue<{ name: string }>`SELECT current_database() AS name`;
-          assert.strictEqual(row?.name, name);
-          assert.strictEqual(
-            yield* collectQueue.pipe(Effect.provideService(SqlClient.SqlClient, queue)),
-            0,
+        yield* runFleetMigrations();
+        const projectId = ProjectId.make("alpha");
+        const pin = { projectId, actionId: "check", version: 1, contentSha256: "a".repeat(64) };
+        const job = {
+          ...pin,
+          jobId: "in-flight",
+          stepId: "step",
+          requestId: "request",
+          runId: "run",
+          capability: "mac",
+          revision: "a".repeat(40),
+          timeoutMs: 60000,
+        };
+        const offer = {
+          workerId: "worker",
+          slots: 1,
+          actions: [{ ...pin, capabilities: ["mac"] }],
+        };
+        const boot = (token?: string, afterLockLoss = false) =>
+          Effect.gen(function* () {
+            const queue = yield* QueueClient;
+            assert.notStrictEqual(queue, local);
+            const [row] = yield* queue<{ name: string }>`SELECT current_database() AS name`;
+            assert.strictEqual(row?.name, name);
+            const remote = Effect.provideService(SqlClient.SqlClient, queue);
+            assert.strictEqual(yield* collectQueue.pipe(remote), 0);
+            if (!token) {
+              yield* Jobs.enqueue(job).pipe(remote);
+              const claim = yield* Jobs.claim(offer).pipe(remote);
+              assert.isNotNull(claim);
+              return claim.leaseToken;
+            }
+            const screens = Effect.gen(function* () {
+              const rpc = yield* Fleet.FleetRegistryRpc;
+              const board = yield* readBoardOperations(local, projectId, []);
+              const fleet = yield* rpc.listWorkers(
+                { projectId },
+                { subject: "reader", scopes: [] },
+              );
+              assert.isArray(fleet.workers);
+              assert.isDefined(fleet.health);
+              if (fleet.health.queueUnavailable)
+                assert.notStrictEqual(fleet.health.remoteChecks, "ready");
+              return [board.queueUnavailable, fleet.health.queueUnavailable];
+            }).pipe(
+              Effect.provide(
+                Fleet.layer.pipe(
+                  Layer.provide([
+                    Registry.layerWith({ signingSecret: "queue-test-only" }),
+                    Leases.layer,
+                    Roles.steeringIdentityLayer.pipe(Layer.provide(Roles.layer)),
+                  ]),
+                ),
+              ),
+            );
+            assert.deepStrictEqual(yield* screens, [undefined, undefined]);
+            const checkWarning = (expected: string) =>
+              Effect.gen(function* () {
+                const messages: string[] = [];
+                const sample = makeQueueMonitor(queue);
+                yield* Effect.all([sample, sample]).pipe(
+                  Effect.provide(
+                    Logger.layer([
+                      Logger.make(({ message }) => void messages.push(String(message))),
+                    ]),
+                  ),
+                );
+                assert.lengthOf(messages, 1);
+                assert.include(messages[0]!, expected);
+                assert.notInclude(messages[0]!, target.href);
+              });
+            if (!afterLockLoss) {
+              const holders = yield* queue<{
+                pid: number;
+              }>`SELECT pid FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                AND locktype='advisory' AND classid=174322192 AND objid=13 AND objsubid=2 AND granted`;
+              assert.lengthOf(holders, 1);
+              const [killed] = yield* control<{
+                stopped: boolean;
+              }>`SELECT pg_terminate_backend(${holders[0]!.pid},5000) AS stopped`;
+              assert.isTrue(killed?.stopped);
+              assert.deepStrictEqual(
+                yield* queue`SELECT state FROM factory_distributed_jobs WHERE job_id=${job.jobId}`,
+                [{ state: "running" }],
+              );
+              assert.strictEqual(
+                (yield* Effect.flip(Jobs.renew("worker", job.jobId, token).pipe(remote))).reason,
+                "storage",
+              );
+              assert.deepStrictEqual(yield* screens, ["restart", "restart"]);
+              yield* checkWarning("lost ownership");
+              return token;
+            }
+            assert.strictEqual((yield* Jobs.status(job.jobId).pipe(remote))?.state, "running");
+            assert.isNull(yield* Jobs.claim({ ...offer, workerId: "other" }).pipe(remote));
+            yield* Jobs.renew("worker", job.jobId, token).pipe(remote);
+            const receipt = { ok: true, exitCode: 0, outputSha256: "b".repeat(64) };
+            const done = yield* Jobs.finish("worker", job.jobId, token, receipt).pipe(remote);
+            assert.strictEqual(done.state, "passed");
+            assert.deepStrictEqual(
+              yield* Jobs.finish("worker", job.jobId, token, receipt).pipe(remote),
+              done,
+            );
+
+            // Only this test's fresh database. Refuse reconnects before closing its sessions.
+            yield* control`ALTER DATABASE ${control(name)} ALLOW_CONNECTIONS false`;
+            yield* control`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname=${name}`;
+            assert.deepStrictEqual(yield* screens, ["unreachable", "unreachable"]);
+            yield* checkWarning("unreachable");
+            return token;
+          }).pipe(
+            Effect.provide(layer),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY_QUEUE_POSTGRES_URL: target.href }),
+            ),
           );
-        }).pipe(
-          Effect.provide(layer),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ T3CODE_FACTORY_QUEUE_POSTGRES_URL: target.href }),
-          ),
-        );
-        yield* boot;
-        yield* boot;
+        const token = yield* boot();
+        yield* boot(token);
+        yield* boot(token, true);
         yield* Effect.flip(activateQueue(local));
       }).pipe(Effect.provide(Sqlite.layer({ filename: ":memory:" })));
     }).pipe(

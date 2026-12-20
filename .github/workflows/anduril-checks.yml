@@ -134,6 +134,16 @@ jobs:
     name: Desktop, mobile, packages and scripts
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        env:
+          POSTGRES_PASSWORD: queue-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -149,6 +159,22 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
+
+      - name: Exercise the PostgreSQL queue
+        env:
+          FACTORY_TEST_POSTGRES_URL: postgres://postgres:queue-test-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          FACTORY_TEST_QUEUE_LOAD: "1"
+        run: |
+          : "${FACTORY_TEST_POSTGRES_URL:?PostgreSQL queue tests require a database}"
+          export FACTORY_TEST_QUEUE_ADMIN_URL="$FACTORY_TEST_POSTGRES_URL"
+          report="$RUNNER_TEMP/postgres-queue.json"
+          vp test run apps/server/src/factory/distributed/{BuilderJourney,Events,PostgresQueue,QueueLoad,QueueRuntime}.test.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile.json="$report"
+          node -e '
+            const files = require(process.argv[1]).testResults
+            if (files.length !== 5 || files.some(f => !f.assertionResults.length || f.assertionResults.some(t => t.status !== "passed"))) {
+              throw new Error("Missing or skipped PostgreSQL queue tests")
+            }
+          ' "$report"
 
       - name: Install desktop browser secret helper build dependencies
         run: |

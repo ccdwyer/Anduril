@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
+  FactoryQueueProblem,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -350,6 +351,7 @@ export const FactoryFleetListWorkersResult = Schema.Struct({
   /** For a project's readers: can its remote checks run now, and is This server starting steps. */
   health: Schema.optionalKey(
     Schema.Struct({
+      queueUnavailable: Schema.optionalKey(FactoryQueueProblem),
       /** `none`: the project has no remote checks, so they run on This server. */
       remoteChecks: Schema.Literals(["none", "ready", "unavailable"]),
       /** `paused` and `draining` start no new step; `draining` still has one finishing. */

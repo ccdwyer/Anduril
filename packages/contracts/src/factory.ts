@@ -12,6 +12,9 @@ import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./
 const factoryId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
   TrimmedNonEmptyString.pipe(Schema.brand<Brand>(brand));
 
+export const FactoryQueueProblem = Schema.Literals(["unreachable", "restart"]);
+export type FactoryQueueProblem = typeof FactoryQueueProblem.Type;
+
 /** The PM's thread. */
 export const FactoryRequestId = ThreadId;
 export type FactoryRequestId = typeof FactoryRequestId.Type;

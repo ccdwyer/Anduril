@@ -8,6 +8,7 @@ import { FactoryC1Panels } from "./FactoryC1Panels";
 import { revokeFactoryProjectRole, setFactoryProjectRole } from "./fleetRpc";
 
 const fixture = vi.hoisted(() => ({
+  queueUnavailable: undefined as "unreachable" | "restart" | undefined,
   snapshot: 0,
   checkedIn: false,
   readyForCheck: false,
@@ -126,6 +127,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                 }
               : query === "workers"
                 ? {
+                    health: { queueUnavailable: fixture.queueUnavailable },
                     checkSetup: fixture.checkSetup,
                     ...(fixture.testQuarantine ? { testQuarantine: fixture.testQuarantine } : {}),
                     ...(fixture.restricted
@@ -239,6 +241,38 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
         );
       } finally {
         fixture.timestampFormat = "locale";
+      }
+    },
+  );
+
+  it.each(["unreachable", "restart"] as const)(
+    "shows a remote queue outage (%s) and clears it on recovery",
+    async (problem) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.queueUnavailable = problem;
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        const warning = screen.getByText(
+          problem === "restart"
+            ? /Remote work is stopped until this server restarts.*results.*unknown/
+            : /The remote job queue is unavailable/,
+        );
+        await expect.element(warning).toBeVisible();
+        fixture.queueUnavailable = undefined;
+        await screen.rerender(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        expect(warning.query()).toBeNull();
+      } finally {
+        fixture.queueUnavailable = undefined;
       }
     },
   );
