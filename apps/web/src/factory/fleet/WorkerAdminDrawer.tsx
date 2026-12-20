@@ -765,12 +765,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     setFeedbackTarget(null);
     setNotice(null);
     setError(null);
-    try {
-      if (!(await props.onChooseBuilder(id).catch(() => false)))
-        setError(gt`Could not confirm the build computer. Refresh Workers and check the choice.`);
-    } finally {
-      setBusyKey(null);
-    }
+    const confirmed = await props.onChooseBuilder(id).catch(() => false);
+    setBusyKey(null);
+    if (!confirmed)
+      setError(gt`Could not confirm the build computer. Refresh Workers and check the choice.`);
   };
   const addCheckFirst =
     !!props.onRouteCheck && setup && "reason" in setup && setup.reason === "no_routes";
