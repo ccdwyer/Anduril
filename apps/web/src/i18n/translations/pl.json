@@ -5802,6 +5802,7 @@
   "aa21f580745cd562": "Identyfikator bundle",
   "745c0021e4e1d9c4": ["Polecenie kompilacji dla ", ["platform"]],
   "9e8b53a6516cb021": ["Wyłącz weryfikację dla ", ["platform"]],
+  "260371474e14c68a": "Podczas kompilowania aplikacji na iPhone’a Xcode ma pełny dostęp do plików i sieci dostępnych dla konta, które uruchamia go na tym Macu. Kompiluj tylko projekty, których kodowi i twórcom ufasz, lub użyj komputera bez prywatnych danych.",
   "239fb5a7794138cf": ["Zmień ustawienia weryfikacji dla ", ["platform"]],
   "2b33fbdee40824e8": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],

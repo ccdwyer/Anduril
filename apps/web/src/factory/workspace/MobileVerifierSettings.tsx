@@ -6,6 +6,7 @@ import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { VerifierSecretsStatus } from "./VerifierSecretsStatus";
@@ -33,6 +34,7 @@ export function MobileVerifierSettings({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
+  const hostOs = useEnvironment(environmentId)?.serverConfig?.environment.platform.os;
   const [list] = useState(createConnectionsQuery);
   const [mode, setMode] = useState<"view" | "edit" | "off">(hold === null ? "view" : "edit");
   const query = useEnvironmentQuery(
@@ -103,6 +105,10 @@ export function MobileVerifierSettings({
   // A preset may build with the verifier's Expo recipe instead of a command; a command typed here replaces it.
   const recipe =
     !buildCommand && typeof saved.buildRecipe === "object" && saved.buildRecipe !== null;
+  const hostXcode =
+    ios &&
+    hostOs === "darwin" &&
+    (recipe || buildCommand.split(/\s+&&\s+/).some((step) => /^xcodebuild(?:\s|$)/.test(step)));
   const appId = value(idKey, text(saved[idKey]));
   const savedDevice = text(saved[deviceKey]) || (ios ? "" : text(saved.deviceId));
   const device = value(deviceKey, savedDevice);
@@ -277,6 +283,14 @@ export function MobileVerifierSettings({
             {gt`Turn off ${{ platform: name }} verification`}
           </Button>
         </>
+      )}
+      {hostXcode && mode !== "off" && (
+        <p
+          role="status"
+          className="basis-full rounded-md border border-warning/32 bg-warning-surface px-3 py-2 text-warning-foreground"
+        >
+          {gt`The Xcode step of an iPhone build has full access to the files and network available to the account running it on this Mac. Only build projects whose code and builders you trust, or use a computer that holds nothing private.`}
+        </p>
       )}
       {mode === "edit" && (
         <form

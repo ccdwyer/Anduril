@@ -5145,6 +5145,7 @@
   "aa21f580745cd562": "Bundle ID",
   "745c0021e4e1d9c4": ["Comando de compilación de ", ["platform"]],
   "9e8b53a6516cb021": ["Desactivar la verificación de ", ["platform"]],
+  "260371474e14c68a": "Al compilar una app para iPhone, Xcode tiene acceso total a los archivos y a la red que puede usar la cuenta que lo ejecuta en este Mac. Compila solo proyectos si confías en su código y en quienes los desarrollan, o usa un equipo sin datos privados.",
   "239fb5a7794138cf": ["Cambiar la configuración de la verificación de ", ["platform"]],
   "2b33fbdee40824e8": "Te necesita",
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],

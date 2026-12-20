@@ -121,6 +121,7 @@ const state = vi.hoisted(() => ({
   phoneSetup: undefined as import("@t3tools/contracts").PhoneSetupSuggestions | undefined,
   phoneCommands: undefined as { android?: string; ios?: string } | undefined,
   verifierSecrets: [] as object[],
+  hostOs: "unknown",
   mobileBindings: [] as object[],
   mobilePlugins: [] as object[],
   maintain: false,
@@ -217,6 +218,7 @@ function setup(role = "owner") {
   state.phoneSetup = undefined;
   state.phoneCommands = undefined;
   state.verifierSecrets = [];
+  state.hostOs = "unknown";
   state.mobileBindings = [];
   state.mobilePlugins = [];
   state.maintain = false;
@@ -542,6 +544,9 @@ const localConnection = vi.hoisted(() => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
+  useEnvironment: (() => ({
+    serverConfig: { environment: { platform: { os: state.hostOs } } },
+  })) as never,
   useEnvironmentProviders: (() =>
     useSyncExternalStore(
       (listener) => {
@@ -2253,6 +2258,45 @@ it("lets an owner set up the iOS verifier from the checklist, and only an owner"
     "Ask a project owner to configure and enable factory.verifier.ios",
   );
   expect(pm.container.querySelector("#factory-ios-verifier form")).toBeNull();
+});
+
+it("shows iPhone build access only for Xcode steps on the connected Mac", async () => {
+  readyProject();
+  state.hostOs = "darwin";
+  state.products = { choice: "phone", phones: ["ios", "android"], updatedAtMs: 1 };
+  state.mobile = { ios: "review", android: "missing" };
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.ios",
+      enabled: true,
+      updatedAtMs: 1,
+      config: { buildRecipe: { kind: "expo", configuration: "Debug" } },
+    },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-ios-verifier" });
+  const warning = screen.getByText(/The Xcode step of an iPhone build/);
+  await expect.element(warning).toBeVisible();
+  expect(warning.element().closest("#factory-ios-verifier")).toBeTruthy();
+  const command = screen.getByLabelText("iOS build command");
+  await userEvent.fill(command, "npm run xcodebuild");
+  await userEvent.fill(screen.getByLabelText("Android build command"), "xcodebuild");
+  expect(warning.query()).toBeNull();
+  await userEvent.fill(command, "pod install && xcodebuild -scheme App");
+  await expect.element(warning).toBeVisible();
+  for (const os of ["linux", "windows", "unknown"]) {
+    state.hostOs = os;
+    await screen.rerender(setupBoard());
+    expect(warning.query()).toBeNull();
+  }
+});
+
+it("omits iPhone build access for web checks on a Mac", async () => {
+  readyProject();
+  state.hostOs = "darwin";
+  state.products = { choice: "web", phones: [], updatedAtMs: 1 };
+  await using screen = await render(setupBoard());
+  expect(screen.container.textContent).not.toContain("The Xcode step of an iPhone build");
 });
 
 it("creates the iOS preset an owner fills in, with the simulator the driver requires", async () => {

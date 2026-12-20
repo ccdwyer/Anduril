@@ -5041,6 +5041,7 @@
   "aa21f580745cd562": "Paket-ID",
   "745c0021e4e1d9c4": ["Byggkommando för ", ["platform"]],
   "9e8b53a6516cb021": ["Stäng av ", ["platform"], "-verifiering"],
+  "260371474e14c68a": "När du bygger en iPhone-app har Xcode full åtkomst till de filer och det nätverk som kontot som kör Xcode på den här Mac-datorn har tillgång till. Bygg bara projekt om du litar på både koden och dem som utvecklar projektet, eller använd en dator utan privata uppgifter.",
   "239fb5a7794138cf": ["Ändra inställningar för ", ["platform"], "-verifiering"],
   "2b33fbdee40824e8": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],

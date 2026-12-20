@@ -4986,6 +4986,7 @@
   "aa21f580745cd562": "Bundle ID",
   "745c0021e4e1d9c4": [["platform"], " build command"],
   "9e8b53a6516cb021": ["Turn off ", ["platform"], " verification"],
+  "260371474e14c68a": "The Xcode step of an iPhone build has full access to the files and network available to the account running it on this Mac. Only build projects whose code and builders you trust, or use a computer that holds nothing private.",
   "239fb5a7794138cf": ["Change ", ["platform"], " verification settings"],
   "2b33fbdee40824e8": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
