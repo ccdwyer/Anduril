@@ -8,6 +8,8 @@ import { describe, it, expect, vi } from "vite-plus/test";
 import {
   decisionAttempt,
   matchesReceipt,
+  knownServers,
+  receiptStatus,
   inboxAccess,
   personalWait,
   reviewActions,
@@ -97,13 +99,73 @@ function review() {
       ],
     },
     artifacts: {
-      artifacts: [{ ...scope, artifactId: "image", binding, valid: true, invalidatedAtMs: null }],
+      artifacts: [
+        {
+          ...scope,
+          artifactId: "image",
+          mimeType: "image/png",
+          binding,
+          valid: true,
+          invalidatedAtMs: null,
+        },
+      ],
     },
     previews: { cards: [] },
   } as unknown as Review;
 }
 
 describe("phone inbox", () => {
+  it("shows an offline server on Home only after Factory access and forgets revoked access", () => {
+    const states = new Map<string, string | Review["principal"]>([
+      ["server", "offline"],
+      ["other", "unknown"],
+    ]);
+    expect(knownServers(states, [])).toEqual([]);
+    states.set("server", review().principal);
+    const saved = knownServers(states, []);
+    expect(saved).toEqual(["server"]);
+    states.set("server", "offline");
+    expect(knownServers(states, saved)).toEqual(saved);
+    states.set("server", "hidden");
+    expect(knownServers(states, saved)).toEqual([]);
+  });
+  it("requires phone-readable proof for each passing check", () => {
+    const r = review();
+    const artifacts = r.artifacts.artifacts.map((a) => ({ ...a, mimeType: "video/mp4" }));
+    expect(reviewActions({ ...r, artifacts: { artifacts } })).toMatchObject({
+      approve: false,
+      reject: true,
+    });
+  });
+  it("checks a lost reply without sending the decision twice", async () => {
+    const r = review();
+    const send = vi.fn(async (_: FactoryDecisionsDecideInput) => false);
+    expect(
+      await decisionAttempt()(
+        r,
+        "approve",
+        "good",
+        async () => r,
+        () => CommandId.make("decide:once"),
+        send,
+      ),
+    ).toBe("unknown");
+    const input = send.mock.calls[0]![0],
+      actor = r.principal.actorId,
+      decision = r.decisions[0]!;
+    expect(receiptStatus(input, actor, null)).toBe("unknown");
+    expect(receiptStatus(input, actor, decision)).toBe("ready");
+    expect(
+      receiptStatus(input, actor, {
+        ...decision,
+        state: "closed",
+        action: "approve",
+        commandId: input.commandId,
+        decidedBy: actor,
+      }),
+    ).toBe("sent");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
   it("keeps the Board's oldest-first order, omitting ambiguous or cross-project operations", () => {
     const { row } = review();
     const ids = ["later", "unknown", "first", "duplicate", "wrong"];

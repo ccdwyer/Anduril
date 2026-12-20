@@ -14762,7 +14762,6 @@
   "2270829e92a4cd41": "No se pudo consultar este servidor.",
   "4b675e2ae3437447": "Más de 200 solicitudes abiertas. Las compilaciones bloqueadas más allá de las primeras 200 no se muestran.",
   "cb38e7853588af37": "Acceso no disponible",
-  "849d6d1d19aa399c": "No hay alertas abiertas.",
   "613af07c8a76e2ec": "Horario de silencio",
   "d6ede84fe50a80b8": "Revisar compilación",
   "c3b74ba91e0e8485": "Estado no disponible",
@@ -14926,5 +14925,11 @@
   "4d84e31a57c645a1": "Sin comparar. No se pudo abrir la página en la versión inicial.",
   "6ff643129afccf65": "Sin comparar. La comparación tardó demasiado.",
   "1fc67d6a58320450": "Sin comparar. Aún no se comparan las compilaciones para móviles.",
-  "520b82a638970d10": "Sin comparar. No se pudo ejecutar la comprobación en la versión inicial."
+  "520b82a638970d10": "Sin comparar. No se pudo ejecutar la comprobación en la versión inicial.",
+  "a21c6e0d380fccac": "No tienes nada pendiente.",
+  "935a3f529cba7da1": "Abre la aplicación web para ver el resto de las pruebas de esta comprobación.",
+  "9bfb06fb47f757bb": ["y ", ["count"], " más"],
+  "cdca07c0e43b0083": "Factory guardó tu nota y detuvo la entrega de esta compilación.",
+  "6b341a0578e58d5a": "Volver a la lista",
+  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación."
 }

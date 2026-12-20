@@ -1,8 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { CommandId, type EnvironmentId, type VerificationArtifact } from "@t3tools/contracts";
+import { useNavigation } from "@react-navigation/native";
+import {
+  CommandId,
+  type FactoryDecisionsDecideInput,
+  type EnvironmentId,
+  type VerificationArtifact,
+} from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   reviewMessage,
+  skippedTicketReview,
   inboxTitle,
   comparisonFor,
   comparisonMessage,
@@ -21,16 +28,25 @@ import * as Dialog from "../../components/ui/Dialog";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreparedConnection, useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { matchesReceipt, decisionAttempt, reviewActions, type Review } from "./inboxModel";
+import {
+  displayableProof,
+  receiptStatus,
+  matchesReceipt,
+  decisionAttempt,
+  reviewActions,
+  type Review,
+} from "./inboxModel";
 import { decisionReceipt, decide, proofImage, readReview } from "./inboxRpc";
 
 type ServerRow = Row & { environmentId: EnvironmentId; label: string; projectName: string };
 
 function Proof({
+  title,
   artifact,
   environmentId,
   onReady,
 }: {
+  title: string;
   artifact: VerificationArtifact;
   environmentId: EnvironmentId;
   onReady: () => void;
@@ -61,7 +77,7 @@ function Proof({
       resizeMode="contain"
       className="h-80 w-full"
       accessible
-      accessibilityLabel={gt`Proof ${{ id: artifact.artifactId }}`}
+      accessibilityLabel={gt`Proof ${{ id: title }}`}
       onLoad={onReady}
       onError={() => setUri(null)}
     />
@@ -70,11 +86,15 @@ function Proof({
 
 function Decision({
   review,
+  note,
+  setNote,
   environmentId,
   refresh,
   replace,
 }: {
   review: Review;
+  note: string;
+  setNote: (value: string) => void;
   environmentId: EnvironmentId;
   refresh: () => void;
   replace: (next: Review | null) => void;
@@ -85,8 +105,8 @@ function Decision({
   const send = useAtomCommand(decide, { reportFailure: false });
   const allowed = useAtomValue(decide.permissionAtom(environmentId));
   const [attempt] = useState(decisionAttempt);
-  const [note, setNote] = useState("");
-  const [submitted, setSubmitted] = useState<"approve" | "reject">();
+  const navigation = useNavigation();
+  const [submitted, setSubmitted] = useState<FactoryDecisionsDecideInput>();
   const [state, setState] = useState<"ready" | "checking" | "sent" | "unknown">("ready");
   const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set());
   const active = useRef(false);
@@ -102,7 +122,7 @@ function Decision({
   const report = review.report && checkReportedProof(review.report, artifacts.artifacts);
   const images = artifacts.artifacts.filter(
     (a) =>
-      a.mimeType.startsWith("image/") &&
+      displayableProof(a.mimeType) &&
       report?.verdicts.some((v) => v.artifactIds.includes(a.artifactId)),
   );
   const ready = images.every((a) => loaded.has(a.artifactId));
@@ -129,7 +149,7 @@ function Decision({
       () => CommandId.make("decide:" + Crypto.randomUUID()),
       async (input) => {
         if (!active.current) return false;
-        setSubmitted(action);
+        setSubmitted(input);
         const response = await send({ environmentId, input });
         const receipt =
           response._tag === "Success"
@@ -144,6 +164,19 @@ function Decision({
     if (result === "ignored" || !active.current) return;
     if (result === "changed") replace(current);
     setState(result === "sent" ? "sent" : result === "changed" ? "ready" : "unknown");
+    refresh();
+  };
+  const checkStatus = async () => {
+    if (!submitted || busy) return;
+    setState("checking");
+    const result = await lookup({ environmentId, input: { decisionId: submitted.decisionId } });
+    if (!active.current) return;
+    const status =
+      result._tag === "Success"
+        ? receiptStatus(submitted, review.principal.actorId, result.value.decision)
+        : "unknown";
+    if (status === "changed") replace(null);
+    else setState(status);
     refresh();
   };
   const confirm = (action: "approve" | "reject") =>
@@ -191,11 +224,17 @@ function Decision({
               {verdict ? statuses[verdict.verdict] : gt`Status unavailable`}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
+            {verdict?.artifactIds.some(
+              (id) => !images.some((image) => image.artifactId === id),
+            ) && (
+              <Text className="text-warning-foreground">{gt`Open the web app to see the rest of the proof for this check.`}</Text>
+            )}
             {images
               .filter((a) => verdict?.artifactIds.includes(a.artifactId))
               .map((a) => (
                 <Proof
                   key={a.artifactId}
+                  title={c.title}
                   artifact={a}
                   environmentId={environmentId}
                   onReady={() => setLoaded((old) => new Set(old).add(a.artifactId))}
@@ -210,25 +249,41 @@ function Decision({
           {c.title} · {c.expectation}
         </Text>
       ))}
-      {checks.map((check) => (
-        <View key={check.command} className="gap-2">
-          <Text>
-            {check.command} ·{" "}
-            {check.status === "passed"
-              ? gt`Passed`
-              : check.status === "failed"
-                ? gt`Failed`
-                : gt`Status unavailable`}
-          </Text>
-          {check.changed.length > 0 && (
-            <Text className="text-warning-foreground">
-              {gt`Changed check files`} · {check.changed.join(", ")}
-              {"\n"}
-              {gt`The commands run files from this build, so changed tests or scripts can change the result.`}
+      {checks.map((check) => {
+        const changedCount = "changedCount" in check ? check.changedCount : check.changed.length;
+        return (
+          <View key={check.command} className="gap-2">
+            <Text>
+              {check.command} ·{" "}
+              {check.status === "passed"
+                ? gt`Passed`
+                : check.status === "failed"
+                  ? gt`Failed`
+                  : gt`Status unavailable`}
             </Text>
-          )}
-        </View>
-      ))}
+            {changedCount > 0 && (
+              <Text className="text-warning-foreground">
+                {gt`Changed check files`} ({changedCount}) · {check.changed.join(", ")}
+                {changedCount > check.changed.length && (
+                  <> {gt`and ${{ count: changedCount - check.changed.length }} more`}</>
+                )}
+                {"\n"}
+                {gt`The commands run files from this build, so changed tests or scripts can change the result.`}
+              </Text>
+            )}
+          </View>
+        );
+      })}
+      {review.row.operation?.feature?.tickets.map((ticket) =>
+        ticket.reviewSkipped &&
+        !candidate.secondReviews?.some(
+          (review) => review.ticket === ticket.id && review.status === "skipped",
+        ) ? (
+          <Text key={ticket.id}>
+            {ticket.title} · {skippedTicketReview(gt)}
+          </Text>
+        ) : null,
+      )}
       {candidate.secondReviews && (
         <View className="gap-2 rounded-2xl bg-grouped-card p-4">
           <Text className="font-t3-bold">{gt`Second model’s opinion`}</Text>
@@ -255,7 +310,18 @@ function Decision({
         </View>
       )}
       {state === "sent" ? (
-        <Text accessibilityRole="alert">{gt`Review submitted`}</Text>
+        <>
+          <Text
+            accessibilityRole="alert"
+            className="font-t3-bold text-lg"
+          >{gt`Review submitted`}</Text>
+          <Text>
+            {submitted?.action === "approve"
+              ? approval
+              : gt`Factory saved your note and stopped this build from being delivered.`}
+          </Text>
+          <Button label={gt`Back to list`} onPress={() => navigation.goBack()} />
+        </>
       ) : actions && (actions.approve || actions.reject) ? (
         <>
           {actions.approve && <Text>{approval}</Text>}
@@ -267,15 +333,27 @@ function Decision({
             placeholder={gt`Decision rationale (required)`}
             accessibilityLabel={gt`Decision rationale (required)`}
           />
-          {state === "unknown" && (
-            <Text accessibilityRole="alert">{gt`Could not confirm the decision. Refresh to check its status before trying again.`}</Text>
+          {state === "unknown" && submitted && (
+            <>
+              <Text accessibilityRole="alert">{gt`Could not confirm the decision. Refresh to check its status before trying again.`}</Text>
+              <Button label={gt`Refresh`} onPress={() => void checkStatus()} />
+            </>
+          )}
+          {state === "unknown" && !submitted && (
+            <Text accessibilityRole="alert">{gt`Status unavailable`}</Text>
           )}
           {actions.approve && (
             <Button
               fullWidth
               tone="primary"
               label={gt`Approve revision ${{ revision: actions.decision.intentRevision }}`}
-              disabled={busy || submitted === "reject" || !approve || !note.trim()}
+              disabled={
+                busy ||
+                (state === "unknown" && !!submitted) ||
+                submitted?.action === "reject" ||
+                !approve ||
+                !note.trim()
+              }
               onPress={() => confirm("approve")}
             />
           )}
@@ -283,7 +361,12 @@ function Decision({
             <Button
               fullWidth
               label={gt`Send back`}
-              disabled={busy || submitted === "approve" || !note.trim()}
+              disabled={
+                busy ||
+                (state === "unknown" && !!submitted) ||
+                submitted?.action === "approve" ||
+                !note.trim()
+              }
               onPress={() => confirm("reject")}
             />
           )}
@@ -293,7 +376,17 @@ function Decision({
   );
 }
 
-export function FactoryReview({ row, refresh }: { row: ServerRow; refresh: () => void }) {
+export function FactoryReview({
+  row,
+  refresh,
+  note,
+  setNote,
+}: {
+  row: ServerRow;
+  refresh: () => void;
+  note: string;
+  setNote: (value: string) => void;
+}) {
   const gt = useGT();
   const { environmentId, item, operation } = row;
   const registry = useContext(RegistryContext);
@@ -364,6 +457,8 @@ export function FactoryReview({ row, refresh }: { row: ServerRow; refresh: () =>
         ) : review && sessionId ? (
           <Decision
             key={JSON.stringify([sessionId, revision])}
+            note={note}
+            setNote={setNote}
             review={review}
             environmentId={environmentId}
             refresh={refresh}

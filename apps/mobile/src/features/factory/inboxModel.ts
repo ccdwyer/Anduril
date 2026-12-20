@@ -72,6 +72,19 @@ export interface Review {
   previews: FactoryPreviewListByRequestResult;
 }
 
+export function knownServers(
+  states: ReadonlyMap<string, string | ProjectPrincipal>,
+  previous: readonly string[],
+) {
+  return [...states].flatMap(([id, state]) =>
+    typeof state !== "string" || (state !== "hidden" && previous.includes(id)) ? [id] : [],
+  );
+}
+
+export function displayableProof(mimeType: string) {
+  return /^image\/(png|jpeg|webp)$/i.test(mimeType);
+}
+
 export function reviewActions(review: Review) {
   const { row, principal, access, correlation, candidate, decisions, report, artifacts, previews } =
     review;
@@ -149,7 +162,9 @@ export function reviewActions(review: Review) {
         v.buildId === d.build &&
         v.executed &&
         v.verdict === "pass" &&
-        v.artifactIds.length > 0 &&
+        v.artifactIds.some((id) =>
+          artifacts.artifacts.some((a) => a.artifactId === id && displayableProof(a.mimeType)),
+        ) &&
         v.artifactIds.every((id) => !artifacts.unavailableArtifactIds?.includes(id)),
     ) &&
     !previews.cards.some(
@@ -196,6 +211,25 @@ export function matchesReceipt(
     response.build === input.seenBinding.build &&
     response.intentRevision === input.seenBinding.intentRevision
   );
+}
+
+export function receiptStatus(
+  input: FactoryDecisionsDecideInput,
+  actor: ProjectPrincipal["actorId"],
+  decision: DecisionRecordView | null,
+) {
+  if (matchesReceipt(input, actor, decision)) return "sent";
+  if (
+    decision?.state === "open" &&
+    !decision.supersededBy &&
+    !decision.action &&
+    decision.decisionId === input.decisionId &&
+    decision.build === input.seenBinding.build &&
+    decision.headRevision === input.seenBinding.headRevision &&
+    decision.intentRevision === input.seenBinding.intentRevision
+  )
+    return "ready";
+  return decision ? "changed" : "unknown";
 }
 
 export function decisionAttempt() {

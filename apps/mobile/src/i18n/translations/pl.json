@@ -15876,7 +15876,6 @@
   "2270829e92a4cd41": "Nie udało się sprawdzić tego serwera.",
   "4b675e2ae3437447": "Ponad 200 otwartych zgłoszeń. Zablokowane kompilacje poza pierwszymi 200 nie są wyświetlane.",
   "cb38e7853588af37": "Brak dostępu",
-  "849d6d1d19aa399c": "Brak otwartych alertów.",
   "613af07c8a76e2ec": "Godziny ciszy",
   "d6ede84fe50a80b8": "Sprawdź kompilację",
   "c3b74ba91e0e8485": "Status niedostępny",
@@ -16033,5 +16032,11 @@
   "4d84e31a57c645a1": "Brak porównania. Nie udało się otworzyć strony w wersji wyjściowej.",
   "6ff643129afccf65": "Brak porównania. Porównanie trwało zbyt długo.",
   "1fc67d6a58320450": "Brak porównania. Wersje na telefony nie są jeszcze porównywane.",
-  "520b82a638970d10": "Brak porównania. Nie udało się uruchomić testu w wersji wyjściowej."
+  "520b82a638970d10": "Brak porównania. Nie udało się uruchomić testu w wersji wyjściowej.",
+  "a21c6e0d380fccac": "Nic na Ciebie nie czeka.",
+  "935a3f529cba7da1": "Otwórz aplikację internetową, aby zobaczyć pozostałe dowody tej kontroli.",
+  "9bfb06fb47f757bb": ["i jeszcze ", ["count"]],
+  "cdca07c0e43b0083": "Factory zapisało Twoją notatkę i wstrzymało dostarczenie tej kompilacji.",
+  "6b341a0578e58d5a": "Wróć do listy",
+  "afb23493517ae028": "Nie rozpoczęto drugiej recenzji, ponieważ zadanie nie przeszło jeszcze wtedy testu."
 }

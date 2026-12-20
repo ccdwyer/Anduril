@@ -1,4 +1,4 @@
-import { featureGuidance, ticketStatus } from "@t3tools/shared/factoryInbox";
+import { featureGuidance, ticketStatus, skippedTicketReview } from "@t3tools/shared/factoryInbox";
 import { ComparisonNote } from "../evidence/ComparisonNote";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -118,9 +118,7 @@ export function FeatureTickets({
               t.requestId &&
               t.candidateId &&
               renderBuild?.(t.requestId, t.candidateId)}
-            {t.reviewSkipped && (
-              <p>{gt`No second review was started because the ticket check had not passed yet.`}</p>
-            )}
+            {t.reviewSkipped && <p>{skippedTicketReview(gt)}</p>}
             {t.checks?.map((check) => (
               <p key={check.criterionId} className="text-muted-foreground">
                 {check.expectation} ·{" "}

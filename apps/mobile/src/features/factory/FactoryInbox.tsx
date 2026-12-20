@@ -8,39 +8,80 @@ import {
   requestCost,
 } from "@t3tools/shared/factoryInbox";
 import { useGT } from "gt-react-native";
-import { useContext, type ReactNode } from "react";
-import { View } from "react-native";
+import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
+import { Keyboard, TextInput, type ScrollViewInstance, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { inboxVisibleAtom, inboxAtom, identity } from "./inboxRpc";
+import * as SecureStore from "expo-secure-store";
+import { knownServers } from "./inboxModel";
+import { inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
+import { useOpenedItem } from "./useOpenedItem";
 import { FactoryReview } from "./FactoryReview";
 
 function Page({ title, children }: { title: string; children: ReactNode }) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const scroll = useRef<ScrollViewInstance>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal the entire rationale field after the keyboard settles.
+  useEffect(() => {
+    const listener = Keyboard.addListener("keyboardDidShow", () => {
+      if (!navigation.isFocused()) return;
+      const field = TextInput.State.currentlyFocusedInput();
+      if (field)
+        scroll.current
+          ?.getScrollResponder()
+          ?.scrollResponderScrollNativeHandleToKeyboard(field, 120, true);
+    });
+    return () => listener.remove();
+  }, [navigation]);
   return (
-    <View className="flex-1 bg-screen">
+    <KeyboardAvoidingView automaticOffset behavior="height" className="flex-1 bg-screen">
       <AppBar title={title} onBack={() => navigation.goBack()} />
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
+        ref={scroll}
+        keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-3 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
         {children}
       </ScreenScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
+const knownKey = "factory.inbox.access.v1";
 export function FactoryInboxEntry() {
   const gt = useGT();
   const navigation = useNavigation();
-  const visible = useAtomValue(inboxVisibleAtom);
+  const states = useAtomValue(inboxAccessAtom);
+  const [saved, setSaved] = useState<readonly string[]>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore only server IDs, never the requests or authority.
+  useEffect(() => {
+    void SecureStore.getItemAsync(knownKey)
+      .then((raw) => {
+        const ids: unknown = raw ? JSON.parse(raw) : [];
+        setSaved(
+          Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
+        );
+      })
+      .catch(() => setSaved([]));
+  }, []);
+  const known = knownServers(states, saved ?? []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist access changes for offline launches.
+  useEffect(() => {
+    if (!saved || JSON.stringify(saved) === JSON.stringify(known)) return;
+    void SecureStore.setItemAsync(knownKey, JSON.stringify(known))
+      .then(() => setSaved(known))
+      .catch(() => {});
+  }, [known, saved]);
+  const visible = known.length > 0;
   return visible ? (
     <ListActionRow
       label={gt`Needs you`}
@@ -77,7 +118,7 @@ export function FactoryInboxScreen() {
         ) : null;
       })}
       {!servers.length ? <Text>{gt`Access unavailable`}</Text> : null}
-      {complete && !rows.length ? <Text>{gt`No open alerts.`}</Text> : null}
+      {complete && !rows.length ? <Text>{gt`Nothing is waiting for you.`}</Text> : null}
       {rows.map((row) => {
         const { item, operation, environmentId, label, needsYou } = row;
         const title = inboxTitle(row, gt);
@@ -133,23 +174,19 @@ export function FactoryItemScreen({
   const { servers, rows } = useAtomValue(inboxAtom);
   const { environmentId, workItemId } = route.params;
   const registry = useContext(RegistryContext);
-  const row = rows.find(
-    (r) => r.environmentId === environmentId && r.item.workItemId === workItemId,
+  const { row, note, setNote } = useOpenedItem(
+    rows.find((r) => r.environmentId === environmentId && r.item.workItemId === workItemId),
   );
   const server = servers.find((s) => s.environmentId === environmentId);
   return (
     <Page title={gt`Review build`}>
-      {row && server && typeof server.answer !== "string" ? (
+      {row ? (
         <FactoryReview
           row={row}
-          key={JSON.stringify([
-            environmentId,
-            row.item.workItemId,
-            row.operation?.runId,
-            row.operation?.updatedAtMs,
-          ])}
+          note={note}
+          setNote={setNote}
           refresh={() => {
-            if (typeof server.answer !== "string") registry.refresh(server.answer.target);
+            if (server && typeof server.answer !== "string") registry.refresh(server.answer.target);
           }}
         />
       ) : (

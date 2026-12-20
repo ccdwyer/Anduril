@@ -14790,7 +14790,6 @@
   "2270829e92a4cd41": "Dieser Server konnte nicht geprüft werden.",
   "4b675e2ae3437447": "Mehr als 200 offene Anfragen. Blockierte Builds nach den ersten 200 werden nicht aufgeführt.",
   "cb38e7853588af37": "Kein Zugriff",
-  "849d6d1d19aa399c": "Keine offenen Hinweise.",
   "613af07c8a76e2ec": "Ruhezeiten",
   "d6ede84fe50a80b8": "Build prüfen",
   "c3b74ba91e0e8485": "Status nicht verfügbar",
@@ -14955,5 +14954,11 @@
   "4d84e31a57c645a1": "Kein Vergleich. Die Seite ließ sich in der Ausgangsversion nicht öffnen.",
   "6ff643129afccf65": "Kein Vergleich. Der Vergleich dauerte zu lange.",
   "1fc67d6a58320450": "Kein Vergleich. Smartphone-Builds werden noch nicht verglichen.",
-  "520b82a638970d10": "Kein Vergleich. Die Prüfung ließ sich für die Ausgangsversion nicht ausführen."
+  "520b82a638970d10": "Kein Vergleich. Die Prüfung ließ sich für die Ausgangsversion nicht ausführen.",
+  "a21c6e0d380fccac": "Es wartet nichts auf dich.",
+  "935a3f529cba7da1": "Öffne die Web-App, um die übrigen Nachweise für diese Prüfung zu sehen.",
+  "9bfb06fb47f757bb": ["und ", ["count"], " weitere"],
+  "cdca07c0e43b0083": "Factory hat deine Notiz gespeichert und die Auslieferung dieses Builds gestoppt.",
+  "6b341a0578e58d5a": "Zurück zur Liste",
+  "afb23493517ae028": "Die zweite Prüfung wurde nicht gestartet, weil der Tickettest zu diesem Zeitpunkt noch nicht bestanden war."
 }

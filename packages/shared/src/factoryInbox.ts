@@ -570,6 +570,10 @@ export function waited(ageMs: number | null, gt: Translate) {
   return minutes > 0 ? gt`${{ minutes }}m ago` : gt`Just now`;
 }
 
+export function skippedTicketReview(gt: Translate) {
+  return gt`No second review was started because the ticket check had not passed yet.`;
+}
+
 export function reviewMessage(
   review: NonNullable<FactoryExecutionGetCandidateManifestResult["secondReviews"]>[number],
   gt: Translate,
@@ -583,7 +587,7 @@ export function reviewMessage(
       if (
         review.text === "No second review was started because the ticket check had not passed yet."
       )
-        return gt`No second review was started because the ticket check had not passed yet.`;
+        return skippedTicketReview(gt);
       return gt`This change is too large for the second review`;
     case "unknown":
       return gt`The second review may have been charged. Its cost is still being checked.`;

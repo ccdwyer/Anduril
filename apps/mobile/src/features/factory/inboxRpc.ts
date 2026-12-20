@@ -29,7 +29,13 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentProjects } from "../../state/projects";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
-import { inboxAccess, personalWait, serverState, type Review } from "./inboxModel";
+import {
+  displayableProof,
+  inboxAccess,
+  personalWait,
+  serverState,
+  type Review,
+} from "./inboxModel";
 
 export const identity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "factory:identity",
@@ -74,14 +80,14 @@ const access = Atom.family((environmentId: EnvironmentId) =>
 );
 
 // Home only needs the identity check. The 201-item query lives with the inbox screens.
-export const inboxVisibleAtom = Atom.make((get) => {
-  const states = [...get(environmentPresentations.presentationsAtom).keys()].map((id) =>
-    get(access(id)),
-  );
-  return states.some(
-    (state) => typeof state !== "string" || state === "unknown" || state === "offline",
-  );
-});
+export const inboxAccessAtom = Atom.make(
+  (get) =>
+    new Map(
+      [...get(environmentPresentations.presentationsAtom).keys()].map(
+        (id) => [id, get(access(id))] as const,
+      ),
+    ),
+);
 
 const perServer = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -190,7 +196,7 @@ export const proofImage = createEnvironmentCommand(connectionAtomRuntime, {
   execute: Effect.fn("Factory.readProof")(function* (artifact: VerificationArtifact) {
     const { artifactId, mimeType, binding } = artifact;
     if (
-      !/^image\/(png|jpeg|webp)$/i.test(mimeType) ||
+      !displayableProof(mimeType) ||
       artifactId === "." ||
       artifactId === ".." ||
       !artifact.valid ||
