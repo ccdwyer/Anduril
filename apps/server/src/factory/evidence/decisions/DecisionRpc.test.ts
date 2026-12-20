@@ -647,6 +647,11 @@ it.effect("keeps a PM release open until the latest exact build passes verificat
     yield* blocked;
     yield* sql`UPDATE factory_candidate_jobs SET status='blocked'`;
     yield* blocked;
+    const detached = "This build was made on the old computer. Build it again to add it here.";
+    yield* sql`UPDATE factory_candidate_jobs SET detail=${detached}`;
+    assert.strictEqual((yield* Effect.flip(approve)).message, detached);
+    yield* blocked;
+    yield* sql`UPDATE factory_candidate_jobs SET detail=NULL`;
     yield* sql`INSERT INTO factory_candidate_job_history
       (candidate_id, intent_revision, status, claimed_at_ms, detail, rerun_command_id, rerun_by, rerun_at_ms)
       SELECT candidate_id, intent_revision, status, claimed_at_ms, detail, 'rerun:' || candidate_id, 'owner', 0

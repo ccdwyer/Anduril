@@ -98,7 +98,7 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
         }>`
       SELECT o.node_id AS nodeId,o.attempt_id AS attemptId,o.provider_family AS provider,o.model,o.status,
         CASE WHEN o.debit_pending=1 THEN o.dispatch_id END AS pendingDebitDispatchId,
-        CASE WHEN o.status IN ('reserved','dispatched') AND o.settled_at_ms IS NULL THEN o.dispatch_id END AS unconfirmedDispatchId,
+        CASE WHEN o.status IN ('reserved','dispatched','interrupted') AND o.settled_at_ms IS NULL THEN o.dispatch_id END AS unconfirmedDispatchId,
         o.cost_usd AS costUsd,o.pricing_source AS pricingSource,o.duration_ms AS durationMs,o.updated_at_ms AS updatedAtMs,
         CASE WHEN o.turn_id IS NOT NULL AND json_extract(o.usage_json, '$.cancelledBeforePickup') IS NOT 1
           THEN json_extract(o.tariff_json, '$.effort') END AS effort,

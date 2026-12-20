@@ -57,7 +57,7 @@ export function pauseRestoredState(
     UPDATE factory_steering_holds SET state='released' WHERE state IN ('pending','held','active','frozen');
     UPDATE factory_team_requests SET stop_requested=1;
     UPDATE factory_team_tasks SET status='stopped' WHERE status IN ('pending','launching','running');
-    UPDATE factory_distributed_jobs SET state='cancelled',lease_digest=NULL,lease_until_ms=NULL,version=version+1 WHERE state IN ('queued','running');
+
     UPDATE factory_feature_runs SET retired=1;
     UPDATE factory_verify_head_runs SET repo_path='',workspace_path='',workspace_removed_at_ms=0;
     UPDATE factory_execution_correlations SET repo_path=NULL,workspace_path=NULL,worktree_root=NULL,
@@ -87,6 +87,21 @@ export function pauseRestoredState(
     DELETE FROM workflow_triggers;
     DELETE FROM workflow_waits;
   `);
+    execute(
+      "UPDATE factory_distributed_jobs SET state='cancelled',lease_digest=NULL,lease_until_ms=NULL,version=version+1,updated_at_ms=? WHERE state IN ('queued','running')",
+      now,
+    );
+    if (
+      db
+        .prepare(`SELECT 1 FROM factory_candidate_manifests m JOIN factory_candidate_job_history h
+      ON h.rerun_command_id='restore:'||m.candidate_id
+      WHERE h.rerun_by IS NOT 'system:restore' OR h.candidate_id IS NOT m.candidate_id LIMIT 1`)
+        .get()
+    )
+      throw new BackupError({
+        message:
+          "Recovery found a conflicting build history marker. The backup is unchanged. Report this conflict to Anduril support before trying again.",
+      });
     // The manifest is immutable. Archive its verification once, so even a restarted
     // correlation cannot make this candidate's old absolute path live again.
     execute(
@@ -94,7 +109,7 @@ export function pauseRestoredState(
     (candidate_id,intent_revision,status,claimed_at_ms,detail,rerun_command_id,rerun_by,rerun_at_ms)
     SELECT m.candidate_id,j.intent_revision,COALESCE(j.status,'blocked'),j.claimed_at_ms,j.detail,
       'restore:'||m.candidate_id,'system:restore',? FROM factory_candidate_manifests m LEFT JOIN factory_candidate_jobs j USING(candidate_id)
-    WHERE NOT EXISTS (SELECT 1 FROM factory_candidate_job_history h WHERE h.rerun_command_id='restore:'||m.candidate_id AND h.rerun_by='system:restore' AND h.candidate_id=m.candidate_id)`,
+    WHERE NOT EXISTS (SELECT 1 FROM factory_candidate_job_history h WHERE h.rerun_command_id='restore:'||m.candidate_id )`,
       now,
     );
     execute(
@@ -116,7 +131,8 @@ export function pauseRestoredState(
     );
     execute("UPDATE factory_fleet_leases SET active=0,revoked_at_ms=? WHERE active=1", now);
     execute(
-      "UPDATE factory_concurrency_requests SET state='released',released_at_ms=? WHERE state!='released'",
+      "UPDATE factory_concurrency_requests SET state='released',released_at_ms=?,updated_at_ms=?,waiting_reason=NULL,wait_id=NULL,waiting_for_json=NULL,wait_run_id=NULL,wait_step_id=NULL,wait_unblocker=NULL,wait_opened_at_ms=NULL WHERE state!='released'",
+      now,
       now,
     );
     execute(
@@ -150,13 +166,12 @@ export function pauseRestoredState(
       now,
     );
     execute(
-      "UPDATE factory_dispatch_outbox SET status='interrupted',error_message=?,settled_at_ms=?,updated_at_ms=? WHERE status IN ('reserved','dispatched')",
+      "UPDATE factory_dispatch_outbox SET status='interrupted',error_message=?,updated_at_ms=? WHERE status IN ('reserved','dispatched')",
       restoredReason,
-      now,
       now,
     );
     execute(
-      "UPDATE factory_approval_wakeups SET status='cancelled',last_error=?,completed_at_ms=? WHERE status IN ('pending','claimed')",
+      "UPDATE factory_approval_wakeups SET status='cancelled',last_error=?,completed_at_ms=? WHERE status IN ('pending','claimed','failed')",
       restoredReason,
       now,
     );

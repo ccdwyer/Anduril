@@ -383,6 +383,7 @@ export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (
 export function usesExternalQueue(db: NodeSqlite.DatabaseSync) {
   return (
     hasTable(db, "factory_queue_authority") &&
-    db.prepare("SELECT external FROM factory_queue_authority WHERE id=1").get()?.external !== 0
+    (db.prepare("SELECT external FROM factory_queue_authority WHERE id=1").get()?.external ?? 0) !==
+      0
   );
 }

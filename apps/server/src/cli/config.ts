@@ -262,15 +262,25 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
   });
-  if (
-    yield* fs.stat(derivedPaths.dbPath).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.catch(() =>
-        fs
-          .exists(path.join(baseDir, "recovery-hold", "statev2.sqlite"))
-          .pipe(Effect.orElseSucceed(() => false)),
+  const inspectHome = (file: string) =>
+    fs.stat(file).pipe(
+      Effect.map((info) => info.type),
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed(null)
+          : Effect.fail(
+              new CliError.UserError({
+                cause:
+                  "Cannot check whether this factory is on hold. Check the home folder permissions before starting Anduril.",
+              }),
+            ),
       ),
-    )
+    );
+  const databaseType = yield* inspectHome(derivedPaths.dbPath);
+  if (
+    databaseType === "Directory" ||
+    (databaseType === null &&
+      (yield* inspectHome(path.join(baseDir, "recovery-hold", "statev2.sqlite"))) !== null)
   ) {
     return yield* new CliError.UserError({
       cause:

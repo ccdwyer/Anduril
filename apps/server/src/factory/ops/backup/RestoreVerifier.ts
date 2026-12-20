@@ -122,8 +122,8 @@ const writeBlob = (root: string, relative: string, source: string, sha: string) 
 const isBackupId = Schema.is(BackupId);
 const decodeManifestJson = Schema.decodeUnknownSync(Schema.fromJsonString(BackupManifestSchema));
 
-const fsyncFileSync = (filePath: string): void => {
-  const fd = NodeFS.openSync(filePath, "r+");
+export const fsyncFileSync = (filePath: string, directory = false): void => {
+  const fd = NodeFS.openSync(filePath, directory ? "r" : "r+");
   try {
     NodeFS.fsyncSync(fd);
   } finally {

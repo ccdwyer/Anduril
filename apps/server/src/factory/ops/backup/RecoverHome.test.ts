@@ -1,45 +1,26 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise offline recovery against a disposable migrated SQLite home.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
+
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
+
+import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";
+import * as Meter from "../../execution/ProviderMeteredDispatcher.ts";
 import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import { retryCheck } from "../../verification/ProjectChecks.ts";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { runMigrations } from "../../../persistence/Migrations.ts";
+
 import { backupHome, restoreHome } from "./PortableBackup.ts";
 import { recoverHome } from "./RecoverHome.ts";
 
-const fixture = Effect.gen(function* () {
-  const root = yield* Effect.acquireRelease(
-    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-recovery-"))),
-    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-  );
-  const state = NodePath.join(root, "userdata");
-  NodeFS.mkdirSync(state);
-  const path = NodePath.join(state, "statev2.sqlite");
-  yield* runMigrations().pipe(
-    Effect.provide(
-      Layer.merge(
-        NodeSqliteClient.layer({ filename: path }),
-        Logger.layer([], { mergeWithExisting: false }),
-      ),
-    ),
-  );
-  const db = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeSqlite.DatabaseSync(path)),
-    (db) => Effect.sync(() => db.close()),
-  );
-  return { root, db, target: NodePath.join(root, "new") };
-});
-
+import { fixture } from "./RecoveryFixture.ts";
 it.effect("warns at backup and refuses recovery for either stored external queue state", () =>
   Effect.gen(function* () {
     const { root, db, target } = yield* fixture;
@@ -73,7 +54,7 @@ it.effect(
       yield* restoreHome(backup.file, target);
       NodeFS.renameSync(NodePath.join(target, "userdata"), NodePath.join(target, "recovery-hold"));
       yield* recoverHome(target);
-      yield* Effect.flip(recoverHome(target));
+      assert.match((yield* Effect.flip(recoverHome(target))).message, /already been recovered/);
       const state = NodePath.join(target, "userdata");
       assert.strictEqual(
         NodeFS.statSync(NodePath.join(state, "factory-worker-signing.key")).mode & 0o777,
@@ -505,6 +486,18 @@ it.effect(
         assert.equal((yield* ledger.getCandidateVerification("candidate"))?.status, "blocked");
       }).pipe(Effect.provide(Layer.mergeAll(sqlite, Ledger.layer.pipe(Layer.provide(sqlite)))));
       assert.equal(NodeFS.readFileSync(canary, "utf8"), "safe");
+      db.exec(
+        "INSERT INTO factory_candidate_job_history(candidate_id,status,rerun_command_id,rerun_by,rerun_at_ms) VALUES('other','blocked','restore:candidate','system:restore',1)",
+      );
+      const conflicting = yield* backupHome(root);
+      yield* restoreHome(conflicting.file, target + "-conflict");
+      const failure = yield* Effect.flip(recoverHome(target + "-conflict"));
+      assert.include(failure.message, "conflicting build history marker");
+      assert.isTrue(
+        NodeFS.statSync(
+          NodePath.join(target + "-conflict", "userdata/statev2.sqlite"),
+        ).isDirectory(),
+      );
     }),
 );
 
@@ -522,4 +515,78 @@ it.effect("rechecks the held bytes and leaves the original hold unchanged on dam
     assert.isTrue(NodeFS.statSync(bundle).isDirectory());
     assert.equal(NodeFS.statSync(db).ino, before.ino);
   }),
+);
+
+it.effect(
+  "recovers waiting requests without a queue owner, and lets an owner settle a paid turn without contacting its provider",
+  () =>
+    Effect.gen(function* () {
+      const { root, db, target } = yield* fixture;
+      db.exec(`DELETE FROM factory_queue_authority;
+ INSERT INTO factory_concurrency_requests(request_id,project_id,requester_id,title,queue_order,state,wait_id,waiting_reason,waiting_for_json,wait_run_id,wait_step_id,wait_unblocker,wait_opened_at_ms,enqueued_at_ms,updated_at_ms)
+ VALUES ('request','project','member','Build',1,'waiting','wait','busy','[]','r','s','u',1,1,1);
+ INSERT INTO factory_member_settings(project_id,actor_id,max_cost_usd) VALUES('project','member',5);
+ INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,thread_id,turn_id,status,created_at_ms,updated_at_ms,project_id,request_id,input_digest,billing_actor_id)
+ VALUES('dispatch','corr','node','step','attempt','claude','claude-opus-5-5','thread','turn','dispatched',1,1,'project','request','input','member');`);
+      NodeFS.writeFileSync(
+        NodePath.join(root, "userdata/settings.json"),
+        JSON.stringify({
+          environmentName: "Shop",
+          guestSharingEnabled: true,
+          observability: { otlpLogsUrl: "https://example.invalid" },
+          projectAutoPullOverrides: { project: true },
+          autoResumeLimitedThreads: true,
+        }),
+      );
+      const backup = yield* backupHome(root);
+      assert.isFalse(backup.externalQueue);
+      yield* restoreHome(backup.file, target);
+      yield* recoverHome(target);
+      const settings = NodeFS.readFileSync(NodePath.join(target, "userdata/settings.json"), "utf8");
+      assert.include(settings, '"environmentName":"Shop"');
+      assert.include(settings, '"guestSharingEnabled":false');
+      assert.include(settings, '"autoResumeLimitedThreads":false');
+      assert.notInclude(settings, "example.invalid");
+      assert.notInclude(settings, "projectAutoPullOverrides");
+      const sqlite = NodeSqliteClient.layer({
+        filename: NodePath.join(target, "userdata/statev2.sqlite"),
+      });
+      const shared = Layer.mergeAll(
+        Ledger.layer,
+        BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+      ).pipe(Layer.provideMerge(sqlite));
+      let calls = 0;
+      const contact = () =>
+        Effect.sync(() => {
+          calls++;
+          throw new Error("Unexpected call");
+        });
+      const transport = Layer.succeed(Meter.AgentTurnTransportPort, {
+        dispatchTurn: contact,
+        readAcceptedTurn: contact,
+        findReservation: contact,
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const [request] = yield* sql`SELECT * FROM factory_concurrency_requests`;
+        assert.equal(request?.state, "released");
+        for (const key of Object.keys(request ?? {}).filter((key) => key.startsWith("wait")))
+          assert.isNull(request?.[key]);
+        const dispatcher = yield* Meter.ProviderMeteredDispatcher;
+        const hold = () => Ledger.readMemberBudgetHold(sql, "project", "member");
+        yield* dispatcher.reconcileDispatches();
+        assert.equal(yield* hold(), "pending");
+        const resolution = yield* dispatcher.settleUnresolvedDispatch({
+          dispatchId: "dispatch",
+          actorId: "owner",
+          reason: "Old computer permanently off",
+        });
+        assert.equal(resolution.outcome, "settled_estimate");
+        assert.isAbove(resolution.costUsd, 0);
+        assert.isNull(yield* hold());
+        assert.equal(calls, 0);
+      }).pipe(
+        Effect.provide(Meter.layer.pipe(Layer.provideMerge(Layer.mergeAll(shared, transport)))),
+      );
+    }),
 );

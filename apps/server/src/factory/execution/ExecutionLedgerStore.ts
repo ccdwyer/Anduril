@@ -1608,7 +1608,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   // checkout reader. The SQLite file itself cannot contain a worktree.
   const candidateColumns = sql`m.*, CASE WHEN EXISTS (
     SELECT 1 FROM factory_candidate_job_history h WHERE h.rerun_command_id='restore:'||m.candidate_id
-      AND h.rerun_by='system:restore'
+      AND h.candidate_id=m.candidate_id AND h.rerun_by='system:restore'
   ) THEN (SELECT file FROM pragma_database_list WHERE name='main') || '/detached/worktree' END AS detached_path`;
 
   const getLatestCandidateManifest: ExecutionLedgerStore["Service"]["getLatestCandidateManifest"] =
@@ -2135,7 +2135,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
                     pricing_source='tariff_estimate', settled_at_ms=${nowMs}, debit_pending=0,
                     error_message=${`${OWNER_SETTLED} ${actorId} at the tariff estimate: ${reason}`},
                     updated_at_ms=${nowMs}
-                WHERE dispatch_id=${input.dispatchId} AND status IN ('reserved','dispatched')
+                WHERE dispatch_id=${input.dispatchId} AND status IN ('reserved','dispatched','interrupted')
                   AND settled_at_ms IS NULL AND input_digest=${inputDigest}
                   AND created_at_ms=${createdAtMs}
                 RETURNING *
@@ -2188,7 +2188,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     function* () {
       const rows = yield* sql<DispatchOutboxRow>`
       SELECT * FROM factory_dispatch_outbox
-      WHERE input_digest IS NOT NULL AND (debit_pending = 1 OR settled_at_ms IS NULL)
+      WHERE input_digest IS NOT NULL AND (debit_pending = 1 OR (settled_at_ms IS NULL AND status<>'interrupted'))
       ORDER BY debit_pending DESC, created_at_ms, dispatch_id
     `.pipe(Effect.mapError(mapStoreError("listRecoverableDispatches")));
       return rows.map(rowToDispatch);
