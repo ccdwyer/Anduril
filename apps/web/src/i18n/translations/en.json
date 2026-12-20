@@ -4192,6 +4192,7 @@
   "c9c654b7a8cdf7fa": "Ask the project owner to check your access and the build’s verification.",
   "634a401e4fbe8890": "This build only opens on the server computer. You can review the recorded proof on this device.",
   "14c79c97b19b704e": ["View recorded proof ", ["number"]],
+  "a31697aab596c902": "I’m at the server computer",
   "d56e74bf3cd48fbe": "Show iOS app",
   "13e4b34470c4952d": "Show Android app",
   "c3eab686a68c1feb": "Rebuild and open",
@@ -10692,7 +10693,7 @@
     " to review your invitation. Continue only if you trust the sender."
   ],
   "fc03a0237e29235f": "Pair with this environment",
-  "c7829fe7ff112f73": "This link or token wasn’t accepted. To connect, ask the owner for a new link.",
+  "a35bea411151b8f7": "This link or token wasn’t accepted. To connect, ask the owner for a new link. If you run Anduril yourself, open “On the server computer” below.",
   "8c6828471fc087c7": "You’re signed out, but some chats or drafts may still be saved in this browser. Clear this site’s data in your browser settings.",
   "555b35dd16c428fd": "On the server computer",
   "90ce47eaf81d4a99": "Look for a fresh link in the terminal where Anduril started. To make one, run one of these commands in a second terminal. Use the same --base-dir if you set one.",

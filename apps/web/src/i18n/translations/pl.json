@@ -4966,6 +4966,7 @@
   "c9c654b7a8cdf7fa": "Poproś właściciela projektu o sprawdzenie Twoich uprawnień i weryfikacji wersji.",
   "634a401e4fbe8890": "Tę kompilację można otworzyć tylko na komputerze serwera. Na tym urządzeniu możesz przejrzeć zapisane dowody.",
   "14c79c97b19b704e": ["Zobacz zapisany dowód ", ["number"]],
+  "a31697aab596c902": "Jestem przy komputerze serwera",
   "d56e74bf3cd48fbe": "Pokaż aplikację na iOS",
   "13e4b34470c4952d": "Pokaż aplikację na Androida",
   "c3eab686a68c1feb": "Zbuduj ponownie i otwórz",
@@ -11879,7 +11880,7 @@
     ", aby sprawdzić zaproszenie. Kontynuuj tylko wtedy, gdy ufasz nadawcy."
   ],
   "fc03a0237e29235f": "Sparuj z tym środowiskiem",
-  "c7829fe7ff112f73": "Nie zaakceptowano linku lub tokenu. Aby się połączyć, poproś właściciela o nowy link.",
+  "a35bea411151b8f7": "Nie zaakceptowano linku lub tokenu. Aby się połączyć, poproś właściciela o nowy link. Jeśli samodzielnie uruchamiasz Anduril, otwórz poniżej sekcję „Na komputerze serwera”.",
   "8c6828471fc087c7": "Wylogowano Cię, ale w tej przeglądarce mogą nadal być zapisane czaty lub szkice. Wyczyść dane tej witryny w ustawieniach przeglądarki.",
   "555b35dd16c428fd": "Na komputerze serwera",
   "90ce47eaf81d4a99": "Poszukaj nowego linku w terminalu, w którym uruchomiono Anduril. Aby go utworzyć, wykonaj jedno z tych poleceń w drugim terminalu. Jeśli ustawiono --base-dir, użyj tej samej wartości.",

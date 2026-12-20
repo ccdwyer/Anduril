@@ -4246,6 +4246,7 @@
   "c9c654b7a8cdf7fa": "Be projektägaren att kontrollera din åtkomst och verifieringen av bygget.",
   "634a401e4fbe8890": "Det här bygget kan bara öppnas på serverdatorn. Du kan granska sparade bevis på den här enheten.",
   "14c79c97b19b704e": ["Visa sparat bevis ", ["number"]],
+  "a31697aab596c902": "Jag sitter vid serverdatorn",
   "d56e74bf3cd48fbe": "Visa iOS-appen",
   "13e4b34470c4952d": "Visa Android-appen",
   "c3eab686a68c1feb": "Bygg om och öppna",
@@ -10793,7 +10794,7 @@
     " för att granska inbjudan. Fortsätt bara om du litar på avsändaren."
   ],
   "fc03a0237e29235f": "Parkoppla med den här miljön",
-  "c7829fe7ff112f73": "Länken eller token godkändes inte. Be ägaren om en ny länk för att ansluta.",
+  "a35bea411151b8f7": "Länken eller token godkändes inte. Be ägaren om en ny länk för att ansluta. Om du själv kör Anduril öppnar du ”På serverdatorn” nedan.",
   "8c6828471fc087c7": "Du har loggat ut, men vissa chattar eller utkast kan finnas kvar i den här webbläsaren. Rensa webbplatsens data i webbläsarens inställningar.",
   "555b35dd16c428fd": "På serverdatorn",
   "90ce47eaf81d4a99": "Leta efter en ny länk i terminalen där Anduril startades. Skapa en genom att köra ett av dessa kommandon i en annan terminal. Använd samma värde för --base-dir om du angav ett.",

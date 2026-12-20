@@ -4316,6 +4316,7 @@
   "c9c654b7a8cdf7fa": "Bitte den Projektinhaber, deinen Zugriff und die Prüfung des Builds zu kontrollieren.",
   "634a401e4fbe8890": "Dieser Build lässt sich nur auf dem Servercomputer öffnen. Auf diesem Gerät kannst du die gespeicherten Nachweise prüfen.",
   "14c79c97b19b704e": ["Gespeicherten Nachweis ", ["number"], " ansehen"],
+  "a31697aab596c902": "Ich bin am Servercomputer",
   "d56e74bf3cd48fbe": "iOS-App anzeigen",
   "13e4b34470c4952d": "Android-App anzeigen",
   "c3eab686a68c1feb": "Neu bauen und öffnen",
@@ -10954,7 +10955,7 @@
     ", um deine Einladung zu prüfen. Fahre nur fort, wenn du dem Absender vertraust."
   ],
   "fc03a0237e29235f": "Mit dieser Umgebung koppeln",
-  "c7829fe7ff112f73": "Dieser Link oder Token wurde abgelehnt. Bitte den Inhaber um einen neuen Link, um dich zu verbinden.",
+  "a35bea411151b8f7": "Dieser Link oder Token wurde abgelehnt. Bitte den Inhaber um einen neuen Link, um dich zu verbinden. Wenn du Anduril selbst betreibst, öffne unten „Auf dem Servercomputer“.",
   "8c6828471fc087c7": "Du bist abgemeldet. Einige Chats oder Entwürfe sind möglicherweise noch in diesem Browser gespeichert. Lösche die Daten dieser Website in den Browsereinstellungen.",
   "555b35dd16c428fd": "Auf dem Servercomputer",
   "90ce47eaf81d4a99": "Suche im Terminal, in dem Anduril gestartet wurde, nach einem neuen Link. Erzeuge bei Bedarf einen mit einem dieser Befehle in einem zweiten Terminal. Falls du --base-dir angegeben hast, verwende denselben Wert.",

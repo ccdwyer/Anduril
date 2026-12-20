@@ -29,9 +29,15 @@ function useDecisionDrafts() {
 const DraftContext = createContext<ReturnType<typeof useDecisionDrafts> | null>(null);
 
 // Closing a send-back decision remounts the review panel before the drawer sees the answer.
-export function DecisionDraftProvider({ children }: { children: ReactNode }) {
+export function DecisionDraftProvider({
+  children,
+  enabled,
+}: {
+  children: ReactNode;
+  enabled: boolean;
+}) {
   const drafts = useDecisionDrafts();
-  return <DraftContext value={drafts}>{children}</DraftContext>;
+  return <DraftContext value={enabled ? drafts : null}>{children}</DraftContext>;
 }
 
 function UnsentNote({ note, dismiss }: { note: string; dismiss: () => void }) {

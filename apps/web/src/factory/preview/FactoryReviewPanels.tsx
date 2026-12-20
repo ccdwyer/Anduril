@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { DecisionDraftProvider } from "../decisions/DecisionRecordDrawer";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
@@ -9,10 +10,14 @@ export function FactoryReviewPanels(props: FactoryB2PanelsProps) {
     reviewOpen ? factoryRolesEnvironment.whoami({ environmentId, input: {} }) : null,
   );
   const reviewer = actor.error ? null : actor.data?.principal?.actorId;
-  if (!reviewOpen || !reviewer) return <FactoryB2Panels {...props} />;
+  // Keep the draft mounted during a failed lookup, but never use a previous identity to display it.
+  const [lastReviewer, setLastReviewer] = useState(reviewer);
+  if (reviewer && reviewer !== lastReviewer) setLastReviewer(reviewer);
+  if (!reviewOpen) return <FactoryB2Panels {...props} />;
   return (
     <DecisionDraftProvider
-      key={JSON.stringify([environmentId, projectId, requestId, runId, reviewer])}
+      key={JSON.stringify([environmentId, projectId, requestId, runId, reviewer ?? lastReviewer])}
+      enabled={!!reviewer}
     >
       <FactoryB2Panels {...props} />
     </DecisionDraftProvider>

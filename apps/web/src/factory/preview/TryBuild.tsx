@@ -43,12 +43,14 @@ function OpenBuild({
   candidateId,
   runId,
   platform = "web",
+  firstPlatform = true,
 }: {
   environmentId: EnvironmentId;
   requestId: string;
   candidateId: string;
   runId?: string;
   platform?: CriterionSpec["platform"];
+  firstPlatform?: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -59,9 +61,9 @@ function OpenBuild({
       input: { requestId: FactoryRequestId.make(requestId) },
     }),
   );
-  const remote = platform === "web" && !previews.error && previews.data?.localViewer === false;
+  const remote = !previews.error && previews.data?.localViewer === false;
   const report = useEnvironmentQuery(
-    remote && runId
+    remote && firstPlatform && runId
       ? factoryEvidenceEnvironment.getRunReport({
           environmentId,
           input: { requestId: FactoryRequestId.make(requestId), runId: FactoryRunId.make(runId) },
@@ -96,7 +98,27 @@ function OpenBuild({
     }).catch(() => null);
     setStatus(result && AsyncResult.isSuccess(result) ? result.value : "unavailable");
   }
+  const feedback = status && (
+    <p role="status">
+      {typeof status === "object" ? (
+        <>
+          {messages.remote}{" "}
+          <a
+            className="underline"
+            href={`http://localhost:${status.localhostPort}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            http://localhost:{status.localhostPort}
+          </a>
+        </>
+      ) : (
+        messages[status]
+      )}
+    </p>
+  );
   if (remote) {
+    if (!firstPlatform) return null;
     const proof =
       !report.error &&
       report.data?.acceptance.accepted &&
@@ -124,6 +146,17 @@ function OpenBuild({
             >{gt`View recorded proof ${{ number: index + 1 }}`}</a>
           ))}
         </div>
+        {allowed && (
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={status === "opening"}
+            onClick={() => void open()}
+          >
+            {gt`I’m at the server computer`}
+          </Button>
+        )}
+        {feedback}
       </div>
     );
   }
@@ -156,17 +189,7 @@ function OpenBuild({
           </li>
         </ol>
       )}
-      {status && (
-        <p role="status">
-          {typeof status === "object" ? (
-            <>
-              {messages.remote} <code>http://localhost:{status.localhostPort}</code>
-            </>
-          ) : (
-            messages[status]
-          )}
-        </p>
-      )}
+      {feedback}
     </div>
   );
 }
@@ -212,11 +235,12 @@ export function TryBuild({
       refresh={query.refresh}
       criteria={criteria}
     >
-      {[...new Set(criteria.map((c) => c.platform))].map((platform) => (
+      {[...new Set(criteria.map((c) => c.platform))].map((platform, index) => (
         <OpenBuild
           key={platform}
           runId={candidate.runId}
           platform={platform}
+          firstPlatform={index === 0}
           environmentId={environmentId}
           requestId={requestId}
           candidateId={candidate.candidateId}

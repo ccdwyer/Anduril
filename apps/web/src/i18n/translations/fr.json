@@ -4315,6 +4315,7 @@
   "c9c654b7a8cdf7fa": "Demandez au propriétaire du projet de contrôler vos droits et la vérification de cette version.",
   "634a401e4fbe8890": "Cette version ne s’ouvre que sur l’ordinateur du serveur. Vous pouvez consulter les preuves enregistrées sur cet appareil.",
   "14c79c97b19b704e": ["Voir la preuve enregistrée ", ["number"]],
+  "a31697aab596c902": "Je suis sur l’ordinateur du serveur",
   "d56e74bf3cd48fbe": "Afficher l’app iOS",
   "13e4b34470c4952d": "Afficher l’app Android",
   "c3eab686a68c1feb": "Recompiler et ouvrir",
@@ -10941,7 +10942,7 @@
     " pour vérifier votre invitation. Ne continuez que si vous faites confiance à l’expéditeur."
   ],
   "fc03a0237e29235f": "Appairer avec cet environnement",
-  "c7829fe7ff112f73": "Ce lien ou jeton a été refusé. Pour vous connecter, demandez un nouveau lien au propriétaire.",
+  "a35bea411151b8f7": "Ce lien ou jeton a été refusé. Pour vous connecter, demandez un nouveau lien au propriétaire. Si vous gérez Anduril vous-même, ouvrez « Sur l’ordinateur du serveur » ci-dessous.",
   "8c6828471fc087c7": "Vous êtes déconnecté, mais des discussions ou des brouillons peuvent encore être enregistrés dans ce navigateur. Effacez les données de ce site dans les paramètres du navigateur.",
   "555b35dd16c428fd": "Sur l’ordinateur du serveur",
   "90ce47eaf81d4a99": "Cherchez un lien récent dans le terminal où Anduril a démarré. Pour en créer un, exécutez une de ces commandes dans un autre terminal. Si vous avez défini --base-dir, gardez la même valeur.",

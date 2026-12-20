@@ -4294,6 +4294,7 @@
   "c9c654b7a8cdf7fa": "Pide al propietario del proyecto que revise tu acceso y la verificación de la compilación.",
   "634a401e4fbe8890": "Esta compilación solo se abre en el equipo del servidor. Puedes revisar las pruebas guardadas en este dispositivo.",
   "14c79c97b19b704e": ["Ver prueba guardada ", ["number"]],
+  "a31697aab596c902": "Estoy en el equipo del servidor",
   "d56e74bf3cd48fbe": "Mostrar app de iOS",
   "13e4b34470c4952d": "Mostrar app de Android",
   "c3eab686a68c1feb": "Recompilar y abrir",
@@ -10916,7 +10917,7 @@
     " para revisar la invitación. Continúa solo si confías en el remitente."
   ],
   "fc03a0237e29235f": "Emparejar con este entorno",
-  "c7829fe7ff112f73": "No se aceptó este enlace o token. Para conectarte, pide al propietario un enlace nuevo.",
+  "a35bea411151b8f7": "No se aceptó este enlace o token. Para conectarte, pide al propietario un enlace nuevo. Si tú administras Anduril, abre «En el equipo del servidor» más abajo.",
   "8c6828471fc087c7": "Has cerrado la sesión, pero es posible que queden chats o borradores guardados en este navegador. Borra los datos de este sitio en la configuración del navegador.",
   "555b35dd16c428fd": "En el equipo del servidor",
   "90ce47eaf81d4a99": "Busca un enlace nuevo en la terminal donde se inició Anduril. Para crear uno, ejecuta uno de estos comandos en otra terminal. Si usaste --base-dir, usa el mismo valor.",

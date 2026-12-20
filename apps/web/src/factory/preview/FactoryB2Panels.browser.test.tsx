@@ -1370,6 +1370,14 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         remote.getByTestId(`decision-rationale-input-${decisionId}`),
         "My unfinished note",
       );
+      fixture.actorError = "Reviewer temporarily unavailable";
+      await remote.rerender(slot(true));
+      expect(remote.container.textContent).not.toContain("My unfinished note");
+      fixture.actorError = null;
+      await remote.rerender(slot());
+      expect(remote.getByTestId(`decision-rationale-input-${decisionId}`).element()).toHaveValue(
+        "My unfinished note",
+      );
       fixture.decisions = {
         decisions: [
           {
@@ -1385,18 +1393,39 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await remote.rerender(slot(true));
       expect(remote.container.textContent).toContain("Looks good.");
       expect(remote.container.textContent).toContain("My unfinished note");
-      fixture.actorId = "another-owner";
+      fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
+      await remote.getByRole("button", { name: "I’m at the server computer" }).click();
+      await expect
+        .element(remote.getByRole("link", { name: "http://localhost:9123" }))
+        .toHaveAttribute("href", "http://localhost:9123");
+      expect(fixture.openBuild.mock.lastCall?.[2]).toEqual({ requestId, candidateId: "candidate" });
+      fixture.actorError = "Reviewer temporarily unavailable";
       await remote.rerender(slot());
+      expect(remote.container.textContent).not.toContain("My unfinished note");
+      fixture.actorError = null;
+      fixture.actorId = "another-owner";
+      await remote.rerender(slot(true));
       expect(remote.container.textContent).not.toContain("My unfinished note");
       fixture.actorId = "owner";
       fixture.decisions = initialDecisions;
     }
+    for (const platform of ["ios", "android"]) {
+      const current = report(true, "current");
+      fixture.report = { ...current, criteria: current.criteria.map((c) => ({ ...c, platform })) };
+      await using mobile = await render(panel());
+      expect(mobile.getByRole("button", { name: /Show (iOS|Android) app/ }).query()).toBeNull();
+      await expect.element(mobile.getByText(/only opens on the server computer/)).toBeVisible();
+      await expect
+        .element(mobile.getByRole("link", { name: "View recorded proof 1" }))
+        .toBeVisible();
+    }
+    fixture.report = report(true, "current");
     fixture.previews = previews;
     fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
     await userEvent.click(openBuild);
     await expect.element(screen.getByText("http://localhost:9123")).toBeVisible();
     expect(fixture.decide).toHaveBeenCalledTimes(decisions);
-    expect(fixture.openBuild).toHaveBeenCalledTimes(opens + 1);
+    expect(fixture.openBuild).toHaveBeenCalledTimes(opens + 2);
     expect(screen.getByText(opinion).all()).toHaveLength(1);
     expect(
       screen.getByText(opinion).element().closest("section")?.querySelector("h3")?.textContent,

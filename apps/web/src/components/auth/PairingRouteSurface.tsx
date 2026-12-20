@@ -137,14 +137,13 @@ export function PairingRouteSurface({
 
     setIsSubmitting(false);
     setCredentialRejected(rejected);
-    if (rejected) setCredential("");
+    setCredential(rejected ? "" : nextCredential);
 
     if (submitError) {
       setErrorMessage(submitError);
       return;
     }
 
-    setCredential(nextCredential);
     startTransition(() => {
       onAuthenticated();
     });
@@ -231,7 +230,7 @@ export function PairingRouteSurface({
         title={credentialRejected ? gt`Get a fresh link` : gt`Pair with this environment`}
         description={
           credentialRejected
-            ? gt`This link or token wasn’t accepted. To connect, ask the owner for a new link.`
+            ? gt`This link or token wasn’t accepted. To connect, ask the owner for a new link. If you run Anduril yourself, open “On the server computer” below.`
             : describeAuthGate(auth?.bootstrapMethods ?? ["one-time-token"], messages)
         }
       />

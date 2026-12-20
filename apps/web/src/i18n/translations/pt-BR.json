@@ -4292,6 +4292,7 @@
   "c9c654b7a8cdf7fa": "Peça ao proprietário do projeto para conferir seu acesso e a verificação da versão.",
   "634a401e4fbe8890": "Esta compilação só abre no computador do servidor. Você pode consultar as evidências salvas neste dispositivo.",
   "14c79c97b19b704e": ["Ver evidência salva ", ["number"]],
+  "a31697aab596c902": "Estou no computador do servidor",
   "d56e74bf3cd48fbe": "Mostrar app para iOS",
   "13e4b34470c4952d": "Mostrar app para Android",
   "c3eab686a68c1feb": "Recompilar e abrir",
@@ -10948,7 +10949,7 @@
     " para revisar o convite. Só continue se confiar em quem enviou o link."
   ],
   "fc03a0237e29235f": "Parear com este ambiente",
-  "c7829fe7ff112f73": "Este link ou token foi recusado. Para se conectar, peça um novo link ao proprietário.",
+  "a35bea411151b8f7": "Este link ou token foi recusado. Para se conectar, peça um novo link ao proprietário. Se você mesmo executa o Anduril, abra “No computador do servidor” abaixo.",
   "8c6828471fc087c7": "Você saiu, mas algumas conversas ou rascunhos ainda podem estar salvos neste navegador. Limpe os dados deste site nas configurações do navegador.",
   "555b35dd16c428fd": "No computador do servidor",
   "90ce47eaf81d4a99": "Procure um link novo no terminal em que o Anduril foi iniciado. Para criar um, execute um destes comandos em outro terminal. Se você definiu --base-dir, use o mesmo valor.",
