@@ -14,6 +14,7 @@ import {
   SteeringAuthorId,
   TrimmedNonEmptyString,
   VerdictId,
+  type WebVerifierPresetConfig,
   type BlockedCause,
   type CriterionPlatform,
   type PluginManifest,
@@ -451,6 +452,8 @@ export interface ProductionWebRunnerOptions {
   /** When enabled, build from a disposable checkout of the manifest commit, never from builder files. */
   readonly runPresetBuildCommand?: boolean;
   readonly onVerifiedBuild?: (input: {
+    readonly projectId: string;
+    readonly preset: WebVerifierPresetConfig;
     readonly route: string;
     readonly requestId: string;
     readonly runId: string;
@@ -648,6 +651,7 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
   repoPath: string,
   revision: string,
   parent = NodeOS.tmpdir(),
+  sourceKind: "head" | "base" = "head",
 ) {
   const platform = yield* HostProcess.Platform;
   const root = yield* Effect.acquireRelease(
@@ -696,21 +700,28 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
           },
         );
       const source = await NodeFS.promises.realpath(repoPath);
-      const { stdout } = await git(source, ["rev-parse", "HEAD"]);
-      if (stdout.trim() !== revision) throw new Error("Candidate HEAD changed");
-      await git(root, [
-        "clone",
-        "--quiet",
-        "--no-local",
-        "--depth=1",
-        "--no-tags",
-        "--no-checkout",
-        "--",
-        source,
-        snapshot,
-      ]);
-      await git(snapshot, ["checkout", "--quiet", "--detach", revision, "--"]);
-      await git(snapshot, ["remote", "remove", "origin"]);
+      if (sourceKind === "base") {
+        if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Expected a pinned base commit");
+        await git(root, ["init", "--quiet", "--", snapshot]);
+        await git(snapshot, ["fetch", "--quiet", "--depth=1", "--no-tags", "--", source, revision]);
+        await git(snapshot, ["checkout", "--quiet", "--detach", revision, "--"]);
+      } else {
+        const { stdout } = await git(source, ["rev-parse", "HEAD"]);
+        if (stdout.trim() !== revision) throw new Error("Candidate HEAD changed");
+        await git(root, [
+          "clone",
+          "--quiet",
+          "--no-local",
+          "--depth=1",
+          "--no-tags",
+          "--no-checkout",
+          "--",
+          source,
+          snapshot,
+        ]);
+        await git(snapshot, ["checkout", "--quiet", "--detach", revision, "--"]);
+        await git(snapshot, ["remote", "remove", "origin"]);
+      }
       return await NodeFS.promises.realpath(snapshot);
     },
     catch: () => null,
@@ -858,8 +869,9 @@ export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPres
     buildCommand: string,
     outputDir: string,
     inspect?: (dir: string) => Effect.Effect<void>,
+    sourceKind: "head" | "base" = "head",
   ) {
-    const snapshot = yield* snapshotCandidate(repoPath, revision).pipe(
+    const snapshot = yield* snapshotCandidate(repoPath, revision, undefined, sourceKind).pipe(
       Effect.orElseSucceed(() => null),
     );
     if (!snapshot)
@@ -2349,6 +2361,8 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         const target = new URL(runInput.preset.targetUrl);
         if (ctx.verifyAuthority) yield* ctx.verifyAuthority;
         yield* webOpts.onVerifiedBuild({
+          projectId: runInput.projectId,
+          preset: runInput.preset,
           route: target.pathname + target.search + target.hash,
           requestId: runInput.requestId,
           runId: runInput.runId,

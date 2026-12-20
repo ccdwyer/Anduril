@@ -6,6 +6,8 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { compareWebChecks } from "../../verification/CompareWebChecks.ts";
+import { retainBuild } from "../../preview/BuildFiles.ts";
 import * as Isolation from "../../verification/CandidateIsolation.ts";
 import { expect, vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
@@ -3574,3 +3576,89 @@ it("honors installed project pins before a newer managed Node and reports missin
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.effect(
+  "compares a dependent ticket at its parent commit and reuses only matching saved bytes",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "web-parent-"))),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const git = (...args: string[]) =>
+        NodeChildProcess.execFileSync(
+          "git",
+          ["-c", "user.name=fixture", "-c", "user.email=fixture", ...args],
+          { cwd: repo, encoding: "utf8" },
+        ).trim();
+      git("init", "-q");
+      const write = (file: string, body: string) =>
+        NodeFS.writeFileSync(NodePath.join(repo, file), body);
+      write(
+        "build.mjs",
+        'import * as fs from "node:fs"; fs.mkdirSync("dist"); fs.copyFileSync("index.html","dist/index.html");',
+      );
+      write("index.html", "<h1>Secure checkout</h1>");
+      git("add", ".");
+      git("commit", "-qm", "parent");
+      const baseSha = git("rev-parse", "HEAD");
+      write("index.html", "<h1>Cart</h1>");
+      git("commit", "-qam", "child");
+      const preset = {
+        ...VALID_WEB_PRESET,
+        buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+      };
+      const input = {
+        repo,
+        baseSha,
+        projectId: PROJECT_ID,
+        preset,
+        criteria: [
+          makeWebCriterion("old", "Page displays 'Secure checkout'"),
+          makeWebCriterion("new", "Page displays 'Cart'"),
+        ],
+      };
+      const cold = yield* compareWebChecks(input);
+      assert.deepEqual(cold, [
+        { criterionId: "old", state: "already_true" },
+        { criterionId: "new", state: "not_already_true" },
+      ]);
+      const buildDir = NodePath.join(repo, "saved");
+      NodeFS.mkdirSync(buildDir);
+      write("saved/index.html", "<h1>Secure checkout</h1>");
+      const digest = yield* Effect.promise(() => computeBuildDirectoryDigest(buildDir));
+      assert.isNotNull(digest);
+      const saved = { directory: repo, requestId: REQUEST_ID, runId: RUN_ID, buildId: VALID_BUILD };
+      yield* retainBuild(repo, {
+        ...saved,
+        headRevision: baseSha,
+        buildDir,
+        buildDigest: digest!.digest,
+        settings: input,
+      });
+      const cached = { ...input, repo: NodePath.join(repo, "missing"), saved };
+      assert.deepEqual(yield* compareWebChecks(cached), cold);
+      for (const mismatch of [
+        { projectId: "another" },
+        { baseSha: "d".repeat(40) },
+        { preset: { ...preset, headless: false } },
+      ])
+        assert.strictEqual(
+          (yield* compareWebChecks({ ...cached, ...mismatch }))[0]?.reason,
+          "build",
+        );
+      const [entry] = NodeFS.readdirSync(NodePath.join(repo, "review-builds"));
+      write("review-builds/" + entry + "/" + digest!.digest + "/index.html", "<h1>Cart</h1>");
+      assert.strictEqual((yield* compareWebChecks(cached))[0]?.reason, "build");
+      const missing = yield* compareWebChecks({
+        ...input,
+        preset: { ...preset, targetUrl: TrimmedNonEmptyString.make("http://localhost/missing") },
+      });
+      assert.strictEqual(missing[0]?.reason, "page");
+      const broken = yield* compareWebChecks({
+        ...input,
+        preset: { ...preset, buildCommand: TrimmedNonEmptyString.make("node missing.mjs") },
+      });
+      assert.strictEqual(broken[0]?.reason, "build");
+    }).pipe(Effect.scoped),
+);

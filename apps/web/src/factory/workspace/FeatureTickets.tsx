@@ -1,3 +1,4 @@
+import { ComparisonNote } from "../evidence/ComparisonNote";
 import { featureBlocker } from "@t3tools/shared/factoryBoardStatus";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -234,6 +235,9 @@ export function FeatureTickets({
                     rel="noreferrer"
                     className="underline"
                   >{gt`Open proof`}</a>
+                )}
+                {t.state === "verified" && check.comparison && (
+                  <ComparisonNote result={check.comparison} scope="ticket" />
                 )}
               </p>
             ))}

@@ -28,6 +28,7 @@ export interface DecisionActionDraft {
 export interface DecisionRecordDrawerProps {
   readonly decisions: ReadonlyArray<DecisionRecordView>;
   readonly focusReason?: Ref<(id: SteeringDecisionId) => void>;
+  readonly approvalNote?: (decision: DecisionRecordView) => ReactNode;
   readonly nextStep?: { decisionId: SteeringDecisionId; content: ReactNode } | undefined;
   readonly defaultOpen?: boolean;
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
@@ -383,6 +384,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                             placeholder={gt`Alternative not taken`}
                           />
                         </label>
+                        {canApprove && props.approvalNote?.(decision)}
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           {isBusy ? <span role="status">{gt`Recording decision…`}</span> : null}
                           {rationaleById[key]?.trim() ? null : (

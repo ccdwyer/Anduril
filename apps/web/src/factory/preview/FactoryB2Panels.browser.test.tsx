@@ -25,6 +25,7 @@ import { FactoryB2Panels } from "./FactoryB2Panels";
 import { publishFactoryPreview } from "./previewRpc";
 
 const fixture = vi.hoisted(() => ({
+  board: null as unknown,
   actorId: "owner",
   roles: ["owner"],
   globalOperator: false,
@@ -79,6 +80,16 @@ vi.mock(import("../evidence/evidenceRpc"), async (original) => {
       ...rpc.factoryEvidenceEnvironment,
       getRunReport: fixture.loadReport as never,
       listArtifacts: (() => "artifacts") as never,
+    },
+  };
+});
+vi.mock(import("../intake/intakeRpc"), async (original) => {
+  const rpc = await original();
+  return {
+    ...rpc,
+    factoryIntakeEnvironment: {
+      ...rpc.factoryIntakeEnvironment,
+      listWorkItems: (() => "board") as never,
     },
   };
 });
@@ -175,7 +186,10 @@ vi.mock(import("../../state/query"), async (original) => ({
                         ? fixture.snapshots
                         : query === "annotations"
                           ? fixture.annotations
-                          : null,
+                          : query === "board"
+                            ? fixture.board
+                            : null,
+    isSuccess: true,
     failure: query === "snapshots" ? fixture.snapshotFailure : null,
     error:
       query === "snapshots"
@@ -876,6 +890,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
           {
             ...scope,
             criterionId: "checkout",
+            expectationText: "Page displays ‘Secure checkout’",
             title: "Checkout",
             platform: "web",
             scopeStepIds: ["step"],
@@ -1197,6 +1212,33 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.candidate = candidate;
     await screen.rerender(panel());
     await expect.element(screen.getByText(opinion)).toBeVisible();
+    const compare = (state: string, feature = false) => {
+      fixture.board = {
+        operations: [
+          {
+            projectId,
+            requestId,
+            runId,
+            verification: "verified",
+            comparisonCandidateId: "candidate",
+            ...(feature && { feature: { id: "checkout", generation: 0, tickets: [] } }),
+            comparisons: [{ criterionId: "checkout", state, reason: "build" }],
+          },
+        ],
+      };
+      return screen.rerender(panel());
+    };
+    await compare("already_true");
+    expect(screen.getByText(/what this change did/).all()).toHaveLength(3);
+    await compare("already_true", true);
+    expect(screen.getByText(/what this feature changed/).all()).toHaveLength(3);
+    await compare("comparing");
+    expect(screen.getByText(/Comparing with the starting version/).all()).toHaveLength(1);
+    await compare("not_compared");
+    expect(screen.getByText(/starting version couldn’t be built/).all()).toHaveLength(1);
+    await compare("not_already_true");
+    expect(screen.getByText(/already passed before/).query()).toBeNull();
+    fixture.board = null;
     await expect.element(approve).toBeVisible();
     await expect.element(link).toBeVisible();
     expect(screen.getByText(/factory try-check/).query()).toBeNull();

@@ -1,5 +1,7 @@
+import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
 import type {
+  FactoryWorkItemOperation,
   CriterionId,
   CriterionSpec,
   CriterionVerdict,
@@ -22,6 +24,7 @@ export interface GrantExceptionDraft {
 }
 
 export interface VerdictSummaryTableProps {
+  readonly operation?: FactoryWorkItemOperation | undefined;
   readonly criteria: ReadonlyArray<CriterionSpec>;
   readonly verdicts: ReadonlyArray<VerdictRecord>;
   readonly accounting: SuiteAccounting;
@@ -226,6 +229,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
       ) : (
         <div className="space-y-2">
           {criteria.map((criterion) => {
+            const comparison = comparisonFor(props.operation, criterion.criterionId);
             const record = verdictsByCriterion.get(criterion.criterionId);
             const effectiveVerdict: CriterionVerdict =
               record === undefined || !record.valid || record.invalidatedAtMs !== null
@@ -317,6 +321,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Expected:`}</span>{" "}
                     <span>{record?.expectedSummary || criterion.expectationText}</span>
+                    {comparison && record?.verdict === "pass" && <ComparisonNote {...comparison} />}
                   </div>
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}

@@ -1,3 +1,4 @@
+import { boardComparisons, withComparisons } from "./BoardComparisons.ts";
 import {
   featureParentRecovery,
   rebuildOptions,
@@ -407,6 +408,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+        const comparisons = yield* boardComparisons(sql.value, history);
         const operations = yield* Effect.forEach(
           history,
           Effect.fnUntraced(function* ({ retryingVerification: _, reviewCandidateId, ...listed }) {
@@ -422,6 +424,7 @@ const make = Effect.gen(function* () {
                     requestId: listed.requestId,
                   })
                 : undefined;
+            Object.assign(listed, withComparisons({ ...listed, reviewCandidateId }, comparisons));
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
             if (
               op.feature &&

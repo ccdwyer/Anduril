@@ -27983,5 +27983,14 @@
   "76739958eba81171": [
     "Avant de modifier le second examen, attendez que chacune de ces fonctionnalités soit terminée ou arrêtée. ",
     ["features"]
-  ]
+  ],
+  "47779fde57dd5606": "Ce contrôle réussissait déjà avant la compilation. Il ne montre donc pas ce que ce ticket a changé.",
+  "42880b93c1c1ac1e": "Ce contrôle réussissait déjà avant la compilation. Il ne montre donc pas ce que cette fonctionnalité a changé.",
+  "d0721e2d2bb93dce": "Ce contrôle réussissait déjà avant la compilation. Il ne montre donc pas l’effet de cette modification.",
+  "2c7f1b71495914e3": "Comparaison avec la version initiale…",
+  "f9dce245338a57b0": "Pas de comparaison. Impossible de compiler la version initiale.",
+  "4d84e31a57c645a1": "Pas de comparaison. Impossible d’ouvrir la page dans la version initiale.",
+  "6ff643129afccf65": "Pas de comparaison. Le délai de comparaison a été dépassé.",
+  "1fc67d6a58320450": "Pas de comparaison. Les versions pour téléphone ne sont pas encore comparées.",
+  "520b82a638970d10": "Pas de comparaison. Impossible d’exécuter le contrôle sur la version initiale."
 }
