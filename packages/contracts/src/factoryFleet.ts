@@ -264,6 +264,12 @@ export type FactoryFleetSetBuilderInput = typeof FactoryFleetSetBuilderInput.Typ
 export const FactoryFleetSetBuilderResult = Schema.Struct({ workerId: Schema.NullOr(WorkerId) });
 export type FactoryFleetSetBuilderResult = typeof FactoryFleetSetBuilderResult.Type;
 
+export function builderRepairCommand(profile: string) {
+  return /^[a-f0-9]{24}$/.test(profile)
+    ? 'sh "$HOME/.anduril-workers/' + profile + '.json.repair"'
+    : null;
+}
+
 export const FactoryFleetListWorkersResult = Schema.Struct({
   builder: Schema.optionalKey(
     Schema.Struct({
@@ -279,6 +285,10 @@ export const FactoryFleetListWorkersResult = Schema.Struct({
       choices: Schema.Array(
         Schema.Struct({
           workerId: WorkerId,
+          repairProfile: Schema.optionalKey(
+            Schema.String.check(Schema.isPattern(/^[a-f0-9]{24}$/)),
+          ),
+          updated: Schema.optionalKey(Schema.Literal(true)),
           status: Schema.Literals([
             "ready",
             "offline",

@@ -14615,6 +14615,25 @@
     ["cost"],
     ". Starting again costs another turn."
   ],
+  "e382dc8b40126cc5": [
+    "Waiting for ",
+    ["computer"],
+    " to reconnect. To switch computers, open Connections → Workers."
+  ],
+  "e0081642a1fbd68e": [
+    "Waiting for ",
+    ["computer"],
+    ". Check setup and confirm the computer in Connections → Workers."
+  ],
+  "bf0f89baaaab7488": [
+    "Waiting for ",
+    ["computer"],
+    ". This project now uses a different model. Change it back on the Board, or choose another computer in Connections → Workers."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " was removed. Builds wait until you choose a computer in Connections → Workers."
+  ],
   "6ee2bd095317da19": "Checking the combined build.",
   "d545428b934d2c5a": "Building tickets",
   "098b9e2f07fce0ea": "Verified",

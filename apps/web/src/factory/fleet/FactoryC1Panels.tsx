@@ -54,6 +54,7 @@ import {
   removeFleetCheck,
   revokeFleetWorker,
   setFleetCheckRoute,
+  setFleetBuilder,
   updateFleetWorkerLabels,
 } from "./fleetRpc";
 
@@ -499,6 +500,14 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           onRevokeWorker={handleRevokeWorker}
           {...(principal?.globalOperator
             ? {
+                builder: workersQuery.data?.builder,
+                onChooseBuilder: async (workerId) => {
+                  const result = await setFleetBuilder(registry, environmentId, {
+                    projectId,
+                    workerId,
+                  }).finally(refreshFleet);
+                  return result._tag === "Success" && result.value.workerId === workerId;
+                },
                 onRegisterCheck: handleRegisterCheck,
                 onRemoveCheck: handleRemoveCheck,
                 onRouteCheck: handleRouteCheck,

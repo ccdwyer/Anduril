@@ -4,10 +4,17 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
-import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
+import * as NodeUtil from "node:util";
+import * as NodeURL from "node:url";
+import { NodeHttpServer } from "@effect/platform-node";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import { HttpRouter, HttpServer } from "effect/http";
+import { layerFactoryDistributedWorkerRoutes } from "../../../http.ts";
+import { describe, afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
+  builderRepairCommand,
   ProjectId,
   SteeringAuthorId,
   TrustedActionId,
@@ -152,7 +159,13 @@ it.effect(
           "not_permitted",
         );
       }
-      assert.isUndefined((yield* rpc.listWorkers({ projectId }, admin)).builder);
+      assert.deepStrictEqual((yield* rpc.listWorkers({ projectId }, admin)).builder, {
+        choices: [],
+        fixed: false,
+        selected: null,
+        setupModel: "test-model",
+      });
+      assert.isUndefined((yield* rpc.listWorkers({ projectId }, owner)).builder);
       // Registration and discovery use installed Git even with no shell tools on PATH.
       vi.stubEnv("PATH", repo.root);
       const wrong = yield* Effect.flip(register(admin, { contentSha256: "a".repeat(64) }));
@@ -608,3 +621,149 @@ it.effect(
     );
   },
 );
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX builder setup", () => {
+  it.effect(
+    "repairs a first builder over HTTP after its one-time code was consumed and expired",
+    () => {
+      const repo = checkout();
+      const projectId = ProjectId.make("alpha");
+      const workerId = WorkerId.make("workshop");
+      const subject = "operator";
+      const admin = { subject, scopes: [AuthOrchestrationOperateScope] };
+      const executable = NodePath.join(repo.root, "codex");
+      const signedIn = NodePath.join(repo.root, "signed-in");
+      const fake = `#!/bin/sh
+case "$*" in
+  "login status") test -f "${signedIn}";;
+  "login --device-auth") echo sign-in >> "${signedIn}";;
+  *) exit 40;;
+esac
+`;
+      const script = NodeURL.fileURLToPath(
+        new URL("../../../../../../scripts/factory/distributed/worker.mjs", import.meta.url),
+      );
+      const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+      return Effect.gen(function* () {
+        yield* runFleetMigrations();
+        yield* runFactoryExecutionMigrations();
+        yield* runRolesMigrations();
+        yield* runAuthoringMigrations();
+        yield* runSchedulerMigrations();
+        yield* runComplianceMigrations();
+        yield* distributedMigration;
+        yield* reviewMigration;
+        const roles = yield* ProjectRoleStore.ProjectRoleStore;
+        yield* roles.registerPrincipal({
+          actorId: SteeringAuthorId.make(subject),
+          subject,
+          displayName: "Owner",
+          globalOperator: true,
+        });
+        const rpc = yield* FleetRegistryRpc.FleetRegistryRpc;
+        const options = rpc.listWorkers({ projectId }, admin).pipe(Effect.map((r) => r.builder));
+        const first = yield* options;
+        assert.equal(first?.setupModel, "test-model");
+        assert.deepEqual(first?.choices, []);
+        const server = yield* Layer.build(
+          HttpRouter.serve(layerFactoryDistributedWorkerRoutes, {
+            disableListenLog: true,
+            disableLogger: true,
+          }).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+        );
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag !== "InetAddressV4") throw new Error("Expected loopback");
+        const origin = "http://127.0.0.1:" + address.port;
+        const registry = yield* WorkerRegistryPort;
+        const enrolled = yield* registry.enroll({
+          workerId,
+          hostName: "Workshop",
+          os: "linux",
+          allowedProjectIds: [projectId],
+          labels: { dispatch: "distributed" },
+          capabilities: ["os.linux", "node.build"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 1,
+          oneTimeSetup: true,
+        });
+        const code = enrolled.enrollmentToken;
+        const payload = Buffer.from(JSON.stringify({ origin, projectId, workerId, code })).toString(
+          "base64url",
+        );
+        const run = (file: string, args: string[], setup = false) =>
+          Effect.promise(async () => {
+            const result = await exec(file, args, {
+              cwd: repo.root,
+              timeout: 10000,
+              env: {
+                HOME: repo.root,
+                TMPDIR: repo.root,
+                PATH: repo.root + ":/usr/bin:/bin",
+                ...(setup ? { FACTORY_WORKER_SETUP: payload } : {}),
+              },
+            });
+            return result.stdout;
+          });
+        NodeFS.writeFileSync(executable, fake, { mode: 0o700 });
+        const output = yield* run(
+          process.execPath,
+          [script, "--setup", "--builder", first!.setupModel!, "--on-coordinator", "--once"],
+          true,
+        );
+        const profile = output.match(/--start ([a-f0-9]{24})/)?.[1];
+        assert.isDefined(profile);
+        assert.equal((yield* options)?.choices[0]?.status, "ready");
+        const choose = rpc.setBuilder({ projectId, workerId }, admin);
+        yield* choose;
+        yield* TestClock.adjust("6 minutes");
+        assert.isTrue(
+          yield* Effect.isFailure(
+            WorkerRegistry.getWorkerRegistryAdmin(registry)!.exchangeSetupCode(
+              workerId,
+              projectId,
+              code,
+            ),
+          ),
+        );
+        const poll = run(process.execPath, [script, "--start", profile!, "--once"]);
+        NodeFS.appendFileSync(executable, "# updated\n");
+        yield* poll;
+        const changed = (yield* options)?.choices[0];
+        assert.equal(changed?.status, "setup");
+        assert.isTrue(changed?.updated);
+        const command = builderRepairCommand(changed?.repairProfile ?? "");
+        assert.isString(command);
+        assert.notInclude(command!, code);
+        assert.notInclude(command!, workerId);
+        const repair = run("/bin/sh", ["-c", command!]);
+        yield* repair;
+        assert.equal(NodeFS.readFileSync(signedIn, "utf8"), "sign-in\n");
+        assert.isTrue((yield* options)?.selected?.needsConfirmation);
+        yield* choose;
+        NodeFS.unlinkSync(signedIn);
+        yield* poll;
+        const login = (yield* options)?.choices[0];
+        assert.equal(login?.status, "login");
+        assert.equal(builderRepairCommand(login?.repairProfile ?? ""), command);
+        yield* repair;
+        assert.equal((yield* options)?.choices[0]?.status, "ready");
+        assert.isUndefined((yield* options)?.selected?.needsConfirmation);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
+            T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+            T3CODE_FACTORY_DEFAULT_MODEL: "test-model",
+          }),
+        ),
+        Effect.provide(makeLayer()),
+        Effect.ensuring(
+          Effect.sync(() => NodeFS.rmSync(repo.root, { recursive: true, force: true })),
+        ),
+      );
+    },
+  );
+});

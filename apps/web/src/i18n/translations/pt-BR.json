@@ -13853,6 +13853,25 @@
     ["cost"],
     ". Recomeçar custa mais um turno."
   ],
+  "e382dc8b40126cc5": [
+    "Aguardando ",
+    ["computer"],
+    " se reconectar. Para mudar de computador, abra Conexões → Trabalhadores."
+  ],
+  "e0081642a1fbd68e": [
+    "Aguardando ",
+    ["computer"],
+    ". Confira a configuração e confirme o computador em Conexões → Trabalhadores."
+  ],
+  "bf0f89baaaab7488": [
+    "Aguardando ",
+    ["computer"],
+    ". Este projeto agora usa outro modelo. Volte ao anterior no quadro ou escolha outro computador em Conexões → Workers."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " foi removido. As compilações aguardam a escolha de um computador em Conexões → Trabalhadores."
+  ],
   "0765135698602fa1": "Latitude",
   "36a71e4aa21e0b7a": "Longitude",
   "90487122b9954f87": "Local predefinido",
@@ -23200,6 +23219,7 @@
   "3c425871f1b280b4": "Alteração não confirmada. Atualize e verifique o status do worker e suas permissões antes de tentar novamente.",
   "1933e426a651d270": "Retomado",
   "ec77bddb62e05cbb": "Pausado. Os jobs em execução podem terminar.",
+  "e0e0a8ab5a0173f7": "Não foi possível confirmar o computador. Atualize os trabalhadores e confira a escolha.",
   "1c567245565a2e82": "Pause antes de uma desativação planejada.",
   "be0d73add67e2aa1": "A remoção encerra o acesso imediatamente e solicita a limpeza. Arquivos baixados não podem ser recuperados por meios criptográficos. Verifique a limpeza e substitua os segredos expostos.",
   "06316a8d3080e442": "Gerenciamento de workers",
@@ -23269,6 +23289,7 @@
   "6d973999ba4d4b81": "Adicionar trabalhador e copiar comando",
   "d23f77e7db78ec75": "Copiar comando de configuração",
   "206e6f8357853972": "Selecione o comando e copie-o manualmente.",
+  "8dc0c35ce7b2eb88": "Cole o comando no terminal do outro computador. Entre no Codex nele e escolha o computador acima.",
   "6cd12e70bd03d128": "Cole este comando em um terminal no computador do worker. Ele configura o worker e o mantém rodando em segundo plano, inclusive depois de reiniciar.",
   "f90a6f7c0636c5b1": "Esta página está aberta no próprio computador do servidor, então este comando executa o worker aqui, ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor e adicione o worker lá.",
   "da5591bbdc0f6d92": "Esta página está aberta no próprio computador do servidor, então este comando só funciona aqui e para antes de executar um worker ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor. Para executar o worker aqui mesmo assim, marque “Executar este worker no próprio computador do servidor” e adicione-o de novo.",
@@ -23286,6 +23307,41 @@
   "3e3702045b8b0918": "Os trabalhos em andamento são concluídos. Nenhum novo trabalho é atribuído.",
   "32706dbfaba6c67e": "Remover worker",
   "d2ad4911f28c2153": "O acesso termina imediatamente em todos os projetos. Os jobs em execução dele terminam imediatamente sem resultado, e as etapas de agente na fila que só ele podia executar são canceladas. Um worker em execução exclui a cópia temporária e a credencial salva. Se ele não estiver em execução, a credencial dele fica em ~/.anduril-workers nessa máquina até você executar uma vez o comando de reinicialização salvo dele ou excluir o arquivo. O repositório de origem permanece no disco.",
+  "e2acb3767a54320f": "Ative o computador e reconecte o trabalhador.",
+  "f2439980a98af7e1": "Entre no Codex neste computador.",
+  "2f6512366f9fc064": "Este computador só faz verificações. Adicione-o também para compilações.",
+  "40e2e92fc74d400f": "Separe as revisões. Adicione outro trabalhador para compilar.",
+  "55acf9fdfd87fbf2": "Este projeto usa contas pessoais. Compile neste servidor.",
+  "482f8682a2f768a5": "Adicione um trabalhador macOS ou Linux exclusivo para este projeto.",
+  "dc476379ffe1b465": "Retome este trabalhador abaixo.",
+  "762491f44dd46bc4": "Confirme o repositório do projeto no quadro.",
+  "e8dc66a50f965334": "Escolha o modelo do Codex correspondente no quadro.",
+  "c08417b1c9741e80": "O computador recebe os arquivos do projeto. Entre no Codex uma vez nesse computador.",
+  "64ac3bd203d46f97": "Onde executar as compilações?",
+  "696fd68faa5169e0": "O administrador do servidor fixou o local das compilações.",
+  "319b44a1178df402": "As compilações na fila usam sua escolha ao iniciar. O trabalho já enviado permanece onde está.",
+  "a33c74ab851a7dcd": [
+    ["computer"],
+    " foi removido. Escolha um computador para retomar as compilações."
+  ],
+  "35f38d87f5d3f5c6": [
+    "A configuração de ",
+    ["computer"],
+    " mudou. Confirme para retomar as compilações."
+  ],
+  "5daa7bf3659c7b34": ["As compilações aguardam ", ["computer"], "."],
+  "5318ad2cb51356c2": "Compilar neste servidor em vez disso",
+  "f1caf9148de64369": ["Confirmar ", ["computer"]],
+  "63ca171f6ed41eac": "Ainda não pode compilar",
+  "c8dcbd3677ffeadf": ["A sessão em ", ["computer"], " foi encerrada."],
+  "534e95d45074f248": ["O Codex foi atualizado em ", ["computer"], "."],
+  "a8373727cf89d96d": ["É preciso configurar o Codex em ", ["computer"], "."],
+  "85d4a61d41eb287b": "A configuração ainda não terminou.",
+  "a4ecdd7ba4768a31": ["Cole este comando no terminal de ", ["computer"], "."],
+  "19868558554c7521": "Copiar comando de reparo",
+  "c1e3e6295b95c9ba": "Substituir comando não usado pela configuração de compilação",
+  "b1432771612bf0cb": "Primeiro conecte o outro computador abaixo.",
+  "3603a3df4e5d14e1": "Adicionar trabalhador de compilação e copiar comando",
   "4c4c727f8bad2288": "Verificando se há perguntas sem resposta…",
   "c38b5c9f4e2956ef": "Nova solicitação",
   "3c015eef050d9bd1": "Abra o chat original do projeto com a conta que iniciou esta solicitação.",

@@ -13870,6 +13870,25 @@
     ["cost"],
     ". Recommencer coûte un tour supplémentaire."
   ],
+  "e382dc8b40126cc5": [
+    "En attente de la reconnexion de ",
+    ["computer"],
+    ". Pour changer d’ordinateur, ouvrez Connexions → Workers."
+  ],
+  "e0081642a1fbd68e": [
+    "En attente de ",
+    ["computer"],
+    ". Vérifiez la configuration et confirmez l’ordinateur dans Connexions → Workers."
+  ],
+  "bf0f89baaaab7488": [
+    "En attente de ",
+    ["computer"],
+    ". Ce projet utilise désormais un autre modèle. Revenez au précédent sur le tableau ou choisissez un autre ordinateur dans Connexions → Workers."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " a été supprimé. Les builds attendent le choix d’un ordinateur dans Connexions → Workers."
+  ],
   "0765135698602fa1": "Latitude",
   "36a71e4aa21e0b7a": "Longitude",
   "90487122b9954f87": "Lieu prédéfini",
@@ -23270,6 +23289,7 @@
   "3c425871f1b280b4": "Modification non confirmée. Actualisez et vérifiez l’état du worker et vos autorisations avant de réessayer.",
   "1933e426a651d270": "Repris",
   "ec77bddb62e05cbb": "En pause. Les jobs en cours peuvent se terminer.",
+  "e0e0a8ab5a0173f7": "Impossible de confirmer l’ordinateur. Actualisez les workers et vérifiez votre choix.",
   "1c567245565a2e82": "Mettez en pause avant un retrait planifié.",
   "be0d73add67e2aa1": "Le retrait coupe l’accès immédiatement et demande l’effacement. Les fichiers téléchargés ne peuvent pas être rappelés par voie cryptographique. Vérifiez l’effacement et renouvelez les secrets exposés.",
   "06316a8d3080e442": "Gestion des workers",
@@ -23339,6 +23359,7 @@
   "6d973999ba4d4b81": "Ajouter un agent et copier la commande",
   "d23f77e7db78ec75": "Copier la commande de configuration",
   "206e6f8357853972": "Sélectionnez la commande et copiez-la manuellement.",
+  "8dc0c35ce7b2eb88": "Collez la commande dans un terminal sur l’autre ordinateur. Connectez-vous à Codex, puis choisissez cet ordinateur ci-dessus.",
   "6cd12e70bd03d128": "Colle cette commande dans un terminal sur l’ordinateur du worker. Elle configure le worker et le laisse tourner en arrière-plan, même après un redémarrage.",
   "f90a6f7c0636c5b1": "Cette page est ouverte sur l’ordinateur du serveur, donc cette commande lance le worker ici, à côté du serveur. Pour ajouter un autre ordinateur, ouvre cette page à l’adresse réseau du serveur et ajoute le worker depuis là.",
   "da5591bbdc0f6d92": "Cette page est ouverte sur l’ordinateur du serveur : cette commande ne fonctionne donc qu’ici, et elle s’arrête avant de lancer un worker à côté du serveur. Pour ajouter un autre ordinateur, ouvre cette page à l’adresse réseau du serveur. Pour lancer quand même le worker ici, coche « Exécuter ce worker sur l’ordinateur du serveur » et ajoute-le à nouveau.",
@@ -23356,6 +23377,41 @@
   "3e3702045b8b0918": "Les tâches en cours se terminent. Aucune nouvelle tâche n’est attribuée.",
   "32706dbfaba6c67e": "Retirer le worker",
   "d2ad4911f28c2153": "L’accès prend fin immédiatement dans tous les projets. Ses jobs en cours se terminent immédiatement sans résultat, et les étapes d’agent en file d’attente que lui seul pouvait exécuter sont annulées. Un worker en cours d’exécution supprime sa copie de travail temporaire et ses identifiants enregistrés. S’il n’est pas en cours d’exécution, ses identifiants restent dans ~/.anduril-workers sur cette machine jusqu’à ce que vous exécutiez une fois sa commande de redémarrage enregistrée ou que vous supprimiez le fichier. Le dépôt source reste sur le disque.",
+  "e2acb3767a54320f": "Réveillez cet ordinateur et reconnectez le worker.",
+  "f2439980a98af7e1": "Connectez-vous à Codex sur cet ordinateur.",
+  "2f6512366f9fc064": "Cet ordinateur ne fait que des vérifications. Ajoutez-le aussi pour les builds.",
+  "40e2e92fc74d400f": "Séparez les revues. Ajoutez un autre worker pour les builds.",
+  "55acf9fdfd87fbf2": "Ce projet utilise des comptes personnels. Lancez les builds sur ce serveur.",
+  "482f8682a2f768a5": "Ajoutez un worker macOS ou Linux dédié à ce projet.",
+  "dc476379ffe1b465": "Réactivez ce worker ci-dessous.",
+  "762491f44dd46bc4": "Confirmez le dépôt du projet sur le tableau.",
+  "e8dc66a50f965334": "Choisissez le modèle Codex correspondant sur le tableau.",
+  "c08417b1c9741e80": "L’ordinateur reçoit les fichiers du projet. Connectez-vous une fois à Codex sur cet ordinateur.",
+  "64ac3bd203d46f97": "Où lancer les builds ?",
+  "696fd68faa5169e0": "L’administrateur du serveur a imposé l’emplacement des builds.",
+  "319b44a1178df402": "Les builds en attente utilisent votre choix au démarrage. Le travail déjà envoyé reste en place.",
+  "a33c74ab851a7dcd": [
+    ["computer"],
+    " a été supprimé. Choisissez un ordinateur pour reprendre les builds."
+  ],
+  "35f38d87f5d3f5c6": [
+    "La configuration de ",
+    ["computer"],
+    " a changé. Confirmez-la pour reprendre les builds."
+  ],
+  "5daa7bf3659c7b34": ["Les builds attendent ", ["computer"], "."],
+  "5318ad2cb51356c2": "Utiliser ce serveur à la place",
+  "f1caf9148de64369": ["Confirmer ", ["computer"]],
+  "63ca171f6ed41eac": "Builds pas encore possibles",
+  "c8dcbd3677ffeadf": ["La session sur ", ["computer"], " est fermée."],
+  "534e95d45074f248": ["Codex a été mis à jour sur ", ["computer"], "."],
+  "a8373727cf89d96d": ["Codex doit être configuré sur ", ["computer"], "."],
+  "85d4a61d41eb287b": "La configuration n’est pas terminée.",
+  "a4ecdd7ba4768a31": ["Collez cette commande dans un terminal sur ", ["computer"], "."],
+  "19868558554c7521": "Copier la commande de réparation",
+  "c1e3e6295b95c9ba": "Remplacer la commande inutilisée par la configuration de build",
+  "b1432771612bf0cb": "Connectez d’abord l’autre ordinateur ci-dessous.",
+  "3603a3df4e5d14e1": "Ajouter un worker de build et copier la commande",
   "4c4c727f8bad2288": "Recherche de questions sans réponse…",
   "c38b5c9f4e2956ef": "Nouvelle demande",
   "3c015eef050d9bd1": "Ouvrez la discussion d’origine du projet avec le compte qui a lancé cette demande.",

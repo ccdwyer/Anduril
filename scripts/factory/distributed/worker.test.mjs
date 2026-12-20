@@ -224,6 +224,15 @@ esac
           (error, stdout) => (error ? reject(error) : resolve(stdout)),
         ),
       );
+    const binary = NodePath.join(home, "codex");
+    await NodeFSP.rename(binary, binary + ".js");
+    await expect(run("--setup", setup, "--builder", "demo-model")).rejects.toThrow(
+      "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    );
+    await NodeFSP.symlink("codex.js", binary);
+    await expect(run("--setup", setup, "--builder", "demo-model")).rejects.toThrow("npm launcher");
+    await NodeFSP.unlink(binary);
+    await NodeFSP.rename(binary + ".js", binary);
     const output = await run("--setup", setup, "--builder", "demo-model");
     expect(reports).toEqual([
       [
@@ -1958,6 +1967,36 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     await once(config, signal());
     expect(calls.at(-1).builder).toBe("setup");
     expect(await checks()).toHaveLength(4);
+  });
+  it("removes a partial stage and waits before retrying a full disk", async (t) => {
+    const f = await builder(t, "exit 1");
+    f.draining = true;
+    const { calls, config } = await coordinator(t, f);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    t.onTestFinished(() => clock.mockRestore());
+    let partial;
+    const write = NodeFS.WriteStream.prototype._write;
+    const writes = vi
+      .spyOn(NodeFS.WriteStream.prototype, "_write")
+      .mockImplementationOnce(function (chunk, encoding, done) {
+        partial = this.path;
+        write.call(this, chunk.subarray(0, 4), encoding, () =>
+          done(Object.assign(new Error("full"), { code: "ENOSPC" })),
+        );
+      });
+    t.onTestFinished(() => writes.mockRestore());
+    await once(config, signal());
+    expect(partial).toBeTruthy();
+    expect(NodeFS.existsSync(partial)).toBe(false);
+    for (let i = 1; i < 15; i++) {
+      clock.mockReturnValue(i * 2000);
+      await once(config, signal());
+    }
+    expect(writes).toHaveBeenCalledOnce();
+    expect(calls.every((c) => c.builder === "retry")).toBe(true);
+    clock.mockReturnValue(30000);
+    await once(config, signal());
+    expect(calls.at(-1).builder).toBe("local");
   });
   it("retains sign-in on a timed out poll and executes the admitted repair once", async (t) => {
     const f = await builder(t, "echo repaired > file");

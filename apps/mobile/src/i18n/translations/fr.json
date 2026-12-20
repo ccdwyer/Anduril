@@ -14901,6 +14901,25 @@
     ["cost"],
     ". Recommencer coûte un tour supplémentaire."
   ],
+  "e382dc8b40126cc5": [
+    "En attente de la reconnexion de ",
+    ["computer"],
+    ". Pour changer d’ordinateur, ouvrez Connexions → Workers."
+  ],
+  "e0081642a1fbd68e": [
+    "En attente de ",
+    ["computer"],
+    ". Vérifiez la configuration et confirmez l’ordinateur dans Connexions → Workers."
+  ],
+  "bf0f89baaaab7488": [
+    "En attente de ",
+    ["computer"],
+    ". Ce projet utilise désormais un autre modèle. Revenez au précédent sur le tableau ou choisissez un autre ordinateur dans Connexions → Workers."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " a été supprimé. Les builds attendent le choix d’un ordinateur dans Connexions → Workers."
+  ],
   "6ee2bd095317da19": "Vérification de la compilation combinée.",
   "d545428b934d2c5a": "Construction des tickets",
   "098b9e2f07fce0ea": "Vérifié",

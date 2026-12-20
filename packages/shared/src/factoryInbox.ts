@@ -486,7 +486,10 @@ export function remoteProofText(notice: FactoryWorkItemOperation["buildNotice"],
 
 export function buildNoticeText(
   op:
-    | Pick<FactoryWorkItemOperation, "buildNotice" | "dispatchHold" | "spendUsd">
+    | Pick<
+        FactoryWorkItemOperation,
+        "buildNotice" | "dispatchHold" | "spendUsd" | "waitingForBuilder"
+      >
     | null
     | undefined,
   gt: Translate,
@@ -507,8 +510,21 @@ export function buildNoticeText(
       const cost = op.spendUsd == null ? gt`Unknown` : requestCost.format(op.spendUsd);
       return gt`Factory restarted too often and stopped trying to continue. Estimated cost so far: ${{ cost }}. Starting again costs another turn.`;
     }
-    default:
-      return null;
+    default: {
+      const wait = op?.waitingForBuilder;
+      if (!wait) return null;
+      const computer = wait.name;
+      switch (wait.reason) {
+        case "away":
+          return gt`Waiting for ${{ computer }} to reconnect. To switch computers, open Connections → Workers.`;
+        case "setup":
+          return gt`Waiting for ${{ computer }}. Check setup and confirm the computer in Connections → Workers.`;
+        case "model":
+          return gt`Waiting for ${{ computer }}. This project now uses a different model. Change it back on the Board, or choose another computer in Connections → Workers.`;
+        case "removed":
+          return gt`${{ computer }} was removed. Builds wait until you choose a computer in Connections → Workers.`;
+      }
+    }
   }
 }
 

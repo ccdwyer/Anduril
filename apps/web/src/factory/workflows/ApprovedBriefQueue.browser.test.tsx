@@ -422,6 +422,17 @@ it("says what holds a waiting build instead of pointing at the intake worker", a
       health.thisServer === "running" ? "All worker slots on this computer are in use (8)." : text,
     );
   }
+  for (const [reason, action] of [
+    ["away", "reconnect"],
+    ["setup", "confirm"],
+    ["model", "different model"],
+    ["removed", "was removed"],
+  ]) {
+    state.operations = [{ ...pending, waitingForBuilder: { name: "Workshop", reason } }];
+    await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
+    expect(receipt.element().textContent).toContain("Workshop");
+    expect(receipt.element().textContent).toContain(action);
+  }
 });
 
 it("names a paused worker holding queued remote jobs, until their deadline in this client's time", async () => {

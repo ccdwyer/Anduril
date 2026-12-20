@@ -69,6 +69,7 @@ export function requestStatus(op: FactoryWorkItemOperation | undefined): Request
   if (op.verification === "pending" || op.verification === "running") return { kind: "verifying" };
   if (op.run === "running" || op.execution === "running" || op.intake === "claimed")
     return { kind: "running" };
+  if (op.waitingForBuilder) return { kind: "notice", operation: op };
   if (op.intake === "pending" || op.run === "pending")
     return { kind: "queued", wait: op.queueWait };
   return { kind: "unknown" };

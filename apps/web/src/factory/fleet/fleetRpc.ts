@@ -16,6 +16,7 @@ import {
   type FactoryFleetRegisterCheckInput,
   type FactoryFleetRemoveCheckInput,
   type FactoryFleetSetCheckRouteInput,
+  type FactoryFleetSetBuilderInput,
   type FactoryFleetRevokeWorkerInput,
   type FactoryFleetUpdateLabelsInput,
   type FactoryRolesRevokeProjectRoleInput,
@@ -86,6 +87,10 @@ export const factoryFleetEnvironment = {
     label: fleetLabel("remove-check"),
     tag: FACTORY_FLEET_WS_METHODS.removeCheck,
   }),
+  setBuilder: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("set-builder"),
+    tag: FACTORY_FLEET_WS_METHODS.setBuilder,
+  }),
   setCheckRoute: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: fleetLabel("set-check-route"),
     tag: FACTORY_FLEET_WS_METHODS.setCheckRoute,
@@ -152,6 +157,18 @@ export const removeFleetCheck = (
   runAtomCommand(
     registry,
     factoryFleetEnvironment.removeCheck,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const setFleetBuilder = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetSetBuilderInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.setBuilder,
     { environmentId, input },
     { reportFailure: false },
   );

@@ -125,6 +125,7 @@ function WipeStatus({
 }
 
 export function WorkerHealth({
+  collapseRecovery,
   worker,
   launcher,
   snapshotAtMs,
@@ -140,6 +141,7 @@ export function WorkerHealth({
   readonly serverOffsetMs: number | undefined;
   readonly expired: boolean;
   readonly admin?: boolean;
+  readonly collapseRecovery?: boolean;
 }) {
   const gt = useGT();
   const last = worker.lastCheckInAtMs;
@@ -231,10 +233,19 @@ export function WorkerHealth({
       </>
     );
   }
-  const recovery =
+  const commands =
     admin && worker.labels.dispatch === "distributed" && (stale || worker.setup?.used) ? (
       <SavedWorkerCommands launcher={launcher} worker={worker} />
     ) : null;
+  const recovery =
+    commands && collapseRecovery ? (
+      <details>
+        <summary className="cursor-pointer">{gt`Worker details`}</summary>
+        {commands}
+      </details>
+    ) : (
+      commands
+    );
   if (admin && offline)
     return (
       <>

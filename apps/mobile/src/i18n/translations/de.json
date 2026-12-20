@@ -14888,6 +14888,21 @@
     ["cost"],
     ". Ein neuer Versuch kostet einen weiteren Durchlauf."
   ],
+  "e382dc8b40126cc5": ["Warten auf ", ["computer"], ". Zum Wechseln Verbindungen → Worker öffnen."],
+  "e0081642a1fbd68e": [
+    "Warten auf ",
+    ["computer"],
+    ". Einrichtung unter Verbindungen → Worker prüfen und den Computer bestätigen."
+  ],
+  "bf0f89baaaab7488": [
+    "Warten auf ",
+    ["computer"],
+    ". Dieses Projekt nutzt jetzt ein anderes Modell. Wechsle auf dem Board zurück oder wähle unter Verbindungen → Worker einen anderen Computer."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " wurde entfernt. Builds warten, bis unter Verbindungen → Worker ein Computer ausgewählt wird."
+  ],
   "6ee2bd095317da19": "Der gemeinsame Build wird geprüft.",
   "d545428b934d2c5a": "Tickets werden erstellt",
   "098b9e2f07fce0ea": "Geprüft",
