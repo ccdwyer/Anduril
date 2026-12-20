@@ -1566,7 +1566,10 @@ it("says an approved display check tests only visible text, not the action it na
     fixture.displayOnly = true;
     await screen.rerender(slot());
     await expect.element(screen.getByText(/Displays "Saved"/)).toBeVisible();
-    await expect.element(screen.getByTestId("frozen-criteria-scope")).toHaveTextContent(SCOPE_NOTE);
+    const scope = screen.getByTestId("frozen-criteria-scope");
+    await expect.element(scope).toHaveTextContent(SCOPE_NOTE);
+    expect(scope.element().parentElement?.textContent).toContain('Displays "Saved"');
+    expect(scope.element().parentElement?.textContent).not.toContain("Banner");
   } finally {
     fixture.approved = false;
     fixture.displayOnly = false;
@@ -1944,7 +1947,12 @@ it("sends dependent tickets for review without queuing or approving them", async
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
     await screen.getByRole("button", { name: "Add ticket" }).click();
     const second = screen.getByRole("group", { name: "Ticket 2" });
+    const hint = screen.getByText("Finish the check for ticket 2.");
+    await expect.element(hint).toBeVisible();
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
     await second.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    expect(hint.query()).toBeNull();
+    expect(screen.getByTestId("guided-criterion-scope").query()).toBeNull();
     await expect.element(screen.getByTestId("submit-answers-btn")).toBeEnabled();
     await expect.element(screen.getByText(/combined build runs every ticket/)).toBeVisible();
     await second.getByRole("checkbox", { name: "After a button click" }).click();

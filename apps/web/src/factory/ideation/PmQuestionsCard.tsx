@@ -411,7 +411,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const [customCheck, setCustomCheck] = useState<string>();
   const [confirmed, setConfirmed] = useState<string>();
   const answers = [filledEntries[0]?.answerText ?? "", ...extra.map((t) => t.text)];
-  const checks = multiple ? answers.map(decodeVisibleAnswer).filter((c) => c !== null) : [];
+  const decoded = multiple ? answers.map(decodeVisibleAnswer) : [];
+  const incompleteTicket = decoded.indexOf(null);
+  const checks = decoded.filter((c) => c !== null);
   const { required, suggestion } = featureCheckPlan(checks);
   const whole = customCheck ?? suggestion;
   const needsConfirmation = required || whole.length > 0;
@@ -429,7 +431,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     invalid ||
     incompleteSteps ||
     shape === null ||
-    (multiple && checks.length !== answers.length);
+    incompleteTicket !== -1;
   const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
   // Exactly what the build will be checked against: the server freezes this text or nothing.
   const criterion =
@@ -863,6 +865,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               )}
             </div>
           )}
+          {incompleteTicket !== -1 && (
+            <p role="status">{gt`Finish the check for ticket ${{ number: incompleteTicket + 1 }}.`}</p>
+          )}
           {!oneStep && (
             <p data-testid="questions-summary" className="text-2xs text-muted-foreground">
               {props.guided
@@ -907,7 +912,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               </Button>
             )}
           </div>
-          {!manual && criterion && shape !== "action" && (
+          {!manual && !multiple && criterion && shape !== "action" && (
             <DisplayOnlyScope testId="guided-criterion-scope" />
           )}
         </div>

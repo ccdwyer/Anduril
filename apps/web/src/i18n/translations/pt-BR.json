@@ -14966,6 +14966,8 @@
   "bd9b4308f90f153b": "Atualizar evidências",
   "22e52109cc5c0a55": " · Invalidada",
   "31e83b96a3b07799": "Nenhuma observação registrada.",
+  "3fec8407d59d72df": ["Esta verificação usa etapas de ", ["names"], "."],
+  "2b80626e54790dcc": "Escolha um ticket para recompilar.",
   "49baa779b7aff137": "Carregando evidências…",
   "fb40ec84146a576a": "Nenhuma evidência de verificação para esta etapa ainda.",
   "737e9280e6a0b30a": "Nenhum checkpoint do interpretador disponível ainda.",
@@ -27803,6 +27805,7 @@
   "95c92d59a436ca7b": "Use apenas textos e botões que os tickets acima adicionam ou que já existem no aplicativo.",
   "c0a5985a42b82f25": "Escolha uma verificação diferente das usadas nos tickets individuais.",
   "5dec82e3355e613f": "Usar esta verificação para a funcionalidade completa",
+  "cf6778e198428223": ["Complete a verificação do ticket ", ["number"], "."],
   "75c44f5680c340ef": "Peça a um proprietário que ative as compilações.",
   "4c1320a5dd972980": [
     "Peça a um proprietário que revise ",
@@ -27842,6 +27845,7 @@
   "9634654c2b2f5c02": "Nota para o agente de compilação (opcional)",
   "4fab293610df0de3": "Este ticket e os que dependem dele serão recompilados. Pode haver cobranças.",
   "ba0ebd4687c81d47": "Confirmar recompilação",
+  "389e188540722347": "Cada ticket passou separadamente, mas as alterações ainda não funcionam em conjunto.",
   "8077d6efcae6cf94": "Carregando issues",
   "17559582c055e161": ["Verificando os ajustes de ", ["platform"], "…"],
   "bb215c80fbdace18": [

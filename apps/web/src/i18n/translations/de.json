@@ -15023,6 +15023,8 @@
   "bd9b4308f90f153b": "Nachweise aktualisieren",
   "22e52109cc5c0a55": " · Ungültig gemacht",
   "31e83b96a3b07799": "Keine Beobachtung erfasst.",
+  "3fec8407d59d72df": ["Diese Prüfung verwendet Schritte aus ", ["names"], "."],
+  "2b80626e54790dcc": "Wähle ein Ticket für einen neuen Build aus.",
   "49baa779b7aff137": "Nachweise werden geladen…",
   "fb40ec84146a576a": "Für diesen Schritt gibt es noch keine Prüfnachweise.",
   "737e9280e6a0b30a": "Es ist noch kein Interpreter-Checkpoint verfügbar.",
@@ -27834,6 +27836,7 @@
   "95c92d59a436ca7b": "Verwende nur Texte und Schaltflächen, die oben in den Tickets hinzugefügt werden oder bereits in der App vorhanden sind.",
   "c0a5985a42b82f25": "Wähle eine andere Prüfung als für die einzelnen Tickets.",
   "5dec82e3355e613f": "Diese Prüfung für die gesamte Funktion verwenden",
+  "cf6778e198428223": ["Schließe die Prüfung für Ticket ", ["number"], " ab."],
   "75c44f5680c340ef": "Bitte einen Projektinhaber, Builds zu aktivieren.",
   "4c1320a5dd972980": [
     "Bitte einen Projektinhaber, ",
@@ -27877,6 +27880,7 @@
   "9634654c2b2f5c02": "Hinweis für den Builder (optional)",
   "4fab293610df0de3": "Dieses Ticket und alle davon abhängigen Tickets werden erneut erstellt. Dabei können Kosten entstehen.",
   "ba0ebd4687c81d47": "Neuen Build bestätigen",
+  "389e188540722347": "Jedes Ticket hat die Prüfung einzeln bestanden, aber zusammen funktionieren die Änderungen noch nicht.",
   "8077d6efcae6cf94": "Issues werden geladen",
   "17559582c055e161": ["Einstellungen für ", ["platform"], " werden geprüft…"],
   "bb215c80fbdace18": [

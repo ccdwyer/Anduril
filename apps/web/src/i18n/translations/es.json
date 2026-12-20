@@ -14932,6 +14932,8 @@
   "bd9b4308f90f153b": "Actualizar la evidencia",
   "22e52109cc5c0a55": " · Invalidado",
   "31e83b96a3b07799": "No hay ninguna observación registrada.",
+  "3fec8407d59d72df": ["Esta comprobación usa pasos de ", ["names"], "."],
+  "2b80626e54790dcc": "Elige un ticket para volver a compilarlo.",
   "49baa779b7aff137": "Cargando la evidencia…",
   "fb40ec84146a576a": "Todavía no hay evidencia de verificación para este paso.",
   "737e9280e6a0b30a": "Todavía no hay ningún punto de control del intérprete disponible.",
@@ -27816,6 +27818,7 @@
   "95c92d59a436ca7b": "Usa solo texto y botones que añadan las tareas anteriores o que ya existan en la aplicación.",
   "c0a5985a42b82f25": "Elige una comprobación distinta de las de las tareas individuales.",
   "5dec82e3355e613f": "Usar esta comprobación para la función completa",
+  "cf6778e198428223": ["Completa la comprobación del ticket ", ["number"], "."],
   "75c44f5680c340ef": "Pide a un propietario que active las compilaciones.",
   "4c1320a5dd972980": [
     "Pide a un propietario que revise ",
@@ -27855,6 +27858,7 @@
   "9634654c2b2f5c02": "Nota para el agente de compilación (opcional)",
   "4fab293610df0de3": "Se volverán a compilar este ticket y los que dependen de él. Puede haber cargos.",
   "ba0ebd4687c81d47": "Confirmar recompilación",
+  "389e188540722347": "Todos los tickets pasaron por separado, pero aún no funcionan juntos.",
   "8077d6efcae6cf94": "Cargando issues",
   "17559582c055e161": ["Comprobando los ajustes de ", ["platform"], "…"],
   "bb215c80fbdace18": [

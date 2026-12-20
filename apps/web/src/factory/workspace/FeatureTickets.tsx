@@ -1,14 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  FactoryFeatureProgress,
-  FactoryWorkItemOperation,
+import {
+  type EnvironmentId,
+  type FactoryFeatureProgress,
+  type FactoryWorkItemOperation,
+  parseWebExpectation,
+  webStepSentence,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { useEnvironmentQuery } from "../../state/query";
+import { factoryEvidenceEnvironment } from "../evidence/evidenceRpc";
 import { restartIntakeWorkItem } from "../intake/intakeRpc";
 
 export function FeatureTickets({
@@ -69,7 +73,9 @@ export function FeatureTickets({
       case "proof":
         return gt`The evidence for ${{ ticket }} is out of date. Rebuild this ticket.`;
       case "verification":
-        return gt`The combined build failed verification. Rebuild the affected ticket.`;
+        return operation.verification === "blocked"
+          ? gt`Check the verifier setup. The build review shows whether this build can be verified again.`
+          : gt`The combined build failed verification. Rebuild the affected ticket.`;
       case "checking":
         return gt`Checking the combined build.`;
       case "branch":
@@ -141,12 +147,16 @@ export function FeatureTickets({
     refresh?.();
     if (result && AsyncResult.isSuccess(result)) report?.close();
   }
+  const failedCheck = notice?.code === "verification" && operation.verification === "failed";
   const tickets = report
     ? feature.tickets.filter((t) => t.id === report.ticketId)
     : feature.tickets;
   return (
     <section className="w-full space-y-2 rounded-lg border p-3 text-xs">
       {!report && <h4 className="font-semibold">{gt`Ticket details`}</h4>}
+      {!report && failedCheck && !operation.stoppedStartAction && (
+        <CombinedCheck operation={operation} environmentId={environmentId} fallback={guidance()} />
+      )}
       <ul className="space-y-2">
         {tickets.map((t) => (
           <li key={t.id} className="space-y-1 wrap-anywhere">
@@ -236,10 +246,88 @@ export function FeatureTickets({
           </li>
         ))}
       </ul>
-      {!report && notice && !operation.stoppedStartAction && (
+      {!report && notice && !failedCheck && !operation.stoppedStartAction && (
         <p className="wrap-anywhere">{guidance()}</p>
       )}
       {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
     </section>
+  );
+}
+
+function checkSteps(expectation: string) {
+  const parsed = parseWebExpectation(expectation);
+  if (parsed) return parsed.sequence.steps.map((step) => webStepSentence(step));
+  const button = /^After clicking "([^"]+)", the page shows "/.exec(expectation)?.[1];
+  return button ? [webStepSentence({ kind: "button", name: button })] : [];
+}
+
+function CombinedCheck({
+  operation: { requestId, runId, feature },
+  environmentId,
+  fallback,
+}: {
+  operation: FactoryWorkItemOperation;
+  environmentId: EnvironmentId | undefined;
+  fallback: React.ReactNode;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    environmentId && requestId && runId
+      ? factoryEvidenceEnvironment.getRunReport({ environmentId, input: { requestId, runId } })
+      : null,
+  );
+  const report = query.error ? undefined : query.data;
+  const criterion = report?.criteria.find(
+    (c) =>
+      c.requestId === requestId &&
+      c.intentRevision === report.acceptance.intentRevision &&
+      c.scopeStepIds.some((id) => id === "whole-feature"),
+  );
+  const failure =
+    criterion &&
+    report?.verdicts.find(
+      (v) =>
+        v.requestId === requestId &&
+        v.runId === runId &&
+        v.intentRevision === criterion.intentRevision &&
+        v.criterionId === criterion.criterionId &&
+        v.valid &&
+        v.invalidatedAtMs === null &&
+        v.executed &&
+        v.verdict === "fail" &&
+        !v.blockedCause,
+    );
+  if (!failure || !feature?.tickets.every((t) => t.state === "verified")) return <p>{fallback}</p>;
+  const steps = new Set(checkSteps(criterion.expectationText));
+  const names = feature.tickets
+    .filter((t) => t.checks?.some((c) => checkSteps(c.expectation).some((step) => steps.has(step))))
+    .map((t) => t.title)
+    .join(", ");
+  return (
+    <div className="space-y-1 wrap-anywhere">
+      <p className="font-medium">{gt`Every ticket passed on its own, but they don't work together yet.`}</p>
+      <p>
+        {gt`Expected:`} {criterion.expectationText}
+      </p>
+      <p>
+        {gt`Observed:`} {failure.observedSummary || gt`No observation recorded.`}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {failure.artifactIds.map((id, index) => (
+          <a
+            key={id}
+            href={`/api/factory/evidence/${encodeURIComponent(id)}/content`}
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
+            {gt`Open proof`}
+            {failure.artifactIds.length > 1 && ` ${index + 1}`}
+          </a>
+        ))}
+      </div>
+      {names && <p>{gt`This check uses steps from: ${{ names }}.`}</p>}
+      {feature.canRebuild && <p>{gt`Choose a ticket to rebuild.`}</p>}
+    </div>
   );
 }
