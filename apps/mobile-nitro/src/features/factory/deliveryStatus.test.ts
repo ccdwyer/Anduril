@@ -16,6 +16,18 @@ const receipt = {
 };
 
 describe("delivery status", () => {
+  it("keeps the computer's explanation on an unfamiliar delivery", () => {
+    const unknown = {
+      state: "not_installed_yet" as const,
+      reason: "Waiting on another step",
+      factoryUpdateRequired: "",
+    };
+    expect(presentDeliveryStatus(unknown, mSource)).toEqual({
+      tone: "problem",
+      headline: "Update required",
+      detail: unknown.reason,
+    });
+  });
   it("says in plain words that the build is not on this phone yet", () => {
     const status: FactoryMobileDeliveryStatus = {
       state: "not_installed_yet",

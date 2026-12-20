@@ -261,6 +261,21 @@ const approve = (decision: DecisionRecordView) => ({
 });
 
 describe("factory decision outbox", () => {
+  it("does not flush a queued approval after identity returns unfamiliar roles", async () => {
+    const server = fakeServer(card());
+    const { outbox } = harness({
+      ...server,
+      whoami: async () => ({
+        _tag: "Success",
+        value: { actorId: "actor-pm", factoryUpdateRequired: "" },
+      }),
+    });
+    await outbox.start();
+    await outbox.submit(approve(server.card()));
+    await outbox.settled();
+    expect(server.state.decideCalls).toEqual([]);
+    expect(outbox.entries()[0]?.outcome?._tag).toBe("NotPermitted");
+  });
   it("approves once when the reply is lost and the phone reconnects", async () => {
     const server = fakeServer(card());
     const { outbox, setReady, elapse } = harness(server);

@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import {
   type DecisionRecordView,
   EnvironmentId,
@@ -247,7 +248,8 @@ export function createFactoryDecisionOutbox(deps: FactoryDecisionOutboxDeps) {
   /** Whether the person the environment now puts behind this session is the one who tapped. */
   async function samePerson(entry: QueuedFactoryDecision): Promise<Verdict | null> {
     const who = await deps.whoami(entry.environmentId);
-    if (who._tag === "Success") return who.value.actorId === entry.actorId ? null : notSent();
+    if (who._tag === "Success")
+      return !needsUpdate(who.value) && who.value.actorId === entry.actorId ? null : notSent();
     if (
       who.interrupted ||
       (!isAccessRefusal(who.error) && shouldRetryThreadOutboxDelivery(who.error))

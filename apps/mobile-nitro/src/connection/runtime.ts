@@ -178,6 +178,7 @@ const layerConnection = layerClientState.pipe(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
+      phoneFactoryReplies: true,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),

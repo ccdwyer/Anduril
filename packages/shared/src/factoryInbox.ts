@@ -12,6 +12,7 @@ import {
   type FactoryWorkItemOperation,
   type ProjectId,
 } from "@t3tools/contracts";
+import { needsUpdate, updateDetail } from "./factoryInboxCount.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { type GT as Translate } from "gt-i18n";
@@ -77,6 +78,18 @@ export const bySince = (a: Row, b: Row) =>
 export function inboxRows(data: FactoryIntakeListWorkItemsResult) {
   return projectTickets(data, undefined)
     .flatMap((ticket): Row[] => {
+      if (needsUpdate(ticket.item) || needsUpdate(ticket.operation)) {
+        const needsYou = {
+          kind: "status",
+          sinceMs: null,
+          also: [],
+          owner: null,
+          reason: "unknown",
+          sla: { state: "unknown", ageMs: null, dueAtMs: null, changesAtMs: null },
+          factoryUpdateRequired: updateDetail(ticket.operation) ?? "",
+        } as const;
+        return [{ ...ticket, operation: null, reason: "unknown", lane: "unknown", needsYou }];
+      }
       const needsYou = needsYouOf(ticket.operation);
       return needsYou ? [{ ...ticket, needsYou }] : [];
     })
@@ -168,6 +181,7 @@ export function matchesAcceptedChecks({
 }
 
 export function inboxTitle(row: Row, gt: Translate) {
+  if (needsUpdate(row.needsYou)) return gt`Update required`;
   switch (row.needsYou.kind) {
     case "hold":
       return gt`Hold`;

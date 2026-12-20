@@ -23,7 +23,7 @@ import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import * as SecureStore from "expo-secure-store";
-import { inboxCount } from "@t3tools/shared/factoryInboxCount";
+import { needsUpdate, updateDetail, inboxCount } from "@t3tools/shared/factoryInboxCount";
 import { useAppForeground } from "../../lib/appState";
 import { knownServers } from "./inboxModel";
 import { homeInboxCountAtom, inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
@@ -88,15 +88,17 @@ export function FactoryInboxEntry() {
       .then(() => setSaved(known))
       .catch(() => {});
   }, [known, saved]);
-  const count = inboxCount(
-    useAtomValue(homeInboxCountAtom(useIsFocused(), useAppForeground())),
-    gt,
-  );
+  const total = useAtomValue(homeInboxCountAtom(useIsFocused(), useAppForeground()));
+  const count = inboxCount(total, gt);
+  const label = total?.uncertain ? gt`May need you` : gt`Needs you`;
   const visible = known.length > 0;
   return visible ? (
     <ListActionRow
-      label={gt`Needs you`}
-      {...(count && { detail: count.text, accessibilityLabel: count.label })}
+      label={label}
+      {...(count && {
+        detail: count.text,
+        accessibilityLabel: total?.uncertain ? label + " · " + count.text : count.label,
+      })}
       description={gt`Factory`}
       onPress={() => navigation.dispatch(StackActions.push("FactoryInbox"))}
     />
@@ -136,7 +138,7 @@ export function FactoryInboxScreen() {
         const title = inboxTitle(row, gt);
         const queue = inboxQueue(row, gt);
         const detail = [
-          queue !== title ? queue : null,
+          updateDetail(needsYou) ?? (queue !== title ? queue : null),
           label,
           row.projectName,
           slaLabel(needsYou.sla.state, gt),
@@ -195,6 +197,10 @@ export function FactoryItemScreen({
     <Page title={gt`Review build`}>
       {!server || (server.actor && row && server.actor !== row.actor) ? (
         <Text accessibilityRole="alert">{gt`Access unavailable`}</Text>
+      ) : row && needsUpdate(row.needsYou) ? (
+        <Text>
+          {gt`Update required`} {updateDetail(row.needsYou)}
+        </Text>
       ) : row ? (
         <FactoryReview
           row={row}

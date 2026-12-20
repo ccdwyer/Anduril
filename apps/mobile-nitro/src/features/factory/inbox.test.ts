@@ -38,6 +38,21 @@ const result = (
 ): FactoryIntakeListWorkItemsResult => ({ workItems: items, operations });
 
 describe("factory inbox", () => {
+  it("keeps a future operation out of Finished and leaves the other request alone", () => {
+    const future = {
+      ...operation("a", { run: "completed", pendingApprovals: 1 }),
+      factoryUpdateRequired: "",
+    };
+    expect(
+      inboxRows(result([item("a"), item("b")], [future, operation("b")])).map((row) => [
+        row.group,
+        row.status.kind,
+      ]),
+    ).toEqual([
+      ["blocked", "update"],
+      ["active", "running"],
+    ]);
+  });
   it("puts work waiting on a decision first, oldest request first", () => {
     const rows = inboxRows(
       result(

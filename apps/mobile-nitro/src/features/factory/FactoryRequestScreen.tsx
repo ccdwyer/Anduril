@@ -1,3 +1,4 @@
+import { needsUpdate, updateDetail } from "@t3tools/shared/factoryInboxCount";
 import { useAtomValue } from "@effect/atom-react";
 import {
   FactoryDecisionUnboundError,
@@ -247,8 +248,15 @@ export function FactoryRequestScreen() {
   const operation = AsyncResult.getOrElse(workResult, () => null)?.operations?.find(
     (candidate) => candidate.requestId === requestId,
   );
-  const settled = operation?.intake === "settled";
-  const viewer = access.kind === "member" ? access.principal : null;
+  const update =
+    needsUpdate(operation) ||
+    needsUpdate(decisionsResult.value) ||
+    (access.kind === "member" && needsUpdate(access.principal)) ||
+    (workResult._tag === "Success" &&
+      workResult.value.workItems.some((item) => item.requestId === requestId && needsUpdate(item)));
+  const settled = !update && operation?.intake === "settled";
+  const viewer =
+    !update && workResult._tag === "Success" && access.kind === "member" ? access.principal : null;
   const decisions = decisionsResult.value.decisions.toSorted(
     (left, right) => right.openedAtMs - left.openedAtMs,
   );
@@ -264,7 +272,11 @@ export function FactoryRequestScreen() {
         <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
           {title}
         </Text>
-        {settled ? (
+        {update ? (
+          <Text color={theme.muted}>
+            {[m(msg("Update required")), updateDetail(operation)].filter(Boolean).join(" · ")}
+          </Text>
+        ) : settled ? (
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Settled by a project owner."))}
           </Text>
@@ -274,18 +286,22 @@ export function FactoryRequestScreen() {
           </Text>
         )}
       </View>
-      <IdeationCard
-        key="brief"
-        environmentId={environmentId}
-        projectId={projectId}
-        requestId={requestId}
-        viewer={viewer}
-        workItems={AsyncResult.getOrElse(workResult, () => null)?.workItems ?? []}
-      />
+      {!update && (
+        <IdeationCard
+          key="brief"
+          environmentId={environmentId}
+          projectId={projectId}
+          requestId={requestId}
+          viewer={viewer}
+          workItems={AsyncResult.getOrElse(workResult, () => null)?.workItems ?? []}
+        />
+      )}
       {decisions.length === 0 ? (
-        <Text key="empty" fontSize={14} color={theme.muted}>
-          {m(msg("Nothing on this request waits for a decision."))}
-        </Text>
+        update ? null : (
+          <Text key="empty" fontSize={14} color={theme.muted}>
+            {m(msg("Nothing on this request waits for a decision."))}
+          </Text>
+        )
       ) : (
         decisions.map((decision) => {
           const view = presentDecisionCard({

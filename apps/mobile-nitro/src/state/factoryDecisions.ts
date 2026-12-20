@@ -111,11 +111,7 @@ export const factoryDecisionOutbox = createFactoryDecisionOutbox({
       { environmentId, input: {} },
       { reportFailure: false },
     ).then((result) =>
-      toAttempt(
-        result._tag === "Success"
-          ? { ...result, value: { actorId: result.value.principal.actorId } }
-          : result,
-      ),
+      toAttempt(result._tag === "Success" ? { ...result, value: result.value.principal } : result),
     ),
   isReady: (environmentId) => appAtomRegistry.get(environmentReadyAtom(environmentId)),
   session: (environmentId) => appAtomRegistry.get(sessionBindingAtom(environmentId)),

@@ -1,9 +1,24 @@
 import { FactoryRequestId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { requestCollaborationReadBody } from "./factoryCollaboration.ts";
+import * as Effect from "effect/Effect";
+import { decodeMemberNames, requestCollaborationReadBody } from "./factoryCollaboration.ts";
 
 describe("reading a request's collaboration snapshot", () => {
+  it.effect("keeps both names when a role or unrelated event is new", () =>
+    Effect.gen(function* () {
+      const members = [
+        { actorId: "one", displayName: "One" },
+        { actorId: "two", displayName: "Two" },
+      ];
+      expect(
+        yield* decodeMemberNames({
+          members: [members[0], { ...members[1], roles: ["future"] }],
+          events: [{ kind: "future" }],
+        }),
+      ).toEqual({ members });
+    }),
+  );
   it("reads without joining presence or moving the read cursor", () => {
     const body = requestCollaborationReadBody({
       projectId: ProjectId.make("project-1"),

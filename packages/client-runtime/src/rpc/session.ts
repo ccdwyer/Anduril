@@ -46,6 +46,7 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { makePhoneClient } from "./factoryPhone.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
@@ -313,6 +314,7 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
+  readonly phoneFactoryReplies?: boolean;
   readonly omitKeybindings?: boolean;
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
@@ -330,7 +332,7 @@ export interface RpcSessionOptions {
 
 export type ServerConfigSubscriptionDefaults = Omit<
   RpcSessionOptions,
-  "pingInterval" | "onInitialConfig"
+  "pingInterval" | "onInitialConfig" | "phoneFactoryReplies"
 >;
 
 /** Config subscription options the connection's sessions were opened with. */
@@ -713,7 +715,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const protocolClient = yield* (
+      options.phoneFactoryReplies ? makePhoneClient : makeWsRpcProtocolClient
+    ).pipe(Effect.provide(protocolContext));
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,

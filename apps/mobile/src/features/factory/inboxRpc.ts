@@ -1,5 +1,5 @@
 import { createInboxLists, inboxQuery } from "./inboxLists";
-import { personalWait } from "@t3tools/shared/factoryInboxCount";
+import { needsUpdate, personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -164,6 +164,7 @@ export const readReview = createRuntimeCommand(connectionAtomRuntime, {
       principal,
       row,
       correlation,
+      incompleteDecisions: needsUpdate(data.decisions),
       decisions: data.decisions.decisions,
     } satisfies Review;
   }, Effect.timeout("25 seconds")),

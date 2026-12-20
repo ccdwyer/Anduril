@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -44,6 +45,7 @@ import {
   type Submission,
   matchesReceipt,
   decisionAttempt,
+  reviewUpdate,
   reviewActions,
   type Review,
 } from "./inboxModel";
@@ -259,9 +261,15 @@ function Decision({
     blocked: gt`Blocked`,
     exception: gt`Exception`,
   };
+  const update = reviewUpdate(review);
   const checks = candidate.projectJudgment?.commands ?? candidate.projectChecks ?? [];
   return (
     <>
+      {update !== undefined && (
+        <Text>
+          {gt`Update required`} {update}
+        </Text>
+      )}
       {actions && <Text className="font-t3-bold text-lg">{actions.decision.title}</Text>}
       {report?.criteria.map((c) => {
         const op = review.row.operation;
@@ -284,7 +292,11 @@ function Decision({
               </Text>
             )}
             <Text className="font-t3-medium">
-              {verdict ? statuses[verdict.verdict] : gt`Status unavailable`}
+              {needsUpdate(verdict)
+                ? gt`Update required`
+                : verdict
+                  ? statuses[verdict.verdict]
+                  : gt`Status unavailable`}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(

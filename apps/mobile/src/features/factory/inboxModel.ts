@@ -1,4 +1,4 @@
-import { personalWait } from "@t3tools/shared/factoryInboxCount";
+import { needsUpdate, updateDetail, personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   chatReleaseDecisionId,
   isChatReleaseDecisionId,
@@ -21,6 +21,7 @@ import {
 
 export function inboxAccess(principal: ProjectPrincipal) {
   return (
+    needsUpdate(principal) ||
     principal.globalOperator ||
     Object.values(principal.rolesByProject).some((roles) => roles.length > 0)
   );
@@ -31,15 +32,17 @@ export function homeInboxCount(
 ) {
   let count = 0;
   let partial = false;
+  let uncertain = false;
   for (const answer of answers) {
     if (typeof answer === "string") {
       partial = true;
     } else {
       count += answer.rows.length;
       partial ||= answer.more;
+      uncertain ||= answer.rows.some((row) => needsUpdate(row.needsYou));
     }
   }
-  return count ? { count, partial } : null;
+  return count ? { count, partial, ...(uncertain && { uncertain: true }) } : null;
 }
 
 export function serverState(connected: boolean, failure: unknown) {
@@ -66,6 +69,7 @@ export interface Review {
   correlation: FactoryExecutionCorrelationView;
   candidate: FactoryExecutionGetCandidateManifestResult;
   decisions: readonly DecisionRecordView[];
+  incompleteDecisions?: boolean;
   report: FactoryEvidenceGetRunReportResult | null;
   artifacts: FactoryEvidenceListArtifactsResult;
   previews: FactoryPreviewListByRequestResult;
@@ -97,7 +101,26 @@ export function draftDecisionChanged(previous: Review | null | undefined, next: 
   return !!id && next?.decisions.find(isOpenDecision)?.decisionId !== id;
 }
 
+export function reviewUpdate(review: Review) {
+  if (review.incompleteDecisions) return "";
+  return [
+    review.row.needsYou,
+    review.row.operation,
+    review.row.item,
+    review.principal,
+    review.access,
+    review.correlation,
+    review.candidate,
+    review.report,
+    review.artifacts,
+    review.previews,
+  ]
+    .map(updateDetail)
+    .find((detail) => detail !== undefined);
+}
+
 export function reviewActions(review: Review) {
+  if (reviewUpdate(review) !== undefined) return null;
   const { row, principal, access, correlation, candidate, decisions, report, artifacts, previews } =
     review;
   const { projectId } = row.item;
@@ -106,6 +129,7 @@ export function reviewActions(review: Review) {
   const roles = principal.rolesByProject[projectId] ?? [];
   const setup = access.readiness;
   const owner =
+    needsUpdate(principal) ||
     principal.globalOperator ||
     (roles.includes("owner") &&
       access.members.some(
