@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -133,7 +134,9 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
   };
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <code>{plugin.name}</code>
+      <TechnicalDetails>
+        <code>{plugin.name}</code>
+      </TechnicalDetails>
       {!repairCommand && (savedRecipe ? <code>{savedRecipe}</code> : gt`Custom build command`)}
       {review && (
         <>

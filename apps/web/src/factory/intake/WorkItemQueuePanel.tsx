@@ -8,7 +8,7 @@ import type {
   IntakeTriggerKind,
   ProjectId,
 } from "@t3tools/contracts";
-import { needsReconciliation } from "@t3tools/shared/factoryBoardStatus";
+import { requestProgress, needsReconciliation } from "@t3tools/shared/factoryBoardStatus";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -108,13 +108,13 @@ export function verifierFix(
     case "server":
       return gt`Ask the server administrator to enable the web verifier and restart the server.`;
     case "missing":
-      return gt`Ask a project owner to configure factory.verifier.web for this project.`;
+      return gt`Ask a project owner to configure the browser check for this project.`;
     case "disabled":
-      return gt`Ask a project owner to enable factory.verifier.web.`;
+      return gt`Ask a project owner to enable the browser check.`;
     case "review":
-      return gt`Ask a project owner to review and save the updated factory.verifier.web settings.`;
+      return gt`Ask a project owner to review and save the updated browser check settings.`;
     case "invalid":
-      return gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in factory.verifier.web.`;
+      return gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in the browser check.`;
     case "unavailable":
       return gt`Could not check the web preset. Refresh or contact the server administrator.`;
   }
@@ -270,7 +270,8 @@ export function chatProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
-  return ticket?.reason === "checking" || ticket?.reason === "verified"
+  return (ticket?.reason === "checking" && !ticket.operation?.resuming) ||
+    ticket?.reason === "verified"
     ? gt`See Review build for the latest check results.`
     : runProgress(ticket, gt, name);
 }
@@ -280,6 +281,9 @@ export function runProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const progress = requestProgress(ticket?.operation ?? null);
+  if (progress === "revising") return gt`Updating the build after your note`;
+  if (progress === "resuming") return gt`Picking up where it left off, up to 5 minutes.`;
   switch (ticket?.reason) {
     case "tickets":
     case "ticketBlocked":
@@ -404,7 +408,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
       return (
         <>
           {gt`Verification failed`} ·{" "}
-          {gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`}
+          {gt`Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.`}
         </>
       );
     case "stale":

@@ -85,7 +85,14 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
   const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
 
-  const openCount = decisions.filter(isPending).length;
+  const available = (decision: DecisionRecordView, action: "approve" | "reject") =>
+    isPending(decision) &&
+    decision.permittedActions.includes(action) &&
+    (props.canDecide?.(decision, action) ?? true) &&
+    onDecide !== undefined;
+  const openCount = decisions.filter(
+    (d) => available(d, "approve") || available(d, "reject"),
+  ).length;
   const byId = new Map(decisions.map((d) => [d.decisionId, d]));
   const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
 
@@ -193,16 +200,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
             const previous = decision.supersedes ? byId.get(decision.supersedes) : undefined;
             const pending = isPending(decision);
             const note = props.readOnlyNote?.(decision);
-            const canApprove =
-              pending &&
-              decision.permittedActions.includes("approve") &&
-              (props.canDecide?.(decision, "approve") ?? true) &&
-              onDecide !== undefined;
-            const canReject =
-              pending &&
-              decision.permittedActions.includes("reject") &&
-              (props.canDecide?.(decision, "reject") ?? true) &&
-              onDecide !== undefined;
+            const canApprove = available(decision, "approve");
+            const canReject = available(decision, "reject");
             const isBusy = busyDecisionId === decision.decisionId;
 
             return (

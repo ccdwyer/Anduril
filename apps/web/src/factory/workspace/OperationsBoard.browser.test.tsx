@@ -756,7 +756,7 @@ describe("Factory operations board", () => {
       await userEvent.click(row);
       const ticket = page.getByTestId("board-ticket");
       expect(ticket.element().textContent).toContain(
-        "Ask a project owner to enable factory.verifier.web",
+        "Ask a project owner to enable the browser check",
       );
       expect(ticket.element().textContent).toContain("This build will resume automatically");
       expect(ticket.element().querySelector('a[href$="#factory-web-verifier"]')).not.toBeNull();
@@ -1490,7 +1490,7 @@ describe("Factory operations board", () => {
       expect(card.element().textContent).toContain("Verification failed");
       await userEvent.click(card);
       expect(page.getByTestId("board-ticket").element().textContent).toContain(
-        "Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.",
+        "Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.",
       );
     } finally {
       checkout.verification = "verified";

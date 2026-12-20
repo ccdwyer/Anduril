@@ -23,6 +23,7 @@ import { Input } from "../../components/ui/input";
 import { MODE_PROVENANCE_LABELS, type IdeationQuestionView } from "./ideationTypes";
 
 export interface PmQuestionsCardProps {
+  readonly cost?: React.ReactNode;
   readonly questions: ReadonlyArray<IdeationQuestionView>;
   readonly viewerRole: "owner" | "pm" | "engineer";
   readonly busy?: boolean;
@@ -881,6 +882,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                       : gt`${{ rec: recommendedCount }} recommended · ${{ own: ownCount }} yours`}
             </p>
           )}
+          {oneStep && !multiple && props.acceptQueues && props.cost}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="compact"

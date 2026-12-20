@@ -8320,3 +8320,30 @@ it.live.each(["before", "after"] as const)(
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
+
+it.live("shows recovery while the previous builder lease keeps verification queued", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit, requestId } = yield* setup("owner-selected", task.meta);
+    const stall = NodePath.join(server.home, "stall-turn");
+    NodeFS.writeFileSync(stall, "");
+    yield* submit("Secure checkout");
+    yield* Effect.sync(() => NodeFS.existsSync(stall + ".seen")).pipe(
+      Effect.repeat({
+        until: (seen) => seen,
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The fake provider signals only through a file.
+        schedule: Schedule.spaced("250 millis"),
+        times: 240,
+      }),
+    );
+    assert.isTrue(NodeFS.existsSync(stall + ".seen"), "The builder turn never started");
+
+    const { client } = yield* connect(yield* server.restart(), owner);
+    const board = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    const operation = board.operations?.find((op) => op.requestId === requestId);
+    assert.strictEqual(operation?.resuming, true);
+    assert.strictEqual(operation?.pendingApprovals, 0);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);

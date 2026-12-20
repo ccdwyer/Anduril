@@ -950,6 +950,10 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.previews = { cards: [preview] };
     fixture.report = report(false, "current");
     await using screen = await render(panel());
+    await screen.rerender(<FactoryB2Panels {...panel().props} progress="resuming" />);
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+    expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
+    await screen.rerender(panel());
     const link = screen.getByRole("link", { name: "Open web preview" });
     const approve = screen.getByTestId(`decision-approve-button-${decisionId}`);
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
@@ -1069,6 +1073,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     };
     fixture.candidate = { ...candidate, verification: { status: "pending" } };
     await screen.rerender(panel());
+    expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
     expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
     expect(approve.query()).toBeNull();
     fixture.candidate = { ...candidate, manifest: { ...candidate.manifest, runId: "old" } };

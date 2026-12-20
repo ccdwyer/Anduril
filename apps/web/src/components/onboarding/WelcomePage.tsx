@@ -428,7 +428,7 @@ function WelcomeHeadline({
   const [bright, muted] =
     readyCount > 0
       ? [
-          gt`You're set.`,
+          gt`Agents ·`,
           gt`${plural(
             { count: readyCount },
             {

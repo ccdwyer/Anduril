@@ -1,4 +1,5 @@
 import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
+import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -70,6 +71,83 @@ function ticket(fields: Record<string, unknown>) {
   return projectTickets(parsed, projectId)[0]!;
 }
 describe("Factory ticket classification", () => {
+  it.each([
+    ["merged", true, "added"],
+    ["pr_opened", false, "pullRequest"],
+    ["merged", false, "merged"],
+  ] as const)(
+    "uses the delivery receipt before the board refreshes (%s, local %s)",
+    (status, localDelivery, expected) => {
+      const op = ticket({}).operation;
+      const receipt = {
+        projectId: "alpha",
+        requestId: "root",
+        interpretedRunId: "run",
+        status,
+        localDelivery,
+        mergeCommitSha: status === "merged" ? "sha" : null,
+      };
+      expect(requestProgress(op, receipt)).toBe(expected);
+      expect(requestProgress(op, { ...receipt, interpretedRunId: "old" })).toBe("approval");
+      expect(
+        requestProgress(
+          ticket({ execution: status, ...(localDelivery ? { deliveryKind: "local" } : {}) })
+            .operation,
+        ),
+      ).toBe(expected);
+    },
+  );
+  it("ignores the closed run while the corrected request is queued", () => {
+    const op = ticket({
+      intake: "pending",
+      run: null,
+      runId: null,
+      execution: null,
+      verification: null,
+      pendingApprovals: 0,
+      revising: true,
+    }).operation;
+    expect(
+      requestProgress(op, {
+        projectId: "alpha",
+        requestId: "root",
+        interpretedRunId: "old",
+        status: "merged",
+        mergeCommitSha: "old-sha",
+      }),
+    ).toBe("revising");
+  });
+  it("offers a rebuild only for an eligible failed ticket", () => {
+    const feature = {
+      id: "feature",
+      generation: 0,
+      notice: null,
+      tickets: [{ id: "B", title: "Cart", state: "failed", rebuilds: ["B"] }],
+    };
+    const fields = {
+      intake: "claimed",
+      run: null,
+      runId: null,
+      verification: null,
+      pendingApprovals: 0,
+    };
+    expect(
+      requestProgress(ticket({ ...fields, feature: { ...feature, canRebuild: true } }).operation),
+    ).toBe("rebuild");
+    expect(requestProgress(ticket({ ...fields, feature }).operation)).toBe("blocked");
+  });
+  it("shows recovery and requested changes only during the corresponding work", () => {
+    const active = { run: "running", verification: null, pendingApprovals: 0, revising: true };
+    expect(requestProgress(ticket(active).operation)).toBe("revising");
+    expect(requestProgress(ticket({ ...active, resuming: true }).operation)).toBe("resuming");
+    expect(requestProgress(ticket({ ...active, intake: "retry_pending" }).operation)).toBe(
+      "startFailed",
+    );
+    expect(requestProgress(ticket({ ...active, verification: "pending" }).operation)).toBe(
+      "checking",
+    );
+    expect(requestProgress(ticket({ revising: true }).operation)).toBe("approval");
+  });
   it("clears answered reviews on the current build without hiding a new hold or approval", () => {
     const reviewed = { pendingApprovals: 0, approver: null, reviewedAtMs: 5 };
     expect(needsAttention(ticket(reviewed))).toBe(false);
@@ -92,7 +170,12 @@ describe("Factory ticket classification", () => {
   it("requires attention on review or hold and gives unfinished proof priority over an open gate", () => {
     expect(ticket({}).lane).toBe("review");
     expect(needsAttention(ticket({}))).toBe(true);
-    expect(ticket({ verification: "pending" }).lane).toBe("verifying");
+    for (const verification of ["pending", "running"]) {
+      const checking = ticket({ verification });
+      expect(checking.lane).toBe("verifying");
+      expect(openDecisionCount([checking])).toBe(0);
+      expect(checking.operation?.approver).toBeNull();
+    }
     expect(ticket({ verification: "blocked" }).lane).toBe("blocked");
     const failed = ticket({ verification: "failed" });
     expect(failed.reason).toBe("verificationFailed");

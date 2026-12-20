@@ -573,11 +573,14 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
         [{ execution: "pr_changes_requested", intake: "dispatched" }, "Changes requested"],
         [
           { intake: "dispatched", verification: "blocked", webVerifierHold: "disabled" },
-          "Ask a project owner to enable factory.verifier.web.",
+          "Ask a project owner to enable the browser check.",
         ],
         [{ intake: "dispatched", repositoryHold: true }, "restore the original repository"],
         [{ verification: "blocked" }, "Check the verifier setup"],
-        [{ verification: "failed" }, "Review the evidence"],
+        [
+          { verification: "failed" },
+          "Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.",
+        ],
         [{ verification: "superseded" }, "Find the latest request revision"],
       ] as const) {
         mock.responses.set("workItems", {
@@ -614,7 +617,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       });
       await screen.rerender(panels());
       expect(screen.getByTestId("work-item-wi:1").element().textContent).toContain(
-        "Ask a project owner to enable factory.verifier.web.",
+        "Ask a project owner to enable the browser check.",
       );
       expect(screen.getByTestId("work-item-wi:1").element().textContent).toContain(
         "This build will resume automatically",

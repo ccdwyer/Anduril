@@ -172,6 +172,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       />,
     );
     await expect.element(input).toHaveValue("");
+    expect(screen.container.textContent).toContain("1 open");
     await expect.element(screen.getByTestId("decision-reject-button-dec:2")).toBeDisabled();
     await screen.rerender(
       <DecisionRecordDrawer
@@ -180,6 +181,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
         onDecide={onDecide}
       />,
     );
+    expect(screen.container.textContent).not.toContain("1 open");
     expect(screen.getByTestId("decision-approve-button-dec:2").query()).toBeNull();
     expect(screen.getByTestId("decision-reject-button-dec:2").query()).toBeNull();
   });

@@ -104,7 +104,7 @@ it("lets a global operator freeze with a reason after a confirmation that says w
     AsyncResult.success({ changed: true, mode: "freeze", previousMode: "open" }),
   );
   await using screen = await render(<FactoryControlStatus environmentId={env} />);
-  await expect.element(screen.getByText("Factory open. New requests can start.")).toBeVisible();
+  await expect.element(screen.getByText("Factory open")).toBeVisible();
   expect(screen.getByRole("button", { name: "Resume" }).query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Freeze" }));
   const dialog = page.getByRole("alertdialog");

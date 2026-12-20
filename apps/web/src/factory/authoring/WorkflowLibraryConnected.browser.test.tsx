@@ -724,7 +724,7 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
     expect(repair.element().getAttribute("href")).toMatch(/#factory-repository$/);
     if (mode === "fresh") {
       for (const [setup, label, hash] of [
-        [{ execution: false }, "Builds switched on", "factory-execution"],
+        [{ execution: false }, "Build switch", "factory-execution"],
         [{ proofStorage: "permissions" }, "Storage for build results", "factory-proof-storage"],
         [{ webPreview: false }, "Folder for app previews", "factory-web-preview"],
         [{ previewHost: "invalid" }, "Preview web address", "factory-preview-host"],
