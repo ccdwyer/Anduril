@@ -1,3 +1,6 @@
+// Browsers send every server's session cookie on the same hostname, across all ports.
+export const BROWSER_HTTP_OPTIONS = { maxHeaderSize: 64 * 1024 } as const;
+
 /** Vite's proxy and the server's dev 404 handler must share prefixes to avoid index.html responses or redirect loops. */
 export const DEV_PROXIED_PATH_PREFIXES = ["/api", "/oauth", "/.well-known", "/ws", "/mcp"] as const;
 
