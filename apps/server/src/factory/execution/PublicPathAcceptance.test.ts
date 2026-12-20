@@ -68,7 +68,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { FixtureEvent } from "../../../testkit/PublicPathFixture.ts";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { chromium } from "playwright-core";
@@ -251,10 +251,43 @@ const startWebDriverAgent = (simulator: string, foreign: boolean) =>
   });
 
 const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenario: Scenario) {
-  const home = yield* Effect.acquireRelease(
-    Effect.sync(() => NodeFS.realpathSync(NodeFS.mkdtempSync("/tmp/factory-public-"))),
-    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  const created = yield* Deferred.make<string>();
+  const closed = yield* Deferred.make<void>();
+  let onLine = (_line: string) => {};
+  let exited = Deferred.makeUnsafe<string>();
+  const fixture = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const child = NodeChildProcess.fork(
+        NodePath.resolve(import.meta.dirname, "../../../testkit/PublicPathFixture.ts"),
+        {
+          detached: true,
+          execArgv: [],
+        },
+      );
+      child.once("error", (error) => {
+        Deferred.doneUnsafe(created, Effect.die(error));
+        Deferred.doneUnsafe(closed, Effect.die(error));
+      });
+      child.on("message", (event: FixtureEvent) => {
+        if ("home" in event) Deferred.doneUnsafe(created, Effect.succeed(event.home));
+        else if ("line" in event) onLine(event.line);
+        else Deferred.doneUnsafe(exited, Effect.succeed(event.exit));
+      });
+      child.once("exit", (code) => {
+        const failure = Effect.die(new Error("Fixture exited with code " + code));
+        Deferred.doneUnsafe(created, failure);
+        Deferred.doneUnsafe(exited, failure);
+        Deferred.doneUnsafe(closed, code === 0 ? Effect.void : failure);
+      });
+      return child;
+    }),
+    (child) =>
+      Effect.gen(function* () {
+        if (child.connected) child.disconnect();
+        yield* Deferred.await(closed);
+      }),
   );
+  const home = yield* Deferred.await(created);
   const repoPath = NodePath.join(home, "web");
   const directory = NodePath.join(home, "bin");
   const receipts = NodePath.join(home, "provider-receipts.jsonl");
@@ -625,66 +658,40 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     const ready = yield* Deferred.make<void>();
     const admissionFailed = yield* Deferred.make<void>();
     const retryFailed = yield* Deferred.make<void>();
-    const server = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(
-      ChildProcess.make(
-        process.execPath,
-        [
-          cli,
-          "serve",
-          "--no-browser",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          String(port),
-          "--base-dir",
-          home,
-        ],
-        {
-          cwd: repoPath,
-          // The CLI drops inherited T3CODE_* and reads the same settings as ANDURIL_*.
-          env: Object.fromEntries(
-            Object.entries(env).map(([key, value]) => [
-              key.startsWith("T3CODE_") ? appEnvName(key) : key,
-              value,
-            ]),
-          ),
-          extendEnv: false,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "inherit",
-          forceKillAfter: "5 seconds",
-        },
-      ),
-    );
+    exited = yield* Deferred.make<string>();
     const errors: string[] = [];
-    yield* server.stdout.pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.runForEach((line) => {
-        if (line.includes("factory.c2.outbox-dispatch-failed"))
-          return Deferred.succeed(admissionFailed, undefined).pipe(
-            Effect.flatMap((first) =>
-              first ? Effect.void : Deferred.succeed(retryFailed, undefined),
-            ),
-          );
-        if (
-          /error|failed|failure|exception/i.test(line) &&
-          !/token|secret|password|credential|pairing/i.test(line)
-        )
-          errors.push(line.slice(0, 500));
-        return /^Token:\s*\S+/.test(line) ? Deferred.succeed(ready, undefined) : Effect.void;
-      }),
-      Effect.forkScoped,
-    );
+    onLine = (line) => {
+      if (line.includes("factory.c2.outbox-dispatch-failed")) {
+        if (!Deferred.doneUnsafe(admissionFailed, Effect.void))
+          Deferred.doneUnsafe(retryFailed, Effect.void);
+        return;
+      }
+      if (
+        /error|failed|failure|exception/i.test(line) &&
+        !/token|secret|password|credential|pairing/i.test(line)
+      )
+        errors.push(line.slice(0, 500));
+      if (/^Token:\s*\S+/.test(line)) Deferred.doneUnsafe(ready, Effect.void);
+    };
+    fixture.send({
+      port,
+      // The CLI drops inherited T3CODE_* and reads the same settings as ANDURIL_*.
+      env: Object.fromEntries(
+        Object.entries(env).map(([key, value]) => [
+          key.startsWith("T3CODE_") ? appEnvName(key) : key,
+          value,
+        ]),
+      ),
+    });
     yield* Effect.raceFirst(
       Deferred.await(ready),
-      server.exitCode.pipe(
+      Deferred.await(exited).pipe(
         Effect.flatMap((code) =>
           Effect.die(new Error("Server exited during startup: " + code + " " + errors.join("\n"))),
         ),
       ),
     );
-    return { origin, errors, admissionFailed, retryFailed, server };
+    return { origin, errors, admissionFailed, retryFailed };
   });
   let active = yield* launch();
   const restart = Effect.fn("PublicPath.restart")(function* (
@@ -692,8 +699,8 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
     beforeLaunch?: (db: NodeSqlite.DatabaseSync) => void,
   ) {
     Object.assign(env, overrides);
-    yield* active.server.kill({ killSignal: "SIGKILL" });
-    yield* active.server.exitStatus;
+    fixture.send("restart");
+    yield* Deferred.await(exited);
     if (scenario.endsWith("opinion")) {
       const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
       try {
