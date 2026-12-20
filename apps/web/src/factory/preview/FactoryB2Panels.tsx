@@ -24,7 +24,11 @@ import {
   TrimmedNonEmptyString,
   type VerificationArtifact,
 } from "@t3tools/contracts";
-import { checkReportedProof, matchesAcceptedChecks } from "@t3tools/shared/factoryInbox";
+import {
+  checkReportedProof,
+  matchesAcceptedChecks,
+  requestProgressText,
+} from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
@@ -68,6 +72,21 @@ const isUnavailable = Schema.is(
     status: Schema.Literal(503),
   }),
 );
+
+function reviewLookupState(input: {
+  active: boolean;
+  resuming: boolean;
+  expected: boolean;
+  temporary: boolean;
+  error: boolean;
+  expired: boolean;
+}) {
+  if (input.error && !input.temporary) return "error";
+  if (!input.expected && !input.temporary) return "ready";
+  if (input.resuming) return "resuming";
+  if (!input.expired) return "waiting";
+  return input.active ? "retrying" : "error";
+}
 
 export interface FactoryB2PanelsProps {
   readonly offline?: boolean | undefined;
@@ -158,9 +177,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (!wrongRun &&
       matchesRequest &&
       ["failed", "timed_out", "cancelled"].includes(correlation.status));
-  const manifest = readOnly
-    ? factoryExecutionEnvironment.getStoppedCandidate
-    : factoryExecutionEnvironment.getCandidateManifest;
+  const manifest =
+    readOnly || !currentReview
+      ? factoryExecutionEnvironment.getStoppedCandidate
+      : factoryExecutionEnvironment.getCandidateManifest;
   const candidates = useEnvironmentQuery(
     matchesRequest
       ? manifest({
@@ -189,19 +209,18 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           d.build === candidate.buildId &&
           d.headRevision === candidate.headSha,
       ));
+  const active =
+    matchesRequest &&
+    (correlation.status === "running" || correlation.status === "waiting_approval");
   const awaitingReplacement =
     currentReview &&
     !readOnly &&
-    ((progress === "revising" && replaced.length > 0) ||
-      wrongRun ||
-      (matchesRequest &&
-        ((sentBack &&
-          ["waiting_approval", "superseded", "cancelled", "running"].includes(
-            correlation.status,
-          )) ||
-          (((!candidate && replaced.length > 0) ||
-            (candidate && candidate.runId !== correlation.interpretedRunId)) &&
-            ["waiting_approval", "running"].includes(correlation.status)))));
+    (wrongRun ||
+      (sentBack && matchesRequest && correlation.status === "superseded") ||
+      (active &&
+        (sentBack ||
+          (replaced.length > 0 && (!candidate || progress === "revising")) ||
+          (candidate && candidate.runId !== correlation.interpretedRunId))));
   const absentManifest =
     isExecutionError(candidates.failure) && candidates.failure.reason === "not_found";
   const building =
@@ -360,6 +379,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     decisionsQuery,
     actor,
     projectAccess,
+    history,
   ].filter((query) => query.error);
   const source =
     !reportQuery.error &&
@@ -522,25 +542,23 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     correlation.status === "waiting_approval" &&
     !decisions.some(
       (d) =>
+        d.state === "open" &&
         d.decisionId.startsWith(`gate:${candidate.runId}:${d.stepId.slice(5)}:`) &&
         d.headRevision === candidate.headSha &&
         d.build === candidate.buildId,
     );
-  const lookup = currentReview
-    ? [runs, candidates, ...failedQueries].find((query) => query.error)
-    : undefined;
+  const lookup = currentReview ? (runs.error ? runs : candidates.error ? candidates : null) : null;
   const lookupError = lookup?.error;
-  const failure = lookup?.failure;
   const temporary =
-    (isExecutionError(failure) &&
-      failure.reason === "not_found" &&
-      (lookup === runs || lookup === candidates)) ||
-    isUnavailable(failure);
+    !!lookup &&
+    !readOnly &&
+    ((isExecutionError(lookup.failure) && lookup.failure.reason === "not_found") ||
+      isUnavailable(lookup.failure));
   const knownOutcome =
     matchesRequest &&
     !awaitingReplacement &&
     lookup === candidates &&
-    temporary &&
+    (absentManifest || temporary) &&
     (building ||
       correlation.pendingDelivery ||
       !["running", "waiting_approval"].includes(correlation.status) ||
@@ -550,15 +568,15 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       progress === "unconfirmed" ||
       progress === "blocked" ||
       progress === "rebuild");
-  const missing =
-    !knownOutcome &&
+  const expected = !!(
     currentReview &&
     !readOnly &&
-    !props.offline &&
-    (temporary ||
-      (!lookupError &&
-        (awaitingDecision || awaitingReplacement || (!candidate && progress === "checking"))));
-  const activeReplacement =
+    (awaitingDecision ||
+      awaitingReplacement ||
+      (!candidate && progress === "checking" && (!matchesRequest || active)))
+  );
+  const resuming = progress === "resuming" && !wrongRun && (!matchesRequest || active);
+  const buildingReplacement =
     awaitingReplacement &&
     !lookupError &&
     !wrongRun &&
@@ -566,8 +584,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     correlation.status === "running" &&
     (progress === "revising" || progress === "building" || progress === "checking");
   const lookupKey =
-    missing && !activeReplacement
-      ? JSON.stringify([requestId, correlation?.interpretedRunId])
+    !props.offline && !knownOutcome && !resuming && !buildingReplacement && (temporary || expected)
+      ? JSON.stringify([requestId, correlation?.interpretedRunId, awaitingDecision])
       : null;
   // Six five-second reads cover a restart and multiple Board refreshes without masking a broken lookup.
   const [grace, setGrace] = useState<{ key: string | null; until: number | null }>({
@@ -577,11 +595,24 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   if (grace.key !== lookupKey)
     setGrace(() => ({ key: lookupKey, until: lookupKey ? Date.now() + 30_000 : null }));
   const expired = useDeadlinePassed(grace.until);
-  const waiting = missing && !expired;
+  const state = reviewLookupState({
+    active,
+    resuming,
+    expected,
+    temporary: temporary && !knownOutcome,
+    error: !!lookupError && !knownOutcome,
+    expired,
+  });
+  const waiting = state === "waiting" || state === "resuming";
+  const poll = currentReview && !props.offline && (waiting || state === "retrying");
+  const stoppedWithoutBuild = progress === "stopped" && !stoppedCandidate;
+  const permanentFailure = failedQueries.find((query) => !isUnavailable(query.failure));
+  const evidenceFailure = permanentFailure ?? failedQueries[0];
   const refreshQueries = () => {
     runs.refresh();
     if (matchesRequest) candidates.refresh();
     if (history.error) history.refresh();
+    if (previewsQuery.error) previewsQuery.refresh();
     decisionsQuery.refresh();
     props.refreshProgress?.();
     if (effectiveRunId) {
@@ -599,10 +630,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   }, [props.offline, currentReview]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A replacement can leave a final manifest cached until the next build is committed.
   useEffect(() => {
-    if (!waiting) return;
+    if (!poll) return;
     const timer = window.setInterval(refreshReview, 5000);
     return () => window.clearInterval(timer);
-  }, [waiting]);
+  }, [poll]);
 
   // Hide completely when no B2 data is present yet (keeps stock/B1 threads uncluttered).
   if (
@@ -994,7 +1025,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
   const evidence = (
     <>
-      {previewsQuery.error && !waiting ? (
+      {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
           {gt`Preview access could not be confirmed. Links are hidden.`}
           <Button
@@ -1007,10 +1038,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         renderPreviews(otherCards)
       ) : null}
 
-      {failedQueries.length > 0 && !waiting && !runs.error && !candidates.error ? (
+      {evidenceFailure ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
           {gt`Could not load the build details. Try again.`}
-          <TechnicalDetails>{failedQueries[0]?.error}</TechnicalDetails>
+          <TechnicalDetails>{evidenceFailure.error}</TechnicalDetails>
           <Button
             size="compact"
             variant="outline"
@@ -1019,7 +1050,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </div>
       ) : null}
 
-      {replaced.map((decision, index) => {
+      {replaced.map((decision) => {
         const earlier = history.error
           ? []
           : history.data?.artifacts.filter(
@@ -1031,7 +1062,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             );
         return (
           <details key={decision.decisionId}>
-            <summary className="cursor-pointer text-muted-foreground">{gt`Version ${{ version: index + 1 }}, replaced`}</summary>
+            <summary className="cursor-pointer text-muted-foreground">{gt`Earlier version, replaced`}</summary>
             <p>{decision.sentBackNote}</p>
             {earlier?.length ? (
               <VerificationArtifactViewer
@@ -1127,14 +1158,24 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       className="mb-2 space-y-2"
     >
       {currentReview &&
-      ((progress === "stopped" && !stoppedCandidate) ||
+      (stoppedWithoutBuild ||
         awaitingReplacement ||
         runs.error ||
         (candidates.error && !knownOutcome) ||
-        (missing && expired && !failedQueries.length)) ? (
+        state === "resuming" ||
+        state === "retrying" ||
+        state === "error") ? (
         <>
-          {progress === "stopped" ? null : waiting || props.offline ? (
-            <p>{gt`Waiting for a build for this request.`}</p>
+          {(stoppedWithoutBuild && absentManifest) ||
+          (temporary && permanentFailure) ? null : stoppedWithoutBuild &&
+            (runs.isPending || candidates.isPending) ? (
+            <p>{gt`Refreshing…`}</p>
+          ) : waiting || props.offline ? (
+            <p>
+              {state === "resuming"
+                ? requestProgressText("resuming", gt)
+                : gt`Waiting for a build for this request.`}
+            </p>
           ) : (
             <div role="alert">
               {gt`Could not load the build details. Try again.`}

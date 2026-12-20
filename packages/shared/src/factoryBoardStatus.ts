@@ -188,28 +188,26 @@ export function requestProgress(
   localUndoCompleted = false,
 ) {
   const { lane, reason } = classifyOperation(op);
-  // Delivery refreshes the correlation immediately. The ticket and activity stream may still
-  // describe the earlier approval, even after the project has been updated.
+  const sameRequest =
+    run && (!op || (run.projectId === op.projectId && run.requestId === op.requestId));
+  const differentRuns =
+    sameRequest && op?.runId && run.interpretedRunId && run.interpretedRunId !== op.runId;
   if (
-    run &&
-    (!op ||
-      (run.projectId === op.projectId &&
-        run.requestId === op.requestId &&
-        run.interpretedRunId === op.runId &&
-        !op.rollback &&
-        op.execution !== "superseded"))
+    sameRequest &&
+    (differentRuns ||
+      !op ||
+      (run.interpretedRunId === op.runId && !op.rollback && op.execution !== "superseded"))
   ) {
     if (run.pendingDelivery || run.status === "remote_unknown_parked" || missingMergeDetails(run))
       return "unconfirmed";
+    const openPr = ["pr_opened", "pr_pending_checks", "pr_pending_review"].includes(run.status);
+    if (differentRuns) return openPr ? "pullRequest" : "syncing";
     if (run.localDelivery && (localUndoCompleted || op?.deliveryUndone)) return "undone";
     if (run.status === "merged") return run.localDelivery ? "added" : "merged";
     if (reason === "remote") return "unconfirmed";
-    if (
-      run.status === "pr_opened" ||
-      run.status === "pr_pending_checks" ||
-      run.status === "pr_pending_review"
-    )
-      return "pullRequest";
+    // The correlation keeps pr_opened while the Board records later checks and review outcomes.
+    if (reason === "stale" || (lane === "blocked" && reason.startsWith("pr"))) return "blocked";
+    if (openPr) return "pullRequest";
     if (op?.runId && ["failed", "timed_out", "cancelled"].includes(run.status)) {
       if (op.execution?.startsWith("pr_"))
         return lane === "blocked" && op.execution !== "pr_opened" ? "blocked" : "pullRequest";

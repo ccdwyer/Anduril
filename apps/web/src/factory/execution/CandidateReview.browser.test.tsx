@@ -64,6 +64,7 @@ const state = vi.hoisted(() => ({
     | null,
   publish: vi.fn(),
   previewReadFailed: false,
+  reportDenied: false,
   refresh: vi.fn(),
   status: "verified",
   reverify: undefined as FactoryCandidateReverifyReason | undefined,
@@ -161,6 +162,17 @@ vi.mock(import("../evidence/evidenceRpc"), async (original) => {
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((query: unknown) => {
+    if (query === "manifest" && (state.status === "denied" || state.status === "unavailable")) {
+      return {
+        data: null,
+        error: state.status === "denied" ? "Access denied" : "Service unavailable",
+        failure:
+          state.status === "denied"
+            ? null
+            : { _tag: "RemoteEnvironmentAuthUndeclaredStatusError", status: 503 },
+        refresh: state.refresh,
+      };
+    }
     if (query === "manifest" && state.status === "missing") {
       return {
         data: null,
@@ -172,6 +184,8 @@ vi.mock(import("../../state/query"), async (original) => ({
         refresh: state.refresh,
       };
     }
+    if (query === "report" && state.reportDenied)
+      return { data: null, error: "Proof access denied", failure: null, refresh: state.refresh };
     if (query === "report") {
       const scope = { requestId: "root", runId: "run", intentRevision: 2 };
       const data = {
@@ -470,6 +484,7 @@ describe("Candidate review from chat", () => {
     state.actorId = "member";
     state.canPublish = true;
     state.previewReadFailed = false;
+    state.reportDenied = false;
     state.canOpen = true;
     state.canMerge = true;
     state.canRevert = true;
@@ -1463,6 +1478,34 @@ describe("Candidate review from chat", () => {
       }
     },
   );
+  it.each([
+    ["denied", "Access denied"],
+    ["unavailable", "Service unavailable"],
+  ])("shows a stopped manifest failure (%s) with refresh", async (status, detail) => {
+    reset();
+    state.remoteStatus = "failed";
+    state.status = status;
+    await using screen = await render(reviewSlot(null, "stopped"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.querySelector("details")?.textContent).toContain(detail);
+    await expect
+      .element(screen.getByRole("button", { name: "Refresh", exact: true }))
+      .toBeVisible();
+  });
+  it("keeps preview and proof failures visible when the manifest is missing", async () => {
+    reset();
+    state.remoteStatus = "running";
+    state.status = "missing";
+    state.previewReadFailed = true;
+    state.reportDenied = true;
+    await using screen = await render(
+      <FactoryB2Slot {...reviewSlot(null, "building").props} expectedRunId="next" />,
+    );
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("Proof access denied");
+    expect(screen.container.textContent).toContain("Preview access could not be confirmed");
+    expect(screen.container.textContent).not.toContain("Candidate manifest not found");
+  });
   it("does not promise results or repeat the headline after an interrupted turn", async () => {
     reset();
     state.remoteStatus = "failed";

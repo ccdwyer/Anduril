@@ -110,6 +110,17 @@ export function FactoryChatTools(props: Props) {
     if (disconnected.current && !props.offline) refreshConnection();
     disconnected.current = props.offline;
   }, [props.offline]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The Board and execution stream can advance to a replacement in either order.
+  useEffect(() => {
+    if (
+      !props.offline &&
+      operation?.runId &&
+      run?.interpretedRunId &&
+      operation.runId !== run.interpretedRunId &&
+      status
+    )
+      refreshConnection();
+  }, [props.offline, operation?.runId, run?.interpretedRunId, status]);
   const pending = decisions.error
     ? []
     : (decisions.data?.decisions.filter(
