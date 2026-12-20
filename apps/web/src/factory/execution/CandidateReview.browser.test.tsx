@@ -114,6 +114,7 @@ vi.mock(import("./executionRpc"), async (original) => {
       rerunCandidateVerification: { permissionAtom },
       getCorrelation: state.correlation,
       getCandidateManifest: state.manifest,
+      getStoppedCandidate: state.manifest,
     } as never,
     retryProjectCheck: state.retryCheck,
     addFactoryLocal: state.addLocal,
@@ -432,7 +433,7 @@ vi.mock(import("../../state/query"), async (original) => ({
 const env = EnvironmentId.make("env:factory");
 const reviewSlot = (
   connection: "checking" | null = null,
-  progress: "building" | "startFailed" | null = null,
+  progress: "building" | "startFailed" | "stopped" | "unconfirmed" | "blocked" | null = null,
 ) => (
   <FactoryB2Slot
     progress={progress}
@@ -1434,6 +1435,64 @@ describe("Candidate review from chat", () => {
     expect(drawer).toContain("Approved. Open a pull request on GitHub next.");
     expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
+  });
+  it.each(["stopped", "unconfirmed"] as const)(
+    "keeps %s candidate files and proof read-only",
+    async (progress) => {
+      reset();
+      state.remoteStatus = "failed";
+      state.pendingMerge = progress === "unconfirmed";
+      state.opened = state.pendingMerge;
+      state.approved = state.pendingMerge;
+      await using screen = await render(reviewSlot(null, progress));
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const text = screen.container.textContent;
+      expect(text).toContain("index.html");
+      expect(text).toContain("Changed files");
+      await expect.element(screen.getByTestId("verdict-summary-table")).toBeVisible();
+      expect(text).not.toMatch(
+        /Workflow failed|Check results will appear|Review delivery|Send back|Approve this build|Verify again|Publish preview/,
+      );
+      expect(
+        screen.getByTestId("decision-approve-button-gate:run:approve_pr:decision-7").query(),
+      ).toBeNull();
+      if (state.pendingMerge) {
+        expect(text).toContain("Remote outcome unconfirmed");
+        expect(text).toContain("Pull request #8");
+        expect(text).not.toContain("Check the failed step");
+      }
+    },
+  );
+  it("does not promise results or repeat the headline after an interrupted turn", async () => {
+    reset();
+    state.remoteStatus = "failed";
+    state.status = "missing";
+    await using screen = await render(reviewSlot(null, "stopped"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).not.toMatch(
+      /Workflow failed|Build stopped|Check results will appear|Waiting for a build|Candidate manifest not found|Approve this build/,
+    );
+    expect(screen.getByTestId("candidate-review").query()).toBeNull();
+    state.status = "verified";
+    await screen.rerender(
+      <FactoryB2Slot {...reviewSlot(null, "stopped").props} expectedRunId="different-run" />,
+    );
+    expect(screen.container.textContent).not.toContain("index.html");
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+  });
+  it("keeps the GitHub warning ahead of a blocked ticket with no manifest", async () => {
+    reset();
+    state.remoteStatus = "failed";
+    state.pendingMerge = true;
+    state.status = "missing";
+    await using screen = await render(reviewSlot(null, "unconfirmed"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("Remote outcome unconfirmed");
+    expect(screen.container.textContent).not.toMatch(/Waiting for a build|Check the failed step/);
+    state.pendingMerge = false;
+    state.remoteStatus = "budget_exceeded";
+    await screen.rerender(reviewSlot(null, "blocked"));
+    expect(screen.container.textContent).toContain("Budget reached");
   });
   it("uses the running correlation when the board is unavailable and hides old evidence", async () => {
     reset();

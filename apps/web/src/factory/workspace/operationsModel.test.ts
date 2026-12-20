@@ -88,6 +88,7 @@ describe("Factory ticket classification", () => {
         status,
         localDelivery,
         mergeCommitSha: status === "merged" ? "sha" : null,
+        mergeMethod: "squash" as const,
       };
       expect(requestProgress(op, receipt)).toBe(expected);
       expect(requestProgress(op, { ...receipt, interpretedRunId: "old" })).toBe("approval");
@@ -164,6 +165,37 @@ describe("Factory ticket classification", () => {
     expect(requestProgress(op, { ...failed, interpretedRunId: "older" })).toBe("building");
     expect(requestProgress(op, { ...failed, requestId: "other" })).toBe("building");
     expect(requestProgress(op, { ...failed, projectId: "other" })).toBe("building");
+  });
+  it("puts unresolved delivery and open PRs ahead of a stopped workflow", () => {
+    const op = ticket({ run: "cancelled", execution: "failed" }).operation;
+    const failed = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "run",
+      status: "failed",
+      mergeCommitSha: null,
+    };
+    expect(requestProgress(op, { ...failed, pendingDelivery: "merge" })).toBe("unconfirmed");
+    expect(requestProgress(op, { ...failed, status: "remote_unknown_parked" })).toBe("unconfirmed");
+    expect(
+      requestProgress(op, {
+        ...failed,
+        status: "merged",
+        mergeCommitSha: "sha",
+        mergeMethod: null,
+      }),
+    ).toBe("unconfirmed");
+    expect(requestProgress(op, { ...failed, status: "merged", mergeMethod: "squash" })).toBe(
+      "unconfirmed",
+    );
+    expect(requestProgress(op, { ...failed, status: "pr_opened" })).toBe("pullRequest");
+    expect(
+      requestProgress(ticket({ execution: "pr_opened", run: "failed" }).operation, failed),
+    ).toBe("pullRequest");
+    expect(requestProgress(ticket({ execution: "remote_unknown_parked" }).operation, failed)).toBe(
+      "unconfirmed",
+    );
+    expect(requestProgress(op, { ...failed, prNumber: 8 })).toBe("unconfirmed");
   });
   it("ignores the closed run while the corrected request is queued", () => {
     const op = ticket({

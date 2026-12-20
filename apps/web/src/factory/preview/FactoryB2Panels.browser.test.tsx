@@ -51,6 +51,7 @@ const fixture = vi.hoisted(() => ({
   loadReport: vi.fn(() => "report"),
   reportError: null as string | null,
   correlationError: null as string | null,
+  correlationFailure: null as unknown,
   error: null as string | null,
   refresh: vi.fn(),
   grant: vi.fn(),
@@ -111,6 +112,7 @@ vi.mock(import("../execution/executionRpc"), async (original) => {
       },
       getCorrelation: (() => "correlation") as never,
       getCandidateManifest: (() => "candidate") as never,
+      getStoppedCandidate: (() => "candidate") as never,
     },
   };
 });
@@ -190,7 +192,12 @@ vi.mock(import("../../state/query"), async (original) => ({
                             ? fixture.board
                             : null,
     isSuccess: true,
-    failure: query === "snapshots" ? fixture.snapshotFailure : null,
+    failure:
+      query === "snapshots"
+        ? fixture.snapshotFailure
+        : query === "correlation"
+          ? fixture.correlationFailure
+          : null,
     error:
       query === "snapshots"
         ? fixture.snapshotError
@@ -241,7 +248,11 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         refreshProgress={refreshProgress}
       />
     );
-    fixture.correlationError = "Server returned status 503";
+    fixture.correlationError = "Service unavailable";
+    fixture.correlationFailure = {
+      _tag: "RemoteEnvironmentAuthUndeclaredStatusError",
+      status: 503,
+    };
     try {
       await using screen = await render(panel(true));
       fixture.refresh.mockClear();
@@ -249,18 +260,22 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(refreshProgress).toHaveBeenCalledOnce();
       expect(fixture.refresh).toHaveBeenCalledWith("correlation");
       expect(screen.container.textContent).toContain("Waiting for a build");
-      expect(screen.container.textContent).not.toContain("503");
+      expect(screen.container.textContent).not.toContain("Service unavailable");
       await act(() => vi.advanceTimersByTimeAsync(30_000));
-      expect(screen.container.querySelector("details")?.textContent).toContain("503");
+      expect(screen.container.querySelector("details")?.textContent).toContain(
+        "Service unavailable",
+      );
       expect(screen.container.textContent).toContain("Could not load the build details");
       fixture.refresh.mockClear();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
       expect(fixture.refresh).not.toHaveBeenCalled();
-      fixture.correlationError = "Permission denied";
+      fixture.correlationFailure = null;
+      fixture.correlationError = "Permission denied on ticket 503";
       await screen.rerender(panel(false));
       expect(screen.container.querySelector("details")?.textContent).toContain("Permission denied");
     } finally {
       fixture.correlationError = null;
+      fixture.correlationFailure = null;
     }
   });
 
@@ -1202,6 +1217,12 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await expect.element(screen.getByTestId(`decision-approve-button-${nextId}`)).toBeVisible();
       expect(clear).toHaveBeenCalledWith(timer);
       expect(approve.query()).toBeNull();
+      fixture.decisions = {
+        decisions: [{ ...initialDecisions.decisions[0], decisionId: "dec:ship", runId: next }],
+      };
+      await screen.rerender(panel(requestId, projectId, next));
+      await userEvent.click(screen.getByRole("button", { name: "OpenReview" }));
+      await expect.element(screen.getByTestId("decision-approve-button-dec:ship")).toBeVisible();
     } finally {
       fixture.report = report(true, "current");
       fixture.artifacts = { artifacts: [capture] };

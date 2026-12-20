@@ -228,6 +228,10 @@ export function FactoryChatTools(props: Props) {
       gt`You are offline`
     ) : activity.error ? (
       gt`Live updates unavailable`
+    ) : progress === "unconfirmed" ? (
+      <>
+        {gt`Remote outcome unconfirmed`} · {review}
+      </>
     ) : progress === "stopped" ? (
       <>
         {gt`Build stopped`} · {retryLink ?? review}

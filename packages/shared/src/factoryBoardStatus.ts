@@ -165,15 +165,29 @@ export function ticketOperation(
   return operation;
 }
 
+type DeliveryReceipt = Pick<
+  FactoryExecutionCorrelationView,
+  "status" | "mergeCommitSha" | "localDelivery"
+> &
+  Partial<Pick<FactoryExecutionCorrelationView, "mergeMethod" | "prNumber" | "pendingDelivery">>;
+
+export function missingMergeDetails(record: DeliveryReceipt) {
+  return (
+    record.status === "merged" &&
+    (!record.mergeCommitSha?.trim() || (!record.mergeMethod && !record.localDelivery))
+  );
+}
+
 /** A reserved run or an open release gate alone says nothing about build progress. */
 export function requestProgress(
   op: Op | null,
-  run?: Pick<
-    FactoryExecutionCorrelationView,
-    "projectId" | "requestId" | "interpretedRunId" | "status" | "localDelivery" | "mergeCommitSha"
-  > | null,
+  run?:
+    | (DeliveryReceipt &
+        Pick<FactoryExecutionCorrelationView, "projectId" | "requestId" | "interpretedRunId">)
+    | null,
   localUndoCompleted = false,
 ) {
+  const { lane, reason } = classifyOperation(op);
   // Delivery refreshes the correlation immediately. The ticket and activity stream may still
   // describe the earlier approval, even after the project has been updated.
   if (
@@ -185,18 +199,29 @@ export function requestProgress(
         !op.rollback &&
         op.execution !== "superseded"))
   ) {
-    if (
-      op?.runId &&
-      (run.status === "failed" || run.status === "timed_out" || run.status === "cancelled")
-    )
-      return "stopped";
+    if (run.pendingDelivery || run.status === "remote_unknown_parked" || missingMergeDetails(run))
+      return "unconfirmed";
     if (run.localDelivery && (localUndoCompleted || op?.deliveryUndone)) return "undone";
-    if (run.status === "merged" && run.mergeCommitSha?.trim())
-      return run.localDelivery ? "added" : "merged";
-    if (run.status === "pr_opened" && (!op || op.execution === "running")) return "pullRequest";
+    if (run.status === "merged") return run.localDelivery ? "added" : "merged";
+    if (reason === "remote") return "unconfirmed";
+    if (
+      run.status === "pr_opened" ||
+      run.status === "pr_pending_checks" ||
+      run.status === "pr_pending_review"
+    )
+      return "pullRequest";
+    if (op?.runId && ["failed", "timed_out", "cancelled"].includes(run.status)) {
+      if (op.execution?.startsWith("pr_"))
+        return lane === "blocked" && op.execution !== "pr_opened" ? "blocked" : "pullRequest";
+      if (run.prNumber || op.prNumber) return "unconfirmed";
+      if (reason !== "merged") return "stopped";
+    }
   }
-  const { lane, reason } = classifyOperation(op);
-  if (reason === "failed" || reason === "cancelled") return "stopped";
+  if (reason === "remote") return "unconfirmed";
+  if (reason === "failed" || reason === "cancelled") {
+    if (op?.execution === "pr_opened") return "pullRequest";
+    return op?.prNumber ? "unconfirmed" : "stopped";
+  }
   if (reason === "retry" || reason === "intake") return "startFailed";
   if (reason === "ticketBlocked" && op?.feature?.canRebuild) {
     const ticket = featureBlocker(op.feature);

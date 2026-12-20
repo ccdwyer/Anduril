@@ -63,6 +63,11 @@ import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc
 
 const isExecutionError = Schema.is(FactoryExecutionError);
 const isSnapshotError = Schema.is(FactorySnapshotError);
+const isUnavailable = Schema.is(
+  Schema.TaggedStruct("RemoteEnvironmentAuthUndeclaredStatusError", {
+    status: Schema.Literal(503),
+  }),
+);
 
 export interface FactoryB2PanelsProps {
   readonly offline?: boolean | undefined;
@@ -145,16 +150,26 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const correlation = runs.error ? null : runs.data?.correlation;
   const matchesRequest =
     correlation?.requestId === requestId && correlation.projectId === projectId;
+  const progress = props.progress ?? null;
+  const wrongRun =
+    !!props.expectedRunId && matchesRequest && props.expectedRunId !== correlation.interpretedRunId;
+  const readOnly =
+    progress === "stopped" ||
+    (!wrongRun &&
+      matchesRequest &&
+      ["failed", "timed_out", "cancelled"].includes(correlation.status));
+  const manifest = readOnly
+    ? factoryExecutionEnvironment.getStoppedCandidate
+    : factoryExecutionEnvironment.getCandidateManifest;
   const candidates = useEnvironmentQuery(
-    matchesRequest && props.progress !== "stopped"
-      ? factoryExecutionEnvironment.getCandidateManifest({
+    matchesRequest
+      ? manifest({
           environmentId,
           input: { correlationId: correlation.correlationId },
         })
       : null,
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
-  const progress = props.progress ?? null;
   const [sentCandidate, setSentCandidate] = useState<string | null>(null);
   const replaced = decisionsQuery.error
     ? []
@@ -174,11 +189,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           d.build === candidate.buildId &&
           d.headRevision === candidate.headSha,
       ));
-  const wrongRun =
-    !!props.expectedRunId && matchesRequest && props.expectedRunId !== correlation.interpretedRunId;
   const awaitingReplacement =
     currentReview &&
-    progress !== "stopped" &&
+    !readOnly &&
     ((progress === "revising" && replaced.length > 0) ||
       wrongRun ||
       (matchesRequest &&
@@ -189,14 +202,15 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           (((!candidate && replaced.length > 0) ||
             (candidate && candidate.runId !== correlation.interpretedRunId)) &&
             ["waiting_approval", "running"].includes(correlation.status)))));
+  const absentManifest =
+    isExecutionError(candidates.failure) && candidates.failure.reason === "not_found";
   const building =
     (progress === null || progress === "building") &&
     matchesRequest &&
     correlation.status === "running" &&
     !correlation.pendingDelivery &&
     (!candidate || candidate.runId !== correlation.interpretedRunId) &&
-    (!candidates.error ||
-      (isExecutionError(candidates.failure) && candidates.failure.reason === "not_found"));
+    (!candidates.error || absentManifest);
   const selectedRun =
     runId ??
     (matchesRequest && correlation.interpretedRunId
@@ -372,22 +386,24 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         card.buildId === build,
     );
   const proofAction = gt`Ask the project owner to check access to this build’s proof or run verification again.`;
-  const currentCandidate =
+  const boundCandidate =
     !wrongRun &&
-    progress !== "stopped" &&
     !sentBack &&
     matchesRequest &&
     correlation.interpretedRunId === effectiveRunId &&
-    !["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(
-      correlation.status,
-    ) &&
-    candidate?.status === "committed" &&
+    !!candidate &&
     candidate.correlationId === correlation.correlationId &&
     candidate.requestId === requestId &&
     candidate.projectId === projectId &&
     candidate.runId === effectiveRunId;
+  const currentCandidate =
+    boundCandidate &&
+    !readOnly &&
+    candidate.status === "committed" &&
+    !["budget_exceeded", "superseded"].includes(correlation.status);
+  const stoppedCandidate = readOnly && boundCandidate;
   const verifiedReport =
-    currentCandidate &&
+    (currentCandidate || stoppedCandidate) &&
     correlation.intentRevision === recorded?.acceptance.intentRevision &&
     candidates.data?.verification?.status === "verified" &&
     recorded?.verdicts.every(
@@ -510,18 +526,34 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         d.headRevision === candidate.headSha &&
         d.build === candidate.buildId,
     );
-  const lookupError = currentReview
-    ? (runs.error ?? candidates.error ?? failedQueries[0]?.error)
-    : null;
+  const lookup = currentReview
+    ? [runs, candidates, ...failedQueries].find((query) => query.error)
+    : undefined;
+  const lookupError = lookup?.error;
+  const failure = lookup?.failure;
   const temporary =
-    !!lookupError &&
-    (/\b503\b|^(Candidate manifest|Execution correlation) not found\.?$/i.test(lookupError) ||
-      (lookupError === candidates.error &&
-        isExecutionError(candidates.failure) &&
-        candidates.failure.reason === "not_found"));
+    (isExecutionError(failure) &&
+      failure.reason === "not_found" &&
+      (lookup === runs || lookup === candidates)) ||
+    isUnavailable(failure);
+  const knownOutcome =
+    matchesRequest &&
+    !awaitingReplacement &&
+    lookup === candidates &&
+    temporary &&
+    (building ||
+      correlation.pendingDelivery ||
+      !["running", "waiting_approval"].includes(correlation.status) ||
+      progress === "startFailed" ||
+      progress === "queued" ||
+      progress === "resuming" ||
+      progress === "unconfirmed" ||
+      progress === "blocked" ||
+      progress === "rebuild");
   const missing =
+    !knownOutcome &&
     currentReview &&
-    progress !== "stopped" &&
+    !readOnly &&
     !props.offline &&
     (temporary ||
       (!lookupError &&
@@ -790,8 +822,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     progress === "resuming" ||
     progress === "checking" ||
     (currentCandidate && (job === "pending" || job === "running"));
-  const visibleDecisions =
-    checking || awaitingReplacement || progress === "stopped"
+  const visibleDecisions = readOnly
+    ? decisions.filter((d) => d.state !== "open")
+    : checking || awaitingReplacement
       ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
       : decisions;
   const drawer: DecisionRecordDrawerProps = {
@@ -871,12 +904,15 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         decision.project === projectId &&
         decision.requestId === requestId &&
         effectiveRunId !== null &&
-        decision.decisionId.startsWith(`gate:${effectiveRunId}:${decision.stepId.slice(5)}:`) &&
+        (!decision.decisionId.startsWith("gate:") ||
+          decision.decisionId.startsWith(`gate:${effectiveRunId}:${decision.stepId.slice(5)}:`)) &&
         (!namedRelease || decision.decisionId === chatReleaseDecisionId(effectiveRunId)) &&
         acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
       );
     },
-    ...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {}),
+    ...(!readOnly && (props.reviewOpen ? canApprove : canOperate)
+      ? { onDecide: handleDecide }
+      : {}),
   };
 
   const target =
@@ -967,7 +1003,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             onClick={() => previewsQuery.refresh()}
           >{gt`Retry`}</Button>
         </div>
-      ) : otherCards.length > 0 ? (
+      ) : !readOnly && otherCards.length > 0 ? (
         renderPreviews(otherCards)
       ) : null}
 
@@ -1012,8 +1048,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       !sentBack &&
       !awaitingReplacement &&
       !temporary &&
-      progress !== "stopped" &&
-      !(replaced.length && !currentCandidate) &&
+      (!readOnly || stoppedCandidate) &&
+      !(replaced.length && !currentCandidate && !stoppedCandidate) &&
       progress !== "startFailed" &&
       progress !== "rebuild" &&
       !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
@@ -1031,7 +1067,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           verdicts={shownReport.verdicts}
           accounting={shownReport.accounting}
           acceptance={shownReport.acceptance}
-          canGrantException={props.reviewOpen ? canApprove : canOperate}
+          canGrantException={!readOnly && (props.reviewOpen ? canApprove : canOperate)}
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
           onAskForFix={askForFix}
@@ -1040,9 +1076,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ) : null}
 
       {artifacts.length > 0 &&
+      !wrongRun &&
       !sentBack &&
       !awaitingReplacement &&
-      !(replaced.length && !currentCandidate) ? (
+      !(replaced.length && !currentCandidate && !stoppedCandidate) ? (
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
@@ -1077,7 +1114,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           snapshots={snapshots.snapshots}
           usage={snapshots.usage}
           config={snapshots.config}
-          {...(canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
+          {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
         />
       ) : null}
     </>
@@ -1090,10 +1127,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       className="mb-2 space-y-2"
     >
       {currentReview &&
-      (progress === "stopped" ||
+      ((progress === "stopped" && !stoppedCandidate) ||
         awaitingReplacement ||
         runs.error ||
-        candidates.error ||
+        (candidates.error && !knownOutcome) ||
         (missing && expired && !failedQueries.length)) ? (
         <>
           {progress === "stopped" ? null : waiting || props.offline ? (
@@ -1126,6 +1163,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           drawer={{ ...drawer, fillCorrection }}
           visibleDecisions={visibleDecisions}
           tryBuild={
+            !readOnly &&
             verifiedReport &&
             report?.acceptance.accepted &&
             !proofWithdrawn &&
@@ -1238,6 +1276,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               evidence
             ),
           )}
+          readOnly={readOnly}
           building={building}
           progress={progress}
           canOpen={openAllowed && permissions?.openPr === "allowed"}

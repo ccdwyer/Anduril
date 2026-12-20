@@ -44,6 +44,8 @@ function progressLabel(
       return gt`Queued`;
     case "building":
       return state === "idle" ? gt`Building` : null;
+    case "unconfirmed":
+      return gt`Remote outcome unconfirmed`;
     case "stopped":
       return gt`Build stopped`;
     case "blocked":
