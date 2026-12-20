@@ -2727,6 +2727,7 @@
   "84d2e00915e85ac4": "No se pudo crear la prueba de autorización del entorno.",
   "bb92b468263bf828": "No se pudo cargar la clave de autorización del entorno.",
   "10a08bee0ec77b65": "Se agotó el tiempo al renovar la credencial del entorno.",
+  "1e80161cd937fef8": "Actualiza la aplicación para seguir usando esta fábrica.",
   "9c707077ee352c90": [
     "Este servidor no admite este cliente. Actualiza la app o usa una versión compatible para conectarte a ",
     ["host"],
@@ -3763,6 +3764,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Sin respuesta reciente.",
+  "eae978cf42cce403": [
+    "Este proyecto requiere ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " usa Codex con ",
+    ["builderModel"],
+    " y el esfuerzo predeterminado. Ajusta estos valores en Tablero → Configuración del proyecto → Modelo predeterminado o elige otro equipo en Conexiones → Trabajadores."
+  ],
   "72933a17c88bf617": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Pide al propietario del servidor que compruebe qué ocurrió antes de volver a empezar.",
   "e121151a772965f8": "Reemplazado por una ejecución posterior",
   "a298ec443239b14e": "Busca la revisión más reciente de la solicitud y comprueba su compilación antes de revisar.",
@@ -10714,6 +10724,7 @@
   "3a046338454e5d36": "Archivos",
   "76711c22a3f59fcb": "La API del portapapeles no está disponible al copiar el informe de error.",
   "7a679c7892b828b7": "No se pudo copiar el informe de error al portapapeles.",
+  "7b89df6f89fcfd5e": "Actualiza esta página para seguir usando esta fábrica.",
   "207c38a9d85f6d9a": "Se produjo un error inesperado en el enrutador.",
   "8e4277cf7192b12d": "Algo salió mal.",
   "8aaa4a65ac8ecb40": "Copiar error",

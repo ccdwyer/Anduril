@@ -486,6 +486,15 @@ export function remoteProofText(notice: FactoryWorkItemOperation["buildNotice"],
     : summary;
 }
 
+export function builderMismatchText(
+  computer: string,
+  requiredModel: string,
+  builderModel: string,
+  gt: Translate,
+) {
+  return gt`This project requires ${{ requiredModel }}. ${{ computer }} uses Codex with ${{ builderModel }} and default effort. Match these settings under Board → Project setup → Default model, or choose another computer in Connections → Workers.`;
+}
+
 export function buildNoticeText(
   op:
     | Pick<
@@ -522,6 +531,8 @@ export function buildNoticeText(
         case "setup":
           return gt`Waiting for ${{ computer }}. Check setup and confirm the computer in Connections → Workers.`;
         case "model":
+          if (wait.requiredModel && wait.builderModel)
+            return builderMismatchText(computer, wait.requiredModel, wait.builderModel, gt);
           return gt`Waiting for ${{ computer }}. This project now uses a different model. Change it back on the Board, or choose another computer in Connections → Workers.`;
         case "removed":
           return gt`${{ computer }} was removed. Builds wait until you choose a computer in Connections → Workers.`;

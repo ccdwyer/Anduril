@@ -223,6 +223,21 @@ describe("Factory ticket classification", () => {
       verification: null,
       pendingApprovals: 0,
     };
+    const mismatch = statusText(
+      ticket({
+        ...pending,
+        waitingForBuilder: {
+          name: "Workshop",
+          reason: "model",
+          requiredModel: "project-model",
+          builderModel: "worker-model",
+        },
+      }),
+      gt,
+    );
+    expect(mismatch).toContain("project-model");
+    expect(mismatch).toContain("worker-model");
+    expect(mismatch).toContain("Board → Project setup → Default model");
     for (const [reason, hint] of [
       ["away", "reconnect"],
       ["setup", "confirm"],

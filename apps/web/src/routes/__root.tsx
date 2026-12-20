@@ -1,6 +1,7 @@
 import { useBrowserSignOut } from "../environments/primary/browserSignOut";
 import { firstOwnerSignOut } from "@t3tools/client-runtime/connection";
-import { usePrimaryEnvironment } from "../state/environments";
+import { factoryUpdateMessage, requiresFactoryUpdate } from "@t3tools/client-runtime/connection";
+import { useEnvironments, usePrimaryEnvironment } from "../state/environments";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -179,6 +180,30 @@ function RootRouteView() {
   );
 }
 
+function FactoryUpdateNotice() {
+  const { environments } = useEnvironments();
+  const gt = useGT();
+  const m = useMessages();
+  const blocked = environments.find(
+    ({ entry, connection }) => entry.enabled && requiresFactoryUpdate(connection),
+  );
+  if (!blocked) return null;
+  return (
+    <div
+      role="alert"
+      className="fixed inset-x-3 top-2 z-50 mx-auto flex max-w-lg flex-wrap items-center gap-3 rounded-lg border bg-popover p-3 text-sm shadow-md"
+    >
+      <p className="min-w-0 flex-1 break-words">
+        {blocked.label} ·{" "}
+        {isElectron ? m(factoryUpdateMessage) : gt`Refresh this page to keep using this factory.`}
+      </p>
+      {!isElectron && (
+        <Button size="sm" onClick={() => window.location.reload()}>{gt`Refresh`}</Button>
+      )}
+    </div>
+  );
+}
+
 function PrimarySessionNotice() {
   const primary = usePrimaryEnvironment();
   useBrowserSignOut(primary?.environmentId ?? null);
@@ -278,6 +303,7 @@ function RootRouteBranch() {
 
   return (
     <>
+      <FactoryUpdateNotice />
       <ChatGptWelcomeCoordinator />
       {primaryEnvironmentAuthenticated ? <PrimarySessionNotice /> : null}
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop

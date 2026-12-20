@@ -1,5 +1,6 @@
 import * as Workspace from "@t3tools/client-runtime/state/workspace";
 
+import { workspaceNeedsUpdate } from "./home-empty-state";
 import { mSource } from "gt-react-native";
 import type { WorkspaceState } from "../../state/workspaceModel";
 
@@ -10,5 +11,6 @@ export function workspaceConnectionStatusPresentation(
   resolve = mSource,
   syncingRows = false,
 ) {
+  if (workspaceNeedsUpdate(state)) return null;
   return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows);
 }

@@ -7334,6 +7334,7 @@
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
+  "1e80161cd937fef8": "Atualize o aplicativo para continuar usando esta fábrica.",
   "9c707077ee352c90": [
     "Este cliente não é compatível com este servidor. Atualize o app ou use uma versão compatível para se conectar a ",
     ["host"],
@@ -14870,6 +14871,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Sem resposta recente.",
+  "eae978cf42cce403": [
+    "Este projeto requer ",
+    ["requiredModel"],
+    ". O computador ",
+    ["computer"],
+    " usa Codex com ",
+    ["builderModel"],
+    " e o esforço padrão. Ajuste as configurações em Quadro → Configuração do projeto → Modelo padrão ou escolha outro computador em Conexões → Workers."
+  ],
   "d7e65df8a5302a6f": "Verificar novamente",
   "94dc0748f4e9bfe2": "Verificação bloqueada",
   "534eff1fe5e7cf9c": "Falha na verificação",

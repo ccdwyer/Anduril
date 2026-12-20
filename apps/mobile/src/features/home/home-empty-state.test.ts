@@ -43,6 +43,21 @@ const RETAINED_FAILURE = "Environment did not respond before the connection time
 const reconnecting = connectingEnvironment("reconnecting", RETAINED_FAILURE);
 
 describe("home empty state", () => {
+  it("shows one update notice instead of suggesting another connection", () => {
+    const detail = "Update the app to keep using this factory.";
+    const state = workspaceState({
+      hasReadyEnvironment: false,
+      connectionState: "unsupported",
+      connectionError: detail,
+    });
+    expect(deriveHomeEmptyState(state, 0)).toMatchObject({
+      title: "Update required",
+      detail,
+      loading: false,
+      showsAddEnvironment: false,
+    });
+  });
+
   it.each([
     [
       "waits for a connected environment's first shell snapshot",

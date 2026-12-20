@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  FACTORY_CLIENT_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -11,9 +12,21 @@ import {
 
 import { ConnectionBlockedError } from "./model.ts";
 
+export const factoryUpdateMessage = msg("Update the app to keep using this factory.");
+
+export function requiresFactoryUpdate(connection: { phase: string; error: string | null }) {
+  return connection.phase === "unsupported" && connection.error === factoryUpdateMessage;
+}
+
 export function orchestrationProtocolCompatibilityError(
   descriptor: ExecutionEnvironmentDescriptor,
 ): ConnectionBlockedError | null {
+  if ((descriptor.minimumFactoryClientVersion ?? 0) > FACTORY_CLIENT_VERSION) {
+    return new ConnectionBlockedError({
+      reason: "unsupported",
+      ...translatableDetail(factoryUpdateMessage),
+    });
+  }
   // Servers shipped before negotiation use the original wire protocol.
   const serverProtocolVersion = descriptor.orchestrationProtocolVersion ?? 1;
   if (serverProtocolVersion === ORCHESTRATION_PROTOCOL_VERSION) {

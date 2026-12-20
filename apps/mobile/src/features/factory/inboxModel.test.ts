@@ -603,6 +603,7 @@ describe("phone inbox", () => {
     ).toEqual(["first", "later", "unknown"]);
   });
   it("distinguishes an offline or failed read from missing Factory access", () => {
+    expect(serverState(false, null, true)).toBe("update");
     expect(serverState(false, null)).toBe("offline");
     expect(serverState(true, { reason: "store" })).toBe("unknown");
     expect(serverState(true, { reason: "not_permitted" })).toBe("hidden");

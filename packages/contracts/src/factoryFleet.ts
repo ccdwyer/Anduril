@@ -290,6 +290,8 @@ export const FactoryFleetListWorkersResult = Schema.Struct({
             Schema.String.check(Schema.isPattern(/^[a-f0-9]{24}$/)),
           ),
           updated: Schema.optionalKey(Schema.Literal(true)),
+          requiredModel: Schema.optionalKey(Schema.String),
+          builderModel: Schema.optionalKey(Schema.String),
           status: Schema.Literals([
             "ready",
             "offline",

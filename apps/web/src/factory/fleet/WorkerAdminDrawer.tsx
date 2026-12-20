@@ -23,6 +23,7 @@ import {
   type WorkerOs,
   type ProjectId,
 } from "@t3tools/contracts";
+import { builderMismatchText } from "@t3tools/shared/factoryInbox";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -1656,7 +1657,9 @@ function BuilderPicker({
               );
             })}
           </div>
-          {choices.map(({ workerId, status, repairProfile, updated }) => {
+          {choices.map((choice) => {
+            const { workerId, status, repairProfile, updated, requiredModel, builderModel } =
+              choice;
             const worker = workers.find((w) => w.workerId === workerId);
             if (!worker || status === "ready") return null;
             const command = repairProfile && builderRepairCommand(repairProfile);
@@ -1667,7 +1670,7 @@ function BuilderPicker({
                 <p>
                   <strong>{nameOf(worker)}</strong> · {gt`Can’t build yet`}
                 </p>
-                <p className="text-muted-foreground">
+                <p className="break-words text-muted-foreground">
                   {command
                     ? status === "login"
                       ? gt`${{ computer }} is signed out.`
@@ -1676,7 +1679,9 @@ function BuilderPicker({
                         : gt`Codex on ${{ computer }} needs setup.`
                     : unused && status === "setup"
                       ? gt`Setup hasn’t finished yet.`
-                      : reason(status)}
+                      : status === "model" && requiredModel && builderModel
+                        ? builderMismatchText(computer, requiredModel, builderModel, gt)
+                        : reason(status)}
                 </p>
                 {command && (
                   <>

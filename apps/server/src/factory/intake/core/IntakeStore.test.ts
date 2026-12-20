@@ -254,6 +254,8 @@ describe("C2-3 SQLite IntakeStore", () => {
           yield* sql`UPDATE factory_plugin_project_bindings SET config_json=${JSON.stringify({ ...defaults, ...change })}`;
           assert.deepStrictEqual((yield* waitingBuilders(sql)).get(PROJECT_ALPHA), {
             name: "Workshop",
+            requiredModel: change.model ?? defaults.model,
+            builderModel: "demo",
             reason: "model",
           });
           assert.isEmpty(yield* store.claimPendingOutbox({ nowMs: 2, limit: 1 }));

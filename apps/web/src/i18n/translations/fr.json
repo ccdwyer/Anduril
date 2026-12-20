@@ -2736,6 +2736,7 @@
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
+  "1e80161cd937fef8": "Mettez à jour l’application pour continuer à utiliser cette usine.",
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],
@@ -3785,6 +3786,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Pas de réponse récente.",
+  "eae978cf42cce403": [
+    "Ce projet nécessite ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " utilise Codex avec ",
+    ["builderModel"],
+    " et le niveau d’effort par défaut. Modifiez ces paramètres dans Tableau → Configuration du projet → Modèle par défaut ou choisissez un autre ordinateur dans Connexions → Workers."
+  ],
   "72933a17c88bf617": "Résultat inconnu. Le travail a peut-être déjà été effectué. Demandez au propriétaire du serveur de vérifier ce qui s’est passé avant de relancer.",
   "e121151a772965f8": "Remplacé par une exécution ultérieure",
   "a298ec443239b14e": "Trouvez la dernière révision de la demande et vérifiez son build avant de la passer en revue.",
@@ -10735,6 +10745,7 @@
   "3a046338454e5d36": "Fichiers",
   "76711c22a3f59fcb": "L’API Presse-papiers n’est pas disponible pour copier le rapport d’erreur.",
   "7a679c7892b828b7": "Impossible de copier le rapport d’erreur dans le presse-papiers.",
+  "7b89df6f89fcfd5e": "Actualisez cette page pour continuer à utiliser cette usine.",
   "207c38a9d85f6d9a": "Une erreur de routage inattendue s’est produite.",
   "8e4277cf7192b12d": "Une erreur s’est produite.",
   "8aaa4a65ac8ecb40": "Copier l’erreur",

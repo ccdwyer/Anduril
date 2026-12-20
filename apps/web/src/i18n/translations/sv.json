@@ -2728,6 +2728,7 @@
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
+  "1e80161cd937fef8": "Uppdatera appen för att fortsätta använda den här fabriken.",
   "9c707077ee352c90": [
     "Den här klienten stöds inte av servern. Uppdatera appen eller använd en kompatibel version för att ansluta till ",
     ["host"],
@@ -3724,6 +3725,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Inget svar på ett tag.",
+  "eae978cf42cce403": [
+    "Projektet kräver ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " använder Codex med ",
+    ["builderModel"],
+    " och standardnivån för ansträngning. Matcha inställningarna under Tavla → Projektinställningar → Standardmodell eller välj en annan dator under Anslutningar → Arbetare."
+  ],
   "72933a17c88bf617": "Okänt resultat. Arbetet kan redan ha utförts. Be serverägaren kontrollera vad som hände innan du startar igen.",
   "e121151a772965f8": "Ersatt av en senare körning",
   "a298ec443239b14e": "Hitta den senaste revisionen av begäran och kontrollera dess bygge innan du granskar.",
@@ -10590,6 +10600,7 @@
   "3a046338454e5d36": "Filer",
   "76711c22a3f59fcb": "Urklipps-API:t är inte tillgängligt vid kopiering av felrapporten.",
   "7a679c7892b828b7": "Kunde inte kopiera felrapporten till urklipp.",
+  "7b89df6f89fcfd5e": "Ladda om sidan för att fortsätta använda den här fabriken.",
   "207c38a9d85f6d9a": "Ett oväntat routerfel uppstod.",
   "8e4277cf7192b12d": "Något gick fel.",
   "8aaa4a65ac8ecb40": "Kopiera fel",

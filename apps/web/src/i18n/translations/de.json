@@ -2742,6 +2742,7 @@
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
+  "1e80161cd937fef8": "Aktualisiere die App, um diese Factory weiter zu nutzen.",
   "9c707077ee352c90": [
     "Dieser Client wird von diesem Server nicht unterstützt. Aktualisiere deine App oder verwende eine kompatible Version, um dich mit ",
     ["host"],
@@ -3791,6 +3792,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Keine aktuelle Antwort.",
+  "eae978cf42cce403": [
+    "Dieses Projekt erfordert ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " verwendet Codex mit ",
+    ["builderModel"],
+    " und dem Standardaufwand. Passe die Einstellungen unter Board → Projekteinrichtung → Standardmodell an oder wähle unter Verbindungen → Worker einen anderen Computer."
+  ],
   "72933a17c88bf617": "Ergebnis unbekannt. Die Arbeit könnte bereits ausgeführt worden sein. Bitte den Serverinhaber, vor einem Neustart zu prüfen, was passiert ist.",
   "e121151a772965f8": "Durch einen späteren Lauf ersetzt",
   "a298ec443239b14e": "Suche die neueste Revision der Anfrage und prüfe deren Build vor dem Review.",
@@ -10751,6 +10761,7 @@
   "3a046338454e5d36": "Dateien",
   "76711c22a3f59fcb": "Die Zwischenablage-API ist beim Kopieren des Fehlerberichts nicht verfügbar.",
   "7a679c7892b828b7": "Der Fehlerbericht konnte nicht in die Zwischenablage kopiert werden.",
+  "7b89df6f89fcfd5e": "Lade diese Seite neu, um diese Factory weiter zu nutzen.",
   "207c38a9d85f6d9a": "Ein unerwarteter Router-Fehler ist aufgetreten.",
   "8e4277cf7192b12d": "Etwas ist schiefgelaufen.",
   "8aaa4a65ac8ecb40": "Fehler kopieren",
