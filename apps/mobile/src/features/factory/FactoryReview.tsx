@@ -8,6 +8,8 @@ import {
 } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  reviewDecisionText,
+  reviewTicket,
   reviewMessage,
   skippedTicketReview,
   inboxTitle,
@@ -20,8 +22,8 @@ import {
 } from "@t3tools/shared/factoryInbox";
 import * as Crypto from "expo-crypto";
 import { useGT } from "gt-react-native";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Image, View } from "react-native";
+import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Image, Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -29,10 +31,13 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreparedConnection, useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  answered,
   displayableProof,
   proofStatus,
   reviewHeader,
   reviewChanged,
+  draftDecisionChanged,
+  reviewForActor,
   submissionKey,
   rememberSubmission,
   resumeReview,
@@ -101,15 +106,25 @@ function Proof({
 function Submitted({ submission }: { submission: Submission }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const text = reviewDecisionText(gt);
+  const { action, rationale } = submission.input;
   return (
     <>
-      <Text accessibilityRole="alert" className="font-t3-bold text-lg">{gt`Review submitted`}</Text>
+      <Text accessibilityRole="alert" className="font-t3-bold text-lg">
+        {action === "send_back"
+          ? text.sent
+          : action === "reject"
+            ? text.rejected
+            : gt`Review submitted`}
+      </Text>
       <Text>
-        {submission.input.action === "approve"
+        {action === "approve"
           ? submission.local
             ? gt`Approval lets a project approver add this build to your project.`
             : gt`A project approver must deliver this build.`
-          : gt`Factory saved your note and stopped this build from being delivered.`}
+          : action === "send_back"
+            ? rationale
+            : text.end}
       </Text>
       <Button label={gt`Back to list`} onPress={() => navigation.goBack()} />
     </>
@@ -134,7 +149,7 @@ function Decision({
   setNote: (value: string) => void;
   environmentId: EnvironmentId;
   refresh: () => void;
-  replace: (next: Review | null) => void;
+  replace: (next: Review | null, elsewhere: boolean) => void;
   checkStatus: () => void;
 }) {
   const gt = useGT();
@@ -157,6 +172,10 @@ function Decision({
     };
   }, [online]);
   const actions = allowed ? reviewActions(review) : null;
+  const text = reviewDecisionText(gt);
+  const [ticketId, setTicketId] = useState(previous?.input.correction?.ticketId);
+  const fix = actions?.sendBack;
+  const ticket = reviewTicket(fix, ticketId);
   const { candidate, artifacts } = review;
   const report = review.report && checkReportedProof(review.report, artifacts.artifacts);
   const images = artifacts.artifacts.filter(
@@ -171,7 +190,9 @@ function Decision({
     review.row.operation?.deliveryTarget === "local"
       ? gt`Approval lets a project approver add this build to your project.`
       : gt`A project approver must deliver this build.`;
-  const submit = async (action: "approve" | "reject") => {
+  const disabled = (action: FactoryDecisionsDecideInput["action"]) =>
+    busy || !note.trim() || (!!submitted && (state === "unknown" || submitted.action !== action));
+  const submit = async (action: FactoryDecisionsDecideInput["action"]) => {
     if (!active.current || busy || !note.trim()) return;
     setState("checking");
     let current: Review | null = null;
@@ -182,7 +203,7 @@ function Decision({
       async () => {
         const next = await read({ environmentId, item: review.row.item });
         if (next._tag !== "Success") throw new Error("Review unavailable");
-        current = next.value;
+        current = reviewForActor(next.value, review.principal.actorId);
         return active.current ? current : null;
       },
       () => CommandId.make("decide:" + Crypto.randomUUID()),
@@ -203,23 +224,35 @@ function Decision({
           matchesReceipt(input, review.principal.actorId, receipt.value.decision)
         );
       },
+      ticket?.id,
     ).catch(() => "unknown");
     if (result === "ignored" || !active.current) return;
-    if (result === "changed") replace(current);
+    if (result === "changed" && actions && !previous) {
+      const { decisionId } = actions.decision;
+      const latest = await lookup({ environmentId, input: { decisionId } });
+      if (!active.current) return;
+      const decision = latest._tag === "Success" ? latest.value.decision : null;
+      const elsewhere = decision?.decisionId === decisionId && answered(decision);
+      if (elsewhere || draftDecisionChanged(review, current)) setNote("");
+      replace(current, elsewhere);
+    }
+    if (result === "unknown" || (result === "changed" && previous)) checkStatus();
     setState(result === "sent" ? "sent" : result === "changed" ? "ready" : "unknown");
     refresh();
   };
-  const confirm = (action: "approve" | "reject") =>
+  const confirm = (action: FactoryDecisionsDecideInput["action"]) => {
+    const label = action === "approve" ? text.approve : action === "reject" ? text.stop : text.send;
+    const message = action === "approve" ? approval : action === "reject" ? text.end : text.cost;
     void Dialog.confirm({
-      title:
-        action === "approve"
-          ? gt`Approve revision ${{ revision: actions?.decision.intentRevision }}`
-          : gt`Send back`,
-      message: action === "approve" ? approval : note.trim(),
-      confirmText: action === "approve" ? gt`Approve` : gt`Send back`,
+      title: label,
+      message: [message, action === "send_back" && ticket?.title, note.trim()]
+        .filter(Boolean)
+        .join("\n\n"),
+      confirmText: label,
       destructive: action === "reject",
       onConfirm: () => void submit(action),
     });
+  };
   const statuses = {
     pass: gt`Passed`,
     fail: gt`Failed`,
@@ -345,7 +378,11 @@ function Decision({
         />
       ) : actions && (actions.approve || actions.reject) ? (
         <>
+          {fix?.previousNote && (
+            <Text className="font-t3-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</Text>
+          )}
           {actions.approve && <Text>{approval}</Text>}
+          <Text>{gt`Your note: what should change, or why you approve or stop`}</Text>
           <TextInput
             multiline
             editable={!busy && !submitted}
@@ -367,29 +404,77 @@ function Decision({
             <Button
               fullWidth
               tone="primary"
-              label={gt`Approve revision ${{ revision: actions.decision.intentRevision }}`}
-              disabled={
-                busy ||
-                (state === "unknown" && !!submitted) ||
-                submitted?.action === "reject" ||
-                !approve ||
-                !note.trim()
-              }
+              label={text.approve}
+              disabled={disabled("approve") || !approve}
               onPress={() => confirm("approve")}
             />
           )}
+          {fix && (
+            <>
+              <Text>{text.cost}</Text>
+              {fix.blocked !== null ? (
+                <Text accessibilityRole="alert">{fix.blocked}</Text>
+              ) : (
+                <>
+                  {fix.tickets.length > 1 && (
+                    <Text className="font-t3-medium">{gt`Which ticket needs a fix?`}</Text>
+                  )}
+                  {fix.tickets.length === 1 ? (
+                    <Text>{ticket?.title}</Text>
+                  ) : (
+                    fix.tickets.map((choice) => (
+                      <Pressable
+                        key={choice.id}
+                        accessibilityRole="radio"
+                        accessibilityLabel={choice.title}
+                        accessibilityState={{
+                          checked: ticket?.id === choice.id,
+                          disabled: busy || !!submitted,
+                        }}
+                        disabled={busy || !!submitted}
+                        onPress={() => setTicketId(choice.id)}
+                        className="min-h-12 flex-row items-center gap-3 rounded-xl bg-grouped-card px-4 py-2"
+                      >
+                        <View className="size-5 items-center justify-center rounded-full border border-foreground-muted">
+                          {ticket?.id === choice.id && (
+                            <View className="size-3 rounded-full bg-primary" />
+                          )}
+                        </View>
+                        <Text className="flex-1">{choice.title}</Text>
+                      </Pressable>
+                    ))
+                  )}
+                  {ticket && ticket.rebuilds > 1 && (
+                    <Text>{gt`This also rebuilds dependent tickets. Total tickets to rebuild: ${{ count: ticket.rebuilds }}.`}</Text>
+                  )}
+                  {note.length > 1000 && (
+                    <Text accessibilityRole="alert">{gt`Describe the change in 1 to 1,000 characters.`}</Text>
+                  )}
+                  <Button
+                    fullWidth
+                    label={text.send}
+                    disabled={
+                      disabled("send_back") ||
+                      note.length > 1000 ||
+                      (fix.tickets.length > 0 && !ticket)
+                    }
+                    onPress={() => confirm("send_back")}
+                  />
+                </>
+              )}
+            </>
+          )}
           {actions.reject && (
-            <Button
-              fullWidth
-              label={gt`Send back`}
-              disabled={
-                busy ||
-                (state === "unknown" && !!submitted) ||
-                submitted?.action === "approve" ||
-                !note.trim()
-              }
-              onPress={() => confirm("reject")}
-            />
+            <>
+              <Text>{text.end}</Text>
+              <Button
+                fullWidth
+                tone="danger"
+                label={text.stop}
+                disabled={disabled("reject")}
+                onPress={() => confirm("reject")}
+              />
+            </>
           )}
         </>
       ) : null}
@@ -421,7 +506,7 @@ export function FactoryReview({
   );
   const [view, setView] = useState<{
     review?: Review | null;
-    status: "ready" | "failed" | "sent" | "unknown" | "changed";
+    status: "ready" | "failed" | "sent" | "unknown" | "changed" | "elsewhere";
     saved?: Submission;
     revision: number;
     generation: number;
@@ -436,6 +521,16 @@ export function FactoryReview({
   const [opened, setOpened] = useState(row.item);
   const retry = () => setOpened({ ...row.item });
   const key = submissionKey(environmentId, actor, header);
+  const reconcileDraft = useEffectEvent((result: Awaited<ReturnType<typeof resumeReview>>) => {
+    if (
+      ("clearNote" in result && result.clearNote) ||
+      (result.review !== undefined && draftDecisionChanged(review, result.review))
+    ) {
+      setNote("");
+    } else if ("draft" in result && result.draft !== undefined && !note) {
+      setNote(result.draft);
+    }
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconcile the previous command before reading a queue which may no longer contain it.
   useEffect(() => {
     if (!inspect || !session) return;
@@ -461,12 +556,12 @@ export function FactoryReview({
           options,
         );
         if (result._tag !== "Success") throw new Error("Review unavailable");
-        return result.value?.principal.actorId === actor ? result.value : null;
+        return reviewForActor(result.value, actor);
       },
     )
       .then((result) => {
         if (controller.signal.aborted) return;
-        if (result.status === "changed" && result.clearNote) setNote("");
+        reconcileDraft(result);
         setView((old) => {
           const changed =
             result.status === "changed" ||
@@ -485,7 +580,7 @@ export function FactoryReview({
         if (!controller.signal.aborted) setView((old) => ({ ...old, status: "failed" }));
       });
     return () => controller.abort();
-  }, [registry, environmentId, actor, key, opened, inspect, session, setNote]);
+  }, [registry, environmentId, actor, key, opened, inspect, session]);
   const open = async () => {
     if (prepared._tag !== "Some") return;
     const url = new URL("/workflows", prepared.value.httpBaseUrl);
@@ -509,8 +604,12 @@ export function FactoryReview({
         {gt`Request spend`} ·{" "}
         {operation?.spendUsd == null ? gt`Unknown` : requestCost.format(operation.spendUsd)}
       </Text>
-      {revision > 0 && (
-        <Text accessibilityRole="alert">{gt`This item changed. Review it again before deciding.`}</Text>
+      {view.status === "elsewhere" ? (
+        <Text accessibilityRole="alert">{gt`This decision was answered elsewhere.`}</Text>
+      ) : (
+        revision > 0 && (
+          <Text accessibilityRole="alert">{gt`This item changed. Review it again before deciding.`}</Text>
+        )
       )}
       {inspect &&
         (view.status === "sent" && view.saved ? (
@@ -537,9 +636,10 @@ export function FactoryReview({
             review={review}
             environmentId={environmentId}
             refresh={refresh}
-            replace={(next) => {
+            replace={(next, elsewhere) => {
               setView((old) => ({
                 ...old,
+                status: elsewhere ? "elsewhere" : "changed",
                 review: next,
                 revision: old.revision + 1,
                 generation: old.generation + 1,
