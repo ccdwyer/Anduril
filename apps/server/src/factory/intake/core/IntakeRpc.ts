@@ -5,6 +5,7 @@ import { repositoryDigest } from "./RepositorySetup.ts";
 import { movedLocalBase } from "../../execution/LocalDelivery.ts";
 import { boardComparisons, withComparisons } from "./BoardComparisons.ts";
 import {
+  featureAdvanceBusy,
   featureParentRecovery,
   rebuildOptions,
   requestRebuild,
@@ -45,6 +46,7 @@ import { waitingBuilders } from "../../distributed/BuilderChoice.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import { WorkflowExecutionBridge } from "../../workflows/WorkflowStarterPort.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
@@ -966,6 +968,13 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(
+        // Release SQLite between attempts so the scheduler can finish. Only a hold detected
+        // before any write may retry, with fresh eligibility and generation checks each time.
+        Effect.retry({
+          while: (error) => error === featureAdvanceBusy,
+          schedule: Schedule.spaced("50 millis"),
+          times: 40,
+        }),
         Effect.mapError((error) =>
           error._tag === "FactoryIntakeError"
             ? error

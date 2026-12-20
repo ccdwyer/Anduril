@@ -20,6 +20,7 @@ import {
   encodeVisibleAnswer,
   type FactoryExecutionGetCandidateManifestResult,
   type FactoryExecutionGetRunTraceResult,
+  type FactoryFeatureProgress,
   FactoryIntakeError,
   FactoryIntakeListWorkItemsResult,
   FactoryWorkItemOperation,
@@ -7048,6 +7049,9 @@ it.live("shows that nothing ran when a worker refuses a remote check's snapshot"
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+const offersTicketRebuild = (feature: FactoryFeatureProgress | undefined, id: string) =>
+  !!feature?.canRebuild && feature.tickets.some((t) => t.id === id && t.rebuilds?.includes(id));
+
 it.live.each(["feature", "feature-clash"] as const)(
   "integrates approved tickets after restart through production intake (%s)",
   (scenario, { task }) =>
@@ -7128,15 +7132,24 @@ it.live.each(["feature", "feature-clash"] as const)(
       const receipts = server.providerReceipts().map((r) => r.criterionId.split(":").at(-1));
       assert.deepStrictEqual(receipts.toSorted(), ["A", "B", "C"]);
       assert.isBelow(receipts.indexOf("A"), receipts.indexOf("B"));
-      const board = yield* client["factory.intake.listWorkItems"]({
+      const progress = yield* client["factory.intake.listWorkItems"]({
         projectId,
         includeOperations: true,
-      });
-      const progress = board.operations?.find(
-        (op) => op.workItemId === accepted.workItem.workItemId,
-      )?.feature;
+      }).pipe(
+        Effect.map(
+          (board) =>
+            board.operations?.find((op) => op.workItemId === accepted.workItem.workItemId)?.feature,
+        ),
+        Effect.repeat({
+          until: (feature) => scenario !== "feature-clash" || offersTicketRebuild(feature, "A"),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board has no stream for ticket rebuild offers.
+          schedule: Schedule.spaced("250 millis"),
+          times: 32,
+        }),
+      );
       assert.lengthOf(progress?.tickets ?? [], 3);
       if (scenario === "feature-clash") {
+        assert.isTrue(offersTicketRebuild(progress, "A"));
         assert.strictEqual(progress?.notice?.check, "Unique headings");
         assert.isDefined(progress);
         const correction = {
@@ -7873,6 +7886,7 @@ it.live.each(["feature-child", "feature-child-opinion"] as const)(
         Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)?.feature),
         Effect.repeat({
           until: (f) =>
+            offersTicketRebuild(f, "A") &&
             !!f?.tickets.some((t) => t.id === "A" && t.state === "failed") &&
             f.tickets.some((t) => t.id === "C" && t.state === "verified"),
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board has no change stream for child checks.
@@ -7881,6 +7895,7 @@ it.live.each(["feature-child", "feature-child-opinion"] as const)(
         }),
       );
       assert.isDefined(feature);
+      assert.isTrue(offersTicketRebuild(feature, "A"));
       const failed = feature.tickets.find((t) => t.id === "A");
       assert.strictEqual(failed?.state, "failed");
       assert.match(failed?.checks?.[0]?.expectation ?? "", /Continue.*reload/);
