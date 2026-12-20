@@ -30,6 +30,7 @@ import type {
 import { GitCommandError, GitManagerError } from "@t3tools/contracts";
 import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
 
+import { GitDirectoryWatch } from "./GitDirectoryWatch.ts";
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -1518,6 +1519,69 @@ describe("VcsStatusBroadcaster", () => {
       assert.equal(state.remoteStatusCalls, 2);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
+
+  it.effect(
+    "publishes status while registration is stalled and catches a checkout before ready",
+    () =>
+      Effect.gen(function* () {
+        const registered = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        const state = {
+          currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          headPath: "/repo/.git/HEAD",
+        };
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          const branches = yield* Queue.unbounded<string | null>();
+          const statuses = yield* Queue.unbounded<VcsStatusStreamEvent>();
+          yield* broadcaster.streamBranchStatus({ cwd: "/repo" }).pipe(
+            Stream.runForEach((event) => Queue.offer(branches, event.refName)),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(started);
+          assert.equal(yield* Queue.take(branches), "main");
+          yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+            Stream.runForEach((event) => Queue.offer(statuses, event)),
+            Effect.forkScoped,
+          );
+          const snapshot = yield* Queue.take(statuses);
+          assert.equal(applyGitStatusStreamEvent(null, snapshot)?.refName, "main");
+          state.currentLocalStatus = { ...state.currentLocalStatus, refName: "feature" };
+          yield* Deferred.succeed(registered, undefined);
+          assert.equal(yield* Queue.take(branches), "feature");
+          const update = yield* Queue.take(statuses);
+          assert.equal(update._tag, "localUpdated");
+          assert.equal(
+            applyGitStatusStreamEvent(applyGitStatusStreamEvent(null, snapshot), update)?.refName,
+            "feature",
+          );
+        }).pipe(
+          Effect.provide(
+            layerTestFor(state).pipe(
+              Layer.provide(
+                Layer.succeed(GitDirectoryWatch, {
+                  close: () => {},
+                  watch: (_fs, _dir, ready) =>
+                    Stream.never.pipe(
+                      Stream.onStart(
+                        Deferred.succeed(started, undefined).pipe(
+                          Effect.andThen(Deferred.await(registered)),
+                          Effect.andThen(Effect.sync(ready)),
+                        ),
+                      ),
+                    ),
+                }),
+              ),
+            ),
+          ),
+        );
+      }),
+  );
 
   it.effect("a terminal checkout publishes the new branch without waiting for a poll", () =>
     Effect.gen(function* () {

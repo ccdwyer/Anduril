@@ -915,7 +915,7 @@ export function CandidateReview({
         </span>
         {refreshButton}
       </div>
-      {!stale && verification?.status === "verified" && tryBuild}
+      {!merged && !stale && verification?.status === "verified" && tryBuild}
       {!!candidates.data?.projectChecks?.length && (
         <ProjectCheckResults
           key={candidate.candidateId}

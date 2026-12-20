@@ -14804,6 +14804,8 @@
   "bd9b4308f90f153b": "Uppdatera underlag",
   "22e52109cc5c0a55": " · Ogiltigförklarad",
   "31e83b96a3b07799": "Ingen observation registrerad.",
+  "3fec8407d59d72df": ["Kontrollen använder steg från ", ["names"], "."],
+  "2b80626e54790dcc": "Välj ett ärende att bygga om.",
   "49baa779b7aff137": "Läser in underlag…",
   "fb40ec84146a576a": "Inget verifieringsunderlag för det här steget än.",
   "737e9280e6a0b30a": "Ingen kontrollpunkt från tolken är tillgänglig än.",
@@ -27544,6 +27546,7 @@
   "95c92d59a436ca7b": "Använd bara text och knappar som läggs till i ärendena ovan eller som redan finns i appen.",
   "c0a5985a42b82f25": "Välj en annan kontroll än de som används för enskilda ärenden.",
   "5dec82e3355e613f": "Använd den här kontrollen för hela funktionen",
+  "cf6778e198428223": ["Slutför kontrollen för ärende ", ["number"], "."],
   "75c44f5680c340ef": "Be en ägare att aktivera byggen.",
   "4c1320a5dd972980": ["Be en ägare att granska ", ["names"], " i projektinställningarna."],
   "3b62592fdbacf701": [
@@ -27576,6 +27579,7 @@
   "9634654c2b2f5c02": "Meddelande till byggaren (valfritt)",
   "4fab293610df0de3": "Det här ärendet och alla ärenden som är beroende av det byggs om. Avgifter kan tillkomma.",
   "ba0ebd4687c81d47": "Bekräfta ombyggnad",
+  "389e188540722347": "Varje ärende klarade kontrollen för sig, men ändringarna fungerar ännu inte tillsammans.",
   "8077d6efcae6cf94": "Läser in ärenden",
   "17559582c055e161": ["Kontrollerar inställningarna för ", ["platform"], "…"],
   "bb215c80fbdace18": [
