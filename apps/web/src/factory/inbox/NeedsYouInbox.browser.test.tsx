@@ -268,6 +268,8 @@ it("names a blocked build in the board's words, and is empty only when every req
     item: gated.item,
     operation: {
       ...gated.operation,
+      runId: "gate-run",
+      run: "waiting_approval",
       pendingApprovals: 1,
       approver: "alice",
       needsYou: {
@@ -289,8 +291,14 @@ it("names a blocked build in the board's words, and is empty only when every req
       })),
     }),
   );
+  const unknown = waiting("unknown", ProjectId.make("alpha"), t0 + 3, "amy");
+  unknown.operation = {
+    ...unknown.operation,
+    intake: "dispatched",
+    needsYou: status("unknown", "operator"),
+  };
   const lists: Record<string, { item: unknown; operation: unknown }[]> = {
-    eve: [failed, android, gate],
+    eve: [failed, android, gate, unknown],
     fay: quiet(3, "few"),
     gil: quiet(201, "full"),
     hal: [],
@@ -339,6 +347,11 @@ it("names a blocked build in the board's words, and is empty only when every req
     .poll(() => gateRow.element().textContent, { timeout: 10_000 })
     .toContain("Waiting on Gate approver: Dave, Zed");
   expect(gateRow.element().textContent).not.toMatch(/alice|gone/);
+  await expect.element(gateRow.getByText("Approval requested")).toBeVisible();
+  expect(gateRow.element().textContent).not.toContain("Status unavailable");
+  await expect
+    .element(inboxes.nth(0).getByTestId("needs-you-unknown").getByText("Status unavailable"))
+    .toBeVisible();
   await expect.poll(() => inboxes.all().length).toBe(3);
   const empty = "No open alerts.";
   await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();
