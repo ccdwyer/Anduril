@@ -5138,6 +5138,7 @@
   "aa21f580745cd562": "Bundle-ID",
   "745c0021e4e1d9c4": ["Build-Befehl für ", ["platform"]],
   "9e8b53a6516cb021": ["Verifizierung für ", ["platform"], " deaktivieren"],
+  "260371474e14c68a": "Beim Erstellen einer iPhone-App hat Xcode vollen Zugriff auf alle Dateien und Netzwerkverbindungen, die das ausführende Konto auf diesem Mac nutzen kann. Erstelle nur Projekte, deren Code und Entwicklern du vertraust, oder verwende einen Computer ohne private Daten.",
   "239fb5a7794138cf": ["Einstellungen der Verifizierung für ", ["platform"], " ändern"],
   "2b33fbdee40824e8": "Braucht dich",
   "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
