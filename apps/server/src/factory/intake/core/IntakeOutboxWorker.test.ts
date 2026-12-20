@@ -66,7 +66,90 @@ const makeItem = (incidentKey: string, observedAtMs: number, projectId = PROJECT
   observedAtMs,
 });
 
+const recoveryStore = IntakeStore.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+const seedRunningBuilds = Effect.fnUntraced(function* (
+  builds: ReadonlyArray<readonly [runId: string, projectId: string, createdAt: number]>,
+) {
+  yield* runIntakeMigrations();
+  yield* runWorkflowCompositionMigrations();
+  yield* runInterpreterMigrations();
+  yield* runFactoryExecutionMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  const store = yield* IntakeStorePort;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT)`;
+  const enqueue = (id: string, n: number) =>
+    store.ingestBatchAtomic({
+      projectId: ProjectId.make(id),
+      pluginName: "bugsnag",
+      nowMs: n,
+      items: [makeItem(String(n), n, ProjectId.make(id))],
+    });
+  for (const [runId, projectId, createdAt] of builds) {
+    yield* enqueue(projectId, createdAt);
+    const [row] = yield* store.claimPendingOutbox({ nowMs: createdAt + 1, limit: 1 });
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      SELECT ${runId},workflow_name,workflow_version,idempotency_key,project_id,'pending',claimed_at_ms
+      FROM factory_intake_outbox WHERE work_item_id=${row!.workItemId}`;
+  }
+  yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,interpreted_run_id,status,created_at_ms,updated_at_ms)
+    SELECT run_id,project_id,run_id,run_id,run_id,'running',started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+    definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+    SELECT run_id,project_id,workflow_name,version,${"a".repeat(64)},'{}','["build"]','{}','{}',run_id,'running','build','[]','{}',started_at_ms,started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
+    request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+    SELECT run_id,run_id,'build','build',run_id||':build','codex','m','dispatched',project_id,run_id,'digest',run_id,run_id,started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO orchestration_v2_projection_runs SELECT turn_id,thread_id,'running','{}',NULL FROM factory_dispatch_outbox`;
+  return { sql, store, enqueue };
+});
+
 describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
+  it.effect("waits for a younger recovered build before collecting an older stale result", () =>
+    Effect.gen(function* () {
+      const { sql, store, enqueue } = yield* seedRunningBuilds([
+        ["old", "a", 1],
+        ["young", "a", 59_003],
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:00:00.100Z' WHERE run_id='old'`;
+      yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=100 WHERE dispatch_id='old'`;
+      yield* enqueue("other", 60_005);
+      const claim = (nowMs: number) =>
+        store.claimPendingOutbox({ nowMs, limit: 1, orphanedBeforeMs: 60_006 });
+      assert.strictEqual((yield* claim(60_007))[0]?.projectId, ProjectId.make("other"));
+      assert.isEmpty(yield* claim(60_008));
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:01:00.009Z' WHERE run_id='young'`;
+      assert.strictEqual((yield* claim(60_010))[0]?.createdAtMs, 1);
+    }).pipe(Effect.provide(recoveryStore)),
+  );
+
+  it.effect("restores priority after a crash between claiming and reading a finished result", () =>
+    Effect.gen(function* () {
+      const { sql, store, enqueue } = yield* seedRunningBuilds([["old", "a", 1]]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:00:00.100Z'`;
+      yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=100`;
+      yield* enqueue("a", 3);
+      const claim = (nowMs: number, boot: number) =>
+        store.claimPendingOutbox({ nowMs, limit: 1, orphanedBeforeMs: boot });
+      const [first] = yield* claim(101, 50);
+      assert.strictEqual(first?.createdAtMs, 1);
+      const expired = yield* IntakeStore.readBuildOccupancy(sql, new Map(), 102, 101);
+      assert.isEmpty(expired.collectable, "an expired post-turn claim loses priority");
+      const [recovered] = yield* claim(103, 102);
+      assert.strictEqual(recovered?.outboxId, first!.outboxId);
+      yield* store.markOutboxFailed!({
+        outboxId: first!.outboxId,
+        expectedClaimedAtMs: 103,
+        nowMs: 104,
+        message: "Still unconfirmed.",
+      });
+      assert.strictEqual((yield* claim(106, 105))[0]?.createdAtMs, 3);
+    }).pipe(Effect.provide(recoveryStore)),
+  );
+
   it.effect.each([
     { turn: "original", outcome: "completed" },
     { turn: "original", outcome: "interrupted" },
@@ -82,35 +165,12 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
     ({ turn, outcome }) => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       return Effect.gen(function* () {
-        yield* runIntakeMigrations();
-        yield* runWorkflowCompositionMigrations();
-        yield* runInterpreterMigrations();
-        yield* runFactoryExecutionMigrations();
-        const sql = yield* SqlClient.SqlClient;
-        const store = yield* IntakeStorePort;
+        const { sql, store, enqueue } = yield* seedRunningBuilds([
+          ["a", "a", 1],
+          ["b", "b", 1],
+          ["c", "c", 1],
+        ]);
         const worker = yield* IntakeOutboxWorker;
-        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
-        yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT)`;
-        const enqueue = (id: string, n: number) =>
-          store.ingestBatchAtomic({
-            projectId: ProjectId.make(id),
-            pluginName: "bugsnag",
-            nowMs: n,
-            items: [makeItem(String(n), n, ProjectId.make(id))],
-          });
-        for (const id of ["a", "b", "c"]) yield* enqueue(id, 1);
-        yield* store.claimPendingOutbox({ nowMs: 2, limit: 3 });
-        yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
-        SELECT project_id,workflow_name,workflow_version,idempotency_key,project_id,'pending',2 FROM factory_intake_outbox`;
-        yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,interpreted_run_id,status,created_at_ms,updated_at_ms)
-        SELECT project_id,project_id,run_id,run_id,run_id,'running',2,2 FROM factory_workflow_starter_runs`;
-        yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
-        definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
-        SELECT run_id,project_id,workflow_name,version,${"a".repeat(64)},'{}','["build"]','{}','{}',run_id,'running','build','[]','{}',2,2,2 FROM factory_workflow_starter_runs`;
-        yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
-        request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
-        SELECT run_id,run_id,'build','build',run_id||':build','codex','m','dispatched',project_id,run_id,'digest',run_id,run_id,2,2 FROM factory_workflow_starter_runs`;
-        yield* sql`INSERT INTO orchestration_v2_projection_runs SELECT turn_id,thread_id,'running','{}',NULL FROM factory_dispatch_outbox`;
         for (let n = 3; n < 60; n++) yield* enqueue("a", n);
         yield* enqueue("d", 60);
         const drain = (nowMs: number) =>

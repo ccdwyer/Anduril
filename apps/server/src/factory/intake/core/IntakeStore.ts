@@ -315,27 +315,32 @@ const validateBatchItem = (
   return null;
 };
 
+const matchesNodeAttempt = (sql: SqlClient.SqlClient) => sql`
+  x.correlation_id=c.correlation_id AND x.project_id=c.project_id AND x.request_id=c.request_id
+    AND x.node_id=r.current_node_id AND x.input_digest IS NOT NULL
+    AND x.attempt_id IN (r.run_id||':'||x.node_id, r.run_id||':'||x.node_id||':repair')`;
+
 // A schema correction runs in the original thread after its first answer settled.
 // Only the correction can still be outstanding once both attempts exist.
 const currentDispatchId = (sql: SqlClient.SqlClient) => sql`(
-  SELECT x.dispatch_id FROM factory_dispatch_outbox x
-  WHERE x.correlation_id=c.correlation_id AND x.project_id=c.project_id AND x.request_id=c.request_id
-    AND x.node_id=r.current_node_id AND x.input_digest IS NOT NULL
-    AND x.attempt_id IN (r.run_id||':'||x.node_id, r.run_id||':'||x.node_id||':repair')
+  SELECT x.dispatch_id FROM factory_dispatch_outbox x WHERE ${matchesNodeAttempt(sql)}
   ORDER BY x.attempt_id DESC LIMIT 1)`;
 
 const nodeDispatch = (
   sql: SqlClient.SqlClient,
   purpose: "budget" | "reclaim" | "retry" = "budget",
 ) => {
-  // A cap never prevents reading an existing receipt, including a failed turn. A stale
-  // claim also gets one lookup of a lost acceptance. Only live or successful turns keep retrying.
+  // A reserved correction must not hide an accepted answer from receipt readback.
+  // The dispatcher checks the cap again before launching any new turn.
+  if (purpose === "budget") {
+    return sql`EXISTS (SELECT 1 FROM factory_dispatch_outbox x
+      WHERE ${matchesNodeAttempt(sql)} AND x.turn_id IS NOT NULL)`;
+  }
+  // A stale claim gets one lookup of a lost acceptance. Only live or successful turns keep retrying.
   const eligible =
-    purpose === "budget"
-      ? sql`d.turn_id IS NOT NULL`
-      : purpose === "reclaim"
-        ? sql`d.turn_id IS NOT NULL OR (d.status='reserved' AND d.settled_at_ms IS NULL)`
-        : sql`d.turn_id IS NOT NULL AND d.status IN ('dispatched','completed')`;
+    purpose === "reclaim"
+      ? sql`d.turn_id IS NOT NULL OR (d.status='reserved' AND d.settled_at_ms IS NULL)`
+      : sql`d.turn_id IS NOT NULL AND d.status IN ('dispatched','completed')`;
   return sql`EXISTS (SELECT 1 FROM factory_dispatch_outbox d
     WHERE d.dispatch_id=${currentDispatchId(sql)} AND (${eligible}))`;
 };
@@ -603,6 +608,9 @@ export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
       AND (SELECT action FROM factory_intake_settlements WHERE outbox_id=o.outbox_id
         ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
     ORDER BY o.created_at_ms,o.outbox_id`;
+    // Collection can advance to a paid step. Resolve live owners first, even when
+    // a younger request started while an older result was on hold.
+    const waiting: Array<{ row: (typeof claims)[number]; ended: number | null }> = [];
     for (const row of claims) {
       if (active.get(row.project) === row.item) continue;
       const { dispatchId } = row;
@@ -613,22 +621,29 @@ export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
       if (row.outstanding && state?.live) {
         running.add(row.item);
         if (row.claimed <= cutoffMs && !active.has(row.project)) reclaimable.push(row.item);
-      } else if (
-        state?.ended != null &&
-        row.claimed < state.ended &&
-        state.ended <= (nowMs ?? Infinity)
-      ) {
-        // The builder is free, but the first claim after the turn ended must collect its
-        // result before a younger request. An unsuccessful read consumes this priority.
+        if (!projects.has(row.project)) projects.set(row.project, row.item);
+      } else {
+        waiting.push({ row, ended: state?.ended ?? null });
+      }
+    }
+    for (const { row, ended } of waiting) {
+      if (projects.has(row.project)) continue;
+      // A fresh claim abandoned before its read has no recorded error. A failed
+      // read or an expired post-turn claim consumes that recovery priority.
+      if (ended != null && (row.claimed < ended || row.unstarted) && ended <= (nowMs ?? Infinity)) {
         const stale = row.claimed <= cutoffMs;
         // A message-only reservation still needs the normal lost-acceptance lookup.
         // Give it priority at expiry without accelerating a possible launch.
-        if ((row.turnId != null || stale) && !projects.has(row.project)) collectable.push(row.item);
+        if (row.turnId != null || stale) collectable.push(row.item);
         if (stale) continue;
-      } else if (!row.unstarted || row.turnId != null || (dispatchId !== null && !row.outstanding))
+      } else if (
+        !row.unstarted ||
+        row.turnId != null ||
+        (row.dispatchId !== null && !row.outstanding)
+      )
         continue;
       // A crash before launch preserves FIFO only until the original claim is eligible again.
-      if (!projects.has(row.project)) projects.set(row.project, row.item);
+      projects.set(row.project, row.item);
     }
     return { projects, running, reclaimable, collectable };
   },
