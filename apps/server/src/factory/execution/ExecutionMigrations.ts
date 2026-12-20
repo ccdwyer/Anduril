@@ -708,6 +708,12 @@ const FACTORY_EXECUTION_MIGRATIONS = {
     yield* sql`CREATE INDEX factory_execution_correlations_by_outer_run
       ON factory_execution_correlations(outer_run_id, project_id)`;
   }),
+  "39_PendingComparisons": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE INDEX factory_execution_pending_comparisons
+      ON factory_execution_correlations(correlation_id)
+      WHERE status NOT IN ('cancelled','failed','timed_out','budget_exceeded','superseded','merged')`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);
