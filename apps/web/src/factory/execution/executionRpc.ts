@@ -34,6 +34,12 @@ export const factoryExecutionEnvironment = {
           })
         : undefined,
   }),
+  // A stopped run may never have produced a manifest. Keep its evidence readable without polling forever.
+  getStoppedCandidate: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:factory:stopped-manifest",
+    tag: FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
+    staleTimeMs: 0,
+  }),
   getCandidateManifest: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:factory:execution-manifest",
     tag: FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,

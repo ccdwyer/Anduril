@@ -4138,6 +4138,8 @@
   "91e69502a75fbacd": "Confirmed by you",
   "6514f1f5b7ccf92e": "Check the verifier setup.",
   "addfc0de9c340c7c": "Preview access could not be confirmed. Links are hidden.",
+  "6109d421fa9f94cd": "Earlier version, replaced",
+  "ea9544ec1d43a6b8": "Could not load the build details. Try again.",
   "7d2c050f8ad4d07e": "Verified previews",
   "7e4cf6538aa2cf20": "Previews",
   "64b0fa2abea9528f": "Refresh previews",
@@ -10079,6 +10081,7 @@
   "95f022c48452dc26": "Unknown IndexedDB remove error",
   "209af684ae725118": "Unknown IndexedDB cursor error",
   "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
+  "15ca9f474b2c7e9e": "View retry options",
   "fc37d0dc21caa8aa": [
     "Settled ",
     [

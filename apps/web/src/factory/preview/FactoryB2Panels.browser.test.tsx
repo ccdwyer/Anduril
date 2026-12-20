@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { FactoryB2Slot } from "../b2/FactoryB2Slot";
 import { FactoryB2Panels } from "./FactoryB2Panels";
@@ -48,9 +48,11 @@ const fixture = vi.hoisted(() => ({
   actorError: null as string | null,
   correlation: null as unknown,
   candidate: null as unknown,
+  pollingManifest: vi.fn(() => "candidate"),
   loadReport: vi.fn(() => "report"),
   reportError: null as string | null,
   correlationError: null as string | null,
+  correlationFailure: null as unknown,
   error: null as string | null,
   refresh: vi.fn(),
   grant: vi.fn(),
@@ -110,7 +112,8 @@ vi.mock(import("../execution/executionRpc"), async (original) => {
         permissionAtom: () => allowed,
       },
       getCorrelation: (() => "correlation") as never,
-      getCandidateManifest: (() => "candidate") as never,
+      getCandidateManifest: fixture.pollingManifest as never,
+      getStoppedCandidate: (() => "candidate") as never,
     },
   };
 });
@@ -190,7 +193,12 @@ vi.mock(import("../../state/query"), async (original) => ({
                             ? fixture.board
                             : null,
     isSuccess: true,
-    failure: query === "snapshots" ? fixture.snapshotFailure : null,
+    failure:
+      query === "snapshots"
+        ? fixture.snapshotFailure
+        : query === "correlation"
+          ? fixture.correlationFailure
+          : null,
     error:
       query === "snapshots"
         ? fixture.snapshotError
@@ -224,6 +232,110 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
 
     expect(screen.container.querySelector('[data-testid="factory-b2-panels"]')).toBeNull();
     expect(typeof publishFactoryPreview).toBe("function");
+  });
+
+  it("rereads proof and decisions when verification finishes with review closed", async () => {
+    const requestId = FactoryRequestId.make("request:live");
+    const projectId = ProjectId.make("project");
+    const runId = FactoryRunId.make("run:live");
+    const scope = { requestId, projectId, correlationId: "live" };
+    const panel = () => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={requestId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={null}
+        reviewOpen={false}
+      />
+    );
+    fixture.correlation = {
+      correlation: { ...scope, interpretedRunId: runId, status: "waiting_approval" },
+    };
+    fixture.decisions = {
+      decisions: [
+        {
+          requestId,
+          project: projectId,
+          decisionId: `gate:${runId}:review:release`,
+          stepId: "step:review",
+          state: "open",
+          title: "Review this build for delivery?",
+          owner: "owner",
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: [],
+          alternativesConsidered: [],
+        },
+      ],
+    };
+    const manifest = { ...scope, runId, candidateId: "current", status: "committed" };
+    fixture.candidate = { manifest, verification: { status: "running" } };
+    fixture.pollingManifest.mockClear();
+    try {
+      await using screen = await render(panel());
+      expect(fixture.pollingManifest).toHaveBeenCalledWith({
+        environmentId: "env",
+        input: { correlationId: "live" },
+      });
+      expect(screen.container.textContent).not.toContain("Review this build for delivery?");
+      fixture.refresh.mockClear();
+      fixture.candidate = { manifest, verification: { status: "verified" } };
+      await screen.rerender(panel());
+      for (const query of ["artifacts", "decisions", "report"]) {
+        expect(fixture.refresh).toHaveBeenCalledWith(query);
+      }
+      expect(screen.container.textContent).toContain("Review this build for delivery?");
+    } finally {
+      fixture.candidate = null;
+      fixture.correlation = null;
+      fixture.decisions = null;
+    }
+  });
+
+  it("refreshes on reconnect and limits temporary lookup failures to thirty seconds", async () => {
+    using _clock = fakeTimers({ now: 10_000 });
+    const refreshProgress = vi.fn();
+    const panel = (offline: boolean) => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={FactoryRequestId.make("request:recover")}
+        projectId={ProjectId.make("project")}
+        activeThreadId={ThreadId.make("thread:recover")}
+        composerConnection={null}
+        reviewOpen
+        offline={offline}
+        refreshProgress={refreshProgress}
+      />
+    );
+    fixture.correlationError = "Service unavailable";
+    fixture.correlationFailure = {
+      _tag: "RemoteEnvironmentAuthUndeclaredStatusError",
+      status: 503,
+    };
+    try {
+      await using screen = await render(panel(true));
+      fixture.refresh.mockClear();
+      await screen.rerender(panel(false));
+      expect(refreshProgress).toHaveBeenCalledOnce();
+      expect(fixture.refresh).toHaveBeenCalledWith("correlation");
+      expect(screen.container.textContent).toContain("Waiting for a build");
+      expect(screen.container.textContent).not.toContain("Service unavailable");
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.container.querySelector("details")?.textContent).toContain(
+        "Service unavailable",
+      );
+      expect(screen.container.textContent).toContain("Could not load the build details");
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fixture.refresh).not.toHaveBeenCalled();
+      fixture.correlationFailure = null;
+      fixture.correlationError = "Permission denied on ticket 503";
+      await screen.rerender(panel(false));
+      expect(screen.container.querySelector("details")?.textContent).toContain("Permission denied");
+    } finally {
+      fixture.correlationError = null;
+      fixture.correlationFailure = null;
+    }
   });
 
   it("opens the current run's report before it has proof, even with a prior preview", async () => {
@@ -1109,18 +1221,113 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         },
       ],
     };
+    using _replacementClock = fakeTimers({ now: 10_000 });
     const interval = vi.spyOn(window, "setInterval");
+    const clear = vi.spyOn(window, "clearInterval");
     try {
       await screen.rerender(panel());
-      const poll = interval.mock.calls.find(([, ms]) => ms === 5000)?.[0];
+      await expect.element(screen.getByText("Earlier version, replaced")).toBeVisible();
+      expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
+      fixture.candidate = null;
+      fixture.correlation = {
+        correlation: { ...identity, interpretedRunId: "next", status: "running" },
+      };
+      await screen.rerender(<FactoryB2Panels {...panel().props} progress="revising" />);
+      expect(approve.query()).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(35_000));
+      expect(screen.container.textContent).toContain("Waiting for a build");
+      expect(screen.container.textContent).not.toContain("Could not load the build details");
+      const timerIndex = interval.mock.calls.findIndex(([, ms]) => ms === 5000);
+      const poll = interval.mock.calls[timerIndex]?.[0];
+      const timer = interval.mock.results[timerIndex]?.value;
+      expect(clear).not.toHaveBeenCalledWith(timer);
       expect(typeof poll).toBe("function");
       fixture.refresh.mockClear();
       if (typeof poll === "function") poll();
       expect(fixture.refresh).toHaveBeenCalledWith("candidate");
       expect(fixture.refresh).toHaveBeenCalledWith("correlation");
       expect(fixture.refresh).toHaveBeenCalledWith("decisions");
+      await screen.rerender(<FactoryB2Panels {...panel().props} progress="resuming" />);
+      await act(() => vi.advanceTimersByTimeAsync(40_000));
+      expect(screen.container.textContent).toContain("Picking up where it left off");
+      expect(screen.container.textContent).not.toContain("Could not load the build details");
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(fixture.refresh).toHaveBeenCalledWith("candidate");
+      await screen.rerender(panel(requestId, projectId, runId, false));
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fixture.refresh).not.toHaveBeenCalled();
+      fixture.correlation = {
+        correlation: { ...identity, interpretedRunId: "next", status: "failed" },
+      };
+      await screen.rerender(<FactoryB2Panels {...panel().props} progress="revising" />);
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fixture.refresh).not.toHaveBeenCalled();
+      const next = FactoryRunId.make("next");
+      const nextId = "gate:next:review:release";
+      const old = { ...initialDecisions.decisions[0], state: "closed", sentBackNote: "Try again" };
+      fixture.correlation = {
+        correlation: {
+          ...identity,
+          interpretedRunId: next,
+          intentRevision: 2,
+          status: "waiting_approval",
+        },
+      };
+      fixture.candidate = candidate;
+      await screen.rerender(panel(requestId, projectId, next));
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(screen.container.textContent).toContain("Could not load the build details");
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(fixture.refresh).toHaveBeenCalledWith("candidate");
+      fixture.candidate = {
+        ...candidate,
+        manifest: { ...candidate.manifest, runId: next, candidateId: "next-candidate" },
+      };
+      const passed = report(true, "current");
+      fixture.report = {
+        ...passed,
+        acceptance: { ...passed.acceptance, runId: next },
+        verdicts: passed.verdicts.map((v) => ({ ...v, runId: next })),
+      };
+      fixture.artifacts = { artifacts: [{ ...capture, runId: next }] };
+      const earlierGate = {
+        ...initialDecisions.decisions[0],
+        state: "closed",
+        decisionId: "gate:next:review:earlier",
+        runId: next,
+      };
+      fixture.decisions = { decisions: [old, earlierGate] };
+      await screen.rerender(panel(requestId, projectId, next));
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(screen.container.textContent).toContain("Could not load the build details");
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(fixture.refresh).toHaveBeenCalledWith("decisions");
+      fixture.decisions = {
+        decisions: [old, { ...initialDecisions.decisions[0], decisionId: nextId, runId: next }],
+      };
+      await screen.rerender(panel(requestId, projectId, next));
+      await expect.element(screen.getByTestId(`decision-approve-button-${nextId}`)).toBeVisible();
+      expect(clear).toHaveBeenCalledWith(timer);
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fixture.refresh).not.toHaveBeenCalled();
+      expect(approve.query()).toBeNull();
+      fixture.decisions = {
+        decisions: [{ ...initialDecisions.decisions[0], decisionId: "dec:ship", runId: next }],
+      };
+      await screen.rerender(panel(requestId, projectId, next));
+      await userEvent.click(screen.getByRole("button", { name: "OpenReview" }));
+      await expect.element(screen.getByTestId("decision-approve-button-dec:ship")).toBeVisible();
     } finally {
+      fixture.report = report(true, "current");
+      fixture.artifacts = { artifacts: [capture] };
       interval.mockRestore();
+      clear.mockRestore();
       fixture.correlation = initialCorrelation;
       fixture.decisions = initialDecisions;
     }

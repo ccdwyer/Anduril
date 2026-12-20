@@ -88,9 +88,12 @@ describe("Factory ticket classification", () => {
         status,
         localDelivery,
         mergeCommitSha: status === "merged" ? "sha" : null,
+        mergeMethod: "squash" as const,
       };
       expect(requestProgress(op, receipt)).toBe(expected);
-      expect(requestProgress(op, { ...receipt, interpretedRunId: "old" })).toBe("approval");
+      expect(requestProgress(op, { ...receipt, interpretedRunId: "old" })).toBe(
+        status === "pr_opened" ? "pullRequest" : "syncing",
+      );
       expect(
         requestProgress(
           ticket({ execution: status, ...(localDelivery ? { deliveryKind: "local" } : {}) })
@@ -146,10 +149,93 @@ describe("Factory ticket classification", () => {
     const op = ticket(added).operation;
     expect(requestProgress(op, receipt, false)).toBe("added");
     expect(requestProgress(op, receipt, true)).toBe("undone");
-    expect(requestProgress(op, { ...receipt, interpretedRunId: "older" }, true)).toBe("added");
+    expect(requestProgress(op, { ...receipt, interpretedRunId: "older" }, true)).toBe("syncing");
     const undone = ticket({ ...added, deliveryUndone: true }).operation;
     expect(requestProgress(undone)).toBe("undone");
     expect(requestProgress(undone, receipt)).toBe("undone");
+  });
+  it("only stops a building ticket for the same request and run", () => {
+    const op = ticket({ run: "running", verification: null, pendingApprovals: 0 }).operation;
+    const failed = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "run",
+      status: "failed" as const,
+      mergeCommitSha: null,
+    };
+    expect(requestProgress(op, failed)).toBe("stopped");
+    expect(requestProgress(op, { ...failed, interpretedRunId: "older" })).toBe("syncing");
+    expect(requestProgress(op, { ...failed, requestId: "other" })).toBe("building");
+    expect(requestProgress(op, { ...failed, projectId: "other" })).toBe("building");
+  });
+  it.each([
+    ["pr_ci_failed", "verified", "blocked"],
+    ["pr_changes_requested", "verified", "blocked"],
+    ["pr_conflict", "verified", "blocked"],
+    ["pr_closed", "verified", "blocked"],
+    ["pr_blocked", "verified", "blocked"],
+    ["pr_opened", "superseded", "blocked"],
+    ["pr_pending_checks", "verified", "pullRequest"],
+    ["pr_pending_review", "verified", "pullRequest"],
+  ] as const)(
+    "keeps %s (%s) ahead of a generic PR receipt",
+    (execution, verification, expected) => {
+      const op = ticket({ execution, verification, pendingApprovals: 0 }).operation;
+      expect(
+        requestProgress(op, {
+          projectId: "alpha",
+          requestId: "root",
+          interpretedRunId: "run",
+          status: "pr_opened",
+          mergeCommitSha: null,
+        }),
+      ).toBe(expected);
+    },
+  );
+  it("reconciles either direction of a stopped run mismatch without losing GitHub warnings", () => {
+    const failed = ticket({ run: "failed", execution: "failed" }).operation;
+    const run = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "next",
+      status: "waiting_approval",
+      mergeCommitSha: null,
+    };
+    expect(requestProgress(failed, run)).toBe("syncing");
+    expect(requestProgress(ticket({}).operation, { ...run, status: "failed" })).toBe("syncing");
+    expect(requestProgress(failed, { ...run, pendingDelivery: "create" })).toBe("unconfirmed");
+    expect(requestProgress(failed, { ...run, status: "pr_opened" })).toBe("pullRequest");
+  });
+  it("puts unresolved delivery and open PRs ahead of a stopped workflow", () => {
+    const op = ticket({ run: "cancelled", execution: "failed" }).operation;
+    const failed = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "run",
+      status: "failed",
+      mergeCommitSha: null,
+    };
+    expect(requestProgress(op, { ...failed, pendingDelivery: "merge" })).toBe("unconfirmed");
+    expect(requestProgress(op, { ...failed, status: "remote_unknown_parked" })).toBe("unconfirmed");
+    expect(
+      requestProgress(op, {
+        ...failed,
+        status: "merged",
+        mergeCommitSha: "sha",
+        mergeMethod: null,
+      }),
+    ).toBe("unconfirmed");
+    expect(requestProgress(op, { ...failed, status: "merged", mergeMethod: "squash" })).toBe(
+      "unconfirmed",
+    );
+    expect(requestProgress(op, { ...failed, status: "pr_opened" })).toBe("pullRequest");
+    expect(
+      requestProgress(ticket({ execution: "pr_opened", run: "failed" }).operation, failed),
+    ).toBe("pullRequest");
+    expect(requestProgress(ticket({ execution: "remote_unknown_parked" }).operation, failed)).toBe(
+      "unconfirmed",
+    );
+    expect(requestProgress(op, { ...failed, prNumber: 8 })).toBe("unconfirmed");
   });
   it("ignores the closed run while the corrected request is queued", () => {
     const op = ticket({

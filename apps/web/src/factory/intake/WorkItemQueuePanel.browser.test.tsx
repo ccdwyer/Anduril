@@ -271,6 +271,11 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
 
     await expect.element(screen.getByTestId("work-item-count")).toHaveTextContent("3");
     expect(screen.getByTestId("work-item-wi:manual").element().textContent).toContain("wi:manual");
+    const details = screen
+      .getByTestId("work-item-wi:manual")
+      .element()
+      .querySelector("details:not([open])");
+    expect(details?.textContent).toContain("pm-push-7");
     await expect
       .element(screen.getByTestId("work-item-occurrences-wi:bugsnag"))
       .toHaveTextContent("×4");

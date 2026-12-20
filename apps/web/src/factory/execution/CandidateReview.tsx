@@ -1,5 +1,5 @@
 import { requestProgressText } from "@t3tools/shared/factoryInbox";
-import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
+import { missingMergeDetails, type RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -58,6 +58,7 @@ interface CandidateReviewProps {
   visibleDecisions?: DecisionRecordDrawerProps["decisions"];
   evidence: ReactNode;
   tryBuild?: ReactNode;
+  readOnly: boolean;
   building: boolean;
   progress?: RequestProgress;
   canOpen: boolean;
@@ -81,18 +82,6 @@ interface CandidateReviewProps {
   proofRefreshing: boolean;
 }
 
-function missingMergeDetails(
-  record: Pick<
-    FactoryExecutionCorrelationView,
-    "status" | "mergeCommitSha" | "mergeMethod" | "localDelivery"
-  >,
-) {
-  return (
-    record.status === "merged" &&
-    (!record.mergeCommitSha?.trim() || (!record.mergeMethod && !record.localDelivery))
-  );
-}
-
 export function CandidateReview({
   environmentId,
   projectId,
@@ -102,6 +91,7 @@ export function CandidateReview({
   evidence,
   tryBuild,
   building,
+  readOnly,
   progress,
   canOpen,
   canDeliverFor,
@@ -191,13 +181,11 @@ export function CandidateReview({
     (pm && memberDisplayName(pm)) ??
     (pm?.roles?.includes("owner") ? gt`Project owner` : gt`Project manager`);
   const matches = run?.requestId === requestId && run.projectId === projectId;
+  const manifest = readOnly
+    ? factoryExecutionEnvironment.getStoppedCandidate
+    : factoryExecutionEnvironment.getCandidateManifest;
   const candidates = useEnvironmentQuery(
-    matches
-      ? factoryExecutionEnvironment.getCandidateManifest({
-          environmentId,
-          input: { correlationId: run.correlationId },
-        })
-      : null,
+    matches ? manifest({ environmentId, input: { correlationId: run.correlationId } }) : null,
   );
   const candidate = candidates.data?.manifest;
   const [activity, setActivity] = useState<"busy" | "checking" | null>(null);
@@ -254,14 +242,21 @@ export function CandidateReview({
   const unconfirmed =
     matches &&
     !runs.error &&
-    (run.pendingDelivery || run.status === "remote_unknown_parked" || missingMergeDetails(run)) ? (
+    (progress === "unconfirmed" ||
+      run.pendingDelivery ||
+      run.status === "remote_unknown_parked" ||
+      missingMergeDetails(run)) ? (
       <p>
         <strong>GitHub · {gt`Remote outcome unconfirmed`}</strong>{" "}
         {gt`Confirm the remote branch and pull request state before retrying delivery.`}
       </p>
     ) : null;
   const stoppedNotice =
-    stopped && run ? (
+    stopped &&
+    run &&
+    progress !== "stopped" &&
+    progress !== "unconfirmed" &&
+    progress !== "pullRequest" ? (
       <div role="status">
         <strong>{stopped}</strong> · {gt`Owner`} · <bdi>{pmName}</bdi>
         <p>
@@ -297,7 +292,7 @@ export function CandidateReview({
               <div>
                 {unconfirmed}
                 {gt`Owner`} · <bdi>{pmName}</bdi>
-                {candidates.error ? <p>{candidates.error}</p> : null}
+                {candidates.error ? <TechnicalDetails>{candidates.error}</TechnicalDetails> : null}
               </div>
             ) : progress === "queued" ? (
               gt`Queued`
@@ -313,8 +308,13 @@ export function CandidateReview({
               gt`See the request for its outcome.`
             ) : building ? (
               gt`The build is still running. Check results will appear here when they are ready.`
+            ) : candidates.error ? (
+              <>
+                <span>{gt`Could not load the build details. Try again.`}</span>
+                <TechnicalDetails>{candidates.error}</TechnicalDetails>
+              </>
             ) : (
-              (runs.error ?? candidates.error ?? gt`Waiting for a build for this request.`)
+              (runs.error ?? gt`Waiting for a build for this request.`)
             ))}
         </div>
         {evidence}
@@ -535,6 +535,7 @@ export function CandidateReview({
     (!repairing && remote.prHeadSha && remote.prHeadSha !== candidate.headSha) ||
     (remote.prBranch && remote.prBranch !== candidate.branchName);
   const ready =
+    !readOnly &&
     !stale &&
     (verification?.status === "verified" ||
       (projectPassed && (!approval || !!judgment?.confirmed))) &&
@@ -964,7 +965,7 @@ export function CandidateReview({
           checks={candidates.data.projectChecks}
           environmentId={environmentId}
           candidateId={candidate.candidateId}
-          isOwner={isOwner}
+          isOwner={isOwner && !readOnly}
           refresh={candidates.refresh}
         />
       )}
@@ -1060,6 +1061,8 @@ export function CandidateReview({
       ) : null}
       {!merged && stoppedNotice ? (
         stoppedNotice
+      ) : readOnly ? (
+        unconfirmed
       ) : !merged && !ready ? (
         <p>
           {stale
@@ -1082,7 +1085,7 @@ export function CandidateReview({
           {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
       ) : null}
-      {!merged && canVerifyAgain ? (
+      {!readOnly && !merged && canVerifyAgain ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="compact"

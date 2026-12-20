@@ -657,6 +657,8 @@ export function comparisonMessage(
 
 export function requestProgressText(progress: RequestProgress | undefined, gt: Translate) {
   switch (progress) {
+    case "syncing":
+      return gt`Refreshing…`;
     case "resuming":
       return gt`Picking up where it left off, up to 5 minutes.`;
     case "revising":

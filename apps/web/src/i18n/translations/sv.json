@@ -4192,6 +4192,8 @@
   "91e69502a75fbacd": "Bekräftat av dig",
   "6514f1f5b7ccf92e": "Kontrollera verifierarens konfiguration.",
   "addfc0de9c340c7c": "Åtkomsten till förhandsvisningen kunde inte bekräftas. Länkarna är dolda.",
+  "6109d421fa9f94cd": "Tidigare version, ersatt",
+  "ea9544ec1d43a6b8": "Det gick inte att läsa in bygginformationen. Försök igen.",
   "7d2c050f8ad4d07e": "Verifierade förhandsvisningar",
   "7e4cf6538aa2cf20": "Förhandsvisningar",
   "64b0fa2abea9528f": "Uppdatera förhandsvisningar",
@@ -10181,6 +10183,7 @@
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
+  "15ca9f474b2c7e9e": "Visa alternativ för nytt försök",
   "fc37d0dc21caa8aa": [
     "Markerade ",
     [
