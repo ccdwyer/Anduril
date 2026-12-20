@@ -61,5 +61,4 @@ web | keeps a held side popup in place when its trigger moves as the pointer ent
 
 # Anduril renamed T3CODE_* settings to ANDURIL_* and the t3 CLI to anduril; these upstream
 # tests still expect the old names.
-server | scrubs the caller's private values and sends only the event contract | Anduril, to fix: test expects the feedback subject "t3 thread show", Anduril's CLI commands start with "anduril"
 server | isEntrypoint > sets /proc/<pid>/comm to t3 without overwriting /proc/<pid>/cmdline | Anduril, to fix: test expects the process name t3, Anduril names it anduril (Linux only: it reads /proc)

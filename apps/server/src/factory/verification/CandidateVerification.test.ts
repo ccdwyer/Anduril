@@ -57,6 +57,7 @@ import { VerdictPort, VerdictPortError } from "../evidence/verdicts/VerdictPort.
 import { rerunCandidateVerification } from "./CandidateRerun.ts";
 import {
   releaseFinishedBuilders,
+  repeatVerification,
   trackCandidateVerdicts,
   verifyNextCandidate,
 } from "./CandidateVerification.ts";
@@ -1794,6 +1795,44 @@ it.effect.each([
     Effect.provide(inMemoryLedger),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
   ),
+);
+
+it.effect("backs off failed sweeps, warns on changes and resets after recovery", () =>
+  Effect.gen(function* () {
+    const warnedAt: number[] = [];
+    let attempts = 0;
+    const sweep = Effect.suspend(() => {
+      attempts++;
+      if (attempts <= 2) return Effect.fail("busy");
+      if (attempts <= 8 || attempts === 11) return Effect.fail("offline");
+      return Effect.succeed(attempts < 12);
+    });
+    const fiber = yield* repeatVerification(
+      sweep,
+      () =>
+        Effect.sync(() => {
+          warnedAt.push(attempts);
+        }),
+      1000,
+      (remaining) => remaining,
+    ).pipe(Effect.forkScoped);
+    yield* TestClock.adjust(0);
+    assert.deepEqual(warnedAt, [1]);
+    for (const seconds of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      const before = attempts;
+      yield* TestClock.adjust(seconds * 1000 - 1);
+      assert.equal(attempts, before);
+      yield* TestClock.adjust(1);
+      assert.equal(attempts, before + 1);
+    }
+    assert.deepEqual(warnedAt, [1, 3]);
+    yield* TestClock.adjust(2000);
+    assert.equal(attempts, 11);
+    assert.deepEqual(warnedAt, [1, 3, 11]);
+    yield* TestClock.adjust(1000);
+    yield* Fiber.join(fiber);
+    assert.equal(attempts, 12);
+  }),
 );
 
 const recoverBuilders = releaseFinishedBuilders().pipe(Effect.provide(LeaseStore.layer));

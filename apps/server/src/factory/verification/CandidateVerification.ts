@@ -13,6 +13,7 @@ import {
   SlotId,
   WorkerId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -524,6 +525,29 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
   },
 );
 
+const retryDelay = Schedule.min([Schedule.exponential(1000), Schedule.spaced(60_000)]);
+
+export const repeatVerification = <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+  warn: (cause: Cause.Cause<E>) => Effect.Effect<void>,
+  interval: number,
+  keepGoing: (result: A) => boolean = () => true,
+) =>
+  Effect.suspend(() => {
+    let previous: string | undefined;
+    return work.pipe(
+      Effect.sandbox,
+      Effect.tapError((cause) => {
+        const message = Cause.prettyErrors(cause).map(String).join("\n");
+        if (previous === message) return Effect.void;
+        previous = message;
+        return warn(cause);
+      }),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- These scoped loops must resume after storage recovers. Retries back off to one minute until shutdown.
+      Effect.retry(retryDelay),
+    );
+  }).pipe(Effect.repeat({ while: keepGoing, schedule: Schedule.spaced(interval) }));
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
@@ -531,13 +555,11 @@ export const layer = Layer.effectDiscard(
     // A verifier can run for minutes. Recheck borrowed fences independently
     // until no pre-boot builders remain, including while new work is frozen.
     yield* Effect.forkScoped(
-      releaseFinishedBuilders().pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Factory builder recovery interrupted", { cause }).pipe(
-            Effect.as(true),
-          ),
-        ),
-        Effect.repeat({ while: (remaining) => remaining, schedule: Schedule.spaced(1000) }),
+      repeatVerification(
+        releaseFinishedBuilders(),
+        (cause) => Effect.logWarning("Factory builder recovery interrupted", { cause }),
+        1000,
+        (remaining) => remaining,
       ),
     );
     const config = yield* Effect.serviceOption(ServerConfig);
@@ -548,18 +570,20 @@ export const layer = Layer.effectDiscard(
       );
       if (verifiers === "1")
         yield* Effect.forkScoped(
-          compareNext(config.value.providerStatusCacheDir).pipe(
-            Effect.catchCause(() => Effect.logWarning("Check comparison unavailable")),
-            Effect.repeat(Schedule.spaced(2000)),
+          repeatVerification(
+            compareNext(config.value.providerStatusCacheDir),
+            () => Effect.logWarning("Check comparison unavailable"),
+            2000,
           ),
         );
       const root = config.value.providerStatusCacheDir + "/project-checks";
       yield* Effect.forkScoped(
         recoverChecks(sql, root).pipe(
           Effect.andThen(
-            nextCheck(sql, root).pipe(
-              Effect.catchCause(() => Effect.logWarning("Project check unavailable")),
-              Effect.repeat(Schedule.spaced(1000)),
+            repeatVerification(
+              nextCheck(sql, root),
+              () => Effect.logWarning("Project check unavailable"),
+              1000,
             ),
           ),
           Effect.catchCause(() => Effect.logWarning("Project checks could not start")),
@@ -567,11 +591,10 @@ export const layer = Layer.effectDiscard(
       );
     }
     yield* Effect.forkScoped(
-      verifyNextCandidate().pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Factory candidate verification interrupted", { cause }),
-        ),
-        Effect.repeat(Schedule.spaced(1000)),
+      repeatVerification(
+        verifyNextCandidate(),
+        (cause) => Effect.logWarning("Factory candidate verification interrupted", { cause }),
+        1000,
       ),
     );
   }),

@@ -1,4 +1,5 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
+import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
@@ -155,9 +156,11 @@ const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
 const T3_RUNTIME_STARTS = ["Anduril", "T3 Code"].map(
   (app) => `<runtime_info>In case you're asked: you are running in ${app}`,
 );
-const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).flatMap((line) =>
-  line === "" ? [] : [line, line.replaceAll("Anduril", "T3 Code")],
-);
+const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).flatMap((line) => {
+  if (!line) return [];
+  const legacy = line.replace("`" + APP_CLI_NAME + "`", "`t3`");
+  return [line, legacy, legacy.replaceAll(APP_DISPLAY_NAME, "T3 Code")];
+});
 
 /** Skips an optional `open...close` section; indexOf keeps the scan linear. */
 const skipSection = (text: string, open: string, close: string): string | null => {

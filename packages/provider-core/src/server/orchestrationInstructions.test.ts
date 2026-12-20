@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
@@ -167,6 +168,11 @@ describe("T3 device instructions", () => {
         },
       },
     });
+    const command = "`" + APP_CLI_NAME + "` command";
+    assert.include(fullRuntimeBlock, command);
+    const legacy = fullRuntimeBlock.replace(command, "`t3` command");
+    assert.equal(stripT3PromptInstructions(legacy), "");
+    assert.equal(stripT3PromptInstructions(legacy.replaceAll("Anduril", "T3 Code")), "");
     assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
     assert.equal(stripT3PromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
     const quotedRuntimeBlock = `${fullRuntimeBlock}\nWhy is this in my prompt?`;
