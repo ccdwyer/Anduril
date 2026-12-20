@@ -64,7 +64,12 @@ const state = vi.hoisted(() => ({
     ownerEscalationDueAtMs?: number;
     run?: string;
     runId?: string;
-    spendUsd?: number;
+    spendUsd?: number | null;
+    spendAtLeastUsd?: number;
+    settlementMayStop?: boolean;
+    restartable?: string;
+    deliveryKind?: string;
+    execution?: string;
     prNumber?: number;
     prUrl?: string;
     rollback?: string;
@@ -1025,6 +1030,68 @@ describe("Factory operations board", () => {
     } finally {
       state.queued = null;
       state.refresh.mockClear();
+    }
+  });
+
+  it("shows incomplete feature spend and explains settlement after local delivery or failure", async () => {
+    const view = () => (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        actorId={SteeringAuthorId.make("alice")}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    state.only = "queued";
+    state.queued = {
+      intake: "dispatched",
+      settlementRevision: 2,
+      run: "completed",
+      execution: "merged",
+      deliveryKind: "local",
+      spendUsd: null,
+      spendAtLeastUsd: 0.0006,
+      settlementMayStop: false,
+      feature: {
+        id: "avatar",
+        generation: 1,
+        notice: null,
+        tickets: [
+          { id: "one", title: "Select a photo", state: "verified", revision: 2 },
+          { id: "two", title: "Upload the photo", state: "verified", revision: 2 },
+        ],
+      },
+      estimatedCharges: 1,
+    };
+    try {
+      await using screen = await render(view());
+      const row = screen.getByTestId("board-item-queued");
+      expect(row.element().textContent).toContain("At least $0.0006 (includes estimates)");
+      expect(
+        screen.getByText("At least $0.0006 reported spend (includes estimates)").query(),
+      ).not.toBeNull();
+      await userEvent.click(row);
+      const ticket = page.getByTestId("board-ticket");
+      expect(ticket.element().textContent).toContain("Undo this change");
+      expect(ticket.element().textContent).not.toContain("Settling stops");
+      state.queued = {
+        intake: "dispatched",
+        settlementRevision: 2,
+        run: "failed",
+        execution: "failed",
+        settlementMayStop: false,
+        restartable: "run",
+      };
+      await screen.rerender(view());
+      await expect
+        .element(ticket.getByRole("button", { name: "Try starting again" }))
+        .toBeVisible();
+      expect(ticket.element().textContent).not.toContain("Settling stops");
+      expect(ticket.element().textContent).toContain("reminders");
+    } finally {
+      state.only = null;
+      state.queued = null;
     }
   });
 

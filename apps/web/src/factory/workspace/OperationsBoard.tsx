@@ -133,8 +133,11 @@ const severityStyle = {
 type Translate = ReturnType<typeof useGT>;
 
 function requestSpend(op: Ticket["operation"], gt: Translate) {
-  if (op?.spendUsd == null) return gt`Unreported`;
-  return requestCost.format(op.spendUsd) + (op.estimatedCharges ? gt` (includes estimates)` : "");
+  const value = op?.spendUsd ?? op?.spendAtLeastUsd;
+  if (value == null || (!value && op?.pendingCharges)) return gt`Unreported`;
+  const amount = requestCost.format(value);
+  const text = op?.spendUsd == null || op.pendingCharges ? gt`At least ${{ amount }}` : amount;
+  return text + (op?.estimatedCharges ? gt` (includes estimates)` : "");
 }
 
 const isPrDelivery = (op: Ticket["operation"]) =>
@@ -327,12 +330,13 @@ function QueueAction({
   change,
   refresh,
   started,
+  finished,
   stepsLeftAfterPr,
 }: {
   environmentId: EnvironmentId;
   change: QueuedBuildChange;
   refresh: () => void;
-  /** Settling a started build stops it; `pullRequest` says whether one stays open. */
+  finished: boolean;
   started: { pullRequest: boolean } | null;
   stepsLeftAfterPr: "review" | "merged" | undefined;
 }) {
@@ -368,9 +372,21 @@ function QueueAction({
   }
   return (
     <>
-      <Button size="sm" disabled={pending} onClick={() => void submit()}>
-        {change.action === "settle" ? gt`Settle build` : gt`Reopen build`}
+      <Button
+        size="sm"
+        variant={finished ? "outline" : "default"}
+        disabled={pending}
+        onClick={() => void submit()}
+      >
+        {finished
+          ? gt`Mark as settled`
+          : change.action === "settle"
+            ? gt`Settle build`
+            : gt`Reopen build`}
       </Button>
+      {finished && (
+        <p className="w-full text-xs text-muted-foreground">{gt`Settling the last build clears reminders for this request.`}</p>
+      )}
       {started && change.action === "settle" && (
         <p className="w-full text-xs text-muted-foreground">
           {gt`Settling stops this build. A turn that is already running stops within seconds and is charged for what it used.`}
@@ -426,6 +442,13 @@ function TicketPanel({
     ticket.reason === "quarantined" && (!actorId || !request)
       ? gt`The activity record is unreadable. A project owner can rebuild it and apply queued updates.`
       : nextStep(ticket, gt);
+  const finished =
+    op?.intake === "dispatched" &&
+    (op.settlementMayStop === undefined
+      ? ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"].includes(
+          op.run ?? "",
+        ) || op.execution === "merged"
+      : !op.settlementMayStop);
   const facts = [
     [gt`Ticket`, item.workItemId],
     [gt`Project`, item.projectId],
@@ -570,6 +593,10 @@ function TicketPanel({
               {gt`Project setup`}
             </Link>
           )}
+          {op?.execution === "merged" && op.deliveryKind === "local" && !op.deliveryUndone && (
+            <p className="w-full text-xs text-muted-foreground">{gt`The files stay in your project. To undo the change, open chat and choose “Undo this change” in Review build.`}</p>
+          )}
+          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           {actorId &&
             request &&
             op?.settlementRevision != null &&
@@ -581,7 +608,12 @@ function TicketPanel({
                 key={JSON.stringify([item.workItemId, op.settlementRevision])}
                 environmentId={environmentId}
                 refresh={refresh}
-                started={op.intake === "dispatched" ? { pullRequest: op.prNumber != null } : null}
+                finished={finished}
+                started={
+                  op.intake === "dispatched" && !finished
+                    ? { pullRequest: op.prNumber != null }
+                    : null
+                }
                 stepsLeftAfterPr={op.stepsLeftAfterPr}
                 change={{
                   workItemId: item.workItemId,
@@ -626,7 +658,7 @@ function TicketPanel({
               {gt`Open chat`}
             </Button>
           ) : null}
-          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
+
           {url ? (
             <a
               href={url.href}
@@ -1174,8 +1206,10 @@ function ProjectBoard({
             {inbox && <span>{gt`Oldest first`}</span>}
             {spend !== null ? (
               <span>
-                {gt`${{ amount: requestCost.format(spend) }} reported spend`}
-                {visible.some((t) => t.operation?.estimatedCharges) && gt` (includes estimates)`}
+                {spend.incomplete
+                  ? gt`At least ${{ amount: requestCost.format(spend.amount) }} reported spend`
+                  : gt`${{ amount: requestCost.format(spend.amount) }} reported spend`}
+                {spend.estimated && gt` (includes estimates)`}
               </span>
             ) : null}
             {tickets.length > limit ? (

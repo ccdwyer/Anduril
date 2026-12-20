@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   createIntakeWorkflow,
+  FactoryRequestId,
   FactoryRunId,
   ProjectId,
   SteeringAuthorId,
@@ -9,6 +10,7 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeFakeWorkflowDefinitionStore } from "../../authoring/fakes/FakeAuthoringPorts.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
@@ -840,6 +842,10 @@ it.effect("counts only the current verified release card and removes its owner o
       WHERE outbox_id='out'`;
     const started = Effect.map(owner, ([op]) => [op?.intake, op?.settlementRevision]);
     assert.deepStrictEqual(yield* started, ["dispatched", 2]);
+    assert.isTrue((yield* owner)[0]?.settlementMayStop);
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='failed' WHERE run_id='started'`;
+    assert.isFalse((yield* owner)[0]?.settlementMayStop);
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='running' WHERE run_id='started'`;
     yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
       VALUES ('out',3,'settle','alice',700)`;
     assert.deepStrictEqual(yield* started, ["settled", null], "No reopen while the run is live");
@@ -916,5 +922,94 @@ it.effect("shows a build held by a paused server to every viewer, without a star
     const [refused] = yield* owner;
     assert.notProperty(refused, "workerPaused");
     assert.strictEqual(refused?.startError, "Setup required.");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("counts feature usage once across rebuilds and delivery in one batch for the board", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_requests(request_id,created_at) VALUES ('root',1)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'outer','root',1,1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','root','outer','run','running',1,1)`;
+
+    yield* runFactoryFeatureMigrations();
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,parent_request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,created_at_ms,updated_at_ms)
+      SELECT value->>0,'feature',value->>1,value->>2,value->>3,0,value->>4,'root','build',${"a".repeat(64)},'[]','{}',
+        CASE WHEN value->>3=1 THEN 'superseded' ELSE 'dispatched' END,value->>0,1,1
+      FROM json_each('[["a","alpha","one",1,"old"],["b","alpha","one",2,"new"],["c","alpha","two",2,"second"],
+        ["d","alpha","two",1,"second"],["e","beta","foreign",1,"new-other"]]')`;
+    yield* sql`INSERT INTO factory_org_budget_events(budget_id,scope_kind,project_id,request_id,event_kind,cost_usd_delta,recorded_at_ms)
+      VALUES ('a','request','alpha','old','usage_recorded',0.1,1),
+        ('b','request','alpha','new','usage_recorded',0.2,1),
+        ('c','request','alpha','new','usage_recorded',0.2,2),
+        ('p','project','alpha','new','usage_recorded',0.2,2),
+        ('x','request','beta','new','usage_recorded',10,1),
+        ('y','request','beta','new-other','usage_recorded',20,1)`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,input_digest,pricing_source,cost_usd,settled_at_ms,created_at_ms,updated_at_ms)
+      VALUES('estimate','corr','build','step','old:build','codex','m','completed','alpha','old','input','tariff_estimate',0.1,1,1,1)`;
+    const projectId = ProjectId.make("alpha");
+    const item = { projectId, workItemId: WorkItemId.make("ticket") };
+    let queries = 0;
+    const read = (items: (typeof item)[]) =>
+      readBoardOperations(sql, projectId, items).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          queries++;
+          return Effect.succeed(statement);
+        }),
+      );
+    assert.deepInclude((yield* read([item]))[0], {
+      spendUsd: null,
+      spendAtLeastUsd: 0.5,
+      estimatedCharges: 1,
+    });
+    const single = queries;
+    assert.isAbove(single, 0);
+    yield* sql`UPDATE factory_execution_correlations SET status='merged',merge_commit_sha='head',local_delivery='{}'`;
+    yield* sql`INSERT INTO factory_org_budget_events(budget_id,scope_kind,project_id,request_id,event_kind,cost_usd_delta,recorded_at_ms)
+      VALUES ('d','request','alpha','second','usage_recorded',0.3,3)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<199)
+      SELECT 'ticket'||i,'alpha','manual','i'||i,'first','manual','k'||i,'summary',${"a".repeat(64)},0,'high',1,1,1,'outer'||i,
+        CASE WHEN i=1 THEN 'new' ELSE 'root'||i END,1,1 FROM n`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,status,created_at_ms,updated_at_ms)
+      SELECT work_item_id,project_id,request_id,workflow_run_id,'running',1,1 FROM factory_work_items WHERE work_item_id<>'ticket'`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,parent_request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,created_at_ms,updated_at_ms)
+      SELECT work_item_id,work_item_id,project_id,'one',1,0,'child'||request_id,request_id,'build',${"a".repeat(64)},'[]','{}',
+        'dispatched',workflow_run_id,1,1 FROM factory_work_items WHERE request_id NOT IN ('root','new')`;
+    queries = 0;
+    const many = yield* read([
+      item,
+      ...Array.from({ length: 199 }, (_, i) => ({
+        ...item,
+        workItemId: WorkItemId.make("ticket" + (i + 1)),
+      })),
+    ]);
+    assert.lengthOf(many, 200);
+    assert.deepInclude(
+      many.find((op) => op.requestId === "root"),
+      { execution: "merged", spendUsd: 0.8, estimatedCharges: 1 },
+    );
+    assert.deepInclude(
+      many.find((op) => op.requestId === "new"),
+      { spendIncludedIn: FactoryRequestId.make("root"), spendUsd: 0.4 },
+    );
+    assert.strictEqual(queries, single);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

@@ -272,8 +272,20 @@ describe("Factory ticket classification", () => {
     expect(
       openDecisionCount([ticket({ execution: "superseded" }), ticket({ run: "cancelled" })]),
     ).toBe(0);
-    expect(totalSpend([ticket({}), ticket({})])).toBe(3);
-    expect(totalSpend([ticket({ spendUsd: 0 })])).toBe(0);
+    expect(totalSpend([ticket({}), ticket({})])?.amount).toBe(3);
+    expect(totalSpend([ticket({ spendUsd: 0 })])?.amount).toBe(0);
+    const child = ticket({ spendUsd: 1, spendIncludedIn: "feature" });
+    const parent = ticket({ spendUsd: null, spendAtLeastUsd: 2, estimatedCharges: 1 });
+    const feature = {
+      ...parent,
+      operation: { ...parent.operation!, requestId: child.operation!.spendIncludedIn! },
+    };
+    expect(totalSpend([feature, child, feature])).toEqual({
+      amount: 2,
+      incomplete: true,
+      estimated: true,
+    });
+    expect(totalSpend([child])?.amount).toBe(1);
     expect(totalSpend([ticket({ spendUsd: null })])).toBeNull();
   });
   it("keeps ambiguous operation data out of the queue and ticket links", () => {
