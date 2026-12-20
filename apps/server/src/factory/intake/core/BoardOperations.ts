@@ -11,6 +11,7 @@ import {
   type ProjectId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import { classifyOperation } from "@t3tools/shared/factoryBoardStatus";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -596,8 +597,6 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       starterStatus,
       previousLease,
       collected,
-      oldCheck,
-      restartLimit,
       correction,
       waitingForTickets,
       refused,
@@ -629,14 +628,6 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         op.intake = "claimed";
         op.startError = null;
         if (!op.verification && !op.pendingApprovals) op.checkingResult = true;
-      }
-      if (op.intake !== "settled" && op.intake !== "brief_changed") {
-        if (restartLimit) op.buildNotice = "restart_limit";
-        else if (mode === "freeze" && op.checkingResult) op.buildNotice = "result_frozen";
-        else if (op.verification === "running" && oldCheck)
-          op.buildNotice = mode === "freeze" ? "checks_frozen" : "checks_restarting";
-        else if (mode === "freeze" && op.verification === "pending")
-          op.buildNotice = "checks_frozen";
       }
       if (previousLease && !op.pendingApprovals && !op.checkingResult && !op.verification)
         op.resuming = true;
@@ -747,13 +738,38 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     // Their holds already say what to do.
     Effect.map((ops) =>
       ops.map(
-        ({ workerPaused, stepsLeftAfterPr, deferred, deferredUntilMs, kindEditable, ...rest }) => {
+        ({
+          oldCheck,
+          restartLimit,
+          workerPaused,
+          stepsLeftAfterPr,
+          deferred,
+          deferredUntilMs,
+          kindEditable,
+          ...rest
+        }) => {
           const withFlags: typeof rest & Pick<FactoryWorkItemOperation, "kindEditable"> =
             kindEditable ? { ...rest, kindEditable: true } : rest;
           const shown: typeof withFlags & Pick<FactoryWorkItemOperation, "deferral"> = deferred
             ? { ...withFlags, deferral: { untilMs: deferredUntilMs } }
             : withFlags;
           const op = stepsLeftAfterPr ? { ...shown, stepsLeftAfterPr } : shown;
+          // A check claim or restart receipt can outlive the request that created it.
+          const { lane, reason } = classifyOperation(op);
+          if (
+            !op.rollback &&
+            !op.execution?.startsWith("pr_") &&
+            lane !== "done" &&
+            lane !== "review" &&
+            reason !== "remote"
+          ) {
+            if (restartLimit) op.buildNotice = "restart_limit";
+            else if (mode === "freeze" && op.checkingResult) op.buildNotice = "result_frozen";
+            else if (op.verification === "running" && oldCheck)
+              op.buildNotice = mode === "freeze" ? "checks_frozen" : "checks_restarting";
+            else if (mode === "freeze" && op.verification === "pending")
+              op.buildNotice = "checks_frozen";
+          }
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

@@ -266,6 +266,13 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.propertyVal((yield* board)[0], "controlHold", "freeze");
     yield* sql`UPDATE factory_candidate_jobs SET status='pending'`;
     assert.propertyVal((yield* board)[0], "buildNotice", "checks_frozen");
+    for (const status of ["cancelled", "pr_opened"]) {
+      yield* sql`UPDATE factory_execution_correlations SET status=${status}`;
+      const [ended] = yield* board;
+      assert.deepInclude(ended, { execution: status, verification: "pending" });
+      assert.isUndefined(ended?.buildNotice, status);
+    }
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
     yield* sql`UPDATE factory_candidate_jobs SET status='running',claimed_at_ms=1`;
     assert.propertyVal((yield* board)[0], "buildNotice", "checks_frozen");
     yield* sql`UPDATE factory_candidate_jobs SET claimed_at_ms=unixepoch('subsec')*1000`;
@@ -273,6 +280,9 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* control("open");
     yield* sql`UPDATE factory_candidate_jobs SET claimed_at_ms=1`;
     assert.propertyVal((yield* board)[0], "buildNotice", "checks_restarting");
+    yield* sql`UPDATE factory_execution_correlations SET status='cancelled'`;
+    assert.isUndefined((yield* board)[0]?.buildNotice, "cancelled before check recovery");
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
     yield* sql`UPDATE factory_candidate_jobs SET status='verified',claimed_at_ms=NULL`;
     yield* control("drain");
     assert.propertyVal((yield* board)[0], "controlHold", null);
@@ -362,6 +372,12 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted',error_message='Factory restarted too often and stopped trying to continue' WHERE dispatch_id='charge'`;
     assert.propertyVal((yield* board)[0], "buildNotice", "restart_limit");
     assert.propertyVal((yield* inbox)[0], "buildNotice", "restart_limit");
+    yield* sql`UPDATE factory_interpreter_runs SET status='cancelled'`;
+    assert.isUndefined(
+      (yield* board)[0]?.buildNotice,
+      "cancelled after reaching the restart limit",
+    );
+    yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='completed',error_message=NULL WHERE dispatch_id='charge'`;
     assert.isUndefined((yield* board)[0]?.buildNotice);
     assert.propertyVal((yield* board)[0], "builderNote", "Conflicting checks. " + "x".repeat(380));
