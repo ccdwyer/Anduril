@@ -435,6 +435,18 @@ function launchdManager(input: {
         homeDir: input.homeDir,
         environmentPath: input.environmentPath,
       }),
+    // Unloading our own job would kill the caller before it could bootstrap it again.
+    // KeepAlive restarts the launcher after a graceful stop and reloads service.env.
+    handoff: {
+      prepare: [],
+      restart: [
+        {
+          step: "restarting the launch agent",
+          command: "launchctl",
+          args: ["kill", "SIGTERM", serviceTarget],
+        },
+      ],
+    },
     // bootout --wait is undocumented but waits through ExitTimeOut, preventing bootstrap EIO races.
     stop: [
       {
@@ -861,9 +873,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // Root under sudo must not reach or start a separate root service.
   const rootUnderSudo =
     uid === 0 && (yield* Config.String("SUDO_USER").pipe(Config.withDefault(""))) !== "";
-  const runningInsideService = [BOOT_SERVICE_UNIT_FILE, BOOT_SERVICE_TASK_FILE].includes(
-    yield* Config.String(SERVICE_UNIT_ENV).pipe(Config.withDefault("")),
-  );
+  const runningInsideService = [
+    BOOT_SERVICE_UNIT_FILE,
+    BOOT_SERVICE_TASK_FILE,
+    BOOT_SERVICE_PLIST_FILE,
+  ].includes(yield* Config.String(SERVICE_UNIT_ENV).pipe(Config.withDefault("")));
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const processRunner = yield* ProcessRunner.ProcessRunner;

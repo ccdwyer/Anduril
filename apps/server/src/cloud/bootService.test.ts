@@ -299,7 +299,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(insideService
                   ? {
                       T3_BOOT_SERVICE_UNIT:
-                        platform === "win32" ? "anduril-task.xml" : "anduril.service",
+                        platform === "darwin"
+                          ? BootService.BOOT_SERVICE_PLIST_FILE
+                          : platform === "win32"
+                            ? "anduril-task.xml"
+                            : "anduril.service",
                     }
                   : {}),
                 ...(underSudo ? { SUDO_USER: "julius" } : {}),
@@ -991,6 +995,17 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           "systemctl --user restart anduril.service",
         ]);
       }
+    }),
+  );
+
+  it.effect("restarts from inside the launch agent without unloading its KeepAlive job", () =>
+    Effect.gen(function* () {
+      const { service, makeService, commands } = yield* makeHarness("darwin");
+      yield* service.install();
+      const inside = yield* makeService(undefined, "1.2.3", undefined, true);
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect(commands).toEqual(["launchctl kill SIGTERM gui/501/dev.anduril.app.service"]);
     }),
   );
 

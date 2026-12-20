@@ -138,7 +138,6 @@ NodeTest.test(
             preload,
             NodePath.join(server, "dist/bin.mjs"),
             "serve",
-            "--web-checks",
             "--host",
             "127.0.0.1",
             "--port",
@@ -214,6 +213,14 @@ NodeTest.test(
         await reused.goto(pairing);
         await reused.getByText(/ask the owner for a new link/).waitFor();
         await reused.close();
+        enter("Turn on building and web checks without changing the launch command");
+        await text("Turn on building and web checks").click();
+        await page.getByText(/Stop the server and start it again/).waitFor();
+        await running.stop();
+        running = start();
+        await running.pairing;
+        await page.reload();
+        await text("Turn off web checks").waitFor();
         enter("Choose the Shop folder");
         await text("Choose folder").click();
         await text("Shop").click();
@@ -243,6 +250,12 @@ NodeTest.test(
         enter("Use the untouched startup link in another browser", other);
         await other.goto(freshLink);
         await other.waitForURL((url) => url.pathname !== "/pair" && !url.hash.includes("token="));
+        enter("Refuse server changes from another startup link after ownership", other);
+        const changeChecks = (client: typeof page) =>
+          client.request.post(`http://127.0.0.1:${port}/api/factory/computer-setup`, {
+            data: { action: "web-checks", enabled: false },
+          });
+        NodeAssert.equal((await changeChecks(other)).status(), 403);
         await other.close();
         const replay = await browser.newPage({ locale: "en-US" });
         enter("Refuse a second use after restart", replay);
@@ -334,6 +347,28 @@ NodeTest.test(
         );
         git("diff", "--exit-code", "HEAD");
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
+        enter("Turn off web checks and keep the owner and project settings");
+        const disabled = await changeChecks(page);
+        NodeAssert.equal(disabled.status(), 200);
+        NodeAssert.deepEqual((await disabled.json()).webChecks, {
+          enabled: true,
+          saved: false,
+          building: true,
+          managed: false,
+        });
+        await running.stop();
+        running = start();
+        await running.pairing;
+        await page.goto(board);
+        const setup = page.locator("summary").filter({ hasText: "Project setup" });
+        await setup.waitFor();
+        if (!(await page.locator("#factory-web-verifier").isVisible())) await setup.click();
+        await page
+          .getByText(/Web checks are off. Builds that need them are on hold/)
+          .first()
+          .waitFor();
+        await page.locator("#factory-web-verifier").getByText("Computer setup").click();
+        await text("Turn on web checks").waitFor();
       } catch (error) {
         // Pairing URLs appear in Playwright call logs. Only report known, visible UI copy.
         const shown = await visiblePage

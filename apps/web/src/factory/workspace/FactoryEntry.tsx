@@ -371,7 +371,20 @@ function WebVerifierSetup({
   const { projectId, webBuildCommand } = setup;
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
-  if (!setup.webVerifier) return <EnableWebChecks setup={setup} serverAdmin={serverAdmin} />;
+  if (!setup.webVerifier)
+    return (
+      <div className="space-y-1">
+        <p>{gt`Web checks are off. Builds that need them are on hold.`}</p>
+        {setup.webChecksOptIn && !setup.webChecksCommand && canSetUp && owner ? (
+          <Button
+            size="xs"
+            onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
+          >{gt`Computer setup`}</Button>
+        ) : (
+          <EnableWebChecks setup={setup} serverAdmin={serverAdmin} />
+        )}
+      </div>
+    );
   if (setup.browserReady === false || setup.webToolProblem)
     return (
       <div className="space-y-1">

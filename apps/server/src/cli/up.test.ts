@@ -17,6 +17,8 @@ import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import { ServerConfig } from "../config.ts";
+import { webChecksSetup, terminalChecks } from "./webChecks.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -436,6 +438,62 @@ it.layer(
     }),
   );
 });
+
+it.effect("saves only explicit terminal choices and keeps service changes in service.env", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const file = config.baseDir + "/web-checks";
+    const terminal = yield* terminalChecks(config.baseDir);
+    expect(yield* terminal.read).toBeUndefined();
+    yield* fs.writeFileString(file, "web extra");
+    expect(yield* terminal.read).toBeUndefined();
+    yield* fs.remove(file);
+    yield* fs.makeDirectory(file);
+    expect(yield* terminal.read).toBeUndefined();
+    yield* fs.remove(file);
+    yield* terminal.save(true);
+    expect(yield* terminal.read).toBe("web");
+    yield* terminal.save(false);
+    expect(yield* terminal.read).toBe("building");
+    const serviceFile = config.baseDir + "/service.env";
+    const before = "T3CODE_LAN=true\nT3CODE_SERVICE_IOS_CHECKS=false\n";
+    yield* fs.writeFileString(serviceFile, before);
+    let restarts = 0;
+    const service = BootService.BootService.of({
+      status: Effect.succeed(SERVICE),
+      install: () => Effect.die("unexpected installation"),
+      uninstall: Effect.succeed(false),
+      withStopped: (operation) => operation,
+      restart: Effect.sync(() => (++restarts === 1 ? ("skipped" as const) : ("queued" as const))),
+    });
+    const setup = (enabled: boolean) =>
+      webChecksSetup(config, true, enabled, enabled).pipe(
+        Effect.provideService(BootService.BootService, service),
+      );
+    const off = yield* setup(false);
+    expect(yield* Effect.flip(off.save(true))).toBe("unavailable");
+    expect(yield* fs.readFileString(serviceFile)).toBe(before);
+    yield* off.save(true);
+    expect(yield* off.read).toBe(true);
+    expect(yield* Effect.flip(off.save(true))).toBe("unavailable");
+    const on = yield* setup(true);
+    yield* on.save(false);
+    expect(yield* on.read).toBe(false);
+    expect(yield* fs.readFileString(serviceFile)).toBe(before + "T3CODE_SERVICE_BUILDING=true\n");
+    expect(yield* terminal.read).toBe("building");
+    expect(restarts).toBe(3);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        FetchHttpClient.layer,
+        ServerConfig.layerTest(".", { prefix: "checks-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  ),
+);
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
   const before = ["# my settings", "T3CODE_PORT=4000", "export T3CODE_LAN=0", "T3CODE_LAN=1", ""];

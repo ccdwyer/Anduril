@@ -76,6 +76,7 @@ export function Checklist({
   const project = info?.project;
   const changing =
     busy === "install-browser" ||
+    busy === "web-checks" ||
     busy === "prepare" ||
     busy === "install-git" ||
     busy === "disable";
@@ -86,6 +87,7 @@ export function Checklist({
     project.repository === "ready" &&
     agentsCurrent &&
     checkedAgents === signedIn &&
+    info.webChecks?.saved === info.webChecks?.enabled &&
     !info.webChecksOptIn &&
     !info.webVerifierDisabledBy &&
     !info.isolationProblem &&
