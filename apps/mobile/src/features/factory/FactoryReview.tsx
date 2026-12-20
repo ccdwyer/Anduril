@@ -466,6 +466,7 @@ export function FactoryReview({
     )
       .then((result) => {
         if (controller.signal.aborted) return;
+        if (result.status === "changed" && result.clearNote) setNote("");
         setView((old) => {
           const changed =
             result.status === "changed" ||
@@ -484,7 +485,7 @@ export function FactoryReview({
         if (!controller.signal.aborted) setView((old) => ({ ...old, status: "failed" }));
       });
     return () => controller.abort();
-  }, [registry, environmentId, actor, key, opened, inspect, session]);
+  }, [registry, environmentId, actor, key, opened, inspect, session, setNote]);
   const open = async () => {
     if (prepared._tag !== "Some") return;
     const url = new URL("/workflows", prepared.value.httpBaseUrl);

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  SteeringDecisionId,
   type FactoryDecisionsDecideInput,
   type FactoryIntakeListWorkItemsResult,
 } from "@t3tools/contracts";
@@ -188,7 +189,9 @@ describe("phone inbox", () => {
     };
     const restored = await resumeReview(key, actor, async () => confirmed, read);
     expect(restored).toMatchObject({ status: "sent", saved: { input } });
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRejectedValueOnce(new Error("Queue unavailable"));
+    expect(await resumeReview(key, actor, async () => confirmed, read)).toEqual(restored);
     const open = await resumeReview(key, actor, async () => gate, read);
     expect(open.status).toBe("ready");
     const send = vi.fn(async (_: FactoryDecisionsDecideInput) => true);
@@ -209,6 +212,54 @@ describe("phone inbox", () => {
       (await resumeReview(key, actor, async () => ({ ...confirmed, build: null }), read)).status,
     ).toBe("changed");
   });
+  it.each(["second approval step", "superseded approval"])(
+    "retires the saved command and note for a %s in the same run",
+    async (scenario) => {
+      const r = review();
+      const actor = r.principal.actorId;
+      const key = submissionKey(scenario, actor, r.row);
+      const gate = r.decisions[0]!;
+      const nextId = SteeringDecisionId.make("gate:run:second:approve");
+      const commandId = CommandId.make("decide:first");
+      await decisionAttempt()(
+        r,
+        "approve",
+        "First step only",
+        async () => r,
+        () => commandId,
+        async (input) => {
+          rememberSubmission(key, { input, local: false });
+          return true;
+        },
+      );
+      const replaced = scenario === "superseded approval";
+      const receipt = {
+        ...gate,
+        state: "closed" as const,
+        action: "approve" as const,
+        commandId,
+        decidedBy: actor,
+        supersededBy: replaced ? nextId : null,
+      };
+      const lookup = vi.fn(async () => receipt);
+      // A replacement can close the old approval before the new gate is visible.
+      const current = {
+        ...r,
+        decisions: replaced ? [receipt] : [receipt, { ...gate, decisionId: nextId }],
+      };
+      const read = async () => current;
+      expect(await resumeReview(key, actor, lookup, read)).toEqual({
+        status: "changed",
+        review: current,
+        clearNote: true,
+      });
+      expect(await resumeReview(key, actor, lookup, read)).toEqual({
+        status: "ready",
+        review: current,
+      });
+      expect(lookup).toHaveBeenCalledTimes(1);
+    },
+  );
   it("rereads a changed receipt and never reports a failed read as no item", async () => {
     const r = review(),
       actor = r.principal.actorId,
@@ -243,7 +294,7 @@ describe("phone inbox", () => {
         async () => gate,
         async () => updated,
       ),
-    ).toEqual({ status: "changed", review: updated });
+    ).toEqual({ status: "changed", review: updated, clearNote: false });
   });
   it("shows an offline server on Home only after Factory access and forgets revoked access", () => {
     const states = new Map<string, string | Review["principal"]>([

@@ -85,6 +85,10 @@ export function displayableProof(mimeType: string) {
   return /^image\/(png|jpeg|webp)$/i.test(mimeType);
 }
 
+function isOpenDecision(d: DecisionRecordView) {
+  return d.state === "open" && !d.action && !d.supersededBy;
+}
+
 export function reviewActions(review: Review) {
   const { row, principal, access, correlation, candidate, decisions, report, artifacts, previews } =
     review;
@@ -100,7 +104,7 @@ export function reviewActions(review: Review) {
         (m) =>
           m.actorId === principal.actorId && m.projectId === projectId && m.roles.includes("owner"),
       ));
-  const pending = decisions.filter((d) => d.state === "open" && !d.action && !d.supersededBy);
+  const pending = decisions.filter(isOpenDecision);
   const d = pending[0];
   if (
     !op?.requestId ||
@@ -325,13 +329,19 @@ export async function resumeReview(
 ) {
   const saved = submissions.get(key);
   if (saved) {
-    const status = receiptStatus(saved.input, actor, await lookup(saved.input));
-    if (status === "sent" || status === "unknown") return { status, saved } as const;
-    const review = await read();
+    const receipt = await lookup(saved.input);
+    const status = receipt?.supersededBy ? "changed" : receiptStatus(saved.input, actor, receipt);
+    if (status === "unknown") return { status, saved } as const;
+    // A confirmed command can outlive its gate. Only a later personal wait displaces it.
+    const review = status === "sent" ? await read().catch(() => null) : await read();
+    const newDecision =
+      !!receipt?.supersededBy ||
+      !!review?.decisions.some((d) => isOpenDecision(d) && d.decisionId !== saved.input.decisionId);
+    if (status === "sent" && !newDecision) return { status, saved } as const;
     const gate = review && reviewActions(review)?.decision;
-    if (status === "changed" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
+    if (status !== "ready" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
       if (submissions.get(key) === saved) submissions.delete(key);
-      return { status: "changed", review } as const;
+      return { status: "changed", review, clearNote: newDecision } as const;
     }
     return { status: "ready", review, saved } as const;
   }
