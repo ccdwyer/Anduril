@@ -1,4 +1,9 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { useNavigate } from "@tanstack/react-router";
+import { factoryRolesEnvironment } from "../../factory/fleet/fleetRpc";
+import { factoryLocation } from "../../factory/workspace/factoryLocation";
+import { useEnvironmentQuery } from "../../state/query";
+import { FactoryRolesError, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,6 +22,8 @@ import {
 } from "../ui/dialog";
 import { ComputerAgents } from "./WelcomePage";
 import { ProjectChecks, ToolCheck, useComputerCheck } from "./ComputerChecks";
+
+const isRolesError = Schema.is(FactoryRolesError);
 
 type SetupProps = { environmentId: EnvironmentId; projectId?: ProjectId; close: () => void };
 export default function ComputerSetupDialog({ environmentId, projectId, close }: SetupProps) {
@@ -74,6 +81,19 @@ export function Checklist({
     if (current) void refresh().then(() => setCheckedAgents(signedIn));
   }, [signedIn, busy, current, agentsCurrent, checkedAgents]);
   const project = info?.project;
+  const navigate = useNavigate();
+  const access = useEnvironmentQuery(
+    current && state.canSetUp ? factoryRolesEnvironment.whoami({ environmentId, input: {} }) : null,
+  );
+  const failure = access.failure;
+  const claiming =
+    !!current &&
+    state.canSetUp &&
+    isRolesError(failure) &&
+    failure.reason === "not_found" &&
+    !failure.signInRequired &&
+    failure.initialOwnerRequired === true &&
+    failure.initialOwnerClaim === true;
   const changing =
     busy === "install-browser" ||
     busy === "web-checks" ||
@@ -81,6 +101,7 @@ export function Checklist({
     busy === "install-git" ||
     busy === "disable";
   const ready =
+    !claiming &&
     !!project &&
     !busy &&
     !state.error &&
@@ -115,7 +136,24 @@ export function Checklist({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <ToolCheck state={state} />
+            <ToolCheck state={state} claiming={claiming} />
+            {claiming && !state.restarting && (
+              <div className="space-y-2 text-sm">
+                <p className="font-medium">{gt`4. Confirm ownership on the Board`}</p>
+                <p>{gt`Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.`}</p>
+                <Button
+                  size="sm"
+                  disabled={!!busy}
+                  onClick={async () => {
+                    await navigate({
+                      ...factoryLocation(environmentId, current),
+                      hash: "finish-computer-setup",
+                    });
+                    close();
+                  }}
+                >{gt`Continue to ownership`}</Button>
+              </div>
+            )}
             <div className="space-y-3 border-y py-4">
               {projects.length > 0 ? (
                 <label className="flex min-w-0 items-center gap-2 text-sm font-medium">

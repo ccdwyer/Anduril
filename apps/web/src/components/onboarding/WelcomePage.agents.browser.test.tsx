@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthTerminalOperateScope,
+  FactoryRolesError,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -19,7 +20,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 type Live<A> = Atom.Writable<AsyncResult.AsyncResult<A | null, never>>;
@@ -130,6 +131,7 @@ import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { TeamProjectSetup } from "./TeamProjectSetup";
 import { ComputerSetupButton } from "./ComputerSetupHost";
+import { factoryRolesEnvironment } from "../../factory/fleet/fleetRpc";
 import { Checklist } from "./ComputerSetupDialog";
 import { ComputerAgents, WelcomePage } from "./WelcomePage";
 
@@ -971,6 +973,100 @@ it("checks Git and prepares only the selected project with consent, then recheck
   expect(state.openTerminal).not.toHaveBeenCalled();
 });
 
+const permissions = [
+  "environment:maintain",
+  "access:write",
+  "filesystem:read",
+  "filesystem:write",
+  "terminal:operate",
+  "orchestration:read",
+  "orchestration:operate",
+] as const;
+it.each([true, false])(
+  "offers ownership only to a browser allowed to claim (%s)",
+  async (eligible) => {
+    setup([], {}, permissions);
+    const current = ProjectId.make("website");
+    const failure = new FactoryRolesError({
+      reason: "not_found",
+      message: "unregistered",
+      initialOwnerRequired: true,
+      ...(eligible ? { initialOwnerClaim: true } : {}),
+    });
+    using _identity = vi
+      .spyOn(factoryRolesEnvironment, "whoami")
+      .mockReturnValue(
+        Atom.make(AsyncResult.failure<never, FactoryRolesError>(Cause.fail(failure))),
+      );
+    state.checkComputer.mockResolvedValue({
+      tools: { git: "2.54.0" },
+      project: { projectId: current, repository: "ready", dependencies: [] },
+      browserReady: false,
+      canInstallBrowser: false,
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <Checklist
+          environmentId={primaryId}
+          current={current}
+          label={undefined}
+          projects={[]}
+          select={() => {}}
+          close={() => {}}
+        />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText(/This computer needs a browser/)).toBeVisible();
+    const claim = screen.getByText("Continue to ownership");
+    const ask = screen.getByText(/Ask the project owner to install it/);
+    await expect.element(eligible ? claim : ask).toBeVisible();
+    expect((eligible ? ask : claim).query()).toBeNull();
+    expect(screen.getByText("Install browser").query()).toBeNull();
+  },
+);
+
+it("keeps checking a manual restart through an outage without repeating the switch", async () => {
+  setup([], {}, permissions);
+  const tools = { git: "2.54.0" };
+  const webChecks = { enabled: false, building: false, managed: false, saved: false };
+  state.checkComputer
+    .mockReset()
+    .mockResolvedValueOnce({ tools, webChecks })
+    .mockResolvedValueOnce({ tools, webChecks: { ...webChecks, saved: true } })
+    .mockResolvedValue({ error: "unavailable" });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <TeamProjectSetup environmentId={primaryId} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Turn on building and web checks")).toBeVisible();
+  using _timers = fakeTimers();
+  await click("Turn on building and web checks");
+  expect(screen.getByText("Waiting for the server to come back").query()).toBeTruthy();
+  expect(button("Choose folder").disabled).toBe(true);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(9999);
+  });
+  expect(state.checkComputer).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20001);
+  });
+  expect(screen.getByText(/server is running at the same address/).query()).toBeTruthy();
+  await click("Check again");
+  state.checkComputer.mockResolvedValue({
+    tools,
+    webChecks: { ...webChecks, saved: true, enabled: true, building: true },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000);
+  });
+  expect(button("Choose folder").disabled).toBe(false);
+  expect(screen.getByText("3. Choose your project").query()).toBeTruthy();
+  expect(state.checkComputer.mock.calls.filter(([, cmd]) => cmd.action !== "check")).toHaveLength(
+    1,
+  );
+});
+
 it.each([
   "orchestration:operate",
   "orchestration:read",
@@ -978,15 +1074,6 @@ it.each([
   "filesystem:write",
   "terminal:operate",
 ])("hides setup without %s", async (missing) => {
-  const permissions = [
-    "environment:maintain",
-    "access:write",
-    "filesystem:read",
-    "filesystem:write",
-    "terminal:operate",
-    "orchestration:read",
-    "orchestration:operate",
-  ] as const;
   setup(
     [],
     {},
@@ -1063,7 +1150,11 @@ it("requires a working web build tool before reporting project readiness", async
     </RegistryContext.Provider>,
   );
   const ready = screen.getByText("This computer is ready for this project.");
-  await expect.element(screen.getByText(/take ownership on the Board first/)).toBeVisible();
+  await expect
+    .element(
+      screen.getByText(/Ask the server administrator to turn on web checks in Computer setup/),
+    )
+    .toBeVisible();
   expect(ready.query()).toBeNull();
   await click("Check again");
   await expect.element(screen.getByText("Turn on building and web checks")).toBeVisible();

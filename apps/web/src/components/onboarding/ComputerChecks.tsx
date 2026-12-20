@@ -7,7 +7,7 @@ import type {
 
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { useCanSetUpComputer } from "./ComputerSetupHost";
@@ -23,6 +23,8 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
   const [error, setError] = useState<ComputerSetupResponse["error"] | "browser">();
   const [installer, setInstaller] = useState<ComputerSetupResponse["installer"]>();
   const active = useRef<AbortController | null>(null);
+  const checks = info?.webChecks;
+  const restarting = !!checks && checks.saved !== checks.enabled;
   const run = async (command: ComputerSetupCommand) => {
     if (active.current) return;
     const controller = new AbortController();
@@ -32,7 +34,9 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
     const reply: ComputerSetupResponse = await computerSetup(
       environmentId,
       command,
-      controller.signal,
+      restarting && command.action === "check"
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
+        : controller.signal,
     ).catch(() => ({ error: "unavailable" as const }));
     if (controller.signal.aborted) return;
     active.current = null;
@@ -72,7 +76,14 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
       active.current = null;
     };
   }, [environmentId, projectId]);
-  return { projectId, info, check, run, busy, error, installer, canSetUp };
+  const recheck = useEffectEvent(check);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the saved setting across a manual restart at the Board readiness cadence.
+  useEffect(() => {
+    if (!restarting) return;
+    const timer = window.setInterval(() => void recheck(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [restarting]);
+  return { restarting, projectId, info, check, run, busy, error, installer, canSetUp };
 }
 type Check = ReturnType<typeof useComputerCheck>;
 
@@ -177,62 +188,79 @@ function WebChecksSwitch({
   checks: NonNullable<ComputerSetupResponse["webChecks"]>;
 }) {
   const gt = useGT();
-  const pending = checks.saved !== checks.enabled;
-  return (
-    <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {pending
-          ? checks.managed
-            ? gt`Restart requested. Check again after the service reconnects.`
+  const [delayed, setDelayed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Offer troubleshooting if the server stays offline.
+  useEffect(() => {
+    if (!state.restarting) return;
+    const timer = window.setTimeout(() => setDelayed(true), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [state.restarting]);
+  if (state.restarting)
+    return (
+      <div className="space-y-2">
+        <p className="font-medium">
+          {checks.desktop ? gt`2. Reopen the desktop app` : gt`2. Restart the server`}
+        </p>
+        <p>
+          {checks.managed
+            ? gt`Restart requested. The service will reconnect automatically.`
             : checks.desktop
               ? gt`Saved. Quit and reopen the desktop app to apply the change.`
-              : gt`Saved. Stop the server and start it again the way you did before. Then refresh this page.`
-          : checks.enabled
-            ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
-            : checks.building
-              ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
-              : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
+              : gt`Saved. Stop the server and start it again the way you did before. Leave this page open.`}
+        </p>
+        <p role="status">{gt`Waiting for the server to come back`}</p>
+        {delayed && (
+          <p>{gt`Check that the server is running at the same address and that this computer is connected. Then choose Check again.`}</p>
+        )}
+      </div>
+    );
+  return (
+    <div className="space-y-2">
+      {!checks.enabled && <p className="font-medium">{gt`1. Set up web builds`}</p>}
+      <p className="text-sm text-muted-foreground">
+        {checks.enabled
+          ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
+          : checks.building
+            ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
+            : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
       </p>
-      {!pending && (
-        <>
-          <p className="text-xs">
-            {checks.managed
-              ? gt`The service will restart now. Running agent turns will stop.`
-              : checks.desktop
-                ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
-                : gt`You’ll need to restart the server. Running agent turns will stop.`}
-          </p>
-          <Button
-            size="compact"
-            variant={checks.enabled ? "outline" : "default"}
-            disabled={!!state.busy}
-            onClick={() =>
-              void state.run({
-                action: "web-checks",
-                enabled: !checks.enabled,
-                ...(state.projectId ? { projectId: state.projectId } : {}),
-              })
-            }
-          >
-            {checks.enabled
-              ? gt`Turn off web checks`
-              : checks.building
-                ? gt`Turn on web checks`
-                : gt`Turn on building and web checks`}
-          </Button>
-        </>
-      )}
+
+      <p className="text-xs">
+        {checks.managed
+          ? gt`The service will restart now. Running agent turns will stop.`
+          : checks.desktop
+            ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
+            : gt`You’ll need to restart the server. Running agent turns will stop.`}
+      </p>
+      <Button
+        size="compact"
+        variant={checks.enabled ? "outline" : "default"}
+        disabled={!!state.busy}
+        onClick={() =>
+          void state.run({
+            action: "web-checks",
+            enabled: !checks.enabled,
+            ...(state.projectId ? { projectId: state.projectId } : {}),
+          })
+        }
+      >
+        {checks.enabled
+          ? gt`Turn off web checks`
+          : checks.building
+            ? gt`Turn on web checks`
+            : gt`Turn on building and web checks`}
+      </Button>
     </div>
   );
 }
 
-export function ToolCheck({ state }: { state: Check }) {
+export function ToolCheck({ state, claiming = false }: { state: Check; claiming?: boolean }) {
   const gt = useGT();
   const { info, installer, busy, run, error } = state;
   const git = info?.tools?.git;
   return (
     <div className="space-y-2 text-sm" aria-live="polite">
-      {busy && (
+      {busy && !state.restarting && (
         <p role="status">
           {busy === "install-browser"
             ? gt`Installing the browser for web checks. This may take a few minutes.`
@@ -243,7 +271,7 @@ export function ToolCheck({ state }: { state: Check }) {
                 : gt`Checking this computer…`}
         </p>
       )}
-      {error && (
+      {error && !(state.restarting && error === "unavailable") && (
         <p role="alert" className="text-destructive">
           {error === "denied"
             ? gt`Ask the computer administrator to finish setup.`
@@ -278,9 +306,11 @@ export function ToolCheck({ state }: { state: Check }) {
       {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
       {info?.webChecks ? (
-        <WebChecksSwitch state={state} checks={info.webChecks} />
+        <WebChecksSwitch key={String(state.restarting)} state={state} checks={info.webChecks} />
       ) : info?.webChecksOptIn && !info.webChecksCommand ? (
-        <p className="text-xs">{gt`Ask the server administrator to turn on web checks in Computer setup. If this is a new project, close this window and take ownership on the Board first.`}</p>
+        claiming ? null : (
+          <p className="text-xs">{gt`Ask the server administrator to turn on web checks in Computer setup.`}</p>
+        )
       ) : (
         (info?.webVerifierDisabledBy || info?.webChecksOptIn) && (
           <EnableWebChecks setup={info} serverAdmin />
@@ -302,8 +332,8 @@ export function ToolCheck({ state }: { state: Check }) {
             >
               {error === "browser" ? gt`Try again` : gt`Install browser`}
             </Button>
-          ) : (
-            <p>{gt`Ask the project owner to install it in Computer setup. If this is a new project, close this window and take ownership on the Board first.`}</p>
+          ) : claiming ? null : (
+            <p>{gt`Ask the project owner to install it in Computer setup.`}</p>
           )}
         </div>
       )}
@@ -318,22 +348,6 @@ export function ToolCheck({ state }: { state: Check }) {
   );
 }
 
-export function WelcomeTools({ environmentId }: { environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const state = useComputerCheck(environmentId);
-  return (
-    <div className="w-full space-y-2 border-t pt-3">
-      <ToolCheck state={state} />
-      {!state.busy && !state.info?.tools?.git && (
-        <Button
-          size="compact"
-          variant="outline"
-          onClick={() => void state.check()}
-        >{gt`Check again`}</Button>
-      )}
-    </div>
-  );
-}
 function DependencyRow({
   item,
   state,
