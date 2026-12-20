@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
+import { systemGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -686,12 +687,13 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
       await NodeFS.promises.mkdir(NodePath.join(root, "home"));
       const git = async (cwd: string, args: string[]) =>
         NodeUtil.promisify(NodeChildProcess.execFile)(
-          "git",
+          systemGit,
           ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
           {
             cwd,
             env: {
               ...buildWebBuildEnv(root),
+              ...gitEnvironment,
               GIT_ALLOW_PROTOCOL: "file",
             },
             signal,
@@ -996,9 +998,9 @@ export interface MobileBuildRefusal {
 const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.promise(() =>
     NodeUtil.promisify(NodeChildProcess.execFile)(
-      "git",
+      systemGit,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
-      { cwd, timeout: 30_000, encoding: "utf8" },
+      { cwd, env: gitEnvironment, timeout: 30_000, encoding: "utf8" },
     ).then(
       ({ stdout }) => stdout,
       () => null,

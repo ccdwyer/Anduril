@@ -1,3 +1,4 @@
+import { systemGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads git HEAD for target build verification without hardcoding host paths.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for .app binaries and proof artifacts.
@@ -243,9 +244,9 @@ const encodeCrashJson = Schema.encodeSync(Schema.fromJsonString(CrashArtifactPay
 const execGitHead = (repoPath: string): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      "git",
+      systemGit,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
-      { cwd: repoPath, timeout: 10_000 },
+      { cwd: repoPath, env: gitEnvironment, timeout: 10_000 },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs configurable xcrun simctl / AX bridge commands and scans local DiagnosticReports for iOS Simulator verification.
+import { installedTool, hostToolEnvironment } from "../../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -257,12 +258,12 @@ export type IosHttpJsonFetcher = (
 const defaultExecCommand: IosCommandExecutor = (binary, args, options) =>
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.execFile(
-      binary,
+      installedTool(binary),
       [...args],
       {
         timeout: options.timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
-        ...(options.env !== undefined ? { env: { ...process.env, ...options.env } } : {}),
+        env: { ...hostToolEnvironment(process.env), ...options.env },
       },
       (error, stdout, stderr) => {
         if (error !== null) {

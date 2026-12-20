@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads git HEAD, computes SHA-256 digests, and serves immutable candidate build directories on loopback.
-import * as NodeOS from "node:os";
+import { systemGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -536,17 +536,12 @@ export const serveCandidateBuildDir: (
 const execGitRevParseHead = (repoPath: string): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      "git",
+      systemGit,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
       {
         cwd: repoPath,
         timeout: 10_000,
-        env: {
-          PATH: process.env.PATH,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: NodeOS.devNull,
-          GIT_NO_REPLACE_OBJECTS: "1",
-        },
+        env: gitEnvironment,
       },
       (error, stdout, stderr) => {
         if (error !== null) {
@@ -1087,6 +1082,7 @@ const make = Effect.gen(function* () {
         // 3. Open browser session (supports http:// and https://; launch failure -> blocked).
         const sessionExit = yield* Effect.result(
           browserDriver.openSession({
+            projectRoots: [input.repoPath],
             driver: preset.browserDriver ?? "chromium",
             headless: preset.headless ?? true,
             targetUrl: effectiveTargetUrl,

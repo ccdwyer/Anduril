@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { outsideProject, toolDirectories } from "./TrustedTools.ts";
 import * as Schema from "effect/Schema";
 import { parse as parseToml } from "smol-toml";
 
@@ -92,7 +93,7 @@ export async function probeIsolation() {
 }
 
 const toolProblem = (binary: string) =>
-  `${NodePath.basename(binary)} could not start in isolation. Install it on PATH or add its tool folder to ANDURIL_VERIFIER_READ_ONLY_PATHS.`;
+  `${NodePath.basename(binary)} could not start in isolation, so install it on PATH or add its tool folder to ANDURIL_VERIFIER_READ_ONLY_PATHS.`;
 
 export async function ensureCandidateDirectory(root: string, path: string) {
   const relative = NodePath.relative(root, path);
@@ -361,7 +362,7 @@ function prepareCommand({
     if (!NodeFS.lstatSync(runtime).isDirectory()) throw isolationError(isolationProblem);
     env = { ...env, XDG_RUNTIME_DIR: runtime };
   }
-  const paths = (env.PATH ?? "").split(":").filter((dir) => NodePath.isAbsolute(dir));
+  const paths = toolDirectories(env.PATH ?? "", writable);
   const files = new Set<string>();
   const trees = new Set<string>();
   const owner = NodeOS.homedir();
@@ -391,7 +392,7 @@ function prepareCommand({
   const executable = (file: string) => {
     try {
       NodeFS.accessSync(file, NodeFS.constants.X_OK);
-      return NodeFS.statSync(file).isFile();
+      return NodeFS.statSync(file).isFile() && outsideProject(file, writable);
     } catch {
       return false;
     }
@@ -439,7 +440,10 @@ function prepareCommand({
         .find((path) => path.includes("/stable-"));
       if (toolchain) file = NodePath.join(owner, toolchain);
     }
-    if (!file) continue;
+    if (!file || !executable(file)) {
+      if (name === binary && !binary.startsWith("./")) throw isolationError(toolProblem(binary));
+      continue;
+    }
     const real = NodeFS.realpathSync(file);
     files.add(file);
     files.add(real);
@@ -489,6 +493,7 @@ function prepareCommand({
   if (!node) throw isolationError(toolProblem("node"));
   const nodeBin = NodePath.dirname(node);
   const runtime = NodePath.basename(process.execPath) === "node" ? process.execPath : node;
+  if (!executable(runtime)) throw isolationError(toolProblem("node"));
   files.add(NodeFS.realpathSync(runtime));
   const launch = [
     NodeFS.realpathSync(runtime),
@@ -499,7 +504,7 @@ function prepareCommand({
     binary,
     ...args,
   ];
-  const childEnv = {
+  const childEnv: NodeJS.ProcessEnv = {
     ...env,
     // npm prepends ancestor node_modules folders that sandboxed PATH searches cannot traverse.
     npm_config_script_shell: "/bin/sh",
@@ -524,6 +529,9 @@ function prepareCommand({
       ...paths,
     ].join(":"),
   };
+  for (const key of Object.keys(childEnv)) {
+    if (/^(NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*|BASH_ENV|ENV)$/i.test(key)) delete childEnv[key];
+  }
   if (isolationName === "sandbox-exec") {
     const params: string[] = [];
     const rule = (dir: string, kind: string, write = false) => {

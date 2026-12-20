@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process for git with a fixed commit identity and date, and node:crypto for the branch name.
+import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
@@ -128,12 +129,7 @@ export const integrationBranchOf = (projectId: string, featureId: string) =>
     .slice(0, 12)}`;
 
 const isolatedGitEnv = (): NodeJS.ProcessEnv => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_TERMINAL_PROMPT: "0",
+  ...gitEnvironment,
   LANG: "C",
   LC_ALL: "C",
 });
@@ -142,7 +138,7 @@ const git = (cwd: string, args: ReadonlyArray<string>, extraEnv: Record<string, 
   Effect.callback<{ readonly stdout: string; readonly code: number }, FeatureIntegrationError>(
     (resume) => {
       const child = NodeChildProcess.execFile(
-        "git",
+        systemGit,
         [
           "--no-replace-objects",
           "-c",

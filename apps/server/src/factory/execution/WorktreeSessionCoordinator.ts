@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path for real git worktree management and digesting.
+import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -201,14 +202,9 @@ const isWorktreeSessionError = Schema.is(WorktreeSessionError);
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const buildIsolatedGitEnv = (): NodeJS.ProcessEnv => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_OPTIONAL_LOCKS: "0",
+  ...gitEnvironment,
   LANG: "C",
   LC_ALL: "C",
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_TERMINAL_PROMPT: "0",
 });
 
 const ISOLATED_GIT_ARGS = [
@@ -235,7 +231,7 @@ export const runGit = (
   Effect.callback((resume) => {
     const env = buildIsolatedGitEnv();
     const child = NodeChildProcess.execFile(
-      "git",
+      systemGit,
       [...ISOLATED_GIT_ARGS, ...args],
       {
         cwd,
@@ -274,7 +270,7 @@ export const streamGitRecords = (
   onRecord: (record: string) => boolean | void,
 ): Effect.Effect<{ readonly code: number }> =>
   Effect.callback<{ readonly code: number }>((resume) => {
-    const child = NodeChildProcess.spawn("git", [...ISOLATED_GIT_ARGS, ...args], {
+    const child = NodeChildProcess.spawn(systemGit, [...ISOLATED_GIT_ARGS, ...args], {
       cwd,
       env: buildIsolatedGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
@@ -496,7 +492,7 @@ const layerLiveBaseRemote = Layer.succeed(
     fetchBase: Effect.fn("WorktreeBaseRemote.fetchBase")((repoRoot: string, branch: string) =>
       Effect.callback<void, WorktreeSessionError>((resume) => {
         const child = NodeChildProcess.execFile(
-          "git",
+          systemGit,
           [
             "-c",
             "core.hooksPath=/dev/null",
@@ -511,7 +507,7 @@ const layerLiveBaseRemote = Layer.succeed(
           ],
           {
             cwd: repoRoot,
-            env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            env: { ...process.env, PATH: gitEnvironment.PATH, GIT_TERMINAL_PROMPT: "0" },
             timeout: GIT_TIMEOUT_MS,
             encoding: "utf8",
           },

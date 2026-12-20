@@ -644,7 +644,7 @@ describe("FactoryTrustedScriptExecutor", () => {
           const okScript = writeExecutable(
             tempDir,
             "scripts/ok.sh",
-            '#!/bin/sh\necho "arg1=$1"\necho "secret=$SECRET_TOKEN"\necho "action=$FACTORY_ACTION_ID"\n',
+            '#!/bin/sh\necho "arg1=$1"\necho "secret=$SECRET_TOKEN"\necho "action=$FACTORY_ACTION_ID"\necho "path=$PATH"\n',
           );
           const loudScript = writeExecutable(
             tempDir,
@@ -659,6 +659,8 @@ describe("FactoryTrustedScriptExecutor", () => {
           const slowScript = writeExecutable(tempDir, "scripts/slow.sh", "#!/bin/sh\nsleep 2\n");
 
           const prevSecret = process.env.SECRET_TOKEN;
+          const previousPath = process.env.PATH;
+          process.env.PATH = [tempDir, ".", previousPath].join(NodePath.delimiter);
           process.env.SECRET_TOKEN = "top-secret-must-be-scrubbed";
 
           const registry = makeRegistryLayer([
@@ -706,6 +708,8 @@ describe("FactoryTrustedScriptExecutor", () => {
               assert.include(ok.stdout, "arg1=hello; echo injected");
               assert.notInclude(ok.stdout, "top-secret-must-be-scrubbed");
               assert.include(ok.stdout, "action=act-ok");
+              assert.notInclude(ok.stdout, tempDir);
+              assert.notInclude(ok.stdout, "path=.:");
 
               // 2. Bounded 64 KiB stdout cap
               const loud = yield* exec.executeTrustedAction({
@@ -756,6 +760,8 @@ describe("FactoryTrustedScriptExecutor", () => {
               assert.isTrue(Exit.isFailure(tamperExit));
             }).pipe(Effect.provide(Layer.mergeAll(registry, executorLayer)));
           } finally {
+            if (previousPath === undefined) delete process.env.PATH;
+            else process.env.PATH = previousPath;
             if (prevSecret === undefined) {
               delete process.env.SECRET_TOKEN;
             } else {

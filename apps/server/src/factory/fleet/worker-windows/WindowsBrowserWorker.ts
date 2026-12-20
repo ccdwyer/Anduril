@@ -146,7 +146,12 @@ export const makeLiveWindowsSessionProbe = (): WindowsSessionProbe["Service"] =>
       "@{ sessionId = $sid; sessionName = ($env:SESSIONNAME ?? 'Unknown'); isInteractiveDesktop = $interactive; desktopLocked = $locked; powerState = 'awake'; captureAvailable = ($interactive -and (-not $locked)); chromiumExecutable = $chrome; chromiumVersion = $null } | ConvertTo-Json -Compress",
     ].join(" ");
     const raw = yield* Effect.tryPromise({
-      try: () => execCommand("powershell.exe", ["-NoProfile", "-Command", script], 10_000),
+      try: () =>
+        execCommand(
+          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          ["-NoProfile", "-Command", script],
+          10_000,
+        ),
       catch: (cause) =>
         new WindowsBrowserWorkerError({
           reason: "probe_failed",

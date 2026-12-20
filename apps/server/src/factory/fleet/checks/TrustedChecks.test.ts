@@ -88,6 +88,7 @@ it.effect(
   "registers a committed check for the server owner only and withdraws it on removal",
   () => {
     const repo = checkout();
+    const previousPath = process.env.PATH;
     const projectId = ProjectId.make("alpha");
     const route = {
       projectId,
@@ -142,6 +143,8 @@ it.effect(
         { ...admin, scopes: [] },
       ])
         assert.isTrue(yield* Effect.isFailure(register(caller)));
+      // Registration and discovery use installed Git even with no shell tools on PATH.
+      vi.stubEnv("PATH", repo.root);
       const wrong = yield* Effect.flip(register(admin, { contentSha256: "a".repeat(64) }));
       assert.include(wrong.message, repo.contentSha256);
       assert.include(
@@ -158,6 +161,7 @@ it.effect(
       });
       assert.isTrue(yield* Effect.isFailure(rpc.listCheckScripts({ projectId }, owner)));
       const registered = yield* register(admin, { contentSha256: repo.contentSha256 });
+      vi.stubEnv("PATH", previousPath);
       assert.deepStrictEqual(registered, {
         actionId: "verify",
         version: 1,

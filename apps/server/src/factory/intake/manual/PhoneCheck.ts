@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Run only fixed, read-only host tool commands.
+import { installedTool, hostToolEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import type { AndroidVerifierPresetConfig, IosVerifierPresetConfig } from "@t3tools/contracts";
@@ -24,7 +25,8 @@ const read = (file: string, args: string[]) =>
   Effect.tryPromise({
     try: async (signal) =>
       (
-        await NodeUtil.promisify(NodeChildProcess.execFile)(file, args, {
+        await NodeUtil.promisify(NodeChildProcess.execFile)(installedTool(file), args, {
+          env: hostToolEnvironment(process.env),
           signal,
           timeout: 2500,
           killSignal: "SIGKILL",

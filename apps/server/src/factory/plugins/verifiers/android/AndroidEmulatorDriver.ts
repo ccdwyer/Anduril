@@ -1,3 +1,4 @@
+import { installedTool, hostToolEnvironment } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs configurable adb / emulator / agent-device commands for local Android Emulator verification.
 import * as NodeChildProcess from "node:child_process";
 
@@ -262,9 +263,9 @@ const execTool = (
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      binary,
+      installedTool(binary),
       [...args],
-      { timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
+      { env: hostToolEnvironment(process.env), timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));
@@ -282,9 +283,14 @@ const execToolBuffer = (
 ): Promise<Uint8Array> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      binary,
+      installedTool(binary),
       [...args],
-      { timeout: timeoutMs, encoding: "buffer", maxBuffer: MAX_OUTPUT_BYTES },
+      {
+        env: hostToolEnvironment(process.env),
+        timeout: timeoutMs,
+        encoding: "buffer",
+        maxBuffer: MAX_OUTPUT_BYTES,
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(

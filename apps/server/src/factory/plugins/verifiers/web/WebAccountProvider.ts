@@ -1,3 +1,4 @@
+import { scriptPath } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Executes optional project-supplied account setup script configured in preset.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves realpath for repository containment check on account setup scripts.
@@ -207,11 +208,11 @@ const runExecFile = (
   secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const safePath = process.env["PATH"] ?? "/usr/bin:/bin";
+    const safePath = scriptPath(cwd);
     NodeChildProcess.execFile(
       command,
       [...args],
-      { cwd, env: { PATH: safePath, ...env }, timeout: timeoutMs },
+      { cwd, env: { ...env, PATH: safePath }, timeout: timeoutMs },
       (error, stdout, stderr) => {
         if (error !== null) {
           const redactedStderr = stderr ? redactSensitiveText(stderr.trim(), secrets) : "";

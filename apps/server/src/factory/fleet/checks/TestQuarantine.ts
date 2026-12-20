@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads the quarantine list from git with bounded, non-shell calls and compares the file on disk.
+import { systemGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -29,12 +30,6 @@ const decodeList = Schema.decodeUnknownExit(
   ),
   { onExcessProperty: "error" },
 );
-
-const gitEnvironment = () => ({
-  PATH: process.env.PATH,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_OPTIONAL_LOCKS: "0",
-});
 
 /** Days since 1970-01-01 for a real YYYY-MM-DD date, or null for one like 2026-02-30. */
 const dayOf = (date: string) => {
@@ -112,12 +107,12 @@ export const quarantineRefusal = (status: FactoryTestQuarantineStatus) => {
 
 const runGit = (repoPath: string, args: ReadonlyArray<string>) =>
   Effect.promise(() =>
-    exec("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
+    exec(systemGit, ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
       cwd: repoPath,
       encoding: "utf8",
       maxBuffer: 1024 * 1024,
       timeout: 10_000,
-      env: gitEnvironment(),
+      env: gitEnvironment,
     }).then(
       ({ stdout }) => ({ ok: true as const, stdout }),
       (error: { readonly code?: unknown }) => ({ ok: false as const, code: error.code }),

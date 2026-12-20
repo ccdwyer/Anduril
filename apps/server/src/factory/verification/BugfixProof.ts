@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the change's tests in throwaway git checkouts of the base and head commits.
+import { systemGit, gitEnvironment } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -268,9 +269,9 @@ const run = async (
 };
 
 const git = (cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, signal: AbortSignal) =>
-  execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+  execFile(systemGit, ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
     cwd,
-    env: { ...env, GIT_ALLOW_PROTOCOL: "file" },
+    env: { ...env, ...gitEnvironment, GIT_ALLOW_PROTOCOL: "file" },
     signal,
     timeout: 120_000,
     maxBuffer: 64 * 1024 * 1024,

@@ -308,7 +308,7 @@ async function deliver(config, operation, body, signal, remaining = () => Infini
 
 // The pack must be canonical, index with every object hash verified, contain the pinned
 // revision's whole tree, and stay under the checkout cap before anything is written out.
-async function receiveSnapshot(pack, repo, revision, scratch, env, signal) {
+async function receiveSnapshot(pack, repo, revision, scratch, env, signal, gitPath) {
   if (typeof pack !== "string") throw new SnapshotRejected("snapshot_integrity");
   if (pack.length > 4 * Math.ceil(maxPackBytes / 3))
     throw new SnapshotRejected("snapshot_too_large");
@@ -316,7 +316,7 @@ async function receiveSnapshot(pack, repo, revision, scratch, env, signal) {
   if (bytes.toString("base64") !== pack || bytes.subarray(0, 4).toString("ascii") !== "PACK")
     throw new SnapshotRejected("snapshot_integrity");
   const indexed = await execute(
-    "git",
+    gitPath,
     ["-C", repo, "index-pack", "--stdin", "--fsck-objects"],
     scratch,
     env,
@@ -332,7 +332,7 @@ async function receiveSnapshot(pack, repo, revision, scratch, env, signal) {
     () => true,
     () => false,
   );
-  const tree = await checkoutBytes(repo, revision, env, signal, fold);
+  const tree = await checkoutBytes(repo, revision, env, signal, fold, gitPath);
   if (tree === null) throw new SnapshotRejected("snapshot_integrity");
   if (tree.size > maxCheckoutBytes) throw new SnapshotRejected("snapshot_too_large");
   if (tree.collision)
@@ -344,10 +344,10 @@ async function receiveSnapshot(pack, repo, revision, scratch, env, signal) {
 
 // Sums the blob sizes a checkout would write, stopping once past the cap. Null if the tree
 // is incomplete or holds anything but files, which the coordinator never packs.
-function checkoutBytes(repo, revision, env, signal, fold) {
+function checkoutBytes(repo, revision, env, signal, fold, gitPath) {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(
-      "git",
+      gitPath,
       ["-C", repo, "ls-tree", "-r", "-l", "-z", revision],
       {
         env,
@@ -476,6 +476,20 @@ function execute(file, args, cwd, env, signal, input) {
   });
 }
 
+function workerGit(env) {
+  for (const dir of env.PATH.split(NodePath.delimiter)) {
+    if (!NodePath.isAbsolute(dir)) continue;
+    const file = NodePath.join(dir, windows ? "git.exe" : "git");
+    try {
+      NodeFS.accessSync(file, NodeFS.constants.X_OK);
+      if (NodeFS.statSync(file).isFile()) return NodeFS.realpathSync(file);
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("Git is not installed in a worker tool folder.");
+}
+
 function environment(home) {
   const base = windows
     ? [
@@ -580,9 +594,10 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
     await NodeFSP.mkdir(home, { mode: 0o700 });
     await stageExecutable(action, check, deadline);
     const env = environment(home);
+    const gitPath = workerGit(env);
     const git = async (...args) => {
       const result = await execute(
-        "git",
+        gitPath,
         ["-c", "core.hooksPath=" + NodeOS.devNull, "-c", "core.autocrlf=false", ...args],
         scratch,
         env,
@@ -609,10 +624,10 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
             : new SnapshotUnavailable();
         },
       );
-      await receiveSnapshot(pack, repo, job.revision, scratch, env, deadline);
+      await receiveSnapshot(pack, repo, job.revision, scratch, env, deadline, gitPath);
     } else {
       const fetched = await execute(
-        "git",
+        gitPath,
         [
           "-C",
           repo,
@@ -650,7 +665,7 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       : checkout());
     const builder = job.actionId === builderAction;
     const collect = builder
-      ? await prepareBuilder(repo, scratch, env, job.revision, deadline)
+      ? await prepareBuilder(repo, scratch, env, job.revision, deadline, gitPath)
       : null;
     if (!builder) await readOnlyTree(repo, repo, deadline);
     if (action.codexHome) {
@@ -790,13 +805,11 @@ export function requireNode(version = process.versions.node) {
 
 // Jobs run Git from the fixed PATH in environment(), not the caller's shell PATH.
 export async function requireGit(env = environment(NodeOS.tmpdir())) {
-  const result = await execute(
-    "git",
-    ["--version"],
-    NodeOS.tmpdir(),
-    env,
-    AbortSignal.timeout(15_000),
-  ).catch(() => null);
+  const result = await Promise.resolve()
+    .then(() =>
+      execute(workerGit(env), ["--version"], NodeOS.tmpdir(), env, AbortSignal.timeout(15_000)),
+    )
+    .catch(() => null);
   if (result?.ok) return;
   throw new SetupFailure(
     (windows

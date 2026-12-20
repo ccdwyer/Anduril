@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Checks out the head being verified with real git and digests it.
+import { systemGit, gitEnvironment } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -117,11 +118,11 @@ interface GitResult {
 const fetchGit = (cwd: string, args: ReadonlyArray<string>): Effect.Effect<GitResult> =>
   Effect.callback((resume) => {
     const child = NodeChildProcess.execFile(
-      "git",
+      systemGit,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
       {
         cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        env: { ...process.env, PATH: gitEnvironment.PATH, GIT_TERMINAL_PROMPT: "0" },
         timeout: 120_000,
         encoding: "utf8",
       },
