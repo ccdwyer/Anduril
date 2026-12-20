@@ -2,7 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
+import { ThreadId, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -204,6 +206,45 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+
+it("offers an explicit retry only for the restored folder that was refused", async () => {
+  setup();
+  const threadId = ThreadId.make("restore");
+  const refusal = {
+    _tag: "Failure",
+    cause: Cause.fail(new Error("Update this folder first. Its current branch needs commit abc.")),
+  };
+  scopes.moveWorkspace.mockResolvedValueOnce(refusal).mockResolvedValueOnce(refusal);
+  await using _screen = await render(
+    <CommandPalette>
+      <div />
+    </CommandPalette>,
+    { router: "/welcome" },
+  );
+  await act(() => openThreadWorkspaceDialog({ environmentId, threadId }, "project-directory"));
+  const input = page.getByRole("combobox");
+
+  const override = page.getByRole("button", { name: "Use this folder anyway" });
+  await input.fill("/workspace/older");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(override).toBeVisible();
+  expect(scopes.moveWorkspace).toHaveBeenCalledTimes(1);
+  expect(scopes.moveWorkspace.mock.calls[0]?.[0].input.target).toEqual({
+    type: "project-directory",
+    path: "/workspace/older",
+  });
+  await input.fill("/workspace/other");
+  expect(override.query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/Missing work won't be restored/)).toBeVisible();
+  (override.element() as HTMLButtonElement).click();
+  expect(scopes.moveWorkspace.mock.calls[2]?.[0].input.target).toEqual({
+    type: "project-directory",
+    path: "/workspace/other",
+    allowRestoredRepositoryMismatch: true,
+  });
+  await expect.element(override).not.toBeInTheDocument();
+});
 
 it.each([
   ["click", "/remote/app"],

@@ -1061,7 +1061,23 @@ function ProjectSetup({
       why: gt`The AI account your builds run on and charge.`,
       ready: setup.defaultProvider === "configured",
       responsible: setup.defaultProvider === "checking" ? gt`Waiting` : administrator,
-      detail: providerStatus[setup.defaultProvider ?? "unavailable"],
+      detail: (
+        <>
+          {providerStatus[setup.defaultProvider ?? "unavailable"]}
+          {serverAdmin &&
+            setup.defaultProvider !== "configured" &&
+            setup.defaultProvider !== "checking" && (
+              <>
+                {" "}
+                <Link
+                  to="/settings/providers"
+                  search={{ environmentId }}
+                  className="text-info underline"
+                >{gt`Enable a provider in Settings`}</Link>
+              </>
+            )}
+        </>
+      ),
     },
     {
       id: "factory-default-model",

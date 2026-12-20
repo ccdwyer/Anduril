@@ -1,3 +1,4 @@
+import { disconnectProjects } from "./RepositoryIdentity.ts";
 import * as DateTime from "effect/DateTime";
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import type * as NodeSqlite from "node:sqlite";
@@ -10,6 +11,7 @@ export function pauseRestoredState(
   now: number,
   missingRoot: string,
   newOwner: string,
+  config: Record<string, string>,
 ) {
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
   db.exec("BEGIN IMMEDIATE");
@@ -48,6 +50,11 @@ export function pauseRestoredState(
     DELETE FROM factory_scheduler_queue;
     DELETE FROM factory_concurrency_slot_waiters;
     DELETE FROM factory_feature_advance_holds;
+    UPDATE factory_intake_outbox SET payload_json=json_set(payload_json,'$.repositoryDigest','system:restore')
+      WHERE json_valid(payload_json) AND json_type(payload_json,'$.repositoryDigest')='text'
+      AND (status<>'dispatched' OR dispatched_run_id IN (
+        SELECT run_id FROM factory_workflow_starter_runs WHERE status IN ('pending','running','failed')
+      ));
     DELETE FROM factory_plugin_project_bindings WHERE plugin_name='factory.workspace.repository';
     UPDATE factory_intake_cursors SET enabled=0;
     UPDATE factory_notification_policies SET enabled=0;
@@ -61,7 +68,9 @@ export function pauseRestoredState(
     UPDATE factory_feature_runs SET retired=1;
     UPDATE factory_verify_head_runs SET repo_path='',workspace_path='',workspace_removed_at_ms=0;
     UPDATE factory_execution_correlations SET repo_path=NULL,workspace_path=NULL,worktree_root=NULL,
-      pending_delivery=NULL,pending_merge_method=NULL,pending_merge_base_sha=NULL,local_delivery=NULL,
+      pending_delivery=NULL,pending_merge_method=NULL,pending_merge_base_sha=NULL,
+      local_delivery=CASE WHEN status='merged' AND json_valid(local_delivery) THEN
+        CASE WHEN json_extract(local_delivery,'$.undo.completed')=1 THEN json_set(local_delivery,'$.repoPath','') END END,
       yolo_enabled=0,yeet_enabled=0,repair_reason=NULL,repair_head_sha=NULL;
     DELETE FROM task_folders;
     DELETE FROM pending_settle_scripts;
@@ -117,10 +126,7 @@ export function pauseRestoredState(
       restoredReason,
     );
     execute("UPDATE factory_queue_authority SET owner=? WHERE id=1", newOwner);
-    execute(
-      "UPDATE projection_projects SET workspace_root=? || lower(hex(project_id)), auto_pull=0, scripts_json='[]', tracked_folders_json='[]'",
-      missingRoot,
-    );
+    disconnectProjects(db, missingRoot, config);
     execute(
       "UPDATE factory_builds_switches SET enabled=0,updated_by='system:restore',updated_at_ms=?",
       now,
@@ -208,13 +214,31 @@ export function pauseRestoredState(
       restoredReason,
       now,
     );
+    // The old card is evidence. A restart must get a new run, verification and decision.
+    execute(
+      `UPDATE factory_workflow_starter_runs SET status='failed',error_message=?,ended_at_ms=?
+      WHERE status IN ('pending','running') AND run_id IN (
+        SELECT outer_run_id FROM factory_execution_correlations WHERE status='waiting_approval'
+      )`,
+      detachedReason,
+      now,
+    );
+    execute(
+      "UPDATE factory_interpreter_runs SET status='failed',failure_reason=?,updated_at_ms=? WHERE status='waiting_approval'",
+      detachedReason,
+      now,
+    );
+    execute(
+      "UPDATE factory_execution_correlations SET status='failed',updated_at_ms=? WHERE status='waiting_approval'",
+      now,
+    );
     for (const table of [
       "factory_workflow_calls",
       "factory_workflow_detached_tasks",
       "factory_workflow_starter_runs",
     ]) {
       execute(
-        `UPDATE ${table} SET status='failed',error_message=?,ended_at_ms=? WHERE status IN ('pending','running') AND ${table === "factory_workflow_starter_runs" ? "run_id NOT IN (SELECT outer_run_id FROM factory_execution_correlations WHERE status='waiting_approval' AND outer_run_id IS NOT NULL)" : "1"}`,
+        `UPDATE ${table} SET status='failed',error_message=?,ended_at_ms=? WHERE status IN ('pending','running')`,
         restoredReason,
         now,
       );

@@ -304,6 +304,8 @@ const make = Effect.gen(function* () {
             commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
             projectId,
             workspaceRoot: directoryTarget.path,
+            allowRestoredRepositoryMismatch:
+              target.type === "project-directory" && target.allowRestoredRepositoryMismatch,
             expectedMissingWorkspaceRoot: project.workspaceRoot,
           })
           .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));

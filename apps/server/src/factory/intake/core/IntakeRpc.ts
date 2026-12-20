@@ -1,3 +1,6 @@
+import { buildsDecision } from "../../execution/BuildsSwitch.ts";
+import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
+import { repositoryDigest } from "./RepositorySetup.ts";
 import { movedLocalBase } from "../../execution/LocalDelivery.ts";
 import { boardComparisons, withComparisons } from "./BoardComparisons.ts";
 import {
@@ -829,11 +832,13 @@ const make = Effect.gen(function* () {
             requestId: string | null;
             runId: string | null;
             run: string | null;
+            restored: number;
             refusedLiveRun: number;
             prNumber: number | null;
           }>`
             SELECT w.idempotency_key AS key, o.outbox_id AS outboxId, o.status AS intake,
               o.attempts, w.request_id AS requestId, s.run_id AS runId, s.status AS run,
+              json_extract(o.payload_json,'$.repositoryDigest') IS 'system:restore' AS restored,
               s.status='failed' AND s.output_json IS NULL AND EXISTS (
                 SELECT 1 FROM factory_execution_correlations c JOIN factory_interpreter_runs r
                   ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
@@ -899,6 +904,17 @@ const make = Effect.gen(function* () {
             return yield* refuse(
               "This request already has a pull request; continue from the build review.",
             );
+          }
+          // A restored request must pin the new checkout at the owner's explicit restart.
+          if (row.restored) {
+            const digest = repositoryDigest(
+              yield* resolveServerProjectWorkspaceBinding(input.projectId, Option.some(db)),
+            );
+            if (!principal || !digest || (yield* buildsDecision(db, input.projectId)) !== null)
+              return yield* refuse(
+                "Confirm the repository and turn on builds in Project setup first.",
+              );
+            yield* db`UPDATE factory_intake_outbox SET payload_json=json_set(payload_json,'$.repositoryDigest',${digest}) WHERE outbox_id=${row.outboxId}`;
           }
           // The starter keeps a finished run under its key, so a new run needs a new key.
           const finished = row.run !== null && row.run !== "pending" && row.run !== "running";

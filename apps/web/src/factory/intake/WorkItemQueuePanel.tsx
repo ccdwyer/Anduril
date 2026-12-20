@@ -137,7 +137,7 @@ export function verifierFix(
 
 export function budgetNextStep(operation: FactoryWorkItemOperation, gt: Translate) {
   if (needsReconciliation(operation))
-    return gt`Ask a project operator to reconcile the earlier turn. The same run resumes automatically.`;
+    return gt`An earlier turn is holding this budget. Ask the project owner to open that build and choose Inspect run → Settle unresolved turn if its cost is unknown.`;
   if (operation.budgetHold === "owner_required")
     return gt`Ask a project owner to confirm who requested this work before retrying.`;
   return gt`Ask a project owner or operator to raise the limit above recorded usage. The same run resumes automatically.`;

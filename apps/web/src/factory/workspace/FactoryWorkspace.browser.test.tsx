@@ -1932,6 +1932,9 @@ it("lets an owner switch builds once the server allows them, and does both for a
   // An owner who administers the server allows builds and switches them on in one click.
   state.maintain = true;
   await act(state.change);
+  expect(screen.container.querySelector("#factory-provider a")?.getAttribute("href")).toBe(
+    "/settings/providers?environmentId=env",
+  );
   await expect
     .element(screen.getByText("Switching on also allows builds on this server."))
     .toBeVisible();

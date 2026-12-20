@@ -768,8 +768,8 @@ describe("Factory operations board", () => {
       ] as const) {
         state.queued = { ...running, budgetHold: hold, budgetHoldScope: scope };
         await screen.rerender(view());
-        expect.soft(row.element().textContent).toContain("Operator");
-        expect.soft(ticket.element().textContent).toContain("reconcile the earlier turn");
+        expect.soft(row.element().textContent).toContain("Owner");
+        expect.soft(ticket.element().textContent).toContain("Inspect run → Settle unresolved turn");
         expect.soft(ticket.element().textContent).not.toContain("raise the limit");
       }
       state.queued = { ...running, budgetHold: "owner_required", budgetHoldScope: "member" };
@@ -1365,7 +1365,8 @@ describe("Factory operations board", () => {
       );
       const card = screen.getByTestId("board-item-checkout");
       expect(card.element().textContent).toContain(reason);
-      const owner = operations[index]?.requester ?? "Project manager";
+      const owner = operations[index]?.requester ? "Requester" : "Project manager";
+      expect(card.element().textContent).not.toContain("Morgan");
       expect(card.element().textContent).toContain(owner);
       await userEvent.click(card);
       const detail = page.getByTestId("board-ticket").element().textContent;
@@ -1650,7 +1651,8 @@ describe("Factory operations board", () => {
       checkout.pendingApprovals = 1;
       await screen.rerender(board());
       expect(ticket.element().textContent).not.toContain("No decision is listed");
-      expect(ticket.element().textContent).toContain("Casey");
+      expect(ticket.element().textContent).toContain("Approver");
+      expect(ticket.element().textContent).not.toContain("Casey");
     } finally {
       checkout.pendingApprovals = 1;
     }
@@ -2388,7 +2390,10 @@ describe("Factory operations board", () => {
     await expect.element(screen.getByTestId("board-item-blocked")).not.toBeInTheDocument();
     await userEvent.click(screen.getByTestId("board-item-private"));
     await expect.element(page.getByTestId("board-ticket").getByText("Morgan Lee")).toBeVisible();
-    await expect.element(page.getByTestId("board-ticket").getByText("Original PM")).toBeVisible();
+    await expect
+      .element(page.getByTestId("board-ticket").getByText("Account", { exact: true }))
+      .toBeVisible();
+    expect(page.getByTestId("board-ticket").element().textContent).not.toContain("Original PM");
     await userEvent.click(page.getByRole("button", { name: "Inspect run" }));
     expect(inspect).toHaveBeenCalledWith("other-root", "other-project");
     await userEvent.click(screen.getByTestId("board-item-private"));
