@@ -379,6 +379,22 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
       "Paused on this server · A project owner or operator can choose Resume in Connections → Workers → This server. Queued builds then start on their own.",
     );
     expect(text()).not.toMatch(/failed to start|Reason:|Fix the cause/);
+    for (const [dispatchHold, action] of [
+      ["second_review", "Check the pinned Claude model"],
+      ["review_builds", "Check the builds switch"],
+      ["review_started", "The second review may already have started."],
+    ] as const) {
+      await screen.rerender(
+        <WorkItemQueuePanel
+          projectId={PROJECT_ALPHA}
+          workItems={[item]}
+          operations={[{ ...operation("retry_pending", null), dispatchHold }]}
+        />,
+      );
+      expect(text()).toContain(action);
+      if (dispatchHold !== "second_review")
+        expect(text()).not.toMatch(/Claude|nothing was run|nothing was charged/i);
+    }
     await screen.rerender(
       <WorkItemQueuePanel
         projectId={PROJECT_ALPHA}

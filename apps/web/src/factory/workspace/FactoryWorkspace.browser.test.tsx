@@ -5,6 +5,8 @@ import {
   EnvironmentId,
   FactoryRequestId,
   FactoryRolesError,
+  FactoryAuthoringError,
+  type FactoryAuthoringSaveDraftInput,
   ProjectId,
 } from "@t3tools/contracts";
 import { ProjectChecks } from "./ProjectCheckSettings";
@@ -21,6 +23,27 @@ import { confirmDialogsFor } from "../../confirmDialog";
 import FactoryWorkspace from "./FactoryWorkspace";
 import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import type { OperationsBoardProps } from "./OperationsBoard";
+
+import { workflowDefinitionDigest } from "../authoring/GraphSerializer";
+
+const reviewRpc = vi.hoisted(() => ({
+  validate: vi.fn(),
+  save: vi.fn(),
+  dryRun: vi.fn(),
+  publish: vi.fn(),
+}));
+vi.mock(import("../authoring/authoringRpc"), async (original) => {
+  const rpc = await original();
+  return {
+    ...rpc,
+    validateWorkflowDefinition: reviewRpc.validate.mockImplementation(
+      rpc.validateWorkflowDefinition,
+    ),
+    saveWorkflowDraft: reviewRpc.save.mockImplementation(rpc.saveWorkflowDraft),
+    runWorkflowDryRun: reviewRpc.dryRun.mockImplementation(rpc.runWorkflowDryRun),
+    publishWorkflowDraft: reviewRpc.publish.mockImplementation(rpc.publishWorkflowDraft),
+  };
+});
 
 const editable = Atom.make(true);
 const readOnly = Atom.make(false);
@@ -1625,6 +1648,89 @@ it.each([
     expect(row?.textContent).toContain("Configured");
   },
 );
+
+it("offers the isolated second review only with a priced Claude model", async () => {
+  setup();
+  state.workflowVersion = 1;
+  state.provider = "configured";
+  state.defaultModel = { providerFamily: "claude", model: "claude-opus-5-5", source: "server" };
+  state.modelChoices = ["claude-opus-5-5", "claude-sonnet-4-6", "unpriced", "unavailable"].map(
+    (model) => ({
+      providerFamily: "claude",
+      model,
+      label: model === "claude-opus-5-5" ? "Claude Opus 5.5" : "Claude Sonnet 4.6",
+      priced: model !== "unpriced",
+      canReview: model !== "unavailable",
+      efforts: [{ id: "high", label: "High", isDefault: true }],
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  const toggle = screen.getByLabelText("Ask another model to review each build");
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  const picker = screen.getByLabelText("Review model");
+  await expect.element(picker).toHaveValue("claude-sonnet-4-6");
+  expect((picker.element() as HTMLSelectElement).options.length).toBe(2);
+  await expect.element(screen.getByText(/a second look from another Claude model/i)).toBeVisible();
+  let draft: FactoryAuthoringSaveDraftInput;
+  reviewRpc.validate.mockResolvedValueOnce(
+    AsyncResult.success({ result: { valid: true, issues: [] } }),
+  );
+  reviewRpc.save.mockImplementationOnce(async (_r, _e, input: FactoryAuthoringSaveDraftInput) => {
+    draft = input;
+    return AsyncResult.success({
+      draft: {
+        ...input,
+        workflowId: input.definition.workflowId,
+        baseVersion: input.expectedBaseVersion,
+        draftRevision: 1,
+        updatedBy: state.setupActor,
+      },
+    });
+  });
+  reviewRpc.dryRun.mockImplementationOnce(async () =>
+    AsyncResult.success({
+      report: {
+        workflowId: draft.definition.workflowId,
+        draftOrVersion: { kind: "draft", draftId: draft.draftId, draftRevision: 1 },
+        status: "passed",
+        sandboxIsolationVerified: true,
+        canonicalSha256: workflowDefinitionDigest(draft.definition),
+        dryRunId: "review-run",
+      },
+    }),
+  );
+  reviewRpc.publish.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new FactoryAuthoringError({
+        reason: "active_version_conflict",
+        pendingReviewRequests: ["Update checkout"],
+        message: "server message",
+      }),
+    ),
+  );
+  expect(screen.getByLabelText("Model").element().parentElement?.textContent).toContain(
+    "Changes apply to work that hasn't started",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await expect
+    .element(screen.getByText(/Wait until these builds reach approval.*Update checkout/))
+    .toBeVisible();
+  expect(reviewRpc.publish.mock.calls.at(-1)?.[2]).toMatchObject({
+    reviewStarterVersion: 1,
+    expectedBaseVersion: 1,
+    reviewedDryRunId: "review-run",
+  });
+  expect(reviewRpc.save.mock.calls.at(-1)?.[2].definition.nodes[1].extensions).toEqual({
+    providerFamily: "claude",
+    model: "claude-sonnet-4-6",
+    options: [{ id: "effort", value: "high" }],
+  });
+  await userEvent.selectOptions(picker, "claude-opus-5-5");
+  await expect.element(screen.getByText(/independent view/)).toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(picker).not.toBeInTheDocument();
+});
 
 it("lets an owner pick a priced default model, and retry when the save fails", async () => {
   setup();

@@ -1,3 +1,4 @@
+import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   type DryRunId,
   FactoryAuthoringError,
@@ -149,6 +150,37 @@ const runningFeatures = Effect.fn("PublishController.runningFeatures")(
   ),
 );
 
+const pendingChats = Effect.fn("PublishController.pendingChats")(
+  function* (sql: SqlClient.SqlClient, definition: WorkflowDefinitionV1) {
+    const [installed] =
+      yield* sql`SELECT 1 FROM sqlite_schema WHERE name='factory_interpreter_runs'`;
+    if (!installed) return [];
+    const rows = yield* sql<{
+      title: string;
+    }>`SELECT coalesce(nullif(trim(w.redacted_summary),''),c.request_id) AS title
+ FROM factory_execution_correlations c JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id AND r.workflow_id=c.workflow_id
+ JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id AND s.project_id=c.project_id
+ JOIN factory_work_items w ON w.idempotency_key=s.idempotency_key AND w.project_id=c.project_id AND w.request_id=c.request_id
+ JOIN factory_intake_outbox o ON o.work_item_id=w.work_item_id AND o.project_id=w.project_id
+ WHERE c.project_id=${definition.projectId} AND c.workflow_id=${definition.workflowId} AND c.pm_thread_id=c.request_id
+ AND c.status='running' AND r.status='running' AND s.status='pending' AND o.status IN ('pending','claimed')
+ AND (SELECT action FROM factory_intake_settlements WHERE outbox_id=o.outbox_id ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
+ ORDER BY c.request_id`;
+    return rows.map((row) => row.title);
+  },
+  Effect.catch((cause) =>
+    Effect.andThen(
+      Effect.logWarning("Could not check pending chat runs", { cause }),
+      Effect.fail(
+        new FactoryAuthoringError({
+          reason: "store",
+          message: "Could not check pending requests. Try again.",
+        }),
+      ),
+    ),
+  ),
+);
+
 const make = Effect.gen(function* () {
   const acl = yield* AuthoringAclPort;
   const definitionStore = yield* WorkflowDefinitionStorePort;
@@ -156,13 +188,61 @@ const make = Effect.gen(function* () {
   const trustedActions = yield* TrustedActionRegistryPort;
   const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const assertReviewOwner = Effect.fn("PublishController.assertReviewOwner")(function* (
+    session: DRpcSession,
+    projectId: WorkflowDefinitionV1["projectId"],
+  ) {
+    const caller = yield* acl.getCallerEditorAccess(session, projectId);
+    if (!caller.roles.includes("owner"))
+      return yield* new FactoryAuthoringError({
+        reason: "authoring_forbidden",
+        message: "Only a project owner can change the second review.",
+      });
+  });
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const assertChatsReady = Effect.fn("PublishController.assertChatsReady")(function* (
+    definition: WorkflowDefinitionV1,
+  ) {
+    const db = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isNone(db))
+      return yield* new FactoryAuthoringError({
+        reason: "store",
+        message: "Could not check pending requests. Try again.",
+      });
+    const pendingReviewRequests = yield* pendingChats(db.value, definition);
+    if (pendingReviewRequests.length)
+      return yield* new FactoryAuthoringError({
+        reason: "active_version_conflict",
+        pendingReviewRequests,
+        message:
+          "Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. " +
+          pendingReviewRequests.join(", "),
+      });
+  });
 
-  const checkFeatures = Effect.fn("PublishController.checkFeatures")(function* (
+  const checkWorkflowChange = Effect.fn("PublishController.checkWorkflowChange")(function* (
     session: DRpcSession,
     definition: WorkflowDefinitionV1,
     confirmedFeatures: readonly string[] | undefined,
+    active: WorkflowDefinitionV1 | undefined,
+    reviewStarterVersion?: number,
   ) {
+    const before = active && starterReview(active, canonicalDefinitionSha256);
+    const after = starterReview(definition, canonicalDefinitionSha256);
+    const reviewChanged = before?.model !== after?.model || before?.effort !== after?.effort;
+    if (reviewChanged) yield* assertReviewOwner(session, definition.projectId);
+    if (
+      reviewStarterVersion !== undefined &&
+      (active?.version !== reviewStarterVersion || before === undefined || after === undefined)
+    )
+      return yield* new FactoryAuthoringError({
+        reason: "draft_conflict",
+        message: "The workflow changed. Your request was blocked.",
+      });
+    if (reviewChanged) yield* assertChatsReady(definition);
     const db = Option.orElse(
       yield* Effect.serviceOption(SqlClient.SqlClient),
       () => constructedSql,
@@ -170,6 +250,14 @@ const make = Effect.gen(function* () {
     if (Option.isSome(db)) {
       const affected = yield* runningFeatures(db.value, definition);
       if (affected.length) {
+        if (reviewChanged)
+          return yield* new FactoryAuthoringError({
+            reason: "active_version_conflict",
+            runningFeatures: affected,
+            message:
+              "Wait until each of these features finishes or is stopped before changing the second review. " +
+              affected.map((f) => f.title).join(", "),
+          });
         const current = yield* acl.getCallerEditorAccess(session, definition.projectId);
         if (!current.roles.includes("owner"))
           return yield* new FactoryAuthoringError({
@@ -528,7 +616,13 @@ const make = Effect.gen(function* () {
           );
         }
 
-        yield* checkFeatures(session, draft.definition, input.confirmedFeatures);
+        yield* checkWorkflowChange(
+          session,
+          draft.definition,
+          input.confirmedFeatures,
+          Option.getOrNull(activeInTxOpt)?.definition,
+          input.reviewStarterVersion,
+        );
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,
@@ -597,7 +691,12 @@ const make = Effect.gen(function* () {
             });
           }
           yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
-          yield* checkFeatures(session, target.definition, input.confirmedFeatures);
+          yield* checkWorkflowChange(
+            session,
+            target.definition,
+            input.confirmedFeatures,
+            currentActiveOpt.value.definition,
+          );
           yield* assertApprovalGatesPermitted(
             session,
             input.projectId,

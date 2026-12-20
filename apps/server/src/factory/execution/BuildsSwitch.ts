@@ -165,6 +165,9 @@ export const buildsDecision = Effect.fn("BuildsSwitch.decision")(function* (
 
 const SETTING = `${APP_ENV_PREFIX}FACTORY_EXECUTION_ENABLED`;
 
+export const REVIEW_SWITCH_UNREADABLE =
+  "Factory could not read the builds switch for the second review.";
+
 export const buildsOffMessage = (reason: BuildsOffReason): string => {
   switch (reason) {
     case "pinned_off":

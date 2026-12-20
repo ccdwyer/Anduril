@@ -16,6 +16,14 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
+import { makeClaudeReviewTransport } from "./ClaudeReviewTransport.ts";
 import * as Clock from "effect/Clock";
 
 import * as DateTime from "effect/DateTime";
@@ -72,8 +80,11 @@ import {
   awaitsFirstCheck,
   explainNoProvider,
   builderEffortDescriptor,
+  reviewerConfig,
   selectLocalProvider,
   memberProviderPins,
+  readMemberProviderPins,
+  matchLocalProvider,
   resolveMemberProvider,
   matchesMemberThread,
   matchesMeteredModel,
@@ -988,6 +999,121 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
           },
         ),
       });
-      return yield* route(local);
+      const routed = yield* route(local);
+      const settings = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
+      if (!settings || !providers || pin === "unreadable") return routed;
+      if (pin === "off") return { ...routed, opinionDisabled: true as const };
+      const prepared = new WeakMap<object, ProviderMeteredDispatcher.AgentTransport>();
+      const refusal = () =>
+        denied(
+          "Check the Claude model, sign-in and permissions for the second review in Project setup.",
+        );
+      const refused = () =>
+        new ProviderMeteredDispatcher.AgentTurnTransportError({
+          reason: "invalid_input",
+          rejectedBeforeLaunch: "provider_failed",
+          reviewRefused: true,
+          message: refusal().message,
+        });
+      const select = Effect.fn("ExecutionRuntime.selectReviewer")(function* (
+        request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
+      ) {
+        const catalog = yield* providers.getProviders;
+        const pins = yield* readMemberProviderPins.pipe(Effect.mapError(refusal));
+        if (pins === null || !catalog.length || (pins && !sql)) return yield* refusal();
+        const [owner] =
+          pins && sql
+            ? yield* sql<{
+                pm_actor_id: string | null;
+              }>`SELECT pm_actor_id FROM factory_execution_correlations WHERE correlation_id=${request.correlationId} AND project_id=${request.projectId} AND request_id=${request.requestId}`.pipe(
+                Effect.mapError(refusal),
+              )
+            : [];
+        if (pins && !owner) return yield* refusal();
+        const actor = owner?.pm_actor_id;
+        const checking = providers.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [];
+        if (awaitsFirstCheck(pins, actor, request, catalog, checking)) return yield* refusal();
+        const provider = matchLocalProvider(pins, actor, request, catalog);
+        if (provider === "ambiguous") return yield* refusal();
+        if (
+          typeof provider === "string" ||
+          provider.driver !== "claudeAgent" ||
+          provider.auth.status === "unauthenticated"
+        )
+          return yield* refused();
+        if (provider.auth.status !== "authenticated" || !provider.version) return yield* refusal();
+        const model = provider.models.find((m) => !m.isCustom && m.slug === request.model);
+        if (
+          !model ||
+          (request.effort &&
+            !builderEffortDescriptor(model)?.options.some((option) => option.id === request.effort))
+        )
+          return yield* refused();
+        return provider;
+      });
+      const policy = Effect.fn("ExecutionRuntime.reviewerPolicy")(function* (
+        request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
+        provider: Effect.Success<ReturnType<typeof select>>,
+      ) {
+        const current = yield* settings.getSettings.pipe(Effect.mapError(refusal));
+        const config = reviewerConfig(
+          current,
+          ProjectId.make(request.projectId),
+          provider,
+          request.model,
+          settings.managedPolicy,
+        );
+        if (!config) return yield* refused();
+        return config;
+      });
+      const opinion = ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+        verifiesLaunch: true,
+        findReservation: Effect.fn("ExecutionRuntime.reviewReservation")(() =>
+          Effect.succeed(null),
+        ),
+        preflight: Effect.fn("ExecutionRuntime.prepareReview")(function* (request) {
+          if (!request.preparationKey) return yield* refusal();
+          const provider = yield* select(request);
+          const config = yield* policy(request, provider);
+          const env = yield* withVendorCliInstallPath(yield* HostProcess.Environment);
+          const binary = yield* resolveCommandPath(
+            expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+            { env },
+          );
+          if (!binary) return yield* refused();
+          const review = makeClaudeReviewTransport({
+            binary,
+            instanceId: provider.instanceId,
+            environment: config.homePath.trim()
+              ? { ...env, CLAUDE_CONFIG_DIR: yield* resolveClaudeHomePath(config, env) }
+              : env,
+            verifyGrant: (req) =>
+              select(req).pipe(
+                Effect.flatMap((next) =>
+                  next.instanceId === provider.instanceId
+                    ? Effect.succeed(true)
+                    : Effect.fail(refusal()),
+                ),
+              ),
+            verifyPolicy: (req) =>
+              policy(req, provider).pipe(
+                Effect.flatMap((next) =>
+                  next.binaryPath === config.binaryPath && next.homePath === config.homePath
+                    ? Effect.succeed(true)
+                    : Effect.fail(refusal()),
+                ),
+              ),
+          });
+          const selected = yield* review.preflight!(request);
+          prepared.set(request.preparationKey, review);
+          return selected;
+        }, Effect.provide(NodeServices.layer)),
+        dispatchTurn: Effect.fn("ExecutionRuntime.launchReview")(function* (request) {
+          const review = request.preparationKey && prepared.get(request.preparationKey);
+          if (!review) return yield* refusal();
+          return yield* review.dispatchTurn(request);
+        }),
+      });
+      return { ...routed, opinion };
     }),
   );

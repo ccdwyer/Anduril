@@ -1,4 +1,5 @@
 import * as SqlClient from "effect/sql/SqlClient";
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   AuthOrchestrationReadScope,
   ProjectId,
@@ -129,6 +130,69 @@ const makeTestLayer = () => {
 };
 
 describe("PublishController", () => {
+  it.effect("allows only an owner to change the current unmodified starter review", () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const controller = yield* PublishController;
+      const publish = Effect.fn("test.publish")(function* (
+        base: number,
+        pin: { model: string; effort: string } | null,
+        version?: number,
+        session = OWNER_SESSION,
+        custom = false,
+      ) {
+        const definition = reviewStarter(PROJECT_A, base + 1, pin);
+        const draft = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make(
+              "revision-" + base + "-" + session.subject + "-" + version,
+            ),
+            definition: custom ? { ...definition, name: "Custom" } : definition,
+            expectedBaseVersion: base,
+          },
+          session,
+        );
+        return yield* controller.publishDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: draft.draftId,
+            expectedBaseVersion: base,
+            expectedCanonicalSha256: canonicalDefinitionSha256(draft.definition),
+            ...(version ? { reviewStarterVersion: version } : {}),
+          },
+          session,
+        );
+      });
+      const pin = { model: "claude-sonnet-4-6", effort: "high" };
+      yield* publish(0, null);
+      assert.strictEqual(
+        (yield* Effect.flip(publish(1, pin, 1, ADMIN_SESSION))).reason,
+        "authoring_forbidden",
+      );
+      yield* publish(1, pin, 1);
+      assert.strictEqual((yield* Effect.flip(publish(2, null, 1))).reason, "draft_conflict");
+      yield* publish(2, null, 2);
+      const rollback = yield* Effect.flip(
+        controller.rollbackVersion(
+          {
+            projectId: PROJECT_A,
+            workflowId: reviewStarter(PROJECT_A, 2, pin).workflowId,
+            expectedActiveVersion: 3,
+            targetVersion: 2,
+            reason: "Resume reviews",
+          },
+          ADMIN_SESSION,
+        ),
+      );
+      assert.strictEqual(rollback.reason, "authoring_forbidden");
+      yield* publish(3, null, undefined, OWNER_SESSION, true);
+      assert.strictEqual((yield* Effect.flip(publish(4, pin, 4))).reason, "draft_conflict");
+    }).pipe(
+      Effect.provide(makeTestLayer()),
+      Effect.provideService(AuditLogPort, makeFakeAuditLogPort().service),
+    ),
+  );
   it.effect("returns a lost draft receipt only for the same author, revision and graph", () =>
     Effect.gen(function* () {
       yield* runAuthoringMigrations();

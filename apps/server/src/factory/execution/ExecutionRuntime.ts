@@ -1,3 +1,4 @@
+import { candidateReviews } from "./ReviewOutcome.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
@@ -429,8 +430,9 @@ export const layerWith = (
                   Effect.all([
                     readChecks(sql, result.manifest.candidateId),
                     readProjectJudgment(sql, result.manifest),
+                    candidateReviews(sql, result.manifest),
                   ]).pipe(
-                    Effect.map(([projectChecks, projectJudgment]) => {
+                    Effect.map(([projectChecks, projectJudgment, reviews]) => {
                       if (
                         result.verification?.status === "project_checks_passed" &&
                         !projectJudgment?.passed
@@ -438,6 +440,7 @@ export const layerWith = (
                         return {
                           manifest: result.manifest,
                           projectChecks,
+                          ...reviews,
                           verification: {
                             status: "stale" as const,
                             detail: "The project check results no longer match this build.",
@@ -446,6 +449,7 @@ export const layerWith = (
                       return {
                         ...result,
                         projectChecks,
+                        ...reviews,
                         ...(projectJudgment ? { projectJudgment } : {}),
                       };
                     }),

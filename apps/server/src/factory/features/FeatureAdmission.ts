@@ -1,3 +1,4 @@
+import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
 import { IntegrationContentCheck, type PublishedWorkflowRecord } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -10,7 +11,11 @@ import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
 import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import { integrateFeature } from "./FeatureIntegration.ts";
 
-import { canonicalizeJsonValue, sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
+import {
+  canonicalDefinitionSha256,
+  canonicalizeJsonValue,
+  sha256Hex,
+} from "../authoring/registry/CanonicalSerializer.ts";
 import { resolveWorktreeBase } from "../execution/WorktreeSessionCoordinator.ts";
 import { WorkflowStarterError } from "../workflows/WorkflowStarterPort.ts";
 import { missingTicketCheck, validateFeaturePlan } from "./FeaturePlan.ts";
@@ -171,13 +176,14 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
       ) ||
       !input.repoPath ||
       !input.baseBranch ||
-      def.nodes.length !== 2 ||
-      !def.nodes.some(
-        (n) => n.kind === "step" && n.role === "builder" && n.nodeId === def.entryNodeId,
-      ) ||
-      def.edges.length !== 1 ||
-      def.edges[0]?.fromNodeId !== def.entryNodeId ||
-      def.edges[0].toNodeId !== "review"
+      (!starterReview(def, canonicalDefinitionSha256) &&
+        (def.nodes.length !== 2 ||
+          !def.nodes.some(
+            (n) => n.kind === "step" && n.role === "builder" && n.nodeId === def.entryNodeId,
+          ) ||
+          def.edges.length !== 1 ||
+          def.edges[0]?.fromNodeId !== def.entryNodeId ||
+          def.edges[0].toNodeId !== "review"))
     )
       return yield* invalid();
     const raw = yield* decodeJson(draft.content_json);

@@ -138,6 +138,13 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       projectCommandsReady: Schema.optionalKey(Schema.Boolean),
       suggestedProducts: Schema.optionalKey(Schema.NullOr(FactoryProducts)),
       mobileVerifierBindings: Schema.optionalKey(Schema.Array(Schema.Literals(["ios", "android"]))),
+      secondReview: Schema.optionalKey(
+        Schema.Union([
+          Schema.Literal("custom"),
+          Schema.Struct({ model: Schema.String, effort: Schema.String }),
+        ]),
+      ),
+      latestWorkflowVersion: Schema.optionalKey(PositiveInt),
       workflowVersion: Schema.optionalKey(
         Schema.NullOr(Schema.Union([PositiveInt, Schema.Literal("unavailable")])),
       ),
@@ -177,6 +184,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
             model: Schema.String,
             label: Schema.String,
             priced: Schema.Boolean,
+            canReview: Schema.optionalKey(Schema.Boolean),
             efforts: Schema.optionalKey(Schema.Array(ProviderOptionChoice)),
             builtInPrice: Schema.optionalKey(FactoryModelPrice),
             suppliedPrice: Schema.optionalKey(

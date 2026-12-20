@@ -6,7 +6,11 @@ import {
   type FactoryRolesListProjectMembersResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
+import { publishSecondReview } from "../authoring/IntakeStarter";
+import { factoryLocation } from "./factoryLocation";
+import { useGT, useMessages } from "gt-react";
 import { useContext, useId, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { ModelPriceSetup } from "./ModelPriceSetup";
@@ -157,6 +161,7 @@ export function DefaultModelSetup({
               </optgroup>
             ))}
           </select>
+          <span className="w-full text-muted-foreground">{gt`Changes apply to work that hasn't started, including later tickets of a feature that is already running.`}</span>
           {efforts.length > 0 && (
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
               <label htmlFor={effortId}>{gt`Effort`}</label>
@@ -196,6 +201,147 @@ export function DefaultModelSetup({
           )}
         </div>
       )}
+      {owner && typeof setup.workflowVersion === "number" && (
+        <SecondReviewSetup
+          key={setup.projectId + ":" + setup.workflowVersion}
+          setup={setup}
+          environmentId={environmentId}
+          refresh={refresh}
+        />
+      )}
+    </div>
+  );
+}
+
+function SecondReviewSetup({
+  setup,
+  environmentId,
+  refresh,
+}: {
+  setup: Setup;
+  environmentId: EnvironmentId;
+  refresh: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const registry = useContext(RegistryContext);
+  const writable = useAtomValue(
+    factoryAuthoringEnvironment.publishDraft.permissionAtom(environmentId),
+  );
+  const current = setup.secondReview === "custom" ? undefined : setup.secondReview;
+  const [on, setOn] = useState(!!current);
+  const [picked, setPicked] = useState(current?.model);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const choices =
+    setup.modelChoices?.filter((c) => c.providerFamily === "claude" && c.canReview && c.priced) ??
+    [];
+  const build = setup.defaultModel;
+  const selected =
+    picked ?? choices.find((c) => c.model !== build?.model)?.model ?? choices[0]?.model;
+  const target = choices.find((c) => c.model === selected);
+  const efforts = target?.efforts?.filter((e) => /^(low|medium|high|xhigh|max)$/.test(e.id));
+  const effort =
+    selected === current?.model
+      ? current?.effort
+      : (efforts?.find((e) => e.isDefault)?.id ?? efforts?.[0]?.id);
+  const changed = on !== !!current || (on && selected !== current?.model);
+  if (setup.secondReview === "custom")
+    return (
+      <span>
+        {gt`This workflow has been customized. The second review is available only on the starter workflow.`}{" "}
+        <Link
+          className="text-info underline"
+          {...factoryLocation(environmentId, setup.projectId, "designer")}
+        >{gt`Open Designer`}</Link>
+      </span>
+    );
+  const save = async () => {
+    if (busy || !changed || (on && (!target || !effort))) return;
+    setBusy(true);
+    setError("");
+    try {
+      await publishSecondReview(
+        registry,
+        environmentId,
+        gt,
+        m,
+        setup,
+        on && target && effort ? { model: target.model, effort } : null,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : gt`Action failed`);
+    }
+    setBusy(false);
+    refresh();
+  };
+  return (
+    <div className="mt-2 flex min-w-0 flex-col items-start gap-1 border-t pt-2">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!writable || busy}
+          onChange={(e) => {
+            setOn(e.target.checked);
+            setError("");
+          }}
+        />
+        {gt`Ask another model to review each build`}
+      </label>
+      <span className="text-muted-foreground">{gt`For new requests, this adds a second paid turn to every build. A feature gets one paid review per ticket build.`}</span>
+      {on && (
+        <>
+          <span>{gt`Only Claude can currently review changes with all tools turned off.`}</span>
+          <label className="flex w-full min-w-0 flex-wrap items-center gap-2">
+            {gt`Review model`}
+            <select
+              aria-label={gt`Review model`}
+              className="max-w-full rounded-md border bg-background px-2 py-1"
+              disabled={!writable || busy || !choices.length}
+              value={selected ?? ""}
+              onChange={(e) => {
+                setPicked(e.target.value);
+                setError("");
+              }}
+            >
+              {!target && (
+                <option value={selected ?? ""}>{selected ?? gt`No model available`}</option>
+              )}
+              {choices.map((c) => (
+                <option key={c.model} value={c.model}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!target ? (
+            <span>{gt`Sign in to Claude and check the model price in Project setup.`}</span>
+          ) : (
+            <>
+              <span>
+                {gt`Effort`}: {effort}
+              </span>
+              {build?.providerFamily === "claude" && (
+                <span>
+                  {build.model === selected
+                    ? gt`The same model will review its own work. This isn't an independent view.`
+                    : gt`You’ll get a second look from another Claude model.`}
+                </span>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {changed && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!writable || busy || (on && (!target || !effort))}
+          onClick={save}
+        >{gt`Save`}</Button>
+      )}
+      {error && <span role="alert">{error}</span>}
     </div>
   );
 }

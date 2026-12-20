@@ -1,3 +1,4 @@
+import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   AuthOrchestrationReadScope,
   FactoryAuthoringError,
@@ -35,6 +36,7 @@ import { layerWith as promptTemplateStoreLayerWith } from "./templates/PromptTem
 import { layer as authoringRpcLayer } from "./acl/AuthoringRpc.ts";
 
 const PROJECT = ProjectId.make("project-shop");
+const OWNER = { subject: "sub-owner", scopes: [AuthOrchestrationReadScope] };
 const ADMIN = { subject: "sub-admin", scopes: [AuthOrchestrationReadScope] };
 const check = (version: number, sha: string): TrustedActionRef => ({
   actionId: TrustedActionId.make("checks-verify"),
@@ -52,6 +54,11 @@ const testLayer = () => {
     subject: ADMIN.subject,
     actorId: SteeringAuthorId.make("admin-1"),
     rolesByProject: { [PROJECT]: ["workflow_admin"] },
+  });
+  acl.registerActor({
+    subject: OWNER.subject,
+    actorId: SteeringAuthorId.make("owner-1"),
+    rolesByProject: { [PROJECT]: ["owner"] },
   });
   const stores = promptTemplateStoreLayerWith({ now }).pipe(
     Layer.provideMerge(trustedActionRegistryLayerWith({ now })),
@@ -72,7 +79,7 @@ const testLayer = () => {
   );
 };
 
-const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
+const publish = Effect.fn(function* (definition: WorkflowDefinitionV1, session = ADMIN) {
   const rpc = yield* DRpcGateway;
   const { draft } = yield* rpc.saveDraft(
     {
@@ -82,7 +89,7 @@ const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
       expectedDraftRevision: 0,
       definition,
     },
-    ADMIN,
+    session,
   );
   const { report } = yield* rpc.runDryRun(
     {
@@ -91,7 +98,7 @@ const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
       draftId: draft.draftId,
       expectedDraftRevision: draft.draftRevision,
     },
-    ADMIN,
+    session,
   );
   yield* rpc.publishDraft(
     {
@@ -102,7 +109,7 @@ const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
       expectedCanonicalSha256: canonicalDefinitionSha256(draft.definition),
       reviewedDryRunId: report.dryRunId,
     },
-    ADMIN,
+    session,
   );
 });
 
@@ -207,6 +214,22 @@ it.effect("keeps earlier publications and continues past a running feature", () 
     assert.include(
       result.skipped ?? "",
       "has features running. Its draft with the check is open in the Designer",
+    );
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("skips the second-review starter before opening a check draft", () =>
+  Effect.gen(function* () {
+    yield* runAuthoringMigrations();
+    const rpc = yield* DRpcGateway;
+    const definition = reviewStarter(PROJECT, 1, { model: "claude-sonnet-4-6", effort: "high" });
+    yield* publish(definition, OWNER);
+    const result = yield* runCheckAfterBuild(rpc, ADMIN, PROJECT, check(1, "a"));
+    assert.include(result.skipped ?? "", "Turn off the second review");
+    assert.lengthOf(
+      (yield* rpc.listDrafts({ projectId: PROJECT, workflowId: definition.workflowId }, ADMIN))
+        .drafts,
+      1,
     );
   }).pipe(Effect.provide(testLayer())),
 );

@@ -496,12 +496,16 @@ function ActorAuthoring(
     return report;
   };
 
-  const ownerWarning = (error: unknown) =>
-    isAuthoringError(error) &&
-    error.reason === "authoring_forbidden" &&
-    error.runningFeatures !== undefined
-      ? gt`A project owner must confirm this workflow change while features are running.`
-      : null;
+  const publicationWarning = (error: unknown) => {
+    if (!isAuthoringError(error)) return null;
+    if (error.reason === "authoring_forbidden" && error.runningFeatures !== undefined)
+      return gt`A project owner must confirm this workflow change while features are running.`;
+    if (error.reason === "active_version_conflict" && error.runningFeatures?.length)
+      return gt`Wait until each of these features finishes or is stopped before changing the second review. ${{ features: error.runningFeatures.map((f) => f.title).join(", ") }}`;
+    if (error.pendingReviewRequests?.length)
+      return gt`Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ${{ requests: error.pendingReviewRequests.join(", ") }}`;
+    return null;
+  };
   const confirmFeatures = async (error: FactoryAuthoringError) => {
     const affected = error.runningFeatures!;
     const features = affected.map((f) => f.title).join("\n");
@@ -542,7 +546,7 @@ function ActorAuthoring(
     let outcome = await publish();
     if (outcome.status === "failed" && AsyncResult.isFailure(outcome.result)) {
       const error = Cause.squash(outcome.result.cause);
-      const warning = ownerWarning(error);
+      const warning = publicationWarning(error);
       if (warning) throw new Error(warning);
       if (
         isAuthoringError(error) &&
@@ -608,7 +612,7 @@ function ActorAuthoring(
     let result = await rollback();
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      const warning = ownerWarning(error);
+      const warning = publicationWarning(error);
       if (warning) return warning;
       if (
         isAuthoringError(error) &&
@@ -623,6 +627,7 @@ function ActorAuthoring(
     refreshAuthoring();
     if (AsyncResult.isFailure(result)) {
       const failure = Cause.squash(result.cause);
+
       if (
         failure &&
         typeof failure === "object" &&

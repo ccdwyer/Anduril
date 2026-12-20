@@ -1,5 +1,19 @@
+import {
+  REVIEW_STARTED,
+  SEPARATE_TICKETS,
+  reviewInput,
+  readReview,
+  saveReview,
+  type Outcome,
+} from "./ReviewOutcome.ts";
+import {
+  REVIEW_NODE_ID,
+  REVIEW_EDIT_WARNING,
+  starterReview,
+} from "@t3tools/shared/factoryWorkflowProposals";
+import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
-import { buildsDecision } from "./BuildsSwitch.ts";
+import { buildsDecision, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
@@ -512,6 +526,7 @@ export class AgentTurnTransportError extends Schema.TaggedError<AgentTurnTranspo
   {
     reason: Schema.Literals(["provider_error", "interrupted", "invalid_input"]),
     message: Schema.String,
+    reviewRefused: Schema.optionalKey(Schema.Literal(true)),
     rejectedBeforeLaunch: Schema.optional(
       Schema.Literals([
         "workspace_not_leased",
@@ -579,50 +594,53 @@ export interface AgentTurnDispatchResult {
  * Pluggable live agent turn transport port.
  * Wave 2 binds this to `WorkflowAgentThreads` / orchestration-v2; unit tests inject deterministic mocks.
  */
+export interface AgentTransport {
+  readonly opinion?: AgentTransport;
+  readonly opinionDisabled?: true;
+  readonly hasRemoteReviewer?: (projectId: string) => boolean;
+  /** Reject invalid routes before reserving budget. Readback bypasses new dispatch policy. */
+  readonly preflight?: (
+    request: AgentTurnDispatchRequest,
+  ) => Effect.Effect<void | { readonly providerInstanceId: string }, AgentTurnTransportError>;
+  /** Every route awaits verifyLaunch before sending a provider command or queueing a job. */
+  readonly verifiesLaunch?: boolean;
+  /** Private patch data is fetched only for a settled builder receipt under a workflow lease. */
+  readonly loadBuilderPatch?: (receipt: {
+    readonly dispatchId: string;
+    readonly threadId: string;
+    readonly turnId: string;
+    readonly correlationId: string;
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly text: string;
+  }) => Effect.Effect<
+    { readonly revision: string; readonly patch: string },
+    AgentTurnTransportError
+  >;
+  /** Resolve a crash between launch and acceptance using the deterministic user message. */
+  readonly findReservation?: (
+    record: DispatchOutboxRecord,
+  ) => Effect.Effect<
+    { readonly threadId: string; readonly turnId: string } | null,
+    AgentTurnTransportError
+  >;
+  /** Read a previously accepted turn without launching, interrupting or sending anything. */
+  readonly readAcceptedTurn?: (
+    projectId: string,
+    threadId: string,
+    turnId: string,
+    expected?: Pick<
+      DispatchOutboxRecord,
+      "dispatchId" | "correlationId" | "stepId" | "model" | "providerInstanceId"
+    >,
+  ) => Effect.Effect<AgentTurnDispatchResult | null, AgentTurnTransportError>;
+  readonly dispatchTurn: (
+    request: AgentTurnDispatchRequest,
+  ) => Effect.Effect<AgentTurnDispatchResult, AgentTurnTransportError>;
+}
 export class AgentTurnTransportPort extends Context.Service<
   AgentTurnTransportPort,
-  {
-    readonly hasRemoteReviewer?: (projectId: string) => boolean;
-    /** Reject invalid routes before reserving budget. Readback bypasses new dispatch policy. */
-    readonly preflight?: (
-      request: AgentTurnDispatchRequest,
-    ) => Effect.Effect<void | { readonly providerInstanceId: string }, AgentTurnTransportError>;
-    /** Every route awaits verifyLaunch before sending a provider command or queueing a job. */
-    readonly verifiesLaunch?: boolean;
-    /** Private patch data is fetched only for a settled builder receipt under a workflow lease. */
-    readonly loadBuilderPatch?: (receipt: {
-      readonly dispatchId: string;
-      readonly threadId: string;
-      readonly turnId: string;
-      readonly correlationId: string;
-      readonly projectId: string;
-      readonly requestId: string;
-      readonly text: string;
-    }) => Effect.Effect<
-      { readonly revision: string; readonly patch: string },
-      AgentTurnTransportError
-    >;
-    /** Resolve a crash between launch and acceptance using the deterministic user message. */
-    readonly findReservation?: (
-      record: DispatchOutboxRecord,
-    ) => Effect.Effect<
-      { readonly threadId: string; readonly turnId: string } | null,
-      AgentTurnTransportError
-    >;
-    /** Read a previously accepted turn without launching, interrupting or sending anything. */
-    readonly readAcceptedTurn?: (
-      projectId: string,
-      threadId: string,
-      turnId: string,
-      expected?: Pick<
-        DispatchOutboxRecord,
-        "dispatchId" | "correlationId" | "stepId" | "model" | "providerInstanceId"
-      >,
-    ) => Effect.Effect<AgentTurnDispatchResult | null, AgentTurnTransportError>;
-    readonly dispatchTurn: (
-      request: AgentTurnDispatchRequest,
-    ) => Effect.Effect<AgentTurnDispatchResult, AgentTurnTransportError>;
-  }
+  AgentTransport
 >()("t3/factory/execution/ProviderMeteredDispatcher/AgentTurnTransportPort") {}
 
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -650,6 +668,7 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
     ]),
     message: Schema.String,
     dispatchId: Schema.optional(Schema.String),
+    reviewRefused: Schema.optionalKey(Schema.Literal(true)),
     debitPending: Schema.optional(Schema.Literal(true)),
   },
 ) {}
@@ -1057,9 +1076,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   ) {
     // Readback polls an existing receipt. A stalled provider must not block the whole scan.
     const lookupTimeout = Duration.millis(Math.min(timeoutMs, 5_000));
+    const route = original.nodeId === REVIEW_NODE_ID ? transport.opinion : transport;
     let record = original;
-    if (record.status === "reserved" && transport.findReservation) {
-      const accepted = yield* transport.findReservation(record).pipe(
+    if (record.status === "reserved" && route?.findReservation) {
+      const accepted = yield* route.findReservation(record).pipe(
         Effect.timeout(lookupTimeout),
         Effect.mapError(() =>
           pendingOutcome(record.dispatchId, "Provider acceptance lookup failed."),
@@ -1085,10 +1105,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       !record.projectId ||
       !record.threadId ||
       !record.turnId ||
-      !transport.readAcceptedTurn
+      record.threadId === `factory-opinion:${record.dispatchId}` ||
+      !route?.readAcceptedTurn
     )
       return record;
-    const observed = yield* transport
+    const observed = yield* route
       .readAcceptedTurn(record.projectId, record.threadId, record.turnId, record)
       .pipe(
         Effect.timeout(lookupTimeout),
@@ -1252,6 +1273,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       if (!isTariff(tariff)) {
         return yield* new ProviderDispatchError({
           reason: "pricing_unknown",
+          ...(input.nodeId === REVIEW_NODE_ID ? { reviewRefused: true as const } : {}),
           message: `Factory has no price for the ${input.providerFamily} model "${input.model}", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again.`,
         });
       }
@@ -1275,12 +1297,19 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         timeoutMs: input.timeoutMs,
         role: input.role,
       };
-      const selected = transport.preflight
-        ? yield* transport.preflight(request).pipe(
+      const route = input.nodeId === REVIEW_NODE_ID ? transport.opinion : transport;
+      if (!route)
+        return yield* new ProviderDispatchError({
+          reason: "provider_failed",
+          message: "Check the second review in Project setup. No review was started.",
+        });
+      const selected = route.preflight
+        ? yield* route.preflight(request).pipe(
             Effect.mapError(
               (error) =>
                 new ProviderDispatchError({
                   reason: error.rejectedBeforeLaunch ?? "provider_failed",
+                  ...(error.reviewRefused ? { reviewRefused: true as const } : {}),
                   dispatchId,
                   message: nothingCharged(error.message),
                 }),
@@ -1380,16 +1409,19 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             }),
           ),
         );
-      const turnOutcome = yield* Effect.suspend(() => {
-        checkingLaunch = transport.verifiesLaunch === true;
-        return transport.dispatchTurn({
+      const launch = Effect.suspend(() => {
+        checkingLaunch = route.verifiesLaunch === true;
+        return route.dispatchTurn({
           ...request,
           ...selected,
           onAccepted: markAccepted,
           verifyLaunch: verifyLaunch(Effect.void),
           verifyContinuation: verifyLaunch,
         });
-      }).pipe(
+      });
+      const turnOutcome = yield* (
+        input.nodeId === REVIEW_NODE_ID ? Effect.andThen(verifyLaunch(Effect.void), launch) : launch
+      ).pipe(
         Effect.timeoutOption(Duration.millis(input.timeoutMs)),
         Effect.catch((err) =>
           Effect.gen(function* () {
@@ -1399,6 +1431,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             ) {
               return yield* new ProviderDispatchError({
                 reason: err.rejectedBeforeLaunch,
+                ...(err.reviewRefused ? { reviewRefused: true as const } : {}),
                 dispatchId,
                 message:
                   err.rejectedBeforeLaunch === "provider_failed"
@@ -1623,6 +1656,17 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         }
 
         const corr = corrOpt.value;
+        const opinion = context.node.nodeId === REVIEW_NODE_ID;
+        const reviewPin =
+          opinion || context.definition.nodes?.some((n) => n.nodeId === REVIEW_NODE_ID)
+            ? starterReview(context.definition, canonicalDefinitionSha256)
+            : null;
+        if (
+          reviewPin === undefined ||
+          (opinion && !reviewPin) ||
+          (reviewPin && corr.workflowDigest !== canonicalDefinitionSha256(context.definition))
+        )
+          return yield* new StepFailed({ reason: "invalid_input", message: REVIEW_EDIT_WARNING });
         if (!matchesWorkflowDefinition(corr, context.definition)) {
           return yield* new FactoryAuthoringError({
             reason: "store",
@@ -1657,7 +1701,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             ),
           );
           // A new step waits for builds before any lease or worktree; a replay only reads its receipt.
-          if (!prior)
+          if (!prior && !opinion)
             yield* ledger
               .verifyBuilds(corr.projectId)
               .pipe(
@@ -1738,12 +1782,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const correlationId = corr.correlationId;
         const projectId = ProjectId.make(corr.projectId);
         const requestId = FactoryRequestId.make(corr.requestId);
-        const prompt = yield* renderWorkflowStepPrompt(
-          context,
-          requestId,
-          corr.intentRevision,
-          hookOptions.templateResolver,
-        );
+        const prompt = opinion
+          ? ""
+          : yield* renderWorkflowStepPrompt(
+              context,
+              requestId,
+              corr.intentRevision,
+              hookOptions.templateResolver,
+            );
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
         const leasePort = hookOptions.leasePort ?? Option.getOrUndefined(ambientLeaseOpt);
@@ -2163,9 +2209,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 }),
               );
               // Only the server-owned integration record can replace the builder turn.
-              const integrated =
-                context.node.role === "builder" &&
-                context.node.nodeId === context.definition.entryNodeId &&
+              const combinedHead =
+                (opinion ||
+                  (context.node.role === "builder" &&
+                    context.node.nodeId === context.definition.entryNodeId)) &&
                 corr.pmThreadId &&
                 corr.outerRunId &&
                 Option.isSome(sql)
@@ -2173,6 +2220,205 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                       Effect.mapError(() => leaseFailure("Could not confirm the feature build.")),
                     )
                   : undefined;
+              const reviewHold = (message: string) =>
+                new DispatchHold({
+                  reason: "store",
+                  dispatchHold: "reconciling",
+                  message,
+                });
+              const unavailableReview = (
+                message = "Choose a signed-in Claude model with a price.",
+              ) => reviewHold(message + " Check the second review in Project setup.");
+              const checkReview = () => reviewHold(REVIEW_STARTED);
+              if (reviewPin && !opinion && !prior && !combinedHead) {
+                if (Option.isNone(sql) || !transport.opinion?.preflight)
+                  return yield* unavailableReview();
+                const prices = yield* readModelPrices(sql.value).pipe(
+                  Effect.mapError(() => unavailableReview("Could not read Claude prices.")),
+                );
+                if (!modelPricing("claude", reviewPin.model, prices).tariff)
+                  return yield* unavailableReview();
+                yield* transport.opinion
+                  .preflight({
+                    preparationKey: {},
+                    dispatchId: "check",
+                    correlationId,
+                    projectId,
+                    requestId,
+                    nodeId: REVIEW_NODE_ID,
+                    stepId: REVIEW_NODE_ID,
+                    attemptId: `${context.runId}:${REVIEW_NODE_ID}`,
+                    providerFamily: "claude",
+                    ...reviewPin,
+                    prompt: "Check review availability.",
+                    role: "reviewer",
+                    timeoutMs,
+                  })
+                  .pipe(Effect.mapError((e) => unavailableReview(e.message)));
+              }
+              if (opinion && reviewPin) {
+                if (Option.isNone(sql)) return yield* checkReview();
+                const db = sql.value;
+                const latest = yield* ledger
+                  .getLatestCandidateManifest(correlationId)
+                  .pipe(Effect.mapError(() => leaseFailure("Could not read the recorded build.")));
+                if (
+                  Option.isNone(latest) ||
+                  latest.value.runId !== context.runId ||
+                  latest.value.projectId !== projectId ||
+                  latest.value.requestId !== requestId
+                )
+                  return yield* leaseFailure("No recorded candidate for the second review.");
+                const manifest = latest.value;
+                const finished = (
+                  status: Outcome["status"],
+                  turnsUsed = 0,
+                  durationMs = 0,
+                  costUsd?: number,
+                ) => ({
+                  output: { secondReview: status },
+                  turnsUsed,
+                  durationMs,
+                  ...(costUsd === undefined ? {} : { costUsd }),
+                });
+                const savedReview = yield* readReview(db, manifest, attemptId);
+                if (savedReview) return finished(savedReview.status);
+                if (combinedHead) {
+                  if (combinedHead !== manifest.headSha)
+                    return yield* leaseFailure(
+                      "The combined branch moved. Review the feature again.",
+                    );
+                  yield* saveReview(db, manifest, attemptId, {
+                    status: "skipped",
+                    text: SEPARATE_TICKETS,
+                  });
+                  return finished("skipped");
+                }
+                const [builder] =
+                  yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND node_id=${context.definition.entryNodeId} AND attempt_id=${manifest.attemptId} AND status='completed' AND turn_id IS NOT NULL`.pipe(
+                    Effect.mapError(checkReview),
+                  );
+                if (!builder)
+                  return yield* leaseFailure("No recorded builder turn for the second review.");
+                const off = yield* buildsDecision(db, projectId);
+                if (off === "unchecked" || off === "unreadable")
+                  return yield* reviewHold(REVIEW_SWITCH_UNREADABLE);
+                if (!transport.opinion && !transport.opinionDisabled)
+                  return yield* unavailableReview();
+                const record = (outcome: Outcome) => saveReview(db, manifest, attemptId, outcome);
+                const noCharge = Effect.gen(function* () {
+                  const [existing] =
+                    yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId}`.pipe(
+                      Effect.mapError(checkReview),
+                    );
+                  if (existing) return yield* checkReview();
+                  const saved = yield* record({
+                    status: "failed",
+                    text: "The second review could not start. Nothing was charged.",
+                  });
+                  return finished(saved.status);
+                });
+                if (off || transport.opinionDisabled) return yield* noCharge;
+                const input = yield* reviewInput(repoPath, manifest, context.input);
+                if (input == null && prior)
+                  return yield* reviewHold(
+                    "Restore the recorded candidate to reconcile the second review. " +
+                      REVIEW_STARTED,
+                  );
+                if (input === undefined) {
+                  const saved = yield* record({
+                    status: "failed",
+                    text: "The recorded change could not be read for the second review.",
+                  });
+                  return finished(saved.status);
+                }
+                if (input === null) {
+                  const saved = yield* record({
+                    status: "skipped",
+                    text: "This change is too large for the second review",
+                  });
+                  return finished(saved.status);
+                }
+                const result = yield* Effect.raceFirst(
+                  heartbeat,
+                  Effect.result(
+                    dispatchStep({
+                      verifyLease: Effect.andThen(verifyLease, verifySettings),
+                      verifyWorkspace: Effect.andThen(verifyWorkspace, verifyComputer),
+                      correlationId,
+                      projectId,
+                      requestId,
+                      nodeId: REVIEW_NODE_ID,
+                      stepId,
+                      attemptId,
+                      providerFamily: "claude",
+                      ...reviewPin,
+                      prompt: input,
+                      role: "reviewer",
+                      timeoutMs,
+                    }),
+                  ),
+                );
+                yield* verifyLease;
+                if (result._tag === "Success") {
+                  const turn = result.success;
+                  const saved = yield* record({ status: "opinion", text: turn.text });
+                  return finished(saved.status, turn.turnsUsed, turn.durationMs, turn.costUsd);
+                }
+                const error = result.failure;
+                if (error.reason === "step_stopped" || error.reason === "interrupted")
+                  return yield* new StepFailed({ reason: "store", message: error.message });
+                if (error.reason === "budget_cap_reached" || error.reason === "frozen")
+                  return yield* new DispatchHold({
+                    reason: "store",
+                    dispatchHold: error.reason,
+                    message: error.message,
+                  });
+                if (
+                  (error.reviewRefused || error.reason === "builds_disabled") &&
+                  !error.debitPending
+                )
+                  return yield* noCharge;
+                const [launch] = yield* db<{
+                  status: string;
+                  error_message: string | null;
+                  cost_usd: number | null;
+                  duration_ms: number | null;
+                }>`SELECT status,error_message,cost_usd,duration_ms FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId} AND node_id=${REVIEW_NODE_ID} AND thread_id='factory-opinion:'||dispatch_id`.pipe(
+                  Effect.mapError(checkReview),
+                );
+                if (error.message === REVIEW_SWITCH_UNREADABLE)
+                  return yield* reviewHold(error.message);
+                if (!launch && !prior && !error.debitPending)
+                  return yield* unavailableReview(error.message);
+                if (!launch || error.debitPending || launch.status === "completed")
+                  return yield* reviewHold(error.message + " " + REVIEW_STARTED);
+                const saved = yield* record(
+                  launch.status === "dispatched"
+                    ? {
+                        status: "unknown",
+                        text: "The second review may have been charged. Its cost is still being checked.",
+                      }
+                    : {
+                        status: "failed",
+                        text:
+                          [
+                            "Claude's usage limit was reached.",
+                            "Claude refused the sign-in.",
+                            "Claude was too busy.",
+                            "Claude declined the second review. Nothing was charged.",
+                          ].find((t) => t === launch.error_message) ??
+                          "Claude did not return a usable second review.",
+                      },
+                );
+                return finished(
+                  saved.status,
+                  1,
+                  launch.duration_ms ?? 0,
+                  launch.cost_usd ?? undefined,
+                );
+              }
+              const integrated = combinedHead;
               if (
                 integrated &&
                 (yield* runGit(checkout, ["rev-parse", "HEAD"]).pipe(
@@ -2435,9 +2681,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         );
       }
       const lookupTimeout = Duration.millis(Math.min(defaultTimeoutMs, 5_000));
+      const route = record.nodeId === REVIEW_NODE_ID ? transport.opinion : transport;
       let outcome: "settled_estimate" | "released" = "settled_estimate";
-      if (record.status === "reserved" && transport.findReservation) {
-        const accepted = yield* transport
+      if (record.status === "reserved" && route?.findReservation) {
+        const accepted = yield* route
           .findReservation(record)
           .pipe(Effect.timeout(lookupTimeout), Effect.option);
         if (Option.isSome(accepted) && accepted.value !== null) {
@@ -2454,9 +2701,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         record.projectId &&
         record.threadId &&
         record.turnId &&
-        transport.readAcceptedTurn
+        record.threadId !== `factory-opinion:${record.dispatchId}` &&
+        route?.readAcceptedTurn
       ) {
-        const observed = yield* transport
+        const observed = yield* route
           .readAcceptedTurn(record.projectId, record.threadId, record.turnId, record)
           .pipe(Effect.timeout(lookupTimeout), Effect.option);
         if (Option.isSome(observed) && observed.value === null) {

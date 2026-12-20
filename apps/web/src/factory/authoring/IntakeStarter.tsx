@@ -13,6 +13,7 @@ import {
   type WorkflowDraftRecord,
 } from "@t3tools/contracts";
 import {
+  type ReviewPin,
   intakeStarterDraftId,
   prepareIntakeStarter,
 } from "@t3tools/shared/factoryWorkflowProposals";
@@ -158,9 +159,11 @@ export async function publishReviewedDraft(
   expectedCanonicalSha256: Sha256Hex,
   reviewedDryRunId: DryRunId,
   confirmedFeatures?: readonly string[],
+  reviewStarterVersion?: number,
 ) {
   const result = await publishWorkflowDraft(registry, environmentId, {
     ...(confirmedFeatures ? { confirmedFeatures } : {}),
+    ...(reviewStarterVersion ? { reviewStarterVersion } : {}),
     projectId: target.projectId,
     draftId: target.draftId,
     expectedBaseVersion: target.baseVersion,
@@ -211,6 +214,7 @@ function prepareRecommended(
   options: {
     projectId: ProjectId;
     actorId: string;
+    change?: { baseVersion: number; pin: ReviewPin | null };
     savedDraft: WorkflowDraftRecord | null;
     interrupted: () => boolean;
     onSaved?: (draft: WorkflowDraftRecord) => void;
@@ -221,6 +225,7 @@ function prepareRecommended(
     projectId,
     actorId,
     savedDraft,
+    ...(options.change ? { change: options.change } : {}),
     digest: workflowDefinitionDigest,
     validate: (input) =>
       Effect.promise(
@@ -253,6 +258,59 @@ function prepareRecommended(
         ).report;
       }),
   });
+}
+
+export async function publishSecondReview(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  gt: ReturnType<typeof useGT>,
+  m: MessageResolver,
+  setup: NonNullable<FactoryRolesListProjectMembersResult["readiness"]>,
+  pin: ReviewPin | null,
+) {
+  const { projectId, actorId, workflowVersion } = setup;
+  if (typeof workflowVersion !== "number")
+    throw new Error(gt`The workflow changed. Your request was blocked.`);
+  const prepared = await Effect.runPromise(
+    prepareRecommended(registry, environmentId, gt, m, {
+      projectId,
+      actorId,
+      savedDraft: null,
+      interrupted: () => false,
+      change: { baseVersion: setup.latestWorkflowVersion ?? workflowVersion, pin },
+    }),
+  );
+  if (prepared.status !== "review") throw new Error(gt`This workflow did not pass validation.`);
+  const { expectedCanonicalSha256, reviewedDryRunId } = prepared.publish;
+  const outcome = await publishReviewedDraft(
+    registry,
+    environmentId,
+    actorId,
+    prepared.draft,
+    expectedCanonicalSha256,
+    reviewedDryRunId,
+    undefined,
+    workflowVersion,
+  );
+  if (outcome.status === "failed") {
+    const error = AsyncResult.isFailure(outcome.result)
+      ? Cause.squash(outcome.result.cause)
+      : undefined;
+    if (isAuthoringError(error) && error.runningFeatures?.length)
+      throw new Error(
+        gt`Wait until each of these features finishes or is stopped before changing the second review. ${{ features: error.runningFeatures.map((f) => f.title).join(", ") }}`,
+      );
+    if (isAuthoringError(error) && error.pendingReviewRequests?.length) {
+      throw new Error(
+        gt`Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ${{ requests: error.pendingReviewRequests.join(", ") }}`,
+      );
+    }
+    unwrapAuthoring(outcome.result, false, gt, m);
+  }
+  if (outcome.status !== "published")
+    throw new Error(
+      gt`Could not confirm the version change. Check the active version before retrying.`,
+    );
 }
 
 /** One action from project setup: dry-run the recommended workflow and publish it if it passes. */

@@ -26,7 +26,8 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_project_admissions`;
       yield* sql`DROP TABLE factory_project_results`;
       yield* sql`DROP TABLE factory_project_judgments`;
-      yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id=34`;
+      yield* sql`DROP TABLE factory_second_reviews`;
+      yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=34`;
       yield* sql`INSERT INTO factory_execution_correlations
         (correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms)
         VALUES ('corr','project','request','admitted',1000,1000)`;
@@ -41,10 +42,21 @@ describe("ExecutionMigrations", () => {
         ];
       });
       const before = yield* rows;
-      assert.deepEqual(yield* runFactoryExecutionMigrations(), [[34, "ProjectJudgment"]]);
+      assert.deepEqual(yield* runFactoryExecutionMigrations(), [
+        [34, "ProjectJudgment"],
+        [35, "SecondReviews"],
+      ]);
       assert.deepEqual(yield* rows, before);
       assert.isEmpty(yield* sql`SELECT * FROM factory_project_admissions`);
       assert.isEmpty(yield* sql`SELECT * FROM factory_project_results`);
+      yield* sql`INSERT INTO factory_project_judgments VALUES ('decision','candidate','owner',1000,'[]')`;
+      yield* sql`DROP TABLE factory_second_reviews`;
+      yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id=35`;
+      assert.deepEqual(yield* runFactoryExecutionMigrations(), [[35, "SecondReviews"]]);
+      assert.deepEqual(yield* sql`SELECT decision_id FROM factory_project_judgments`, [
+        { decision_id: "decision" },
+      ]);
+      assert.isEmpty(yield* sql`SELECT * FROM factory_second_reviews`);
       yield* sql`PRAGMA query_only=ON`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), []);
       assert.deepEqual(yield* rows, before);
@@ -57,11 +69,13 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_project_admissions`;
       yield* sql`DROP TABLE factory_project_results`;
       yield* sql`DROP TABLE factory_project_judgments`;
+      yield* sql`DROP TABLE factory_second_reviews`;
       yield* sql`DROP TABLE factory_project_checks`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=33`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), [
         [33, "ProjectChecks"],
         [34, "ProjectJudgment"],
+        [35, "SecondReviews"],
       ]);
       assert.deepEqual(yield* sql`SELECT * FROM factory_project_checks`, []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -117,6 +131,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_project_admissions`;
           yield* sql`DROP TABLE factory_project_results`;
           yield* sql`DROP TABLE factory_project_judgments`;
+          yield* sql`DROP TABLE factory_second_reviews`;
           yield* sql`DROP TABLE factory_project_checks`;
           yield* sql`DROP TABLE factory_model_prices`;
           yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
@@ -157,6 +172,7 @@ describe("ExecutionMigrations", () => {
             [32, "LocalDelivery"],
             [33, "ProjectChecks"],
             [34, "ProjectJudgment"],
+            [35, "SecondReviews"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -271,6 +287,7 @@ describe("ExecutionMigrations", () => {
           [32, "LocalDelivery"],
           [33, "ProjectChecks"],
           [34, "ProjectJudgment"],
+          [35, "SecondReviews"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -306,6 +323,7 @@ describe("ExecutionMigrations", () => {
             "factory_project_results",
             "factory_repair_findings",
             "factory_revert_operations",
+            "factory_second_reviews",
             "factory_verify_head_runs",
           ],
         );

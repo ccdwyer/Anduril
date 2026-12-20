@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
+import { reviewInput } from "./ReviewOutcome.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import {
@@ -812,7 +813,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       );
       const state: MockBudgetState = { allowed: true, maxTurns: 20, recorded: [] };
       const sqlite = NodeSqliteClient.layer({ filename: NodePath.join(dir, "ledger.db") });
-      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: true }).pipe(
         Layer.provide(sqlite),
       );
       let grant = true;
@@ -840,6 +841,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         ...transport,
         preflight: (request) => transport.preflight!(request),
         dispatchTurn: (request) => {
+          assert.notStrictEqual(request.attemptId, "late-off");
           if (!crash) return transport.dispatchTurn(request);
           const point = crash;
           return Effect.gen(function* () {
@@ -855,9 +857,34 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       const dispatcherLayer = ProviderMeteredDispatcher.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            ledger,
+            Layer.effect(
+              ExecutionLedgerStore.ExecutionLedgerStore,
+              Effect.map(ExecutionLedgerStore.ExecutionLedgerStore, (store) => ({
+                ...store,
+                verifyDispatchStart: (reservation, budget, lease) =>
+                  Effect.gen(function* () {
+                    const db = yield* SqlClient.SqlClient;
+                    const [row] = yield* db<{
+                      attempt_id: string;
+                    }>`SELECT attempt_id FROM factory_dispatch_outbox WHERE dispatch_id=${reservation.dispatchId} AND status='reserved'`;
+                    const verify = store.verifyDispatchStart(reservation, budget, lease);
+                    if (row?.attempt_id !== "late-off") return yield* verify;
+                    return yield* verify.pipe(
+                      Effect.provideService(
+                        ConfigProvider.ConfigProvider,
+                        ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+                      ),
+                    );
+                  }).pipe(Effect.provide(sqlite), Effect.catchTags({ SqlError: Effect.die })),
+              })),
+            ).pipe(Layer.provide(ledger)),
             makeMockBudgetLayer(state),
-            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, withCrash),
+            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+              opinion: withCrash,
+              dispatchTurn: () => Effect.die("Review reached the ordinary transport"),
+              findReservation: () => Effect.die("Unexpected provider lookup"),
+              readAcceptedTurn: () => Effect.die("Opinion has no session"),
+            }),
           ),
         ),
       );
@@ -868,8 +895,8 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             projectId: ProjectId.make("proj"),
             requestId: FactoryRequestId.make("req"),
             correlationId: "corr",
-            nodeId: "opinion",
-            stepId: "opinion",
+            nodeId: "factory-second-review",
+            stepId: "factory-second-review",
             attemptId: id,
             providerFamily: "claude",
             model: "claude-sonnet-4-6",
@@ -904,6 +931,11 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
           }
           state.allowed = reason !== "budget";
           const refused = yield* Effect.flip(run(reason));
+          assert.strictEqual(
+            "reviewRefused" in refused && refused.reviewRefused === true,
+            ["grant", "policy", "managed", "signed-out", "old"].includes(reason),
+            reason,
+          );
           if (reason === "signed-out") {
             assert.include(refused.message, "Sign in to Claude on this server");
             assert.notInclude(refused.message, "decoy-contact");
@@ -915,6 +947,14 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         NodeFS.unlinkSync(NodePath.join(dir, ".claude", "remote-settings.json"));
         grant = true;
         mode("ok");
+        const disabled = yield* Effect.flip(run("late-off"));
+        assert.strictEqual(disabled.reason, "builds_disabled");
+        assert.isFalse(NodeFS.existsSync(log));
+        const lateDb = yield* SqlClient.SqlClient;
+        assert.isEmpty(
+          yield* lateDb`SELECT 1 FROM factory_dispatch_outbox WHERE attempt_id='late-off'`,
+        );
+
         crash = "after";
         yield* Effect.flip(run("marker"));
         crash = null;
@@ -999,6 +1039,10 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         );
       }).pipe(
         Effect.provide(sqlite),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+        ),
         Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),
       );
     }),
@@ -3874,6 +3918,18 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             },
             outputs: {},
           };
+          const reserved = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({
+              ...context,
+              node: {
+                kind: "step",
+                nodeId: "factory-second-review",
+                role: "reviewer",
+                label: "Rename",
+              } as never,
+            }),
+          );
+          assert.include(reserved.message, "Turn off the second review");
           const missingValue = yield* Effect.flip(
             dispatcher.makeInterpreterStepHook(hookOptions)({ ...context, input: {} }),
           );
@@ -4583,6 +4639,35 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             assert.match(buildId, new RegExp(`^build:${headSha.slice(0, 12)}:[0-9a-f]{12}$`));
           }
 
+          if (Option.isSome(manifestOpt)) {
+            const candidate = manifestOpt.value;
+            const live = NodePath.join(candidate.workspacePath, "index.html");
+            const previous = NodeFS.readFileSync(live);
+            try {
+              NodeFS.writeFileSync(live, "uncommitted decoy");
+              const input = yield* reviewInput(repoPath, candidate, context.input);
+              assert.isString(input);
+              assert.include(input, "Display the approved banner");
+              assert.include(input, "index.html");
+              assert.isUndefined(
+                yield* reviewInput(
+                  repoPath,
+                  { ...candidate, baseSha: "0".repeat(40) },
+                  context.input,
+                ),
+              );
+              assert.notInclude(input, "uncommitted decoy");
+              assert.isNull(
+                yield* reviewInput(repoPath, candidate, { acceptedCriteria: ["x".repeat(65536)] }),
+              );
+            } finally {
+              NodeFS.writeFileSync(live, previous);
+            }
+            assert.deepStrictEqual(
+              yield* store.getLatestCandidateManifest("corr-auto-lease"),
+              manifestOpt,
+            );
+          }
           // Glue 2: Auto-acquired lease was cleanly released after finalization!
           const activeAfter = yield* leases.listLeases({
             projectId: ProjectId.make("proj-glue-1"),

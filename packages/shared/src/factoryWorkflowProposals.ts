@@ -13,6 +13,8 @@ import {
   WorkflowDraftId,
   WorkflowNodeId,
 } from "@t3tools/contracts";
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 const field = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
@@ -147,6 +149,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
   projectId: ProjectId;
   actorId: string;
   savedDraft?: WorkflowDraftRecord | null;
+  change?: { baseVersion: number; pin: ReviewPin | null };
   digest: (definition: WorkflowDefinitionV1) => Sha256Hex;
   validate: (
     input: FactoryAuthoringValidateDefinitionInput,
@@ -158,11 +161,17 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
   ) => Effect.Effect<DryRunReport, E>;
 }) {
   const { projectId, actorId, digest } = options;
-  const definition = createIntakeWorkflow(projectId);
+  const baseVersion = options.change?.baseVersion ?? 0;
+  const definition = reviewStarter(projectId, baseVersion + 1, options.change?.pin ?? null);
   const { workflowId } = definition;
-  const draftId = intakeStarterDraftId(projectId);
   const expectedCanonicalSha256 = digest(definition);
-  const validation = yield* options.validate({ projectId, definition, baseVersion: 0 });
+  const draftId = options.change
+    ? WorkflowDraftId.make(
+        "second-review-" +
+          Hex.encode(sha256(new TextEncoder().encode(expectedCanonicalSha256 + ":" + actorId))),
+      )
+    : intakeStarterDraftId(projectId);
+  const validation = yield* options.validate({ projectId, definition, baseVersion });
   if (!validation.valid) return { status: "invalid", issues: validation.issues } as const;
   const draft =
     options.savedDraft ??
@@ -170,7 +179,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
       projectId,
       draftId,
       definition,
-      expectedBaseVersion: 0,
+      expectedBaseVersion: baseVersion,
       expectedDraftRevision: 0,
     }));
   if (
@@ -178,7 +187,7 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
     draft.projectId !== projectId ||
     draft.workflowId !== workflowId ||
     draft.draftId !== draftId ||
-    draft.baseVersion !== 0 ||
+    draft.baseVersion !== baseVersion ||
     digest(draft.definition) !== expectedCanonicalSha256
   )
     return { status: "conflict" } as const;
@@ -203,10 +212,78 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
     publish: {
       projectId,
       draftId,
-      expectedBaseVersion: 0,
+      expectedBaseVersion: baseVersion,
       expectedDraftRevision,
       expectedCanonicalSha256,
       reviewedDryRunId: report.dryRunId,
     },
   } as const;
 });
+
+export const REVIEW_NODE_ID = WorkflowNodeId.make("factory-second-review");
+export const REVIEW_EDIT_WARNING = "Turn off the second review before customizing this workflow.";
+
+export interface ReviewPin {
+  readonly model: string;
+  readonly effort: string;
+}
+
+export function reviewStarter(
+  projectId: ProjectId,
+  version: number,
+  pin: ReviewPin | null,
+): WorkflowDefinitionV1 {
+  const starter = { ...createIntakeWorkflow(projectId), version };
+  if (!pin) return starter;
+  const build = starter.nodes[0]!;
+  const gate = starter.nodes[1]!;
+  const opinion = REVIEW_NODE_ID;
+  return {
+    ...starter,
+    nodes: [
+      build,
+      {
+        kind: "step",
+        nodeId: opinion,
+        role: "reviewer",
+        label: "Second review",
+        extensions: {
+          providerFamily: "claude",
+          model: pin.model,
+          options: [{ id: "effort", value: pin.effort }],
+        },
+      },
+      gate,
+    ],
+    edges: [
+      { edgeId: "build-opinion", fromNodeId: build.nodeId, toNodeId: opinion },
+      { edgeId: "opinion-review", fromNodeId: opinion, toNodeId: gate.nodeId },
+    ],
+    layout: { ...starter.layout, [opinion]: { x: 360, y: 80 }, [gate.nodeId]: { x: 640, y: 80 } },
+  };
+}
+
+// Undefined means customized. Only the complete canonical graph opts into an advisory turn.
+export function starterReview(
+  definition: WorkflowDefinitionV1,
+  digest: (definition: WorkflowDefinitionV1) => string,
+): ReviewPin | null | undefined {
+  let pin: ReviewPin | null = null;
+  if (definition.nodes.length === 3) {
+    const ext = definition.nodes[1]?.extensions;
+    const model = ext?.model;
+    const option = Array.isArray(ext?.options) ? ext.options[0] : undefined;
+    const effort = option && typeof option === "object" && "value" in option ? option.value : null;
+    if (
+      typeof model !== "string" ||
+      !/^claude-[a-z0-9-]+$/.test(model) ||
+      typeof effort !== "string" ||
+      !/^(low|medium|high|xhigh|max)$/.test(effort)
+    )
+      return undefined;
+    pin = { model, effort };
+  }
+  return digest(reviewStarter(definition.projectId, definition.version, pin)) === digest(definition)
+    ? pin
+    : undefined;
+}

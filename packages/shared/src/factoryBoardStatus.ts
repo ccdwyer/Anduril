@@ -158,7 +158,13 @@ const role = (r: FactoryNeedsYouRole, actorId: string | null = null): Acting => 
 
 /** The role a board reason sends the next action to, before steering escalations are considered. */
 export function reasonRole(op: Op | null, reason: FactoryBoardReason): Acting | null {
-  if (reason === "reconcile" && op?.dispatchHold === "outcome_unknown")
+  if (
+    reason === "reconcile" &&
+    (op?.dispatchHold === "outcome_unknown" ||
+      op?.dispatchHold === "second_review" ||
+      op?.dispatchHold === "review_builds" ||
+      op?.dispatchHold === "review_started")
+  )
     return role("project_owner");
   if (
     reason === "rollback" ||

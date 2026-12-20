@@ -1,3 +1,8 @@
+import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
+import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
+import { reviewerConfig } from "../execution/MemberProviders.ts";
+import type { ServerSettingsService } from "../../serverSettings.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   type FactoryProducts,
@@ -277,7 +282,7 @@ const readDefaultWorkflowVersion = Effect.fn("ProjectReadiness.readDefaultWorkfl
     if (Option.isNone(result.success)) return null;
     const { definition } = result.success.value;
     return definition.projectId === projectId && definition.workflowId === workflowId
-      ? definition.version
+      ? definition
       : ("unavailable" as const);
   },
 );
@@ -353,7 +358,24 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   awaitingFirstCheck: readonly ProviderInstanceId[] = [],
   choice?: FactoryProducts,
   hasPhoneCheck = false,
+  settings?: ServerSettingsService["Service"],
 ) {
+  const workflow = yield* readDefaultWorkflowVersion(projectId, delegate);
+  const active = typeof workflow === "object" ? workflow : null;
+  const secondReview = active ? starterReview(active, canonicalDefinitionSha256) : null;
+  const latest = active
+    ? (yield* sql<{
+        version: number;
+      }>`SELECT version FROM factory_workflow_definitions WHERE project_id=${projectId} AND workflow_id=${active.workflowId} ORDER BY version DESC LIMIT 1`.pipe(
+        Effect.orElseSucceed(() => []),
+      ))[0]?.version
+    : undefined;
+  const config =
+    settings &&
+    providers?.some((p) => p.driver === "claudeAgent") &&
+    (yield* HostProcess.Platform) !== "win32"
+      ? yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+      : undefined;
   const binding = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
   const path = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
   const absoluteDirectory = (value: string | undefined) =>
@@ -473,8 +495,20 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
               supplied,
               tariff: rate,
             } = modelPricing(choice.providerFamily, choice.model, prices ?? []);
+            const match =
+              choice.providerFamily === "claude" &&
+              config &&
+              rate &&
+              matchLocalProvider(pins, actorId, { ...choice, projectId }, providers);
+            const canReview =
+              match &&
+              typeof match !== "string" &&
+              !awaitingFirstCheck.includes(match.instanceId) &&
+              reviewerConfig(config!, projectId, match, choice.model, settings?.managedPolicy) &&
+              choice.efforts?.some((e) => /^(low|medium|high|xhigh|max)$/.test(e.id));
             return {
               ...choice,
+              ...(canReview ? { canReview: true } : {}),
               priced: prices !== null && !!rate,
               ...(builtIn
                 ? {
@@ -497,7 +531,9 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       outputUsdPer1M: tariff.outputUsdPer1M,
       cachedInputUsdPer1M: tariff.cachedInputUsdPer1M,
     },
-    workflowVersion: yield* readDefaultWorkflowVersion(projectId, delegate),
+    workflowVersion: typeof workflow === "object" ? (workflow?.version ?? null) : workflow,
+    ...(active && latest && latest > active.version ? { latestWorkflowVersion: latest } : {}),
+    ...(secondReview === null ? {} : { secondReview: secondReview ?? ("custom" as const) }),
     ...web,
     ...(webBuildCommand ? { webBuildCommand } : {}),
     ...(yield* executionReadiness(projectId, sql)),
