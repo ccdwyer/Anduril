@@ -52,7 +52,7 @@ import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
-import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import { VerdictPort, VerdictPortError } from "../evidence/verdicts/VerdictPort.ts";
 import { rerunCandidateVerification } from "./CandidateRerun.ts";
 import { trackCandidateVerdicts, verifyNextCandidate } from "./CandidateVerification.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
@@ -1550,6 +1550,90 @@ it.effect(
     }).pipe(Effect.provide(inMemoryLedger)),
 );
 
+const setupComparison = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* runFactoryPluginMigrations();
+  yield* sql`INSERT INTO factory_plugins(name,version,kind,capabilities_json,secret_names_json,config_schema_json,registered_at_ms)
+        VALUES ('factory.verifier.web','1','verifier','[]','[]','{}',0)`;
+  const config = JSON.stringify({
+    schemaVersion: 1,
+    platform: "web",
+    presetId: "web",
+    buildCommand: "node build.mjs",
+    previewCommand: "npm start",
+    targetUrl: "http://localhost/",
+    login: { mode: "none" },
+    accountProvider: { mode: "none" },
+  });
+  yield* sql`INSERT INTO factory_plugin_project_bindings(project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
+        VALUES('project','factory.verifier.web',1,${config},'{}',0)`;
+  yield* runFactoryFeatureMigrations();
+  yield* setupCandidate({ ...baseCandidate, baseSha: "parent-result" });
+  yield* sql`INSERT INTO factory_builds_switches(scope,enabled,updated_by,updated_at_ms) VALUES ('server',1,'owner',1),('project:project',1,'owner',1)`;
+  yield* sql`INSERT INTO factory_evidence_criteria VALUES ('checkout','request',1,'web','Checkout','Checkout is visible',${"a".repeat(64)},'["build"]',0)`;
+  return sql;
+});
+
+it.effect(
+  "an unreadable candidate does not starve older comparisons or retry after recording the failure",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* setupComparison;
+      yield* recordPass(sql, "pass-1", 1);
+      yield* TestClock.adjust(1);
+      yield* enqueueCandidate({
+        ...baseCandidate,
+        candidateId: "new",
+        correlationId: "new-corr",
+        requestId: "new-request",
+        runId: "new-run",
+        attemptId: "new-attempt",
+      });
+      yield* sql`INSERT INTO factory_evidence_criteria VALUES ('new-check','new-request',1,'web','Cart','Cart is visible',${"b".repeat(64)},'["build"]',1)`;
+      yield* sql`INSERT INTO factory_evidence_verdicts (
+      verdict_id,criterion_id,request_id,run_id,attempt_id,intent_revision,plugin_name,plugin_version,
+      verdict,executed,expected_summary,observed_summary,artifact_ids_json,recorded_at_ms,generation,head_revision,build_id
+    ) VALUES ('pass-2','new-check','new-request','new-run','new-attempt',1,'web','1','pass',1,
+      'visible','visible','["screenshot"]',1001,1,'head','build')`;
+      yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+      const reads: string[] = [];
+      const next = compareNext("unused", () =>
+        Effect.succeed([{ criterionId: "checkout", state: "already_true" }]),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(FactoryCoordinator, {
+              currentIntentRevision: () => Effect.succeed(ids.intentRevision),
+            }),
+            Layer.mock(VerdictPort, {
+              listCriteria: (requestId) => {
+                reads.push(requestId);
+                return requestId === "new-request"
+                  ? Effect.fail(
+                      new VerdictPortError({ reason: "store", message: "Unreadable criteria" }),
+                    )
+                  : Effect.succeed(passEvaluation("pass-1").criteria);
+              },
+            }),
+          ),
+        ),
+      );
+      yield* next;
+      assert.deepEqual(
+        yield* sql`SELECT candidate_id,state,reason FROM factory_check_comparisons ORDER BY candidate_id`,
+        [
+          { candidate_id: "candidate", state: "already_true", reason: null },
+          { candidate_id: "new", state: "not_compared", reason: "unavailable" },
+        ],
+      );
+      yield* next;
+      assert.deepEqual(reads, ["new-request", "request"]);
+    }).pipe(
+      Effect.provide(inMemoryLedger),
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+    ),
+);
+
 it.effect.each([
   "already_true",
   "not_already_true",
@@ -1564,31 +1648,12 @@ it.effect.each([
   "failed",
 ] as const)("a base comparison leaves verification, approval and dispatch alone (%s)", (scenario) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* runFactoryPluginMigrations();
-    yield* sql`INSERT INTO factory_plugins(name,version,kind,capabilities_json,secret_names_json,config_schema_json,registered_at_ms)
-        VALUES ('factory.verifier.web','1','verifier','[]','[]','{}',0)`;
-    const config = JSON.stringify({
-      schemaVersion: 1,
-      platform: "web",
-      presetId: "web",
-      buildCommand: "node build.mjs",
-      previewCommand: "npm start",
-      targetUrl: "http://localhost/",
-      login: { mode: "none" },
-      accountProvider: { mode: "none" },
-    });
-    yield* sql`INSERT INTO factory_plugin_project_bindings(project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
-        VALUES('project','factory.verifier.web',1,${config},'{}',0)`;
-    yield* runFactoryFeatureMigrations();
-    yield* setupCandidate({ ...baseCandidate, baseSha: "parent-result" });
+    const sql = yield* setupComparison;
     if (scenario === "whole-feature") {
       yield* sql`UPDATE factory_execution_correlations SET outer_run_id='combined'`;
       yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected,ready_head)
         VALUES('feature','project','request','[]','combined','parent-result',1,'head')`;
     }
-    yield* sql`INSERT INTO factory_builds_switches(scope,enabled,updated_by,updated_at_ms) VALUES ('server',1,'owner',1),('project:project',1,'owner',1)`;
-    yield* sql`INSERT INTO factory_evidence_criteria VALUES ('checkout','request',1,'web','Checkout','Checkout is visible',${"a".repeat(64)},'["build"]',0)`;
     if (scenario === "whole-feature")
       yield* sql`UPDATE factory_evidence_criteria SET scope_step_ids_json='["whole-feature"]'`;
     if (scenario === "phone") {

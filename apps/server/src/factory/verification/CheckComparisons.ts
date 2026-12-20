@@ -5,6 +5,7 @@ import {
   WebVerifierPresetConfig,
   type FactoryCheckComparison,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -60,7 +61,7 @@ const pending = (sql: SqlClient.SqlClient, candidate?: string) => sql<Pending>`
     AND v.generation=(SELECT MAX(generation) FROM factory_evidence_verdicts WHERE criterion_id=v.criterion_id AND run_id=m.run_id)
     AND m.candidate_id=(SELECT candidate_id FROM factory_candidate_manifests WHERE correlation_id=c.correlation_id
       ORDER BY created_at_ms DESC,candidate_id DESC LIMIT 1)
-    ${candidate ? sql`AND m.candidate_id=${candidate}` : sql`GROUP BY m.candidate_id ORDER BY m.created_at_ms DESC`}`;
+    ${candidate ? sql`AND m.candidate_id=${candidate}` : sql`ORDER BY m.created_at_ms DESC`}`;
 
 export const compareNext = Effect.fn("CheckComparisons.next")(function* (
   directory: string,
@@ -73,30 +74,10 @@ export const compareNext = Effect.fn("CheckComparisons.next")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const coordinator = yield* FactoryCoordinator;
   const verdicts = yield* VerdictPort;
-  for (const job of yield* pending(sql)) {
-    const id = job.candidate_id;
+  for (const [id, checks] of Map.groupBy(yield* pending(sql), (row) => row.candidate_id)) {
+    const job = checks[0];
+    if (!job) continue;
     const project = job.project_id;
-    const candidate = Option.getOrUndefined(yield* ledger.getCandidateManifestById(id));
-    if (!candidate) continue;
-    const revision = FactoryIntentRevision.make(job.intent_revision);
-    const current = Effect.gen(function* () {
-      return (
-        (yield* idle(sql)) &&
-        !(yield* buildsDecision(sql, project)) &&
-        (yield* isCurrentCandidate(ledger, coordinator, candidate, revision))
-      );
-    });
-    if (!(yield* current)) continue;
-    const checks = yield* pending(sql, id);
-    if (!checks.length) continue;
-    const criteria = (yield* verdicts.listCriteria(
-      FactoryRequestId.make(candidate.requestId),
-      revision,
-    )).filter(
-      (c) =>
-        checks.some((row) => row.criterion_id === c.criterionId && row.platform === c.platform) &&
-        c.platform === "web",
-    );
     const save = (results?: readonly FactoryCheckComparison[]) =>
       sql.withTransaction(
         Effect.gen(function* () {
@@ -115,59 +96,93 @@ export const compareNext = Effect.fn("CheckComparisons.next")(function* (
           }
         }),
       );
-    if (!criteria.length) return yield* save([]);
-    const matches = candidatePresetsMatch(sql, project, id, new Set(["web"]));
-    const preset = yield* sql.withTransaction(
-      Effect.gen(function* () {
-        if (!(yield* matches)) return;
-        const [binding] = yield* sql<{
-          config_json: string;
-        }>`SELECT config_json FROM factory_plugin_project_bindings
+    const attempt = Effect.gen(function* () {
+      const candidate = Option.getOrUndefined(yield* ledger.getCandidateManifestById(id));
+      if (!candidate) return false;
+      const revision = FactoryIntentRevision.make(job.intent_revision);
+      const current = Effect.gen(function* () {
+        return (
+          (yield* idle(sql)) &&
+          !(yield* buildsDecision(sql, project)) &&
+          (yield* isCurrentCandidate(ledger, coordinator, candidate, revision))
+        );
+      });
+      if (!(yield* current)) return false;
+      const criteria = (yield* verdicts.listCriteria(
+        FactoryRequestId.make(candidate.requestId),
+        revision,
+      )).filter(
+        (c) =>
+          checks.some((row) => row.criterion_id === c.criterionId && row.platform === c.platform) &&
+          c.platform === "web",
+      );
+      if (!criteria.length) return yield* save([]).pipe(Effect.as(true));
+      const matches = candidatePresetsMatch(sql, project, id, new Set(["web"]));
+      const preset = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (!(yield* matches)) return;
+          const [binding] = yield* sql<{
+            config_json: string;
+          }>`SELECT config_json FROM factory_plugin_project_bindings
       WHERE project_id=${project} AND enabled=1 AND requires_review=0 AND plugin_name=${WEB_VERIFIER_PLUGIN_NAME}`;
-        return binding && Option.getOrUndefined(decodePreset(binding.config_json));
-      }),
-    );
-    const unavailable = criteria.map((c) => notCompared(c.criterionId, "unavailable"));
-    const web = yield* Config.String("T3CODE_FACTORY_WEB_VERIFIER").pipe(
-      Effect.orElseSucceed(() => "1"),
-    );
-    if (!preset || web === "0") return yield* save(unavailable);
-    const [saved] = yield* sql<{ requestId: string; runId: string; buildId: string }>`
+          return binding && Option.getOrUndefined(decodePreset(binding.config_json));
+        }),
+      );
+      const unavailable = criteria.map((c) => notCompared(c.criterionId, "unavailable"));
+      const web = yield* Config.String("T3CODE_FACTORY_WEB_VERIFIER").pipe(
+        Effect.orElseSucceed(() => "1"),
+      );
+      if (!preset || web === "0") return yield* save(unavailable).pipe(Effect.as(true));
+      const [saved] = yield* sql<{ requestId: string; runId: string; buildId: string }>`
       SELECT m.request_id AS requestId,m.run_id AS runId,m.build_id AS buildId
       FROM factory_candidate_manifests m JOIN factory_candidate_jobs j USING(candidate_id)
       JOIN factory_candidate_verifier_presets p USING(candidate_id)
       WHERE m.project_id=${project} AND p.project_id=m.project_id AND m.head_sha=${candidate.baseSha}
         AND j.status='verified' AND p.platform='web' AND p.digest=(SELECT digest FROM factory_candidate_verifier_presets
           WHERE candidate_id=${id} AND platform='web') ORDER BY m.created_at_ms DESC LIMIT 1`;
-    yield* save();
-    const active = Effect.gen(function* () {
-      return (
-        (yield* current) &&
-        (yield* matches) &&
-        (yield* pending(sql, id)).some((r) => r.verdict_id === checks[0]?.verdict_id)
+      yield* save();
+      const active = Effect.gen(function* () {
+        return (
+          (yield* current) &&
+          (yield* matches) &&
+          (yield* pending(sql, id)).some((r) => r.verdict_id === checks[0]?.verdict_id)
+        );
+      });
+      if (!(yield* active)) return true;
+      const stop = Effect.gen(function* () {
+        while (yield* active) yield* Effect.sleep(500);
+        return null;
+      });
+      const work = compare({
+        projectId: project,
+        repo: candidate.workspacePath,
+        baseSha: candidate.baseSha,
+        criteria,
+        preset,
+        saved: saved && { ...saved, directory },
+      }).pipe(
+        Effect.timeoutOption("3 minutes"),
+        Effect.map((value) =>
+          Option.getOrElse(value, () => criteria.map((c) => notCompared(c.criterionId, "timeout"))),
+        ),
       );
+      const results = yield* Effect.raceFirst(work, stop);
+      if (results && (yield* active)) yield* save(results);
+      return true;
     });
-    if (!(yield* active)) return;
-    const stop = Effect.gen(function* () {
-      while (yield* active) yield* Effect.sleep(500);
-      return null;
-    });
-    const work = compare({
-      projectId: project,
-      repo: candidate.workspacePath,
-      baseSha: candidate.baseSha,
-      criteria,
-      preset,
-      saved: saved && { ...saved, directory },
-    }).pipe(
-      Effect.timeoutOption("3 minutes"),
-      Effect.map((value) =>
-        Option.getOrElse(value, () => criteria.map((c) => notCompared(c.criterionId, "timeout"))),
+    const handled = yield* attempt.pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterrupts(cause),
+        () =>
+          save(checks.map((row) => notCompared(row.criterion_id, "unavailable"))).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterrupts(cause),
+              () => Effect.void,
+            ),
+            Effect.as(false),
+          ),
       ),
-      Effect.catchCause(() => Effect.succeed(unavailable)),
     );
-    const results = yield* Effect.raceFirst(work, stop);
-    if (results && (yield* active)) yield* save(results);
-    return;
+    if (handled) return;
   }
 });
