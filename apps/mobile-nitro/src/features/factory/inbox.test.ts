@@ -43,6 +43,8 @@ describe("factory inbox", () => {
     const unrelated = { ...item("a"), factoryUpdateRequired: "" };
     const full = result([unrelated, item("b")], [operation("a"), target]);
     const scoped = result([item("b")], [target]);
+    const source = { ...item("b", { requestId: null }), factoryUpdateRequired: "" };
+    expect(requestWork(result([source], [target]), target.requestId!).update).toBe(true);
     expect(requestWork(full, target.requestId!)).toEqual({ operation: target, update: false });
     expect(requestWork(scoped, target.requestId!)).toEqual(requestWork(full, target.requestId!));
   });

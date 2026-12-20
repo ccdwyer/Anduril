@@ -15,6 +15,9 @@ import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { IntakeStorePort, type IntakeBatchItemInput } from "./IntakeStorePort.ts";
+import { readBoardOperations } from "./BoardOperations.testSupport.ts";
+import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
+import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { FACTORY_FROZEN } from "../../steering/FactoryDrainControl.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
@@ -108,18 +111,27 @@ describe("C2-3 SQLite IntakeStore", () => {
   it.effect("looks up inbox runs and chat history by key within the project", () =>
     Effect.gen(function* () {
       yield* runIntakeMigrations();
-      yield* runWorkflowCompositionMigrations();
-      yield* runFactoryExecutionMigrations();
-      yield* runInterpreterMigrations();
       const sql = yield* SqlClient.SqlClient;
       const store = yield* IntakeStorePort;
       const requestId = FactoryRequestId.make("chat");
+      const source = makeItem();
       yield* store.ingestBatchAtomic({
         projectId: PROJECT_ALPHA,
         nowMs: 1,
         pluginName: "sentry",
-        items: [makeItem(), { ...makeItem({ incidentKey: "second" }), requestId }],
+        items: [source],
       });
+      yield* store.ingestBatchAtomic({
+        projectId: PROJECT_ALPHA,
+        nowMs: 2,
+        pluginName: "sentry",
+        items: [{ ...makeItem({ incidentKey: "second" }), requestId }],
+      });
+      const filter = { projectId: PROJECT_ALPHA, requestId };
+      assert.lengthOf(yield* store.listWorkItems(filter), 1);
+      yield* runWorkflowCompositionMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runInterpreterMigrations();
       const plan = Effect.fn(function* (filter: Parameters<typeof store.listWorkItems>[0]) {
         const statements: Statement.Statement<unknown>[] = [];
         const items = yield* store.listWorkItems(filter).pipe(
@@ -128,19 +140,54 @@ describe("C2-3 SQLite IntakeStore", () => {
             return Effect.succeed(statement);
           }),
         );
-        const rows = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements[0]!}`;
+        const rows = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements.at(-1)!}`;
         return { items, details: rows.map((row) => row.detail).join("\n") };
       });
       const inbox = yield* plan({ openOnly: true, oldestFirst: true, limit: 201 });
       assert.lengthOf(inbox.items, 2);
       assert.include(inbox.details, "factory_workflow_starter_by_key (idempotency_key=?");
       assert.include(inbox.details, "factory_execution_correlations_by_outer_run (outer_run_id=?");
-      const chat = yield* plan({ projectId: PROJECT_ALPHA, requestId });
+      const chat = yield* plan(filter);
       assert.deepEqual(
         chat.items.map((item) => item.requestId),
         [requestId],
       );
       assert.include(chat.details, "factory_work_items_by_request (request_id=? AND project_id=?");
+      const [claim] = yield* store.claimPendingOutbox({ nowMs: 2, limit: 1 });
+      const runId = FactoryRunId.make("source-run");
+      yield* sql`INSERT INTO factory_workflow_starter_runs
+        (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+        SELECT ${runId},workflow_name,workflow_version,idempotency_key,project_id,'running',2
+        FROM factory_intake_outbox WHERE idempotency_key=${source.idempotencyKey}`;
+      yield* store.markOutboxDispatched({
+        outboxId: claim!.outboxId,
+        workflowRunId: runId,
+        nowMs: 3,
+      });
+      const lookup = { projectId: PROJECT_ALPHA, requestId: FactoryRequestId.make(runId) };
+      const dispatched = yield* plan(lookup);
+      assert.deepEqual(
+        dispatched.items.map((item) => item.idempotencyKey),
+        [source.idempotencyKey],
+      );
+      assert.isNull(dispatched.items[0]!.requestId);
+      assert.include(dispatched.details, "USING PRIMARY KEY (run_id=?)");
+      assert.match(dispatched.details, /SEARCH w USING INDEX .* \(idempotency_key=\?\)/);
+      assert.notInclude(dispatched.details, "factory_work_items_by_project_updated");
+      assert.isEmpty(yield* store.listWorkItems({ ...lookup, projectId: ProjectId.make("beta") }));
+      assert.deepEqual(yield* store.listWorkItems(filter), chat.items);
+
+      yield* runFactorySteeringMigrations();
+      yield* runOrgPolicyMigrations();
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+      yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,outer_run_id,
+        interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('source',${PROJECT_ALPHA},${runId},${runId},${runId},'inner','running',1,1)`;
+      const operations = yield* readBoardOperations(sql, PROJECT_ALPHA, dispatched.items);
+      assert.deepInclude(operations[0], {
+        requestId: lookup.requestId,
+        intake: "dispatched",
+        execution: "running",
+      });
     }).pipe(Effect.provide(makeTestLayer())),
   );
 

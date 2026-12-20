@@ -417,7 +417,9 @@ export const makeFakeIntakeStore = (options?: {
           items = items.filter((item) => item.projectId === filter.projectId);
         }
         if (filter?.requestId !== undefined) {
-          items = items.filter((item) => item.requestId === filter.requestId);
+          items = items.filter(
+            (item) => (item.requestId ?? item.workflowRunId) === filter.requestId,
+          );
         }
         if (filter?.source !== undefined) {
           items = items.filter((item) => item.source === filter.source);

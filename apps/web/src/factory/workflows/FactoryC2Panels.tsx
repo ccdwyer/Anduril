@@ -118,7 +118,9 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
     : (pilotWorkflowsQuery.data?.workflows ?? []);
 
   // A duplicate submission refreshes the queue timestamp even for a superseded run.
-  const tickets = projectTickets(workItemsQuery.data ?? { workItems: [] }, projectId);
+  const tickets = projectTickets(workItemsQuery.data ?? { workItems: [] }, projectId).filter(
+    ({ item, operation }) => (item.requestId ?? operation?.requestId) === requestId,
+  );
   const historyControls = history.data?.controls;
   const historyUnavailable =
     history.error ||
@@ -127,14 +129,13 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
   const loadingHistory = projectLimit > 0 && !history.data && !historyUnavailable;
   const visible = projectLimit
     ? projectTickets(history.data ?? { workItems: [] }, projectId).slice(0, projectLimit)
-    : tickets.filter(({ item }) => item.requestId === requestId);
+    : tickets;
   const loadingQueue =
     canRead &&
     !intakeUnavailable &&
     (workItemsQuery.data === null || (workItemsQuery.isPending && tickets.length === 0));
   const [linked, competing] = tickets.filter(
     ({ item, operation }) =>
-      item.requestId === requestId &&
       (item.workflowRunId !== null ||
         operation?.runId != null ||
         operation?.budgetHoldRunId != null) &&
@@ -228,6 +229,7 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
       )}
       {canRead && !intakeUnavailable && !loadingQueue && !loadingHistory && !historyUnavailable && (
         <WorkItemQueuePanel
+          requestOnly={!projectLimit}
           reviewRequestId={requestId}
           key={`queue:${actorKey}:${!!projectLimit}`}
           projectId={projectId}

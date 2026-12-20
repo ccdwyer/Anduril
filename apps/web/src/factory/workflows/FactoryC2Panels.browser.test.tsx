@@ -155,6 +155,54 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 
 describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
+  it("links a source ticket to its starter request in a full project reply", async () => {
+    const projectId = ProjectId.make("project-alpha");
+    const requestId = FactoryRequestId.make("starter");
+    const item = {
+      projectId,
+      requestId: null,
+      workItemId: "source",
+      workflowRunId: "starter",
+      source: "sentry",
+      severity: "high",
+      trigger: "first_seen",
+      externalPayloadRef: { redactedFieldCount: 0 },
+      sourceRecordUrl: null,
+      occurrenceCount: 1,
+      lastSeenAtMs: 0,
+    };
+    mock.responses.set("workItems", {
+      workItems: [item, { ...item, workItemId: "other", workflowRunId: "another" }],
+      operations: [
+        {
+          projectId,
+          requestId,
+          workItemId: "source",
+          runId: "inner",
+          intake: "dispatched",
+          execution: "running",
+        },
+      ],
+    });
+    try {
+      await using screen = await render(
+        <FactoryC2Panels
+          environmentId={EnvironmentId.make("env:1")}
+          requestId={requestId}
+          projectId={projectId}
+        />,
+      );
+      await expect.element(screen.getByTestId("work-item-source")).toBeVisible();
+      expect(screen.getByTestId("work-item-other").query()).toBeNull();
+      expect(mock.getCompositionTree).toHaveBeenCalledWith({
+        environmentId: "env:1",
+        input: { rootRunId: "inner" },
+      });
+    } finally {
+      mock.responses.delete("workItems");
+    }
+  });
+
   it("waits for queue history before reporting an empty queue or tree", async () => {
     const panels = () => (
       <FactoryC2Panels
@@ -175,7 +223,9 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       }
       mock.loadingQueue = false;
       await screen.rerender(panels());
-      await expect.element(screen.getByTestId("work-item-empty")).toBeVisible();
+      await expect
+        .element(screen.getByTestId("work-item-empty"))
+        .toHaveTextContent("Request · No tickets yet");
       await expect.element(screen.getByTestId("workflow-tree-empty")).toBeVisible();
       const refresh = screen.getByRole("button", { name: "Refresh", exact: true });
       expect(refresh.query()).not.toBeNull();

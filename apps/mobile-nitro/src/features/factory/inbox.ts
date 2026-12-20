@@ -127,7 +127,12 @@ export function requestWork(
   const operation = result?.operations?.find((candidate) => candidate.requestId === requestId);
   const update =
     needsUpdate(operation) ||
-    result?.workItems.some((item) => item.requestId === requestId && needsUpdate(item)) === true;
+    result?.workItems.some(
+      (item) =>
+        (item.requestId === requestId ||
+          (item.requestId === null && item.workItemId === operation?.workItemId)) &&
+        needsUpdate(item),
+    ) === true;
   return { operation, update };
 }
 
