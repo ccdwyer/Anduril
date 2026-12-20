@@ -1,3 +1,12 @@
+import { workerServe } from "../../distributed/WorkerServe.ts";
+import { acquireServeLock } from "../../../environment/ServeLock.ts";
+import { canManageServerSetup } from "../../../project/ComputerSetupHttp.ts";
+import { INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -8,6 +17,7 @@ import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthAdministrativeClientScopes,
   AuthOrchestrationOperateScope,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -786,25 +796,74 @@ it.effect(
       const projectId = ProjectId.make("shop");
       const actorId = SteeringAuthorId.make("operator");
       const session = { subject: "operator", scopes: [AuthOrchestrationOperateScope] };
+      const startup = {
+        subject: INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+        scopes: AuthAdministrativeClientScopes,
+      };
+      const port = yield* ProjectRolePort;
+      assert.isTrue(yield* canManageServerSetup(startup, port.resolveActor));
+      assert.isFalse(yield* canManageServerSetup({ ...startup, scopes: [] }, port.resolveActor));
       yield* roles.registerPrincipal({
         actorId,
         subject: session.subject,
         displayName: "Operator",
       });
       yield* roles.setRole({ projectId, actorId, role: "operator" });
+      assert.isFalse(yield* canManageServerSetup(startup, port.resolveActor));
+      const admin = { ...startup, subject: session.subject };
+      assert.isFalse(yield* canManageServerSetup(admin, port.resolveActor));
+      assert.isTrue(
+        yield* canManageServerSetup(admin, () =>
+          Effect.succeedSome({
+            actorId,
+            displayName: "Operator",
+            globalOperator: true,
+            rolesByProject: {},
+          }),
+        ),
+      );
       const name = "shop.example.ts.net";
       const expectedWorkerAddress = "https://" + name + ":9443";
       const self = { DNSName: name + ".", CapMap: { https: null } };
       let status: object = { BackendState: "NeedsLogin" };
-      let routes: object = {};
+      let routes: {
+        Web?: Record<string, { Handlers: Record<string, { Proxy: string }> }>;
+        TCP?: object;
+        AllowFunnel?: object;
+        Foreground?: object;
+      } = {};
       let id = "wrong";
       const offline = new Set<string>();
       const probes: string[] = [];
       let calls = 0;
+      const changes: string[] = [];
+      const publishing = yield* Deferred.make<void>();
+      let delayPublish = false;
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
         const read = command.args[0] === "status";
-        assert.deepEqual(command.args, read ? ["status", "--json"] : ["serve", "status", "--json"]);
+        if (read || command.args[1] === "status") {
+          assert.deepEqual(
+            command.args,
+            read ? ["status", "--json"] : ["serve", "status", "--json"],
+          );
+        } else {
+          const line = command.args.join(" ");
+          changes.push(line);
+          if (line === "serve --bg --https=9443 http://127.0.0.1:4100") {
+            if (delayPublish)
+              return Deferred.succeed(publishing, undefined).pipe(Effect.andThen(Effect.never));
+            routes = {
+              Web: { [name + ":9443"]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4100" } } } },
+            };
+          } else {
+            assert.equal(line, "serve --https=9443 --set-path=/ off");
+            const handlers = routes.Web?.[name + ":9443"]?.Handlers;
+            assert.isDefined(handlers?.["/"]);
+            if (handlers) delete handlers["/"];
+            if (!handlers || Object.keys(handlers).length === 0) routes = {};
+          }
+        }
         calls++;
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
@@ -856,9 +915,26 @@ it.effect(
           ),
           "policy",
         );
+        assert.deepEqual(
+          yield* workerServe("publish").pipe(
+            Effect.provide(
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Fixture",
+                limits: { clients: ["local-browser"] },
+              }),
+            ),
+          ),
+          { address: "policy" },
+        );
         assert.equal(calls, 0);
+        assert.deepEqual(yield* workerServe("publish"), { address: "login" });
         assert.equal(yield* check, "unavailable");
         status = { BackendState: "Running", Self: { ...self, CapMap: {} } };
+        assert.deepEqual(yield* workerServe("publish"), {
+          address: "disabled",
+          addressOwned: false,
+        });
         assert.equal(yield* check, "disabled");
         status = { BackendState: "Running", Self: { CapMap: { https: null } } };
         assert.equal(yield* check, "disabled");
@@ -942,8 +1018,128 @@ it.effect(
           (yield* rpc.reissueWorkerSetup(replacement, session)).verifiedWorkerAddress,
           expectedWorkerAddress,
         );
+
+        assert.deepEqual(changes, []);
+        routes = route("http://127.0.0.1:4100");
+        assert.deepEqual(yield* workerServe("remove"), {
+          address: { origin: expectedWorkerAddress },
+          addressOwned: false,
+        });
+        for (routes of [
+          route("http://127.0.0.1:4101"),
+          route("4101", "/other"),
+          { TCP: { "9443": { TCPForward: "localhost:4101" } } },
+          { AllowFunnel: { [name + ":9443"]: true } },
+        ]) {
+          assert.deepEqual(yield* workerServe("publish"), { address: "occupied" });
+        }
+        routes = {};
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireServeLock(config.baseDir);
+            assert.deepEqual(yield* workerServe("publish"), { address: "busy" });
+          }),
+        );
+        assert.deepEqual(changes, []);
+        offline.add(expectedWorkerAddress);
+        assert.deepEqual(yield* workerServe("publish"), {
+          address: "starting",
+          addressOwned: true,
+        });
+        offline.clear();
+        assert.deepEqual(yield* workerServe("publish"), {
+          address: { origin: expectedWorkerAddress },
+          addressOwned: true,
+        });
+        const published = routes;
+        for (const conflict of [
+          { AllowFunnel: { [name + ":9443"]: true } },
+          { Foreground: { session: { TCP: { "9443": { HTTPS: true } } } } },
+        ]) {
+          routes = { ...published, ...conflict };
+          assert.deepEqual(yield* workerServe("inspect"), { address: "occupied" });
+          assert.deepEqual(yield* workerServe("remove"), { address: "occupied" });
+          routes = published;
+          assert.deepEqual(yield* workerServe("inspect"), {
+            address: { origin: expectedWorkerAddress },
+            addressOwned: true,
+          });
+        }
+        assert.lengthOf(changes, 1);
+        assert.deepEqual(
+          yield* workerServe("inspect").pipe(
+            Effect.provideService(ServerConfig, {
+              ...config,
+              port: 4101,
+              tailscaleServePort: 9443,
+            }),
+          ),
+          { address: "stale", addressOwned: true },
+        );
+        routes = route("http://127.0.0.1:4101");
+        assert.deepEqual(yield* workerServe("remove"), { address: "stale" });
+        assert.lengthOf(changes, 1);
+        routes = {};
+        yield* workerServe("publish");
+        assert.deepEqual(yield* workerServe("remove"), { address: "missing" });
+        assert.lengthOf(changes, 3);
+        const file = (yield* Path.Path).join(config.stateDir, "worker-address.json");
+        const fs = yield* FileSystem.FileSystem;
+        for (const contents of [
+          "{",
+          '{"environmentId":"other","name":"shop.example.ts.net","port":9443,"proxy":"http://127.0.0.1:4100"}',
+          '{"environmentId":"shop","name":"previous.example.ts.net","port":9443,"proxy":"http://127.0.0.1:4100"}',
+        ]) {
+          yield* fs.writeFileString(file, contents);
+          routes = route("http://127.0.0.1:4100");
+          const before = changes.length;
+          assert.deepEqual(yield* workerServe("remove"), {
+            address: { origin: expectedWorkerAddress },
+            addressOwned: false,
+          });
+          assert.lengthOf(changes, before);
+          routes = {};
+          assert.deepEqual(yield* workerServe("publish"), {
+            address: { origin: expectedWorkerAddress },
+            addressOwned: true,
+          });
+          const handlers = routes.Web?.[name + ":9443"]?.Handlers;
+          if (!handlers) return yield* Effect.die("No published route");
+          handlers["/other"] = { Proxy: "http://127.0.0.1:4200" };
+          const policy = ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Fixture",
+            limits: { clients: ["local-browser"] },
+          });
+          assert.deepEqual(yield* workerServe("inspect").pipe(Effect.provide(policy)), {
+            address: "policy",
+            addressOwned: true,
+          });
+          assert.deepEqual(yield* workerServe("remove").pipe(Effect.provide(policy)), {
+            address: "missing",
+          });
+          assert.deepEqual(routes.Web?.[name + ":9443"]?.Handlers, {
+            "/other": { Proxy: "http://127.0.0.1:4200" },
+          });
+        }
+        routes = {};
+        delayPublish = true;
+        const pending = yield* workerServe("publish").pipe(Effect.forkChild);
+        yield* Deferred.await(publishing);
+        yield* TestClock.adjust("11 seconds");
+        assert.deepEqual(yield* Fiber.join(pending), { address: "unavailable" });
+        assert.deepEqual(yield* workerServe("inspect"), {
+          address: "missing",
+          addressOwned: false,
+        });
+        routes = route("http://127.0.0.1:4100");
+        assert.deepEqual(yield* workerServe("inspect"), {
+          address: { origin: expectedWorkerAddress },
+          addressOwned: true,
+        });
+        assert.deepEqual(yield* workerServe("remove"), { address: "missing" });
       }).pipe(
-        Effect.provideService(ServerConfig, { ...config, port: 4100 }),
+        Effect.provideService(ServerConfig, { ...config, port: 4100, tailscaleServePort: 9443 }),
         Effect.provideService(ServerEnvironment, {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("shop")),
           getDescriptor: Effect.die("unexpected"),

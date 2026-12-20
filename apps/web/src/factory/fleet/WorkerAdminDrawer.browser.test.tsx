@@ -1,5 +1,6 @@
 import "../../index.css";
 import {
+  EnvironmentId,
   NonNegativeInt,
   ProjectId,
   TrimmedNonEmptyString,
@@ -13,6 +14,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import type { requestAddress } from "./WorkerAddressSetup";
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
 import { workerCheckoutCommand, workerInstallCommand } from "./workerCommand";
 
@@ -43,6 +45,94 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       expect(command).toBe(prefix + "node worker.mjs --setup");
       expect(command.slice(prefix.length)).not.toContain("abc_-1");
     }
+  });
+
+  it("lets a project operator enroll through an existing address but never remove it", async () => {
+    const origin = "https://private.example.test:9443";
+    const setup = vi
+      .fn<typeof requestAddress>()
+      .mockResolvedValue({ address: "denied", owned: false });
+    const check = vi.fn().mockResolvedValueOnce("missing").mockResolvedValue({ origin });
+    await using screen = await render(
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        workers={[]}
+        projectId={ProjectId.make("demo")}
+        environmentId={EnvironmentId.make("shop")}
+        coordinatorUrl="http://127.0.0.1:4100"
+        workerPairCommand="anduril pair --tailscale"
+        onSetupAddress={setup}
+        onCheckAddress={check}
+        onEnrollWorker={vi.fn()}
+      />,
+    );
+    const add = screen.getByRole("button", { name: "Add worker and copy command" });
+    await expect.element(screen.getByText(/Ask a server operator/)).toBeVisible();
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(screen.getByText("Try again"));
+    await expect.element(screen.getByText(origin)).toBeVisible();
+    await expect.element(add).toBeEnabled();
+    expect(screen.getByText("Turn off private address").query()).toBeNull();
+    expect(setup.mock.calls.map(([, operation]) => operation)).toEqual(["inspect", "inspect"]);
+  });
+
+  it("checks on open, waits for HTTPS and confirms disconnection before removing the address", async () => {
+    const environmentId = EnvironmentId.make("shop");
+    const origin = "https://private.example.test:9443";
+    const setup = vi
+      .fn<typeof requestAddress>()
+      .mockResolvedValueOnce({ address: "missing", owned: false })
+      .mockResolvedValueOnce({ address: "permission", owned: false })
+      .mockResolvedValueOnce({ address: "missing", owned: false })
+      .mockResolvedValueOnce({ address: "starting", owned: true })
+      .mockResolvedValueOnce({ address: { origin }, owned: true })
+      .mockResolvedValueOnce({ address: "unavailable", owned: false })
+      .mockResolvedValueOnce({ address: "missing", owned: false });
+    await using screen = await render(
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        workers={[]}
+        projectId={ProjectId.make("demo")}
+        environmentId={environmentId}
+        coordinatorUrl="http://127.0.0.1:4100"
+        workerPairCommand="anduril pair --tailscale"
+        coordinatorOs="linux"
+        onSetupAddress={setup}
+        onCheckAddress={vi.fn()}
+        onEnrollWorker={vi.fn()}
+      />,
+    );
+    const add = screen.getByRole("button", { name: "Add worker and copy command" });
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(screen.getByText("Let other computers connect"));
+    await expect
+      .element(screen.getByTestId("worker-list-command"))
+      .toHaveTextContent("sudo tailscale set --operator=$USER");
+    await userEvent.click(screen.getByText("Try again"));
+    await userEvent.click(screen.getByText("Let other computers connect"));
+    await expect.element(screen.getByText(/first certificate/)).toBeVisible();
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(screen.getByText("Try again"));
+    await expect.element(screen.getByText(origin)).toBeVisible();
+    await expect.element(add).toBeEnabled();
+    await userEvent.click(screen.getByText("Turn off private address"));
+    await expect.element(screen.getByText(/disconnects workers and people/)).toBeVisible();
+    expect(setup).toHaveBeenCalledTimes(5);
+    await userEvent.click(screen.getByText("Turn off and disconnect"));
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(screen.getByText("Try again"));
+    await expect.element(screen.getByText("Let other computers connect")).toBeVisible();
+    expect(setup.mock.calls.map(([, operation]) => operation)).toEqual([
+      "inspect",
+      "publish",
+      "inspect",
+      "publish",
+      "inspect",
+      "remove",
+      "inspect",
+    ]);
   });
 
   it("keeps the owner on loopback, checks only on request and copies only a reverified address", async () => {

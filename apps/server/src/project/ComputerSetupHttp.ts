@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config.ts";
+import { workerServe } from "../factory/distributed/WorkerServe.ts";
 import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
 import {
   INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
@@ -60,15 +61,11 @@ export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function*
   return { web, disabledBy, choice };
 });
 
-export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
-  cmd: Exclude<ComputerSetupCommand, { action: "install-git" }>,
+export const canManageServerSetup = Effect.fn("ComputerSetup.canManageServerSetup")(function* (
   session: ProjectRoleSession,
-  server: Pick<ServerConfig["Service"], "mode" | "webChecksSetup"> | undefined,
   resolveActor: ProjectRolePort["Service"]["resolveActor"],
 ) {
-  const setup = server?.webChecksSetup;
-  const canManage =
-    setup &&
+  return (
     session.scopes.includes(AuthOrchestrationReadScope) &&
     session.scopes.includes(AuthOrchestrationOperateScope) &&
     session.scopes.includes(AuthFilesystemWriteScope) &&
@@ -77,7 +74,18 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
       (yield* readOwnerTable()) !== "owned") ||
       Option.getOrUndefined(
         yield* resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none())),
-      )?.globalOperator === true);
+      )?.globalOperator === true)
+  );
+});
+
+export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
+  cmd: Exclude<ComputerSetupCommand, { action: "install-git" | "worker-address" }>,
+  session: ProjectRoleSession,
+  server: Pick<ServerConfig["Service"], "mode" | "webChecksSetup"> | undefined,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+) {
+  const setup = server?.webChecksSetup;
+  const canManage = setup && (yield* canManageServerSetup(session, resolveActor));
   if (cmd.action === "web-checks") {
     if (!setup || !canManage) return { error: "denied" } as const;
     if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
@@ -118,6 +126,11 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     cmd: ComputerSetupCommand,
     session: ProjectRoleSession,
   ) {
+    if (cmd.action === "worker-address") {
+      if (!(yield* canManageServerSetup(session, roles.resolveActor)))
+        return { error: "denied" } as const;
+      return yield* workerServe(cmd.operation);
+    }
     if (cmd.action === "install-git") {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
@@ -200,8 +213,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     );
     if (command.action === "check") return action;
     const key =
-      command.action === "web-checks"
-        ? "web-checks"
+      command.action === "web-checks" || command.action === "worker-address"
+        ? command.action
         : command.action === "install-git" || command.action === "install-browser"
           ? "installer"
           : "project:" + command.projectId;
