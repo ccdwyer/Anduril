@@ -3918,6 +3918,21 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             },
             outputs: {},
           };
+          const forged = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({
+              ...context,
+              input: {
+                ...context.input,
+                reviewCorrection: {
+                  head: "missing",
+                  candidateId: "missing",
+                  note: "Change the title",
+                },
+              },
+            }),
+          );
+          assert.include(forged.message, "reviewed commit");
+          assert.strictEqual(launches, 0);
           const reserved = yield* Effect.flip(
             dispatcher.makeInterpreterStepHook(hookOptions)({
               ...context,
@@ -4648,6 +4663,13 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
               const input = yield* reviewInput(repoPath, candidate, context.input);
               assert.isString(input);
               assert.include(input, "Display the approved banner");
+              const review = yield* reviewInput(repoPath, candidate, {
+                ...context.input,
+                reviewCorrection: { note: "Change the title" },
+              });
+              assert.isString(review);
+              assert.include(review, 'Reviewer’s words: "Change the title"');
+              assert.include(review, "Review this change as part of the requested scope");
               assert.include(input, "index.html");
               assert.isUndefined(
                 yield* reviewInput(

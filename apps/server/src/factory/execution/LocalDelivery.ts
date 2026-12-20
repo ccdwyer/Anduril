@@ -6,7 +6,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { FactoryRequestId } from "@t3tools/contracts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
-import { prepareLocalCheckout, CheckoutRefusal, isCheckoutRefusal } from "./LocalCheckout.ts";
+import type { ExecutionCorrelationRecord, ExecutionLedgerStore } from "./ExecutionLedgerStore.ts";
+import {
+  createLocalUndo,
+  localUndoPaths,
+  prepareLocalCheckout,
+  undoBranchMoved,
+  CheckoutRefusal,
+  isCheckoutRefusal,
+} from "./LocalCheckout.ts";
 import {
   GitHubPrDeliveryError,
   candidateMatchesExecution,
@@ -22,12 +30,13 @@ const unknown = "Delivery could not be confirmed. Check your project files befor
 
 type Intent = typeof localDeliveryIntent.Type;
 const encodeIntent = Schema.encodeEffect(localDeliveryIntent);
-const prepare = (intent: Intent) =>
+const prepare = (intent: Intent, undo: "new" | "pending" = "pending") =>
   Effect.tryPromise({
-    try: () => prepareLocalCheckout(intent),
+    try: () => prepareLocalCheckout({ ...intent, ...intent.undo }, intent.undo ? undo : undefined),
     catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
   });
 type Prepared = Awaited<ReturnType<typeof prepareLocalCheckout>>;
+const originalReceipt = ({ undo: _undo, ...original }: Intent) => encodeIntent(original);
 const finish = Effect.fn("LocalDelivery.finish")(function* (
   sql: SqlClient.SqlClient,
   id: string,
@@ -46,16 +55,23 @@ const finish = Effect.fn("LocalDelivery.finish")(function* (
   }).pipe(Effect.result);
   if (result._tag === "Failure") {
     const { message, uncertain } = result.failure;
-    yield* sql`UPDATE factory_execution_correlations SET local_delivery=${mode !== "add" || uncertain ? raw : null},local_delivery_issue=${message}
+    yield* sql`UPDATE factory_execution_correlations SET local_delivery=${mode !== "add" || uncertain ? raw : intent.undo ? yield* originalReceipt(intent) : null},local_delivery_issue=${message}
       WHERE correlation_id=${id} AND local_delivery=${raw}`;
     return message;
   }
-  if (result.success === "cancelled") {
-    yield* sql`UPDATE factory_execution_correlations SET local_delivery=NULL,local_delivery_issue=NULL
+  if (result.success === "cancelled" || result.success === "superseded") {
+    yield* sql`UPDATE factory_execution_correlations SET local_delivery=${intent.undo ? yield* originalReceipt(intent) : null},local_delivery_issue=NULL
       WHERE correlation_id=${id} AND local_delivery=${raw}`;
-    return null;
+    return result.success === "superseded" && mode === "retry" ? undoBranchMoved : null;
   }
   const now = yield* Clock.currentTimeMillis;
+  if (intent.undo) {
+    const receipt = yield* encodeIntent({ ...intent, undo: { ...intent.undo, completed: true } });
+    const saved =
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${receipt},local_delivery_issue=NULL,updated_at_ms=${now}
+      WHERE correlation_id=${id} AND local_delivery=${raw} AND status='merged' RETURNING correlation_id`;
+    return saved.length === 1 ? null : unknown;
+  }
   const rows =
     yield* sql`UPDATE factory_execution_correlations SET status='merged',merge_commit_sha=${intent.headSha},
     landed_base_sha=${intent.baseSha},local_delivery_issue=NULL,updated_at_ms=${now}
@@ -109,7 +125,8 @@ export const deliverLocal = Effect.fn("LocalDelivery.deliver")(function* (
   // overlapping files left by the prior attempt, and the CAS cannot displace a concurrent claim.
   const claim =
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=${raw},local_delivery_issue=NULL
-    WHERE correlation_id=${id} AND status<>'merged' AND pr_number IS NULL AND pending_delivery IS NULL
+    WHERE correlation_id=${id} AND status NOT IN ('merged','superseded','cancelled') AND pr_number IS NULL AND pending_delivery IS NULL
+      AND interpreted_run_id=(SELECT run_id FROM factory_candidate_manifests WHERE candidate_id=${intent.candidateId})
       AND local_delivery IS ${pending} AND intent_revision=${intent.revision} AND base_sha=${intent.baseSha} RETURNING correlation_id`;
   if (!claim.length) return yield* refused(changed);
   // Take the SQLite writer lock before rereading approvals. The intent above must survive
@@ -139,11 +156,12 @@ export const recoverLocalDeliveries = Effect.fn("LocalDelivery.recover")(functio
     project_id: string;
     request_id: string;
   }>`SELECT correlation_id,local_delivery,project_id,request_id FROM factory_execution_correlations
-    WHERE local_delivery IS NOT NULL AND status<>'merged' AND pr_number IS NULL AND repo IS NULL AND pending_delivery IS NULL`;
+    WHERE local_delivery IS NOT NULL AND (status<>'merged' OR CASE WHEN json_valid(local_delivery) THEN json_extract(local_delivery,'$.undo.completed')=0 END) AND pr_number IS NULL AND repo IS NULL AND pending_delivery IS NULL`;
   for (const row of pending) {
     yield* Effect.gen(function* () {
       const { correlation_id: id, local_delivery: raw } = row;
       const intent = yield* Schema.decodeEffect(localDeliveryIntent)(raw);
+      if (intent.undo?.completed) return;
       const allowed = Effect.gen(function* () {
         if (!(yield* guard.assertWriteAllowed(FactoryRequestId.make(row.request_id))).allowed)
           return false;
@@ -163,14 +181,14 @@ export const recoverLocalDeliveries = Effect.fn("LocalDelivery.recover")(functio
       const prepared = yield* Effect.result(prepare(intent));
       if (prepared._tag === "Failure") {
         yield* sql`UPDATE factory_execution_correlations SET local_delivery_issue=${prepared.failure.message}
-          WHERE correlation_id=${id} AND local_delivery=${raw} AND status<>'merged'`;
+          WHERE correlation_id=${id} AND local_delivery=${raw}`;
         return;
       }
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const locked =
             yield* sql`UPDATE factory_execution_correlations SET local_delivery=local_delivery
-          WHERE correlation_id=${id} AND status<>'merged' AND local_delivery=${raw}
+          WHERE correlation_id=${id} AND (CASE WHEN ${Number(!!intent.undo)} THEN status='merged' AND merge_commit_sha=${intent.headSha} AND landed_base_sha=${intent.baseSha} ELSE status<>'merged' END) AND local_delivery=${raw}
             AND project_id=${row.project_id} AND request_id=${row.request_id} AND repo_path=${intent.repoPath}
             AND base_branch=${intent.baseBranch} AND base_sha=${intent.baseSha}
             AND pr_number IS NULL AND repo IS NULL AND pending_delivery IS NULL RETURNING correlation_id`;
@@ -180,4 +198,128 @@ export const recoverLocalDeliveries = Effect.fn("LocalDelivery.recover")(functio
       );
     }).pipe(Effect.catchCause(() => Effect.logWarning("factory.local-delivery.recovery-failed")));
   }
+});
+
+const receiptFor = Effect.fn("LocalDelivery.receiptFor")(function* (
+  sql: SqlClient.SqlClient,
+  c: ExecutionCorrelationRecord,
+) {
+  const [row] = yield* sql<{
+    local_delivery: string;
+  }>`SELECT local_delivery FROM factory_execution_correlations
+    WHERE correlation_id=${c.correlationId} AND project_id=${c.projectId} AND request_id=${c.requestId}
+    AND status='merged' AND repo IS NULL AND pr_number IS NULL AND pending_delivery IS NULL AND local_delivery IS NOT NULL`;
+  if (!row) return yield* refused(changed);
+  const receipt = yield* Schema.decodeEffect(localDeliveryIntent)(row.local_delivery, {
+    onExcessProperty: "error",
+  });
+  if (
+    receipt.repoPath !== c.repoPath ||
+    receipt.baseBranch !== c.baseBranch ||
+    receipt.revision !== c.intentRevision ||
+    receipt.headSha !== c.mergeCommitSha ||
+    receipt.baseSha !== c.baseSha ||
+    receipt.baseSha !== c.landedBaseSha
+  )
+    return yield* refused(changed);
+  return { raw: row.local_delivery, receipt };
+});
+
+export const localUndoView = Effect.fn("LocalDelivery.undoView")(
+  function* (sql: SqlClient.SqlClient, c: ExecutionCorrelationRecord) {
+    const { receipt } = yield* receiptFor(sql, c);
+    if (receipt.undo?.completed) return { completed: true, title: "", paths: [] };
+    const binding = yield* resolveServerProjectWorkspaceBinding(c.projectId, Option.some(sql));
+    if (
+      !binding ||
+      binding.requiresConfirmation ||
+      binding.repo ||
+      binding.repoPath !== receipt.repoPath ||
+      binding.baseBranch !== receipt.baseBranch
+    )
+      return yield* refused(changed);
+    const [item] = yield* sql<{
+      title: string;
+    }>`SELECT redacted_summary AS title FROM factory_work_items WHERE project_id=${c.projectId} AND request_id=${c.requestId} LIMIT 1`;
+    const paths = yield* Effect.tryPromise({
+      try: () => localUndoPaths(receipt),
+      catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
+    });
+    return { completed: false, title: item?.title ?? "", paths };
+  },
+  Effect.catch((error) =>
+    Effect.succeed({
+      completed: false,
+      title: "",
+      paths: [],
+      issue: error._tag === "GitHubPrDeliveryError" ? error.message : unknown,
+    }),
+  ),
+);
+
+export const undoLocal = Effect.fn("LocalDelivery.undo")(function* (
+  sql: SqlClient.SqlClient,
+  ledger: ExecutionLedgerStore["Service"],
+  guard: ReadOnlyRecoveryGuardPort["Service"],
+  input: DeliverMergedPrInput,
+  paths: readonly string[],
+) {
+  const id = input.correlationId;
+  const read = Effect.gen(function* () {
+    const current = yield* ledger.getCorrelationById(id);
+    if (Option.isNone(current) || !input.checkAccess || !input.humanDelivery)
+      return yield* refused(changed);
+    const c = current.value;
+    yield* input.checkAccess(c);
+    const access = yield* guard.assertWriteAllowed(FactoryRequestId.make(c.requestId));
+    if (!access.allowed)
+      return yield* refused(
+        access.reason ?? "This project is read-only. Try again after recovery.",
+      );
+    const saved = yield* receiptFor(sql, c);
+    const r = saved.receipt;
+    if (
+      r.decisionId !== input.decisionId ||
+      r.headSha !== input.expectedHeadSha ||
+      r.buildId !== input.expectedBuildId ||
+      r.revision !== input.expectedIntentRevision
+    )
+      return yield* refused(changed);
+    return saved;
+  });
+  const { raw, receipt } = yield* read;
+  const undo = yield* Effect.tryPromise({
+    try: async () => {
+      if (!receipt.undo) return createLocalUndo(receipt, paths);
+      await localUndoPaths(receipt, paths);
+      return receipt.undo;
+    },
+    catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
+  });
+  if (receipt.undo?.completed) return;
+  const intent = {
+    ...receipt,
+    undo: { baseSha: undo.baseSha, headSha: undo.headSha, completed: false },
+  };
+  const pending = yield* encodeIntent(intent);
+  const checkout = yield* prepare(intent, receipt.undo ? "pending" : "new");
+  const claim =
+    yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending},local_delivery_issue=NULL
+    WHERE correlation_id=${id} AND status='merged' AND local_delivery=${raw} RETURNING correlation_id`;
+  if (!claim.length) return yield* refused(changed);
+  const issue = yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const locked =
+        yield* sql`UPDATE factory_execution_correlations SET local_delivery=local_delivery
+      WHERE correlation_id=${id} AND local_delivery=${pending} AND status='merged' RETURNING correlation_id`;
+      if (!locked.length) return changed;
+      const fresh = yield* Effect.result(read);
+      if (fresh._tag === "Failure" || fresh.success.raw !== pending) {
+        yield* sql`UPDATE factory_execution_correlations SET local_delivery=${raw} WHERE correlation_id=${id} AND local_delivery=${pending}`;
+        return changed;
+      }
+      return yield* finish(sql, id, intent, pending, checkout, receipt.undo ? "retry" : "add");
+    }),
+  );
+  if (issue) return yield* refused(issue);
 });

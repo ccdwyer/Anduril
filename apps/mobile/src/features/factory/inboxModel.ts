@@ -1,0 +1,349 @@
+import {
+  chatReleaseDecisionId,
+  isChatReleaseDecisionId,
+  type DecisionRecordView,
+  type ProjectPrincipal,
+  type FactoryRolesListProjectMembersResult,
+  type FactoryExecutionGetCandidateManifestResult,
+  type FactoryExecutionCorrelationView,
+  type FactoryEvidenceGetRunReportResult,
+  type FactoryEvidenceListArtifactsResult,
+  type FactoryDecisionsDecideInput,
+  type FactoryPreviewListByRequestResult,
+} from "@t3tools/contracts";
+import { checkReportedProof, matchesAcceptedChecks, type Row } from "@t3tools/shared/factoryInbox";
+
+export function inboxAccess(principal: ProjectPrincipal) {
+  return (
+    principal.globalOperator ||
+    Object.values(principal.rolesByProject).some((roles) => roles.length > 0)
+  );
+}
+
+export function personalWait(
+  { owner, deciders, role }: Row["needsYou"],
+  principal: ProjectPrincipal,
+  project: Row["item"]["projectId"],
+) {
+  if (deciders) return deciders.includes(principal.actorId) || principal.globalOperator;
+  if (owner) return owner === principal.actorId;
+  const roles = principal.rolesByProject[project] ?? [];
+  if (principal.globalOperator) return true;
+  switch (role) {
+    case "operator":
+      return roles.includes("operator") || roles.includes("owner");
+    case "project_manager":
+      return roles.includes("pm") || roles.includes("owner");
+    case "approver":
+      return roles.includes("gate_approver") || roles.includes("owner");
+    case "server_administrator":
+      return false;
+    default:
+      return roles.includes("owner");
+  }
+}
+
+export function serverState(connected: boolean, failure: unknown) {
+  const detail = failure instanceof Error ? failure.message : failure;
+  if (typeof detail === "string" && detail.includes("Unknown request tag: factory."))
+    return "hidden";
+  if (
+    failure &&
+    typeof failure === "object" &&
+    "reason" in failure &&
+    (failure.reason === "not_permitted" ||
+      failure.reason === "unimplemented" ||
+      (failure.reason === "not_found" && "_tag" in failure && failure._tag === "FactoryRolesError"))
+  )
+    return "hidden";
+  if (!connected) return "offline";
+  return failure ? "unknown" : "loading";
+}
+
+export interface Review {
+  row: Row;
+  principal: ProjectPrincipal;
+  access: FactoryRolesListProjectMembersResult;
+  correlation: FactoryExecutionCorrelationView;
+  candidate: FactoryExecutionGetCandidateManifestResult;
+  decisions: readonly DecisionRecordView[];
+  report: FactoryEvidenceGetRunReportResult | null;
+  artifacts: FactoryEvidenceListArtifactsResult;
+  previews: FactoryPreviewListByRequestResult;
+}
+
+export function knownServers(
+  states: ReadonlyMap<string, string | ProjectPrincipal>,
+  previous: readonly string[],
+) {
+  return [...states].flatMap(([id, state]) =>
+    typeof state !== "string" || (state !== "hidden" && previous.includes(id)) ? [id] : [],
+  );
+}
+
+export function displayableProof(mimeType: string) {
+  return /^image\/(png|jpeg|webp)$/i.test(mimeType);
+}
+
+function isOpenDecision(d: DecisionRecordView) {
+  return d.state === "open" && !d.action && !d.supersededBy;
+}
+
+export function reviewActions(review: Review) {
+  const { row, principal, access, correlation, candidate, decisions, report, artifacts, previews } =
+    review;
+  const { projectId } = row.item;
+  const op = row.operation;
+  const build = candidate.manifest;
+  const roles = principal.rolesByProject[projectId] ?? [];
+  const setup = access.readiness;
+  const owner =
+    principal.globalOperator ||
+    (roles.includes("owner") &&
+      access.members.some(
+        (m) =>
+          m.actorId === principal.actorId && m.projectId === projectId && m.roles.includes("owner"),
+      ));
+  const pending = decisions.filter(isOpenDecision);
+  const d = pending[0];
+  if (
+    !op?.requestId ||
+    !op.runId ||
+    op.pendingApprovals !== 1 ||
+    !personalWait(row.needsYou, principal, projectId) ||
+    !setup?.actions ||
+    setup.actorId !== principal.actorId ||
+    setup.projectId !== projectId ||
+    (access.requestAccess?.approve ?? setup.actions.deliverPr) !== "allowed" ||
+    !(owner || roles.includes("pm") || roles.includes("gate_approver")) ||
+    pending.length !== 1 ||
+    !d ||
+    d.decisionId.startsWith("waiver-") ||
+    !d.build ||
+    !d.headRevision ||
+    d.project !== projectId ||
+    d.requestId !== op.requestId ||
+    d.intentRevision !== correlation.intentRevision ||
+    (isChatReleaseDecisionId(d.decisionId) &&
+      (d.decisionId !== chatReleaseDecisionId(op.runId) ||
+        (String(d.sourceThreadId) === String(d.requestId) && !owner))) ||
+    correlation.requestId !== d.requestId ||
+    correlation.projectId !== projectId ||
+    correlation.interpretedRunId !== op.runId ||
+    ["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(
+      correlation.status,
+    ) ||
+    build.status !== "committed" ||
+    build.correlationId !== correlation.correlationId ||
+    build.requestId !== d.requestId ||
+    build.runId !== op.runId ||
+    build.projectId !== projectId ||
+    build.buildId !== d.build ||
+    build.headSha !== d.headRevision ||
+    (op.head && op.head !== d.headRevision)
+  )
+    return null;
+  const proof = report && checkReportedProof(report, artifacts.artifacts);
+  const approved =
+    (!op.comparisonCandidateId || op.comparisonCandidateId === build.candidateId) &&
+    !candidate.projectJudgment &&
+    !candidate.verification?.bugfixProof &&
+    !op.reverify &&
+    !candidate.verification?.reverify &&
+    candidate.verification?.status === "verified" &&
+    proof?.acceptance.accepted &&
+    matchesAcceptedChecks(proof) &&
+    proof.acceptance.runId === build.runId &&
+    proof.acceptance.intentRevision === d.intentRevision &&
+    proof.acceptance.requestId === d.requestId &&
+    proof.verdicts.every(
+      (v) =>
+        v.runId === build.runId &&
+        v.requestId === d.requestId &&
+        v.attemptId === build.attemptId &&
+        v.intentRevision === d.intentRevision &&
+        v.headRevision === d.headRevision &&
+        v.buildId === d.build &&
+        v.executed &&
+        v.verdict === "pass" &&
+        v.artifactIds.some((id) =>
+          artifacts.artifacts.some((a) => a.artifactId === id && displayableProof(a.mimeType)),
+        ) &&
+        v.artifactIds.every((id) => !artifacts.unavailableArtifactIds?.includes(id)),
+    ) &&
+    !previews.cards.some(
+      (c) =>
+        c.runId === build.runId && c.state === "blocked" && c.blockedReason === "proof_unavailable",
+    );
+  return {
+    decision: d,
+    approve: !!approved && d.permittedActions.includes("approve"),
+    reject: d.permittedActions.includes("reject"),
+  };
+}
+
+// Time passing changes the SLA, not what the reviewer saw. Keep the rest of the evidence,
+// including warnings and the complete decision binding, pinned through confirmation.
+function reviewKey({ row, access, previews, ...review }: Review) {
+  const { needsYou, ...op } = row.operation ?? {};
+  return JSON.stringify([
+    row.item,
+    op,
+    needsYou?.kind,
+    needsYou?.sinceMs,
+    needsYou?.owner,
+    needsYou?.deciders,
+    review,
+    access.requestAccess,
+    access.readiness?.actions,
+    previews.cards.map((c) => [c.runId, c.state, c.blockedReason, c.buildId, c.testedHead]),
+  ]);
+}
+
+export function matchesReceipt(
+  input: FactoryDecisionsDecideInput,
+  actor: ProjectPrincipal["actorId"],
+  response: DecisionRecordView | null,
+) {
+  return (
+    response?.state === "closed" &&
+    response.decisionId === input.decisionId &&
+    response.commandId === input.commandId &&
+    response.decidedBy === actor &&
+    response.action === input.action &&
+    response.headRevision === input.seenBinding.headRevision &&
+    response.build === input.seenBinding.build &&
+    response.intentRevision === input.seenBinding.intentRevision
+  );
+}
+
+export function receiptStatus(
+  input: FactoryDecisionsDecideInput,
+  actor: ProjectPrincipal["actorId"],
+  decision: DecisionRecordView | null,
+) {
+  if (matchesReceipt(input, actor, decision)) return "sent";
+  if (
+    decision?.state === "open" &&
+    !decision.supersededBy &&
+    !decision.action &&
+    decision.decisionId === input.decisionId &&
+    decision.build === input.seenBinding.build &&
+    decision.headRevision === input.seenBinding.headRevision &&
+    decision.intentRevision === input.seenBinding.intentRevision
+  )
+    return "ready";
+  return decision ? "changed" : "unknown";
+}
+
+export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
+  let busy = false;
+  let done = false;
+  return async (
+    opened: Review,
+    action: "approve" | "reject",
+    note: string,
+    read: () => Promise<Review | null>,
+    commandId: () => FactoryDecisionsDecideInput["commandId"],
+    send: (input: FactoryDecisionsDecideInput) => Promise<boolean>,
+  ) => {
+    if (busy || done || !note.trim()) return "ignored";
+    busy = true;
+    try {
+      const fresh = await read();
+      const actions = fresh && reviewActions(fresh);
+      if (!fresh || !actions?.[action] || reviewKey(opened) !== reviewKey(fresh)) return "changed";
+      const { decisionId, intentRevision, headRevision, build } = actions.decision;
+      const seenBinding = { intentRevision, headRevision, build };
+      if (
+        previous &&
+        (previous.decisionId !== decisionId ||
+          JSON.stringify(previous.seenBinding) !== JSON.stringify(seenBinding) ||
+          previous.action !== action ||
+          previous.rationale !== note.trim())
+      )
+        return "changed";
+      previous ??= {
+        commandId: commandId(),
+        decisionId,
+        action,
+        seenBinding,
+        rationale: note.trim(),
+        alternativesConsidered: [],
+      };
+      done = await send(previous);
+      return done ? "sent" : "unknown";
+    } finally {
+      busy = false;
+    }
+  };
+}
+
+export function reviewHeader(opened: Row, current: Review | null | undefined) {
+  return current?.row ?? opened;
+}
+
+export function listStatus(result: { readonly _tag: "Failure" | "Initial" }) {
+  return result._tag === "Failure" ? "unknown" : "loading";
+}
+
+export function proofStatus(loaded: ReadonlySet<string>, id: string, ready: boolean) {
+  const next = new Set(loaded);
+  if (ready) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
+export function reviewChanged(previous: Review | null | undefined, next: Review | null) {
+  return !!previous && (!next || reviewKey(previous) !== reviewKey(next));
+}
+
+export interface Submission {
+  input: FactoryDecisionsDecideInput;
+  local: boolean;
+}
+
+export function submissionKey(environmentId: string, actor: string, row: Row) {
+  return JSON.stringify([
+    environmentId,
+    actor,
+    row.item.projectId,
+    row.item.workItemId,
+    row.item.requestId,
+    row.operation?.runId,
+  ]);
+}
+
+// Keep only the bound command, never the proof or the review, across screen lifetimes.
+const submissions = new Map<string, Submission>();
+
+export function rememberSubmission(key: string, submission: Submission) {
+  submissions.set(key, submission);
+}
+
+export async function resumeReview(
+  key: string,
+  actor: ProjectPrincipal["actorId"],
+  lookup: (input: FactoryDecisionsDecideInput) => Promise<DecisionRecordView | null>,
+  read: () => Promise<Review | null>,
+) {
+  const saved = submissions.get(key);
+  if (saved) {
+    const receipt = await lookup(saved.input);
+    const status = receipt?.supersededBy ? "changed" : receiptStatus(saved.input, actor, receipt);
+    if (status === "unknown") return { status, saved } as const;
+    // A confirmed command can outlive its gate. Only a later personal wait displaces it.
+    const review = status === "sent" ? await read().catch(() => null) : await read();
+    const newDecision =
+      !!receipt?.supersededBy ||
+      !!review?.decisions.some((d) => isOpenDecision(d) && d.decisionId !== saved.input.decisionId);
+    if (status === "sent" && !newDecision) return { status, saved } as const;
+    const gate = review && reviewActions(review)?.decision;
+    if (status !== "ready" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
+      if (submissions.get(key) === saved) submissions.delete(key);
+      return { status: "changed", review, clearNote: newDecision } as const;
+    }
+    return { status: "ready", review, saved } as const;
+  }
+  return { status: "ready", review: await read() } as const;
+}

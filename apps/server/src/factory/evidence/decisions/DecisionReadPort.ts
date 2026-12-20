@@ -38,6 +38,9 @@ export class DecisionReadPort extends Context.Service<
     readonly getDecision: (
       decisionId: SteeringDecisionId,
     ) => Effect.Effect<Option.Option<DecisionRecordView>, DecisionReadPortError>;
+    readonly validateDecision?: (
+      command: SteeringDecide,
+    ) => Effect.Effect<void, DecisionReadPortError>;
     readonly decide: (
       command: SteeringDecide,
     ) => Effect.Effect<

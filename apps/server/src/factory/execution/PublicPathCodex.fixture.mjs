@@ -137,6 +137,11 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       if (!title) throw Error("No approved checkout text");
       const scope = "Confirmed banner: " + title;
       const instructions = params.input.map((item) => item.text).join("\n");
+      const requested = /^Reviewer’s words: (.+)$/m.exec(instructions);
+      const change =
+        requested && instructions.includes("Make this change, keep the rest of the build")
+          ? JSON.parse(requested[1])
+          : null;
       const cwd = NodeFS.realpathSync(params.cwd);
       const page = NodePath.join(
         cwd,
@@ -208,7 +213,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         NodeFS.writeFileSync(stall + ".seen", "");
         break;
       }
-      if (role === "builder") {
+      const noCommit = process.env.FIXTURE_TURN_STALL + ".no-commit";
+      if (role === "builder" && NodeFS.existsSync(noCommit)) {
+        NodeFS.unlinkSync(noCommit);
+      } else if (role === "builder") {
         // Simulate the browser disappearing after preflight, before verification.
         const cache = process.env.FIXTURE_LOSE_BROWSER;
         if (cache && NodeFS.lstatSync(cache, { throwIfNoEntry: false })?.isSymbolicLink())
@@ -221,11 +229,17 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
           delete pkg.scripts.test;
           NodeFS.writeFileSync(file, JSON.stringify(pkg));
         }
-        if (input.ticketId) {
+        if (change === "Add a second paragraph.") {
+          if (!original.includes(banner)) throw Error("The first build is missing");
+          NodeFS.appendFileSync(page, "<p>Weekly shopping</p>");
+        } else if (change === "Add a footer.") {
+          if (!original.includes("Weekly shopping")) throw Error("The correction is missing");
+          NodeFS.appendFileSync(page, "<footer>Shopping list</footer>");
+        } else if (input.ticketId) {
           const ticketBanner =
             action?.[1] === "Show address"
               ? "<button onclick=\"this.nextElementSibling.textContent='Shipping address'\">Show address</button><p></p>"
-              : action?.[1] === "Continue" && !action[0].includes("reload") && !input.content?.note
+              : action?.[1] === "Continue" && !action[0].includes("reload") && !change
                 ? banner +
                   '<script>document.getElementById("act").addEventListener("click",()=>document.querySelector("button[onclick]")?.removeAttribute("onclick"))</script>'
                 : banner;
@@ -235,9 +249,9 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
             page,
             original.replace(
               "<!--" + input.ticketId + "-->",
-              input.content?.note === "Use a paragraph for the title."
+              change === "Use a paragraph for the title."
                 ? "<p>" + title + "</p>"
-                : input.content?.note === "Keep the result after reload."
+                : change === "Keep the result after reload."
                   ? banner + "<!--persist-->"
                   : ticketBanner,
             ),

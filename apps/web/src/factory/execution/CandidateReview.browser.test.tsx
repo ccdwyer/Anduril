@@ -302,6 +302,10 @@ vi.mock(import("../../state/query"), async (original) => ({
                   mergeCommitSha: state.merged,
                   mergeMethod: state.merged && !state.missingMethod ? "squash" : null,
                 },
+                localUndo:
+                  state.merged && !state.repo
+                    ? { title: "Shop update", paths: ["shop.html", "shop.css"], completed: false }
+                    : undefined,
                 revert: state.savedRevert,
               }
             : query === "manifest"
@@ -577,7 +581,7 @@ describe("Candidate review from chat", () => {
         await expect.element(reason).toHaveFocus();
         expect(drawer.element().querySelector("details")?.open).toBe(false);
         await userEvent.fill(reason, "Reviewed the preview");
-        await userEvent.click(drawer.getByRole("button", { name: "Approve revision 2" }));
+        await userEvent.click(drawer.getByRole("button", { name: "Approve this build" }));
         expect(drawer.element().textContent).not.toContain("Add to my project");
         state.approved = true;
         await screen.rerender(reviewSlot("checking"));
@@ -661,6 +665,35 @@ describe("Candidate review from chat", () => {
         baseBranch: "main",
       }),
     );
+  });
+  it("confirms the entire local change and files before undo", async () => {
+    reset();
+    state.repo = "";
+    state.merged = "abc";
+    state.missingMethod = true;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const undo = screen.getByRole("button", { name: "Undo this change" });
+    await userEvent.click(undo);
+    for (const text of ["Shop update", "shop.html", "shop.css", "every ticket"])
+      expect(screen.container.textContent).toContain(text);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(state.addLocal).not.toHaveBeenCalled();
+    await userEvent.click(undo);
+    const message = "A later change touched these files. Ask the owner to combine the edits.";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm undo" }));
+    expect(state.addLocal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ undoPaths: ["shop.html", "shop.css"], expectedHeadSha: "abc" }),
+    );
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await expect.element(undo).toBeEnabled();
   });
   it("shows which local files to move and lets the owner retry", async () => {
     reset();
@@ -2366,7 +2399,7 @@ describe("Candidate review from chat", () => {
         expect(screen.container.textContent).toContain("tests failed");
       if (scenario.status === "failed")
         expect(screen.container.textContent).toContain(
-          "Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.",
+          "Review the failed checks below before deciding what to do.",
         );
       if (!scenario.requestId) {
         const panel = screen.getByTestId("candidate-review").element();

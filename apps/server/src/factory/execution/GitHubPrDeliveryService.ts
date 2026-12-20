@@ -1,4 +1,4 @@
-import { deliverLocal } from "./LocalDelivery.ts";
+import { deliverLocal, undoLocal } from "./LocalDelivery.ts";
 import { GitHubPrDeliveryError } from "./GitHubPrDeliveryModel.ts";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -75,7 +75,10 @@ const make = Effect.gen(function* () {
         message: "Delivery is unavailable. Refresh the project and try again.",
       });
       return Option.isSome(sqlOpt)
-        ? deliverLocal(sqlOpt.value, input, assertEligible("pre_merge", input)).pipe(
+        ? (input.undoPaths
+            ? undoLocal(sqlOpt.value, ledger, recovery, input, input.undoPaths)
+            : deliverLocal(sqlOpt.value, input, assertEligible("pre_merge", input))
+          ).pipe(
             Effect.mapError((error) =>
               error._tag === "GitHubPrDeliveryError" ? error : unavailable,
             ),

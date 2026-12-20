@@ -203,6 +203,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
       ],
     };
 
+    const onAskForFix = vi.fn();
     const onGrantException = vi.fn();
 
     await using screen = await render(
@@ -212,6 +213,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
         accounting={accounting}
         acceptance={acceptance}
         canGrantException
+        onAskForFix={onAskForFix}
         onGrantException={onGrantException}
       />,
     );
@@ -247,6 +249,14 @@ describe("VerdictSummaryTable (B2-3)", () => {
       screen.getByTestId("verdict-row-c:pass").getByText("Proof references (1)"),
     );
     await expect.element(screen.getByText("art:1")).toBeVisible();
+    const failed = screen.getByTestId("verdict-row-c:fail");
+    const text = failed.element().textContent ?? "";
+    expect(text.indexOf("Form submitted invalid email")).toBeLessThan(
+      text.indexOf("Ask for a fix"),
+    );
+    expect(text.indexOf("Ask for a fix")).toBeLessThan(text.indexOf("Grant exception waiver"));
+    await userEvent.click(failed.getByRole("button", { name: "Ask for a fix" }));
+    expect(onAskForFix).toHaveBeenCalledWith("Form submitted invalid email");
     onGrantException.mockRejectedValueOnce(new Error("private diagnostics"));
     // Exercise revision-bound exception waiver submission on the failed criterion.
     await userEvent.click(screen.getByTestId("grant-exception-button-c:fail"));

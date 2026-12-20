@@ -1,34 +1,9 @@
-import type {
-  FactoryIntakeListWorkItemsResult,
-  FactoryWorkItem,
-  FactoryWorkItemOperation,
-  ProjectId,
-} from "@t3tools/contracts";
-import {
-  type BoardLane,
-  boardAttention,
-  classifyOperation as classify,
-  ticketOperation,
-} from "@t3tools/shared/factoryBoardStatus";
-
+import { boardAttention } from "@t3tools/shared/factoryBoardStatus";
+import type { Ticket } from "@t3tools/shared/factoryInbox";
+export { type Ticket, requestCost, projectTickets } from "@t3tools/shared/factoryInbox";
 export { boardLanes, type BoardLane, hasEscalation } from "@t3tools/shared/factoryBoardStatus";
 
-// Match the ledger precision so positive charges remain visible.
-export const requestCost = new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
-
 export const severityOrder = ["critical", "high", "medium", "low", "info"] as const;
-
-export type Ticket = {
-  item: FactoryWorkItem;
-  operation: FactoryWorkItemOperation | null;
-  lane: BoardLane;
-  reason: ReturnType<typeof classify>["reason"];
-};
 
 // A cap can stop the starter before intake receives its dispatch receipt.
 export function budgetStarterId({ item, operation, reason }: Ticket) {
@@ -44,27 +19,6 @@ export function budgetStarterId({ item, operation, reason }: Ticket) {
   return operation.intake === "dispatched" && item.workflowRunId === operation.budgetHoldRunId
     ? item.workflowRunId
     : null;
-}
-
-export function projectTickets(
-  data: FactoryIntakeListWorkItemsResult,
-  projectId: ProjectId | undefined,
-): Ticket[] {
-  const ops = new Map<string, FactoryWorkItemOperation | null>();
-  for (const row of data.operations ?? []) {
-    if (projectId !== undefined && row.projectId !== projectId) continue;
-    ops.set(row.workItemId, ops.has(row.workItemId) ? null : row);
-  }
-  const tickets: Ticket[] = [];
-  const seen = new Set<string>();
-  for (const item of data.workItems) {
-    if ((projectId !== undefined && item.projectId !== projectId) || seen.has(item.workItemId))
-      continue;
-    seen.add(item.workItemId);
-    const operation = ticketOperation(item, ops.get(item.workItemId) ?? null);
-    tickets.push({ item, operation, ...classify(operation) });
-  }
-  return tickets;
 }
 
 export function sourceLink(value: string | null) {

@@ -285,6 +285,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       previousLease: number;
       correction: number | null;
       waitingForTickets: number | null;
+      undone: number | null;
       workerPaused: number | null;
       kindEditable: number | null;
       stepsLeftAfterPr: "review" | "merged" | null;
@@ -298,7 +299,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     SELECT
       ${previousLease} AS previousLease,
       CASE WHEN json_valid(o.payload_json) THEN
-        json_type(o.payload_json,'$.reviewCorrection.version')='integer'
+        json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
         AND json_extract(o.payload_json,'$.reviewCorrection.version')>=2 END AS correction,
       (COALESCE(o.last_error,s.error_message)=${FEATURE_WAIT} AND
         (s.error_message IS NULL OR s.error_message=${FEATURE_WAIT})) AS waitingForTickets,
@@ -405,6 +406,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       CASE WHEN NULLIF(c.base_branch,'') IS NOT NULL THEN
         CASE WHEN NULLIF(c.repo,'') IS NULL THEN 'local' ELSE 'github' END END AS deliveryTarget,
       CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN 'local' END AS deliveryKind,
+      CASE WHEN c.status='merged' AND json_valid(c.local_delivery)
+        THEN json_extract(c.local_delivery,'$.undo.completed') END AS undone,
       m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
       CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha
         THEN 1 ELSE 0 END AS prCorrections,
@@ -493,6 +496,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     rows,
     Effect.fnUntraced(function* ({
       budgetRetryRun,
+      undone,
       featureJson,
       previousLease,
       correction,
@@ -504,6 +508,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }) {
       if (previousLease) op.resuming = true;
       if (correction) op.revising = true;
+      if (undone === 1) op.deliveryUndone = true;
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
       // The starter reserves an interpreter id before the feature has a run to inspect.

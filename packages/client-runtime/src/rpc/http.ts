@@ -1,7 +1,7 @@
 import { MarkedText, markedTextEnglish, translatableMessage } from "../errors/translatable.ts";
 import { msg } from "gt-i18n";
 import {
-  EnvironmentHttpApi,
+  EnvironmentHttpApi as ServerApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
   type EnvironmentConnectApprovalPendingError,
@@ -20,6 +20,22 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+
+// The server streams proof from a raw route. Describe it here so the signed URL and
+// the request use the same path encoder without registering another server handler.
+const EnvironmentHttpApi = ServerApi.add(
+  HttpApiGroup.make("factoryMedia").add(
+    HttpApiEndpoint.get("proof", "/api/factory/evidence/:artifactId/content", {
+      params: { artifactId: Schema.String },
+      headers: {
+        authorization: Schema.optionalKey(Schema.String),
+        dpop: Schema.optionalKey(Schema.String),
+      },
+    }),
+  ),
+);
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
@@ -109,7 +125,7 @@ const remoteApiBaseUrl = (httpBaseUrl: string): string => {
 };
 
 export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
-  HttpApiClient.make(EnvironmentHttpApi, {
+  HttpApiClient.make(ServerApi, {
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });
 

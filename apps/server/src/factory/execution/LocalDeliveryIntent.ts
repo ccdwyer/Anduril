@@ -10,5 +10,8 @@ export const localDeliveryIntent = Schema.fromJsonString(
     candidateId: Schema.String,
     buildId: Schema.String,
     revision: Schema.Number,
+    undo: Schema.optionalKey(
+      Schema.Struct({ baseSha: Schema.String, headSha: Schema.String, completed: Schema.Boolean }),
+    ),
   }),
 );

@@ -325,13 +325,15 @@ NodeTest.test(
         await page.setViewportSize({ width: 390, height: 844 });
         NodeAssert.equal(await text("No messages yet").count(), 0);
         await page
-          .getByPlaceholder("Record why this action is chosen")
+          .getByPlaceholder("For example: make the heading bigger")
           .fill("Checked the new heading.");
-        NodeAssert.ok(await page.getByRole("button", { name: "Approve revision 0" }).isEnabled());
+        NodeAssert.ok(
+          await page.getByRole("button", { name: "Approve this build", exact: true }).isEnabled(),
+        );
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
         git("diff", "--exit-code", "HEAD");
         enter("Approve and add the checked build from the phone");
-        await page.getByRole("button", { name: "Approve revision 0" }).click();
+        await page.getByRole("button", { name: "Approve this build", exact: true }).click();
         const add = review.getByRole("button", { name: "Add to my project" });
         await add.waitFor();
         NodeAssert.equal(git("rev-parse", "main"), base);
@@ -347,6 +349,14 @@ NodeTest.test(
         );
         git("diff", "--exit-code", "HEAD");
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
+        enter("Undo the local change from the phone without rewriting history");
+        await review.getByRole("button", { name: "Undo this change" }).click();
+        await review.getByText("index.html", { exact: true }).last().waitFor();
+        await review.getByRole("button", { name: "Confirm undo" }).click();
+        await review.getByText("Undone in your project", { exact: true }).waitFor();
+        NodeAssert.equal(git("rev-parse", "main^"), approvedHead);
+        NodeAssert.equal(git("rev-parse", "main^{tree}"), git("rev-parse", base + "^{tree}"));
+        git("diff", "--exit-code", "HEAD");
         enter("Turn off web checks and keep the owner and project settings");
         const disabled = await changeChecks(page);
         NodeAssert.equal(disabled.status(), 200);
@@ -403,7 +413,7 @@ NodeTest.test(
           "Review build",
           "Verified",
           "Passed: 1",
-          "Approve revision 0",
+          "Approve this build",
           "Add to my project",
           "Added to your project",
           "Run not accepted",

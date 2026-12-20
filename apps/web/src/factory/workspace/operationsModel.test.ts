@@ -1,3 +1,5 @@
+import { getGT } from "gt-react/testing";
+import { runProgress, statusText } from "@t3tools/shared/factoryInbox";
 import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
@@ -97,6 +99,40 @@ describe("Factory ticket classification", () => {
       ).toBe(expected);
     },
   );
+  it.each([
+    [
+      {
+        intake: "pending",
+        execution: null,
+        run: null,
+        verification: null,
+        pendingApprovals: 0,
+        revising: true,
+      },
+      "Updating the build after the review note",
+    ],
+    [
+      {
+        intake: "claimed",
+        execution: null,
+        run: null,
+        verification: null,
+        pendingApprovals: 0,
+        revising: true,
+      },
+      "Updating the build after the review note",
+    ],
+    [{ verification: "pending", resuming: true }, "Picking up where it left off, up to 5 minutes."],
+    [{ execution: "merged", deliveryKind: "local" }, "Added to your project"],
+    [
+      { execution: "merged", deliveryKind: "local", deliveryUndone: true },
+      "Undone in your project",
+    ],
+  ] as const)("uses the same inbox and board text for %j", async (fields, expected) => {
+    const gt = await getGT();
+    expect(runProgress(ticket(fields), gt)).toBe(expected);
+    expect(statusText(ticket(fields), gt)).toBe(expected);
+  });
   it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {
     const added = { execution: "merged", deliveryKind: "local" };
     const receipt = {

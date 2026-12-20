@@ -1,3 +1,4 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -36,7 +37,7 @@ import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
 import { ProjectCheckResults } from "./ProjectCheckResults";
 import { BugfixProofPanel } from "./BugfixProofPanel";
-import { LocalDeliveryAction } from "./LocalDeliveryAction";
+import { LocalDeliveryAction, LocalUndoAction } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
 import {
   addFactoryLocal,
@@ -301,13 +302,13 @@ export function CandidateReview({
             ) : progress === "queued" ? (
               gt`Queued`
             ) : progress === "resuming" ? (
-              gt`Picking up where it left off, up to 5 minutes.`
+              requestProgressText("resuming", gt)
             ) : progress === "startFailed" ? (
               gt`Failed to start`
             ) : progress === "rebuild" ? (
               gt`Build failed. Rebuild this ticket.`
             ) : progress === "revising" ? (
-              gt`Updating the build after the review note`
+              requestProgressText("revising", gt)
             ) : progress === "blocked" ? (
               gt`See the request for its outcome.`
             ) : building ? (
@@ -625,6 +626,7 @@ export function CandidateReview({
       !receipt?.opened &&
       !parked &&
       !blocked);
+  const undo = runs.data?.localUndo;
   const shownError = receipt?.error
     ? receipt.held && explained
       ? null
@@ -632,7 +634,7 @@ export function CandidateReview({
     : deliveryError &&
         !(deliveryError.held && explained) &&
         deliveryError.candidateId === candidate.candidateId &&
-        !merged &&
+        (!merged || (run.localDelivery && !undo?.completed)) &&
         (parked ||
           blocked ||
           closed ||
@@ -741,12 +743,25 @@ export function CandidateReview({
         setActivity(null);
       });
   };
-  const addLocal = async () => {
-    if (!ready || !localReady || busy || !approval || !run.baseBranch) return;
+  const deliveredLabel = undo?.completed
+    ? requestProgressText("undone", gt)
+    : run.localDelivery
+      ? requestProgressText("added", gt)
+      : gt`Merged`;
+  const addLocal = async (undoPaths?: readonly string[]) => {
+    if (
+      (undoPaths ? !run.localDelivery : !ready) ||
+      !localReady ||
+      busy ||
+      !approval ||
+      !run.baseBranch
+    )
+      return;
     setActivity("busy");
     setDeliveryError(null);
     try {
       const result = await addFactoryLocal(registry, environmentId, {
+        ...(undoPaths ? { undoPaths } : {}),
         correlationId: run.correlationId,
         baseBranch: run.baseBranch,
         title: approval.title,
@@ -765,7 +780,9 @@ export function CandidateReview({
     } catch {
       setDeliveryError({
         candidateId: candidate.candidateId,
-        message: gt`Refresh the project to check whether the build was added.`,
+        message: undoPaths
+          ? gt`Refresh the project to check whether the change was undone.`
+          : gt`Refresh the project to check whether the build was added.`,
         held: false,
       });
     }
@@ -929,7 +946,7 @@ export function CandidateReview({
                     ? gt`Blocked`
                     : verification?.status === "pending"
                       ? progress === "resuming"
-                        ? gt`Picking up where it left off, up to 5 minutes.`
+                        ? requestProgressText("resuming", gt)
                         : gt`Queued for verification`
                       : verification?.status === "running"
                         ? gt`Verifying`
@@ -1048,7 +1065,9 @@ export function CandidateReview({
           {stale
             ? gt`This build is no longer current. Refresh to load its replacement.`
             : commandFailed || verification?.status === "failed"
-              ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
+              ? decisions.some((d) => d.sendBack)
+                ? gt`Review what happened below. Ask for a fix or stop this request in Decisions.`
+                : gt`Review the failed checks below before deciding what to do.`
               : judgment && verification?.status !== "blocked"
                 ? gt`Review the project commands and their results before delivery.`
                 : verification?.status === "verified" && issue
@@ -1144,7 +1163,15 @@ export function CandidateReview({
           {holdOwner}
         </p>
       ) : merged ? (
-        <p role="status">{run.localDelivery ? gt`Added to your project` : gt`Merged`}</p>
+        <p role="status">{deliveredLabel}</p>
+      ) : null}
+      {merged && localReady && run.localDelivery && undo ? (
+        <LocalUndoAction
+          key={candidate.candidateId}
+          undo={undo}
+          busy={busy}
+          onUndo={() => void addLocal(undo.paths)}
+        />
       ) : null}
       {merged && !conflictingPr && canRevert && run.repo && run.baseBranch ? (
         <RevertDelivery
@@ -1197,7 +1224,7 @@ export function CandidateReview({
                 folder={candidates.data?.checkoutFolder}
                 count={candidate.changedPaths.length}
                 busy={busy}
-                onAdd={addLocal}
+                onAdd={() => void addLocal()}
               />
             </>
           ) : hold ? (
@@ -1291,7 +1318,7 @@ export function CandidateReview({
   );
 
   const deliveryStep = () => {
-    if (merged && !conflictingPr) return run.localDelivery ? gt`Added to your project` : gt`Merged`;
+    if (merged && !conflictingPr) return deliveredLabel;
     if (!ready) return null;
     if (hold) return hold;
     if (localReady)

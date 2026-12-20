@@ -91,7 +91,7 @@ function fakeServer(initial: DecisionRecordView) {
       ...(state.omitDecider
         ? {}
         : { decidedBy: SteeringAuthorId.make(decidedBy), commandId: input.commandId }),
-      action: input.action,
+      action: input.action === "send_back" ? "superseded" : input.action,
       rationale: input.rationale,
       alternativesConsidered: [...input.alternativesConsidered],
       decidedAt: 2,
@@ -119,7 +119,7 @@ function fakeServer(initial: DecisionRecordView) {
       duplicate = true;
     } else {
       if (current.state !== "open") return refuse("not_open", "Decision is closed.");
-      if (!current.permittedActions.includes(input.action))
+      if (input.action === "send_back" || !current.permittedActions.includes(input.action))
         return refuse("action_not_permitted", "Action not permitted.");
       if (!input.rationale.trim())
         return refuse("rationale_required", "Explain your decision before submitting it.");

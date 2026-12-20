@@ -156,6 +156,8 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isUndefined((yield* board)[0]?.revising);
     yield* sql`UPDATE factory_intake_outbox SET payload_json='{"reviewCorrection":{"version":2}}'`;
     assert.isTrue((yield* board)[0]?.revising);
+    yield* sql`UPDATE factory_intake_outbox SET payload_json=json_set('{}','$.reviewCorrection',json_object('version',${2}))`;
+    assert.isTrue((yield* board)[0]?.revising);
     yield* sql`UPDATE factory_intake_outbox SET payload_json='{}'`;
     yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
       VALUES(3,'alpha','root',25)`;
@@ -596,6 +598,10 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`UPDATE factory_execution_correlations SET local_delivery='{}'`;
     assert.strictEqual((yield* board)[0]?.execution, "merged");
     assert.strictEqual((yield* board)[0]?.deliveryKind, "local");
+    yield* sql`UPDATE factory_execution_correlations SET local_delivery='{"undo":{"completed":true}}'`;
+    const [undone] = yield* board;
+    assert.strictEqual(undone?.deliveryKind, "local");
+    assert.isTrue(undone?.deliveryUndone);
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=NULL`;
     yield* sql`UPDATE factory_execution_correlations SET merge_method='merge',merge_commit_sha=NULL`;
     assert.strictEqual((yield* board)[0]?.execution, "remote_unknown_parked");

@@ -35,6 +35,7 @@ export interface VerdictSummaryTableProps {
   readonly waiverStatus?: (
     criterionId: CriterionId,
   ) => "approved" | "pending" | "request" | "unavailable";
+  readonly onAskForFix?: ((note: string, ticket?: string) => void) | undefined;
   readonly onRequestWaiver?: (criterionId: CriterionId) => Promise<void>;
   readonly onGrantException?: (draft: GrantExceptionDraft) => void | Promise<void>;
 }
@@ -309,6 +310,32 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                       </span>
                     ) : null}
                   </div>
+                </div>
+                <div className="grid gap-1 text-2xs sm:grid-cols-2">
+                  <div className="rounded bg-background/80 p-1.5">
+                    <span className="font-medium text-muted-foreground">{gt`Expected:`}</span>{" "}
+                    <span>{record?.expectedSummary || criterion.expectationText}</span>
+                    {comparison && record?.verdict === "pass" && <ComparisonNote {...comparison} />}
+                  </div>
+                  <div className="rounded bg-background/80 p-1.5">
+                    <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}
+                    <span>
+                      {record === undefined
+                        ? gt`Awaiting verification`
+                        : record.observedSummary || gt`No visible observation`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {props.onAskForFix && effectiveVerdict === "fail" && record?.valid && (
+                    <Button
+                      size="compact"
+                      onClick={() =>
+                        props.onAskForFix?.(record.observedSummary || criterion.expectationText)
+                      }
+                    >{gt`Ask for a fix`}</Button>
+                  )}
                   {canWaive && status === "request" && props.onRequestWaiver ? (
                     <Button
                       type="button"
@@ -351,22 +378,6 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                       {isWaiving ? gt`Cancel waiver` : gt`Grant exception waiver`}
                     </Button>
                   ) : null}
-                </div>
-
-                <div className="grid gap-1 text-2xs sm:grid-cols-2">
-                  <div className="rounded bg-background/80 p-1.5">
-                    <span className="font-medium text-muted-foreground">{gt`Expected:`}</span>{" "}
-                    <span>{record?.expectedSummary || criterion.expectationText}</span>
-                    {comparison && record?.verdict === "pass" && <ComparisonNote {...comparison} />}
-                  </div>
-                  <div className="rounded bg-background/80 p-1.5">
-                    <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}
-                    <span>
-                      {record === undefined
-                        ? gt`Awaiting verification`
-                        : record.observedSummary || gt`No visible observation`}
-                    </span>
-                  </div>
                 </div>
 
                 {!pending && effectiveVerdict === "blocked" ? (

@@ -526,6 +526,12 @@ export const FactoryExecutionOpenPrInput = Schema.Struct({
 });
 export type FactoryExecutionOpenPrInput = typeof FactoryExecutionOpenPrInput.Type;
 
+export const FactoryExecutionLocalInput = Schema.Struct({
+  ...FactoryExecutionOpenPrInput.fields,
+  undoPaths: Schema.optional(Schema.Array(Schema.String)),
+});
+export type FactoryExecutionLocalInput = typeof FactoryExecutionLocalInput.Type;
+
 export const FactoryExecutionCheckPrInput = Schema.Struct({
   ...FactoryExecutionOpenPrInput.fields,
   expectedPrNumber: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
