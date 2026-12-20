@@ -458,6 +458,13 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
     expect(yield* terminal.read).toBe("web");
     yield* terminal.save(false);
     expect(yield* terminal.read).toBe("building");
+    const desktop = yield* webChecksSetup({ ...config, mode: "desktop" }, false, false, false);
+    expect(yield* desktop.read).toBe(false);
+    yield* desktop.save(true);
+    expect(yield* desktop.read).toBe(true);
+    expect(yield* terminal.read).toBe("building");
+    yield* desktop.save(false);
+    expect(yield* desktop.read).toBe(false);
     const serviceFile = config.baseDir + "/service.env";
     const before = "T3CODE_LAN=true\nT3CODE_SERVICE_IOS_CHECKS=false\n";
     yield* fs.writeFileString(serviceFile, before);

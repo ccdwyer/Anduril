@@ -101,16 +101,14 @@ const runServerCommand = Effect.fnUntraced(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
-  const terminal =
-    !managed && resolved.mode === "web"
-      ? yield* (yield* terminalChecks(resolved.baseDir)).read
-      : undefined;
+  const terminal = !managed
+    ? yield* (yield* terminalChecks(resolved.baseDir, resolved.mode)).read
+    : undefined;
   const savedWeb = managed ? env.T3CODE_SERVICE_WEB_CHECKS === "true" : terminal === "web";
   const savedBuilding = managed ? env.T3CODE_SERVICE_BUILDING === "true" : terminal === "building";
   const permits = (key: string) => env[key] === undefined || env[key] === "1";
   const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
   const configurable =
-    resolved.mode === "web" &&
     options?.webChecks === undefined &&
     optIn &&
     env.T3CODE_FACTORY_VERIFIERS_ENABLED === undefined &&
@@ -150,21 +148,16 @@ const runServerCommand = Effect.fnUntraced(function* (
             savedBuilding || enabled.length > 0 || env.T3CODE_FACTORY === "1",
           ),
         }
-      : resolved.mode === "desktop"
-        ? { webChecksCommand: command("web") }
-        : {}),
-    webChecksSuppressed:
-      enabled.length > 0 &&
-      !enabled.includes("web") &&
-      env.T3CODE_FACTORY_VERIFIERS_ENABLED === undefined &&
-      env.T3CODE_FACTORY_WEB_VERIFIER !== "0" &&
-      optIn,
-    phoneChecksCommands: {
-      ...(optIn && permits("T3CODE_FACTORY_ANDROID_VERIFIER")
-        ? { android: command("android") }
-        : {}),
-      ...(optIn && permits("T3CODE_FACTORY_IOS_VERIFIER") ? { ios: command("ios") } : {}),
-    },
+      : {}),
+    phoneChecksCommands:
+      resolved.mode === "desktop"
+        ? {}
+        : {
+            ...(optIn && permits("T3CODE_FACTORY_ANDROID_VERIFIER")
+              ? { android: command("android") }
+              : {}),
+            ...(optIn && permits("T3CODE_FACTORY_IOS_VERIFIER") ? { ios: command("ios") } : {}),
+          },
   };
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
   if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
