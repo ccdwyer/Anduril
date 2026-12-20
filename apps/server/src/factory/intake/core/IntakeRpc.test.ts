@@ -447,6 +447,31 @@ describe("C2-3 IntakeRpc", () => {
         );
         assert.isTrue(aliceList.workItems.every((item) => item.projectId === PROJECT_ALPHA));
 
+        const project = yield* rpc.listWorkItems({ projectId: PROJECT_ALPHA }, PM_ALICE_SESSION);
+        assert.deepEqual(project.workItems, aliceList.workItems);
+        const chat = yield* rpc.listWorkItems(
+          { projectId: PROJECT_ALPHA, requestId },
+          PM_ALICE_SESSION,
+        );
+        assert.deepEqual(
+          chat.workItems,
+          aliceList.workItems.filter((item) => item.requestId === requestId),
+        );
+        assert.isEmpty(
+          (yield* rpc.listWorkItems({ projectId: PROJECT_BETA, requestId }, OPERATOR_SESSION))
+            .workItems,
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(rpc.listWorkItems({ requestId }, PM_ALICE_SESSION))).reason,
+          "not_permitted",
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(
+            rpc.listWorkItems({ projectId: PROJECT_BETA, requestId }, PM_ALICE_SESSION),
+          )).reason,
+          "not_permitted",
+        );
+
         // R2-S2-21: Newer Beta items must NOT crowd out Alice's visible Alpha items when `limit` is specified.
         nowMs += 5_000;
         yield* rpc.submitManualPush(

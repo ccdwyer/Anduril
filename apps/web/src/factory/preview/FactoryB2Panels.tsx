@@ -470,7 +470,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     currentReview && verifiedReport && projectId && !proofWithdrawn
       ? factoryIntakeEnvironment.listWorkItems({
           environmentId,
-          input: { projectId, includeOperations: true },
+          input: { projectId, requestId, includeOperations: true },
         })
       : null,
   );

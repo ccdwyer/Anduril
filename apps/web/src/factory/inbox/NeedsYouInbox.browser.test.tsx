@@ -17,6 +17,7 @@ import {
 import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
@@ -123,9 +124,38 @@ const waiting = (id: string, projectId: ProjectId, sinceMs: number, owner: strin
   return { item, operation };
 };
 
+it("keeps one change subscription while the opening view remounts", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _timers = fakeTimers();
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const changes = vi.fn(() => Stream.never);
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, changes);
+  const reads = vi.fn(() => Effect.succeed({ workItems: [], operations: [] }));
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  const query = createWorkItemsQuery("remount")({
+    environmentId: ENVIRONMENT_ID,
+    input: { projectId: ProjectId.make("remount"), includeOperations: true },
+  });
+  const close = registry.mount(query);
+  await vi.waitFor(() => expect(changes).toHaveBeenCalledOnce());
+  close();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  const release = registry.mount(query);
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(changes).toHaveBeenCalledOnce();
+    expect(reads).toHaveBeenCalledOnce();
+  } finally {
+    release();
+  }
+});
+
 it("refreshes the Board, chat and unfinished proof on the same tick, then leaves final proof alone", async () => {
   using _environment = installFakeEnvironment([]);
   using _timers = fakeTimers();
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
   const subscribers: Array<Queue.Queue<{ readonly serverNow: number }, Cause.Done>> = [];
   using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
     Stream.callback<{ readonly serverNow: number }>((queue) =>
@@ -147,9 +177,9 @@ it("refreshes the Board, chat and unfinished proof on the same tick, then leaves
     input: { projectId: ProjectId.make("tick"), includeOperations: true },
   };
   const release = [
-    appAtomRegistry.mount(createWorkItemsQuery("test-board")(target)),
-    appAtomRegistry.mount(factoryIntakeEnvironment.listWorkItems(target)),
-    appAtomRegistry.mount(
+    registry.mount(createWorkItemsQuery("test-board")(target)),
+    registry.mount(factoryIntakeEnvironment.listWorkItems(target)),
+    registry.mount(
       factoryExecutionEnvironment.getCandidateManifest({
         environmentId: ENVIRONMENT_ID,
         input: { correlationId: "tick" },

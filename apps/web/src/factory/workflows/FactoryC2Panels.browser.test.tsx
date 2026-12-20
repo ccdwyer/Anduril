@@ -376,7 +376,13 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       );
       expect(mock.listWorkItems).toHaveBeenCalledWith({
         environmentId,
-        input: { projectId, includeOperations: true, controlsFor: "alice" },
+        input: { projectId, requestId: "req:pin", includeOperations: true, controlsFor: "alice" },
+      });
+      expect(screen.getByTestId("work-item-wi:1").query()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Project", exact: true }));
+      expect(mock.listWorkItems).toHaveBeenCalledWith({
+        environmentId,
+        input: { projectId, includeOperations: true, controlsFor: "alice", limit: 201 },
       });
       await expect.element(screen.getByText(/Build failed to start. Attempts: 3\./)).toBeVisible();
       expect

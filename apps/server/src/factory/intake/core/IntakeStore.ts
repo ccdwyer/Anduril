@@ -1824,6 +1824,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
       FROM factory_work_items
       WHERE ${sql.and([
         ...projectFilters(filter),
+        ...(filter?.requestId === undefined ? [] : [sql`request_id = ${filter.requestId}`]),
         ...(filter?.source === undefined ? [] : [sql`source = ${filter.source}`]),
         ...(filter?.severity === undefined ? [] : [sql`severity = ${filter.severity}`]),
         ...(filter?.openOnly ? [openWorkItem] : []),

@@ -255,6 +255,11 @@ const WORKFLOW_COMPOSITION_MIGRATIONS = {
   "1_FactoryWorkflowComposition": migration0001,
   "2_FactoryWorkflowDurability": migration0002,
   "3_FactoryWorkflowAdmissionDigest": migration0003,
+  "4_StarterByKey": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE INDEX factory_workflow_starter_by_key
+      ON factory_workflow_starter_runs(idempotency_key, project_id)`;
+  }),
 };
 
 const loader = Migrator.fromRecord(WORKFLOW_COMPOSITION_MIGRATIONS);

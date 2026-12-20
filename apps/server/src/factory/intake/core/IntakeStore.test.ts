@@ -11,6 +11,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { IntakeStorePort, type IntakeBatchItemInput } from "./IntakeStorePort.ts";
@@ -103,6 +104,45 @@ describe("C2-3 SQLite IntakeStore", () => {
     });
     assert.isNotNull(validateN11ItemIdempotencyKey(wrongTrigger));
   });
+
+  it.effect("looks up inbox runs and chat history by key within the project", () =>
+    Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runInterpreterMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* IntakeStorePort;
+      const requestId = FactoryRequestId.make("chat");
+      yield* store.ingestBatchAtomic({
+        projectId: PROJECT_ALPHA,
+        nowMs: 1,
+        pluginName: "sentry",
+        items: [makeItem(), { ...makeItem({ incidentKey: "second" }), requestId }],
+      });
+      const plan = Effect.fn(function* (filter: Parameters<typeof store.listWorkItems>[0]) {
+        const statements: Statement.Statement<unknown>[] = [];
+        const items = yield* store.listWorkItems(filter).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement);
+            return Effect.succeed(statement);
+          }),
+        );
+        const rows = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements[0]!}`;
+        return { items, details: rows.map((row) => row.detail).join("\n") };
+      });
+      const inbox = yield* plan({ openOnly: true, oldestFirst: true, limit: 201 });
+      assert.lengthOf(inbox.items, 2);
+      assert.include(inbox.details, "factory_workflow_starter_by_key (idempotency_key=?");
+      assert.include(inbox.details, "factory_execution_correlations_by_outer_run (outer_run_id=?");
+      const chat = yield* plan({ projectId: PROJECT_ALPHA, requestId });
+      assert.deepEqual(
+        chat.items.map((item) => item.requestId),
+        [requestId],
+      );
+      assert.include(chat.details, "factory_work_items_by_request (request_id=? AND project_id=?");
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 
   it.effect(
     "waits for a removed builder without consuming an attempt until the owner chooses this server",

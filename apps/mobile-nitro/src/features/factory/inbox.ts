@@ -119,6 +119,18 @@ const GROUP_ORDER: Readonly<Record<InboxGroup, number>> = {
   finished: 3,
 };
 
+// Older servers can return the entire project even for a request-scoped read.
+export function requestWork(
+  result: FactoryIntakeListWorkItemsResult | null,
+  requestId: FactoryRequestId,
+) {
+  const operation = result?.operations?.find((candidate) => candidate.requestId === requestId);
+  const update =
+    needsUpdate(operation) ||
+    result?.workItems.some((item) => item.requestId === requestId && needsUpdate(item)) === true;
+  return { operation, update };
+}
+
 /** Requests with their work item and current operation, the ones waiting on people first. */
 export function inboxRows(result: FactoryIntakeListWorkItemsResult): ReadonlyArray<InboxRow> {
   const operations = new Map((result.operations ?? []).map((op) => [op.workItemId, op]));

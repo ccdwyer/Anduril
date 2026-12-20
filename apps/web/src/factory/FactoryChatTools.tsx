@@ -112,7 +112,7 @@ export function FactoryChatTools(props: Props) {
     principal.globalOperator || roles.length
       ? factoryIntakeEnvironment.listWorkItems({
           environmentId,
-          input: { projectId, includeOperations: true, controlsFor: principal.actorId },
+          input: { projectId, requestId, includeOperations: true, controlsFor: principal.actorId },
         })
       : null,
   );

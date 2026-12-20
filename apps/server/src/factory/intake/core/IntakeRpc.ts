@@ -271,6 +271,7 @@ const make = Effect.gen(function* () {
       const inbox = input.inboxActorId !== undefined;
       const history = input.historyActorId !== undefined;
       if (
+        (input.requestId !== undefined && !input.projectId) ||
         (input.controlsFor !== undefined &&
           (!input.includeOperations ||
             !input.projectId ||
@@ -303,6 +304,7 @@ const make = Effect.gen(function* () {
           : [];
       const workItems = yield* store
         .listWorkItems({
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
           oldestFirst: inbox,
           openOnly: inbox,
           ...(input.historySearch ? { historySearch: input.historySearch } : {}),

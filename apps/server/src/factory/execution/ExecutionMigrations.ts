@@ -703,6 +703,11 @@ const FACTORY_EXECUTION_MIGRATIONS = {
     yield* sql`CREATE TABLE factory_builder_choices (
       project_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, route TEXT NOT NULL)`;
   }),
+  "38_ExecutionByOuterRun": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE INDEX factory_execution_correlations_by_outer_run
+      ON factory_execution_correlations(outer_run_id, project_id)`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);
