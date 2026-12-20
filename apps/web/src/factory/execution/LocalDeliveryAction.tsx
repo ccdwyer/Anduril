@@ -65,7 +65,7 @@ export function RebuildLocalChange({
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
-  workItemId: string | null;
+  workItemId: string | null | undefined;
   canRestart: boolean;
   candidateId: string;
   title: string | null;
@@ -90,6 +90,16 @@ export function RebuildLocalChange({
     setPhase(result && AsyncResult.isSuccess(result) ? "queued" : "unknown");
     refresh();
   }
+  if (phase === "queued")
+    return <p role="status">{gt`New build queued. Follow it on the Board.`}</p>;
+  if (phase === "unknown")
+    return (
+      <p role="alert">{gt`Could not confirm the new build. Check the Board before trying again.`}</p>
+    );
+  if (workItemId === undefined)
+    return (
+      <p role="status">{gt`The project branch changed. Your work is safe. Refresh this review to check for a new build.`}</p>
+    );
   return (
     <div className="w-full space-y-2 wrap-anywhere">
       <p>
@@ -102,10 +112,6 @@ export function RebuildLocalChange({
         <p>{gt`To start over, choose New request on the Board and include the changes you approved.`}</p>
       ) : !allowed || !canRestart ? (
         <p>{gt`Ask a project owner to start a fresh build from the approved request.`}</p>
-      ) : phase === "queued" ? (
-        <p role="status">{gt`New build queued. Follow it on the Board.`}</p>
-      ) : phase === "unknown" ? (
-        <p role="alert">{gt`Could not confirm the new build. Check the Board before trying again.`}</p>
       ) : phase === "idle" ? (
         <Button size="compact" onClick={() => setPhase("confirm")}>{gt`Build again`}</Button>
       ) : (

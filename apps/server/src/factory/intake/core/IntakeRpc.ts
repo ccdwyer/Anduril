@@ -12,6 +12,7 @@ import { chatRequestAdmission } from "../ChatExecutionAccess.ts";
 import {
   AuthOrchestrationOperateScope,
   FactoryIntakeError,
+  nextIntakeRestartKey,
   FactoryProjectRole,
   type FactoryIntakeGetWorkItemInput,
   type FactoryIntakeGetWorkItemResult,
@@ -814,10 +815,12 @@ const make = Effect.gen(function* () {
             row.intake === "dispatched" && row.run === "failed" && row.runId !== null;
           const moved = input.movedCandidateId;
           if (moved) {
-            if (
-              !principal ||
-              (yield* movedLocalBase(db, input.projectId, moved))?.workItemId !== input.workItemId
-            )
+            const target = principal
+              ? yield* movedLocalBase(db, input.projectId, moved)
+              : undefined;
+            if (target?.restartStatus === "settled")
+              return yield* refuse("Reopen this request on the Board first.");
+            if (target?.workItemId !== input.workItemId)
               return yield* refuse("This build changed. Refresh the review before trying again.");
             yield* db`UPDATE factory_execution_correlations SET status='superseded',local_delivery_issue=NULL
               WHERE outer_run_id=${row.runId} AND project_id=${input.projectId} AND request_id=${row.requestId}`;
@@ -833,9 +836,7 @@ const make = Effect.gen(function* () {
           }
           // The starter keeps a finished run under its key, so a new run needs a new key.
           const finished = row.run !== null && row.run !== "pending" && row.run !== "running";
-          const base = row.key.replace(/#restart-\d+$/, "");
-          const generation = Number(/#restart-(\d+)$/.exec(row.key)?.[1] ?? 0) + 1;
-          const key = finished ? `${base}#restart-${generation}` : row.key;
+          const key = finished ? nextIntakeRestartKey(row.key) : row.key;
           const nowMs = yield* Clock.currentTimeMillis;
           const [reset] = yield* db`
             UPDATE factory_intake_outbox

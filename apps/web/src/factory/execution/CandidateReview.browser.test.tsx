@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   addLocal: vi.fn(),
   restart: vi.fn(),
   moved: false,
+  restartStatus: undefined as "queued" | "start_failed" | "settled" | undefined,
   check: vi.fn(),
   open: vi.fn(),
   role: "owner",
@@ -366,7 +367,11 @@ vi.mock(import("../../state/query"), async (original) => ({
                         }
                       : undefined,
                   checkoutFolder: "Storefront",
-                  movedBase: state.moved ? { workItemId: "work", title: "Blue sky" } : undefined,
+                  movedBase: state.restartStatus
+                    ? { restartStatus: state.restartStatus, workItemId: null, title: null }
+                    : state.moved
+                      ? { workItemId: "work", title: "Blue sky" }
+                      : undefined,
                   manifest: {
                     ...(state.unnamedCandidate ? {} : { candidateId: "candidate" }),
                     attemptId: "attempt",
@@ -513,6 +518,7 @@ describe("Candidate review from chat", () => {
     state.prHost = undefined;
     state.allowed = true;
     state.moved = false;
+    state.restartStatus = undefined;
     state.role = "owner";
     state.actorId = "member";
     state.canPublish = true;
@@ -793,6 +799,58 @@ describe("Candidate review from chat", () => {
       movedCandidateId: "candidate",
     });
     await expect.element(review.getByText(/New build queued/)).toBeVisible();
+    state.restartStatus = "queued";
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(review.getByText(/New build queued/)).toBeVisible();
+    expect(screen.container.textContent).not.toMatch(
+      /choose New request|Build again|Add to my project/,
+    );
+  });
+  it("shows the stored replacement state after a refused Add and on reopening review", async () => {
+    reset();
+    state.repo = "";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new FactoryExecutionError({
+            reason: "eligibility_failed",
+            message:
+              "The project branch changed. Request a fresh build on the updated branch. This starts another paid build.",
+          }),
+        ),
+      ),
+    );
+    await using screen = await render(slot);
+    const toggle = screen.getByTestId("factory-review-build");
+    await userEvent.click(toggle);
+    const review = screen.getByTestId("candidate-review");
+    await userEvent.click(review.getByRole("button", { name: "Add to my project" }));
+    expect(screen.container.textContent).not.toMatch(/choose New request|Add to my project/);
+    state.restartStatus = "queued";
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(review.getByText(/New build queued/)).toBeVisible();
+    state.remoteStatus = "superseded";
+    state.status = "stale";
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+    await expect.element(review.getByText(/New build queued/)).toBeVisible();
+    expect(screen.container.textContent).not.toMatch(
+      /choose New request|Build again|Add to my project/,
+    );
+    state.restartStatus = "start_failed";
+    await screen.rerender(reviewSlot(null, "startFailed"));
+    await expect.element(review.getByText(/try starting again on the Board/)).toBeVisible();
+    expect(screen.container.textContent).not.toMatch(
+      /New build queued|choose New request|Build again|Add to my project/,
+    );
+    state.remoteStatus = null;
+    state.status = "verified";
+    state.restartStatus = "settled";
+    await screen.rerender(reviewSlot());
+    await expect.element(review.getByText(/Reopen it on the Board/)).toBeVisible();
+    expect(screen.container.textContent).not.toMatch(
+      /New build queued|choose New request|Build again|Add to my project/,
+    );
   });
   it("confirms the entire local change and files before undo", async () => {
     reset();

@@ -539,6 +539,7 @@ export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
   projectChecks: Schema.optional(Schema.Array(ProjectCheck)),
   movedBase: Schema.optional(
     Schema.Struct({
+      restartStatus: Schema.optionalKey(Schema.Literals(["queued", "start_failed", "settled"])),
       workItemId: Schema.NullOr(Schema.String),
       title: Schema.NullOr(Schema.String),
     }),

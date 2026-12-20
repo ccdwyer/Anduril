@@ -536,7 +536,9 @@ export function CandidateReview({
     invalidLink ||
     (!repairing && remote.prHeadSha && remote.prHeadSha !== candidate.headSha) ||
     (remote.prBranch && remote.prBranch !== candidate.branchName);
+  const restartStatus = candidates.data?.movedBase?.restartStatus;
   const ready =
+    !restartStatus &&
     !readOnly &&
     !stale &&
     (verification?.status === "verified" ||
@@ -660,7 +662,7 @@ export function CandidateReview({
     localBuild && !merged && !run.localDelivery && approval
       ? (candidates.data?.movedBase ??
         (shownError?.includes("The project branch changed.")
-          ? { title: null, workItemId: null }
+          ? { title: null, workItemId: undefined }
           : null))
       : null;
   const technical =
@@ -1077,7 +1079,15 @@ export function CandidateReview({
           </p>
         </div>
       ) : null}
-      {!merged && stoppedNotice ? (
+      {restartStatus ? (
+        <p role="status">
+          {restartStatus === "settled"
+            ? gt`This request is settled. Reopen it on the Board first.`
+            : restartStatus === "start_failed" || progress === "startFailed"
+              ? gt`The new build failed to start. Ask a project owner to try starting again on the Board.`
+              : gt`New build queued. Follow it on the Board.`}
+        </p>
+      ) : !merged && stoppedNotice ? (
         stoppedNotice
       ) : readOnly ? (
         unconfirmed
@@ -1103,7 +1113,7 @@ export function CandidateReview({
           {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
       ) : null}
-      {!readOnly && !merged && canVerifyAgain ? (
+      {!restartStatus && !readOnly && !merged && canVerifyAgain ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="compact"
@@ -1207,12 +1217,12 @@ export function CandidateReview({
           persisted={runs.data?.revert ?? null}
         />
       ) : null}
-      {!movedBase && ((!landing && shownError) || run.localDeliveryIssue) ? (
+      {!restartStatus && !movedBase && ((!landing && shownError) || run.localDeliveryIssue) ? (
         <p role="alert" className="wrap-anywhere text-destructive">
           {shownError ?? run.localDeliveryIssue}
         </p>
       ) : null}
-      {technical ? (
+      {!restartStatus && technical ? (
         <details>
           <summary>{gt`Error details`}</summary>
           <code className="wrap-anywhere">{technical}</code>

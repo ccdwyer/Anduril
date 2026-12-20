@@ -442,7 +442,7 @@ export const layerWith = (
                     readChecks(sql, result.manifest.candidateId),
                     readProjectJudgment(sql, result.manifest),
                     candidateReviews(sql, result.manifest),
-                    result.checkoutFolder === undefined
+                    result.checkoutFolder === undefined && result.verification?.status !== "stale"
                       ? Effect.undefined
                       : movedLocalBase(
                           sql,

@@ -6294,6 +6294,45 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+it.live("requires reopening a settled local change before a replacement can start", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("local-delivery", task.meta);
+    const { server, admin, requestId } = context;
+    const { manifest, workItemId } = yield* approveRelease(context, "Secure checkout", requestId);
+    server.git("commit", "--allow-empty", "-m", "Another change");
+    const read = admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual((yield* read).movedBase?.workItemId, workItemId);
+    const settled = yield* postJson(
+      server.origin + "/api/factory/collaboration",
+      server.sessionFor(owner),
+      {
+        action: "settle",
+        expectedStarted: true,
+        projectId,
+        requestId,
+        workItemId,
+        expectedActorId: owner,
+        revision: 0,
+      },
+    );
+    assert.strictEqual(settled.status, 204);
+    const held = (yield* read).movedBase;
+    assert.strictEqual(held?.restartStatus, "settled");
+    assert.isNull(held?.workItemId);
+    const refused = yield* Effect.flip(
+      admin["factory.intake.restartWorkItem"]({
+        projectId,
+        workItemId,
+        movedCandidateId: TrimmedNonEmptyString.make(manifest.candidateId),
+      }),
+    );
+    assert.include(refused.message, "Reopen");
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live("rebuilds a second approved local change once on the new project version", ({ task }) =>
   Effect.gen(function* () {
     const context = yield* setup("local-delivery", task.meta);
@@ -6320,6 +6359,10 @@ it.live("rebuilds a second approved local change once on the new project version
     );
     yield* Effect.flip(pm["factory.intake.restartWorkItem"](retry));
     assert.lengthOf(server.providerReceipts(), 2);
+    yield* admin["factory.steering.setControl"]({
+      mode: "freeze",
+      reason: "Hold the replacement in the queue",
+    });
     const results = yield* Effect.forEach(
       [0, 1],
       () => Effect.result(admin["factory.intake.restartWorkItem"](retry)),
@@ -6330,6 +6373,15 @@ it.live("rebuilds a second approved local change once on the new project version
       1,
       JSON.stringify(results),
     );
+    const queued = (yield* read).movedBase;
+    assert.strictEqual(queued?.restartStatus, "queued");
+    assert.isNull(queued?.workItemId);
+    const otherView = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: manifest.correlationId,
+    });
+    assert.deepStrictEqual(otherView.movedBase, queued);
+    assert.lengthOf(server.providerReceipts(), 2);
+    yield* admin["factory.steering.setControl"]({ mode: "open", reason: "Start the replacement" });
     yield* waitForCommit(server.home, "intake", workItemId);
     const next = yield* admin["factory.execution.getCandidateManifest"]({
       correlationId: manifest.correlationId,

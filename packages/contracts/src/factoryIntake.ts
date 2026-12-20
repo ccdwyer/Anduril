@@ -64,6 +64,12 @@ export const formatIntakeIdempotencyKey = (parts: IntakeIdempotencyKeyParts): st
     .map(encodeURIComponent)
     .join("/");
 
+export const nextIntakeRestartKey = (key: string) => {
+  const base = key.replace(/#restart-\d+$/, "");
+  const generation = Number(/#restart-(\d+)$/.exec(key)?.[1] ?? 0) + 1;
+  return `${base}#restart-${generation}`;
+};
+
 /** Redacted payload reference persisted instead of raw vendor JSON (C2-8). */
 export const ExternalPayloadRef = Schema.Struct({
   digestSha256: Sha256Hex,
