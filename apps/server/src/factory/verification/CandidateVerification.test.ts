@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
-import { compareNext } from "./CheckComparisons.ts";
+import { compareNext, pendingComparisons } from "./CheckComparisons.ts";
 import { boardComparisons, withComparisons } from "../intake/core/BoardComparisons.ts";
 import {
   ArtifactId,
@@ -1593,6 +1593,40 @@ const setupComparison = Effect.gen(function* () {
   yield* sql`INSERT INTO factory_evidence_criteria VALUES ('checkout','request',1,'web','Checkout','Checkout is visible',${"a".repeat(64)},'["build"]',0)`;
   return sql;
 });
+
+it.effect.each([true, false])("only the current proof needs comparison (indexed: %s)", (indexed) =>
+  Effect.gen(function* () {
+    const sql = yield* setupComparison;
+    const pending = pendingComparisons(sql);
+    if (indexed) {
+      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${pending}`;
+      assert.include(plan[0]?.detail, "SCAN c USING INDEX factory_execution_pending_comparisons");
+    } else {
+      yield* sql`DROP INDEX factory_execution_pending_comparisons`;
+    }
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* recordPass(sql, "first", 1);
+    const [first] = yield* pending;
+    assert.isDefined(first);
+    assert.strictEqual(first.verdict_id, "first");
+    yield* sql`INSERT INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state)
+      VALUES('candidate','checkout','first',${first.digest},'already_true')`;
+    assert.isEmpty(yield* pending);
+    yield* recordPass(sql, "rerun", 2);
+    const expected = [{ ...first, verdict_id: "rerun" }];
+    assert.deepEqual(yield* pending, expected);
+    assert.deepEqual(yield* pendingComparisons(sql, "candidate"), expected);
+    yield* sql`UPDATE factory_check_comparisons SET verdict_id='rerun'`;
+    assert.isEmpty(yield* pending);
+    yield* sql`UPDATE factory_check_comparisons SET preset='previous'`;
+    assert.deepEqual(yield* pending, expected);
+    yield* sql`UPDATE factory_execution_correlations SET status='merged'`;
+    assert.isEmpty(yield* pending);
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
+    yield* sql`UPDATE factory_evidence_verdicts SET invalidated_at_ms=1001 WHERE verdict_id='rerun'`;
+    assert.isEmpty(yield* pending);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
 
 it.effect(
   "an unreadable candidate does not starve older comparisons or retry after recording the failure",

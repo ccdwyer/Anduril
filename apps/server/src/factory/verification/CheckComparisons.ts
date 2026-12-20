@@ -41,11 +41,17 @@ interface Pending {
 }
 
 // Read only the latest passing generation. A rerun may keep the manifest but replace its proof.
-const pending = (sql: SqlClient.SqlClient, candidate?: string) => sql<Pending>`
+export const pendingComparisons = (sql: SqlClient.SqlClient, candidate?: string) => {
+  // The sweep must start with active correlations. Otherwise SQLite visits every
+  // verified job. A single-candidate recheck can start with its primary key.
+  // Keep the c.status list in sync with the partial index from execution migration 39.
+  const join = candidate ? sql`JOIN` : sql`CROSS JOIN`;
+  return sql<Pending>`
   SELECT m.candidate_id,m.project_id,j.intent_revision,v.criterion_id,v.verdict_id,p.digest,k.platform
-  FROM factory_candidate_jobs j JOIN factory_candidate_manifests m USING(candidate_id)
-  JOIN factory_execution_correlations c ON c.correlation_id=m.correlation_id AND c.intent_revision=j.intent_revision
+  FROM factory_execution_correlations c
+  ${join} factory_candidate_manifests m ON m.correlation_id=c.correlation_id
     AND c.request_id=m.request_id AND c.project_id=m.project_id AND c.interpreted_run_id=m.run_id
+  ${join} factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND c.intent_revision=j.intent_revision
   JOIN factory_evidence_verdicts v ON v.request_id=m.request_id AND v.run_id=m.run_id
     AND v.attempt_id=m.attempt_id AND v.head_revision=m.head_sha AND v.build_id=m.build_id
     AND v.intent_revision=j.intent_revision
@@ -62,6 +68,7 @@ const pending = (sql: SqlClient.SqlClient, candidate?: string) => sql<Pending>`
     AND m.candidate_id=(SELECT candidate_id FROM factory_candidate_manifests WHERE correlation_id=c.correlation_id
       ORDER BY created_at_ms DESC,candidate_id DESC LIMIT 1)
     ${candidate ? sql`AND m.candidate_id=${candidate}` : sql`ORDER BY m.created_at_ms DESC`}`;
+};
 
 export const compareNext = Effect.fn("CheckComparisons.next")(function* (
   directory: string,
@@ -74,14 +81,17 @@ export const compareNext = Effect.fn("CheckComparisons.next")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const coordinator = yield* FactoryCoordinator;
   const verdicts = yield* VerdictPort;
-  for (const [id, checks] of Map.groupBy(yield* pending(sql), (row) => row.candidate_id)) {
+  for (const [id, checks] of Map.groupBy(
+    yield* pendingComparisons(sql),
+    (row) => row.candidate_id,
+  )) {
     const job = checks[0];
     if (!job) continue;
     const project = job.project_id;
     const save = (results?: readonly FactoryCheckComparison[]) =>
       sql.withTransaction(
         Effect.gen(function* () {
-          const live = yield* pending(sql, id);
+          const live = yield* pendingComparisons(sql, id);
           for (const row of checks) {
             if (!live.some((r) => r.verdict_id === row.verdict_id && r.digest === row.digest))
               continue;
@@ -145,7 +155,7 @@ export const compareNext = Effect.fn("CheckComparisons.next")(function* (
         return (
           (yield* current) &&
           (yield* matches) &&
-          (yield* pending(sql, id)).some((r) => r.verdict_id === checks[0]?.verdict_id)
+          (yield* pendingComparisons(sql, id)).some((r) => r.verdict_id === checks[0]?.verdict_id)
         );
       });
       if (!(yield* active)) return true;
