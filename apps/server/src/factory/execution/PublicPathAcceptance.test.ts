@@ -6804,6 +6804,18 @@ it.live(
           projectId,
           includeOperations: true,
         });
+        const inbox = yield* admin["factory.intake.listWorkItems"]({
+          inboxActorId: SteeringAuthorId.make(owner),
+          includeOperations: true,
+        });
+        for (const result of [board, inbox]) {
+          const parent = result.operations?.find((o) => o.workItemId === workItemId);
+          assert.isDefined(parent);
+          assert.strictEqual(parent.intake, "claimed", JSON.stringify(parent));
+          assert.isNull(parent.runId);
+          assert.isNull(parent.startError);
+          assert.isNull(parent.needsYou);
+        }
         const ticket = board.operations
           ?.find((o) => o.workItemId === workItemId)
           ?.feature?.tickets.find((t) => t.id === "B");

@@ -124,6 +124,83 @@ const opOf = (fields: Partial<Op>): Op =>
     ...fields,
   }) as Op;
 
+type Feature = NonNullable<Op["feature"]>;
+const waiting = (state: Feature["tickets"][number]["state"], notice: Feature["notice"] = null) =>
+  opOf({
+    intake: "claimed",
+    run: "pending",
+    execution: "running",
+    requester: "pat",
+    feature: {
+      id: "feature",
+      generation: 0,
+      tickets: [{ id: "A", title: "Title", state }],
+      notice,
+    },
+  });
+
+it("distinguishes working tickets, actionable stops and real parent errors in both projections", () => {
+  const check = (op: Op, blocked: boolean) => {
+    const reason = blocked ? "ticketBlocked" : "tickets";
+    assert.deepStrictEqual(classifyOperation(op), { lane: blocked ? "blocked" : "active", reason });
+    assert.strictEqual(boardAttention(op), blocked);
+    const row = needsYouRow(op, t0, policy);
+    if (blocked) assert.strictEqual(row?.reason, reason);
+    else assert.isNull(row);
+  };
+  for (const state of ["building", "waiting", "shared", "queued", "verified"] as const)
+    check(waiting(state), false);
+  for (const code of ["checking", "overlap"] as const) check(waiting("verified", { code }), false);
+  for (const state of ["failed", "budget", "proof", "unknown"] as const)
+    check(waiting(state, { code: "overlap" }), true);
+  for (const code of [
+    "builds_off",
+    "paused",
+    "settings",
+    "check",
+    "base",
+    "conflict",
+    "prerequisites",
+    "proof",
+    "verification",
+    "branch",
+    "repository",
+    "plan",
+  ] as const)
+    check(waiting("verified", { code }), true);
+  check(
+    {
+      ...waiting("verified", { code: "verification" }),
+      ...running,
+      intake: "dispatched",
+      verification: "failed",
+    },
+    true,
+  );
+  const blockedCheck = {
+    ...waiting("verified", { code: "verification" }),
+    ...running,
+    intake: "dispatched",
+    verification: "blocked",
+  };
+  assert.deepStrictEqual(classifyOperation(blockedCheck), {
+    lane: "blocked",
+    reason: "verification",
+  });
+  assert.strictEqual(needsYouRow(blockedCheck, t0, policy)?.reason, "verification");
+  for (const state of ["failed", "budget", "proof", "unknown"] as const)
+    check({ ...blockedCheck, feature: waiting(state, { code: "verification" }).feature! }, true);
+  check({ ...waiting("proof"), ...running, intake: "dispatched", verification: "verified" }, true);
+  for (const [intake, reason] of [
+    ["retry_pending", "retry"],
+    ["failed", "intake"],
+  ] as const) {
+    const op = { ...waiting("building"), intake };
+    assert.strictEqual(classifyOperation(op).reason, reason);
+    assert.strictEqual(needsYouRow(op, t0, policy)?.reason, reason);
+  }
+});
+
 // One fixture per board reason: the Record fails to compile when the board gains a reason.
 const byReason: Record<FactoryBoardReason, Op | null> = {
   unknown: null,
@@ -151,6 +228,8 @@ const byReason: Record<FactoryBoardReason, Op | null> = {
   repository: opOf({ repositoryHold: true }),
   verification: opOf({ verification: "blocked" }),
   failed: opOf({ run: "failed" }),
+  tickets: waiting("building"),
+  ticketBlocked: waiting("failed"),
   retry: opOf({ intake: "retry_pending" }),
   intake: opOf({ intake: "failed" }),
   verificationFailed: opOf({ verification: "failed" }),

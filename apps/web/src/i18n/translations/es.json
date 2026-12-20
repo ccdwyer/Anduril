@@ -27845,6 +27845,7 @@
   ],
   "18b2873d07543e4e": "La compilación conjunta no superó la verificación. Vuelve a compilar el ticket afectado.",
   "6ee2bd095317da19": "Verificando la compilación conjunta.",
+  "d545428b934d2c5a": "Compilando tickets",
   "c995dbba7b67490a": "La compilación conjunta cambió. Pide a un propietario que revise la rama del proyecto.",
   "6a54a7d0c8388dbc": ["Esperando a que ", ["step"], " termine de editar los mismos archivos."],
   "98a57ad0ab1a7f35": "Inicio sin confirmar. Actualiza el tablero antes de volver a intentarlo.",

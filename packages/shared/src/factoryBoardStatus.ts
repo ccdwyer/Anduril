@@ -22,6 +22,26 @@ export type BoardLane = (typeof boardLanes)[number];
 
 type Op = FactoryWorkItemOperation;
 
+export function featureBlocker(feature: NonNullable<Op["feature"]>) {
+  const notice = feature.notice;
+  if (
+    notice &&
+    notice.code !== "checking" &&
+    notice.code !== "overlap" &&
+    notice.code !== "verification"
+  )
+    return notice;
+  return (
+    feature.tickets.find(
+      (t) =>
+        t.state === "failed" ||
+        t.state === "proof" ||
+        t.state === "budget" ||
+        t.state === "unknown",
+    ) ?? (notice?.code === "verification" ? notice : undefined)
+  );
+}
+
 export function classifyOperation(op: Op | null): {
   lane: BoardLane;
   reason: FactoryBoardReason;
@@ -69,6 +89,18 @@ export function classifyOperation(op: Op | null): {
     return status("blocked", "failed");
   if (op.intake === "retry_pending") return status("blocked", "retry");
   if (op.intake === "failed") return status("blocked", "intake");
+  if (op.feature) {
+    const blocker = featureBlocker(op.feature);
+    if (
+      blocker &&
+      "code" in blocker &&
+      blocker.code === "verification" &&
+      op.verification === "blocked"
+    )
+      return status("blocked", "verification");
+    if (blocker) return status("blocked", "ticketBlocked");
+    if (op.intake === "claimed" && !op.runId) return status("active", "tickets");
+  }
   if (op.verification === "blocked") return status("blocked", "verification");
   if (op.verification === "failed") return status("blocked", "verificationFailed");
   if (op.verification === "superseded") return status("blocked", "stale");
@@ -173,6 +205,7 @@ export function reasonRole(op: Op | null, reason: FactoryBoardReason): Acting | 
   )
     return role("operator");
   if (
+    reason === "ticketBlocked" ||
     reason === "quarantined" ||
     reason === "budget" ||
     reason === "repository" ||

@@ -291,13 +291,15 @@ export function NeedsYouInbox({
                   )}
                   {requestId && (
                     <>
-                      <Button
-                        size="compact"
-                        variant="outline"
-                        onClick={() => onInspect(requestId, item.projectId)}
-                      >
-                        {gt`Inspect run`}
-                      </Button>
+                      {(!op?.feature || op.runId) && (
+                        <Button
+                          size="compact"
+                          variant="outline"
+                          onClick={() => onInspect(requestId, item.projectId)}
+                        >
+                          {gt`Inspect run`}
+                        </Button>
+                      )}
                       <Button size="compact" onClick={() => onOpenChat(requestId, item.projectId)}>
                         {gt`Open chat`}
                       </Button>

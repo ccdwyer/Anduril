@@ -27832,6 +27832,7 @@
   ],
   "18b2873d07543e4e": "A compilação combinada não passou na verificação. Recompile o ticket afetado.",
   "6ee2bd095317da19": "Verificando a compilação combinada.",
+  "d545428b934d2c5a": "Compilando tickets",
   "c995dbba7b67490a": "A compilação combinada mudou. Peça a um proprietário que verifique a branch do projeto.",
   "6a54a7d0c8388dbc": ["Aguardando ", ["step"], " terminar de editar os mesmos arquivos."],
   "98a57ad0ab1a7f35": "Início não confirmado. Atualize o quadro antes de tentar novamente.",

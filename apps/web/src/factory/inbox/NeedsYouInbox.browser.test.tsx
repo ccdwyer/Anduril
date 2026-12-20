@@ -297,8 +297,23 @@ it("names a blocked build in the board's words, and is empty only when every req
     intake: "dispatched",
     needsYou: status("unknown", "operator"),
   };
+  const ticket = waiting("ticket", ProjectId.make("alpha"), t0 + 4, "amy");
+  const stopped = {
+    item: ticket.item,
+    operation: {
+      ...ticket.operation,
+      intake: "claimed",
+      feature: {
+        id: "checkout",
+        generation: 0,
+        tickets: [{ id: "A", title: "Cart", state: "failed" }],
+        notice: null,
+      },
+      needsYou: status("ticketBlocked", "project_owner"),
+    },
+  };
   const lists: Record<string, { item: unknown; operation: unknown }[]> = {
-    eve: [failed, android, gate, unknown],
+    eve: [failed, android, gate, unknown, stopped],
     fay: quiet(3, "few"),
     gil: quiet(201, "full"),
     hal: [],
@@ -352,6 +367,11 @@ it("names a blocked build in the board's words, and is empty only when every req
   await expect
     .element(inboxes.nth(0).getByTestId("needs-you-unknown").getByText("Status unavailable"))
     .toBeVisible();
+  const ticketRow = inboxes.nth(0).getByTestId("needs-you-ticket");
+  expect(
+    ticketRow.element().textContent?.match(/Cart · Build failed\. Rebuild this ticket\./g),
+  ).toHaveLength(1);
+  expect(ticketRow.element().textContent).not.toContain("Status unavailable");
   await expect.poll(() => inboxes.all().length).toBe(3);
   const empty = "No open alerts.";
   await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();

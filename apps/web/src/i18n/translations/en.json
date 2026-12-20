@@ -27377,6 +27377,7 @@
   "b495cf90e046d103": ["The evidence for ", ["ticket"], " is out of date. Rebuild this ticket."],
   "18b2873d07543e4e": "The combined build failed verification. Rebuild the affected ticket.",
   "6ee2bd095317da19": "Checking the combined build.",
+  "d545428b934d2c5a": "Building tickets",
   "c995dbba7b67490a": "The combined build changed. Ask an owner to check the project branch.",
   "6a54a7d0c8388dbc": ["Waiting for ", ["step"], " to finish editing the same files."],
   "98a57ad0ab1a7f35": "Start unconfirmed. Refresh the board before trying again.",

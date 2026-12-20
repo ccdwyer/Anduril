@@ -46,6 +46,8 @@ export const FactoryBoardReason = Schema.Literals([
   "repository",
   "verification",
   "failed",
+  "tickets",
+  "ticketBlocked",
   "retry",
   "intake",
   "verificationFailed",
