@@ -270,6 +270,9 @@ function Decision({
           {gt`Update required`} {update}
         </Text>
       )}
+      {candidate.verification?.status === "stale" && (
+        <Text>{candidate.verification.detail ?? gt`Status unavailable`}</Text>
+      )}
       {actions && <Text className="font-t3-bold text-lg">{actions.decision.title}</Text>}
       {report?.criteria.map((c) => {
         const op = review.row.operation;

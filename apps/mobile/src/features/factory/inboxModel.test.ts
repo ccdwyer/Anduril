@@ -175,6 +175,15 @@ describe("phone inbox", () => {
       const changed = { ...valid, [field]: { ...valid[field], factoryUpdateRequired: "" } };
       expect(reviewActions(changed), field).toBeNull();
     }
+    expect(
+      reviewActions({
+        ...valid,
+        candidate: {
+          ...valid.candidate,
+          verification: { status: "stale", detail: "Check the current revision." },
+        },
+      }),
+    ).toBeNull();
     const changed = { ...valid, incompleteDecisions: true };
     expect(reviewActions(changed)).toBeNull();
     const send = vi.fn();

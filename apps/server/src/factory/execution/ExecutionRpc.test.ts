@@ -4,6 +4,9 @@ import {
   FactoryExecutionCheckPrInput,
   FactoryExecutionGetCorrelationResult,
   FactoryIntentRevision,
+  FactoryKnownExecutionStatus,
+  FactoryKnownManifestStatus,
+  FactoryKnownCandidateVerificationStatus,
   ProjectId,
   SteeringAuthorId,
   SteeringDecisionId,
@@ -30,6 +33,32 @@ import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import * as ExecutionRpc from "./ExecutionRpc.ts";
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 import { makePrReviewScan } from "./GitHubPrReviewWorker.ts";
+
+const checkCorrelation = Schema.decodeUnknownEffect(FactoryKnownExecutionStatus);
+const checkCandidate = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    manifest: Schema.Struct({ status: FactoryKnownManifestStatus }),
+    verification: Schema.optional(
+      Schema.Struct({ status: FactoryKnownCandidateVerificationStatus }),
+    ),
+  }),
+);
+const checkedExecution = Effect.map(
+  ExecutionRpc.ExecutionRpc,
+  (rpc): ExecutionRpc.ExecutionRpc["Service"] => ({
+    ...rpc,
+    getCorrelation: (input, session) =>
+      rpc
+        .getCorrelation(input, session)
+        .pipe(
+          Effect.tap(({ correlation }) => checkCorrelation(correlation.status).pipe(Effect.orDie)),
+        ),
+    getCandidateManifest: (input, session) =>
+      rpc
+        .getCandidateManifest(input, session)
+        .pipe(Effect.tap((result) => checkCandidate(result).pipe(Effect.orDie))),
+  }),
+);
 
 const encodeCorrelation = Schema.encodeEffect(FactoryExecutionGetCorrelationResult);
 const isCheckPrInput = Schema.is(FactoryExecutionCheckPrInput);
@@ -266,7 +295,7 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
       prDelivery,
       revertService,
       resumeService,
-      rpc,
+      Layer.effect(ExecutionRpc.ExecutionRpc, checkedExecution).pipe(Layer.provide(rpc)),
     ),
     setRequestAllowed: (allowed: boolean) => {
       requestAllowed = allowed;

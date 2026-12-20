@@ -66,44 +66,10 @@ const operationIdentity = S.Struct({
 });
 // These state columns are open strings on the wire. Check them before a known sibling
 // (such as a completed run) can win the display or approval rules.
-const run = S.Literals([...C.FactoryExecutionInterpretedStatus.literals, "pending", "timed_out"]);
-const execution = S.Literals([
-  ...run.literals,
-  "admitted",
-  "superseded",
-  "remote_unknown_parked",
-  "pr_opened",
-  "pr_changes_requested",
-  "pr_ci_failed",
-  "pr_pending_review",
-  "pr_pending_checks",
-  "pr_conflict",
-  "pr_closed",
-  "pr_blocked",
-  "merged",
-]);
-const verification = S.Literals([...C.FactoryVerifyHeadStatus.literals, "project_checks_passed"]);
 const operation = fallback<C.FactoryWorkItemOperation, typeof operationIdentity.Type>(
   S.Struct({
     ...op,
-    intake: S.NullOr(
-      S.Literals([
-        "brief_changed",
-        "settled",
-        "quarantined",
-        "retry_pending",
-        "pending",
-        "claimed",
-        "dispatched",
-        "failed",
-      ]),
-    ),
-    run: S.NullOr(run),
-    execution: S.NullOr(execution),
-    verification: S.NullOr(verification),
-    rollback: S.NullOr(
-      S.Literals([...C.FactoryExecutionRevertStatus.literals, "remote_unknown_parked"]),
-    ),
+    ...C.FactoryKnownBoardStates.fields,
   }),
   operationIdentity,
   (value) =>
@@ -198,7 +164,10 @@ const principal = fallback(
 const correlation = fallback(
   S.Struct({
     ...C.FactoryExecutionGetCorrelationResult.fields,
-    correlation: S.Struct({ ...C.FactoryExecutionCorrelationView.fields, status: execution }),
+    correlation: S.Struct({
+      ...C.FactoryExecutionCorrelationView.fields,
+      status: C.FactoryKnownExecutionStatus,
+    }),
   }) as S.Decoder<C.FactoryExecutionGetCorrelationResult>,
   S.Struct({
     correlation: S.Struct({
@@ -227,10 +196,13 @@ const candidate = fallback(
     ...candidateFields,
     manifest: S.Struct({
       ...C.FactoryExecutionCandidateManifestView.fields,
-      status: S.Literal("committed"),
+      status: C.FactoryKnownManifestStatus,
     }),
     verification: S.optional(
-      S.Struct({ ...candidateFields.verification.schema.members[0].fields, status: verification }),
+      S.Struct({
+        ...candidateFields.verification.schema.members[0].fields,
+        status: C.FactoryKnownCandidateVerificationStatus,
+      }),
     ),
   }) as S.Decoder<C.FactoryExecutionGetCandidateManifestResult>,
   S.Struct({

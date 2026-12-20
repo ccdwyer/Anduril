@@ -220,6 +220,28 @@ export class FactoryExecutionError extends Schema.TaggedError<FactoryExecutionEr
   },
 ) {}
 
+// Add new server states here too. The wire stays open so older clients can isolate unfamiliar replies.
+export const FactoryKnownRunStatus = Schema.Literals([
+  ...FactoryExecutionInterpretedStatus.literals,
+  "pending",
+  "timed_out",
+]);
+export const FactoryKnownExecutionStatus = Schema.Literals([
+  ...FactoryKnownRunStatus.literals,
+  "admitted",
+  "superseded",
+  "remote_unknown_parked",
+  "pr_opened",
+  "pr_changes_requested",
+  "pr_ci_failed",
+  "pr_pending_review",
+  "pr_pending_checks",
+  "pr_conflict",
+  "pr_closed",
+  "pr_blocked",
+  "merged",
+]);
+
 export const FactoryExecutionCorrelationView = Schema.Struct({
   correlationId: Schema.String,
   projectId: Schema.String,
@@ -260,6 +282,8 @@ export const FactoryExecutionCorrelationView = Schema.Struct({
   updatedAtMs: Schema.Number,
 });
 export type FactoryExecutionCorrelationView = typeof FactoryExecutionCorrelationView.Type;
+
+export const FactoryKnownManifestStatus = Schema.Literal("committed");
 
 export const FactoryExecutionCandidateManifestView = Schema.Struct({
   candidateId: Schema.String,
@@ -471,6 +495,26 @@ export const ProjectJudgment = Schema.Struct({
   ),
   confirmed: Schema.optionalKey(Schema.Struct({ actor: Schema.String, atMs: Schema.Number })),
 });
+/** The candidate job's states; verified, failed, blocked and superseded are final. */
+export const FactoryVerifyHeadStatus = Schema.Literals([
+  "pending",
+  "running",
+  "verified",
+  "failed",
+  "blocked",
+  "superseded",
+]);
+export type FactoryVerifyHeadStatus = typeof FactoryVerifyHeadStatus.Type;
+
+export const FactoryKnownVerificationStatus = Schema.Literals([
+  ...FactoryVerifyHeadStatus.literals,
+  "project_checks_passed",
+]);
+export const FactoryKnownCandidateVerificationStatus = Schema.Literals([
+  ...FactoryKnownVerificationStatus.literals,
+  "stale",
+]);
+
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
   projectJudgment: Schema.optionalKey(ProjectJudgment),
   secondReviews: Schema.optionalKey(
@@ -639,17 +683,6 @@ export type FactoryVerifyHeadPlatform = typeof FactoryVerifyHeadPlatform.Type;
 
 export const FactoryVerifyHeadRefKind = Schema.Literals(["commit", "branch", "pull_request"]);
 export type FactoryVerifyHeadRefKind = typeof FactoryVerifyHeadRefKind.Type;
-
-/** The candidate job's states; verified, failed, blocked and superseded are final. */
-export const FactoryVerifyHeadStatus = Schema.Literals([
-  "pending",
-  "running",
-  "verified",
-  "failed",
-  "blocked",
-  "superseded",
-]);
-export type FactoryVerifyHeadStatus = typeof FactoryVerifyHeadStatus.Type;
 
 /**
  * Verify a head a person or agent chose: a commit id, a branch, or `pr:N`. `criteria` holds one

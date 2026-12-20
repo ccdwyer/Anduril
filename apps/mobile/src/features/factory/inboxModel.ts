@@ -129,7 +129,6 @@ export function reviewActions(review: Review) {
   const roles = principal.rolesByProject[projectId] ?? [];
   const setup = access.readiness;
   const owner =
-    needsUpdate(principal) ||
     principal.globalOperator ||
     (roles.includes("owner") &&
       access.members.some(
@@ -165,6 +164,7 @@ export function reviewActions(review: Review) {
     ["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(
       correlation.status,
     ) ||
+    candidate.verification?.status === "stale" ||
     build.status !== "committed" ||
     build.correlationId !== correlation.correlationId ||
     build.requestId !== d.requestId ||

@@ -3,7 +3,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { accessRefusal, readFactoryAccess } from "./factoryAccess.ts";
+import { mSource } from "gt-i18n";
+import { accessRefusal, readFactoryAccess, workStatusNotice } from "./factoryAccess.ts";
 
 const principal = {
   actorId: "actor-me",
@@ -13,6 +14,23 @@ const principal = {
 } as never;
 
 describe("factory access", () => {
+  it("shows a retry for a failed work list even when the decision list is empty", () => {
+    const failure = AsyncResult.failure(Cause.fail(new Error("offline")));
+    const decisions = AsyncResult.success({ decisions: [] });
+    expect(readFactoryAccess([AsyncResult.success({ principal }), decisions, failure]).kind).toBe(
+      "member",
+    );
+    let attempts = 0;
+    const notice = workStatusNotice(failure, mSource, () => {
+      attempts++;
+    });
+    expect(notice?.title).toBe("Could not load the request status");
+    expect(notice?.retry?.label).toBe("Retry");
+    notice?.retry?.onPress();
+    expect(attempts).toBe(1);
+    expect(workStatusNotice(AsyncResult.initial(), mSource, () => {})?.retry).toBeUndefined();
+    expect(workStatusNotice(AsyncResult.success({ workItems: [] }), mSource, () => {})).toBeNull();
+  });
   it("recognizes the server refusing this session as access removed, with its reason", () => {
     expect(
       accessRefusal(new FactoryRolesError({ reason: "not_permitted", message: "Not a member." })),

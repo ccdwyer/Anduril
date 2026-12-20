@@ -1,5 +1,5 @@
 import { needsUpdate, updateDetail } from "@t3tools/shared/factoryInboxCount";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomValue, useAtomRefresh } from "@effect/atom-react";
 import {
   FactoryDecisionUnboundError,
   type QueuedFactoryDecision,
@@ -34,7 +34,7 @@ import { showAlert } from "../../ui/uikit.ts";
 import { Card, Facts, workflowQueryError } from "../workflows/WorkflowStepCard.tsx";
 import { type DecisionCardState, presentDecisionCard } from "./decisionCard.ts";
 import { decisionCardText, type MemberNames } from "./decisionCardText.ts";
-import { readFactoryAccess } from "./factoryAccess.ts";
+import { readFactoryAccess, workStatusNotice } from "./factoryAccess.ts";
 import { IdeationCard } from "./IdeationCard.tsx";
 import { requestStatusText } from "./FactoryInboxScreen.tsx";
 import { requestStatus } from "./inbox.ts";
@@ -158,7 +158,11 @@ function DecisionCard(props: {
   );
 }
 
-function CenteredMessage(props: { readonly title: string; readonly detail: string }) {
+function CenteredMessage(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly retry?: { label: string; onPress: () => void };
+}) {
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   return (
@@ -180,6 +184,7 @@ function CenteredMessage(props: { readonly title: string; readonly detail: strin
       <Text fontSize={14} color={theme.muted} textAlign="center">
         {props.detail}
       </Text>
+      {props.retry && <Button {...props.retry} />}
     </View>
   );
 }
@@ -204,9 +209,12 @@ export function FactoryRequestScreen() {
   const decisionsResult = useAtomValue(
     factoryDecisionEnvironment.listForRequest({ environmentId, input: { requestId } }),
   );
-  const workResult = useAtomValue(
-    factoryWork.listWorkItems({ environmentId, input: { projectId, includeOperations: true } }),
-  );
+  const work = factoryWork.listWorkItems({
+    environmentId,
+    input: { projectId, includeOperations: true },
+  });
+  const workResult = useAtomValue(work);
+  const refreshWork = useAtomRefresh(work);
   const outbox = useAtomValue(factoryDecisionOutboxAtom);
   const names = useRequestMemberNames(
     environmentId,
@@ -227,6 +235,20 @@ export function FactoryRequestScreen() {
       </View>
     );
   }
+  const notice = workStatusNotice(workResult, m, refreshWork);
+  if (notice)
+    return (
+      <View layout={{ flex: 1 }} style={background}>
+        <CenteredMessage
+          {...notice}
+          detail={
+            workResult._tag === "Failure"
+              ? workflowQueryError(workResult.cause, m)
+              : m(msg("One moment."))
+          }
+        />
+      </View>
+    );
   if (decisionsResult._tag !== "Success") {
     return (
       <View layout={{ flex: 1 }} style={background}>

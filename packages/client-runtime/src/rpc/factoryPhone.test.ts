@@ -112,6 +112,22 @@ it.each(tags)(
   },
 );
 
+it("keeps stale verification distinct from a new server state while the wire accepts both", () => {
+  const tag = C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest;
+  const wire = fixture(
+    C.FactoryExecutionGetCandidateManifestResult.ast,
+  ) as C.FactoryExecutionGetCandidateManifestResult;
+  const candidate = {
+    manifest: { ...wire.manifest, status: "committed" },
+    verification: { status: "stale", detail: "Refresh the request." },
+  };
+  const phone = decode(phoneGroup, tag);
+  expect(phone(candidate)).toEqual(candidate);
+  const future = { ...candidate, verification: { ...candidate.verification, status: "future" } };
+  expect(decode(WsRpcClientGroup, tag)(future)).toEqual(future);
+  expect(needsUpdate(phone(future))).toBe(true);
+});
+
 it("counts a future state even when the operation also says completed", () => {
   const tag = C.FACTORY_INTAKE_WS_METHODS.listWorkItems;
   const wire = fixture(

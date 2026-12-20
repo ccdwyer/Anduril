@@ -39,15 +39,26 @@ import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { checkBoardStates } from "./BoardOperations.testSupport.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as AuditLogStore from "../../ops/audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../../ops/audit/ComplianceMigrations.ts";
 import * as IntakeOutboxWorker from "./IntakeOutboxWorker.ts";
 import * as IntakePluginRegistry from "./IntakePluginRegistry.ts";
 import * as IntakePollerScheduler from "./IntakePollerScheduler.ts";
-import { IntakeRpc, layer } from "./IntakeRpc.ts";
+import { IntakeRpc, layer as intakeLayer } from "./IntakeRpc.ts";
 import * as IntakeStore from "./IntakeStore.ts";
 import { pinCandidatePresets } from "../../plugins/host/CandidateVerifierPresets.ts";
+
+const checkedIntake = Effect.map(IntakeRpc, (rpc): IntakeRpc["Service"] => ({
+  ...rpc,
+  listWorkItems: (input, session) =>
+    rpc
+      .listWorkItems(input, session)
+      .pipe(Effect.tap((result) => checkBoardStates(result.operations ?? []))),
+}));
+
+const layer = Layer.effect(IntakeRpc, checkedIntake).pipe(Layer.provide(intakeLayer));
 
 const PROJECT_ALPHA = ProjectId.make("project-alpha");
 const PROJECT_BETA = ProjectId.make("project-beta");

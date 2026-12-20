@@ -1,4 +1,6 @@
 import type { FactoryRolesWhoamiResult, ProjectPrincipal } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { MessageResolver } from "../../i18n/messages.ts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -42,4 +44,17 @@ export function readFactoryAccess(
   return whoami._tag === "Success"
     ? { kind: "member", principal: whoami.value.principal }
     : { kind: "loading" };
+}
+
+export function workStatusNotice(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  m: MessageResolver,
+  refresh: () => void,
+) {
+  if (result._tag === "Success") return null;
+  if (result._tag === "Initial") return { title: m(msg("Loading the request…")) };
+  return {
+    title: m(msg("Could not load the request status")),
+    retry: { label: m(msg("Retry")), onPress: refresh },
+  };
 }
