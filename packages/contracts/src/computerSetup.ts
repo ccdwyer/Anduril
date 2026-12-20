@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { WorkerAddress } from "./factoryFleet.ts";
 import { ProjectId } from "./baseSchemas.ts";
 
 const version = Schema.NullOr(Schema.String);
@@ -40,6 +41,10 @@ const project = Schema.Struct({
 });
 export const ComputerSetupCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal("check"), projectId: Schema.optionalKey(ProjectId) }),
+  Schema.Struct({
+    action: Schema.Literal("worker-address"),
+    operation: Schema.Literals(["inspect", "publish", "remove"]),
+  }),
   Schema.Struct({ action: Schema.Literal("install-git") }),
   Schema.Struct({
     action: Schema.Literal("web-checks"),
@@ -56,6 +61,8 @@ export const ComputerSetupCommand = Schema.Union([
 ]);
 export type ComputerSetupCommand = typeof ComputerSetupCommand.Type;
 export const ComputerSetupResponse = Schema.Struct({
+  address: Schema.optionalKey(WorkerAddress),
+  addressOwned: Schema.optionalKey(Schema.Boolean),
   tools: Schema.optionalKey(tools),
   webChecks: Schema.optionalKey(
     Schema.Struct({
