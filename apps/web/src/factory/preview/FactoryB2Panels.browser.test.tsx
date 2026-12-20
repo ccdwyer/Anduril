@@ -839,7 +839,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       readiness: { actorId, projectId, actions: { publishPreview: "allowed", deliverPr: approve } },
     });
     fixture.access = access("allowed");
-    fixture.decisions = {
+    const initialDecisions = {
       decisions: [
         {
           ...scope,
@@ -864,6 +864,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         },
       ],
     };
+    fixture.decisions = initialDecisions;
     const panel = (request = requestId, project = projectId, run = runId, reviewOpen = true) => (
       <FactoryB2Panels
         environmentId={EnvironmentId.make("env")}
@@ -1067,6 +1068,41 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       },
       verification: { status: "verified" },
     };
+    const initialCorrelation = fixture.correlation;
+    fixture.correlation = {
+      correlation: {
+        ...identity,
+        interpretedRunId: runId,
+        intentRevision: 2,
+        status: "superseded",
+      },
+    };
+    fixture.candidate = candidate;
+    fixture.decisions = {
+      decisions: [
+        {
+          ...initialDecisions.decisions[0],
+          state: "closed",
+          action: "superseded",
+          sentBackNote: "Try again",
+        },
+      ],
+    };
+    const interval = vi.spyOn(window, "setInterval");
+    try {
+      await screen.rerender(panel());
+      const poll = interval.mock.calls.find(([, ms]) => ms === 5000)?.[0];
+      expect(typeof poll).toBe("function");
+      fixture.refresh.mockClear();
+      if (typeof poll === "function") poll();
+      expect(fixture.refresh).toHaveBeenCalledWith("candidate");
+      expect(fixture.refresh).toHaveBeenCalledWith("correlation");
+      expect(fixture.refresh).toHaveBeenCalledWith("decisions");
+    } finally {
+      interval.mockRestore();
+      fixture.correlation = initialCorrelation;
+      fixture.decisions = initialDecisions;
+    }
     fixture.candidate = { ...candidate, verification: { status: "pending" } };
     await screen.rerender(panel());
     expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
@@ -1108,7 +1144,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       .element(screen.getByText("Expected usage instructions, got no output."))
       .toBeVisible();
     expect(screen.container.textContent).toContain("Project checks did not pass");
-    expect(screen.container.textContent).toContain("say what to fix in this request's chat");
+    expect(screen.container.textContent).toContain(
+      "Review the failed checks below before deciding what to do.",
+    );
     const failureReason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
     await userEvent.type(failureReason, "Show usage when no arguments are given.");
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeEnabled();

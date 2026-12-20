@@ -73,6 +73,7 @@ export interface PrepareWorktreeSessionInput {
   readonly worktreeRoot: string;
   readonly correlationId: string;
   readonly baseRef: string;
+  readonly reviewedHead?: string;
   readonly branchName?: string;
   readonly sessionKey?: string;
 }
@@ -112,6 +113,7 @@ export interface FinalizeCandidateInput {
   /** Project-configured Partial YOLO safe path globs (used when YOLO mode is active). */
   readonly yoloSafePaths?: ReadonlyArray<string>;
   readonly requireCommitAdvance?: boolean;
+  readonly reviewedHead?: string;
   readonly nowMs?: number;
 }
 
@@ -1014,7 +1016,7 @@ const make = Effect.gen(function* () {
         yield* verifyLease;
         yield* runGitChecked(
           repoRoot,
-          ["worktree", "add", "-b", branchName, "--", workspacePath, baseSha],
+          ["worktree", "add", "-b", branchName, "--", workspacePath, input.reviewedHead ?? baseSha],
           "worktree add new branch",
         );
       }
@@ -1190,7 +1192,11 @@ const make = Effect.gen(function* () {
         message: `Committed HEAD ${headSha} is not a descendant of baseSha ${input.baseSha}.`,
       });
     }
-    if ((input.requireCommitAdvance ?? true) && headSha === input.baseSha) {
+    if (input.reviewedHead) yield* verifyCheckoutBase(verifiedWorkspacePath, input.reviewedHead);
+    if (
+      (input.requireCommitAdvance ?? true) &&
+      (headSha === input.baseSha || headSha === input.reviewedHead)
+    ) {
       return yield* new WorktreeSessionError({
         reason: "no_commit_advance",
         message: `Worktree HEAD (${headSha}) did not advance beyond baseSha (${input.baseSha}).`,

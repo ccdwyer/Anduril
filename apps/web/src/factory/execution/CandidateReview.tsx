@@ -1039,7 +1039,9 @@ export function CandidateReview({
           {stale
             ? gt`This build is no longer current. Refresh to load its replacement.`
             : commandFailed || verification?.status === "failed"
-              ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
+              ? decisions.some((d) => d.sendBack)
+                ? gt`Review what happened below. Ask for a fix or stop this request in Decisions.`
+                : gt`Review the failed checks below before deciding what to do.`
               : judgment && verification?.status !== "blocked"
                 ? gt`Review the project commands and their results before delivery.`
                 : verification?.status === "verified" && issue

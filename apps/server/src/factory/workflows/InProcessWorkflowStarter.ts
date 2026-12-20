@@ -799,9 +799,23 @@ export const makeInProcessWorkflowStarterLayer = (
                       reason: "engine",
                       message: "Waiting for the previous ticket build to stop.",
                     });
+                  const correcting =
+                    input.fromIntake &&
+                    /#send-back-\d+(?:#restart-\d+)?$/.test(input.idempotencyKey);
+                  if (
+                    correcting &&
+                    !sameRun &&
+                    existing.status !== "superseded" &&
+                    existing.status !== "failed" &&
+                    existing.status !== "cancelled"
+                  )
+                    return yield* superseded();
                   const restartAfterFailure =
                     !sameRun &&
-                    (!!child || existing.status === "failed" || existing.status === "cancelled");
+                    (correcting ||
+                      !!child ||
+                      existing.status === "failed" ||
+                      existing.status === "cancelled");
                   if (restartAfterFailure && existing.prNumber !== null)
                     return yield* new WorkflowStarterError({
                       reason: "invalid_input",
@@ -813,6 +827,7 @@ export const makeInProcessWorkflowStarterLayer = (
                         ? restartWorkspaceBinding(existing.correlationId, input.runId)
                         : {}),
                       ...(child ? { baseSha: child.baseSha } : {}),
+                      ...(correcting ? { baseSha: existing.baseSha } : {}),
                       ...(restartAfterFailure &&
                       input.fromIntake &&
                       /#feature-\d+$/.test(input.idempotencyKey)

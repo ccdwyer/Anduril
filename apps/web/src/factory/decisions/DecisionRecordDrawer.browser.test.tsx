@@ -10,6 +10,7 @@ import {
   type DecisionRecordView,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { createRef } from "react";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -69,6 +70,103 @@ const openDecision: DecisionRecordView = {
 };
 
 describe("DecisionRecordDrawer (B2-11)", () => {
+  it("keeps Stop here available when a ticket correction is over budget", async () => {
+    const onDecide = vi.fn();
+    const sendBack = {
+      candidateId: "build",
+      tickets: [
+        { id: "a", title: "Heading", rebuilds: 2 },
+        { id: "b", title: "List", rebuilds: 1 },
+      ],
+      version: 2,
+      previousNote: "Change the title",
+      blocked: "This request has used its budget.",
+    };
+    await using screen = await render(
+      <DecisionRecordDrawer
+        decisions={[
+          { ...supersededDecision, sentBackNote: sendBack.previousNote },
+          { ...openDecision, sendBack },
+        ]}
+        onDecide={onDecide}
+      />,
+    );
+    await expect.element(screen.getByTestId("decision-badge-dec:1")).toHaveTextContent("Sent back");
+    await expect.element(screen.getByText("Change the title", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText("Version 2, after your note: Change the title"))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Approve this build" })).toBeDisabled();
+    await userEvent.fill(
+      screen.getByTestId("decision-rationale-input-dec:2"),
+      "Use a shorter list",
+    );
+    const fix = screen.getByRole("button", { name: "Send back with a note" });
+    await expect.element(fix).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Stop here" })).toBeEnabled();
+    await screen.rerender(
+      <DecisionRecordDrawer
+        decisions={[{ ...openDecision, sendBack: { ...sendBack, blocked: null } }]}
+        onDecide={onDecide}
+      />,
+    );
+    await expect.element(fix).toBeDisabled();
+    await expect.element(screen.getByRole("radio", { name: "Heading" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("radio", { name: "List" }));
+    await userEvent.click(fix);
+    expect(onDecide).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "send_back",
+        correction: { candidateId: "build", ticketId: "b" },
+        rationale: "Use a shorter list",
+      }),
+    );
+  });
+  it("clears the previous ticket when a general note replaces a linked fix", async () => {
+    const fill = createRef<(decision: DecisionRecordView, note: string, ticket?: string) => void>();
+    const decision = {
+      ...openDecision,
+      sendBack: {
+        candidateId: "build",
+        tickets: [
+          { id: "a", title: "Heading", rebuilds: 1 },
+          { id: "b", title: "List", rebuilds: 1 },
+        ],
+        version: 1,
+        previousNote: null,
+        blocked: null,
+      },
+    };
+    const onDecide = vi.fn();
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[decision]} fillCorrection={fill} onDecide={onDecide} />,
+    );
+    const fix = screen.getByRole("button", { name: "Send back with a note" });
+    const list = screen.getByRole("radio", { name: "List" });
+    fill.current?.(decision, "Shorter list", "b");
+    await expect.element(list).toBeChecked();
+    await expect.element(fix).toBeEnabled();
+    fill.current?.(decision, "More space");
+    await expect.element(list).not.toBeChecked();
+    await expect.element(fix).toBeDisabled();
+    await screen.rerender(
+      <DecisionRecordDrawer
+        decisions={[
+          {
+            ...decision,
+            sendBack: { ...decision.sendBack, tickets: decision.sendBack.tickets.slice(0, 1) },
+          },
+        ]}
+        fillCorrection={fill}
+        onDecide={onDecide}
+      />,
+    );
+    await expect.element(screen.getByRole("radio", { name: "Heading" })).toBeChecked();
+    await userEvent.click(fix);
+    expect(onDecide).toHaveBeenCalledWith(
+      expect.objectContaining({ correction: { candidateId: "build", ticketId: "a" } }),
+    );
+  });
   it("shows rationale, rejected alternatives, superseded-by link, and invokes typed Approve/Reject", async () => {
     const onDecide = vi.fn();
 
@@ -130,13 +228,13 @@ describe("DecisionRecordDrawer (B2-11)", () => {
     );
     const approve = screen.getByTestId("decision-approve-button-dec:2");
     await expect.element(approve).toBeDisabled();
-    await expect.element(approve).toHaveAccessibleDescription("Add a rationale first.");
-    await expect.element(screen.getByText("Add a rationale first.")).toBeVisible();
+    await expect.element(approve).toHaveAccessibleDescription("Write a short note first.");
+    await expect.element(screen.getByText("Write a short note first.")).toBeVisible();
     await userEvent.type(screen.getByTestId("decision-rationale-input-dec:2"), "  ");
-    await expect.element(screen.getByText("Add a rationale first.")).toBeVisible();
+    await expect.element(screen.getByText("Write a short note first.")).toBeVisible();
     await userEvent.type(screen.getByTestId("decision-rationale-input-dec:2"), "Verified");
     await expect.element(approve).toBeEnabled();
-    expect(screen.container.textContent).not.toContain("Add a rationale first.");
+    expect(screen.container.textContent).not.toContain("Write a short note first.");
   });
   it("moves keyboard focus to the linked decision in both directions", async () => {
     await using screen = await render(

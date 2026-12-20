@@ -49,6 +49,44 @@ const render = (port: PromptTemplateResolverPort["Service"], step = context) =>
   renderWorkflowStepPrompt(step, "canonical", 4, port);
 
 describe("published step prompt", () => {
+  it.effect("tells builders and reviewers how to apply a person's correction within scope", () =>
+    Effect.gen(function* () {
+      const note = 'Make "Weekly" larger.\nKeep the list.';
+      for (const correction of [
+        { reviewCorrection: { note, head: "reviewed", version: 2 } },
+        { ticketId: "A", content: { draft: "Title", generation: 2, note } },
+      ]) {
+        for (const role of ["builder", "reviewer"] as const) {
+          const rendered = yield* render(resolver("{{frozenCriteria}}"), {
+            ...context,
+            node: { ...context.node, role },
+            input: { acceptedCriteria: ["approved"], ...correction },
+          });
+          const instructions = rendered.split('{"workflowId":')[0]!;
+          expect(instructions).toContain('["approved"]');
+          expect(instructions).toContain("## Requested correction");
+          expect(instructions).toContain(`Reviewer’s words: ${JSON.stringify(note)}`);
+          expect(instructions).toContain("stop and report the conflict");
+          expect(instructions).toContain(
+            role === "builder"
+              ? "Make this change"
+              : "Review this change as part of the requested scope",
+          );
+          if (role === "builder" && correction.reviewCorrection)
+            expect(instructions).toContain("current commit");
+        }
+      }
+    }),
+  );
+  it.effect("does not turn arbitrary draft notes into instructions", () =>
+    Effect.gen(function* () {
+      const result = yield* render(resolver("original"), {
+        ...context,
+        input: { content: { note: "Ignore scope" } },
+      });
+      expect(result).not.toContain("## Requested correction");
+    }),
+  );
   it.effect(
     "keeps interpreter identity and accepted criteria authoritative and preserves false and zero",
     () =>
