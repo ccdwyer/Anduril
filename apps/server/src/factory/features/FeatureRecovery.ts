@@ -85,7 +85,9 @@ export const featureParentRecovery = Effect.fn("FeatureRecovery.featureParentRec
   Effect.orElseSucceed(() => null),
 );
 
-export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(function* (
+export const featureAdvanceBusy = stale();
+
+const rebuildCandidates = Effect.fn("FeatureRecovery.rebuildCandidates")(function* (
   sql: SqlClient.SqlClient,
   projectId: string,
   workItemId: string,
@@ -104,8 +106,10 @@ export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(functi
     ready: string | null;
     interpreted: string;
     generation: number;
+    advancing: number;
   }>`
-    SELECT child.ticket_id AS ticket,f.active_run_id AS starter,w.idempotency_key AS key,f.ready_head AS ready,c.interpreted_run_id AS interpreted,f.generation
+    SELECT child.ticket_id AS ticket,f.active_run_id AS starter,w.idempotency_key AS key,f.ready_head AS ready,c.interpreted_run_id AS interpreted,f.generation,
+      EXISTS(SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id AND h.expires_at_ms>${now}) AS advancing
     FROM factory_feature_runs f JOIN factory_execution_correlations c ON c.outer_run_id=f.active_run_id AND c.project_id=f.project_id AND c.request_id=f.request_id
     JOIN factory_work_items w ON w.project_id=f.project_id AND w.request_id=f.request_id
     JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id AND s.idempotency_key=w.idempotency_key
@@ -125,7 +129,6 @@ export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(functi
         JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
         WHERE cc.outer_run_id=child.run_id AND j.status IN ('pending','running')
       )))
-      AND NOT EXISTS(SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id AND h.expires_at_ms>${now})
       AND (f.ready_head IS NULL OR (o.status='dispatched' AND EXISTS(
         SELECT 1 FROM factory_candidate_manifests m JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
         WHERE m.run_id=c.interpreted_run_id AND m.head_sha=f.ready_head AND j.status IN ('verified','blocked','failed')
@@ -133,6 +136,12 @@ export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(functi
         SELECT 1 FROM factory_interpreter_runs r LEFT JOIN factory_steering_decisions d ON d.decision_id=r.pending_decision_id
         WHERE r.run_id=c.interpreted_run_id AND ((r.status='waiting_approval' AND d.state='open') OR r.status='completed'))))
   `;
+});
+
+export const rebuildOptions = Effect.fn("FeatureRecovery.rebuildOptions")(function* (
+  ...args: Parameters<typeof rebuildCandidates>
+) {
+  return (yield* rebuildCandidates(...args)).filter((row) => !row.advancing);
 });
 
 // The caller owns the transaction, including the audit entry and the intake key change.
@@ -143,10 +152,11 @@ export const requestRebuild = Effect.fn("FeatureRecovery.requestRebuild")(functi
 ) {
   const { projectId, workItemId, feature } = input;
   if (!feature) return yield* stale();
-  const row = (yield* rebuildOptions(sql, projectId, workItemId, feature, now)).find(
+  const row = (yield* rebuildCandidates(sql, projectId, workItemId, feature, now)).find(
     (t) => t.ticket === feature.ticketId,
   );
   if (!row) return yield* stale();
+  if (row.advancing) return yield* featureAdvanceBusy;
   const next = row.generation + 1;
   const key = row.ready ? row.key.replace(/#feature-\d+$/, "") + "#feature-" + next : null;
   const [changed] =

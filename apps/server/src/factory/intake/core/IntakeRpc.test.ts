@@ -17,6 +17,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1680,7 +1681,7 @@ describe("C2-3 IntakeRpc", () => {
     );
   });
 
-  it.effect("starts a failed build again once, only for an owner, and audits it", () => {
+  const restartLayers = () => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const pluginHostLayer = Layer.succeed(PluginHostPort, PluginHostPort.of(makeFakePluginHost()));
     const roles = makeFakeProjectRoleStore();
@@ -1703,6 +1704,108 @@ describe("C2-3 IntakeRpc", () => {
         Layer.mergeAll(storeLayer, manualLayer, pollerLayer, rolesLayer, sqlite, auditLayer),
       ),
     );
+    return {
+      sqlite,
+      roles,
+      rolesLayer,
+      storeLayer,
+      manualLayer,
+      pollerLayer,
+      rpcLayer,
+      auditLayer,
+    };
+  };
+
+  it.effect("waits for a feature advance to release before applying one paid rebuild", () => {
+    const { sqlite, roles, rpcLayer } = restartLayers();
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      yield* runInterpreterMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactorySteeringMigrations();
+      yield* runComplianceMigrations();
+      yield* runFactoryFeatureMigrations();
+      const projectId = ProjectId.make("p");
+      const actorId = SteeringAuthorId.make("owner");
+      roles.registerPrincipal({ subject: PM_ALICE_SESSION.subject, actorId, displayName: "Owner" });
+      yield* roles.service.setRole({ projectId, actorId, role: "owner" });
+      yield* sql`INSERT INTO factory_builds_switches VALUES('server',1,'owner',1),('project:p',1,'owner',1)`;
+      yield* sql`INSERT INTO factory_work_items(work_item_id, project_id, source, incident_key,
+        occurrence_key, trigger_kind, idempotency_key, redacted_summary, payload_digest_sha256,
+        redacted_field_count, severity, first_seen_at_ms, last_seen_at_ms, occurrence_count,
+        workflow_run_id, request_id, created_at_ms, updated_at_ms)
+        VALUES ('wi','p','manual','wi','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,NULL,'req',1,1)`;
+      yield* sql`INSERT INTO factory_intake_outbox(outbox_id, work_item_id, project_id, idempotency_key,
+        workflow_name, workflow_version, payload_json, status, attempts, claimed_at_ms, dispatched_run_id,
+        created_at_ms, updated_at_ms)
+        VALUES ('out','wi','p','key','wf',1,'{}','pending',1,NULL,NULL,1,1)`;
+      yield* sql`INSERT INTO factory_workflow_starter_runs(run_id, workflow_name, version,
+        idempotency_key, project_id, status, started_at_ms)
+        VALUES ('run','wf',1,'key','p','pending',1),
+          ('child','wf',1,'key-child','p','completed',1)`;
+      yield* sql`INSERT INTO factory_execution_correlations(correlation_id, project_id, request_id,
+        outer_run_id, interpreted_run_id, status, created_at_ms, updated_at_ms)
+        VALUES ('corr','p','req','run','interp','running',1,1)`;
+      yield* sql`INSERT INTO factory_feature_runs(feature_id, project_id, request_id, plan_json,
+        active_run_id, base_sha, selected, progress_json)
+        VALUES ('f','p','req','[]','run','base',1,'[{"id":"A","revision":1,"state":"verified"}]')`;
+      yield* sql`INSERT INTO factory_feature_children(child_key, feature_id, project_id, ticket_id,
+        revision, ordinal, request_id, workflow_name, ticket_digest, depends_on_json, content_json,
+        status, run_id, created_at_ms, updated_at_ms)
+        VALUES ('k','f','p','A',1,0,'freq:a','wf',${"a".repeat(64)},'[]','{}','dispatched','child',1,1)`;
+
+      const rpc = yield* IntakeRpc;
+      const rebuild = rpc
+        .restartWorkItem(
+          {
+            projectId,
+            workItemId: WorkItemId.make("wi"),
+            feature: { id: "f", generation: 0, ticketId: "A" },
+          },
+          PM_ALICE_SESSION,
+        )
+        .pipe(Effect.result);
+      yield* sql`INSERT INTO factory_feature_advance_holds VALUES ('f','scheduler',9000000000000,0)`;
+      const timedOut = yield* Effect.forkChild(rebuild);
+      yield* TestClock.adjust(2500);
+      const refusal = yield* Fiber.join(timedOut);
+      assert.strictEqual(
+        refusal._tag === "Failure" && refusal.failure.message,
+        "Refresh the board and check the current feature before rebuilding.",
+      );
+      const first = yield* Effect.forkChild(rebuild);
+      const duplicate = yield* Effect.forkChild(rebuild);
+      yield* TestClock.adjust(100);
+      assert.isUndefined(first.pollUnsafe());
+      assert.isUndefined(duplicate.pollUnsafe());
+      yield* sql`DELETE FROM factory_feature_advance_holds WHERE holder='scheduler'`;
+      yield* TestClock.adjust(500);
+      assert.sameMembers(
+        [(yield* Fiber.join(first))._tag, (yield* Fiber.join(duplicate))._tag],
+        ["Success", "Failure"],
+      );
+      assert.lengthOf(yield* sql`SELECT seq FROM factory_audit_log WHERE entity_id='wi'`, 1);
+      assert.strictEqual((yield* rebuild)._tag, "Failure");
+      assert.deepStrictEqual(
+        yield* sql`SELECT generation, json_array_length(corrections) AS n FROM factory_feature_runs`,
+        [{ generation: 1, n: 1 }],
+      );
+    }).pipe(Effect.provide(Layer.merge(sqlite, rpcLayer)));
+  });
+
+  it.effect("starts a failed build again once, only for an owner, and audits it", () => {
+    const {
+      sqlite,
+      roles,
+      rolesLayer,
+      storeLayer,
+      manualLayer,
+      pollerLayer,
+      rpcLayer,
+      auditLayer,
+    } = restartLayers();
     const started: Array<string> = [];
     let starterFails = true;
     const starterLayer = Layer.succeed(WorkflowStarterPort, {
