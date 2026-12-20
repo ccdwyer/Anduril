@@ -28,6 +28,7 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+import { markServerRunning } from "./serverStop.ts";
 
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 
@@ -172,6 +173,7 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start Anduril from another directory.",
     });
   }
+  yield* markServerRunning;
   const run = Effect.raceFirst(
     DatabaseMaintenance.withReclaimOnExit(
       config,

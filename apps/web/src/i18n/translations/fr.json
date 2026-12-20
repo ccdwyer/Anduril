@@ -11771,42 +11771,6 @@
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "015a485547489ae6": "Pas encore de messages",
   "70267e0b78c1df51": "Envoyez un message pour démarrer la conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexte compacté de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
   "a060187e70ab99ff": "Nouveau modèle",
   "9c02cb24883723b8": "Nouveau",
@@ -28140,5 +28104,41 @@
   "f6b507725aa75e9f": "Ouvrez Examiner le build. Choisissez « Demander une correction » à côté de la vérification en échec, puis « Renvoyer avec une note » dans Décisions.",
   "9a846ab3fcde34c3": "Pas encore vérifié",
   "fb07fdb9bde3d245": "Résultat précédent",
-  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
+  "9934be8a15d616f3": [["amount"], " (partiel)"],
+  "2c9a9539e606d4fd": "Aucun fil dans les environnements sélectionnés",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
+  "34cd7ecdba15034c": "Contexte compacté",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tokens)"
+  ],
+  "08e4f118ba567126": "En attente d’une nouvelle tentative",
+  "ddadb39f4b251309": [["count"], "+ fichiers"],
+  "cd87cdd348f8dc82": "Impossible de charger les tickets"
 }

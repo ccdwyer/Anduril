@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { FACTORY_PAIRING_PREFIX } from "../../persistence/AuthPairingLinks.ts";
+import { PairingGrantStore } from "../../auth/PairingGrantStore.ts";
 import { SessionStore } from "../../auth/SessionStore.ts";
 import {
   EnvironmentAuth,
@@ -296,6 +297,7 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
                 subject: FACTORY_PAIRING_PREFIX + NodeCrypto.randomBytes(16).toString("hex"),
                 scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
                 ttl: Duration.minutes(5),
+                insideTransaction: true,
               })
               .pipe(Effect.catchTags({ ManagedPolicyRefusedError: () => Effect.succeed(null) }));
             if (!pairing) return denied();
@@ -342,16 +344,19 @@ export const handleProjectInvitations = Effect.fn("ProjectInvitations.handle")(f
       WHERE project_id=${command.projectId} AND invite_id=${command.inviteId} AND accepted_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${now} RETURNING invite_id`;
           if (!changed.length) return unavailable();
           if (command.inviteId.startsWith(FACTORY_PAIRING_PREFIX)) {
-            const auth = yield* Effect.serviceOption(EnvironmentAuth);
-            if (Option.isNone(auth)) return yield* Effect.fail("pairing_auth_unavailable");
+            // EnvironmentAuth's revocations take a lock whose holders wait for this transaction.
+            const links = yield* Effect.serviceOption(PairingGrantStore);
+            const sessions = yield* Effect.serviceOption(SessionStore);
+            if (Option.isNone(links) || Option.isNone(sessions))
+              return yield* Effect.fail("pairing_auth_unavailable");
             const id = command.inviteId.slice(FACTORY_PAIRING_PREFIX.length);
-            if (!(yield* auth.value.revokePairingLink(id))) {
+            if (!(yield* links.value.revoke(id))) {
               const [pending] = yield* sql<{
                 session_id: string;
               }>`SELECT s.session_id FROM auth_sessions s
                 JOIN auth_pairing_links a ON a.subject=s.subject
                 WHERE a.id=${id} AND a.consumed_at IS NOT NULL AND s.revoked_at IS NULL`;
-              if (pending) yield* auth.value.revokeSession(AuthSessionId.make(pending.session_id));
+              if (pending) yield* sessions.value.revoke(AuthSessionId.make(pending.session_id));
             }
           }
           return respond({ revoked: true });
