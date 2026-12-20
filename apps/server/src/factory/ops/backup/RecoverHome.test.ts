@@ -689,6 +689,19 @@ it.effect(
       ]);
       git("update-ref", "refs/remotes/origin/main", "HEAD");
       assert.deepEqual(yield* warnings(), []);
+      git("checkout", "-q", "-b", "feature");
+      git("commit", "-q", "--allow-empty", "-m", "Local feature");
+      git("checkout", "-q", "main");
+      assert.deepEqual(yield* warnings(), [
+        { projectId: "p", title: "Shop", kind: "unpushed", count: 1 },
+      ]);
+      git("remote", "rename", "origin", "upstream");
+      assert.deepEqual(yield* warnings(), [
+        { projectId: "p", title: "Shop", kind: "unpushed", count: 1 },
+      ]);
+      git("update-ref", "refs/remotes/upstream/feature", "feature");
+      assert.deepEqual(yield* warnings(), []);
+      git("remote", "rename", "upstream", "origin");
       const saved = yield* recover("remote");
       git("remote", "set-url", "origin", "git@example.invalid:team/shop.git");
       assert.isUndefined(yield* Effect.promise(() => checkRepository(saved, repo)));

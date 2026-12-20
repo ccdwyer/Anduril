@@ -61,32 +61,28 @@ export function recordRepositories(db: NodeSqlite.DatabaseSync, config: Record<s
         })
           .toString()
           .trim();
+      const project = { projectId: String(row.project_id), title: String(row.title) };
+      try {
+        if (!read(["remote"])) {
+          warnings.push({ ...project, kind: "no_remote", count: 0 });
+        } else {
+          const count = Number(read(["rev-list", "--count", "--branches", "--not", "--remotes"]));
+          if (Number.isSafeInteger(count) && count > 0)
+            warnings.push({ ...project, kind: "unpushed", count });
+        }
+      } catch {
+        // A slow history walk must not prevent recording the checkout identity.
+      }
       let origin = "local";
       try {
         origin = digest(read(originArgs));
       } catch (error) {
         if (!(error instanceof Error && "status" in error && error.status === 1)) continue;
       }
-      const project = { projectId: String(row.project_id), title: String(row.title) };
-      if (origin === "local" && !read(["remote"]))
-        warnings.push({ ...project, kind: "no_remote", count: 0 });
       const ref =
         typeof baseBranch === "string" && baseBranch ? "refs/heads/" + baseBranch : "HEAD";
       const base = read(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
-      if (!commit.test(base)) continue;
-      config[key] = origin + "/" + base;
-      if (origin === "local") continue;
-      const branch = ref === "HEAD" ? read(["symbolic-ref", "--short", "HEAD"]) : baseBranch;
-      const tracking = "refs/remotes/origin/" + String(branch);
-      // A new branch may have no tracking ref yet. Exclude all known origin tips in that case.
-      const known = read(["for-each-ref", "--format=%(refname)", tracking])
-        .split("\n")
-        .includes(tracking);
-      const count = Number(
-        read(["rev-list", "--count", base, "--not", known ? tracking : "--remotes=origin"]),
-      );
-      if (Number.isSafeInteger(count) && count > 0)
-        warnings.push({ ...project, kind: "unpushed", count });
+      if (commit.test(base)) config[key] = origin + "/" + base;
     } catch {
       /* An offline checkout may still have a recorded build base. */
     }
