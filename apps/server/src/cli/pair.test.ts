@@ -32,6 +32,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
+import { acquireServeLock } from "../environment/ServeLock.ts";
 import { runCliWith } from "../binCli.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -479,7 +480,7 @@ describe("t3 pair", () => {
               }),
             });
 
-            const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+            const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(HostProcess.Platform, "linux"),
               Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
@@ -489,6 +490,15 @@ describe("t3 pair", () => {
               Effect.exit,
             );
 
+            const busy = yield* Effect.scoped(acquireServeLock(baseDir).pipe(Effect.andThen(pair)));
+            assert.isTrue(Exit.isFailure(busy));
+            if (Exit.isFailure(busy))
+              assert.include(
+                String(Cause.squash(busy.cause)),
+                "Another address setup is in progress",
+              );
+            assert.deepEqual(tailscaleCalls, []);
+            const exit = yield* pair;
             assert.deepEqual(
               tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
               [],

@@ -45,6 +45,7 @@ import {
   type RouteCheckInput,
   type RouteCheckOutcome,
 } from "./RegisterChecks";
+import { WorkerAddressSetup, type requestAddress } from "./WorkerAddressSetup";
 import { focusManualCopy, WorkerCopy } from "./WorkerCopy";
 import {
   isLocalCoordinator,
@@ -63,6 +64,7 @@ export interface WorkerAdminDrawerProps {
   readonly projectId?: ProjectId;
   readonly coordinatorUrl?: string | null;
   readonly workerPairCommand?: string | undefined;
+  readonly onSetupAddress?: typeof requestAddress;
   readonly onCheckAddress?: () => Promise<WorkerAddress>;
   readonly localWorkerScript?: string | undefined;
   readonly coordinatorOs?: ExecutionEnvironmentPlatformOs | undefined;
@@ -235,6 +237,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const [connection, setConnection] = useState<WorkerAddress | null>(null);
   const address = connection && typeof connection !== "string" ? connection.origin : undefined;
   const guided = loopback && !!props.workerPairCommand && !!props.onCheckAddress;
+  const browserSetup = guided && props.onSetupAddress && props.environmentId;
   const remote = guided && !onServer;
   const localOs = loopback && props.coordinatorOs;
   const [selectedOs, setOs] = useState<WorkerOs | null>(null);
@@ -735,7 +738,9 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         ? gt`Enrolling…`
         : needsManifest
           ? gt`Add preconfigured worker and copy command`
-          : gt`Copy setup command`}
+          : browserSetup && remote && distributed
+            ? gt`Add worker and copy command`
+            : gt`Copy setup command`}
     </Button>
   );
   const removalNote = (
@@ -926,7 +931,19 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                   <p className="text-muted-foreground">{gt`The setup command only saves credentials. Start your interactive agent with the private settings file shown in the terminal.`}</p>
                 )}
                 {guided && distributed ? (
-                  !onServer && (
+                  !onServer &&
+                  (browserSetup ? (
+                    <WorkerAddressSetup
+                      request={props.onSetupAddress!}
+                      check={props.onCheckAddress!}
+                      linux={localOs === "linux"}
+                      environmentId={browserSetup}
+                      connection={connection}
+                      setConnection={setConnection}
+                      disabled={mutationsDisabled}
+                      clearToken={clearToken}
+                    />
+                  ) : (
                     <div className="space-y-2 rounded-md border border-border bg-background p-3">
                       <h4 className="font-medium">{gt`Set up another computer`}</h4>
                       <p>{gt`Connect both computers to the same Tailscale network. Run this command in a terminal on this computer to give the server a private address that stays on after restarts.`}</p>
@@ -973,7 +990,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                         </p>
                       )}
                     </div>
-                  )
+                  ))
                 ) : loopback ? (
                   <p className="text-muted-foreground">
                     {gt`This command only works on the coordinator machine. To add another machine, open Factory over HTTPS.`}

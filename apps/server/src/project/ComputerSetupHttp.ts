@@ -17,7 +17,12 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config.ts";
-import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { workerServe } from "../factory/distributed/WorkerServe.ts";
+import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
+import {
+  INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  type AuthenticatedSession,
+} from "../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
 import {
   checkProjectBuildTool,
@@ -56,6 +61,23 @@ export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function*
   return { web, disabledBy, choice };
 });
 
+export const canManageWorkerAddress = Effect.fn("ComputerSetup.canManageWorkerAddress")(function* (
+  session: ProjectRoleSession,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+) {
+  return (
+    session.scopes.includes(AuthOrchestrationReadScope) &&
+    session.scopes.includes(AuthOrchestrationOperateScope) &&
+    session.scopes.includes(AuthFilesystemWriteScope) &&
+    session.scopes.includes(AuthTerminalOperateScope) &&
+    ((session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+      (yield* readOwnerTable()) !== "owned") ||
+      Option.getOrUndefined(
+        yield* resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none())),
+      )?.globalOperator === true)
+  );
+});
+
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -69,6 +91,11 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     cmd: ComputerSetupCommand,
     session: ProjectRoleSession,
   ) {
+    if (cmd.action === "worker-address") {
+      if (!(yield* canManageWorkerAddress(session, roles.resolveActor)))
+        return { error: "denied" } as const;
+      return yield* workerServe(cmd.operation);
+    }
     if (cmd.action === "install-git") {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
@@ -148,9 +175,11 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     );
     if (command.action === "check") return action;
     const key =
-      command.action === "install-git" || command.action === "install-browser"
-        ? "installer"
-        : "project:" + command.projectId;
+      command.action === "worker-address"
+        ? "worker-address"
+        : command.action === "install-git" || command.action === "install-browser"
+          ? "installer"
+          : "project:" + command.projectId;
     return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
       if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
       changing.add(key);
