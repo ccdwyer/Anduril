@@ -42,11 +42,23 @@ export const lastUpdate = (ticket: Ticket) =>
     ticket.item.updatedAtMs,
   );
 export const totalSpend = (tickets: Ticket[]) => {
-  const requests = new Map<string, number>();
+  const requests = new Map<string, NonNullable<Ticket["operation"]>>();
+  let incomplete = false;
   for (const { operation: op } of tickets) {
-    if (op?.requestId && op.spendUsd !== null) requests.set(op.requestId, op.spendUsd);
+    if (op?.requestId) requests.set(JSON.stringify([op.projectId, op.requestId]), op);
+    else incomplete = true;
   }
-  return requests.size ? [...requests.values()].reduce((sum, value) => sum + value, 0) : null;
+  let amount: number | null = null;
+  let estimated = false;
+  for (const op of requests.values()) {
+    if (op.spendIncludedIn && requests.has(JSON.stringify([op.projectId, op.spendIncludedIn])))
+      continue;
+    const value = op.spendUsd ?? op.spendAtLeastUsd;
+    if (op.spendUsd == null || op.pendingCharges) incomplete = true;
+    if (value != null) amount = (amount ?? 0) + value;
+    if (op.estimatedCharges) estimated = true;
+  }
+  return amount === null || (incomplete && !amount) ? null : { amount, incomplete, estimated };
 };
 
 export function openDecisionCount(tickets: Ticket[]) {

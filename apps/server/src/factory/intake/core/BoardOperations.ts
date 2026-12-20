@@ -3,6 +3,7 @@ import {
   WorkflowDefId,
   FactoryIntakeError,
   FactoryFeatureProgress,
+  type FactoryRequestId,
   type FactoryRunId,
   type FactoryProjectRole,
   type FactoryWorkItem,
@@ -43,9 +44,51 @@ import {
 // A lease older than this process may still belong to another live server. Never shorten it.
 const startedAtMs = Math.floor(performance.timeOrigin);
 const decodeProgress = Schema.decodeEffect(Schema.fromJsonString(FactoryFeatureProgress));
+const spendKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])),
+);
 const encodeIds = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
 );
+
+// Resolve the whole page together. Group receipts separately so multiple turns and
+// repeated references to a ticket revision cannot multiply a usage event.
+const featureCosts = (sql: SqlClient.SqlClient, requests: string) =>
+  sql<{
+    project: string;
+    parent: FactoryRequestId;
+    request: string;
+    amount: number | null;
+    estimates: number;
+    missing: number;
+  }>`
+    WITH visible(project,parent) AS (SELECT DISTINCT value->>0,value->>1 FROM json_each(${requests})),
+    children AS (
+      SELECT DISTINCT v.project,v.parent,c.request_id AS request
+      FROM factory_feature_children c JOIN visible v
+        ON v.project=c.project_id AND v.parent=c.parent_request_id
+    ), members AS (
+      SELECT project,parent,request FROM children
+      UNION SELECT project,parent,parent FROM children
+    ), receipts AS (
+      SELECT d.project_id,d.request_id,
+        SUM(d.pricing_source='tariff_estimate' AND d.cost_usd>0 AND d.debit_pending=0
+          AND d.settled_at_ms IS NOT NULL) AS estimates,
+        MAX(d.debit_pending=1 OR d.cost_usd IS NULL OR d.pricing_source='unknown'
+          OR d.settled_at_ms IS NULL) AS missing
+      FROM factory_dispatch_outbox d
+      WHERE EXISTS (SELECT 1 FROM members) AND d.input_digest IS NOT NULL
+        AND (d.project_id,d.request_id) IN (SELECT project,request FROM members)
+      GROUP BY d.project_id,d.request_id
+    )
+    SELECT m.project,m.parent,m.request,ROUND(SUM(e.cost_usd_delta),6) AS amount,
+      COALESCE(r.estimates,0) AS estimates,COALESCE(r.missing,0) AS missing
+    FROM members m LEFT JOIN factory_org_budget_events e
+      ON e.project_id=m.project AND e.request_id=m.request
+      AND e.scope_kind='request' AND e.event_kind='usage_recorded'
+    LEFT JOIN receipts r ON r.project_id=m.project AND r.request_id=m.request
+    GROUP BY m.project,m.parent,m.request
+  `;
 
 /**
  * One bounded projection for the visible work items, regardless of card count.
@@ -282,6 +325,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowDigest: string | null;
       workflowVersion: number | null;
       featureJson: string | null;
+      starterStatus: string | null;
       previousLease: number;
       correction: number | null;
       waitingForTickets: number | null;
@@ -297,7 +341,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
-      ${previousLease} AS previousLease,
+      s.status AS starterStatus, ${previousLease} AS previousLease,
       CASE WHEN json_valid(o.payload_json) THEN
         json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
         AND json_extract(o.payload_json,'$.reviewCorrection.version')>=2 END AS correction,
@@ -491,6 +535,27 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     LEFT JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
     WHERE (w.work_item_id,w.project_id) IN (SELECT value->>0,value->>1 FROM json_each(${ids}))
   `.pipe(Effect.mapError(storeError));
+  const totals = new Map<
+    string,
+    { amount: number | null; incomplete: boolean; estimates: number }
+  >();
+  const parents = new Map<string, FactoryRequestId>();
+  if (hasFeatures) {
+    const requests = rows.flatMap(({ projectId, requestId }) =>
+      requestId ? [[projectId, requestId] as const] : [],
+    );
+    const costs = yield* featureCosts(sql, encodeIds(requests)).pipe(Effect.mapError(storeError));
+    for (const cost of costs) {
+      const key = spendKey([cost.project, cost.parent]);
+      const total = totals.get(key) ?? { amount: null, incomplete: false, estimates: 0 };
+      const child = cost.request !== cost.parent;
+      if (child) parents.set(spendKey([cost.project, cost.request]), cost.parent);
+      if (cost.amount !== null) total.amount = (total.amount ?? 0) + cost.amount;
+      if (cost.missing || (child && cost.amount === null)) total.incomplete = true;
+      total.estimates += cost.estimates;
+      totals.set(key, total);
+    }
+  }
   // Only recorded refusals need a live workflow or budget lookup.
   return yield* Effect.forEach(
     rows,
@@ -498,6 +563,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       budgetRetryRun,
       undone,
       featureJson,
+      starterStatus,
       previousLease,
       correction,
       waitingForTickets,
@@ -506,6 +572,20 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowVersion,
       ...op
     }) {
+      const key = spendKey([op.projectId, op.requestId]);
+      const parentRequest = parents.get(key);
+      if (parentRequest) op.spendIncludedIn = parentRequest;
+      const total = totals.get(key);
+      if (total) {
+        const amount = total.amount === null ? null : Number(total.amount.toFixed(6));
+        op.spendUsd = total.incomplete ? null : amount;
+        if (total.incomplete && amount !== null && amount > 0) op.spendAtLeastUsd = amount;
+        op.estimatedCharges = total.estimates;
+      }
+      if (op.settlementRevision != null && op.intake === "dispatched") {
+        op.settlementMayStop =
+          starterStatus === null || starterStatus === "pending" || starterStatus === "running";
+      }
       if (previousLease) op.resuming = true;
       if (correction) op.revising = true;
       if (undone === 1) op.deliveryUndone = true;

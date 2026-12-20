@@ -237,6 +237,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   /** This server's worker is paused, so the build waits without spending attempts. */
   workerPaused: Schema.optionalKey(Schema.Literal(true)),
   settlementRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /** Settlement cancels the starter, which can outlive the interpreter or delivery. */
+  settlementMayStop: Schema.optionalKey(Schema.Boolean),
   /** Settled past its PR, open or merged, with workflow steps that reopen will not run again. */
   stepsLeftAfterPr: Schema.optionalKey(Schema.Literals(["review", "merged"])),
   /** A queued build held by its request's deferral; `untilMs` null waits for someone to resume. */
@@ -309,6 +311,9 @@ export const FactoryWorkItemOperation = Schema.Struct({
   /** The owner who published this rollback without its build check. */
   checkSkippedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spendUsd: Schema.NullOr(Schema.Number),
+  /** A partial total leaves spendUsd null for clients that cannot label a lower bound. */
+  spendAtLeastUsd: Schema.optionalKey(Schema.Number),
+  spendIncludedIn: Schema.optionalKey(FactoryRequestId),
   pendingCharges: Schema.optionalKey(NonNegativeInt),
   estimatedCharges: Schema.optionalKey(NonNegativeInt),
   capUsd: Schema.NullOr(Schema.Number),
