@@ -19,6 +19,7 @@ const allowed = (path: string) =>
     "/api/factory/invitations",
     "/api/factory/team-requests",
     "/api/factory/computer-setup",
+    "/api/factory/backup",
     "/api/factory/member-settings",
   ].includes(path);
 class FactoryTransportError extends Schema.TaggedError<FactoryTransportError>()(

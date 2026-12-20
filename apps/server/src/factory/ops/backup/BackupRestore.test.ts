@@ -5,10 +5,28 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import * as storage from "./BackupStorage.ts";
 import { sha256File } from "./BackupFiles.ts";
 import * as Tar from "tar";
-import { BackupId, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { fixture as recoveryFixture } from "./RecoveryFixture.ts";
+import { recoverHome } from "./RecoverHome.ts";
+import { mayBackUp } from "./BackupHttp.ts";
+import * as TestClock from "effect/testing/TestClock";
+import { backupSchedule, due, readPreferences, workerResult } from "./BackupSchedule.ts";
+import {
+  backupFolder,
+  latestBackup,
+  lockBackup,
+  savePrivate,
+  startStage,
+} from "./BackupStorage.ts";
+import {
+  AuthAdministrativeClientScopes,
+  BackupId,
+  FactoryRequestId,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
+import { assert, describe, it, vi } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -90,6 +108,343 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
     return { root, state, writer, keyFile, target, hash, patch, evidence, proof };
   });
 
+  it("accepts only exact worker tokens and respects platform directory permissions", () => {
+    assert.strictEqual(workerResult("log\r\nok\r\n"), "ok");
+    for (const output of ["ok extra", " ok", "ok\n\n", "ok\nunknown", "constructor", ""])
+      assert.strictEqual(workerResult(output), "failed");
+    const stat = NodeFS.statSync(NodeOS.tmpdir());
+    stat.mode |= 0o077;
+    assert.isTrue(storage.privateDirectory(stat, true));
+    assert.isFalse(storage.privateDirectory(stat, false));
+  });
+
+  it.effect("recovers a stopped child, transient contention and invalid restart state", () =>
+    Effect.gen(function* () {
+      const { root } = yield* fixture;
+      const folder = backupFolder(root);
+      NodeFS.mkdirSync(folder, { mode: 0o700 });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+      );
+      const file = storage.settingsFile(root);
+      const marker = NodePath.join(root, ".backup-stage");
+      const initial = readPreferences(root);
+      let result = "interrupted";
+      const run = yield* backupSchedule(root, true, () =>
+        Effect.sync(() => {
+          if (result === "interrupted") startStage(root, folder, true);
+          return result;
+        }),
+      );
+      const start = Effect.gen(function* () {
+        yield* run({ action: "start" });
+        yield* TestClock.adjust("1 second");
+        return readPreferences(root);
+      });
+      assert.include((yield* start).failure?.message ?? "", "stopped");
+      assert.deepEqual(NodeFS.readdirSync(folder), []);
+      result = "busy";
+      yield* run({ action: "alert" });
+      const prior = readPreferences(root);
+      assert.deepEqual(yield* start, prior);
+      assert.isNull(yield* run({ action: "alert" }));
+      const status = yield* run({ action: "status" });
+      assert.isTrue(!!status && "notice" in status && !!status.notice?.includes("Another backup"));
+      for (const problem of ["json", "replaced", "removed", "settings"]) {
+        savePrivate(file, { ...initial, running: true });
+        if (problem === "json") NodeFS.writeFileSync(marker, "{");
+        else if (problem === "settings") NodeFS.writeFileSync(file, "{");
+        else {
+          startStage(root, folder, true);
+          NodeFS.renameSync(folder, NodePath.join(root, problem));
+          if (problem === "replaced") NodeFS.mkdirSync(folder, { mode: 0o700 });
+        }
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(NodeFS.existsSync(marker));
+        const state = readPreferences(root);
+        assert.isFalse(state.running);
+        assert.isFalse(state.daily);
+        assert.include(state.failure?.message ?? "", "stopped");
+        if (problem === "settings") assert.strictEqual(NodeFS.readFileSync(file, "utf8"), "{");
+      }
+      result = "saved";
+      const saved = yield* start;
+      assert.isNull(saved.failure);
+      assert.include(saved.notice ?? "", "Older copies");
+      assert.isNull(yield* run({ action: "alert" }));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("runs six hours past due even with a stuck build", () =>
+    Effect.gen(function* () {
+      const { root, state, writer } = yield* fixture;
+      writer.exec(
+        "CREATE TABLE factory_candidate_jobs(status TEXT); CREATE TABLE factory_project_checks(status TEXT); INSERT INTO factory_candidate_jobs VALUES ('pending')",
+      );
+      savePrivate(storage.settingsFile(root), {
+        ...readPreferences(root),
+        daily: true,
+        attempted: 1,
+      });
+      yield* TestClock.setTime(30 * 3_600_000);
+      let runs = 0;
+      yield* Effect.gen(function* () {
+        yield* backupSchedule(root, true, () =>
+          Effect.sync(() => {
+            runs++;
+            return "ok";
+          }),
+        );
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(runs, 0);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(runs, 1);
+        assert.include(readPreferences(root).notice ?? "", "six hours");
+      }).pipe(
+        Effect.provide(
+          NodeSqliteClient.layer({ filename: NodePath.join(state, "statev2.sqlite") }),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "reads retention at commit, refuses a changed copy and preserves saved status on prune errors",
+    () =>
+      Effect.gen(function* () {
+        const { root } = yield* fixture;
+        const folder = backupFolder(root);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+        );
+        const first = yield* backupHome(root, 1);
+        const prefs = storage.settingsFile(root);
+        savePrivate(prefs, { ...readPreferences(root), keep: 3 });
+        const second = yield* backupHome(root, 1);
+        assert.isTrue(NodeFS.existsSync(first.file));
+        savePrivate(prefs, { ...readPreferences(root), keep: 1 });
+        const bad = NodePath.join(folder, "bkp-10-abcdef01.tar.gz");
+        NodeFS.copyFileSync(first.file, bad);
+        NodeFS.appendFileSync(bad, "damage");
+        assert.throws(() =>
+          storage.recordBackup(root, bad, 1, sha256File(first.file), [], false, false),
+        );
+        assert.strictEqual(latestBackup(root).latest?.file, second.file);
+        const list = NodePath.join(root, ".backup-files.json");
+        NodeFS.writeFileSync(
+          list,
+          NodeFS.readFileSync(list, "utf8").replace(sha256File(first.file), "wrong"),
+        );
+        const saved = yield* backupHome(root, 1);
+        assert.isTrue("pruneWarning" in saved && saved.pruneWarning);
+        assert.strictEqual(latestBackup(root).latest?.file, saved.file);
+        assert.isTrue(NodeFS.existsSync(first.file));
+        assert.isTrue(NodeFS.existsSync(second.file));
+      }),
+  );
+
+  it.effect("refuses changed evidence, checkpoints and snapshot frames", () =>
+    Effect.gen(function* () {
+      const { root, state, writer, evidence, patch, hash } = yield* fixture;
+      const frame = sha256Hex(Buffer.from("frame"));
+      writer.exec(
+        `CREATE TABLE factory_snapshots(frame_sha256 TEXT); INSERT INTO factory_snapshots VALUES ('${frame}')`,
+      );
+      const path = NodePath.join(state, "factory/snapshots", frame + ".png");
+      NodeFS.mkdirSync(NodePath.dirname(path));
+      NodeFS.writeFileSync(path, "frame");
+      for (const [file, digest] of [
+        [path, frame],
+        [evidence, hash],
+        [NodePath.join(state, "factory/checkpoints", patch + ".patch"), patch],
+      ] as const) {
+        const bytes = NodeFS.readFileSync(file);
+        NodeFS.appendFileSync(file, "changed");
+        assert.include((yield* Effect.flip(backupHome(root))).message, digest);
+        NodeFS.writeFileSync(file, bytes);
+      }
+    }),
+  );
+  it.effect("keeps automatic backups off in a recovered home", () =>
+    Effect.gen(function* () {
+      const { root, target } = yield* recoveryFixture;
+      const folder = backupFolder(root);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+      );
+      savePrivate(NodePath.join(root, ".backup-settings.json"), {
+        ...readPreferences(root),
+        daily: true,
+      });
+      const result = yield* backupHome(root, 7);
+      yield* restoreHome(result.file, target);
+      yield* recoverHome(target);
+      assert.isFalse(readPreferences(target).daily);
+      assert.isNull(latestBackup(target).latest);
+    }),
+  );
+
+  it.effect(
+    "defers missed days during checks, emits one alert and clears the failure only after success",
+    () =>
+      Effect.gen(function* () {
+        const { root, writer, state } = yield* fixture;
+        writer.exec(
+          "CREATE TABLE factory_candidate_jobs(status TEXT); CREATE TABLE factory_project_checks(status TEXT); INSERT INTO factory_project_checks VALUES ('running')",
+        );
+        savePrivate(NodePath.join(root, ".backup-settings.json"), {
+          ...readPreferences(root),
+          daily: true,
+          attempted: 4 * 86_400_000,
+        });
+        yield* TestClock.setTime(5 * 86_400_000);
+        let calls = 0;
+        yield* Effect.gen(function* () {
+          const run = yield* backupSchedule(root, true, () =>
+            Effect.sync(() => (++calls === 1 ? "space" : "ok")),
+          );
+          yield* TestClock.adjust("1 minute");
+          assert.strictEqual(calls, 0);
+          writer.exec("DELETE FROM factory_project_checks");
+          yield* TestClock.adjust("4 minutes");
+          assert.strictEqual(calls, 1);
+          assert.isNotNull(yield* run({ action: "alert" }));
+          assert.isNull(yield* run({ action: "alert" }));
+          assert.include(readPreferences(root).failure?.message ?? "", "Free space");
+          yield* run({ action: "daily", enabled: false });
+          yield* run({ action: "dismiss" });
+          assert.isTrue(readPreferences(root).dismissed);
+          assert.isFalse(readPreferences(root).daily);
+          yield* run({ action: "start" });
+          yield* TestClock.adjust("1 second");
+          assert.strictEqual(calls, 2);
+          assert.isNull(readPreferences(root).failure);
+        }).pipe(
+          Effect.provide(
+            NodeSqliteClient.layer({ filename: NodePath.join(state, "statev2.sqlite") }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("retries changing inputs and never publishes a mixed or low-space copy", () =>
+    Effect.gen(function* () {
+      const { root, state } = yield* fixture;
+      const folder = backupFolder(root);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+      );
+      const prior = yield* backupHome(root, 1);
+      const inspect = storage.inspectInputs;
+      const spy = vi.spyOn(storage, "inspectInputs");
+      try {
+        spy.mockImplementationOnce(() => ({ enough: false, versions: new Map() }));
+        assert.include((yield* Effect.flip(backupHome(root, 1))).message, "not enough space");
+        let calls = 0;
+        spy.mockImplementation((...args) => {
+          if (++calls % 2 === 0)
+            NodeFS.writeFileSync(
+              NodePath.join(state, "settings.json"),
+              JSON.stringify({ revision: calls }),
+            );
+          return inspect(...args);
+        });
+        assert.include((yield* Effect.flip(backupHome(root, 1))).message, "Files changed");
+        assert.strictEqual(calls, 6);
+        assert.deepEqual(NodeFS.readdirSync(folder).sort(), [
+          ".gitignore",
+          NodePath.basename(prior.file),
+        ]);
+        assert.strictEqual(latestBackup(root).latest?.file, prior.file);
+      } finally {
+        spy.mockRestore();
+      }
+    }),
+  );
+  it.effect("requires a full desktop operator even when a member can administer a project", () =>
+    Effect.gen(function* () {
+      const session = { subject: "member", scopes: AuthAdministrativeClientScopes };
+      const resolve = (globalOperator: boolean) => () =>
+        Effect.succeedSome({
+          actorId: SteeringAuthorId.make("member"),
+          displayName: "Member",
+          rolesByProject: {},
+          globalOperator,
+        });
+      assert.isFalse(yield* mayBackUp(session, "desktop", resolve(false)));
+      assert.isFalse(yield* mayBackUp(session, "mobile", resolve(true)));
+      assert.isFalse(yield* mayBackUp({ ...session, scopes: [] }, "desktop", resolve(true)));
+      assert.isTrue(yield* mayBackUp(session, "desktop", resolve(true)));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("shares a crash-safe lock with the CLI without locking the live database", () =>
+    Effect.gen(function* () {
+      const { root, writer } = yield* fixture;
+      const lock = lockBackup(root)!;
+      try {
+        writer.exec("INSERT INTO builds VALUES ('running')");
+        assert.include((yield* Effect.flip(backupHome(root))).message, "already running");
+        assert.include((yield* Effect.flip(backupHome(root, 1))).message, "already running");
+      } finally {
+        lock.close();
+      }
+      const folder = NodePath.join(root, "backups");
+      NodeFS.mkdirSync(folder, { mode: 0o700 });
+      const dir = startStage(root, folder, false);
+      NodeFS.writeFileSync(NodePath.join(dir, "partial"), "unfinished");
+      yield* backupHome(root);
+      assert.isFalse(NodeFS.existsSync(dir));
+    }),
+  );
+
+  it.effect("keeps only proven archives and leaves the schedule out of an offline copy", () =>
+    Effect.gen(function* () {
+      const { root, target, writer, state } = yield* fixture;
+      const folder = backupFolder(root);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+      );
+      const initial = readPreferences(root);
+      assert.isFalse(initial.daily);
+      const settings = { ...initial, daily: true, keep: 1 as const, attempted: 10 };
+      savePrivate(NodePath.join(root, ".backup-settings.json"), settings);
+      assert.isFalse(due(readPreferences(root), 86_400_009));
+      assert.isTrue(due(readPreferences(root), 86_400_010));
+      assert.isFalse(due({ ...settings, running: true }, 86_400_010));
+      writer.exec(`CREATE TABLE orchestration_v2_projection_messages(payload_json TEXT);
+    INSERT INTO orchestration_v2_projection_messages VALUES ('{"attachments":[{"id":"chat","type":"image"}]}');`);
+      yield* Effect.flip(backupHome(root, 1));
+      assert.isNull(latestBackup(root).latest);
+      NodeFS.mkdirSync(NodePath.join(state, "attachments"));
+      NodeFS.writeFileSync(NodePath.join(state, "attachments/chat.png"), "private");
+      const make = Effect.gen(function* () {
+        const { file } = yield* backupHome(root, 1);
+        return file;
+      });
+      const first = yield* make;
+      assert.strictEqual(NodeFS.statSync(folder).mode & 0o777, 0o700);
+      const other = NodePath.join(folder, "bkp-42-aaaaaaaa.tar.gz");
+      NodeFS.writeFileSync(other, "mine");
+      const second = yield* make;
+      assert.isFalse(NodeFS.existsSync(first));
+      assert.isTrue(NodeFS.existsSync(other));
+      assert.strictEqual(latestBackup(root).latest?.file, second);
+      yield* restoreHome(second, target);
+      assert.deepEqual(readPreferences(target), initial);
+      assert.isNull(latestBackup(target).latest);
+      NodeFS.writeFileSync(second, "replacement");
+      assert.isTrue(latestBackup(root).missing);
+      yield* make;
+      assert.strictEqual(NodeFS.readFileSync(second, "utf8"), "replacement");
+      NodeFS.unlinkSync(NodePath.join(root, ".backup-files.json"));
+      assert.isTrue(latestBackup(root).missing);
+      assert.isNull(latestBackup(root).latest);
+      const before = NodeFS.readdirSync(folder);
+      yield* make;
+      assert.isTrue(before.every((name) => NodeFS.existsSync(NodePath.join(folder, name))));
+    }),
+  );
   it.effect("hashes multiple chunks and a short final chunk without reading the entire file", () =>
     Effect.gen(function* () {
       const { evidence } = yield* fixture;

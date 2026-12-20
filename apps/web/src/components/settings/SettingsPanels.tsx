@@ -137,6 +137,7 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+import { BackupSettings } from "./BackupSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -2660,6 +2661,9 @@ export function MaintenanceSettingsPanel() {
         />
       </SettingsSection>
 
+      {isEnvironmentScope ? (
+        <BackupSettings key={environmentId} environmentId={environmentId} />
+      ) : null}
       <StorageCleanupSections />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>

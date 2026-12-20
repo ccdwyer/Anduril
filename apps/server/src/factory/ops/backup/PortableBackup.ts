@@ -7,6 +7,7 @@ import { recordRepositories } from "./RepositoryIdentity.ts";
 import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { hasTable, newerLedger, supportedLedgers } from "./BackupCompatibility.ts";
 import { attachmentName, referencedAttachments } from "./BackupAttachments.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -19,6 +20,15 @@ import packageJson from "../../../../package.json" with { type: "json" };
 import { makeEncryptedFileSecretBackend } from "../../org/credentials/CredentialVaultManager.ts";
 import * as Creator from "./BackupBundleCreator.ts";
 import * as Restore from "./RestoreVerifier.ts";
+import {
+  backupFolder,
+  cleanStage,
+  inspectInputs,
+  lockBackup,
+  privateDirectory,
+  recordBackup,
+  startStage,
+} from "./BackupStorage.ts";
 import { storagePath } from "./StoragePath.ts";
 
 export const accessTables = [
@@ -172,18 +182,15 @@ export const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: s
   return manifest;
 }, Effect.provide(Restore.layer));
 
-function privateFolder(base: string, dbPath: string) {
+function privateFolder(base: string, dbPath: string, managed: boolean, windows: boolean) {
   if (!NodeFS.statSync(dbPath, { throwIfNoEntry: false })?.isFile())
     throw new BackupError({
       message: `No database found at ${dbPath}. Check --base-dir and try again.`,
     });
   const parent = NodeFS.realpathSync(base);
-  const folder = NodePath.join(parent, "backups");
-  const disk = NodeFS.statfsSync(parent);
-  if (disk.bavail * disk.bsize < NodeFS.statSync(dbPath).size * 2)
-    throw new BackupError({
-      message: "Free at least twice the database size for a temporary copy and the archive.",
-    });
+  const folder = managed ? backupFolder(base) : NodePath.join(parent, "backups");
+  const disk = NodeFS.statfsSync(NodePath.dirname(folder));
+  if (disk.bavail * disk.bsize < NodeFS.statSync(dbPath).size * 2) throw noSpace;
   const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
   try {
     for (const row of db.prepare("SELECT workspace_root FROM projection_projects").iterate()) {
@@ -206,7 +213,7 @@ function privateFolder(base: string, dbPath: string) {
   }
   if (!NodeFS.existsSync(folder)) NodeFS.mkdirSync(folder, { mode: 0o700 });
   const stat = NodeFS.lstatSync(folder);
-  if (!stat.isDirectory() || (stat.mode & 0o077) !== 0)
+  if (!privateDirectory(stat, windows))
     throw new BackupError({
       message: `The backups folder must be private. Restrict access to ${folder} to your account.`,
     });
@@ -217,12 +224,31 @@ function privateFolder(base: string, dbPath: string) {
   return folder;
 }
 
-export const backupHome = Effect.fn("PortableBackup.backupHome")(
-  function* (base: string) {
+export const changed = new BackupError({
+  message: "Files changed during the backup. Wait for changes to finish and try again.",
+});
+export const busy = new BackupError({
+  message: "A backup is already running. Wait for it to finish.",
+});
+export const noSpace = new BackupError({
+  message: "There is not enough space. Free space on the server and try again.",
+});
+const snapshot = Effect.fn("PortableBackup.snapshot")(
+  function* (base: string, managed: boolean) {
     const state = NodePath.join(base, "userdata");
     const dbPath = NodePath.join(state, "statev2.sqlite");
-    const parent = yield* attempt(() => privateFolder(base, dbPath), storageError);
-    const tmp = yield* stage(parent);
+    const windows = yield* HostProcess.isWindows;
+    const parent = yield* attempt(
+      () => privateFolder(base, dbPath, managed, windows),
+      storageError,
+    );
+    const inspect = () => inspectInputs(state, [...files, vault], parent);
+    const before = yield* attempt(inspect, storageError);
+    if (!before.enough) return yield* noSpace;
+    const tmp = yield* Effect.acquireRelease(
+      attempt(() => startStage(base, parent, managed), storageError),
+      () => Effect.sync(() => cleanStage(base)),
+    );
     const dir = NodePath.join(tmp, "bundle");
     const repositoryWarnings: ReturnType<typeof recordRepositories> = [];
     const config: Record<string, string> = { version: packageJson.version, format: "offline-1" };
@@ -282,6 +308,14 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
       for (const name of saved)
         NodeFS.renameSync(NodePath.join(tmp, name), NodePath.join(dir, name));
     });
+    const after = yield* attempt(inspect, storageError);
+    if (
+      before.versions.size !== after.versions.size ||
+      [...before.versions].some(([path, version]) => after.versions.get(path) !== version)
+    )
+      return yield* changed;
+    if (managed && Object.keys(config).some((key) => key.startsWith("missing:")))
+      return yield* incomplete;
     yield* checkHome(dir);
     return yield* Effect.tryPromise({
       try: async () => {
@@ -307,9 +341,12 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
           ],
         );
         const output = NodePath.join(parent, manifest.backupId + ".tar.gz");
+        const digest = managed ? sha256File(file) : "";
+        if (managed) await Tar.list({ file, strict: true, gzip: true });
         NodeFS.linkSync(file, output);
         return {
           file: output,
+          digest,
           repositoryWarnings,
           externalQueue: config.queue === "external",
           missingAttachments: Object.keys(config).filter((key) => key.startsWith("missing:"))
@@ -322,6 +359,40 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
   Effect.provide(Creator.layer),
   Effect.scoped,
 );
+
+export const backupHome = Effect.fn("PortableBackup.backupHome")(function* (
+  base: string,
+  keep?: number,
+) {
+  const managed = keep !== undefined;
+  if (!NodeFS.existsSync(base)) return yield* snapshot(base, managed);
+  const lock = yield* Effect.acquireRelease(
+    attempt(() => lockBackup(base), storageError),
+    (db) => Effect.sync(() => db?.close()),
+  );
+  if (!lock) return yield* busy;
+  const result = yield* snapshot(base, managed).pipe(
+    Effect.retry({ times: 2, while: (error) => error === changed }),
+  );
+  if (keep !== undefined) {
+    const windows = yield* HostProcess.isWindows;
+    const pruneWarning = yield* attempt(
+      () =>
+        recordBackup(
+          base,
+          result.file,
+          keep,
+          result.digest,
+          result.repositoryWarnings.map(({ title }) => title),
+          result.externalQueue,
+          windows,
+        ),
+      storageError,
+    );
+    return { ...result, pruneWarning };
+  }
+  return { ...result, pruneWarning: false };
+}, Effect.scoped);
 
 export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (
   file: string,

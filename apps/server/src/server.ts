@@ -1030,6 +1030,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerHttp.layerFactoryMemberRoutes,
       ServerHttp.layerOwnerRecovery,
       ServerHttp.layerComputerSetupRoute,
+      ServerHttp.layerBackupRoute,
       ServerHttp.layerTeamRequestsRoute.pipe(
         Layer.provide(TeamRequests.layer),
         Layer.provide(WorkflowAgentThreads.layer),
