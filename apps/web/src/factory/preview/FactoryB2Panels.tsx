@@ -1320,7 +1320,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           building={building}
           progress={progress}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
-          approvalAccessKnown={permissions !== null && !actor.isPending && !projectAccess.isPending}
+          approvalAccess={
+            actor.error || projectAccess.error
+              ? "failed"
+              : permissions === null
+                ? "loading"
+                : "ready"
+          }
           canDeliverFor={(role) =>
             operateAllowed &&
             permissions?.deliverPr === "allowed" &&

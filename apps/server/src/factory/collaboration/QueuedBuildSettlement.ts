@@ -120,15 +120,13 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
     item.dispatchedRunId === null &&
     item.workflowRunId === null &&
     item.runId === null;
-  if (cmd.action === "settle") {
-    if (cmd.expectedStarted !== undefined && cmd.expectedStarted === untouched) return 409;
-    // Older clients cannot confirm that they saw the stop warning.
-    if (live(item.runStatus) && cmd.expectedStarted !== true) return 409;
-  }
   // A claim with no run yet is a start in flight: its run would escape the settlement.
   if (item.status === "claimed" && item.runId === null) return 409;
+  const stopsRun = cmd.action === "settle" && live(item.runStatus);
+  // Older clients cannot confirm that they saw the stop warning.
+  if (stopsRun && cmd.expectedStarted !== true) return 409;
   const starter = yield* Effect.serviceOption(WorkflowStarterPort);
-  if (cmd.action === "settle" && live(item.runStatus) && Option.isNone(starter)) return 503;
+  if (stopsRun && Option.isNone(starter)) return 503;
   const requeue = cmd.action === "reopen" && !untouched && !item.deliveredOrOpen;
   if (
     cmd.action === "reopen" &&
@@ -140,7 +138,7 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
     INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms,mutation_id,reason)
     VALUES (${item.outboxId},${cmd.revision + 1},${cmd.action},${actor},${nowMs},
       ${cmd.mutationId ?? null},${cmd.reason ?? null})`;
-  if (cmd.action === "settle" && live(item.runStatus) && item.runId && Option.isSome(starter)) {
+  if (stopsRun && item.runId && Option.isSome(starter)) {
     yield* starter.value
       .cancelRun(FactoryRunId.make(item.runId), cmd.reason ?? "Settled by a project owner.")
       .pipe(Effect.orDie);

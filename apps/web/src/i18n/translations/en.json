@@ -26083,6 +26083,7 @@
   "2a84586a41d145c7": "Waiting for a project approver to approve this build.",
   "0f8d023131783c19": "This build was approved at a step that does not need a gate approver or the owner, so it cannot merge. Publish a workflow version whose step after the build needs one of them, then run it again.",
   "5225375680589346": "Approve this build in Decisions before merging.",
+  "aab8ebe5bb9eb4fc": "Could not check approval access. Refresh to try again.",
   "35e80ea8babfe252": "Approved. Ask a project approver to add it to your project.",
   "073ca7e94960f628": "Refresh the project to check whether the build was added.",
   "9d34ba5e880a8446": "The merge receipt does not match this build. Refresh and reconcile the pull request.",

@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   canOpen: true,
   canMerge: true,
   access: "ready",
+  refreshAccess: vi.fn(),
   canRevert: true,
   canSteer: false,
   judged: false,
@@ -163,12 +164,12 @@ vi.mock(import("../evidence/evidenceRpc"), async (original) => {
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((query: unknown) => {
-    if (query === "permissions" && state.access !== "ready")
+    if (query === "permissions" && (state.access === "loading" || state.access === "failed"))
       return {
         data: null,
         isPending: state.access === "loading",
         error: state.access === "failed" ? "Unavailable" : null,
-        refresh: state.refresh,
+        refresh: state.refreshAccess,
       };
     if (query === "manifest" && (state.status === "denied" || state.status === "unavailable")) {
       return {
@@ -449,7 +450,13 @@ vi.mock(import("../../state/query"), async (original) => ({
                   }
                 : null;
     const error = query === "preview-list" && state.previewReadFailed ? "Unavailable" : null;
-    return { data, error, failure: null, refresh: state.refresh };
+    return {
+      data,
+      error,
+      failure: null,
+      refresh: state.refresh,
+      isPending: state.access === "refreshing" && (query === "permissions" || query === "whoami"),
+    };
   }) as never,
 }));
 const env = EnvironmentId.make("env:factory");
@@ -572,6 +579,22 @@ describe("Candidate review from chat", () => {
       expect(state.rerun).not.toHaveBeenCalled();
     },
   );
+  it("keeps the focused approval button during an access refresh", async () => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const approve = screen.getByRole("button", { name: /Approve this build in Decisions/ });
+    const button = approve.element();
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Missing approval button");
+    button.focus();
+    state.access = "refreshing";
+    await screen.rerender(reviewSlot("checking"));
+    expect(approve.query()).toBe(button);
+    await expect.element(approve).toBeEnabled();
+    await expect.element(approve).toHaveFocus();
+  });
   it.each(["ready", "loading", "failed"])(
     "guides a developer with %s approval access",
     async (access) => {
@@ -586,6 +609,15 @@ describe("Candidate review from chat", () => {
       expect(screen.container.textContent?.includes("Waiting for a project approver")).toBe(
         access === "ready",
       );
+      if (access === "loading")
+        expect(screen.container.textContent).toContain("Checking permissions…");
+      if (access === "failed") {
+        expect(screen.container.textContent).toContain(
+          "Could not check approval access. Refresh to try again.",
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+        expect(state.refreshAccess).toHaveBeenCalledOnce();
+      }
     },
   );
   it("names the owner for an owner-only local decision", async () => {

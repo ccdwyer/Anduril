@@ -26529,6 +26529,7 @@
   "2a84586a41d145c7": "Warten auf die Freigabe dieses Builds durch eine freigabeberechtigte Person im Projekt.",
   "0f8d023131783c19": "Dieser Build wurde in einem Schritt genehmigt, der weder eine genehmigende Person für Gates noch den Projektinhaber erfordert, und kann deshalb nicht gemergt werden. Veröffentliche eine Workflow-Version, deren Schritt nach dem Build eine dieser Rollen erfordert, und führe sie erneut aus.",
   "5225375680589346": "Genehmige diesen Build unter „Entscheidungen“, bevor du mergst.",
+  "aab8ebe5bb9eb4fc": "Die Freigabeberechtigung konnte nicht geprüft werden. Aktualisiere die Ansicht, um es erneut zu versuchen.",
   "35e80ea8babfe252": "Genehmigt. Bitte eine Person mit Freigaberechten, den Build zu deinem Projekt hinzuzufügen.",
   "073ca7e94960f628": "Aktualisiere das Projekt, um zu prüfen, ob der Build hinzugefügt wurde.",
   "9d34ba5e880a8446": "Die Merge-Bestätigung passt nicht zu diesem Build. Aktualisiere die Ansicht und gleiche den Pull Request ab.",

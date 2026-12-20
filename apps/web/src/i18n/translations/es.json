@@ -26496,6 +26496,7 @@
   "2a84586a41d145c7": "En espera de que una persona autorizada del proyecto apruebe esta compilación.",
   "0f8d023131783c19": "Esta compilación se aprobó en un paso que no requiere un aprobador de puertas ni al propietario, así que no se puede fusionar. Publica una versión del flujo de trabajo cuyo paso posterior a la compilación requiera uno de ellos y vuelve a ejecutarla.",
   "5225375680589346": "Aprueba esta compilación en Decisiones antes de fusionar.",
+  "aab8ebe5bb9eb4fc": "No se pudo comprobar si tienes permiso para aprobar. Actualiza para volver a intentarlo.",
   "35e80ea8babfe252": "Aprobado. Pide a alguien con permiso para aprobar cambios que lo añada a tu proyecto.",
   "073ca7e94960f628": "Actualiza el proyecto para comprobar si se añadió la compilación.",
   "9d34ba5e880a8446": "El recibo de fusión no corresponde a esta compilación. Actualiza y concilia la pull request.",

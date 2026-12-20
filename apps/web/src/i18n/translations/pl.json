@@ -28138,6 +28138,7 @@
   "2a84586a41d145c7": "Oczekiwanie na zatwierdzenie tej kompilacji przez osobę zatwierdzającą w projekcie.",
   "0f8d023131783c19": "Ta kompilacja została zatwierdzona na etapie, który nie wymaga osoby zatwierdzającej bramkę ani właściciela, więc nie można jej scalić. Opublikuj wersję przepływu pracy, której etap po kompilacji wymaga jednej z tych ról, a potem uruchom ją ponownie.",
   "5225375680589346": "Przed scaleniem zatwierdź tę kompilację w Decyzjach.",
+  "aab8ebe5bb9eb4fc": "Nie udało się sprawdzić uprawnień do zatwierdzania. Odśwież, aby spróbować ponownie.",
   "35e80ea8babfe252": "Zatwierdzono. Poproś osobę zatwierdzającą zmiany w projekcie o dodanie tej wersji.",
   "073ca7e94960f628": "Odśwież projekt, aby sprawdzić, czy dodano wersję.",
   "9d34ba5e880a8446": "Potwierdzenie scalenia nie pasuje do tej kompilacji. Odśwież i uzgodnij pull request.",

@@ -26567,6 +26567,7 @@
   "2a84586a41d145c7": "En attente de l’approbation de cette compilation par un approbateur du projet.",
   "0f8d023131783c19": "Ce build a été approuvé à une étape qui n’exige ni un approbateur de porte ni le propriétaire, il ne peut donc pas être fusionné. Publiez une version du workflow dont l’étape après le build exige l’un d’eux, puis relancez-la.",
   "5225375680589346": "Approuvez ce build dans Décisions avant de fusionner.",
+  "aab8ebe5bb9eb4fc": "Impossible de vérifier vos droits d’approbation. Actualisez pour réessayer.",
   "35e80ea8babfe252": "Approuvé. Demandez à une personne habilitée à approuver les modifications de l’ajouter à votre projet.",
   "073ca7e94960f628": "Actualisez le projet pour vérifier si la version a été ajoutée.",
   "9d34ba5e880a8446": "Le reçu de fusion ne correspond pas à ce build. Actualisez et rapprochez la pull request.",

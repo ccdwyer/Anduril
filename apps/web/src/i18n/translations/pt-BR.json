@@ -26504,6 +26504,7 @@
   "2a84586a41d145c7": "Aguardando a aprovação desta compilação por um aprovador do projeto.",
   "0f8d023131783c19": "Este build foi aprovado em uma etapa que não exige um aprovador de gate nem o proprietário, então não pode ser mesclado. Publique uma versão do workflow cuja etapa após o build exija um deles e execute-a novamente.",
   "5225375680589346": "Aprove este build em Decisões antes de fazer o merge.",
+  "aab8ebe5bb9eb4fc": "Não foi possível verificar sua permissão para aprovar. Atualize para tentar novamente.",
   "35e80ea8babfe252": "Aprovado. Peça a alguém com permissão para aprovar alterações que adicione esta versão ao seu projeto.",
   "073ca7e94960f628": "Atualize o projeto para verificar se a versão foi adicionada.",
   "9d34ba5e880a8446": "O recibo de merge não corresponde a este build. Atualize e reconcilie o pull request.",

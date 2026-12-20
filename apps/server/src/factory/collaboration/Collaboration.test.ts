@@ -614,6 +614,27 @@ it.effect("settles an unclaimed manual build and reopens the same queue entry on
     ]);
     expect(yield* change({ ...settle, revision: 4 })).toBe(409);
     expect(yield* claim).toEqual([]);
+
+    for (const state of ["new", "retry", "finished", "quarantined"]) {
+      if (state === "quarantined")
+        yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+          VALUES(18,${projectId},${requestId},3)`;
+      for (const binding of [{ expectedStarted: false }, {}]) {
+        const id = state + ("expectedStarted" in binding ? "-board" : "-legacy");
+        yield* enqueue(id, requestId);
+        if (state !== "new")
+          yield* sql`UPDATE factory_intake_outbox SET attempts=1, last_error='Previous attempt failed'
+            WHERE outbox_id=${id}`;
+        if (state === "finished") {
+          yield* sql`UPDATE factory_intake_outbox SET status='dispatched', dispatched_run_id=${id}
+            WHERE outbox_id=${id}`;
+          yield* sql`INSERT INTO factory_workflow_starter_runs
+            (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+            VALUES (${id},'build',1,${id},${projectId},'completed',1)`;
+        }
+        expect(yield* change({ ...settle, ...binding, workItemId: id }), id).toBe(204);
+      }
+    }
   }).pipe(
     Effect.provide(
       Layer.mergeAll(db, roles, access, setup, IntakeStore.layer.pipe(Layer.provide(db))),

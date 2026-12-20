@@ -1091,6 +1091,11 @@ describe("Factory operations board", () => {
         .toBeVisible();
       expect(ticket.element().textContent).not.toContain("Settling stops");
       expect(ticket.element().textContent).toContain("reminders");
+      http.mockReset().mockResolvedValueOnce(new Response(null, { status: 204 }));
+      await userEvent.click(ticket.getByRole("button", { name: "Mark as settled" }));
+      expect(JSON.parse(String(http.mock.calls[0]?.[2]?.body))).toMatchObject({
+        expectedStarted: false,
+      });
     } finally {
       state.only = null;
       state.queued = null;

@@ -26256,6 +26256,7 @@
   "2a84586a41d145c7": "Väntar på att en godkännare i projektet ska godkänna bygget.",
   "0f8d023131783c19": "Det här bygget godkändes i ett steg som varken kräver en grindgodkännare eller ägaren, så det kan inte mergas. Publicera en arbetsflödesversion vars steg efter bygget kräver någon av dem och kör den igen.",
   "5225375680589346": "Godkänn det här bygget i Beslut innan du mergar.",
+  "aab8ebe5bb9eb4fc": "Det gick inte att kontrollera din behörighet att godkänna. Uppdatera för att försöka igen.",
   "35e80ea8babfe252": "Godkänd. Be någon som får godkänna ändringar att lägga till den i ditt projekt.",
   "073ca7e94960f628": "Uppdatera projektet för att se om bygget har lagts till.",
   "9d34ba5e880a8446": "Merge-kvittot matchar inte det här bygget. Uppdatera och stäm av pull requesten.",
