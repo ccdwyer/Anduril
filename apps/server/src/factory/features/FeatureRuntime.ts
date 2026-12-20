@@ -406,11 +406,24 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
   );
 });
 
-export const reconcileFeatures = Effect.fn("FeatureRuntime.reconcile")(function* () {
+export const featureRunsToReconcile = Effect.fn("FeatureRuntime.runsToReconcile")(function* (
+  ticketIds?: ReadonlyArray<string>,
+) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<Run>`SELECT f.*,s.status FROM factory_feature_runs f
+  const owners = ticketIds
+    ? sql`AND f.feature_id IN (SELECT feature_id FROM factory_feature_children WHERE request_id IN ${sql.in(ticketIds)})`
+    : sql``;
+  return yield* sql<Run>`SELECT f.*,s.status FROM factory_feature_runs f
     JOIN factory_workflow_starter_runs s ON s.run_id=f.active_run_id
-    WHERE (f.retired=0 AND f.restart_key IS NULL) OR (f.retired=1 AND EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding'))`;
+    WHERE ((f.retired=0 AND f.restart_key IS NULL) OR (f.retired=1 AND EXISTS (SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status='superseding')))
+    ${owners}`;
+});
+
+export const reconcileFeatures = Effect.fn("FeatureRuntime.reconcile")(function* (
+  ticketIds?: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* featureRunsToReconcile(ticketIds);
   for (const row of rows)
     yield* advance(row).pipe(
       Effect.catchCause((cause) =>

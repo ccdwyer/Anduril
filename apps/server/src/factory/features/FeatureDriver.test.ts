@@ -24,7 +24,7 @@ it.effect("re-checks waiting children on every tick, and a failed tick does not 
           ? Effect.fail(new FeatureSchedulerError({ reason: "store", message: "locked" }))
           : Effect.succeed([]);
       });
-    const fiber = yield* Effect.forkChild(driveFeatures({ reconcile }));
+    const fiber = yield* Effect.forkChild(driveFeatures({ reconcile, commits: Stream.empty }));
     yield* Effect.yieldNow;
     assert.strictEqual(calls, 1);
     yield* TestClock.adjust(FEATURE_DRIVER_INTERVAL_MS);
@@ -114,4 +114,33 @@ it.effect("notifies the parent only when its current ticket progress changes", (
     yield* coordinator.notifyStatusChange(FactoryRequestId.make("end"));
     assert.deepStrictEqual(yield* Fiber.join(seen), ["parent", "parent"]);
   }).pipe(Effect.provide(FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+
+it.effect(
+  "coalesces ticket commits before the next sweep and keeps sweeping after a failed wake",
+  () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const calls: Array<ReadonlyArray<string> | undefined> = [];
+      const reconcile = (ids?: ReadonlyArray<string>) =>
+        Effect.suspend(() => {
+          calls.push(ids);
+          return calls.length === 2 ? Effect.fail("locked") : Effect.void;
+        });
+      const fiber = yield* Effect.forkChild(
+        driveFeatures({ reconcile, commits: coordinator.subscribeCommits }),
+      );
+      yield* TestClock.adjust(0);
+      const notify = (id: string) => coordinator.notifyStatusChange(FactoryRequestId.make(id));
+      yield* notify("parent");
+      yield* notify("freq:a");
+      yield* notify("freq:a");
+      yield* notify("freq:b");
+      yield* TestClock.adjust(500);
+      assert.deepStrictEqual(calls, [undefined, ["freq:a", "freq:b"]]);
+      yield* notify("freq:c");
+      yield* TestClock.adjust(FEATURE_DRIVER_INTERVAL_MS);
+      assert.deepStrictEqual(calls, [undefined, ["freq:a", "freq:b"], ["freq:c"], undefined]);
+      yield* Fiber.interrupt(fiber);
+    }).pipe(Effect.provide(FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
 );
