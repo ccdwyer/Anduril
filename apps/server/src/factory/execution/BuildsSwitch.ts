@@ -175,9 +175,9 @@ export const buildsOffMessage = (reason: BuildsOffReason): string => {
     case "unreadable":
       return `Builds are off because the server setting ${SETTING} could not be read, so nothing was run.`;
     case "server_not_allowed":
-      return "Builds are not allowed on this server yet, so nothing was run. A server administrator can allow them under Board → Project setup → Builds switched on.";
+      return "Builds are not allowed on this server yet, so nothing was run. A server administrator can allow them under Board → Project setup → Build switch.";
     case "project_off":
-      return "Builds are switched off for this project, so nothing was run. A project owner can switch them on under Board → Project setup → Builds switched on.";
+      return "Builds are switched off for this project, so nothing was run. A project owner can switch them on under Board → Project setup → Build switch.";
     case "unchecked":
       return "Builds are off because this project's builds switch could not be checked, so nothing was run.";
   }
