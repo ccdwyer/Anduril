@@ -28024,6 +28024,16 @@
     ", puis relancez la compilation de ce ticket. Vous pouvez aussi arrêter la fonctionnalité et la soumettre à nouveau."
   ],
   "9ade5ca8c034adcd": "Échec de la compilation. Recompilez ce ticket.",
+  "9b5131a2cc86e7a6": [
+    "La compilation de « ",
+    ["title"],
+    " » est en cours dans ce projet. Cette demande démarrera automatiquement à son tour."
+  ],
+  "399292e7ad9d3235": [
+    "Cet ordinateur exécute déjà ",
+    ["count"],
+    " compilations. Cette demande démarrera automatiquement à son tour."
+  ],
   "ef97f2ef7d614864": "Recompiler le ticket",
   "9634654c2b2f5c02": "Note pour l’agent de compilation (facultatif)",
   "4fab293610df0de3": "Ce ticket et ceux qui en dépendent seront recompilés. Des frais peuvent s’appliquer.",

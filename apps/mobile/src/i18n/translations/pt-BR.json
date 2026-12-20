@@ -8177,6 +8177,16 @@
     ]
   ],
   "f5655e9e3559a718": "Trabalhando",
+  "9b5131a2cc86e7a6": [
+    "A compilação de “",
+    ["title"],
+    "” está em andamento neste projeto. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
+  "399292e7ad9d3235": [
+    "Este computador já está executando ",
+    ["count"],
+    " compilações. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
   "5fd3e9d8430ef53c": "Na fila",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",

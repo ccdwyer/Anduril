@@ -54,6 +54,14 @@ export function requestStatusText(status: RequestStatus, m: MessageResolver): st
     case "running":
       return m(msg("Working"));
     case "queued":
+      if (status.wait && "building" in status.wait)
+        return m(
+          msg`“${{ title: status.wait.building }}” is building in this project. This waits its turn and starts automatically.`,
+        );
+      if (status.wait)
+        return m(
+          msg`This computer is already running ${{ count: status.wait.running }} builds. This waits its turn and starts automatically.`,
+        );
       return m(msg("Queued"));
     case "done":
       return m(msg("Done"));
@@ -263,6 +271,7 @@ function InboxList(props: {
               icon={GROUP_ICON[group]}
               title={row.title}
               subtitle={requestStatusText(row.status, m)}
+              subtitleLines={row.status.kind === "queued" ? 0 : 2}
               chevron
               onPress={() => open(row)}
             />

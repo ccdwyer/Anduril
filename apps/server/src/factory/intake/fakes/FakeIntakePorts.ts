@@ -321,7 +321,8 @@ export const makeFakeIntakeStore = (options?: {
         const claimed: Array<IntakeOutboxRow> = [];
         for (const row of state.outboxById.values()) {
           if (claimed.length >= limit) break;
-          if (row.status !== "pending") continue;
+          if (row.status !== "pending" || claimOptions?.activeProjects?.has(row.projectId))
+            continue;
           const next: IntakeOutboxRow = {
             ...row,
             status: "claimed",

@@ -88,6 +88,7 @@ export interface IntakeOutboxRow {
 }
 
 export interface ClaimPendingOutboxOptions {
+  readonly activeProjects?: ReadonlyMap<ProjectId, WorkItemId>;
   /** Never retry a claim from the same drain, even when admission outlives the lease. */
   readonly reclaimBeforeMs?: number;
   /** Reclaim at once a claim from before this boot whose step receipt is already settled. */

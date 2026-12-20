@@ -29634,6 +29634,16 @@
     ", a następnie ponownie zbuduj to zgłoszenie. Możesz też zatrzymać funkcję i przesłać ją ponownie."
   ],
   "9ade5ca8c034adcd": "Kompilacja nie powiodła się. Skompiluj to zgłoszenie ponownie.",
+  "9b5131a2cc86e7a6": [
+    "W tym projekcie trwa kompilacja „",
+    ["title"],
+    "”. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
+  "399292e7ad9d3235": [
+    "Na tym komputerze trwają już ",
+    ["count"],
+    " kompilacje. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
   "ef97f2ef7d614864": "Ponownie skompiluj zgłoszenie",
   "9634654c2b2f5c02": "Uwaga dla wykonawcy (opcjonalnie)",
   "4fab293610df0de3": "To zgłoszenie i zależne od niego zgłoszenia zostaną ponownie skompilowane. Mogą zostać naliczone opłaty.",

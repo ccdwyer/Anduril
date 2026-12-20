@@ -8027,6 +8027,16 @@
     ]
   ],
   "f5655e9e3559a718": "Working",
+  "9b5131a2cc86e7a6": [
+    "“",
+    ["title"],
+    "” is building in this project. This waits its turn and starts automatically."
+  ],
+  "399292e7ad9d3235": [
+    "This computer is already running ",
+    ["count"],
+    " builds. This waits its turn and starts automatically."
+  ],
   "5fd3e9d8430ef53c": "Queued",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",

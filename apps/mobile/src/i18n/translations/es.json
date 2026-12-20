@@ -8181,6 +8181,16 @@
     ]
   ],
   "f5655e9e3559a718": "Trabajando",
+  "9b5131a2cc86e7a6": [
+    "Se está compilando «",
+    ["title"],
+    "» en este proyecto. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
+  "399292e7ad9d3235": [
+    "Este equipo ya está ejecutando ",
+    ["count"],
+    " compilaciones. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
   "5fd3e9d8430ef53c": "En cola",
   "8f87dd57633cf866": "Necesita aprobación",
   "775c4a4f12684201": "Necesita tu respuesta",

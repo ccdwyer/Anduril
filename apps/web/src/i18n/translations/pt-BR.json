@@ -27953,6 +27953,16 @@
     " e refaça a compilação deste ticket. Ou interrompa o recurso e envie-o novamente."
   ],
   "9ade5ca8c034adcd": "Falha na compilação. Recompile este ticket.",
+  "9b5131a2cc86e7a6": [
+    "A compilação de “",
+    ["title"],
+    "” está em andamento neste projeto. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
+  "399292e7ad9d3235": [
+    "Este computador já está executando ",
+    ["count"],
+    " compilações. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
   "ef97f2ef7d614864": "Recompilar ticket",
   "9634654c2b2f5c02": "Nota para o agente de compilação (opcional)",
   "4fab293610df0de3": "Este ticket e os que dependem dele serão recompilados. Pode haver cobranças.",

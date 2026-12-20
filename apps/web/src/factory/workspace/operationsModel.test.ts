@@ -136,6 +136,22 @@ describe("Factory ticket classification", () => {
     expect(runProgress(ticket(fields), gt)).toBe(expected);
     expect(statusText(ticket(fields), gt)).toBe(expected);
   });
+  it("names only the same-project build and explains automatic starts at capacity", async () => {
+    const gt = await getGT();
+    const pending = {
+      intake: "pending",
+      execution: null,
+      run: null,
+      verification: null,
+      pendingApprovals: 0,
+    };
+    expect(statusText(ticket({ ...pending, queueWait: { building: "Blue sky" } }), gt)).toBe(
+      "“Blue sky” is building in this project. This waits its turn and starts automatically.",
+    );
+    expect(statusText(ticket({ ...pending, queueWait: { running: 3 } }), gt)).toBe(
+      "This computer is already running 3 builds. This waits its turn and starts automatically.",
+    );
+  });
   it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {
     const added = { execution: "merged", deliveryKind: "local" };
     const receipt = {

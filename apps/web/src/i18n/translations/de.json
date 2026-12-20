@@ -27988,6 +27988,16 @@
     " zurück und erstelle dieses Ticket erneut. Oder stoppe die Funktion und reiche sie erneut ein."
   ],
   "9ade5ca8c034adcd": "Build fehlgeschlagen. Erstelle dieses Ticket erneut.",
+  "9b5131a2cc86e7a6": [
+    "„",
+    ["title"],
+    "“ wird gerade in diesem Projekt gebaut. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
+  "399292e7ad9d3235": [
+    "Auf diesem Computer laufen bereits ",
+    ["count"],
+    " Builds. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
   "ef97f2ef7d614864": "Ticket erneut erstellen",
   "9634654c2b2f5c02": "Hinweis für den Builder (optional)",
   "4fab293610df0de3": "Dieses Ticket und alle davon abhängigen Tickets werden erneut erstellt. Dabei können Kosten entstehen.",

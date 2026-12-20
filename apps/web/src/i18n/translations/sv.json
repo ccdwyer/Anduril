@@ -27682,6 +27682,16 @@
     " i designverktyget och bygg sedan om ärendet. Du kan också stoppa funktionen och skicka in den igen."
   ],
   "9ade5ca8c034adcd": "Bygget misslyckades. Bygg om ärendet.",
+  "9b5131a2cc86e7a6": [
+    "”",
+    ["title"],
+    "” byggs i det här projektet. Den här begäran startar automatiskt när det är dess tur."
+  ],
+  "399292e7ad9d3235": [
+    "Den här datorn kör redan ",
+    ["count"],
+    " byggen. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "ef97f2ef7d614864": "Bygg om ärendet",
   "9634654c2b2f5c02": "Meddelande till byggaren (valfritt)",
   "4fab293610df0de3": "Det här ärendet och alla ärenden som är beroende av det byggs om. Avgifter kan tillkomma.",

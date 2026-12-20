@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProjectId, TrimmedNonEmptyString, formatIntakeIdempotencyKey } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -15,22 +17,30 @@ import {
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
 import { makeFakeWorkflowStarter } from "../fakes/FakeIntakePorts.ts";
 import { IntakeStoreError, IntakeStorePort } from "./IntakeStorePort.ts";
-import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
+import { runSchedulerMigrations } from "../../fleet/scheduler/SchedulerMigrations.ts";
+import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
+import * as WorkerRegistry from "../../fleet/registry/WorkerRegistry.ts";
+import { WorkerRegistryPort } from "../../fleet/registry/WorkerRegistryPort.ts";
+import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
+import {
+  LOCAL_COORDINATOR_WORKER_ID,
+  LOCAL_COORDINATOR_PAUSED,
+} from "../../execution/LocalCoordinatorWorker.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import { IntakeOutboxWorker, layer, layerWith } from "./IntakeOutboxWorker.ts";
 import * as IntakeStore from "./IntakeStore.ts";
 
 const PROJECT_ALPHA = ProjectId.make("project-alpha");
 
-const makeItem = (incidentKey: string, observedAtMs: number) => ({
-  projectId: PROJECT_ALPHA,
+const makeItem = (incidentKey: string, observedAtMs: number, projectId = PROJECT_ALPHA) => ({
+  projectId,
   source: "bugsnag",
   incidentKey,
   occurrenceKey: "initial:2026-12-08T00:00:00Z",
   trigger: "first_seen" as const,
   idempotencyKey: formatIntakeIdempotencyKey({
     installationId: TrimmedNonEmptyString.make("inst-crash"),
-    projectId: PROJECT_ALPHA,
+    projectId,
     source: TrimmedNonEmptyString.make("bugsnag"),
     incidentKey: TrimmedNonEmptyString.make(incidentKey),
     occurrenceKey: TrimmedNonEmptyString.make("initial:2026-12-08T00:00:00Z"),
@@ -48,6 +58,183 @@ const makeItem = (incidentKey: string, observedAtMs: number) => ({
 });
 
 describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
+  it.effect(
+    "keeps live projects exclusive past expiry and fills free slots past a long backlog",
+    () => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const services = Layer.mergeAll(
+        IntakeStore.layerWith({ maxOutboxAttempts: 1, staleClaimTimeoutMs: 100 }),
+        WorkerRegistry.layerWith({ signingSecret: "test" }),
+        makeFakeWorkflowStarter().layer,
+      ).pipe(Layer.provideMerge(sqlite));
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        yield* runFleetMigrations();
+        yield* runSchedulerMigrations();
+        yield* runFactorySteeringMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* IntakeStorePort;
+        const starter = yield* WorkflowStarterPort;
+        const registry = yield* WorkerRegistryPort;
+        yield* registry.enroll({
+          workerId: LOCAL_COORDINATOR_WORKER_ID,
+          hostName: "fixture",
+          os: "linux",
+          capabilities: ["headless.build"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 2,
+        });
+        const beta = ProjectId.make("beta");
+        const gamma = ProjectId.make("gamma");
+        const delta = ProjectId.make("delta");
+        const starts: string[] = [];
+        const release = yield* Deferred.make<void>();
+        const finishAlpha = yield* Deferred.make<void>();
+        const entered = yield* Deferred.make<void>();
+        const second = yield* Deferred.make<void>();
+        const third = yield* Deferred.make<void>();
+        const worker = yield* IntakeOutboxWorker.pipe(
+          Effect.provide(layer),
+          Effect.provideService(WorkflowStarterPort, {
+            ...starter,
+            startWorkflow: Effect.fnUntraced(function* (input) {
+              starts.push(input.idempotencyKey);
+              if (starts.length <= 3) {
+                yield* Deferred.succeed(
+                  starts.length === 1 ? entered : starts.length === 2 ? second : third,
+                  undefined,
+                );
+                yield* Deferred.await(input.projectId === PROJECT_ALPHA ? finishAlpha : release);
+              }
+              if (input.projectId === beta)
+                return yield* new WorkflowStarterError({ reason: "cancelled", message: "Stopped" });
+              return yield* starter.startWorkflow(input);
+            }),
+          }),
+        );
+        const enqueue = (projectId: ProjectId, n: number) =>
+          store.ingestBatchAtomic({
+            projectId,
+            pluginName: "bugsnag",
+            items: [makeItem(String(n), n, projectId)],
+            advanceCursor: false,
+            nowMs: n,
+          });
+        yield* enqueue(PROJECT_ALPHA, 1);
+        const drain = (nowMs: number) => worker.drainOnce({ nowMs, limit: 1, orphanedBeforeMs: 5 });
+        const a = yield* Effect.forkChild(drain(10));
+        yield* Deferred.await(entered);
+        for (let i = 2; i <= 55; i++) yield* enqueue(PROJECT_ALPHA, i);
+        yield* enqueue(beta, 56);
+        yield* enqueue(gamma, 57);
+        yield* enqueue(delta, 58);
+        const mode = (
+          next: string,
+        ) => sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+          VALUES (${next},'open','pm','owner','now','drill')`;
+        for (const paused of ["freeze", "drain"]) {
+          yield* mode(paused);
+          assert.strictEqual((yield* drain(200)).claimedCount, 0);
+        }
+        yield* mode("open");
+        yield* sql`INSERT INTO factory_scheduler_slots
+          (slot_id,worker_id,pool_kind,occupied_by_request_id,occupied_by_run_id,occupied_by_step_id,occupied_by_project_id,assigned_at_ms)
+          VALUES ('scheduled',${LOCAL_COORDINATOR_WORKER_ID},'headless','feature','run','step','another',1)`;
+        assert.strictEqual((yield* drain(200)).claimedCount, 0);
+        yield* sql`DELETE FROM factory_scheduler_slots WHERE slot_id='scheduled'`;
+        const b = yield* Effect.forkChild(drain(201));
+        yield* Deferred.await(second);
+        assert.strictEqual((yield* drain(202)).claimedCount, 0);
+        yield* sql`UPDATE factory_fleet_workers SET headless_slots_total=8`;
+        const c = yield* Effect.forkChild(drain(203));
+        yield* Deferred.await(third);
+        assert.strictEqual((yield* drain(400)).claimedCount, 0);
+        assert.deepStrictEqual([...worker.activeProjects.keys()], [PROJECT_ALPHA, beta, gamma]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT status, attempts FROM factory_intake_outbox WHERE created_at_ms=1`,
+          [{ status: "claimed", attempts: 1 }],
+        );
+        yield* Deferred.succeed(finishAlpha, undefined);
+        assert.strictEqual((yield* Fiber.join(a)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(401)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(402)).dispatchedCount, 1);
+        yield* Deferred.succeed(release, undefined);
+        assert.strictEqual((yield* Fiber.join(b)).failedCount, 1);
+        assert.strictEqual((yield* Fiber.join(c)).dispatchedCount, 1);
+        assert.deepStrictEqual(
+          starts,
+          [
+            makeItem("1", 1),
+            makeItem("56", 56, beta),
+            makeItem("57", 57, gamma),
+            makeItem("58", 58, delta),
+            makeItem("2", 2),
+          ].map((i) => i.idempotencyKey),
+        );
+        assert.strictEqual(worker.activeProjects.size, 0);
+        yield* enqueue(gamma, 403);
+        yield* enqueue(beta, 404);
+        const restarted = yield* IntakeOutboxWorker.pipe(Effect.provide(layer));
+        assert.strictEqual(
+          (yield* restarted.drainOnce({ nowMs: 405, limit: 1 })).dispatchedCount,
+          1,
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT project_id FROM factory_intake_outbox WHERE claimed_at_ms=405`,
+          [{ project_id: beta }],
+        );
+      }).pipe(Effect.provide(services));
+    },
+  );
+
+  it.effect("interrupts both scoped starts on shutdown and recovers their receipts once", () => {
+    const fake = makeFakeWorkflowStarter();
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    return Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const store = yield* IntakeStorePort;
+      const starter = yield* WorkflowStarterPort;
+      const started = yield* Deferred.make<void>();
+      const worker = yield* IntakeOutboxWorker.pipe(
+        Effect.provide(layer),
+        Effect.provideService(WorkflowStarterPort, {
+          ...starter,
+          startWorkflow: Effect.fnUntraced(function* (input) {
+            yield* starter.startWorkflow(input);
+            if (fake.runsById.size === 2) yield* Deferred.succeed(started, undefined);
+            return yield* Effect.never;
+          }),
+        }),
+      );
+      for (const projectId of [PROJECT_ALPHA, ProjectId.make("beta")]) {
+        yield* store.ingestBatchAtomic({
+          projectId,
+          pluginName: "bugsnag",
+          items: [makeItem("one", 1, projectId)],
+          advanceCursor: false,
+          nowMs: 1,
+        });
+      }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.forkScoped(worker.drainOnce({ nowMs: 10 }));
+          yield* Effect.forkScoped(worker.drainOnce({ nowMs: 10 }));
+          yield* Deferred.await(started);
+        }),
+      );
+      assert.strictEqual(worker.activeProjects.size, 0);
+      const restarted = yield* IntakeOutboxWorker.pipe(Effect.provide(layer));
+      const result = yield* restarted.drainOnce({ nowMs: 100000, orphanedBeforeMs: 50 });
+      assert.strictEqual(result.deduplicatedCount, 2);
+      assert.strictEqual(result.dispatchedCount, 2);
+      assert.strictEqual(fake.runsById.size, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(sqlite, IntakeStore.layer.pipe(Layer.provide(sqlite)), fake.layer),
+      ),
+    );
+  });
+
   it.effect(
     "does not spend later submissions' admission attempts when the first start crashes",
     () => {
@@ -85,6 +272,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         const crash = yield* Effect.exit(crashing.drainOnce({ nowMs: 10 }));
         assert.strictEqual(crash._tag, "Failure");
         assert.isDefined(interrupted);
+        assert.strictEqual(crashing.activeProjects.size, 0);
         const recovered = yield* IntakeOutboxWorker.pipe(Effect.provide(layer));
         const result = yield* recovered.drainOnce({ nowMs: 200 });
         assert.strictEqual(result.dispatchedCount, 2);

@@ -8926,6 +8926,16 @@
     ]
   ],
   "f5655e9e3559a718": "Pracuje",
+  "9b5131a2cc86e7a6": [
+    "W tym projekcie trwa kompilacja „",
+    ["title"],
+    "”. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
+  "399292e7ad9d3235": [
+    "Na tym komputerze trwają już ",
+    ["count"],
+    " kompilacje. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
   "5fd3e9d8430ef53c": "W kolejce",
   "8f87dd57633cf866": "Wymaga zatwierdzenia",
   "775c4a4f12684201": "Wymaga Twojego wkładu",
