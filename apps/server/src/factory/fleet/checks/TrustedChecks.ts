@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Hashes a script in the project checkout before registering it.
-import { systemGit, gitEnvironment } from "../../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -42,7 +42,7 @@ const committedScript = (repository: string, scriptRelPath: string) =>
       if ((stats.mode & 0o111) === 0) return { problem: "not_executable" as const, file };
       const bytes = await NodeFSP.readFile(file);
       const committed = await exec(
-        systemGit,
+        resolveGit([root]),
         [
           "--no-replace-objects",
           "-c",
@@ -136,7 +136,7 @@ export const listCheckScripts = Effect.fn("TrustedChecks.listScripts")(function*
   if (!binding?.repoPath || binding.requiresConfirmation) return [];
   const listed = yield* Effect.tryPromise({
     try: () =>
-      exec(systemGit, ["--no-replace-objects", "ls-files", "-s", "-z"], {
+      exec(resolveGit([binding.repoPath!]), ["--no-replace-objects", "ls-files", "-s", "-z"], {
         cwd: binding.repoPath,
         maxBuffer: 32 * 1024 * 1024,
         timeout: 10_000,

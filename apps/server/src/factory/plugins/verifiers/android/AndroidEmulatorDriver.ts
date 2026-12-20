@@ -177,6 +177,7 @@ export interface AndroidEmulatorSession {
 }
 
 export interface OpenAndroidEmulatorSessionInput {
+  readonly projectRoots?: readonly string[];
   readonly preset: AndroidVerifierPresetConfig;
   readonly timeoutMs: number;
 }
@@ -256,16 +257,21 @@ export const validateAndroidLaunchUrl = (
 // A screenshot of a launcher with a photo wallpaper passes 1 MB, execFile's default limit.
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
-const execTool = (
+const runTool = (
+  roots: readonly string[],
   binary: string,
   args: ReadonlyArray<string>,
   timeoutMs: number,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      installedTool(binary),
+      installedTool(binary, roots),
       [...args],
-      { env: hostToolEnvironment(process.env), timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
+      {
+        env: hostToolEnvironment(process.env, roots),
+        timeout: timeoutMs,
+        maxBuffer: MAX_OUTPUT_BYTES,
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));
@@ -276,17 +282,18 @@ const execTool = (
     );
   });
 
-const execToolBuffer = (
+const runToolBuffer = (
+  roots: readonly string[],
   binary: string,
   args: ReadonlyArray<string>,
   timeoutMs: number,
 ): Promise<Uint8Array> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      installedTool(binary),
+      installedTool(binary, roots),
       [...args],
       {
-        env: hostToolEnvironment(process.env),
+        env: hostToolEnvironment(process.env, roots),
         timeout: timeoutMs,
         encoding: "buffer",
         maxBuffer: MAX_OUTPUT_BYTES,
@@ -576,7 +583,10 @@ export const makeAdbAndroidEmulatorDriver = (
   openSession: Effect.fn("AndroidEmulatorDriver.adb.openSession")(function* ({
     preset,
     timeoutMs,
+    projectRoots = [],
   }) {
+    const execTool = runTool.bind(null, projectRoots);
+    const execToolBuffer = runToolBuffer.bind(null, projectRoots);
     yield* validateAndroidPackageName(preset.packageName);
     yield* validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
     const adbBin = preset.toolPaths?.["adb"] ?? "adb";

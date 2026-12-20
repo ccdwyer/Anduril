@@ -1,4 +1,4 @@
-import { systemGit, gitEnvironment } from "../../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content & lockfile hashing plus temp patch UUIDs.
 import * as NodeCrypto from "node:crypto";
 
@@ -107,7 +107,7 @@ const make = Effect.gen(function* () {
     Effect.scoped(
       Effect.gen(function* () {
         const handle = yield* spawner.spawn(
-          ChildProcess.make(systemGit, [...args], {
+          ChildProcess.make(resolveGit([cwd]), [...args], {
             cwd,
             env: { ...gitEnvironment, ...env },
             extendEnv: false,
@@ -146,7 +146,7 @@ const make = Effect.gen(function* () {
     Effect.scoped(
       Effect.gen(function* () {
         const handle = yield* spawner.spawn(
-          ChildProcess.make(systemGit, [...args], {
+          ChildProcess.make(resolveGit([cwd]), [...args], {
             cwd,
             env: { ...gitEnvironment, ...env },
             extendEnv: false,

@@ -64,6 +64,7 @@ export interface PrepareWebAccountInput {
   readonly config: VerifierAccountProviderConfig;
   readonly login: VerifierLoginConfig;
   readonly repoPath: string;
+  readonly originalRepo?: string | undefined;
   readonly secrets?: Readonly<Record<string, string>>;
 }
 
@@ -203,12 +204,13 @@ const runExecFile = (
   command: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  original: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
   secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const safePath = scriptPath(cwd);
+    const safePath = scriptPath(cwd, original);
     NodeChildProcess.execFile(
       command,
       [...args],
@@ -309,6 +311,7 @@ export const makeLiveWebAccountProvider = (): WebAccountProvider["Service"] => (
             resolvedCommand,
             scriptConfig.args ?? [],
             input.repoPath,
+            input.originalRepo ?? input.repoPath,
             secretEnv,
             scriptConfig.timeoutMs ?? 15_000,
             input.secrets,

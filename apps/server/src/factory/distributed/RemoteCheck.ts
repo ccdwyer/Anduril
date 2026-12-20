@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pin committed Git objects with bounded, non-shell reads.
-import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -261,7 +261,7 @@ const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: st
     const onDisk = await regularFileBytes(root, file);
     if (onDisk && sha256(onDisk) === digest) return onDisk;
     const committed = await exec(
-      systemGit,
+      resolveGit([root]),
       [
         "--no-replace-objects",
         "-c",
@@ -312,7 +312,7 @@ const committedRevision = (workspace: Workspace, script: string, digest: string)
       const git = async (...args: string[]) =>
         (
           await exec(
-            systemGit,
+            resolveGit([workspace.workspacePath]),
             ["--no-replace-objects", "--literal-pathspecs", "-c", "core.fsmonitor=false", ...args],
             {
               cwd: workspace.workspacePath,

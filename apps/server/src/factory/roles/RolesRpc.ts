@@ -25,6 +25,7 @@ import {
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
 import { readFirstOwnerSetup } from "./FirstOwner.ts";
+import { resolveServerProjectWorkspaceBinding } from "../execution/ProjectWorkspaceBinding.ts";
 import { makeBoardBrowserCheck } from "../../project/WebCheckBrowser.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
@@ -269,7 +270,10 @@ const make = Effect.gen(function* () {
         projectProducts?.choice !== "phone" &&
         projectProducts?.choice !== "other" &&
         readiness.webVerifier
-          ? yield* checkBoardBrowser
+          ? yield* checkBoardBrowser(
+              (yield* resolveServerProjectWorkspaceBinding(input.projectId, Option.some(sql)))
+                ?.repoPath,
+            )
           : undefined;
       const phoneChecks =
         mobile &&

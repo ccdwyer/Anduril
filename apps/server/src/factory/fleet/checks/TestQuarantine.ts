@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads the quarantine list from git with bounded, non-shell calls and compares the file on disk.
-import { systemGit, gitEnvironment } from "../../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -107,7 +107,7 @@ export const quarantineRefusal = (status: FactoryTestQuarantineStatus) => {
 
 const runGit = (repoPath: string, args: ReadonlyArray<string>) =>
   Effect.promise(() =>
-    exec(systemGit, ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
+    exec(resolveGit([repoPath]), ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
       cwd: repoPath,
       encoding: "utf8",
       maxBuffer: 1024 * 1024,

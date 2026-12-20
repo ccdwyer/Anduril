@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Checks out the head being verified with real git and digests it.
-import { systemGit, gitEnvironment } from "./TrustedTools.ts";
+import { resolveGit, gitProblem, fetchEnvironment } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -115,14 +115,24 @@ interface GitResult {
 }
 
 /** A fetch needs the user's own git setup (remotes, credentials), unlike local reads. */
-const fetchGit = (cwd: string, args: ReadonlyArray<string>): Effect.Effect<GitResult> =>
+const fetchGit = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+): Effect.Effect<GitResult, VerifyHeadError> =>
   Effect.callback((resume) => {
+    let gitPath;
+    try {
+      gitPath = resolveGit([cwd]);
+    } catch {
+      resume(fail("unavailable", gitProblem));
+      return;
+    }
     const child = NodeChildProcess.execFile(
-      systemGit,
+      gitPath,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
       {
         cwd,
-        env: { ...process.env, PATH: gitEnvironment.PATH, GIT_TERMINAL_PROMPT: "0" },
+        env: fetchEnvironment(cwd),
         timeout: 120_000,
         encoding: "utf8",
       },
@@ -233,6 +243,10 @@ const resolveHead = Effect.fn("VerifyHead.resolveHead")(function* (
     /[\s\0~^:?*[\\]/.test(trimmed.replace(/^pr:/i, ""))
   )
     return yield* fail("invalid_input", `"${ref}" is not a commit, branch or pr:N reference.`);
+  yield* Effect.try({
+    try: () => resolveGit([repoPath]),
+    catch: () => new VerifyHeadError({ reason: "unavailable", message: gitProblem }),
+  });
   const pr = PULL_REQUEST_REF.exec(trimmed);
   if (pr) return yield* resolvePullRequest(repoPath, pr[1]!);
   const base = baseBranch ?? null;

@@ -161,9 +161,12 @@ export const phoneSetupSuggestions = Effect.fn("PhoneSetup.suggestions")(
             Effect.orElseSucceed(() => ({ commands: [], identifiers: [] })),
           )
         : Effect.succeed({ commands: [], identifiers: [] });
-    const [options, listing] = yield* Effect.all([files, listPhoneDevices(platform)], {
-      concurrency: 2,
-    });
+    const [options, listing] = yield* Effect.all(
+      [files, listPhoneDevices(platform, binding?.repoPath)],
+      {
+        concurrency: 2,
+      },
+    );
     const devices = phoneDevices(platform, listing ?? "");
     return { ...options, devices: devices.length > 100 ? [] : devices };
   },

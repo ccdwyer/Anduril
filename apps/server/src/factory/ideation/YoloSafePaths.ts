@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/os for real git-reading Partial YOLO checks.
-import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
@@ -807,7 +807,7 @@ const execGitBuffer = (
 ): Buffer | null => {
   try {
     return NodeChildProcess.execFileSync(
-      systemGit,
+      resolveGit([repoPath]),
       [
         "--no-replace-objects",
         "-c",

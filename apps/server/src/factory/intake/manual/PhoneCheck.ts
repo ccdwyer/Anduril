@@ -21,18 +21,22 @@ import { probeIsolation, isolationProblem } from "../../verification/CandidateIs
 
 type Phone = AndroidVerifierPresetConfig | IosVerifierPresetConfig;
 
-const read = (file: string, args: string[]) =>
+const readTool = (repo: string | undefined, file: string, args: string[]) =>
   Effect.tryPromise({
     try: async (signal) =>
       (
-        await NodeUtil.promisify(NodeChildProcess.execFile)(installedTool(file), args, {
-          env: hostToolEnvironment(process.env),
-          signal,
-          timeout: 2500,
-          killSignal: "SIGKILL",
-          maxBuffer: 1024 * 1024,
-          encoding: "utf8",
-        })
+        await NodeUtil.promisify(NodeChildProcess.execFile)(
+          installedTool(file, repo ? [repo] : []),
+          args,
+          {
+            env: hostToolEnvironment(process.env, repo ? [repo] : []),
+            signal,
+            timeout: 2500,
+            killSignal: "SIGKILL",
+            maxBuffer: 1024 * 1024,
+            encoding: "utf8",
+          },
+        )
       ).stdout.trim(),
     catch: () => null,
   }).pipe(Effect.orElseSucceed(() => null));
@@ -55,8 +59,9 @@ export const phoneProblems = {
 type PhoneProblem = keyof typeof phoneProblems;
 
 // Use only the settings read by the probe as a structural key. Never cache account or sign-in details.
-export function phoneInput(preset: Phone) {
+export function phoneInput(preset: Phone, repo?: string) {
   const build = {
+    repo,
     buildCommand: preset.buildCommand,
     buildRecipe: preset.buildRecipe !== undefined,
   };
@@ -89,7 +94,8 @@ const probe = Effect.fn("PhoneCheck.probe")(function* (
     (preset.buildCommand && "refusal" in parseMobileBuildCommand(preset.buildCommand))
   )
     return "command";
-  if (!(yield* Effect.promise(probeIsolation))) return "isolation";
+  const read = readTool.bind(null, preset.repo);
+  if (!(yield* Effect.promise(() => probeIsolation(preset.repo)))) return "isolation";
   if (preset.platform === "android") {
     const serial = preset.emulatorSerial;
     const adb = preset.adb;
@@ -164,7 +170,7 @@ export const makeBoardPhoneCheck = Effect.gen(function* () {
   return (input: PhoneInput) => Cache.get(results, input);
 });
 
-export const listPhoneDevices = (platform: "android" | "ios") =>
+export const listPhoneDevices = (platform: "android" | "ios", repo?: string) =>
   platform === "android"
-    ? read("adb", ["devices"])
-    : read("xcrun", ["simctl", "list", "devices", "available", "-j"]);
+    ? readTool(repo, "adb", ["devices"])
+    : readTool(repo, "xcrun", ["simctl", "list", "devices", "available", "-j"]);

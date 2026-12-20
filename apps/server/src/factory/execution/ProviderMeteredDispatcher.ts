@@ -1938,7 +1938,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             corr.intentRevision,
             corr.criteriaHash,
           ));
-        if (admittedBase && !(yield* Effect.promise(isolationAvailable)))
+        const readBinding = resolveServerProjectWorkspaceBinding(projectId, sql);
+        const binding = yield* readBinding;
+        const repoPath = binding?.repoPath ?? hookOptions.defaultRepoPath;
+        if (admittedBase && !(yield* Effect.promise(() => isolationAvailable(repoPath))))
           return yield* setupError({ message: isolationProblem });
         let hold: VerifierSetupHold | undefined;
         const verifyTargets = (checkComputer: boolean) =>
@@ -1970,7 +1973,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               ? tool
               : tool
                 ? webVerifierRefusals.tool
-                : !(yield* checkWebBrowser())
+                : !(yield* checkWebBrowser(repoPath))
                   ? webVerifierRefusals.browser
                   : undefined;
           if (message)
@@ -1982,9 +1985,6 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               }),
             );
         }
-        const readBinding = resolveServerProjectWorkspaceBinding(projectId, sql);
-        const binding = yield* readBinding;
-        const repoPath = binding?.repoPath ?? hookOptions.defaultRepoPath;
         const worktreeRoot = binding?.worktreeRoot ?? hookOptions.defaultWorktreeRoot;
         const baseRef = binding?.baseBranch ?? hookOptions.defaultBaseRef;
         if (

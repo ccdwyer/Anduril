@@ -1,4 +1,4 @@
-import { systemGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads git HEAD for target build verification without hardcoding host paths.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for .apk builds and verification artifacts.
@@ -128,6 +128,7 @@ export class AndroidApkTargetInspector extends Context.Service<
   {
     readonly inspectTarget: (input: {
       readonly repoPath: string;
+      readonly originalRepo?: string | undefined;
       readonly preset: AndroidVerifierPresetConfig;
       readonly freshBuild?: FreshMobileBuild | undefined;
     }) => Effect.Effect<AndroidApkTargetIdentity, AndroidVerifierError>;
@@ -224,10 +225,10 @@ const encodeAndroidCrashJson = Schema.encodeSync(
   Schema.fromJsonString(AndroidCrashArtifactPayload),
 );
 
-const execGitHead = (repoPath: string): Promise<string> =>
+const execGitHead = (repoPath: string, original = repoPath): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      systemGit,
+      resolveGit([repoPath, original]),
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
       { cwd: repoPath, env: gitEnvironment, timeout: 10_000 },
       (error, stdout, stderr) => {
@@ -267,11 +268,12 @@ export const layerLiveAndroidApkTargetInspector: Layer.Layer<AndroidApkTargetIns
   Layer.succeed(AndroidApkTargetInspector, {
     inspectTarget: Effect.fn("AndroidApkTargetInspector.live.inspectTarget")(function* ({
       repoPath,
+      originalRepo,
       preset,
       freshBuild,
     }) {
       const headRevision = yield* Effect.tryPromise({
-        try: () => execGitHead(repoPath),
+        try: () => execGitHead(repoPath, originalRepo),
         catch: (cause) =>
           new AndroidVerifierError({
             reason: "target_inspection_failed",
@@ -789,6 +791,7 @@ const evaluateAndroidMarkDispositions = (
 };
 
 export interface VerifyAndroidRunInput extends VerifierRunInput {
+  readonly originalRepo?: string;
   readonly secrets?: Readonly<Record<string, string>>;
   readonly evaluator?: AndroidCriterionEvaluator;
   /** The APK the runner built at this head; without it no in-tree binary is checked. */
@@ -952,6 +955,7 @@ const make = Effect.gen(function* () {
     // 2. Verify target git headRevision and .apk buildId before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
       repoPath: input.repoPath,
+      originalRepo: input.originalRepo,
       preset,
       freshBuild: input.freshBuild,
     });
@@ -997,6 +1001,7 @@ const make = Effect.gen(function* () {
       );
     const sessionExit = yield* Effect.result(
       emulatorDriver.openSession({
+        projectRoots: [input.repoPath, input.originalRepo ?? input.repoPath],
         preset,
         timeoutMs: preset.timeoutMs ?? 60_000,
       }),

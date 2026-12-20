@@ -1,4 +1,4 @@
-import { systemGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads git HEAD for target build verification without hardcoding host paths.
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for .app binaries and proof artifacts.
@@ -129,6 +129,7 @@ export class IosAppTargetInspector extends Context.Service<
   {
     readonly inspectTarget: (input: {
       readonly repoPath: string;
+      readonly originalRepo?: string | undefined;
       readonly preset: IosVerifierPresetConfig;
       readonly freshBuild?: FreshMobileBuild | undefined;
     }) => Effect.Effect<IosAppTargetIdentity, IosVerifierError>;
@@ -241,10 +242,10 @@ const CrashArtifactPayload = Schema.Struct({
 });
 const encodeCrashJson = Schema.encodeSync(Schema.fromJsonString(CrashArtifactPayload));
 
-const execGitHead = (repoPath: string): Promise<string> =>
+const execGitHead = (repoPath: string, original = repoPath): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
-      systemGit,
+      resolveGit([repoPath, original]),
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
       { cwd: repoPath, env: gitEnvironment, timeout: 10_000 },
       (error, stdout, stderr) => {
@@ -320,11 +321,12 @@ const UNREADABLE_APP_BUNDLE_ID =
 export const layerLiveIosAppTargetInspector = Layer.succeed(IosAppTargetInspector, {
   inspectTarget: Effect.fn("IosAppTargetInspector.live.inspectTarget")(function* ({
     repoPath,
+    originalRepo,
     preset,
     freshBuild,
   }) {
     const headRevision = yield* Effect.tryPromise({
-      try: () => execGitHead(repoPath),
+      try: () => execGitHead(repoPath, originalRepo),
       catch: (cause) =>
         new IosVerifierError({
           reason: "target_inspection_failed",
@@ -665,6 +667,7 @@ const evaluateIosMarkDispositions: IosMarkEvaluator = (marks, observation, crite
 };
 
 export interface VerifyIosRunInput extends VerifierRunInput {
+  readonly originalRepo?: string;
   readonly secrets?: Readonly<Record<string, string>>;
   /** The .app the runner built at this head; without it no in-tree binary is checked. */
   readonly freshBuild?: FreshMobileBuild;
@@ -825,6 +828,7 @@ const make = Effect.gen(function* () {
     // 2. Verify target git headRevision and simulator .app buildId before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
       repoPath: input.repoPath,
+      originalRepo: input.originalRepo,
       preset,
       freshBuild: input.freshBuild,
     });
@@ -865,6 +869,7 @@ const make = Effect.gen(function* () {
         config: preset.accountProvider,
         login: preset.login,
         repoPath: input.repoPath,
+        originalRepo: input.originalRepo,
         ...(input.secrets !== undefined ? { secrets: input.secrets } : {}),
       }),
     );
@@ -902,6 +907,7 @@ const make = Effect.gen(function* () {
       // 4. Open simulator session, reset cleanly, install .app, and launch.
       const sessionExit = yield* Effect.result(
         simulatorDriver.openSession({
+          projectRoots: [input.repoPath, input.originalRepo ?? input.repoPath],
           preset,
           timeoutMs: preset.timeoutMs ?? 60_000,
           wdaListenerPid: input.freshBuild?.wdaListenerPid,

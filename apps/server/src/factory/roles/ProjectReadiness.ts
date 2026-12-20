@@ -471,7 +471,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     choice !== "phone" && choice !== "other" && !disabledBy && (command ?? webBuildCommand);
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
-    : (yield* Effect.promise(isolationAvailable))
+    : (yield* Effect.promise(() => isolationAvailable(repo ?? undefined)))
       ? undefined
       : isolationProblem;
   return {

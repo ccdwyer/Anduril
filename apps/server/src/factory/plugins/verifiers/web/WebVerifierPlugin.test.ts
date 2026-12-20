@@ -412,7 +412,9 @@ it.effect(
 it.effect("only tries an installed desktop browser for a missing, unpinned Chromium", () =>
   Effect.gen(function* () {
     const desktop = { ...(yield* ServerConfig), mode: "desktop" as const };
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browser-marker-"));
     const open = makePlaywrightWebBrowserDriver().openSession({
+      projectRoots: [root],
       driver: "chromium",
       targetUrl: "http://127.0.0.1:4173",
       headless: true,
@@ -426,7 +428,6 @@ it.effect("only tries an installed desktop browser for a missing, unpinned Chrom
     using lookup = vi.spyOn(registry.registry, "findExecutable");
     lookup.mockImplementation(() => ({ executablePath: () => process.execPath }));
     using launch = vi.spyOn(chromium, "launch");
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browser-marker-"));
     try {
       NodeFS.mkdirSync(NodePath.join(root, ".git"));
       const marker = NodePath.join(root, "browser");

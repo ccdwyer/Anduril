@@ -162,7 +162,7 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
       (!present(original, script) || original[script] !== requiredCommand)
     )
       return result("missing");
-    if (!(yield* Effect.promise(isolationAvailable))) return result("isolation");
+    if (!(yield* Effect.promise(() => isolationAvailable(repo)))) return result("isolation");
     const copy = yield* snapshotCandidate(repo, head, root).pipe(Effect.orElseSucceed(() => null));
     if (!copy) return result("snapshot");
     if (
@@ -170,13 +170,14 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
       !(yield* Effect.isSuccess(prepareRequiredCheck(repo, base, copy, unique)))
     )
       return result("snapshot");
-    const failure = yield* restoreWebDependencies(copy);
+    const failure = yield* restoreWebDependencies(copy, repo);
     if (failure) return result(/tool|PATH|install Node/i.test(failure.detail) ? "tool" : "restore");
     const output = yield* Effect.tryPromise({
       try: (signal) =>
         runIsolated(
           {
             checkout: copy,
+            original: repo,
             cwd: copy,
             binary: "npm",
             args: script === "test" ? ["test"] : ["run", script],

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pin a clean Git revision without a shell or inherited credentials.
-import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
+import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -57,13 +57,17 @@ const revisionOf = (cwd: string) =>
     try: async (signal) => {
       const git = async (...args: string[]) =>
         (
-          await exec(systemGit, ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
-            cwd,
-            signal,
-            timeout: 10000,
-            maxBuffer: 1024 * 1024,
-            env: gitEnvironment,
-          })
+          await exec(
+            resolveGit([cwd]),
+            ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args],
+            {
+              cwd,
+              signal,
+              timeout: 10000,
+              maxBuffer: 1024 * 1024,
+              env: gitEnvironment,
+            },
+          )
         ).stdout;
       const head = async () => (await git("rev-parse", "--verify", "HEAD^{commit}")).trim();
       const sha = await head();

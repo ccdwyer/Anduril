@@ -30,6 +30,12 @@ import { verifyNextCandidate } from "./CandidateVerification.ts";
 import { makeFakeVerdictPort } from "./fakes/FakeVerificationPorts.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { SCENARIOS } from "../../../scripts/mobile-live-check/scenarios.ts";
+import {
+  outsideProject,
+  hostToolEnvironment,
+  resolveGit,
+  fetchEnvironment,
+} from "./TrustedTools.ts";
 import { parseCriteriaText, readVerifyHead, startVerifyHead } from "./VerifyHead.ts";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -80,6 +86,60 @@ const makeRepos = () => {
   git(repo, "gc", "-q", "--prune=now");
   return { root, repo, base, feature, prHead, worktreeRoot: NodePath.join(root, "worktrees") };
 };
+
+it("keeps unrelated Git-managed tools and operator helpers outside the project's worktrees", () => {
+  const { root, repo } = makeRepos();
+  const sibling = NodePath.join(root, "linked");
+  const tools = NodePath.join(root, "operator");
+  const bin = NodePath.join(tools, "node_modules", ".bin");
+  try {
+    git(repo, "worktree", "add", "-q", "--detach", sibling);
+    NodeFS.mkdirSync(bin, { recursive: true });
+    git(tools, "init", "-q");
+    for (const dir of [repo, sibling, bin]) {
+      NodeFS.writeFileSync(NodePath.join(dir, "git"), "marker", { mode: 0o755 });
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "helper"),
+        "#!/bin/sh\necho " + (dir === bin ? "operator" : "project") + "\n",
+        { mode: 0o755 },
+      );
+    }
+    const alias = NodePath.join(tools, "alias");
+    NodeFS.symlinkSync(sibling, alias);
+    const outward = NodePath.join(repo, "external");
+    NodeFS.symlinkSync(bin, outward);
+    assert.isFalse(outsideProject(NodePath.join(outward, "git"), [repo]));
+    assert.isTrue(outsideProject(bin, [repo]));
+    assert.isTrue(outsideProject(NodePath.join(bin, "git"), [repo]));
+    assert.isFalse(outsideProject(NodePath.join(bin, "git"), [tools]));
+    assert.isFalse(outsideProject(NodePath.join(sibling, "git"), [repo]));
+    assert.isFalse(outsideProject(NodePath.join(repo, "git"), [sibling]));
+    assert.isFalse(outsideProject(NodePath.join(alias, "git"), [repo]));
+    const path = [repo, sibling, alias, bin].join(NodePath.delimiter);
+    const missing = NodePath.join(root, "missing");
+    const fallback = resolveGit([sibling], missing, path);
+    assert.strictEqual(fallback, NodePath.join(bin, "git"));
+    assert.strictEqual(resolveGit([repo], fallback, ""), fallback);
+    assert.throws(
+      () => resolveGit([repo], missing, sibling),
+      "Install Git outside the project to run this check.",
+    );
+    const env = fetchEnvironment(sibling, { PATH: path });
+    assert.strictEqual(
+      NodeChildProcess.execFileSync("helper", [], { cwd: repo, env, encoding: "utf8" }).trim(),
+      "operator",
+    );
+    const android = {
+      ANDROID_AVD_HOME: "avds",
+      ANDROID_USER_HOME: "user",
+      ANDROID_EMULATOR_HOME: "emulator",
+      JAVA_HOME: "java",
+    };
+    assert.include(hostToolEnvironment(android, [repo]), android);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 const PROJECT = "project-shop";
 

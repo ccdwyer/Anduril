@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the change's tests in throwaway git checkouts of the base and head commits.
-import { systemGit, gitEnvironment } from "./TrustedTools.ts";
+import { resolveGit, gitEnvironment, gitProblem } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -203,15 +203,8 @@ export interface BugfixProofResult {
 const toRunResult = (record: RunRecord): TestRunResult =>
   record.ran ? { ran: true, cases: record.cases } : { ran: false, problem: record.problem ?? "" };
 
-// The proof must not see the server's own tools or settings: only absolute PATH entries outside
-// any node_modules, and a home and temp folder of its own.
 const proofEnv = (root: string): NodeJS.ProcessEnv => ({
-  PATH: (process.env.PATH ?? "/usr/bin:/bin")
-    .split(NodePath.delimiter)
-    .filter(
-      (entry) => NodePath.isAbsolute(entry) && !entry.split(NodePath.sep).includes("node_modules"),
-    )
-    .join(NodePath.delimiter),
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
   HOME: NodePath.join(root, "home"),
   TMPDIR: NodePath.join(root, "tmp"),
   TZ: "UTC",
@@ -245,6 +238,7 @@ async function readReport(path: string) {
 const tail = (text: unknown) => String(text ?? "").slice(-OUTPUT_TAIL_CHARS);
 
 const run = async (
+  original: string,
   argv: readonly string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
@@ -254,7 +248,16 @@ const run = async (
 ) => {
   const [file, ...args] = argv;
   const result = await runIsolated(
-    { checkout: cwd, cwd, env, binary: file!, args, install: setup, localConnections: !setup },
+    {
+      original,
+      checkout: cwd,
+      cwd,
+      env,
+      binary: file!,
+      args,
+      install: setup,
+      localConnections: !setup,
+    },
     timeout,
     64 * 1024 * 1024,
     signal,
@@ -268,8 +271,14 @@ const run = async (
   };
 };
 
-const git = (cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, signal: AbortSignal) =>
-  execFile(systemGit, ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+const git = (
+  gitPath: string,
+  cwd: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+) =>
+  execFile(gitPath, ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
     cwd,
     env: { ...env, ...gitEnvironment, GIT_ALLOW_PROTOCOL: "file" },
     signal,
@@ -305,10 +314,15 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         NodeFS.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }),
       ),
   );
+  const gitPath = yield* Effect.try({
+    try: () => resolveGit([root, input.repoPath]),
+    catch: storeError(gitProblem),
+  });
   const env = proofEnv(root);
   const changes = yield* Effect.tryPromise({
     try: (signal) =>
       git(
+        gitPath,
         input.repoPath,
         ["diff", "--name-status", "-z", "-M", input.baseSha, input.headSha, "--"],
         env,
@@ -360,16 +374,18 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         await NodeFS.promises.mkdir(sandboxEnv.TMPDIR!);
         const report = NodePath.join(sandboxEnv.TMPDIR!, NodeCrypto.randomUUID() + ".xml");
         await git(
+          gitPath,
           root,
           ["clone", "--quiet", "--no-local", "--no-checkout", "--", input.repoPath, checkout],
           env,
           signal,
         );
-        await git(checkout, ["checkout", "--quiet", "--detach", sha, "--"], env, signal);
+        await git(gitPath, checkout, ["checkout", "--quiet", "--detach", sha, "--"], env, signal);
         if (label === "base") {
           // The head's version of each test and support file, over the base's source.
           for (const path of [...selection.testFiles, ...selection.supportFiles]) {
             const bytes = await git(
+              gitPath,
               checkout,
               ["cat-file", "blob", `${input.headSha}:${path}`],
               env,
@@ -407,10 +423,18 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           outputTail,
           cases: [],
         });
-        if (!(await isolationAvailable())) return notRun(isolationProblem, null, "");
+        if (!(await isolationAvailable(input.repoPath))) return notRun(isolationProblem, null, "");
 
         if (tests.setupCommand) {
-          const setup = await run(tests.setupCommand, checkout, sandboxEnv, timeout, signal, true);
+          const setup = await run(
+            input.repoPath,
+            tests.setupCommand,
+            checkout,
+            sandboxEnv,
+            timeout,
+            signal,
+            true,
+          );
           if (!setup.started) return notRun(setup.problem, null, "");
           isolation = isolationName;
           network.push("setup: network on");
@@ -424,7 +448,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         const argv = tests.command.flatMap((arg) =>
           arg === "{files}" ? selection.testFiles : [arg.replaceAll("{report}", report)],
         );
-        const result = await run(argv, checkout, sandboxEnv, timeout, signal);
+        const result = await run(input.repoPath, argv, checkout, sandboxEnv, timeout, signal);
         if (!result.started) return notRun(result.problem, null, "");
         isolation = isolationName;
         network.push(

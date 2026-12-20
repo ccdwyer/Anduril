@@ -1,5 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path for real git worktree management and digesting.
-import { systemGit, gitEnvironment } from "../verification/TrustedTools.ts";
+import {
+  resolveGit,
+  gitProblem,
+  gitEnvironment,
+  fetchEnvironment,
+} from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -230,8 +235,15 @@ export const runGit = (
 > =>
   Effect.callback((resume) => {
     const env = buildIsolatedGitEnv();
+    let gitPath;
+    try {
+      gitPath = resolveGit([cwd]);
+    } catch {
+      resume(Effect.fail(new WorktreeSessionError({ reason: "git_error", message: gitProblem })));
+      return;
+    }
     const child = NodeChildProcess.execFile(
-      systemGit,
+      gitPath,
       [...ISOLATED_GIT_ARGS, ...args],
       {
         cwd,
@@ -270,7 +282,14 @@ export const streamGitRecords = (
   onRecord: (record: string) => boolean | void,
 ): Effect.Effect<{ readonly code: number }> =>
   Effect.callback<{ readonly code: number }>((resume) => {
-    const child = NodeChildProcess.spawn(systemGit, [...ISOLATED_GIT_ARGS, ...args], {
+    let gitPath;
+    try {
+      gitPath = resolveGit([cwd]);
+    } catch {
+      resume(Effect.succeed({ code: 1 }));
+      return;
+    }
+    const child = NodeChildProcess.spawn(gitPath, [...ISOLATED_GIT_ARGS, ...args], {
       cwd,
       env: buildIsolatedGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
@@ -491,8 +510,17 @@ const layerLiveBaseRemote = Layer.succeed(
   WorktreeBaseRemote.of({
     fetchBase: Effect.fn("WorktreeBaseRemote.fetchBase")((repoRoot: string, branch: string) =>
       Effect.callback<void, WorktreeSessionError>((resume) => {
+        let gitPath;
+        try {
+          gitPath = resolveGit([repoRoot]);
+        } catch {
+          resume(
+            Effect.fail(new WorktreeSessionError({ reason: "git_error", message: gitProblem })),
+          );
+          return;
+        }
         const child = NodeChildProcess.execFile(
-          systemGit,
+          gitPath,
           [
             "-c",
             "core.hooksPath=/dev/null",
@@ -507,7 +535,7 @@ const layerLiveBaseRemote = Layer.succeed(
           ],
           {
             cwd: repoRoot,
-            env: { ...process.env, PATH: gitEnvironment.PATH, GIT_TERMINAL_PROMPT: "0" },
+            env: fetchEnvironment(repoRoot),
             timeout: GIT_TIMEOUT_MS,
             encoding: "utf8",
           },

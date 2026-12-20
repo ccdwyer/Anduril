@@ -48,6 +48,7 @@ export interface PrepareIosAccountInput {
   readonly config: VerifierAccountProviderConfig;
   readonly login: VerifierLoginConfig;
   readonly repoPath: string;
+  readonly originalRepo?: string | undefined;
   readonly secrets?: Readonly<Record<string, string>>;
 }
 
@@ -89,12 +90,13 @@ const runScript = (
   command: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  original: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
   secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const safePath = scriptPath(cwd);
+    const safePath = scriptPath(cwd, original);
     NodeChildProcess.execFile(
       command,
       [...args],
@@ -195,6 +197,7 @@ export const makeLiveIosAccountProvider = (): IosAccountProvider["Service"] => (
             resolvedCommand,
             cfg.args ?? [],
             input.repoPath,
+            input.originalRepo ?? input.repoPath,
             secretEnv,
             cfg.timeoutMs ?? 15_000,
             input.secrets,

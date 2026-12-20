@@ -167,6 +167,7 @@ export interface IosSimulatorSession {
 }
 
 export interface OpenIosSimulatorSessionInput {
+  readonly projectRoots?: readonly string[];
   readonly preset: IosVerifierPresetConfig;
   readonly timeoutMs: number;
   /** The process that held the preset's wdaPort when the build began. */
@@ -255,39 +256,41 @@ export type IosHttpJsonFetcher = (
   request?: { readonly method: "POST" | "DELETE"; readonly body?: string },
 ) => Promise<{ readonly status: number; readonly body: string }>;
 
-const defaultExecCommand: IosCommandExecutor = (binary, args, options) =>
-  new Promise((resolve, reject) => {
-    const child = NodeChildProcess.execFile(
-      installedTool(binary),
-      [...args],
-      {
-        timeout: options.timeoutMs,
-        maxBuffer: 16 * 1024 * 1024,
-        env: { ...hostToolEnvironment(process.env), ...options.env },
-      },
-      (error, stdout, stderr) => {
-        if (error !== null) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code === "ENOENT" || code === "EACCES") {
-            reject(error);
+const defaultExecCommand =
+  (roots: readonly string[]): IosCommandExecutor =>
+  (binary, args, options) =>
+    new Promise((resolve, reject) => {
+      const child = NodeChildProcess.execFile(
+        installedTool(binary, roots),
+        [...args],
+        {
+          timeout: options.timeoutMs,
+          maxBuffer: 16 * 1024 * 1024,
+          env: { ...hostToolEnvironment(process.env, roots), ...options.env },
+        },
+        (error, stdout, stderr) => {
+          if (error !== null) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === "ENOENT" || code === "EACCES") {
+              reject(error);
+              return;
+            }
+            const numericCode = typeof error.code === "number" ? error.code : 1;
+            resolve({
+              exitCode: numericCode,
+              stdout: stdout ?? "",
+              stderr: stderr || error.message,
+              ...(error.killed === true ? { timedOut: true } : {}),
+            });
             return;
           }
-          const numericCode = typeof error.code === "number" ? error.code : 1;
-          resolve({
-            exitCode: numericCode,
-            stdout: stdout ?? "",
-            stderr: stderr || error.message,
-            ...(error.killed === true ? { timedOut: true } : {}),
-          });
-          return;
-        }
-        resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "" });
-      },
-    );
-    if (options.input !== undefined && child.stdin !== null) {
-      child.stdin.end(options.input);
-    }
-  });
+          resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "" });
+        },
+      );
+      if (options.input !== undefined && child.stdin !== null) {
+        child.stdin.end(options.input);
+      }
+    });
 
 const defaultFetchHttpText: IosHttpJsonFetcher = (rawUrl, timeoutMs, request) =>
   new Promise((resolve, reject) => {
@@ -1356,7 +1359,6 @@ const DEFAULT_BOOT_TIMEOUT_MS = 600_000;
 export const makeSimctlIosSimulatorDriver = (
   options?: SimctlIosSimulatorDriverOptions,
 ): IosSimulatorDriver["Service"] => {
-  const execCommand = options?.execCommand ?? defaultExecCommand;
   const fetchHttp = options?.fetchHttp ?? defaultFetchHttpText;
   const crashScanner = options?.scanCrashReports ?? scanIosCrashReports;
   // oxlint-disable-next-line effecttsgo/global-date -- Synchronous timestamp provider injected for diagnostic crash-report cutoff.
@@ -1374,7 +1376,9 @@ export const makeSimctlIosSimulatorDriver = (
       preset,
       timeoutMs,
       wdaListenerPid,
+      projectRoots = [],
     }) {
+      const execCommand = options?.execCommand ?? defaultExecCommand(projectRoots);
       yield* validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
       const xcrunBin = preset.toolPaths?.["xcrun"] ?? "xcrun";
       if (!isAllowedToolPath("xcrun", xcrunBin)) {

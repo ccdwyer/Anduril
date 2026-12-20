@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { outsideProject, toolDirectories } from "./TrustedTools.ts";
+import { stateRoots, toolPolicy } from "./TrustedTools.ts";
 import * as Schema from "effect/Schema";
 import { parse as parseToml } from "smol-toml";
 
@@ -55,10 +55,13 @@ const linuxBase = [
 let probe: Promise<boolean> | undefined;
 let retryAt = 0;
 
-export function isolationAvailable() {
-  if (!probe || performance.now() >= retryAt) {
+let probeRepo: string | undefined;
+export function isolationAvailable(repo?: string | AbortSignal) {
+  const project = typeof repo === "string" ? repo : undefined;
+  if (!probe || project !== probeRepo || performance.now() >= retryAt) {
+    probeRepo = project;
     retryAt = Infinity;
-    probe = probeIsolation().then((ok) => {
+    probe = probeIsolation(project).then((ok) => {
       retryAt = performance.now() + (ok ? 300_000 : 30_000);
       return ok;
     });
@@ -66,7 +69,7 @@ export function isolationAvailable() {
   return probe;
 }
 
-export async function probeIsolation() {
+export async function probeIsolation(original?: string) {
   let root: string | undefined;
   try {
     root = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "candidate-probe-"));
@@ -74,6 +77,7 @@ export async function probeIsolation() {
     const result = await runIsolated(
       {
         checkout: cwd,
+        original,
         cwd,
         env: { HOME: cwd, TMPDIR: cwd, PATH: process.env.PATH },
         binary: "/usr/bin/true",
@@ -114,6 +118,7 @@ export async function ensureCandidateDirectory(root: string, path: string) {
 }
 
 interface CandidateCommand {
+  original?: string | undefined;
   checkout: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -331,6 +336,7 @@ function managedTool(
 }
 
 function prepareCommand({
+  original,
   checkout,
   cwd,
   env,
@@ -362,19 +368,13 @@ function prepareCommand({
     if (!NodeFS.lstatSync(runtime).isDirectory()) throw isolationError(isolationProblem);
     env = { ...env, XDG_RUNTIME_DIR: runtime };
   }
-  const paths = toolDirectories(env.PATH ?? "", writable);
+  const policy = toolPolicy([...writable, original ?? pinSource?.root ?? checkout]);
+  const paths = policy.directories(env.PATH ?? "");
   const files = new Set<string>();
   const trees = new Set<string>();
   const owner = NodeOS.homedir();
-  const privateRoots = [
-    NodePath.join(owner, ".t3"),
-    NodePath.join(owner, ".anduril"),
-    NodePath.join(owner, ".local/state/software-factory"),
-    process.env.T3CODE_HOME,
-    process.env.ANDURIL_HOME,
-    process.env.FACTORY_STATE_DIR,
-  ].flatMap((dir) =>
-    dir ? [NodeFS.existsSync(dir) ? NodeFS.realpathSync(dir) : NodePath.resolve(dir)] : [],
+  const privateRoots = stateRoots().map((dir) =>
+    NodeFS.existsSync(dir) ? NodeFS.realpathSync(dir) : dir,
   );
   const contains = (a: string, b: string) => a === "/" || b === a || b.startsWith(a + "/");
   const addToolFolder = (dir: string, canonical = false) => {
@@ -392,7 +392,7 @@ function prepareCommand({
   const executable = (file: string) => {
     try {
       NodeFS.accessSync(file, NodeFS.constants.X_OK);
-      return NodeFS.statSync(file).isFile() && outsideProject(file, writable);
+      return NodeFS.statSync(file).isFile() && policy.allowed(file);
     } catch {
       return false;
     }
