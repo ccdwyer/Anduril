@@ -175,7 +175,7 @@ test -z "\${FACTORY_WORKER_TOKEN-}\${OPENAI_API_KEY-}"
 test "$CODEX_HOME" != "$HOME/.codex"
 case "$*" in
  "login status") test -f "$CODEX_HOME/signed-in";;
- "login --device-auth") echo ok > "$CODEX_HOME/signed-in";;
+ "login --device-auth") echo ok >> "$CODEX_HOME/signed-in";;
  *) exit 22;;
 esac
 `;
@@ -232,9 +232,24 @@ esac
     const profile = output.match(/--start ([a-f0-9]+)/)[1];
     const auth = NodePath.join(home, ".anduril-workers", profile + ".json.codex");
     expect((await NodeFSP.stat(auth)).mode & 0o077).toBe(0);
+    const profilePath = NodePath.join(home, ".anduril-workers", profile + ".json");
+    const settings = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
+    const running = await configuration(settings);
+    const updated = fake + "# update\n";
+    await NodeFSP.writeFile(NodePath.join(home, "codex"), updated);
+    await once(running, signal());
+    expect(reports.at(-1)[0]).toBe("setup");
+    await run("--setup", setup, "--builder", "demo-model");
+    expect(reports.at(-1)[0]).toBe("snapshot");
+    expect(reports.at(-1)[1].actions[0].contentSha256).toBe(hash(updated));
+    expect(await NodeFSP.readFile(NodePath.join(auth, "signed-in"), "utf8")).toBe("ok\n");
     await NodeFSP.unlink(NodePath.join(auth, "signed-in"));
     await run("--start", profile);
-    expect(reports[1][0]).toBe("login");
+    expect(reports.at(-1)[0]).toBe("login");
+    const missing = await configuration(settings);
+    await NodeFSP.rmdir(auth);
+    await once(missing, signal());
+    expect(reports.at(-1)[0]).toBe("setup");
   },
 );
 

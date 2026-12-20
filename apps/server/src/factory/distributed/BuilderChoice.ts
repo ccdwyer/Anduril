@@ -3,6 +3,7 @@ import {
   FLEET_CHECK_IN_TIMEOUT_MS,
   LOCAL_COORDINATOR_WORKER_ID,
   type FactoryFleetListWorkersResult,
+  type FactoryWorkItemOperation,
   type WorkerDescriptor,
   type WorkerId,
 } from "@t3tools/contracts";
@@ -21,10 +22,12 @@ type Sql = SqlClient.SqlClient;
 type Builder = NonNullable<FactoryFleetListWorkersResult["builder"]>;
 const validModel = Schema.is(ReviewRoute.fields.model);
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(ReviewRoute));
-const unavailable = () =>
+const unavailable = (name?: string) =>
   new FactoryFleetError({
     reason: "invalid_input",
-    message: "Check the selected computer in Connections → Workers and try again.",
+    message: name
+      ? `Factory cannot start a build on ${name}. Check the trusted project and choose a computer in Connections → Workers.`
+      : "Check the selected computer in Connections → Workers and try again.",
   });
 
 // Standalone intake and worker services can run without the execution ledger.
@@ -42,21 +45,45 @@ const choices = Effect.fn("BuilderChoice.choices")(function* (sql: Sql, project?
     worker_id: WorkerId;
     name: string;
     route: string;
-    ready: number;
+    reason: "removed" | "setup" | "away" | null;
   }>`
-    SELECT c.*, (w.status='active' AND w.headless_slots_total>0 AND json_extract(w.labels_json,'$.dispatch')='distributed'
-      AND json_array_length(w.allowed_project_ids_json)=1 AND json_extract(w.allowed_project_ids_json,'$[0]')=c.project_id
-      AND COALESCE(w.health_note,'') NOT LIKE 'health:sleep%'
-      AND r.route=c.route AND r.signed_in=1 AND r.reported_at_ms BETWEEN ${now - FLEET_CHECK_IN_TIMEOUT_MS} AND ${now}) AS ready
+    SELECT c.*, CASE
+      WHEN w.worker_id IS NULL OR w.status='revoked' THEN 'removed'
+      WHEN w.headless_slots_total<1 OR json_extract(w.labels_json,'$.dispatch') IS NOT 'distributed'
+        OR json_array_length(w.allowed_project_ids_json) IS NOT 1 OR json_extract(w.allowed_project_ids_json,'$[0]') IS NOT c.project_id
+        OR r.route IS NOT c.route OR r.signed_in IS NOT 1 THEN 'setup'
+      WHEN w.status<>'active' OR w.health_note LIKE 'health:sleep%'
+        OR COALESCE(r.renewed_at_ms,r.reported_at_ms) NOT BETWEEN ${now - FLEET_CHECK_IN_TIMEOUT_MS} AND ${now} THEN 'away'
+    END AS reason
     FROM factory_builder_choices c LEFT JOIN factory_builder_reports r ON c.worker_id=r.worker_id
     LEFT JOIN factory_fleet_workers w ON w.worker_id=c.worker_id
     ${project === undefined ? sql`` : sql`WHERE c.project_id=${project}`}`;
 });
 
+const projectModel = Effect.fn("BuilderChoice.projectModel")(function* (sql: Sql, project: string) {
+  const saved = yield* readSavedBuilderModel(sql, project);
+  const defaults = builderDefaults(
+    saved,
+    yield* Config.String("T3CODE_FACTORY_DEFAULT_PROVIDER").pipe(Effect.orElseSucceed(() => "")),
+    yield* Config.String("T3CODE_FACTORY_DEFAULT_MODEL").pipe(Effect.orElseSucceed(() => "")),
+  );
+  return defaults.providerFamily === "codex" && !saved?.effort && validModel(defaults.model)
+    ? defaults.model
+    : undefined;
+});
+
 export const waitingBuilders = Effect.fn("BuilderChoice.waitingBuilders")(function* (sql: Sql) {
-  const waiting = new Map<string, string>();
+  const waiting = new Map<string, NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>>();
   if ((yield* builderSetting) !== undefined) return waiting;
-  for (const row of yield* choices(sql)) if (!row.ready) waiting.set(row.project_id, row.name);
+  for (const row of yield* choices(sql)) {
+    let reason: NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>["reason"] | null =
+      row.reason;
+    if (!reason || reason === "away") {
+      const route = yield* decode(row.route);
+      if ((yield* projectModel(sql, row.project_id)) !== route.model) reason = "model";
+    }
+    if (reason) waiting.set(row.project_id, { name: row.name, reason });
+  }
   return waiting;
 });
 
@@ -80,7 +107,8 @@ export const savedBuilder = Effect.fn("BuilderChoice.savedBuilder")(function* (
   const route = yield* decode(choice.route);
   const binding = yield* resolveServerProjectWorkspaceBinding(project, Option.some(sql));
   if (
-    !choice.ready ||
+    choice.reason === "removed" ||
+    choice.reason === "setup" ||
     !binding?.repoPath ||
     binding.requiresConfirmation ||
     route.projectId !== project ||
@@ -88,7 +116,7 @@ export const savedBuilder = Effect.fn("BuilderChoice.savedBuilder")(function* (
     !reviews ||
     reviews.some((r) => r.workerId === route.workerId)
   )
-    return yield* unavailable();
+    return yield* unavailable(choice.name);
   return route;
 });
 
@@ -114,16 +142,11 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
     worker_id: WorkerId;
     route: string;
     signed_in: number;
-    reported_at_ms: number;
-  }>`SELECT * FROM factory_builder_reports WHERE json_extract(route,'$.projectId')=${project}`;
+    contact_at_ms: number;
+  }>`SELECT worker_id,route,signed_in,COALESCE(renewed_at_ms,reported_at_ms) AS contact_at_ms FROM factory_builder_reports WHERE json_extract(route,'$.projectId')=${project}`;
   const reviews = yield* reviewRoutes;
   const personal = (yield* memberProviderPins) !== undefined;
-  const saved = yield* readSavedBuilderModel(sql, project);
-  const defaults = builderDefaults(
-    saved,
-    yield* Config.String("T3CODE_FACTORY_DEFAULT_PROVIDER").pipe(Effect.orElseSucceed(() => "")),
-    yield* Config.String("T3CODE_FACTORY_DEFAULT_MODEL").pipe(Effect.orElseSucceed(() => "")),
-  );
+  const model = yield* projectModel(sql, project);
   const pins = new Map<WorkerId, string>();
   const options: Builder["choices"][number][] = [];
   for (const w of added) {
@@ -144,11 +167,10 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
         return "project";
       if (w.status !== "active" || w.blockedPools?.includes("headless")) return "paused";
       if (!report || !route || !w.capabilities.includes(route.capability)) return "setup";
-      if (now - report.reported_at_ms > FLEET_CHECK_IN_TIMEOUT_MS || report.reported_at_ms > now)
+      if (now - report.contact_at_ms > FLEET_CHECK_IN_TIMEOUT_MS || report.contact_at_ms > now)
         return "offline";
       if (!report.signed_in) return "login";
-      if (defaults.providerFamily !== "codex" || defaults.model !== route.model || saved?.effort)
-        return "model";
+      if (model !== route.model) return "model";
       return "ready";
     }
     const status = eligibility();
@@ -156,15 +178,7 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
     options.push({ workerId, status });
   }
   const pinned = configured && workers.find((w) => w.workerId === configured.workerId);
-  const setupModel =
-    !fixed &&
-    trusted &&
-    !personal &&
-    defaults.providerFamily === "codex" &&
-    !saved?.effort &&
-    validModel(defaults.model)
-      ? defaults.model
-      : undefined;
+  const setupModel = !fixed && trusted && !personal ? model : undefined;
   if (
     stored &&
     selected &&

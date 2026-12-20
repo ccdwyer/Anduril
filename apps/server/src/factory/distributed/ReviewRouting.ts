@@ -36,12 +36,14 @@ export const routeReviews = Effect.fn("Factory.routeReviews")(function* (
                   Effect.logWarning("Could not resolve the selected builder", error._tag),
                 ),
                 Effect.mapError(
-                  () =>
+                  (error) =>
                     new AgentTurnTransportError({
                       reason: "invalid_input",
                       rejectedBeforeLaunch: "provider_failed",
                       message:
-                        "Check the selected computer in Connections → Workers before building.",
+                        error._tag === "FactoryFleetError"
+                          ? error.message
+                          : "Check the selected computer in Connections → Workers before building.",
                     }),
                 ),
               )

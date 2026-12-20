@@ -369,7 +369,10 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
         ]);
         yield* choose;
         yield* sql`UPDATE factory_builder_reports SET reported_at_ms=0`;
-        expect((yield* waitingBuilders(sql)).get(projectId)).toBe("builder.local");
+        expect((yield* waitingBuilders(sql)).get(projectId)).toEqual({
+          name: "builder.local",
+          reason: "away",
+        });
         yield* chooseBuilder(sql, projectId, null, workers);
         expect((yield* waitingBuilders(sql)).size).toBe(0);
         yield* poll();
@@ -378,7 +381,10 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
         yield* poll(old, earlier.enrollmentToken);
         yield* chooseBuilder(sql, projectId, old, yield* registry.listWorkers({ projectId }));
         yield* registry.revoke(old, "removed");
-        expect((yield* waitingBuilders(sql)).get(projectId)).toBe("builder.local");
+        expect((yield* waitingBuilders(sql)).get(projectId)).toEqual({
+          name: "builder.local",
+          reason: "removed",
+        });
         expect(
           (yield* builderOptions(sql, projectId, workers, true))?.builder.selected?.workerId,
         ).toBe(old);
@@ -403,6 +409,8 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
       });
       yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
         VALUES ('build-run',${workflowId},1,'start',${projectId},'pending',100)`;
+      // Contact is lost only after admission. The returning worker picks up the original job.
+      if (selected) yield* sql`UPDATE factory_builder_reports SET reported_at_ms=0`;
       const interrupted = yield* Effect.exit(
         Effect.gen(function* () {
           const interpreter = yield* WorkflowInterpreterPort;

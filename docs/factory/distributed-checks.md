@@ -135,7 +135,13 @@ If the worker disappears after pickup, the coordinator keeps the budget reservat
 
 ## Optional Codex builders
 
-Use the reviewer setup above with a separate single-project enrollment, separate private Codex home and unique worker ID. Set `ANDURIL_FACTORY_REMOTE_BUILDERS` to the same route format with the builder worker ID. Set the sole worker action to `build.codex`, version 1. Use a dedicated POSIX worker and trusted code. Keep the reviewer separate. Project credentials cannot substitute for member-specific provider assignments.
+On clients with the builder chooser, a server owner can open **Connections → Workers → Where should builds run?** for a trusted project. Choose a Codex model with default effort under **Board → Project setup → Default model**. Use a dedicated macOS or Linux account with native Codex installed. Keep the reviewer separate. Project credentials cannot substitute for member-specific provider assignments.
+
+Use the builder setup command on that computer and follow the sign-in instructions there. It pins the local executable, uses a private Codex home for that enrollment and takes a snapshot of the committed revision from this server. Only use this with trusted projects. The snapshot includes any secrets committed to the project. The worker checks sign-in locally without starting a turn. Only the result goes to Factory.
+
+Choose the computer once it is ready. Pending requests use the new choice when they start. If the computer stops checking in, is paused or is removed, requests wait. Resume the worker, choose its replacement after adding it again, or choose **Build on this server instead**. After a Codex update, run the same setup command again and confirm the updated computer in Workers. If the project model changed, restore the matching Codex model with default effort or choose another computer. Already dispatched turns stay on their original computer. Reconcile unknown results before attempting another build.
+
+An administrator can still set `ANDURIL_FACTORY_REMOTE_BUILDERS` using the reviewer route format above. This fixes the choice for the server, even for an empty list. Unset it and restart to use saved choices again. For manual setup, use a separate single-project enrollment, private Codex home and unique worker ID. Set the sole worker action to `build.codex`, version 1.
 
 The native CLI gets workspace write access to its disposable checkout. The coordinator accepts a bounded UTF-8 Git patch up to 256 KiB. Binary changes, unsafe paths and unsupported file types require manual review. Factory rechecks the leased linked worktree and base before creating a candidate on a private Factory branch. A returned patch does not approve, merge or publish the candidate. If interrupted during application, inspect the lease, worktree, lock and candidate commit before reconciling. Do not force a retry or remove an active lock.
 

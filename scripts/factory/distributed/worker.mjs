@@ -741,7 +741,7 @@ async function builderHeaders(config, signal) {
   const prior = loginChecks.get(config);
   if (prior && performance.now() < prior.until) return prior.headers;
   const scratch = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-login-"));
-  let status = "login";
+  let status = "setup";
   try {
     await requirePrivateHome(action.codexHome);
     const file = NodePath.join(scratch, "codex");
@@ -755,7 +755,7 @@ async function builderHeaders(config, signal) {
       limit: 16384,
       guard: config.guard,
     });
-    if (result.code === 0) status = action.source.snapshot ? "snapshot" : "local";
+    status = result.code !== 0 ? "login" : action.source.snapshot ? "snapshot" : "local";
   } catch {
     signal.throwIfAborted();
   } finally {

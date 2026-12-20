@@ -388,7 +388,9 @@ const make = Effect.gen(function* () {
             ].includes(status ?? ""),
           );
         const waiting = yield* waitingBuilders(sql.value).pipe(
-          Effect.orElseSucceed(() => new Map<string, string>()),
+          Effect.orElseSucceed(
+            () => new Map<string, NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>>(),
+          ),
         );
         const held = yield* readBuildHolds(sql.value, {
           includeDispatched: true,
@@ -519,8 +521,8 @@ const make = Effect.gen(function* () {
             ) {
               const title = building.get(op.projectId);
               const builder = waiting.get(op.projectId);
-              if (builder) op.waitingForBuilder = builder;
-              else if (title) op.queueWait = { building: title };
+              if (title) op.queueWait = { building: title };
+              else if (builder) op.waitingForBuilder = builder;
               else if (!active.has(op.projectId) && running.size >= MAX_PARALLEL_BUILDS)
                 op.queueWait = { running: running.size };
               else if (

@@ -199,9 +199,10 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
               });
               yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms)
                 VALUES(${workerId},${route},${proof === "login" ? 0 : 1},${yield* Clock.currentTimeMillis})
-                ON CONFLICT(worker_id) DO UPDATE SET route=excluded.route,signed_in=excluded.signed_in,reported_at_ms=excluded.reported_at_ms`;
+                ON CONFLICT(worker_id) DO UPDATE SET route=excluded.route,signed_in=excluded.signed_in,reported_at_ms=excluded.reported_at_ms,renewed_at_ms=NULL`;
             } else yield* sql`DELETE FROM factory_builder_reports WHERE worker_id=${workerId}`;
           }
+          if (request.headers["x-factory-builder"] === "setup") return idle();
           // A denial stops the worker process. Keep authenticated workers
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
@@ -254,7 +255,12 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           return null;
         }
         if (input.operation === "renew") {
-          return response(200, yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored));
+          const renewal = yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored);
+          if (view.job.actionId === "build.codex" && (yield* hasChoices(sql)))
+            yield* sql`UPDATE factory_builder_reports SET renewed_at_ms=${yield* Clock.currentTimeMillis}
+              WHERE worker_id=${workerId} AND json_extract(route,'$.projectId')=${view.job.projectId}
+              AND json_extract(route,'$.contentSha256')=${view.job.contentSha256}`;
+          return response(200, renewal);
         }
         if (input.operation === "abandon") {
           const { reason } = input.body;
