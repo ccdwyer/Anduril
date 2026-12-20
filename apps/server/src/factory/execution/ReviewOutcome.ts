@@ -80,6 +80,29 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
   return saved;
 }, Effect.mapError(failure));
 
+export const WAIT_FOR_TICKET = "Waiting for the ticket check before starting the second review.";
+export const CHECK_NOT_PASSED =
+  "No second review was started because the ticket check had not passed yet.";
+
+export const ticketCheck = Effect.fn("ReviewOutcome.ticketCheck")(function* (
+  sql: SqlClient.SqlClient,
+  candidate: CandidateManifestRecord,
+  revision: number,
+  key: string,
+) {
+  const [job] = yield* sql<{ status: string }>`SELECT j.status FROM factory_candidate_jobs j
+    JOIN factory_candidate_manifests m ON m.candidate_id=j.candidate_id
+    JOIN factory_execution_correlations c ON c.correlation_id=m.correlation_id AND c.interpreted_run_id=m.run_id
+    JOIN factory_feature_children t ON t.request_id=c.request_id AND t.project_id=c.project_id
+    JOIN factory_feature_runs f ON f.feature_id=t.feature_id AND f.project_id=t.project_id
+    WHERE m.candidate_id=${candidate.candidateId} AND m.head_sha=${candidate.headSha} AND m.run_id=${candidate.runId}
+      AND NOT EXISTS (SELECT 1 FROM factory_candidate_manifests newer WHERE newer.correlation_id=m.correlation_id
+        AND (newer.created_at_ms,newer.candidate_id)>(m.created_at_ms,m.candidate_id))
+      AND m.status='committed' AND c.status='running' AND j.intent_revision=c.intent_revision AND c.intent_revision=${revision}
+      AND t.child_key=${key} AND t.status='planned' AND t.start_attempted=1 AND f.retired=0 AND f.restart_key IS NULL`;
+  return job?.status;
+}, Effect.mapError(failure));
+
 export const REVIEW_STARTED =
   "The second review may already have started. Check its status in Run detail before this build continues.";
 export const SEPARATE_TICKETS =

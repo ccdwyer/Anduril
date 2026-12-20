@@ -72,7 +72,7 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
       active.current = null;
     };
   }, [environmentId, projectId]);
-  return { info, check, run, busy, error, installer, canSetUp };
+  return { projectId, info, check, run, busy, error, installer, canSetUp };
 }
 type Check = ReturnType<typeof useComputerCheck>;
 
@@ -169,6 +169,59 @@ export function WebToolProblem({ tool }: { tool: string }) {
   return <p role="status">{webToolProblemMessage(tool, gt)}</p>;
 }
 
+function WebChecksSwitch({
+  state,
+  checks,
+}: {
+  state: Check;
+  checks: NonNullable<ComputerSetupResponse["webChecks"]>;
+}) {
+  const gt = useGT();
+  const pending = checks.saved !== checks.enabled;
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {pending
+          ? checks.managed
+            ? gt`Restart requested. Check again after the service reconnects.`
+            : gt`Saved. Stop the server and start it again the way you did before. Then refresh this page.`
+          : checks.enabled
+            ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
+            : checks.building
+              ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
+              : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
+      </p>
+      {!pending && (
+        <>
+          <p className="text-xs">
+            {checks.managed
+              ? gt`The service will restart now. Running agent turns will stop.`
+              : gt`You’ll need to restart the server. Running agent turns will stop.`}
+          </p>
+          <Button
+            size="compact"
+            variant={checks.enabled ? "outline" : "default"}
+            disabled={!!state.busy}
+            onClick={() =>
+              void state.run({
+                action: "web-checks",
+                enabled: !checks.enabled,
+                ...(state.projectId ? { projectId: state.projectId } : {}),
+              })
+            }
+          >
+            {checks.enabled
+              ? gt`Turn off web checks`
+              : checks.building
+                ? gt`Turn on web checks`
+                : gt`Turn on building and web checks`}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ToolCheck({ state }: { state: Check }) {
   const gt = useGT();
   const { info, installer, busy, run, error } = state;
@@ -220,8 +273,12 @@ export function ToolCheck({ state }: { state: Check }) {
       )}
       {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
-      {(info?.webVerifierDisabledBy || info?.webChecksOptIn) && (
-        <EnableWebChecks setup={info} serverAdmin />
+      {info?.webChecks ? (
+        <WebChecksSwitch state={state} checks={info.webChecks} />
+      ) : (
+        (info?.webVerifierDisabledBy || info?.webChecksOptIn) && (
+          <EnableWebChecks setup={info} serverAdmin />
+        )
       )}
       {info?.browserReady === false && info.project && (
         <div className="space-y-2">

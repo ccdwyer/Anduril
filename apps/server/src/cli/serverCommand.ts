@@ -1,3 +1,4 @@
+import { terminalChecks, webChecksSetup } from "./webChecks.ts";
 import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
@@ -94,34 +95,63 @@ const runServerCommand = Effect.fnUntraced(function* (
   // A service upgrade can swap only the child. Older launchers already pass service.env.
   const { managed } = yield* resolveServiceLauncherMode();
   const env = yield* HostProcess.Environment;
+  // Config resolution can launch helpers. Strip private values before they inherit the environment.
+  isolateFactoryEnvironment();
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
+  const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const terminal =
+    !managed && resolved.mode === "web"
+      ? yield* (yield* terminalChecks(resolved.baseDir)).read
+      : undefined;
+  const savedWeb = managed ? env.T3CODE_SERVICE_WEB_CHECKS === "true" : terminal === "web";
+  const savedBuilding = managed ? env.T3CODE_SERVICE_BUILDING === "true" : terminal === "building";
+  const permits = (key: string) => env[key] === undefined || env[key] === "1";
+  const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
+  const configurable =
+    resolved.mode === "web" &&
+    options?.webChecks === undefined &&
+    optIn &&
+    env.T3CODE_FACTORY_VERIFIERS_ENABLED === undefined &&
+    permits("T3CODE_FACTORY_WEB_VERIFIER") &&
+    (!managed || env.T3CODE_SERVICE_WEB_CHECKS === undefined || savedWeb);
   const enabled = (["web", "android", "ios"] as const).filter(
     (name) =>
       options?.[`${name}Checks`] ??
-      (managed && env["T3CODE_SERVICE_" + name.toUpperCase() + "_CHECKS"] === "true"),
+      (name === "web"
+        ? savedWeb && (configurable || managed)
+        : managed && env["T3CODE_SERVICE_" + name.toUpperCase() + "_CHECKS"] === "true"),
   );
   const provider = isolateFactoryEnvironment(
     enabled.includes("web"),
     enabled.includes("android"),
     enabled.includes("ios"),
+    savedBuilding,
   );
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
   const platform = yield* HostProcess.Platform;
   const home =
     resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir;
   const { command: cliLauncher } = yield* resolveHostCliCommand("");
   const command = (name: "web" | "android" | "ios") =>
     checksCommand(managed, platform, home, name, enabled, flags, cliLauncher);
-  const permits = (key: string) => env[key] === undefined || env[key] === "1";
-  const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
   const config = {
     ...resolved,
     cliLauncher,
-    webChecksCommand: command("web"),
+    ...(configurable
+      ? {
+          webChecksSetup: yield* webChecksSetup(
+            resolved,
+            managed,
+            savedWeb,
+            savedBuilding || enabled.length > 0 || env.T3CODE_FACTORY === "1",
+          ),
+        }
+      : resolved.mode === "desktop"
+        ? { webChecksCommand: command("web") }
+        : {}),
     webChecksSuppressed:
       enabled.length > 0 &&
       !enabled.includes("web") &&

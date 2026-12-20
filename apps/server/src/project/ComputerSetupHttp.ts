@@ -61,7 +61,7 @@ export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function*
   return { web, disabledBy, choice };
 });
 
-export const canManageWorkerAddress = Effect.fn("ComputerSetup.canManageWorkerAddress")(function* (
+export const canManageServerSetup = Effect.fn("ComputerSetup.canManageServerSetup")(function* (
   session: ProjectRoleSession,
   resolveActor: ProjectRolePort["Service"]["resolveActor"],
 ) {
@@ -78,6 +78,41 @@ export const canManageWorkerAddress = Effect.fn("ComputerSetup.canManageWorkerAd
   );
 });
 
+export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
+  cmd: Exclude<ComputerSetupCommand, { action: "install-git" | "worker-address" }>,
+  session: ProjectRoleSession,
+  server: Pick<ServerConfig["Service"], "mode" | "webChecksSetup"> | undefined,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+) {
+  const setup = server?.webChecksSetup;
+  const canManage = setup && (yield* canManageServerSetup(session, resolveActor));
+  if (cmd.action === "web-checks") {
+    if (!setup || !canManage) return { error: "denied" } as const;
+    if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
+    yield* setup.save(cmd.enabled);
+  }
+  const control =
+    setup && canManage
+      ? {
+          webChecks: {
+            managed: setup.managed,
+            enabled: setup.enabled,
+            building: setup.building,
+            saved: yield* setup.read,
+          },
+        }
+      : {};
+  if (cmd.projectId === undefined) {
+    const disabled = server?.mode === "web" && !setup ? yield* webVerifierDisabledBy : undefined;
+    return {
+      ...control,
+      ...(disabled ? { webVerifierDisabledBy: disabled } : {}),
+      tools: yield* checkComputerTools(),
+    };
+  }
+  return control;
+});
+
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -92,7 +127,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     session: ProjectRoleSession,
   ) {
     if (cmd.action === "worker-address") {
-      if (!(yield* canManageWorkerAddress(session, roles.resolveActor)))
+      if (!(yield* canManageServerSetup(session, roles.resolveActor)))
         return { error: "denied" } as const;
       return yield* workerServe(cmd.operation);
     }
@@ -100,7 +135,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
     }
-    if (cmd.projectId === undefined) return { tools: yield* checkComputerTools() };
+    const control = yield* checkServerSetup(cmd, session, server, roles.resolveActor);
+    if ("error" in control || cmd.projectId === undefined) return control;
     const found = yield* projects.getById(cmd.projectId);
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;
@@ -136,6 +172,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     ).pipe(Effect.orElseSucceed(() => []));
     return {
       tools,
+      ...control,
       ...webToolStatus(problem),
       ...(web
         ? {
@@ -144,8 +181,9 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           }
         : {}),
       ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
-      ...((disabledBy === "all" && (yield* webChecksOptIn)) ||
-      (disabledBy === "web" && server?.webChecksSuppressed)
+      ...(server?.mode !== "web" &&
+      ((disabledBy === "all" && (yield* webChecksOptIn)) ||
+        (disabledBy === "web" && server?.webChecksSuppressed))
         ? {
             webChecksOptIn: true,
             ...(server?.webChecksCommand ? { webChecksCommand: server.webChecksCommand } : {}),
@@ -175,8 +213,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     );
     if (command.action === "check") return action;
     const key =
-      command.action === "worker-address"
-        ? "worker-address"
+      command.action === "web-checks" || command.action === "worker-address"
+        ? command.action
         : command.action === "install-git" || command.action === "install-browser"
           ? "installer"
           : "project:" + command.projectId;

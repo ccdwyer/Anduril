@@ -118,6 +118,7 @@ function sampleBoard(projectId: ProjectId) {
                   requestId: "delivery-request",
                   candidateId: "delivery-build",
                   state: "failed",
+                  reviewSkipped: true,
                   workflowChangedFrom: 1,
                   rebuilds: ["D"],
                 },
@@ -171,6 +172,11 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   );
   await expect
     .element(screen.getByText(/The workflow changed after this feature started/))
+    .toBeVisible();
+  await expect
+    .element(
+      screen.getByText(/No second review was started because the ticket check had not passed yet/),
+    )
     .toBeVisible();
   await expect.element(screen.getByText("Checking the combined build.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));

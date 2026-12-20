@@ -170,7 +170,12 @@ describe("PublishController", () => {
         (yield* Effect.flip(publish(1, pin, 1, ADMIN_SESSION))).reason,
         "authoring_forbidden",
       );
-      yield* publish(1, pin, 1);
+      const oldPin = { ...pin, legacy: true as const };
+      yield* publish(1, oldPin, 1);
+      assert.strictEqual(
+        (yield* Effect.flip(publish(2, pin, 2, ADMIN_SESSION))).reason,
+        "authoring_forbidden",
+      );
       assert.strictEqual((yield* Effect.flip(publish(2, null, 1))).reason, "draft_conflict");
       yield* publish(2, null, 2);
       const rollback = yield* Effect.flip(

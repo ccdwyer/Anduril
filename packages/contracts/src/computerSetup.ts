@@ -46,6 +46,11 @@ export const ComputerSetupCommand = Schema.Union([
     operation: Schema.Literals(["inspect", "publish", "remove"]),
   }),
   Schema.Struct({ action: Schema.Literal("install-git") }),
+  Schema.Struct({
+    action: Schema.Literal("web-checks"),
+    enabled: Schema.Boolean,
+    projectId: Schema.optionalKey(ProjectId),
+  }),
   Schema.Struct({ action: Schema.Literal("install-browser"), projectId: ProjectId }),
   Schema.Struct({
     action: Schema.Literal("prepare"),
@@ -59,6 +64,14 @@ export const ComputerSetupResponse = Schema.Struct({
   address: Schema.optionalKey(WorkerAddress),
   addressOwned: Schema.optionalKey(Schema.Boolean),
   tools: Schema.optionalKey(tools),
+  webChecks: Schema.optionalKey(
+    Schema.Struct({
+      managed: Schema.Boolean,
+      enabled: Schema.Boolean,
+      building: Schema.Boolean,
+      saved: Schema.Boolean,
+    }),
+  ),
   webChecksOptIn: Schema.optionalKey(Schema.Boolean),
   webChecksCommand: Schema.optionalKey(Schema.String),
   webVerifierDisabledBy: Schema.optionalKey(Schema.Literals(["all", "web", "both"])),

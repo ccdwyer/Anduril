@@ -224,6 +224,7 @@ export const REVIEW_NODE_ID = WorkflowNodeId.make("factory-second-review");
 export const REVIEW_EDIT_WARNING = "Turn off the second review before customizing this workflow.";
 
 export interface ReviewPin {
+  readonly legacy?: true;
   readonly model: string;
   readonly effort: string;
 }
@@ -246,8 +247,9 @@ export function reviewStarter(
         kind: "step",
         nodeId: opinion,
         role: "reviewer",
-        label: "Second review",
+        label: pin.legacy ? "Second review" : "Second review after ticket check",
         extensions: {
+          ...(pin.legacy ? {} : { afterTicketCheck: true }),
           providerFamily: "claude",
           model: pin.model,
           options: [{ id: "effort", value: pin.effort }],
@@ -281,7 +283,11 @@ export function starterReview(
       !/^(low|medium|high|xhigh|max)$/.test(effort)
     )
       return undefined;
-    pin = { model, effort };
+    pin = {
+      model,
+      effort,
+      ...(ext?.afterTicketCheck === undefined ? { legacy: true as const } : {}),
+    };
   }
   return digest(reviewStarter(definition.projectId, definition.version, pin)) === digest(definition)
     ? pin

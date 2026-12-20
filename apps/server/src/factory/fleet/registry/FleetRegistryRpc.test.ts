@@ -1,6 +1,6 @@
 import { workerServe } from "../../distributed/WorkerServe.ts";
 import { acquireServeLock } from "../../../environment/ServeLock.ts";
-import { canManageWorkerAddress } from "../../../project/ComputerSetupHttp.ts";
+import { canManageServerSetup } from "../../../project/ComputerSetupHttp.ts";
 import { INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -798,19 +798,19 @@ it.effect(
         scopes: AuthAdministrativeClientScopes,
       };
       const port = yield* ProjectRolePort;
-      assert.isTrue(yield* canManageWorkerAddress(startup, port.resolveActor));
-      assert.isFalse(yield* canManageWorkerAddress({ ...startup, scopes: [] }, port.resolveActor));
+      assert.isTrue(yield* canManageServerSetup(startup, port.resolveActor));
+      assert.isFalse(yield* canManageServerSetup({ ...startup, scopes: [] }, port.resolveActor));
       yield* roles.registerPrincipal({
         actorId,
         subject: session.subject,
         displayName: "Operator",
       });
       yield* roles.setRole({ projectId, actorId, role: "operator" });
-      assert.isFalse(yield* canManageWorkerAddress(startup, port.resolveActor));
+      assert.isFalse(yield* canManageServerSetup(startup, port.resolveActor));
       const admin = { ...startup, subject: session.subject };
-      assert.isFalse(yield* canManageWorkerAddress(admin, port.resolveActor));
+      assert.isFalse(yield* canManageServerSetup(admin, port.resolveActor));
       assert.isTrue(
-        yield* canManageWorkerAddress(admin, () =>
+        yield* canManageServerSetup(admin, () =>
           Effect.succeedSome({
             actorId,
             displayName: "Operator",
