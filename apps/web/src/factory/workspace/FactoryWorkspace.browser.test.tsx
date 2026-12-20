@@ -843,7 +843,7 @@ it("uses the full phone width for setup without burying Refresh members", async 
   try {
     await using screen = await render(setupBoard());
     const heading = screen.getByText("Project setup");
-    await userEvent.click(heading);
+    expect(heading.element().closest("details")?.open).toBe(true);
     const row = screen.container.querySelector("#factory-repository")!;
     const refresh = screen.getByRole("button", { name: "Refresh members" }).element();
     expect(row.clientWidth).toBeGreaterThanOrEqual(window.innerWidth - 32);
@@ -1618,7 +1618,12 @@ it.each([
       return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 8 } }));
     });
     await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+    await expect
+      .element(screen.getByText("factory.verifier.web", { exact: true }))
+      .toBeInTheDocument();
     const row = screen.container.querySelector("#factory-web-verifier");
+    const plugin = screen.getByText("factory.verifier.web", { exact: true }).element();
+    expect(plugin.closest("details")?.open).toBe(false);
     expect(row?.textContent).not.toContain("PRIVATE_REF");
     if (status !== "invalid") {
       expect(row?.textContent).toContain(savedPreset.buildCommand);
@@ -2091,7 +2096,12 @@ it("opens the verifier from workflow setup and confirms the detected preset in o
     return Promise.resolve(AsyncResult.success({ binding: { ...command, updatedAtMs: 7 } }));
   });
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  await expect
+    .element(screen.getByText("factory.verifier.web", { exact: true }))
+    .toBeInTheDocument();
   const row = screen.container.querySelector("#factory-web-verifier");
+  const plugin = screen.getByText("factory.verifier.web", { exact: true }).element();
+  expect(plugin.closest("details")?.open).toBe(false);
   expect(row?.closest("details")?.open).toBe(true);
   expect(row?.textContent).toContain("factory.verifier.web");
   expect(row?.textContent).toContain("node build.mjs");
@@ -2808,7 +2818,7 @@ it("sends a PM to the right person for repository and worktree setup", async () 
 });
 
 it.each([
-  ["factory-execution", "Builds switched on"],
+  ["factory-execution", "Build switch"],
   ["factory-proof-storage", "Storage for build results"],
   ["factory-web-preview", "Folder for app previews"],
   ["factory-preview-host", "Preview web address"],
@@ -2847,7 +2857,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   );
   expect(screen.container.textContent).not.toContain("factory.intake.triage");
   expect(screen.container.textContent).toContain(
-    "Ask a project owner to configure factory.verifier.web",
+    "Ask a project owner to configure the browser check",
   );
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_PROJECT_REPOS_JSON");
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
@@ -2881,7 +2891,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
   expect(screen.container.textContent).not.toContain("switch builds on");
   expect(screen.container.textContent).toContain("factory.intake.triage v4");
-  expect(screen.container.textContent).not.toContain("configure factory.verifier.web");
+  expect(screen.container.textContent).not.toContain("configure the browser check");
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
   expect(screen.container.textContent).toContain("Price per million tokens in USD");
   expect(screen.container.textContent).toContain("0.375");
@@ -3107,9 +3117,9 @@ it("counts the on-demand local worker as capacity on a one-machine setup", async
 
 it.each([
   ["en", "Project setup", "Turn on the browser check", "Default workflow", "browser"],
-  ["en", "Project setup", "Publish recommended workflow", "Builds switched on", "workflow"],
+  ["en", "Project setup", "Publish recommended workflow", "Build switch", "workflow"],
   ["de", "Projekteinrichtung", "Browserprüfung einschalten", "Standardworkflow", "browser"],
-  ["ja", "プロジェクト設定", "おすすめのワークフローを公開", "ビルドがオン", "workflow"],
+  ["ja", "プロジェクト設定", "おすすめのワークフローを公開", "ビルドの切り替え", "workflow"],
 ] as const)(
   "keeps keyboard focus in guided setup in %s after %s / %s",
   async (locale, title, name, next, step) => {
@@ -3218,7 +3228,7 @@ it("tells an owner how to publish the default workflow and names their next setu
   await act(state.change);
   expect(summary.textContent).toContain("10/11");
   // Builds are the owner's own switch now, so they come next.
-  expect(summary.textContent).toContain("Next: Builds switched on");
+  expect(summary.textContent).toContain("Next: Build switch");
 });
 
 it("guides a local owner from connecting an agent to consenting to builds on the server", async () => {
@@ -3341,7 +3351,7 @@ it("leads a PM with starting a request once setup is finished, and says who fini
   expect(summary()?.textContent).toContain("Olivia");
 });
 
-it("shows an owner's unfinished setup on a phone as one Next row that expands", async () => {
+it("shows an owner's unfinished setup on a phone with the next action expanded", async () => {
   setup();
   const { innerWidth, innerHeight } = window;
   await page.viewport(390, 844);
@@ -3351,10 +3361,11 @@ it("shows an owner's unfinished setup on a phone as one Next row that expands", 
   await using screen = await render(setupBoard());
   const summary = screen.getByText("Project setup").element().closest("summary")!;
   expect(summary.textContent).toContain("Next: Repository and base branch");
-  expect(summary.closest("details")?.open).toBe(false);
-  expect(summary.getBoundingClientRect().height).toBeLessThan(28);
-  await userEvent.click(summary);
   expect(summary.closest("details")?.open).toBe(true);
+  expect(summary.scrollWidth).toBeLessThanOrEqual(summary.clientWidth + 1);
+  expect(summary.closest("details")?.hasAttribute("data-setup-required")).toBe(true);
+  await userEvent.click(summary);
+  expect(summary.closest("details")?.open).toBe(false);
 });
 
 const consequence =

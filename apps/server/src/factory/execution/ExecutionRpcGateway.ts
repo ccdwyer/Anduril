@@ -1,5 +1,6 @@
 import {
   FactoryExecutionError,
+  type FactoryExecutionLocalInput,
   type FactoryExecutionOpenPrInput,
   type FactoryExecutionCheckPrInput,
   type FactoryExecutionDeliverMergedPrInput,
@@ -58,7 +59,7 @@ export class ExecutionRpcGateway extends Context.Service<
       session: ExecutionRpcSession,
     ) => Effect.Effect<FactoryExecutionGetCandidateManifestResult, FactoryExecutionError>;
     readonly addLocal: (
-      input: FactoryExecutionOpenPrInput,
+      input: FactoryExecutionLocalInput,
       session: ExecutionRpcSession,
     ) => Effect.Effect<FactoryExecutionGetCorrelationResult, FactoryExecutionError>;
     readonly openPr: (

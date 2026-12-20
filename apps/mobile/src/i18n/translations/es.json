@@ -14785,6 +14785,7 @@
   "c3f1af1fc7c04c01": "Aprobado · aún no se ha fusionado en GitHub",
   "b18e3e588eda37c4": "Aprobada",
   "f5da396e26d1216b": "Flujo de trabajo completado",
+  "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
   "f290e111bf135ab8": "Añadido a tu proyecto",
   "d60b6b409d88cae5": "Fusionada",
   "31267e9436f284dd": "Comprobaciones fallidas",
@@ -14945,5 +14946,7 @@
   "935a3f529cba7da1": "Abre la aplicación web para ver el resto de las pruebas de esta comprobación.",
   "9bfb06fb47f757bb": ["y ", ["count"], " más"],
   "6b341a0578e58d5a": "Volver a la lista",
-  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación."
+  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación.",
+  "2d8a76196f6e5ef1": "Actualizando la compilación según el comentario de la revisión",
+  "a03de85e71a1e1cd": "Retomando el trabajo. Puede tardar hasta 5 minutos."
 }

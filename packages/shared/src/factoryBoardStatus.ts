@@ -1,5 +1,6 @@
 import type {
   FactoryBoardReason,
+  FactoryExecutionCorrelationView,
   FactoryNeedsYouRole,
   FactoryWorkItem,
   FactoryWorkItemOperation,
@@ -153,7 +154,7 @@ export function ticketOperation(
       ["failed", "cancelled", "completed", "timed_out", "budget_exceeded"].includes(
         operation.run ?? "",
       ) ||
-      ["superseded", "failed"].includes(operation.verification ?? "") ||
+      ["pending", "running", "superseded", "failed"].includes(operation.verification ?? "") ||
       (operation.verification === "blocked" &&
         !(
           operation.run === "waiting_approval" &&
@@ -163,6 +164,69 @@ export function ticketOperation(
     return { ...operation, pendingApprovals: 0, approver: null };
   return operation;
 }
+
+/** A reserved run or an open release gate alone says nothing about build progress. */
+export function requestProgress(
+  op: Op | null,
+  run?: Pick<
+    FactoryExecutionCorrelationView,
+    "projectId" | "requestId" | "interpretedRunId" | "status" | "localDelivery" | "mergeCommitSha"
+  > | null,
+  localUndoCompleted = false,
+) {
+  // Delivery refreshes the correlation immediately. The ticket and activity stream may still
+  // describe the earlier approval, even after the project has been updated.
+  if (
+    run &&
+    (!op ||
+      (run.projectId === op.projectId &&
+        run.requestId === op.requestId &&
+        run.interpretedRunId === op.runId &&
+        !op.rollback &&
+        op.execution !== "superseded"))
+  ) {
+    if (run.localDelivery && (localUndoCompleted || op?.deliveryUndone)) return "undone";
+    if (run.status === "merged" && run.mergeCommitSha?.trim())
+      return run.localDelivery ? "added" : "merged";
+    if (run.status === "pr_opened" && (!op || op.execution === "running")) return "pullRequest";
+  }
+  const { lane, reason } = classifyOperation(op);
+  if (reason === "retry" || reason === "intake") return "startFailed";
+  if (reason === "ticketBlocked" && op?.feature?.canRebuild) {
+    const ticket = featureBlocker(op.feature);
+    if (
+      ticket &&
+      "state" in ticket &&
+      (ticket.state === "failed" || ticket.state === "proof") &&
+      !ticket.workflowChangedFrom &&
+      ticket.rebuilds?.includes(ticket.id)
+    )
+      return "rebuild";
+  }
+  if (lane === "blocked") return "blocked";
+  if (reason === "merged" && op?.deliveryUndone) return "undone";
+  if (reason === "merged") return op?.deliveryKind === "local" ? "added" : "merged";
+  if (reason === "pr" || reason === "prPendingChecks" || reason === "prPendingReview")
+    return "pullRequest";
+  if (lane === "done") return "finished";
+  if (op?.resuming && (lane === "active" || reason === "checking")) return "resuming";
+  if (reason === "checking") return "checking";
+  if (
+    op?.revising &&
+    (reason === "queued" ||
+      reason === "running" ||
+      reason === "dispatching" ||
+      reason === "tickets")
+  )
+    return "revising";
+  if (reason === "queued") return "queued";
+  if (reason === "running" || reason === "dispatching" || reason === "tickets") return "building";
+  if (reason === "approval") return "approval";
+  if (reason === "verified" || reason === "waiting") return "waiting";
+  return null;
+}
+
+export type RequestProgress = ReturnType<typeof requestProgress>;
 
 /** Board states where a person must act: the Blocked and Review lanes. */
 export function personMustAct(op: Op | null): FactoryBoardReason | null {

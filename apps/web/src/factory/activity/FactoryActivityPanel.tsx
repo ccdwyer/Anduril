@@ -22,13 +22,17 @@ import { factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryIdeationEnvironment } from "../ideation/ideationRpc";
 import { memberName } from "../org/memberName";
-import { FactoryActivityPanelView } from "./FactoryActivityPanelView";
+import {
+  FactoryActivityPanelView,
+  type FactoryActivityPanelViewProps,
+} from "./FactoryActivityPanelView";
 import { factoryActivityEnvironment } from "./state";
 
 type FactoryActivityPanelProps =
   | {
       readonly environmentId: EnvironmentId;
       readonly requestId: FactoryRequestId;
+      readonly progress?: FactoryActivityPanelViewProps["progress"];
       readonly waitForBinding?: boolean;
     }
   | {
@@ -110,6 +114,7 @@ const isActivityRefusal = (error: unknown) => {
 };
 
 function ConnectedFactoryActivityPanel(props: {
+  readonly progress?: FactoryActivityPanelViewProps["progress"];
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
   readonly waitForBinding?: boolean;
@@ -127,6 +132,7 @@ function ConnectedFactoryActivityPanel(props: {
   return (
     <FactoryActivityPanelView
       key={JSON.stringify([props.environmentId, props.requestId])}
+      progress={props.progress}
       {...(decidedBy ? { decidedBy } : {})}
       data={data}
       failed={error !== null}

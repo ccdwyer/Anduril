@@ -621,6 +621,10 @@ it("restores only the current author's approved receipt when the chat reopens", 
     ],
     [{ execution: "merged" }, "Merged"],
     [{ execution: "merged", deliveryKind: "local" }, "Added to your project"],
+    [
+      { execution: "merged", deliveryKind: "local", deliveryUndone: true },
+      "Undone in your project",
+    ],
     [{ execution: "merged", rollback: "merged" }, "Merge recorded · verification pending"],
     [
       { execution: "merged", rollback: "verified_restored", rollbackCheck: "skipped" },
@@ -846,7 +850,10 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
       "The same run resumes automatically",
     ],
     [{ intake: "dispatched", verification: "blocked" }, "Check the verifier setup"],
-    [{ intake: "dispatched", verification: "failed" }, "Review the evidence"],
+    [
+      { intake: "dispatched", verification: "failed" },
+      "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
+    ],
     [{ intake: "dispatched", verification: "superseded" }, "Find the latest request revision"],
     [{ intake: "dispatched", execution: "pr_changes_requested" }, "A reviewer requested changes"],
     [{ intake: "dispatched", execution: "pr_ci_failed" }, "GitHub · Checks failed"],
@@ -869,7 +876,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
   }
   for (const [hold, reason, target] of [
     [{ repositoryHold: true }, "restore the original repository", "#factory-repository"],
-    [{ webVerifierHold: "disabled" }, "enable factory.verifier.web", "#factory-web-verifier"],
+    [{ webVerifierHold: "disabled" }, "enable the browser check", "#factory-web-verifier"],
     [
       { mobileVerifierPlatform: "ios", mobileVerifierHold: "missing", verification: "blocked" },
       "factory.verifier.ios",
@@ -1333,7 +1340,7 @@ it("links a refused approved request to this project's web verifier and retains 
   const submit = screen.getByTestId("queue-approved-work");
   await submit.click();
   const alert = screen.getByRole("alert").element();
-  expect(alert.textContent).toContain("Ask a project owner to enable factory.verifier.web");
+  expect(alert.textContent).toContain("Ask a project owner to enable the browser check");
   const url = new URL(alert.querySelector("a")!.href);
   expect(url.hash).toBe("#factory-web-verifier");
   expect(url.searchParams.get("factoryProject")).toBe(chat.projectId);

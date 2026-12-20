@@ -14620,6 +14620,7 @@
   "c3f1af1fc7c04c01": "Godkänd · ännu inte sammanfogad på GitHub",
   "b18e3e588eda37c4": "Godkänd",
   "f5da396e26d1216b": "Arbetsflödet slutfört",
+  "641abc6d6aaf8e16": "Ångrat i ditt projekt",
   "f290e111bf135ab8": "Tillagt i ditt projekt",
   "d60b6b409d88cae5": "Mergad",
   "31267e9436f284dd": "Kontroller misslyckades",
@@ -14768,5 +14769,7 @@
   "935a3f529cba7da1": "Öppna webbappen för att se resten av underlaget för den här kontrollen.",
   "9bfb06fb47f757bb": ["och ", ["count"], " till"],
   "6b341a0578e58d5a": "Tillbaka till listan",
-  "afb23493517ae028": "Den andra granskningen startade inte eftersom ärendet ännu inte hade klarat kontrollen."
+  "afb23493517ae028": "Den andra granskningen startade inte eftersom ärendet ännu inte hade klarat kontrollen.",
+  "2d8a76196f6e5ef1": "Uppdaterar bygget efter granskningskommentaren",
+  "a03de85e71a1e1cd": "Återupptar arbetet. Det kan ta upp till 5 minuter."
 }

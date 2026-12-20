@@ -2460,7 +2460,7 @@ it.effect(
       ];
       const repo = mobileRepo({
         "noisy.mjs": `for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\\n");
-process.stderr.write(${JSON.stringify(printed.join("\n") + "\n")});
+process.stdout.write(${JSON.stringify(printed.join("\n") + "\n")});
 process.exitCode = 1;
 `,
         "quiet.mjs": "process.exitCode = 2;\n",

@@ -15896,6 +15896,7 @@
   "c3f1af1fc7c04c01": "Zatwierdzono · jeszcze nie scalono w GitHubie",
   "b18e3e588eda37c4": "Zatwierdzone",
   "f5da396e26d1216b": "Przepływ pracy ukończony",
+  "641abc6d6aaf8e16": "Cofnięto w projekcie",
   "f290e111bf135ab8": "Dodano do projektu",
   "d60b6b409d88cae5": "Scalone",
   "31267e9436f284dd": "Sprawdzenia nie powiodły się",
@@ -16052,5 +16053,7 @@
   "935a3f529cba7da1": "Otwórz aplikację internetową, aby zobaczyć pozostałe dowody tej kontroli.",
   "9bfb06fb47f757bb": ["i jeszcze ", ["count"]],
   "6b341a0578e58d5a": "Wróć do listy",
-  "afb23493517ae028": "Nie rozpoczęto drugiej recenzji, ponieważ zadanie nie przeszło jeszcze wtedy testu."
+  "afb23493517ae028": "Nie rozpoczęto drugiej recenzji, ponieważ zadanie nie przeszło jeszcze wtedy testu.",
+  "2d8a76196f6e5ef1": "Aktualizowanie kompilacji zgodnie z uwagą z przeglądu",
+  "a03de85e71a1e1cd": "Wznawianie pracy może potrwać do 5 minut."
 }

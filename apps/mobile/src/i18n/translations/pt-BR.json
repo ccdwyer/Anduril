@@ -14762,6 +14762,7 @@
   "c3f1af1fc7c04c01": "Aprovado · ainda não mesclado no GitHub",
   "b18e3e588eda37c4": "Aprovado",
   "f5da396e26d1216b": "Fluxo de trabalho concluído",
+  "641abc6d6aaf8e16": "Alteração desfeita no projeto",
   "f290e111bf135ab8": "Adicionado ao seu projeto",
   "d60b6b409d88cae5": "Mesclado",
   "31267e9436f284dd": "Verificações falharam",
@@ -14922,5 +14923,7 @@
   "935a3f529cba7da1": "Abra o aplicativo web para ver as outras evidências desta verificação.",
   "9bfb06fb47f757bb": ["e mais ", ["count"]],
   "6b341a0578e58d5a": "Voltar à lista",
-  "afb23493517ae028": "A segunda revisão não foi iniciada porque a tarefa ainda não tinha passado na verificação."
+  "afb23493517ae028": "A segunda revisão não foi iniciada porque a tarefa ainda não tinha passado na verificação.",
+  "2d8a76196f6e5ef1": "Atualizando o build conforme o comentário da revisão",
+  "a03de85e71a1e1cd": "Retomando o trabalho. Pode levar até 5 minutos."
 }

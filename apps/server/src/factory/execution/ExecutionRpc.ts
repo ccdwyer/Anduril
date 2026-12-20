@@ -191,7 +191,7 @@ export class ExecutionRpc extends Context.Service<
       ExecutionRpcError
     >;
     readonly addLocal: (
-      input: DeliverMergedPrRpcInput,
+      input: DeliverMergedPrRpcInput & { readonly undoPaths?: readonly string[] },
       session: ProjectRoleSession,
     ) => Effect.Effect<{ readonly correlation: ExecutionCorrelationRecord }, ExecutionRpcError>;
     readonly openPr: (

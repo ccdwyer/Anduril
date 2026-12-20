@@ -1,3 +1,5 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
+import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { FactoryActivityView } from "@t3tools/shared/factoryActivity";
@@ -20,7 +22,43 @@ const RECENT_SHOWN = 5;
 type Translate = ReturnType<typeof useGT>;
 type Messages = ReturnType<typeof useMessages>;
 
+function progressLabel(
+  progress: RequestProgress | undefined,
+  state: FactoryActivityView["state"] | undefined,
+  gt: Translate,
+) {
+  const text = requestProgressText(progress, gt);
+  if (text) return text;
+  switch (progress) {
+    case "merged":
+      return gt`Merged`;
+    case "pullRequest":
+      return gt`Pull request open`;
+    case "startFailed":
+      return gt`Failed to start`;
+    case "rebuild":
+      return gt`Build failed. Rebuild this ticket.`;
+    case "checking":
+      return gt`Checking build`;
+    case "queued":
+      return gt`Queued`;
+    case "building":
+      return state === "idle" ? gt`Building` : null;
+    case "blocked":
+      return state === "idle" || state === "needs_you" ? gt`Build stopped` : null;
+    case "waiting":
+      return gt`Waiting for review`;
+    case "finished":
+      return state === "needs_you" || state === "idle"
+        ? gt`See the request for its outcome.`
+        : null;
+    default:
+      return null;
+  }
+}
+
 export interface FactoryActivityPanelViewProps {
+  readonly progress?: RequestProgress | undefined;
   readonly data: FactoryActivityClientState | null;
   readonly now: number;
   readonly offline?: boolean;
@@ -55,6 +93,7 @@ export function FactoryActivityPanelView({
   onRetry,
   timestampFormat = "locale",
   decidedBy,
+  progress,
 }: FactoryActivityPanelViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -100,7 +139,8 @@ export function FactoryActivityPanelView({
     decidedBy && theirs?.[0] && full?.state === "needs_you" && view?.state !== "needs_you"
       ? decidedBy.describe(data?.projection.needsYou[theirs[0]] ?? "")
       : null;
-  const stateText = (shown: FactoryActivityView) => elsewhere ?? stateLabel(shown, gt);
+  const outcome = view?.controlMode === "freeze" ? null : progressLabel(progress, view?.state, gt);
+  const stateText = (shown: FactoryActivityView) => outcome ?? elsewhere ?? stateLabel(shown, gt);
   const nextText = (shown: FactoryActivityView) =>
     elsewhere
       ? decidedBy?.alsoYou
@@ -122,7 +162,7 @@ export function FactoryActivityPanelView({
         : [
             modeLine,
             stateText(view),
-            nextText(view),
+            outcome ? null : nextText(view),
             view.stopFailures?.length ? gt`Stop failed. Check the runner before retrying.` : null,
             view.corrections?.some((item) => item.phase === "waiting_on_tool")
               ? gt`Correction waiting for a tool`
@@ -190,7 +230,7 @@ export function FactoryActivityPanelView({
               )}
               <p data-testid="factory-activity-state" className="font-medium">
                 {stateText(view)}
-                {waitDuration === null ? null : (
+                {outcome || waitDuration === null ? null : (
                   <span className="font-normal text-muted-foreground">
                     {" ("}
                     <span data-testid="factory-activity-wait-duration">{waitDuration}</span>
@@ -198,15 +238,19 @@ export function FactoryActivityPanelView({
                   </span>
                 )}
               </p>
-              <CheckInGap view={view} now={now} />
-              <NextActorCue view={view} label={nextText(view)} quiet={elsewhere !== null} />
+              {!outcome && <CheckInGap view={view} now={now} />}
+              {!outcome && (
+                <NextActorCue view={view} label={nextText(view)} quiet={elsewhere !== null} />
+              )}
               <Corrections view={view} now={now} />
               <StopFailures view={view} />
-              <LastAction
-                view={view}
-                serverOffsetMs={data.serverOffsetMs}
-                timestampFormat={timestampFormat}
-              />
+              {!outcome && (
+                <LastAction
+                  view={view}
+                  serverOffsetMs={data.serverOffsetMs}
+                  timestampFormat={timestampFormat}
+                />
+              )}
             </>
           )}
           {view !== null && data !== null ? <RecentActions data={data} /> : null}

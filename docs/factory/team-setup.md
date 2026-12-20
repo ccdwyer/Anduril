@@ -55,7 +55,7 @@ Automatic installation covers supported npm, pnpm, Yarn and Bun projects and sim
 
 1. On the Team tab, open **Team request → Team projects → Link a computer**. Choose the computer if listed. Otherwise choose **Another address…** if shown and paste the entire link into **Address**. Verify the destination, keep the default approval setting or allow edits, then link. Read-only connections cannot run agents. Repeat for each computer.
 2. Check the computers allowed to edit each project. Add a short description of what the project handles, such as “invoices and payment history.” Select **Save**. People allowed to submit work here can request changes in every selected project.
-3. Open **Board → Project setup → Show all → Builds switched on** and turn it on when ready. Model calls and agent work may incur charges.
+3. Open **Board → Project setup → Show all → Build switch** and turn it on when ready. Model calls and agent work may incur charges.
 
 Anduril groups copies with the same recognized Git repository and subfolder. Identical names alone do not group folders. The coordinator offers its own Board project and the projects on linked computers. Leave the Board folder unchecked if it holds no code. To stop sending new work to a computer, uncheck it and save. To remove the connection, revoke the coordinator under **Authorized clients** on the linked computer. Link again if access expires.
 
@@ -116,7 +116,7 @@ Open **Board → Project setup**. The count includes the required checks for a v
 
 A project owner chooses the AI model new builds use under **Default model**, then selects **Use this model**. Factory can budget only models it has a price for, so the others show **(no price yet)** and can't be chosen. The project's choice wins over any default set on the server.
 
-Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Builds switched on**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is audited: a project's switch in that project's audit log, and the server's permission in the server-wide audit log.
+Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Build switch**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is audited: a project's switch in that project's audit log, and the server's permission in the server-wide audit log.
 
 Turning builds off starts no new AI turns or checks, and work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
 
@@ -124,7 +124,7 @@ A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` 
 
 Use **Designer** for the default workflow. If the workflow needs a web preset, turn on the browser check on the Board first. Ask the server administrator to resolve any disabled server settings.
 
-On one machine, local build capacity counts as ready before the first build: the local worker registers itself with free build slots when a build first needs it. You don’t need to add a worker. **Waiting for a build slot** means all slots are busy. Refresh after a build finishes. When you can submit and the required settings are in place, select **New request** at the end of the required checks. It opens a new request chat in one action without sending a provider message. If submission access is missing, **Someone can submit work** names the owner to ask and links to **Team → Role Policies**. To add a separate worker for remote checks, follow **Workers for remote checks** to Connections.
+On one machine, local build capacity counts as ready before the first build: the local worker registers itself with free build slots when a build first needs it. You don’t need to add a worker. **Waiting for a build slot** means all slots are busy. Refresh after a build finishes. Select **New request** on the Board to draft a request without sending a provider message. You can write it before setup is finished. The build waits until the required checks are complete. If submission access is missing, **Someone can submit work** names the owner to ask and links to **Team → Role Policies**. To add a separate worker for remote checks, follow **Workers for remote checks** to Connections.
 
 ## Connect the repository
 

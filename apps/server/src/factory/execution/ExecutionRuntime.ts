@@ -75,6 +75,7 @@ import * as FactoryTrustedScriptExecutor from "./FactoryTrustedScriptExecutor.ts
 
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 
+import { localUndoView } from "./LocalDelivery.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
@@ -410,7 +411,17 @@ export const layerWith = (
               },
               session,
             )
-            .pipe(Effect.map(withPrHost), Effect.mapError(mapExecutionRpcError)),
+            .pipe(
+              Effect.flatMap((result) =>
+                Effect.gen(function* () {
+                  const view = withPrHost(result);
+                  if (!result.correlation.localDelivery) return view;
+                  const localUndo = yield* localUndoView(sql, result.correlation);
+                  return { ...view, localUndo };
+                }),
+              ),
+              Effect.mapError(mapExecutionRpcError),
+            ),
         ),
         getCandidateManifest: Effect.fn("ExecutionRpcGateway.getCandidateManifest")(
           (input, session) =>
@@ -470,7 +481,13 @@ export const layerWith = (
         ),
         addLocal: Effect.fn("ExecutionRpcGateway.addLocal")((input, session) =>
           rpc
-            .addLocal(deliveryInput(input), session)
+            .addLocal(
+              {
+                ...deliveryInput(input),
+                ...(input.undoPaths ? { undoPaths: input.undoPaths } : {}),
+              },
+              session,
+            )
             .pipe(Effect.map(withPrHost), Effect.mapError(mapExecutionRpcError)),
         ),
         openPr: Effect.fn("ExecutionRpcGateway.openPr")((input, session) =>

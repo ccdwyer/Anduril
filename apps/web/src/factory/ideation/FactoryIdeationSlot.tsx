@@ -49,6 +49,8 @@ import {
 } from "./ideationRpc";
 import { STAGE_LABELS, type IdeationShortPathOffer } from "./ideationTypes";
 import { unsentByChat } from "./unsentInput";
+import { factoryOrgEnvironment } from "../org/orgRpc";
+import { requestCost } from "../workspace/operationsModel";
 import { PmDraftApproveCard } from "./PmDraftApproveCard";
 import {
   DisplayOnlyScope,
@@ -73,6 +75,45 @@ const revealWordingStep = (panel: HTMLDivElement | null) => {
   panel?.scrollIntoView({ block: "nearest" });
 };
 const platforms = ["web", "ios", "android"] as const;
+
+function BuildCost({
+  environmentId,
+  projectId,
+  requestId,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  requestId: FactoryRequestId;
+}) {
+  const gt = useGT();
+  const usage = useEnvironmentQuery(
+    factoryOrgEnvironment.getBudgetUsage({
+      environmentId,
+      input: { projectId, requestId },
+    }),
+  );
+  const project = usage.error ? null : usage.data?.projectBudget;
+  const request = usage.error ? null : usage.data?.requestBudget;
+  const budgets = [
+    project?.projectId === projectId && project.scopeKind === "project" ? project : null,
+    request?.projectId === projectId && request.requestId === requestId ? request : null,
+  ];
+  return (
+    <div className="space-y-1 text-xs wrap-anywhere">
+      <p>{gt`The cost of this build isn't known yet.`}</p>
+      {budgets.map(
+        (budget) =>
+          budget && (
+            <p key={budget.budgetId}>
+              {budget.scopeKind === "project" ? gt`Project` : gt`Request`} ·{" "}
+              {gt`${{ spent: requestCost.format(budget.spentCostUsd) }} spent of ${{ limit: requestCost.format(budget.cap.maxCostUsd) }}`}
+            </p>
+          ),
+      )}
+      {!budgets.some(Boolean) && <p>{gt`Spending and limit unavailable.`}</p>}
+    </div>
+  );
+}
 
 const ticketId = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty());
 const isDraftContent = Schema.is(
@@ -885,6 +926,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
 
       {questions.length > 0 && showQuestions ? (
         <PmQuestionsCard
+          cost={
+            <BuildCost environmentId={environmentId} projectId={projectId} requestId={requestId} />
+          }
           key={revision}
           questions={questions}
           guided={guided}
@@ -1059,6 +1103,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
       )}
       {showDraftApprove && drafts ? (
         <PmDraftApproveCard
+          cost={
+            <BuildCost environmentId={environmentId} projectId={projectId} requestId={requestId} />
+          }
           versionNumber={session.currentVersion}
           hold={openQuestionCount > 0}
           drafts={drafts}

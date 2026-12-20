@@ -17,6 +17,8 @@ import * as DateTime from "effect/DateTime";
 import { type GT as Translate } from "gt-i18n";
 import {
   type BoardLane,
+  requestProgress,
+  type RequestProgress,
   featureBlocker,
   classifyOperation as classify,
   ticketOperation,
@@ -428,6 +430,8 @@ export function runProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const text = requestProgressText(requestProgress(ticket?.operation ?? null), gt);
+  if (text) return text;
   switch (ticket?.reason) {
     case "tickets":
     case "ticketBlocked":
@@ -477,7 +481,7 @@ export function runProgress(
             : gt`Approved`
         : gt`Workflow completed`;
     case "merged":
-      return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
+      return gt`Merged`;
     case "prPendingReview":
       return "GitHub · " + gt`Awaiting review`;
     case "prPendingChecks":
@@ -496,6 +500,8 @@ export function statusText(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const text = requestProgressText(requestProgress(ticket.operation), gt);
+  if (text) return text;
   switch (ticket.reason) {
     case "unknown":
       return gt`Status unavailable`;
@@ -647,6 +653,21 @@ export function comparisonMessage(
           : result.reason === "phone"
             ? gt`Not compared. Phone builds aren’t compared yet.`
             : gt`Not compared. The check couldn’t run on the starting version.`;
+}
+
+export function requestProgressText(progress: RequestProgress | undefined, gt: Translate) {
+  switch (progress) {
+    case "resuming":
+      return gt`Picking up where it left off, up to 5 minutes.`;
+    case "revising":
+      return gt`Updating the build after the review note`;
+    case "added":
+      return gt`Added to your project`;
+    case "undone":
+      return gt`Undone in your project`;
+    default:
+      return null;
+  }
 }
 
 export function reviewTicket(fix: DecisionRecordView["sendBack"], selected?: string) {

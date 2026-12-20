@@ -14537,6 +14537,7 @@
   "c3f1af1fc7c04c01": "Approved · not yet merged on GitHub",
   "b18e3e588eda37c4": "Approved",
   "f5da396e26d1216b": "Workflow completed",
+  "641abc6d6aaf8e16": "Undone in your project",
   "f290e111bf135ab8": "Added to your project",
   "d60b6b409d88cae5": "Merged",
   "31267e9436f284dd": "Checks failed",
@@ -14683,5 +14684,7 @@
   "935a3f529cba7da1": "Open the web app to see the rest of the proof for this check.",
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "6b341a0578e58d5a": "Back to list",
-  "afb23493517ae028": "No second review was started because the ticket check had not passed yet."
+  "afb23493517ae028": "No second review was started because the ticket check had not passed yet.",
+  "2d8a76196f6e5ef1": "Updating the build after the review note",
+  "a03de85e71a1e1cd": "Picking up where it left off, up to 5 minutes."
 }

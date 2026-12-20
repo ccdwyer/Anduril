@@ -302,6 +302,10 @@ vi.mock(import("../../state/query"), async (original) => ({
                   mergeCommitSha: state.merged,
                   mergeMethod: state.merged && !state.missingMethod ? "squash" : null,
                 },
+                localUndo:
+                  state.merged && !state.repo
+                    ? { title: "Shop update", paths: ["shop.html", "shop.css"], completed: false }
+                    : undefined,
                 revert: state.savedRevert,
               }
             : query === "manifest"
@@ -426,8 +430,12 @@ vi.mock(import("../../state/query"), async (original) => ({
   }) as never,
 }));
 const env = EnvironmentId.make("env:factory");
-const reviewSlot = (connection: "checking" | null = null) => (
+const reviewSlot = (
+  connection: "checking" | null = null,
+  progress: "building" | "startFailed" | null = null,
+) => (
   <FactoryB2Slot
+    progress={progress}
     environmentId={env}
     projectId={ProjectId.make("alpha")}
     requestId={FactoryRequestId.make("root")}
@@ -657,6 +665,35 @@ describe("Candidate review from chat", () => {
         baseBranch: "main",
       }),
     );
+  });
+  it("confirms the entire local change and files before undo", async () => {
+    reset();
+    state.repo = "";
+    state.merged = "abc";
+    state.missingMethod = true;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const undo = screen.getByRole("button", { name: "Undo this change" });
+    await userEvent.click(undo);
+    for (const text of ["Shop update", "shop.html", "shop.css", "every ticket"])
+      expect(screen.container.textContent).toContain(text);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(state.addLocal).not.toHaveBeenCalled();
+    await userEvent.click(undo);
+    const message = "A later change touched these files. Ask the owner to combine the edits.";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm undo" }));
+    expect(state.addLocal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ undoPaths: ["shop.html", "shop.css"], expectedHeadSha: "abc" }),
+    );
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await expect.element(undo).toBeEnabled();
   });
   it("shows which local files to move and lets the owner retry", async () => {
     reset();
@@ -1398,7 +1435,7 @@ describe("Candidate review from chat", () => {
     expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
-  it("waits for the builder but reports a missing build after completion", async () => {
+  it("uses the running correlation when the board is unavailable and hides old evidence", async () => {
     reset();
     state.remoteStatus = "running";
     state.status = "missing";
@@ -1409,7 +1446,25 @@ describe("Candidate review from chat", () => {
     expect(screen.container.textContent).not.toMatch(
       /Candidate manifest not found|Run not accepted|Blocked/i,
     );
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+  });
+
+  it("waits for the builder but reports a missing build after completion", async () => {
+    reset();
+    state.remoteStatus = "running";
+    state.status = "missing";
+    state.unreadProof = true;
+    await using screen = await render(reviewSlot(null, "building"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("The build is still running");
+    expect(screen.container.textContent).not.toMatch(
+      /Candidate manifest not found|Run not accepted|Blocked/i,
+    );
+    await screen.rerender(reviewSlot(null, "startFailed"));
+    expect(screen.container.textContent).toContain("Failed to start");
+    expect(screen.container.textContent).not.toContain("The build is still running");
     state.remoteStatus = null;
+    await screen.rerender(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
     expect(screen.container.textContent).toContain("Candidate manifest not found");

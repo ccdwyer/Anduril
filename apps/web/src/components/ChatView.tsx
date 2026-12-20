@@ -4549,6 +4549,7 @@ export default function ChatView(props: ChatViewProps) {
                       <ScrollArea
                         scrollFade
                         observeContent
+                        focusRing={false}
                         data-factory-chat-scroll=""
                         className={`${timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} mb-2 h-auto min-h-0`}
                         key={JSON.stringify([

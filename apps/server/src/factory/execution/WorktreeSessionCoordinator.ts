@@ -539,44 +539,67 @@ const layerLiveBaseRemote = Layer.succeed(
 const resolveBuildBase = Effect.fn("WorktreeSessionCoordinator.resolveBuildBase")(function* (
   repoRoot: string,
   baseRef: string,
-  remote: WorktreeBaseRemote["Service"],
+  remote: WorktreeBaseRemote["Service"] | null,
+  localDelivery: boolean,
 ) {
   const local = yield* resolveWorktreeBase(repoRoot, baseRef);
-  // Without an origin or a local branch of that name there is no remote copy to compare.
+  const origin = yield* runGit(repoRoot, ["remote", "get-url", "origin"]);
   if (
-    (yield* runGit(repoRoot, ["remote", "get-url", "origin"])).code !== 0 ||
+    origin.code !== 0 ||
     (yield* runGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${baseRef}`]))
       .code !== 0
   )
     return local;
-  yield* remote.fetchBase(repoRoot, baseRef);
+  // Setup reads local mirrors directly. For network remotes it must not prompt for credentials
+  // or update tracking refs on every read. New builds always fetch before pinning the base.
+  const url = origin.stdout.trimEnd();
+  const mirror = !remote && NodePath.isAbsolute(url) ? url : undefined;
+  const ref = mirror ? `refs/heads/${baseRef}` : `refs/remotes/origin/${baseRef}`;
+  if (remote) yield* remote.fetchBase(repoRoot, baseRef);
+  else if (
+    !mirror &&
+    (yield* runGit(repoRoot, ["show-ref", "--verify", "--quiet", ref])).code === 1
+  )
+    return local;
   const fetched = yield* runGitChecked(
-    repoRoot,
-    ["rev-parse", "--verify", "--end-of-options", `refs/remotes/origin/${baseRef}^{commit}`],
+    mirror ?? repoRoot,
+    ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
     "read the refreshed base",
   );
-  // Exit 1 means "not an ancestor"; anything else is git failing to answer.
-  const isAncestor = (older: string, newer: string) =>
-    runGit(repoRoot, ["merge-base", "--is-ancestor", older, newer]).pipe(
-      Effect.flatMap(({ code }) =>
-        code === 0 || code === 1
-          ? Effect.succeed(code === 0)
-          : Effect.fail(
-              new WorktreeSessionError({
-                reason: "git_error",
-                message: `Could not compare ${baseRef} with origin. Check the repository, then retry.`,
-              }),
-            ),
-      ),
-    );
-  if (yield* isAncestor(local, fetched)) return fetched;
+  if (fetched === local) return local;
+  const isAncestor = Effect.fn("WorktreeSessionCoordinator.isAncestor")(function* (
+    cwd: string,
+    older: string,
+    newer: string,
+  ) {
+    // Before a fetch, each side may only have its own commits.
+    if (mirror && (yield* runGit(cwd, ["cat-file", "-e", older])).code !== 0) return false;
+    const { code } = yield* runGit(cwd, ["merge-base", "--is-ancestor", older, newer]);
+    if (code === 0 || code === 1) return code === 0;
+    return yield* new WorktreeSessionError({
+      reason: "git_error",
+      message: `Could not compare ${baseRef} with origin. Check the repository, then retry.`,
+    });
+  });
+  if (yield* isAncestor(mirror ?? repoRoot, local, fetched)) return fetched;
+  const ahead = yield* isAncestor(repoRoot, fetched, local);
+  if (ahead && localDelivery) return local;
   return yield* new WorktreeSessionError({
     reason: "ancestry_violation",
-    message: (yield* isAncestor(fetched, local))
-      ? `Local ${baseRef} has commits that are not on origin. Push or remove them, then retry.`
-      : `Local ${baseRef} has diverged from origin. Reconcile the branch, then retry.`,
+    message: ahead
+      ? `Ask the project owner to share the local commits on ${baseRef} with GitHub before starting a pull request. Then try again.`
+      : `This computer and the shared copy of ${baseRef} both have new commits. Ask the project owner to combine the changes and update both copies, then try again.`,
   });
 });
+
+export const checkProjectBase = (repoPath: string, branch: string, localDelivery: boolean) =>
+  resolveBuildBase(repoPath, branch, null, localDelivery);
+
+export const resolveProjectBase = (repoPath: string, branch: string, localDelivery: boolean) =>
+  WorktreeBaseRemote.pipe(
+    Effect.flatMap((remote) => resolveBuildBase(repoPath, branch, remote, localDelivery)),
+    Effect.provide(layerLiveBaseRemote),
+  );
 
 // Git removes this private admin directory when a worktree is removed. A replacement
 // checkout at the same path must never inherit permission to reuse or remove it.
@@ -806,7 +829,7 @@ const make = Effect.gen(function* () {
           ["rev-parse", "--verify", "--end-of-options", `${record.baseSha}^{commit}`],
           "verify the recorded base",
         )
-      : yield* resolveBuildBase(repoRoot, input.baseRef, baseRemote);
+      : yield* resolveBuildBase(repoRoot, input.baseRef, baseRemote, !record.repo);
     const preRunTreeSha = yield* runGitChecked(
       repoRoot,
       ["rev-parse", "--verify", `${baseSha}^{tree}`],

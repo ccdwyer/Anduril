@@ -2883,8 +2883,9 @@ it.effect.each(["default", "owner-selected", "republished while queued", "unpush
                 yield* TestClock.adjust("61 seconds");
               }
               assert.strictEqual(refusals.length, 5);
-              for (const message of refusals)
-                assert.include(message, "Local main has commits that are not on origin");
+              const refusal =
+                "Ask the project owner to share the local commits on main with GitHub before starting a pull request. Then try again.";
+              for (const message of refusals) assert.include(message, refusal);
               assert.deepStrictEqual(turns, []);
               assert.deepStrictEqual(rolesSeen, []);
               assert.deepStrictEqual(NodeFS.readdirSync(ws.worktreeRoot), []);
@@ -2899,7 +2900,7 @@ it.effect.each(["default", "owner-selected", "republished while queued", "unpush
                 (row) => row.workItemId === workItemId,
               );
               assert.strictEqual(ownerItem?.intake, "failed");
-              assert.include(ownerItem?.startError ?? "", "Push or remove them, then retry.");
+              assert.include(ownerItem?.startError ?? "", refusal);
               const pmItem = (yield* intake.listWorkItems(query, pm)).operations?.find(
                 (row) => row.workItemId === workItemId,
               );

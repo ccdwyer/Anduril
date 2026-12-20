@@ -206,6 +206,69 @@ describe("FactoryActivityPanel in a new request chat", () => {
 });
 
 describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
+  it.each([
+    ["added", "Added to your project"],
+    ["undone", "Undone in your project"],
+    ["pullRequest", "Pull request open"],
+    ["merged", "Merged"],
+    ["revising", "Updating the build after the review note"],
+  ] as const)(
+    "replaces a stale decision prompt when the request is %s",
+    async (progress, label) => {
+      const data = clientState(
+        [
+          ev({
+            kind: "decision",
+            receivedAt: T0,
+            label: "Decision needed",
+            payload: {
+              type: "decision.opened",
+              decisionId: "gate:older:review:release",
+              owner: "role:owner",
+              permittedActions: ["approve", "reject"],
+            },
+          }),
+        ],
+        T0,
+      );
+      await using screen = await render(
+        <FactoryActivityPanelView data={data} now={T0} progress="approval" />,
+      );
+      await expect
+        .element(screen.getByTestId("factory-activity-state"))
+        .toHaveTextContent("Needs you: Decision needed");
+      await screen.rerender(<FactoryActivityPanelView data={data} now={T0} progress={progress} />);
+      await expect.element(screen.getByTestId("factory-activity-state")).toHaveTextContent(label);
+      expect(screen.getByTestId("factory-activity-next-actor").query()).toBeNull();
+      expect(screen.container.textContent).not.toContain("review the pending request");
+    },
+  );
+
+  it("uses request recovery over a finished turn and keeps offline status first", async () => {
+    const data = clientState(
+      [
+        ev({
+          kind: "action",
+          receivedAt: T0,
+          label: "Turn finished",
+          payload: { type: "action", itemKind: "command_execution" },
+        }),
+      ],
+      T0,
+    );
+    await using screen = await render(
+      <FactoryActivityPanelView data={data} now={T0} progress="resuming" />,
+    );
+    expect(screen.getByTestId("factory-activity-state").element().textContent).toContain(
+      "Picking up where it left off",
+    );
+    expect(screen.getByTestId("factory-activity-last-action").query()).toBeNull();
+    await screen.rerender(
+      <FactoryActivityPanelView data={data} now={T0} progress="resuming" offline />,
+    );
+    await expect.element(screen.getByText("You are offline")).toBeVisible();
+    expect(screen.getByTestId("factory-activity-state").query()).toBeNull();
+  });
   it("keeps recent activity open and focused across connection changes", async () => {
     const events = [
       ev({

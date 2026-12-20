@@ -14810,6 +14810,7 @@
   "c3f1af1fc7c04c01": "Genehmigt · auf GitHub noch nicht zusammengeführt",
   "b18e3e588eda37c4": "Genehmigt",
   "f5da396e26d1216b": "Workflow abgeschlossen",
+  "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
   "f290e111bf135ab8": "Deinem Projekt hinzugefügt",
   "d60b6b409d88cae5": "Gemergt",
   "31267e9436f284dd": "Checks fehlgeschlagen",
@@ -14974,5 +14975,7 @@
   "935a3f529cba7da1": "Öffne die Web-App, um die übrigen Nachweise für diese Prüfung zu sehen.",
   "9bfb06fb47f757bb": ["und ", ["count"], " weitere"],
   "6b341a0578e58d5a": "Zurück zur Liste",
-  "afb23493517ae028": "Die zweite Prüfung wurde nicht gestartet, weil der Tickettest zu diesem Zeitpunkt noch nicht bestanden war."
+  "afb23493517ae028": "Die zweite Prüfung wurde nicht gestartet, weil der Tickettest zu diesem Zeitpunkt noch nicht bestanden war.",
+  "2d8a76196f6e5ef1": "Build wird anhand des Review-Kommentars aktualisiert",
+  "a03de85e71a1e1cd": "Wird fortgesetzt. Das kann bis zu 5 Minuten dauern."
 }

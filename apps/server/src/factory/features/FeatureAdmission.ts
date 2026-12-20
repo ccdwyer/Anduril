@@ -16,7 +16,7 @@ import {
   canonicalizeJsonValue,
   sha256Hex,
 } from "../authoring/registry/CanonicalSerializer.ts";
-import { resolveWorktreeBase } from "../execution/WorktreeSessionCoordinator.ts";
+import { resolveProjectBase } from "../execution/WorktreeSessionCoordinator.ts";
 import { WorkflowStarterError } from "../workflows/WorkflowStarterPort.ts";
 import { missingTicketCheck, validateFeaturePlan } from "./FeaturePlan.ts";
 
@@ -128,6 +128,7 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
       published: PublishedWorkflowRecord;
       repoPath: string | undefined;
       baseBranch: string | undefined;
+      localDelivery: boolean;
     },
   ) {
     const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE name='factory_feature_runs'`;
@@ -190,7 +191,16 @@ export const admitFeature = Effect.fn("FeatureAdmission.admit")(
     if (sha256Hex(encodePlan(canonicalizeJsonValue(raw))) !== draft.content_sha256)
       return yield* invalid();
     const plan = encodePlan(ordered);
-    const base = yield* resolveWorktreeBase(input.repoPath, input.baseBranch);
+    const [existing] = yield* sql<{ base_sha: string }>`SELECT base_sha FROM factory_feature_runs
+      WHERE project_id=${input.projectId} AND request_id=${input.requestId} AND retired=0
+      AND (active_run_id=${input.featureId} OR restart_key=${input.key})`;
+    const base =
+      existing?.base_sha ??
+      (yield* resolveProjectBase(input.repoPath, input.baseBranch, input.localDelivery).pipe(
+        Effect.mapError(
+          (error) => new WorkflowStarterError({ reason: "engine", message: error.message }),
+        ),
+      ));
     yield* sql`UPDATE factory_feature_runs SET active_run_id=${input.featureId}, restart_key=NULL
       WHERE restart_key=${input.key} AND project_id=${input.projectId} AND request_id=${input.requestId}
       AND plan_json=${plan} AND retired=0`;

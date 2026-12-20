@@ -95,7 +95,19 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
   const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
 
-  const openCount = decisions.filter(isPending).length;
+  const available = (decision: DecisionRecordView, action: DecisionActionDraft["action"]) => {
+    const permission = action === "send_back" ? "reject" : action;
+    return (
+      isPending(decision) &&
+      decision.permittedActions.includes(permission) &&
+      (props.canDecide?.(decision, permission) ?? true) &&
+      onDecide !== undefined &&
+      (action !== "send_back" || (!!decision.sendBack && !decision.sendBack.blocked))
+    );
+  };
+  const openCount = decisions.filter(
+    (d) => available(d, "approve") || available(d, "send_back") || available(d, "reject"),
+  ).length;
   const byId = new Map(decisions.map((d) => [d.decisionId, d]));
   const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
 
@@ -225,16 +237,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
             const previous = decision.supersedes ? byId.get(decision.supersedes) : undefined;
             const pending = isPending(decision);
             const note = props.readOnlyNote?.(decision);
-            const canApprove =
-              pending &&
-              decision.permittedActions.includes("approve") &&
-              (props.canDecide?.(decision, "approve") ?? true) &&
-              onDecide !== undefined;
-            const canReject =
-              pending &&
-              decision.permittedActions.includes("reject") &&
-              (props.canDecide?.(decision, "reject") ?? true) &&
-              onDecide !== undefined;
+            const canApprove = available(decision, "approve");
+            const canReject = available(decision, "reject");
             const fix = canReject ? decision.sendBack : undefined;
             const ticket = reviewTicket(fix, ticketById[key]);
             const isBusy = busyDecisionId === decision.decisionId;
@@ -492,7 +496,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               variant="outline"
                               disabled={
                                 busyDecisionId !== null ||
-                                !!fix.blocked ||
+                                !available(decision, "send_back") ||
                                 (fix.tickets.length > 0 && !ticket) ||
                                 !rationaleById[key]?.trim() ||
                                 rationaleById[key]!.length > 1000

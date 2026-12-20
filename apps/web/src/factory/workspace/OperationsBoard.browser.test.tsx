@@ -756,7 +756,7 @@ describe("Factory operations board", () => {
       await userEvent.click(row);
       const ticket = page.getByTestId("board-ticket");
       expect(ticket.element().textContent).toContain(
-        "Ask a project owner to enable factory.verifier.web",
+        "Ask a project owner to enable the browser check",
       );
       expect(ticket.element().textContent).toContain("This build will resume automatically");
       expect(ticket.element().querySelector('a[href$="#factory-web-verifier"]')).not.toBeNull();
@@ -1413,6 +1413,30 @@ describe("Factory operations board", () => {
       operations[index] = original;
     }
   });
+  it("shows a completed local undo instead of an added change", async () => {
+    const index = operations.findIndex((op) => op.workItemId === "checkout");
+    const original = operations[index]!;
+    operations[index] = Object.assign({}, original, {
+      execution: "merged",
+      deliveryKind: "local",
+      deliveryUndone: true,
+    });
+    try {
+      await using screen = await render(
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />,
+      );
+      const item = screen.getByTestId("board-item-checkout");
+      expect(item.element().textContent).toContain("Undone in your project");
+      expect(item.element().textContent).not.toContain("Added to your project");
+    } finally {
+      operations[index] = original;
+    }
+  });
   it("reports a rollback's own state when another hold outranks it on the ticket", async () => {
     const index = operations.findIndex((op) => op.workItemId === "checkout");
     const original = operations[index]!;
@@ -1490,7 +1514,7 @@ describe("Factory operations board", () => {
       expect(card.element().textContent).toContain("Verification failed");
       await userEvent.click(card);
       expect(page.getByTestId("board-ticket").element().textContent).toContain(
-        "Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.",
+        "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
       );
     } finally {
       checkout.verification = "verified";

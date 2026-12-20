@@ -2,6 +2,7 @@ import "../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   FACTORY_DECISION_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
   FACTORY_IDEATION_WS_METHODS,
@@ -74,8 +75,31 @@ const builderThread = { ...threadWithHistory("thread-request-builder", 6), title
 
 /** The fake environment with an owner who sees every Factory tool, including the organization's. */
 function ownerEnvironment(): Disposable {
+  const item = {
+    workItemId: "ticket",
+    projectId: PROJECT_ID,
+    requestId: builderThread.id,
+    source: "manual",
+  };
   const held = [
     installFakeEnvironment([phoneThread, chatA, chatB, builderThread], { acceptCommands: true }),
+    answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
+      Effect.succeed({
+        workItems: [item],
+        operations: [
+          {
+            ...item,
+            runId: "run",
+            intake: "dispatched",
+            execution: "running",
+            run: "waiting_approval",
+            verification: "verified",
+            pendingApprovals: 1,
+            head: "abc",
+          },
+        ],
+      }),
+    ),
     answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
       Effect.succeed({
         principal: {
@@ -380,12 +404,12 @@ it.each([
 });
 
 it.each([
-  ["budget_exceeded", "Budget exceeded", "Budgets & Outcomes"],
   ["running", "A build is ready", "Review build"],
+  ["budget_exceeded", "Budget exceeded", "Budgets & Outcomes"],
   ["checking", "Checking", "View progress"],
 ])("shows one priority action for %s in a collapsed request", async (status, label, action) => {
   using _environment = ownerEnvironment();
-  const requestId = builderThread.id;
+  const requestId = status === "running" ? builderThread.id : chatB.id;
   using _composer = answerRpc(FACTORY_STEERING_WS_METHODS.getComposerState, () =>
     Effect.succeed({
       active: true,
@@ -450,10 +474,11 @@ it.each([
   const compact = toggle.element().parentElement!;
   await expect.poll(() => compact.textContent).toContain(label);
   expect(compact.querySelector("button")?.textContent).toBe(action);
-  if (status !== "checking") {
+  if (status === "budget_exceeded") {
     const more = page.getByRole("button", { name: /^\d+ more$/ });
     await userEvent.click(more);
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(toggle).toHaveFocus();
     await userEvent.click(toggle);
   }
 });

@@ -14823,6 +14823,7 @@
   "c3f1af1fc7c04c01": "Approuvé · pas encore fusionné sur GitHub",
   "b18e3e588eda37c4": "Approuvée",
   "f5da396e26d1216b": "Workflow terminé",
+  "641abc6d6aaf8e16": "Modification annulée dans votre projet",
   "f290e111bf135ab8": "Ajouté à votre projet",
   "d60b6b409d88cae5": "Fusionnée",
   "31267e9436f284dd": "Vérifications échouées",
@@ -14987,5 +14988,7 @@
   "935a3f529cba7da1": "Ouvrez l’application web pour voir les autres preuves de ce contrôle.",
   "9bfb06fb47f757bb": ["et ", ["count"], " de plus"],
   "6b341a0578e58d5a": "Retour à la liste",
-  "afb23493517ae028": "La seconde revue n’a pas démarré car le ticket n’avait pas encore réussi son contrôle."
+  "afb23493517ae028": "La seconde revue n’a pas démarré car le ticket n’avait pas encore réussi son contrôle.",
+  "2d8a76196f6e5ef1": "Mise à jour du build suite au commentaire de revue",
+  "a03de85e71a1e1cd": "Reprise en cours. Cela peut prendre jusqu’à 5 minutes."
 }
