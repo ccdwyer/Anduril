@@ -44,6 +44,7 @@ interface Pending {
 export const pendingComparisons = (sql: SqlClient.SqlClient, candidate?: string) => {
   // The sweep must start with active correlations. Otherwise SQLite visits every
   // verified job. A single-candidate recheck can start with its primary key.
+  // Keep the c.status list in sync with the partial index from execution migration 39.
   const join = candidate ? sql`JOIN` : sql`CROSS JOIN`;
   return sql<Pending>`
   SELECT m.candidate_id,m.project_id,j.intent_revision,v.criterion_id,v.verdict_id,p.digest,k.platform
