@@ -1,3 +1,4 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import { MANUAL_PM_PUSH_PLUGIN_NAME } from "@t3tools/contracts";
 import type {
   FactoryIntakeTriggerPollNowInput,
@@ -281,9 +282,8 @@ export function runProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
-  const progress = requestProgress(ticket?.operation ?? null);
-  if (progress === "revising") return gt`Updating the build after your note`;
-  if (progress === "resuming") return gt`Picking up where it left off, up to 5 minutes.`;
+  const text = requestProgressText(requestProgress(ticket?.operation ?? null), gt);
+  if (text) return text;
   switch (ticket?.reason) {
     case "tickets":
     case "ticketBlocked":
@@ -333,7 +333,7 @@ export function runProgress(
             : gt`Approved`
         : gt`Workflow completed`;
     case "merged":
-      return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
+      return gt`Merged`;
     case "prPendingReview":
       return "GitHub · " + gt`Awaiting review`;
     case "prPendingChecks":
@@ -408,7 +408,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
       return (
         <>
           {gt`Verification failed`} ·{" "}
-          {gt`Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.`}
+          {gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`}
         </>
       );
     case "stale":

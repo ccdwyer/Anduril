@@ -97,6 +97,24 @@ describe("Factory ticket classification", () => {
       ).toBe(expected);
     },
   );
+  it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {
+    const added = { execution: "merged", deliveryKind: "local" };
+    const receipt = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "run",
+      status: "merged",
+      localDelivery: true,
+      mergeCommitSha: "sha",
+    };
+    const op = ticket(added).operation;
+    expect(requestProgress(op, receipt, false)).toBe("added");
+    expect(requestProgress(op, receipt, true)).toBe("undone");
+    expect(requestProgress(op, { ...receipt, interpretedRunId: "older" }, true)).toBe("added");
+    const undone = ticket({ ...added, deliveryUndone: true }).operation;
+    expect(requestProgress(undone)).toBe("undone");
+    expect(requestProgress(undone, receipt)).toBe("undone");
+  });
   it("ignores the closed run while the corrected request is queued", () => {
     const op = ticket({
       intake: "pending",

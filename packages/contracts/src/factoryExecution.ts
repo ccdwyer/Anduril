@@ -361,6 +361,14 @@ export type FactoryExecutionGetCorrelationInput = typeof FactoryExecutionGetCorr
 
 export const FactoryExecutionGetCorrelationResult = Schema.Struct({
   correlation: FactoryExecutionCorrelationView,
+  localUndo: Schema.optional(
+    Schema.Struct({
+      title: Schema.String,
+      paths: Schema.Array(Schema.String),
+      issue: Schema.optional(Schema.String),
+      completed: Schema.Boolean,
+    }),
+  ),
   /** The latest rollback of this merged delivery, so its state survives a reload. */
   revert: Schema.optional(Schema.NullOr(FactoryExecutionRevertOperationView)),
 });

@@ -298,6 +298,8 @@ export function CandidateReview({
                 {gt`Owner`} · <bdi>{pmName}</bdi>
                 {candidates.error ? <p>{candidates.error}</p> : null}
               </div>
+            ) : progress === "queued" ? (
+              gt`Queued`
             ) : progress === "resuming" ? (
               gt`Picking up where it left off, up to 5 minutes.`
             ) : progress === "startFailed" ? (

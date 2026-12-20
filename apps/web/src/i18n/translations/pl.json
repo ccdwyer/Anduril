@@ -29629,7 +29629,6 @@
   "6ff643129afccf65": "Brak porównania. Porównanie trwało zbyt długo.",
   "1fc67d6a58320450": "Brak porównania. Wersje na telefony nie są jeszcze porównywane.",
   "520b82a638970d10": "Brak porównania. Nie udało się uruchomić testu w wersji wyjściowej.",
-  "b31e9333b8413f72": "Otwórz przegląd kompilacji, aby zobaczyć, co się stało. W decyzjach wybierz Poproś o poprawkę lub Zatrzymaj tutaj.",
   "135ac4d584b370cb": "Poproś właściciela projektu o włączenie testu przeglądarki.",
   "1bc047b4d4309bfa": "Poproś właściciela projektu o sprawdzenie i zapisanie zaktualizowanych ustawień testu przeglądarki.",
   "5a87ea0176c7c50d": "Poproś właściciela projektu o ustawienie w teście przeglądarki obsługiwanego polecenia kompilacji i adresu URL podglądu HTTP lub HTTPS.",
@@ -29645,5 +29644,9 @@
   "b487f69759ed704b": "Oczekiwanie na przegląd",
   "d7cc439d7c30453b": "Sprawdź wynik w zgłoszeniu.",
   "ff009547484616c2": "Przełącznik kompilacji",
-  "7d5f3147ea86bbcf": "Wyniki kontroli pojawią się tutaj automatycznie."
+  "7d5f3147ea86bbcf": "Wyniki kontroli pojawią się tutaj automatycznie.",
+  "f6b507725aa75e9f": "Otwórz przegląd kompilacji. Przy nieudanej kontroli wybierz „Poproś o poprawkę”, a następnie w decyzjach „Odeślij z uwagą”.",
+  "641abc6d6aaf8e16": "Cofnięto w projekcie",
+  "9a846ab3fcde34c3": "Jeszcze nie sprawdzono",
+  "fb07fdb9bde3d245": "Wcześniejszy wynik"
 }

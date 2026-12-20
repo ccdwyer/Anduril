@@ -27987,7 +27987,6 @@
   "6ff643129afccf65": "Kein Vergleich. Der Vergleich dauerte zu lange.",
   "1fc67d6a58320450": "Kein Vergleich. Smartphone-Builds werden noch nicht verglichen.",
   "520b82a638970d10": "Kein Vergleich. Die Prüfung ließ sich für die Ausgangsversion nicht ausführen.",
-  "b31e9333b8413f72": "Öffne „Build prüfen“. Wähle unter „Entscheidungen“ „Korrektur anfordern“ oder „Hier stoppen“.",
   "135ac4d584b370cb": "Bitte einen Projektinhaber, die Browserprüfung zu aktivieren.",
   "1bc047b4d4309bfa": "Bitte einen Projektinhaber, die aktualisierten Einstellungen für die Browserprüfung zu prüfen und zu speichern.",
   "5a87ea0176c7c50d": "Bitte einen Projektinhaber, in der Browserprüfung einen unterstützten Build-Befehl und eine HTTP- oder HTTPS-Vorschau-URL festzulegen.",
@@ -28003,5 +28002,9 @@
   "b487f69759ed704b": "Warten auf Prüfung",
   "d7cc439d7c30453b": "Das Ergebnis steht in der Anfrage.",
   "ff009547484616c2": "Build-Schalter",
-  "7d5f3147ea86bbcf": "Prüfergebnisse erscheinen hier automatisch."
+  "7d5f3147ea86bbcf": "Prüfergebnisse erscheinen hier automatisch.",
+  "f6b507725aa75e9f": "Öffne „Build prüfen“. Wähle neben der fehlgeschlagenen Prüfung „Korrektur anfordern“ und dann unter „Entscheidungen“ „Mit Anmerkung zurücksenden“.",
+  "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
+  "9a846ab3fcde34c3": "Noch nicht geprüft",
+  "fb07fdb9bde3d245": "Früheres Ergebnis"
 }

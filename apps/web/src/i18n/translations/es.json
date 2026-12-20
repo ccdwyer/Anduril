@@ -27965,7 +27965,6 @@
   "6ff643129afccf65": "Sin comparar. La comparación tardó demasiado.",
   "1fc67d6a58320450": "Sin comparar. Aún no se comparan las compilaciones para móviles.",
   "520b82a638970d10": "Sin comparar. No se pudo ejecutar la comprobación en la versión inicial.",
-  "b31e9333b8413f72": "Abre Revisar compilación para ver qué pasó. En Decisiones, elige Pedir una corrección o Detener aquí.",
   "135ac4d584b370cb": "Pide a un propietario del proyecto que active la comprobación del navegador.",
   "1bc047b4d4309bfa": "Pide a un propietario del proyecto que revise y guarde los ajustes actualizados de la comprobación del navegador.",
   "5a87ea0176c7c50d": "Pide a un propietario del proyecto que defina en la comprobación del navegador un comando de compilación compatible y una URL de vista previa HTTP o HTTPS.",
@@ -27981,5 +27980,9 @@
   "b487f69759ed704b": "En espera de revisión",
   "d7cc439d7c30453b": "Consulta el resultado en la solicitud.",
   "ff009547484616c2": "Interruptor de compilaciones",
-  "7d5f3147ea86bbcf": "Los resultados aparecerán aquí automáticamente."
+  "7d5f3147ea86bbcf": "Los resultados aparecerán aquí automáticamente.",
+  "f6b507725aa75e9f": "Abre Revisar compilación. Elige «Pedir una corrección» junto a la comprobación fallida y luego «Devolver con una nota» en Decisiones.",
+  "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
+  "9a846ab3fcde34c3": "Aún sin comprobar",
+  "fb07fdb9bde3d245": "Resultado anterior"
 }

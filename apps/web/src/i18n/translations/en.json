@@ -27497,7 +27497,6 @@
   "6ff643129afccf65": "Not compared. The comparison took too long.",
   "1fc67d6a58320450": "Not compared. Phone builds aren’t compared yet.",
   "520b82a638970d10": "Not compared. The check couldn’t run on the starting version.",
-  "b31e9333b8413f72": "Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.",
   "135ac4d584b370cb": "Ask a project owner to enable the browser check.",
   "1bc047b4d4309bfa": "Ask a project owner to review and save the updated browser check settings.",
   "5a87ea0176c7c50d": "Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in the browser check.",
@@ -27513,5 +27512,9 @@
   "b487f69759ed704b": "Waiting for review",
   "d7cc439d7c30453b": "See the request for its outcome.",
   "ff009547484616c2": "Build switch",
-  "7d5f3147ea86bbcf": "Check results will appear here automatically."
+  "7d5f3147ea86bbcf": "Check results will appear here automatically.",
+  "f6b507725aa75e9f": "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
+  "641abc6d6aaf8e16": "Undone in your project",
+  "9a846ab3fcde34c3": "Not checked yet",
+  "fb07fdb9bde3d245": "Earlier result"
 }

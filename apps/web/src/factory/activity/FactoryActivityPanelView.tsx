@@ -1,3 +1,4 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -26,23 +27,21 @@ function progressLabel(
   state: FactoryActivityView["state"] | undefined,
   gt: Translate,
 ) {
+  const text = requestProgressText(progress, gt);
+  if (text) return text;
   switch (progress) {
-    case "added":
-      return gt`Added to your project`;
     case "merged":
       return gt`Merged`;
     case "pullRequest":
       return gt`Pull request open`;
-    case "resuming":
-      return gt`Picking up where it left off, up to 5 minutes.`;
     case "startFailed":
       return gt`Failed to start`;
     case "rebuild":
       return gt`Build failed. Rebuild this ticket.`;
-    case "revising":
-      return gt`Updating the build after your note`;
     case "checking":
       return gt`Checking build`;
+    case "queued":
+      return gt`Queued`;
     case "building":
       return state === "idle" ? gt`Building` : null;
     case "blocked":

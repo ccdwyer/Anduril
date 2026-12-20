@@ -43,6 +43,45 @@ const makeCriterion = (id: string, title: string, platform: "web" | "ios"): Crit
 });
 
 describe("VerdictSummaryTable (B2-3)", () => {
+  it.each(["queued", "building", "resuming", "checking", "revising", "finished"] as const)(
+    "distinguishes an unrecorded result while %s from a final missing result",
+    async (progress) => {
+      const criterion = makeCriterion("c:waiting", "Checkout", "web");
+      const accounting = { total: 1, executed: 0, passed: 0, failed: 0, blocked: 1, excepted: 0 };
+      const acceptance = {
+        requestId,
+        runId,
+        intentRevision: rev,
+        accepted: false,
+        accounting,
+        blockingReasons: ["No verdict"],
+      };
+      await using screen = await render(
+        <VerdictSummaryTable
+          progress={progress}
+          criteria={[criterion]}
+          verdicts={[]}
+          accounting={accounting}
+          acceptance={acceptance}
+        />,
+      );
+      const text = screen.container.textContent;
+      if (progress === "finished") {
+        expect(text).toContain("Run not accepted");
+        expect(text).toContain("Blocked: 1");
+        expect(text).toContain("Run verification for this criterion.");
+      } else {
+        expect(text).toContain("Not checked yet");
+        expect(text).toContain("Check results will appear here automatically.");
+        expect(text).not.toMatch(/Run not accepted|Blocked: 1|Run verification for this criterion/);
+        expect(screen.getByTestId("verdict-badge-c:waiting").element().textContent).not.toContain(
+          "blocked",
+        );
+      }
+      expect(acceptance.accepted).toBe(false);
+      expect(accounting.blocked).toBe(1);
+    },
+  );
   it("renders all four verdict badges, suite accounting, expected vs observed diff, and not-accepted banner", async () => {
     const cPass = makeCriterion("c:pass", "Home heading visible", "web");
     const cFail = makeCriterion("c:fail", "Form validates email", "web");

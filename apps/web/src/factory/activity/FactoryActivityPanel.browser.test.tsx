@@ -208,6 +208,7 @@ describe("FactoryActivityPanel in a new request chat", () => {
 describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
   it.each([
     ["added", "Added to your project"],
+    ["undone", "Undone in your project"],
     ["pullRequest", "Pull request open"],
     ["merged", "Merged"],
     ["revising", "Updating the build after your note"],

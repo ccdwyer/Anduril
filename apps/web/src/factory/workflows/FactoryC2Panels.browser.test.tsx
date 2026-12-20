@@ -579,7 +579,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
         [{ verification: "blocked" }, "Check the verifier setup"],
         [
           { verification: "failed" },
-          "Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.",
+          "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
         ],
         [{ verification: "superseded" }, "Find the latest request revision"],
       ] as const) {

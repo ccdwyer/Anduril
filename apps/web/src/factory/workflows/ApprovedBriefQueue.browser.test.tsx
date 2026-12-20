@@ -848,7 +848,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     [{ intake: "dispatched", verification: "blocked" }, "Check the verifier setup"],
     [
       { intake: "dispatched", verification: "failed" },
-      "Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.",
+      "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
     ],
     [{ intake: "dispatched", verification: "superseded" }, "Find the latest request revision"],
     [{ intake: "dispatched", execution: "pr_changes_requested" }, "A reviewer requested changes"],

@@ -233,7 +233,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const candidate = candidates.error ? null : candidates.data?.manifest;
   const progress = props.progress ?? null;
   const building =
-    progress === "building" &&
+    (progress === null || progress === "building") &&
     matchesRequest &&
     correlation.status === "running" &&
     !correlation.pendingDelivery &&
@@ -846,6 +846,15 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const updating =
+    building ||
+    checking ||
+    progress === "queued" ||
+    progress === "building" ||
+    (currentCandidate && proofSettling && !shownReport?.acceptance.accepted);
+  const previousFailure = shownReport?.verdicts.some(
+    (v) => v.verdict === "fail" || v.verdict === "blocked",
+  );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
   const withOpinion = (checks: ReactNode) =>
     reviews ? (
@@ -916,19 +925,17 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ) : null}
 
       {shownReport !== null &&
-      !building &&
-      progress !== "resuming" &&
       progress !== "startFailed" &&
       progress !== "rebuild" &&
-      progress !== "revising" &&
       !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
-      !(
-        currentCandidate &&
-        (job === "pending" ||
-          job === "running" ||
-          (proofSettling && !shownReport.acceptance.accepted))
-      ) ? (
+      (!updating ||
+        (progress !== null &&
+          !shownReport.acceptance.accepted &&
+          (previousFailure ||
+            (shownReport.accounting.blocked > 0 &&
+              shownReport.verdicts.length < shownReport.criteria.length)))) ? (
         <VerdictSummaryTable
+          progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
           criteria={shownReport.criteria}

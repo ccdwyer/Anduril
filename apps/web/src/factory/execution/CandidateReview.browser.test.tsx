@@ -1402,6 +1402,20 @@ describe("Candidate review from chat", () => {
     expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
+  it("uses the running correlation when the board is unavailable and hides old evidence", async () => {
+    reset();
+    state.remoteStatus = "running";
+    state.status = "missing";
+    state.unreadProof = true;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("The build is still running");
+    expect(screen.container.textContent).not.toMatch(
+      /Candidate manifest not found|Run not accepted|Blocked/i,
+    );
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+  });
+
   it("waits for the builder but reports a missing build after completion", async () => {
     reset();
     state.remoteStatus = "running";

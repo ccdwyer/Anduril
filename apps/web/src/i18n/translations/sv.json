@@ -27685,7 +27685,6 @@
   "6ff643129afccf65": "Ingen jämförelse. Jämförelsen tog för lång tid.",
   "1fc67d6a58320450": "Ingen jämförelse. Mobilbyggen jämförs inte än.",
   "520b82a638970d10": "Ingen jämförelse. Det gick inte att köra kontrollen på ursprungsversionen.",
-  "b31e9333b8413f72": "Öppna Granska bygge för att se vad som hände. Välj Begär en korrigering eller Stanna här under Beslut.",
   "135ac4d584b370cb": "Be en projektägare att aktivera webbläsarkontrollen.",
   "1bc047b4d4309bfa": "Be en projektägare att granska och spara de uppdaterade inställningarna för webbläsarkontrollen.",
   "5a87ea0176c7c50d": "Be en projektägare att ange ett byggkommando som stöds och en HTTP- eller HTTPS-adress för förhandsvisning i webbläsarkontrollen.",
@@ -27701,5 +27700,9 @@
   "b487f69759ed704b": "Väntar på granskning",
   "d7cc439d7c30453b": "Se resultatet i begäran.",
   "ff009547484616c2": "Byggomkopplare",
-  "7d5f3147ea86bbcf": "Kontrollresultaten visas här automatiskt."
+  "7d5f3147ea86bbcf": "Kontrollresultaten visas här automatiskt.",
+  "f6b507725aa75e9f": "Öppna Granska bygge. Välj ”Begär en rättelse” vid den misslyckade kontrollen och sedan ”Skicka tillbaka med kommentar” under Beslut.",
+  "641abc6d6aaf8e16": "Ångrat i ditt projekt",
+  "9a846ab3fcde34c3": "Inte kontrollerad än",
+  "fb07fdb9bde3d245": "Tidigare resultat"
 }

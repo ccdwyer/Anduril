@@ -1,3 +1,4 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import {
   AuthOrchestrationOperateScope,
   isChatReleaseDecisionId,
@@ -91,7 +92,7 @@ export function FactoryChatTools(props: Props) {
     tickets.find((t) => t.operation?.runId && t.operation.runId === run?.interpretedRunId) ??
     tickets[0];
   const operation = ticket?.operation ?? null;
-  const current = requestProgress(operation, status ? run : null);
+  const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
   const progress = current === "rebuild" && !writable ? "blocked" : current;
   const decisions = useEnvironmentQuery(
     work ? factoryDecisionEnvironment.listForRequest(input) : null,
@@ -160,7 +161,12 @@ export function FactoryChatTools(props: Props) {
     requestAnimationFrame(() => {
       const root = panel.current;
       if (!root) return;
-      const element = (selector && root.querySelector<HTMLElement>(selector)) || root;
+      const element = (selector && root.querySelector<HTMLElement>(selector)) || toggle.current;
+      if (!element) return;
+      if (element === toggle.current) {
+        element.focus();
+        return;
+      }
       const details = element.closest("details");
       if (details) details.open = true;
       if (element.getAttribute("aria-expanded") === "false") element.click();
@@ -189,22 +195,21 @@ export function FactoryChatTools(props: Props) {
     );
     const review = action(gt`Review build`, '[data-testid="factory-review-build"]');
     const problem = limit ? gt`Budget exceeded` : (blocked[0] ?? gt`Build stopped`);
+    const progressText = requestProgressText(progress, gt);
     const next = props.offline ? (
       gt`You are offline`
     ) : activity.error ? (
       gt`Live updates unavailable`
-    ) : progress === "added" ? (
-      gt`Added to your project`
+    ) : progressText ? (
+      progressText
     ) : progress === "merged" ? (
       gt`Merged`
     ) : progress === "pullRequest" ? (
       gt`Pull request open`
-    ) : progress === "resuming" ? (
-      gt`Picking up where it left off, up to 5 minutes.`
+    ) : progress === "queued" ? (
+      gt`Queued`
     ) : progress === "checking" ? (
       gt`Checking build`
-    ) : progress === "revising" ? (
-      gt`Updating the build after your note`
     ) : progress === "rebuild" ? (
       action(gt`Rebuild ticket`, '[data-testid="factory-rebuild-ticket"]')
     ) : progress === "startFailed" ? (
@@ -313,7 +318,7 @@ export function FactoryChatTools(props: Props) {
           {gt`More factory tools`} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
         </button>
       </div>
-      <div id={id} ref={panel} hidden={!open} tabIndex={-1} className="space-y-2 pb-2">
+      <div id={id} ref={panel} hidden={!open} className="space-y-2 pb-2">
         <FactoryEntry {...scope} />
         <FactoryActivityPanel
           progress={progress}

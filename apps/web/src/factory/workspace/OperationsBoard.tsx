@@ -1,3 +1,4 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -61,7 +62,7 @@ import {
   failedRunNextStep,
   startFailureNextStep,
 } from "../intake/WorkItemQueuePanel";
-import { reasonRole, requestRole } from "@t3tools/shared/factoryBoardStatus";
+import { reasonRole, requestProgress, requestRole } from "@t3tools/shared/factoryBoardStatus";
 import { factorySteeringEnvironment } from "../steering/steeringRpc";
 import { FactoryControlStatus } from "./FactoryControlStatus";
 import {
@@ -268,6 +269,8 @@ function attentionText(ticket: Ticket, gt: Translate, name?: KnownName) {
 }
 
 export function statusText(ticket: Ticket, gt: Translate, name?: KnownName) {
+  const text = requestProgressText(requestProgress(ticket.operation), gt);
+  if (text) return text;
   switch (ticket.reason) {
     case "unknown":
       return gt`Status unavailable`;
@@ -361,7 +364,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
       );
     case "verificationFailed":
       if (ticket.operation?.feature) return null;
-      return gt`Open Review build to see what happened. In Decisions, choose Ask for a fix or Stop here.`;
+      return gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`;
     case "failed":
       return failedRunNextStep(ticket.operation, gt);
     case "stale":

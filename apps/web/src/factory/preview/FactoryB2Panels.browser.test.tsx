@@ -950,8 +950,25 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.previews = { cards: [preview] };
     fixture.report = report(false, "current");
     await using screen = await render(panel());
+    await screen.rerender(<FactoryB2Panels {...panel().props} progress="revising" />);
+    expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
+      "Earlier result",
+    );
+    expect(screen.getByTestId("verdict-badge-checkout").element().textContent).toMatch(/fail/i);
+    const accounting = { total: 1, passed: 0, failed: 0, blocked: 1, excepted: 0, executed: 0 };
+    const pending = report(false, "current");
+    fixture.report = {
+      ...pending,
+      verdicts: [],
+      accounting,
+      acceptance: { ...pending.acceptance, accounting },
+    };
     await screen.rerender(<FactoryB2Panels {...panel().props} progress="resuming" />);
-    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+    await expect
+      .element(screen.getByTestId("verdict-badge-checkout"))
+      .toHaveTextContent("Not checked yet");
+    expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
+    fixture.report = report(false, "current");
     expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
     await screen.rerender(panel());
     const link = screen.getByRole("link", { name: "Open web preview" });

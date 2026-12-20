@@ -172,6 +172,7 @@ export function requestProgress(
     FactoryExecutionCorrelationView,
     "projectId" | "requestId" | "interpretedRunId" | "status" | "localDelivery" | "mergeCommitSha"
   > | null,
+  localUndoCompleted = false,
 ) {
   // Delivery refreshes the correlation immediately. The ticket and activity stream may still
   // describe the earlier approval, even after the project has been updated.
@@ -184,6 +185,7 @@ export function requestProgress(
         !op.rollback &&
         op.execution !== "superseded"))
   ) {
+    if (run.localDelivery && (localUndoCompleted || op?.deliveryUndone)) return "undone";
     if (run.status === "merged" && run.mergeCommitSha?.trim())
       return run.localDelivery ? "added" : "merged";
     if (run.status === "pr_opened" && (!op || op.execution === "running")) return "pullRequest";
@@ -202,6 +204,7 @@ export function requestProgress(
       return "rebuild";
   }
   if (lane === "blocked") return "blocked";
+  if (reason === "merged" && op?.deliveryUndone) return "undone";
   if (reason === "merged") return op?.deliveryKind === "local" ? "added" : "merged";
   if (reason === "pr" || reason === "prPendingChecks" || reason === "prPendingReview")
     return "pullRequest";
@@ -216,6 +219,7 @@ export function requestProgress(
       reason === "tickets")
   )
     return "revising";
+  if (reason === "queued") return "queued";
   if (reason === "running" || reason === "dispatching" || reason === "tickets") return "building";
   if (reason === "approval") return "approval";
   if (reason === "verified" || reason === "waiting") return "waiting";

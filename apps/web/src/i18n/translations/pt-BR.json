@@ -27952,7 +27952,6 @@
   "6ff643129afccf65": "Sem comparação. A comparação demorou demais.",
   "1fc67d6a58320450": "Sem comparação. As versões para celular ainda não são comparadas.",
   "520b82a638970d10": "Sem comparação. Não foi possível executar a verificação na versão inicial.",
-  "b31e9333b8413f72": "Abra Revisar build para ver o que aconteceu. Em Decisões, escolha Pedir uma correção ou Parar aqui.",
   "135ac4d584b370cb": "Peça a um proprietário do projeto que ative a verificação do navegador.",
   "1bc047b4d4309bfa": "Peça a um proprietário do projeto que revise e salve as configurações atualizadas da verificação do navegador.",
   "5a87ea0176c7c50d": "Peça a um proprietário do projeto que defina um comando de compilação compatível e uma URL de prévia HTTP ou HTTPS na verificação do navegador.",
@@ -27968,5 +27967,9 @@
   "b487f69759ed704b": "Aguardando revisão",
   "d7cc439d7c30453b": "Veja o resultado na solicitação.",
   "ff009547484616c2": "Ativação de builds",
-  "7d5f3147ea86bbcf": "Os resultados das verificações aparecerão aqui automaticamente."
+  "7d5f3147ea86bbcf": "Os resultados das verificações aparecerão aqui automaticamente.",
+  "f6b507725aa75e9f": "Abra Revisar build. Escolha “Pedir correção” ao lado da verificação que falhou e depois “Devolver com uma nota” em Decisões.",
+  "641abc6d6aaf8e16": "Alteração desfeita no projeto",
+  "9a846ab3fcde34c3": "Ainda não verificado",
+  "fb07fdb9bde3d245": "Resultado anterior"
 }

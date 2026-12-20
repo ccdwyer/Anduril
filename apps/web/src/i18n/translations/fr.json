@@ -28023,7 +28023,6 @@
   "6ff643129afccf65": "Pas de comparaison. Le délai de comparaison a été dépassé.",
   "1fc67d6a58320450": "Pas de comparaison. Les versions pour téléphone ne sont pas encore comparées.",
   "520b82a638970d10": "Pas de comparaison. Impossible d’exécuter le contrôle sur la version initiale.",
-  "b31e9333b8413f72": "Ouvrez Examiner le build pour voir ce qui s’est passé. Dans Décisions, choisissez Demander une correction ou Arrêter ici.",
   "135ac4d584b370cb": "Demandez à un propriétaire du projet d’activer la vérification du navigateur.",
   "1bc047b4d4309bfa": "Demandez à un propriétaire du projet de vérifier et d’enregistrer les paramètres mis à jour de la vérification du navigateur.",
   "5a87ea0176c7c50d": "Demandez à un propriétaire du projet de définir dans la vérification du navigateur une commande de compilation prise en charge et une URL d’aperçu HTTP ou HTTPS.",
@@ -28039,5 +28038,9 @@
   "b487f69759ed704b": "En attente de révision",
   "d7cc439d7c30453b": "Consultez la demande pour voir le résultat.",
   "ff009547484616c2": "Activation des builds",
-  "7d5f3147ea86bbcf": "Les résultats des contrôles s’afficheront ici automatiquement."
+  "7d5f3147ea86bbcf": "Les résultats des contrôles s’afficheront ici automatiquement.",
+  "f6b507725aa75e9f": "Ouvrez Examiner le build. Choisissez « Demander une correction » à côté de la vérification en échec, puis « Renvoyer avec une note » dans Décisions.",
+  "641abc6d6aaf8e16": "Modification annulée dans votre projet",
+  "9a846ab3fcde34c3": "Pas encore vérifié",
+  "fb07fdb9bde3d245": "Résultat précédent"
 }
