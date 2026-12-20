@@ -107,6 +107,20 @@ export const reviewTarget = Effect.fn("SendBack.reviewTarget")(function* (
   };
 });
 
+export const revokeSentBackLeases = Effect.fn("SendBack.revokeSentBackLeases")(function* (
+  sql: Db,
+  runId: string,
+  now: number,
+) {
+  yield* sql`UPDATE factory_scheduler_slots
+    SET occupied_by_request_id=NULL, occupied_by_run_id=NULL, occupied_by_step_id=NULL,
+        occupied_by_project_id=NULL, occupied_lease_id=NULL, assigned_at_ms=NULL
+    WHERE occupied_lease_id IN (
+      SELECT lease_id FROM factory_fleet_leases WHERE run_id=${runId} AND active=1
+    )`;
+  yield* sql`UPDATE factory_fleet_leases SET active=0,revoked_at_ms=${now} WHERE run_id=${runId} AND active=1`;
+});
+
 export const sendBack = Effect.fn("SendBack.submit")(function* (
   sql: Db,
   budget: Budget,
@@ -173,8 +187,7 @@ export const sendBack = Effect.fn("SendBack.submit")(function* (
           yield* sql`UPDATE factory_intake_outbox SET payload_json=json_set(payload_json,'$.reviewCorrection',json_object('note',${note},'version',${row.version + 1},'head',${card.headRevision},'candidateId',${row.candidate}))
       WHERE work_item_id=${row.work} AND status='pending' AND idempotency_key<>${row.key} RETURNING outbox_id`;
         if (!queued) return yield* fail(stale);
-        yield* sql`UPDATE factory_scheduler_slots SET occupied_lease_id=NULL WHERE occupied_lease_id IN (SELECT lease_id FROM factory_fleet_leases WHERE run_id=${row.run} AND active=1)`;
-        yield* sql`UPDATE factory_fleet_leases SET active=0,revoked_at_ms=${now} WHERE run_id=${row.run} AND active=1`;
+        yield* revokeSentBackLeases(sql, row.run, now);
         yield* sql`UPDATE factory_candidate_jobs SET status='superseded' WHERE candidate_id=${row.candidate}`;
         yield* sql`UPDATE factory_steering_decisions SET superseded_by=${card.decisionId}
           WHERE request_id=${card.requestId} AND decision_id<>${card.decisionId} AND action='approve' AND superseded_by IS NULL
