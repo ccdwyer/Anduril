@@ -1,4 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
+import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
@@ -6,7 +7,7 @@ import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
   "on-request": "Use `t3_feedback` only when the user asks you to send T3 feedback.",
-  auto: "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use Anduril, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about Anduril, never the user's code or other tools.",
+  auto: `\`t3_feedback\` reports are wanted and cheap. Send one, then continue, when a T3 tool or \`${APP_CLI_NAME}\` command fails or gives a wrong result, the user corrects how you use ${APP_DISPLAY_NAME}, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about ${APP_DISPLAY_NAME}, never the user's code or other tools.`,
 } satisfies Record<AgentFeedbackMode, string>;
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
