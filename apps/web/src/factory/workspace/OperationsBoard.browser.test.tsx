@@ -8,6 +8,7 @@ import {
   OrchestrationProjectShell,
   EnvironmentId,
   FactoryRequestId,
+  FactoryIntakeListWorkItemsInput,
   type FactoryFeatureProgress,
   ProjectId,
   SteeringAuthorId,
@@ -15,6 +16,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { StartFactoryRequest, StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
@@ -39,6 +41,7 @@ const state = vi.hoisted(() => ({
   actor: "alice",
   atom: null as unknown,
   reviewed: false,
+  recentDelivery: false,
   queued: null as null | {
     intake: string;
     feature?: FactoryFeatureProgress;
@@ -253,9 +256,17 @@ vi.mock(import("../../state/query"), async (original) => ({
           ...(state.queued && item.workItemId === "queued"
             ? { source: "manual", requestId: root }
             : {}),
-          updatedAtMs: Date.parse("2026-12-11T18:30:00Z"),
+          updatedAtMs: Date.parse(
+            state.recentDelivery && item.workItemId === "queued"
+              ? "2026-12-11T18:34:00Z"
+              : "2026-12-11T18:30:00Z",
+          ),
           createdAtMs: Date.parse(
-            item.workItemId === "private" ? "2026-12-09" : "2026-12-11T18:00:00Z",
+            state.recentDelivery && item.workItemId === "queued"
+              ? "2026-12-10"
+              : item.workItemId === "private"
+                ? "2026-12-09"
+                : "2026-12-11T18:00:00Z",
           ),
         })),
         operations: state.queued
@@ -2167,8 +2178,48 @@ describe("Factory operations board", () => {
     await expect.element(screen.getByText("No tickets yet")).toBeVisible();
   });
 
+  it("limits pasted history searches to the 200 characters the server accepts", async () => {
+    await using _viewport = await desktopViewport();
+    const prefix = "checkout ".repeat(22) + "ba";
+    const valid = Schema.is(FactoryIntakeListWorkItemsInput);
+    expect(valid({ historySearch: prefix })).toBe(true);
+    expect(valid({ historySearch: prefix + "x" })).toBe(false);
+    await using screen = await render(
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        actorId={SteeringAuthorId.make("operator")}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "All projects" }));
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    await userEvent.fill(screen.getByRole("searchbox"), prefix + "xyz");
+    await vi.waitFor(() =>
+      expect(state.query).toHaveBeenLastCalledWith({
+        environmentId: env,
+        input: {
+          historyActorId: "operator",
+          historySearch: prefix,
+          includeOperations: true,
+          limit: 201,
+        },
+      }),
+    );
+    await expect.element(screen.getByTestId("board-item-checkout")).toBeVisible();
+  });
+
   it("finds the oldest blocked ticket across projects, opens its own run and resets on account change", async () => {
     await using _viewport = await desktopViewport();
+    state.recentDelivery = true;
+    state.queued = {
+      intake: "dispatched",
+      run: "completed",
+      execution: "merged",
+      deliveryKind: "local",
+      settlementRevision: null,
+    };
     state.members = [
       {
         projectId: "other-project",
@@ -2179,6 +2230,8 @@ describe("Factory operations board", () => {
     ];
     onTestFinished(() => {
       state.members = [];
+      state.recentDelivery = false;
+      state.queued = null;
     });
     const inspect = vi.fn();
     const view = (actor: string) => (
@@ -2199,21 +2252,26 @@ describe("Factory operations board", () => {
       environmentId: env,
       input: { inboxActorId: "operator", includeOperations: true, limit: 201 },
     });
+    await expect.element(screen.getByText("Oldest first")).toBeVisible();
+    const rows = () => screen.container.querySelectorAll('[data-testid^="board-item-"]');
+    expect(rows()[0]?.textContent).toContain("Outside this project");
+    expect(rows()[0]?.textContent).toContain("2d ago");
+    expect(screen.getByTestId("board-item-blocked").element().textContent).toContain("35m ago");
     await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    await expect.element(screen.getByText("Newest first")).toBeVisible();
+    expect(rows()[0]?.textContent).toContain("Repair avatar upload");
+    expect(rows()[0]?.textContent).toContain("1m ago");
     expect(state.query).toHaveBeenLastCalledWith({
       environmentId: env,
       input: { historyActorId: "operator", includeOperations: true, limit: 201 },
     });
     await userEvent.click(screen.getByRole("button", { name: "Blocked 2" }));
-    const rows = screen.container.querySelectorAll('[data-testid^="board-item-"]');
-    expect(rows[0]?.textContent).toContain("other-project");
-    expect(rows[0]?.textContent).toContain("Outside this project");
-    expect(rows[0]?.textContent).toContain("Morgan");
-    expect(rows[0]?.textContent).not.toContain("Original PM");
-    expect(rows[1]?.textContent).toContain("Change invoice");
-    // The inbox ages each row from when the work item was created, against the data's own clock.
-    expect(rows[0]?.textContent).toContain("2d ago");
-    expect(rows[1]?.textContent).toContain("35m ago");
+    expect(rows()[0]?.textContent).toContain("Change invoice");
+    expect(rows()[1]?.textContent).toContain("other-project");
+    expect(rows()[1]?.textContent).toContain("Outside this project");
+    expect(rows()[1]?.textContent).toContain("Morgan");
+    expect(rows()[1]?.textContent).not.toContain("Original PM");
+    expect(rows()[1]?.textContent).toContain("5m ago");
     await userEvent.fill(screen.getByRole("searchbox"), "Morgan");
     await vi.waitFor(() =>
       expect(state.query).toHaveBeenCalledWith({

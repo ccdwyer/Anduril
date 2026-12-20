@@ -5,6 +5,7 @@ import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/sta
 import { Link } from "@tanstack/react-router";
 import {
   FACTORY_INTAKE_WS_METHODS,
+  MAX_HISTORY_SEARCH_LENGTH,
   PositiveInt,
   type EnvironmentId,
   type FactoryRequestId,
@@ -800,7 +801,7 @@ function ProjectBoard({
   const [inbox, setInbox] = useState(false);
   const name = useActorNames(environmentId, inbox ? null : projectId);
   const [mode, setMode] = useState<"board" | "list" | "steps" | "console">("board");
-  const [search, setSearch] = useState("");
+  const [searchText, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   // On a phone the filters fold away so the work is on screen first.
   const folded = filtersOpen ? "" : "max-sm:hidden";
@@ -816,6 +817,7 @@ function ProjectBoard({
   const [selected, setSelected] = useState<string | null>(null);
   const [limit, setLimit] = useState(200);
   const history = inbox && focus !== "attention";
+  const search = history ? searchText.slice(0, MAX_HISTORY_SEARCH_LENGTH) : searchText;
   const historySearch = useDebouncedValue(history ? search.trim() : "", 250);
   const query = useEnvironmentQuery(
     boardQuery({
@@ -907,11 +909,13 @@ function ProjectBoard({
           ? (groups.get(focus) ?? [])
           : filtered;
   const visible = focused.toSorted(
-    inbox
-      ? (a, b) => a.item.createdAtMs - b.item.createdAtMs
-      : (a, b) =>
-          severityOrder.indexOf(a.item.severity) - severityOrder.indexOf(b.item.severity) ||
-          lastUpdate(b) - lastUpdate(a),
+    history
+      ? (a, b) => lastUpdate(b) - lastUpdate(a)
+      : inbox
+        ? (a, b) => a.item.createdAtMs - b.item.createdAtMs
+        : (a, b) =>
+            severityOrder.indexOf(a.item.severity) - severityOrder.indexOf(b.item.severity) ||
+            lastUpdate(b) - lastUpdate(a),
   );
   const selectedTicket = visible.find((ticket) => ticket.item.workItemId === selected);
   if (selected && !selectedTicket) setSelected(null);
@@ -1000,7 +1004,13 @@ function ProjectBoard({
           className={`flex w-full items-center justify-between gap-1.5 text-2xs text-muted-foreground tabular-nums ${list ? "" : "mt-auto border-t border-border/60 pt-2"}`}
         >
           <span>{requestSpend(op, gt)}</span>
-          <span>{age(inbox ? item.createdAtMs : lastUpdate(ticket), query.dataUpdatedAt, gt)}</span>
+          <span>
+            {age(
+              inbox && !history ? item.createdAtMs : lastUpdate(ticket),
+              query.dataUpdatedAt,
+              gt,
+            )}
+          </span>
         </span>
       </button>
     );
@@ -1077,6 +1087,7 @@ function ProjectBoard({
             size="compact"
             aria-label={gt`Search tickets`}
             placeholder={gt`Search tickets, people or runs`}
+            maxLength={history ? MAX_HISTORY_SEARCH_LENGTH : undefined}
             value={search}
             onChange={(e) => setSearch(e.currentTarget.value)}
           />
@@ -1214,7 +1225,7 @@ function ProjectBoard({
             className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
           >
             <span role="status">{gt`Showing ${{ shown: visible.length }} of ${{ loaded: page.length }} loaded tickets`}</span>
-            {inbox && <span>{gt`Oldest first`}</span>}
+            {inbox && <span>{history ? gt`Newest first` : gt`Oldest first`}</span>}
             {tickets.length > limit && (
               <span>{gt`Counts and spend cover loaded tickets only.`}</span>
             )}
