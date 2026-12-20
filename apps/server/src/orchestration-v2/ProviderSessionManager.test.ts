@@ -2069,9 +2069,11 @@ it.effect.each(["completed", "interrupted"] as const)(
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );
-it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shutdown", () =>
+it.effect.each([false, true])("shutdown interrupts subscribers (stuck provider: %s)", (stuck) =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const scopeCloseReached = yield* Deferred.make<void>();
+    const scopeCloseGate = yield* Deferred.make<void>();
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2102,13 +2104,31 @@ it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shu
       });
       assert.isTrue(Option.isSome(yield* activeSubscription.events.pipe(Stream.runHead)));
 
-      yield* manager.shutdown;
+      const shutdown = yield* Effect.forkChild(manager.shutdown);
+      if (stuck) {
+        yield* Deferred.await(scopeCloseReached);
+        yield* TestClock.adjust("3 seconds");
+        const result = shutdown.pollUnsafe();
+        yield* Deferred.succeed(scopeCloseGate, undefined);
+        assert.isDefined(result);
+      }
+      yield* Fiber.join(shutdown);
 
       const exit = yield* bufferedSubscription.events.pipe(Stream.runCollect, Effect.exit);
       assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
     });
 
-    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          hangSessionScopeClose: stuck,
+          scopeCloseReached,
+          scopeCloseGate,
+        }),
+      ),
+    );
   }),
 );
 

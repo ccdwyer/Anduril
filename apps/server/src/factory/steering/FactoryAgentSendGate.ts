@@ -18,7 +18,8 @@ import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessi
 import { attemptRunOf, meteredRequestOf, reservedDispatch } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
-import { readControlMode } from "./FactoryDrainControl.ts";
+import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
+import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -194,15 +195,26 @@ export const layer = Layer.effect(
         ([thread]) => thread?.project_id,
       );
 
-    const continuationOverBudget = Effect.fn("FactoryAgentSendGate.continuationOverBudget")(
-      function* (threadId: string, runId: string) {
-        const projectId = yield* projectOf(threadId);
-        if (projectId === undefined) return false;
-        const metered = yield* meteredRequestOf(sql, projectId, threadId, runId);
-        if (!metered?.requestId) return false;
-        return yield* spentPast(projectId, metered.requestId);
-      },
-    );
+    const continuationRefusal = Effect.fn("FactoryAgentSendGate.continuationRefusal")(function* (
+      threadId: string,
+      runId: string,
+    ) {
+      const projectId = yield* projectOf(threadId);
+      if (projectId === undefined) return null;
+      const metered = yield* meteredRequestOf(sql, projectId, threadId, runId);
+      if (!metered) return null;
+      if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
+      if ((yield* heldThreadOf(threadId)) !== null) return REFUSALS.step_stopped;
+      const [binding] = yield* sql<{
+        status: string;
+      }>`SELECT status FROM factory_execution_correlations
+          WHERE request_id=${metered.requestId} AND project_id=${projectId}`;
+      if (metered.settled || (binding && isExecutionStopped(binding.status)))
+        return "Factory did not continue this turn because its build ended. Start a new build to try again.";
+      return metered.requestId && (yield* spentPast(projectId, metered.requestId))
+        ? CONTINUATION_OVER_BUDGET
+        : null;
+    });
 
     const pauseOn = Effect.fn("FactoryAgentSendGate.pauseOn")(function* (threadId: string) {
       const request = yield* requestOf(threadId);
@@ -563,9 +575,7 @@ export const layer = Layer.effect(
             if (pause !== null) {
               return pause === "settled" ? CONTINUATION_SETTLED : CONTINUATION_DEFERRED;
             }
-            return (yield* continuationOverBudget(continuedOn, continued))
-              ? CONTINUATION_OVER_BUDGET
-              : null;
+            return yield* continuationRefusal(continuedOn, continued);
           }).pipe(Effect.orElseSucceed(() => CONTINUATION_OVER_BUDGET));
           if (refusal === null) return yield* dispatch;
           return yield* new OrchestratorCommandRejectedError({
