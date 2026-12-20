@@ -11869,6 +11869,7 @@
   "1ccdf4fc5e883bf8": "verificações pendentes",
   "5c1d2b6a4c2adc66": "Verificações passando",
   "0ebc3a7fd7185e43": "Verificações pendentes",
+  "72933a17c88bf617": "Resultado desconhecido. O trabalho pode já ter sido executado. Peça ao proprietário do servidor que confira o que aconteceu antes de iniciar novamente.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14739,6 +14740,7 @@
   "908656813038aaad": "Remover ícone",
   "b7a6a8d6c37949f6": ["Mover ", ["name"], " para outra máquina"],
   "cbce45c044c91933": "Uma correção já foi publicada. Resolva os comentários sobre esta compilação ou abra uma nova solicitação para fazer outras alterações.",
+  "2a93b313a4e77c40": "Resultado desconhecido",
   "3f661cf6f276edfa": "Manter pressionado",
   "f0e1a3c479431623": "Comando bloqueado",
   "5d683d82779e7fbb": "O trabalho foi retomado após a parada",
@@ -14840,6 +14842,14 @@
   "6ee2bd095317da19": "Verificando a compilação combinada.",
   "d545428b934d2c5a": "Compilando tickets",
   "098b9e2f07fce0ea": "Verificado",
+  "991d2e1b88ccaa80": [
+    "Aguardando o resultado da verificação de ",
+    ["worker"],
+    ". Último contato em ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "Sem resposta recente.",
   "d7e65df8a5302a6f": "Verificar novamente",
   "94dc0748f4e9bfe2": "Verificação bloqueada",
   "534eff1fe5e7cf9c": "Falha na verificação",
@@ -14934,6 +14944,9 @@
   "8c4f4fe505c97987": "O Claude recusou a segunda revisão. Nada foi cobrado.",
   "e81db12d21005676": "Não foi possível ler a alteração registrada para a segunda revisão.",
   "3f427f1e7f023dcd": "O Claude não retornou uma segunda revisão utilizável.",
+  "9737bcf848b98c97": ["Compilação em ", ["worker"], ". Verificação neste servidor."],
+  "e20885dc695e4aa6": "Este servidor",
+  "b7513d59aaf04c21": ["Verificações adicionais em ", ["workers"], "."],
   "40cca3237c47fa38": "Esta alteração é grande demais para a segunda revisão",
   "035884d97dcf34ac": "Não há registro de uma segunda revisão para esta alteração.",
   "c92c71007261fb79": "Revisão enviada",

@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { featureParentRecovery, liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import {
@@ -112,6 +113,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   approvalRoles: readonly (readonly [ProjectId, FactoryProjectRole | ""])[] = [],
   resolveWorkflow?: WorkflowExecutionDelegate["resolveEffectiveVersion"],
   getVersion?: WorkflowExecutionDelegate["getVersion"],
+  configuredQueue?: SqlClient.SqlClient,
 ) {
   const scoped =
     projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
@@ -127,7 +129,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     SELECT name FROM sqlite_schema WHERE type='table'
       AND name IN ('factory_requests','factory_collab_shared','factory_project_memberships',
         'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
-        'factory_feature_runs','orchestration_v2_projection_runs','factory_restore_recovery_state','factory_fleet_leases')
+        'factory_feature_runs','orchestration_v2_projection_runs','factory_restore_recovery_state','factory_fleet_leases','factory_fleet_workers','factory_distributed_jobs')
   `.pipe(Effect.mapError(storeError));
   const previousLease = tables.some((row) => row.name === "factory_fleet_leases")
     ? sql`EXISTS (SELECT 1 FROM factory_fleet_leases l WHERE l.request_id=c.request_id
@@ -329,6 +331,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       FactoryWorkItemOperation,
       "workerPaused" | "stepsLeftAfterPr" | "deferral" | "kindEditable"
     > & {
+      correlationId: string | null;
+      builderDispatch: string | null;
       refused: "retry" | "resubmit" | "ticket" | null;
       workflowDigest: string | null;
       workflowVersion: number | null;
@@ -353,6 +357,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
+      c.correlation_id AS correlationId,
+      (SELECT d.dispatch_id FROM factory_dispatch_outbox d WHERE d.project_id=w.project_id
+        AND d.request_id=c.request_id AND d.correlation_id=c.correlation_id AND d.status='completed'
+        AND d.attempt_id=m.attempt_id LIMIT 1) AS builderDispatch,
       j.status='running' AND j.claimed_at_ms < ${startedAtMs} AS oldCheck,
       CASE WHEN o.status='dispatched' AND s.status='failed' AND c.intent_revision=${revision}
         THEN EXISTS(SELECT 1 FROM factory_dispatch_outbox d
@@ -566,6 +574,93 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     LEFT JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
     WHERE (w.work_item_id,w.project_id) IN (SELECT value->>0,value->>1 FROM json_each(${ids}))
   `.pipe(Effect.mapError(storeError));
+  const notices = new Map<string, FactoryWorkItemOperation["buildNotice"]>();
+  const runs = rows.flatMap((row) =>
+    row.runId && row.requestId && row.correlationId ? [row.runId, row.correlationId] : [],
+  );
+  if (
+    runs.length &&
+    tables.some((t) => t.name === "factory_fleet_workers") &&
+    tables.some((t) => t.name === "factory_distributed_jobs")
+  ) {
+    const queue = Option.getOrElse(
+      yield* Effect.serviceOption(QueueClient),
+      () => configuredQueue ?? sql,
+    );
+    // Renewals are at most five seconds apart. Allow two missed renewals plus transit time.
+    const now = queue.onDialectOrElse({
+      pg: () => queue`EXTRACT(EPOCH FROM clock_timestamp())*1000`,
+      orElse: () => queue`unixepoch('subsec')*1000`,
+    });
+    // Agent jobs use the correlation and dispatch. Script jobs use the interpreter run and node.
+    const jobs = yield* queue<{
+      project_id: string;
+      request_id: string;
+      run_id: string;
+      step_id: string;
+      action_id: string;
+      state: string;
+      worker_id: string;
+      updated_at_ms: number;
+      quiet: number | boolean;
+    }>`
+      SELECT project_id,request_id,run_id,step_id,action_id,state,worker_id,updated_at_ms,
+       updated_at_ms+12000 < ${now} AS quiet FROM factory_distributed_jobs
+      WHERE project_id IN ${queue.in([...new Set(rows.map((row) => row.projectId))])}
+        AND request_id IN ${queue.in([...new Set(rows.flatMap((row) => (row.requestId ? [row.requestId] : [])))])}
+        AND run_id IN ${queue.in(runs)} AND worker_id IS NOT NULL AND action_id!='review.codex'
+        AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL))
+      ORDER BY created_at_ms,job_id`.pipe(Effect.mapError(storeError));
+    if (jobs.length) {
+      const workers = yield* sql<{
+        worker_id: string;
+        host_name: string;
+      }>`SELECT worker_id,host_name FROM factory_fleet_workers
+        WHERE worker_id IN ${sql.in([...new Set(jobs.map((j) => j.worker_id))])}`.pipe(
+        Effect.mapError(storeError),
+      );
+      const names = new Map(workers.map((w) => [w.worker_id, w.host_name]));
+      const byRun = Map.groupBy(jobs, (j) => j.run_id);
+      for (const row of rows) {
+        if (
+          !row.runId ||
+          !row.correlationId ||
+          row.intake === "settled" ||
+          row.execution === "superseded"
+        )
+          continue;
+        const matching = (id: string) =>
+          byRun
+            .get(id)
+            ?.filter((j) => j.project_id === row.projectId && j.request_id === row.requestId) ?? [];
+        const checks = matching(row.runId).filter((j) => j.action_id !== "build.codex");
+        const current = checks.find((j) => j.step_id === row.currentNode);
+        const builders = matching(row.correlationId).filter((j) => j.action_id === "build.codex");
+        const builder = builders.find(
+          (j) => j.step_id === row.builderDispatch && j.state === "passed",
+        );
+        const name = (j: (typeof jobs)[number]) => names.get(j.worker_id) ?? j.worker_id;
+        if (
+          (current?.state === "indeterminate" && (row.run === "failed" || row.run === "running")) ||
+          (row.dispatchHold === "outcome_unknown" &&
+            builders.some((j) => j.state === "indeterminate"))
+        )
+          notices.set(row.workItemId, "remote_unknown");
+        else if (current?.state === "running" && row.run === "running")
+          notices.set(row.workItemId, [
+            "remote_check",
+            name(current),
+            Number(current.updated_at_ms),
+            !!current.quiet,
+          ]);
+        else if (row.verification === "verified") {
+          const passed = [...new Set(checks.filter((j) => j.state === "passed").map(name))];
+          if (builder || passed.length)
+            notices.set(row.workItemId, ["locations", builder ? name(builder) : null, passed]);
+        }
+      }
+    }
+  }
   const totals = new Map<
     string,
     { amount: number | null; incomplete: boolean; estimates: number }
@@ -591,6 +686,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   return yield* Effect.forEach(
     rows,
     Effect.fnUntraced(function* ({
+      correlationId: _correlationId,
+      builderDispatch: _builderDispatch,
       budgetRetryRun,
       undone,
       featureJson,
@@ -770,6 +867,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             else if (mode === "freeze" && op.verification === "pending")
               op.buildNotice = "checks_frozen";
           }
+          const remote = notices.get(op.workItemId);
+          if (remote && !op.buildNotice) op.buildNotice = remote;
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

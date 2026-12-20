@@ -11886,6 +11886,7 @@
   "1ccdf4fc5e883bf8": "comprobaciones pendientes",
   "5c1d2b6a4c2adc66": "Comprobaciones correctas",
   "0ebc3a7fd7185e43": "Comprobaciones pendientes",
+  "72933a17c88bf617": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Pide al propietario del servidor que compruebe qué ocurrió antes de volver a empezar.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14759,6 +14760,7 @@
   "908656813038aaad": "Quitar icono",
   "b7a6a8d6c37949f6": ["Mover ", ["name"], " a otra máquina"],
   "cbce45c044c91933": "Ya se publicó una corrección. Resuelve los comentarios sobre esta compilación o inicia una nueva solicitud para hacer más cambios.",
+  "2a93b313a4e77c40": "Resultado desconocido",
   "3f661cf6f276edfa": "Mantener pulsado",
   "f0e1a3c479431623": "Comando bloqueado",
   "5d683d82779e7fbb": "El trabajo se reanudó después de detenerlo",
@@ -14863,6 +14865,14 @@
   "6ee2bd095317da19": "Verificando la compilación conjunta.",
   "d545428b934d2c5a": "Compilando tickets",
   "098b9e2f07fce0ea": "Verificado",
+  "991d2e1b88ccaa80": [
+    "Esperando el resultado de la comprobación de ",
+    ["worker"],
+    ". Último contacto el ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "Sin respuesta reciente.",
   "d7e65df8a5302a6f": "Verificar de nuevo",
   "94dc0748f4e9bfe2": "Verificación bloqueada",
   "534eff1fe5e7cf9c": "Verificación fallida",
@@ -14957,6 +14967,9 @@
   "8c4f4fe505c97987": "Claude rechazó la segunda revisión. No se cobró nada.",
   "e81db12d21005676": "No se pudo leer el cambio registrado para la segunda revisión.",
   "3f427f1e7f023dcd": "Claude no devolvió una segunda revisión utilizable.",
+  "9737bcf848b98c97": ["Compilación en ", ["worker"], ". Verificación en este servidor."],
+  "e20885dc695e4aa6": "Este servidor",
+  "b7513d59aaf04c21": ["Comprobaciones adicionales en ", ["workers"], "."],
   "40cca3237c47fa38": "Este cambio es demasiado grande para la segunda revisión",
   "035884d97dcf34ac": "No se registró una segunda revisión para este cambio.",
   "c92c71007261fb79": "Revisión enviada",

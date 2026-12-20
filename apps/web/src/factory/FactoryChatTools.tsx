@@ -323,6 +323,17 @@ export function FactoryChatTools(props: Props) {
       </>
     ) : activity.error ? (
       gt`Live updates unavailable`
+    ) : notice &&
+      (operation?.buildNotice === "remote_unknown" ||
+        operation?.buildNotice?.[0] === "remote_check") &&
+      !mismatch ? (
+      <span className="wrap-anywhere">
+        {notice}{" "}
+        <Link
+          {...factoryLocation(environmentId, projectId, "connections")}
+          className="text-info underline"
+        >{gt`Connections`}</Link>
+      </span>
     ) : progress === "unconfirmed" ? (
       <>
         {gt`Remote outcome unconfirmed`} · {review}
@@ -497,6 +508,7 @@ export function FactoryChatTools(props: Props) {
           waitForBinding
         />
         {progress === "stopped" &&
+          operation?.buildNotice !== "remote_unknown" &&
           (retryLink ?? <p>{gt`Check the failed step and its evidence before retrying.`}</p>)}
         {progress === "rebuild" && operation && writable && (
           <details className="w-full">

@@ -1,5 +1,5 @@
 import { getGT } from "gt-react/testing";
-import { runProgress, statusText } from "@t3tools/shared/factoryInbox";
+import { remoteProofText, runProgress, statusText } from "@t3tools/shared/factoryInbox";
 import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
@@ -156,6 +156,22 @@ describe("Factory ticket classification", () => {
     const gt = await getGT();
     expect(runProgress(ticket(fields), gt)).toBe(expected);
     expect(statusText(ticket(fields), gt)).toBe(expected);
+  });
+  it("keeps one-computer reviews quiet and names the builder, verifier and extra checks", async () => {
+    const gt = await getGT();
+    expect(remoteProofText(undefined, gt)).toBeNull();
+    expect(remoteProofText(["locations", "Studio", ["Lab"]], gt)).toBe(
+      "Built on Studio. Verified on This server. Extra checks on Lab.",
+    );
+    expect(remoteProofText(["locations", null, ["Lab"]], gt)).toBe(
+      "Built on This server. Verified on This server. Extra checks on Lab.",
+    );
+    const op = ticket({ buildNotice: ["remote_check", "Lab", 1000, true] });
+    expect(statusText(op, gt)).toContain("Waiting for the check result from Lab");
+    expect(runProgress(op, gt)).toContain("No recent response.");
+    expect(statusText(ticket({ buildNotice: "remote_unknown" }), gt)).toBe(
+      "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
+    );
   });
   it("names only the same-project build and explains automatic starts at capacity", async () => {
     const gt = await getGT();

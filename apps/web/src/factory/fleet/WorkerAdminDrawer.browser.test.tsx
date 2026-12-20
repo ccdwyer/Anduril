@@ -509,8 +509,11 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       <WorkerAdminDrawer {...props} checkSetup={{ reason: "no_routes" }} />,
     );
     expect(screen.getByLabelText("Worker administration").element().textContent).toContain(
-      "Added workers run this project’s remote checks and remote agent steps. Every build still runs from This server: pausing This server holds queued builds, and they start on their own after Resume. Pausing or removing an added worker does not affect queued builds.",
+      "Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.",
     );
+    expect(
+      screen.getByRole("link", { name: "Set up a builder" }).element().getAttribute("href"),
+    ).toContain("distributed-checks.md#optional-codex-builders");
     const missing = () => screen.getByTestId("worker-check-setup").element().textContent ?? "";
     expect(missing()).toContain("No remote check is set up for this project.");
     expect(missing()).toContain(

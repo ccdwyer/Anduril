@@ -28,7 +28,7 @@ export function requestStatus(op: FactoryWorkItemOperation | undefined): Request
   if (needsUpdate(op)) return { kind: "update" };
   if (op === undefined) return { kind: "unknown" };
   if (op.intake === "settled") return { kind: "settled" };
-  if (op.buildNotice) return { kind: "notice", operation: op };
+  if (op.buildNotice && op.buildNotice[0] !== "locations") return { kind: "notice", operation: op };
   if (op.pendingApprovals > 0) return { kind: "decision", count: op.pendingApprovals };
   if (op.controlHold) return { kind: "paused", hold: op.controlHold };
   if (op.workerPaused) return { kind: "paused", hold: "worker" };
@@ -79,7 +79,10 @@ export type InboxGroup = "decision" | "blocked" | "active" | "finished";
 const groupOf = (status: RequestStatus): InboxGroup => {
   switch (status.kind) {
     case "notice":
-      return status.operation.buildNotice === "restart_limit" ? "blocked" : "active";
+      return status.operation.buildNotice === "restart_limit" ||
+        status.operation.buildNotice === "remote_unknown"
+        ? "blocked"
+        : "active";
     case "decision":
       return "decision";
     case "update":

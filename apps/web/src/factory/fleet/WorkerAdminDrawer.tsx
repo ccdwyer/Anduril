@@ -802,7 +802,15 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5"
               >
                 {props.projectId && (
-                  <p className="text-muted-foreground">{gt`Added workers run this project’s remote checks and remote agent steps. Every build still runs from This server: pausing This server holds queued builds, and they start on their own after Resume. Pausing or removing an added worker does not affect queued builds.`}</p>
+                  <p className="text-muted-foreground">
+                    {gt`Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.`}{" "}
+                    <a
+                      className="text-info underline"
+                      target="_blank"
+                      rel="noreferrer"
+                      href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
+                    >{gt`Set up a builder`}</a>
+                  </p>
                 )}
                 <details>
                   <summary className="cursor-pointer font-medium">{gt`Worker settings`}</summary>

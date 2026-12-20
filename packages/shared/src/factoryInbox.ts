@@ -339,6 +339,8 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   const correction = ticket.operation?.prCorrections
     ? gt`One correction has already been published. Resolve the feedback on this build or start a new request for further changes.`
     : null;
+  if (ticket.operation?.buildNotice === "remote_unknown")
+    return { label: gt`Result unknown`, action: remoteUnknownText(gt) };
   switch (ticket.reason) {
     case "paused": {
       if (!ticket.operation?.controlHold && ticket.operation?.workerPaused)
@@ -444,8 +446,37 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   }
 }
 
+export function remoteUnknownText(gt: Translate) {
+  return gt`Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`;
+}
+
+export function remoteCheckText(
+  worker: string,
+  updatedAtMs: number,
+  quiet: boolean,
+  gt: Translate,
+) {
+  const time = DateTime.toDateUtc(DateTime.makeUnsafe(updatedAtMs)).toLocaleString();
+  const waiting = gt`Waiting for the check result from ${{ worker }}. Last seen ${{ time }}.`;
+  return quiet ? waiting + " " + gt`No recent response.` : waiting;
+}
+
+export function remoteProofText(notice: FactoryWorkItemOperation["buildNotice"], gt: Translate) {
+  if (!notice || typeof notice === "string" || notice[0] !== "locations") return null;
+  const [, builder, checks] = notice;
+  const summary = gt`Built on ${{ worker: builder ?? gt`This server` }}. Verified on This server.`;
+  return checks.length
+    ? summary + " " + gt`Extra checks on ${{ workers: checks.join(", ") }}.`
+    : summary;
+}
+
 export function buildNoticeText(op: Ticket["operation"] | undefined, gt: Translate) {
+  const notice = op?.buildNotice;
+  if (notice && typeof notice !== "string" && notice[0] === "remote_check")
+    return remoteCheckText(notice[1], notice[2], notice[3], gt);
   switch (op?.buildNotice) {
+    case "remote_unknown":
+      return remoteUnknownText(gt);
     case "result_frozen":
       return gt`Build finished. Factory will collect the result when it reopens.`;
     case "checks_frozen":

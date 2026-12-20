@@ -1163,6 +1163,17 @@ it("lets an owner start a failed build again from the receipt, once per click", 
   expect(state.refresh).toHaveBeenCalled();
 
   const failedRun = { ...ticket, intake: "dispatched", runId: "run:one", run: "failed" };
+  state.operations = [{ ...failedRun, restartable: "run", buildNotice: "remote_unknown" }];
+  await screen.rerender(view());
+  expect(receipt.element().textContent).toContain("Result unknown.");
+  expect(again.query()).toBeNull();
+  await screen.getByRole("button", { name: "Review restart" }).click();
+  expect(state.restart).toHaveBeenCalledOnce();
+  await expect
+    .element(screen.getByRole("button", { name: "I checked. Start a new run" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(state.restart).toHaveBeenCalledOnce();
   state.operations = [
     {
       ...failedRun,

@@ -285,6 +285,8 @@ function age(at: number, now: number, gt: Translate) {
 }
 
 function nextStep(ticket: Ticket, gt: Translate) {
+  if (ticket.operation?.buildNotice === "remote_unknown")
+    return buildNoticeText(ticket.operation, gt);
   switch (ticket.reason) {
     case "pr":
       return gt`A project approver must deliver this build.`;
@@ -536,7 +538,9 @@ function TicketPanel({
         <SheetHeader>
           <SheetTitle className="mr-6 wrap-anywhere">
             <span className={`mr-2 inline-block size-2 rounded-full ${dot[ticket.lane]}`} />
-            {statusText(ticket, gt, knownName(name))}
+            {op?.buildNotice === "remote_unknown"
+              ? gt`Result unknown`
+              : statusText(ticket, gt, knownName(name))}
           </SheetTitle>
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {item.redactedSummary || item.incidentKey}

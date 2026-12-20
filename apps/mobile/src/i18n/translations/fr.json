@@ -11932,6 +11932,7 @@
   "1ccdf4fc5e883bf8": "vérifications en attente",
   "5c1d2b6a4c2adc66": "Vérifications réussies",
   "0ebc3a7fd7185e43": "Vérifications en attente",
+  "72933a17c88bf617": "Résultat inconnu. Le travail a peut-être déjà été effectué. Demandez au propriétaire du serveur de vérifier ce qui s’est passé avant de relancer.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14800,6 +14801,7 @@
   "908656813038aaad": "Retirer l’icône",
   "b7a6a8d6c37949f6": ["Déplacer ", ["name"], " vers une autre machine"],
   "cbce45c044c91933": "Une correction a déjà été publiée. Traitez les retours sur cette version ou créez une nouvelle demande pour apporter d’autres modifications.",
+  "2a93b313a4e77c40": "Résultat inconnu",
   "3f661cf6f276edfa": "Appui long",
   "f0e1a3c479431623": "Commande bloquée",
   "5d683d82779e7fbb": "Le travail a repris après l’arrêt",
@@ -14901,6 +14903,14 @@
   "6ee2bd095317da19": "Vérification de la compilation combinée.",
   "d545428b934d2c5a": "Construction des tickets",
   "098b9e2f07fce0ea": "Vérifié",
+  "991d2e1b88ccaa80": [
+    "En attente du résultat du contrôle de ",
+    ["worker"],
+    ". Dernier contact le ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "Pas de réponse récente.",
   "d7e65df8a5302a6f": "Vérifier à nouveau",
   "94dc0748f4e9bfe2": "Vérification bloquée",
   "534eff1fe5e7cf9c": "Échec de la vérification",
@@ -14999,6 +15009,9 @@
   "8c4f4fe505c97987": "Claude a refusé le second examen. Aucun montant n’a été facturé.",
   "e81db12d21005676": "La modification enregistrée n’a pas pu être lue pour le second examen.",
   "3f427f1e7f023dcd": "Claude n’a pas fourni de second examen exploitable.",
+  "9737bcf848b98c97": ["Compilation sur ", ["worker"], ". Vérification sur ce serveur."],
+  "e20885dc695e4aa6": "Ce serveur",
+  "b7513d59aaf04c21": ["Contrôles supplémentaires sur ", ["workers"], "."],
   "40cca3237c47fa38": "Cette modification est trop volumineuse pour le second examen",
   "035884d97dcf34ac": "Aucun second examen n’a été enregistré pour cette modification.",
   "c92c71007261fb79": "Revue soumise",

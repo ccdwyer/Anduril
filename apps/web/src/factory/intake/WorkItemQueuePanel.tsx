@@ -240,6 +240,8 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
     case "cancelled":
       return gt`Cancelled`;
     case "failed":
+      if (ticket.operation?.buildNotice === "remote_unknown")
+        return buildNoticeText(ticket.operation, gt);
       return (
         <>
           {gt`Workflow failed`} · {failedRunNextStep(ticket.operation, gt, noProvider)}

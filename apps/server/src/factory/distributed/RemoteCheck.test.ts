@@ -695,8 +695,8 @@ it.live.each(["removed", "silent"] as const)(
       assert.strictEqual(
         failure.message,
         how === "removed"
-          ? `Remote check ${claim.job.jobId} has no result: mac-1.local was removed while it ran this check. Start a new run.`
-          : `Remote check ${claim.job.jobId} has no result: mac-1.local stopped responding while it ran this check. Check that the worker is running, then start a new run.`,
+          ? `Remote check ${claim.job.jobId} has no result: mac-1.local was removed while it ran this check. Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`
+          : `Remote check ${claim.job.jobId} has no result: mac-1.local stopped responding while it ran this check. Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`,
       );
     }).pipe(Effect.scoped, Effect.provide(database)),
 );

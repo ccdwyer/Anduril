@@ -1,3 +1,4 @@
+import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
 import { liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -53,7 +54,7 @@ it.effect("counts only the current verified release card and removes its owner o
       interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','root','outer','run','running',1,1)`;
     yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,run_id,step_id,
       attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,workspace_path,build_id,build_digest,
-      changed_paths_json,status,created_at_ms) VALUES ('id','corr','alpha','root','run','step','attempt','worker','lease',
+      changed_paths_json,status,created_at_ms) VALUES ('id','corr','alpha','root','run','step','run:build','worker','lease',
       1,'base','head','branch','path','build','digest','[]','committed',10)`;
     for (const run of ["old", "run"]) {
       const decisionId = `gate:${run}:review:release`;
@@ -122,6 +123,27 @@ it.effect("counts only the current verified release card and removes its owner o
     const current = (yield* board)[0];
     assert.strictEqual(current?.pendingApprovals, 1);
     assert.strictEqual(current?.approver, "run");
+    assert.isUndefined(current?.buildNotice);
+    yield* runFleetMigrations();
+    yield* sql`INSERT INTO factory_fleet_workers(worker_id,host_name,os,labels_json,allowed_project_ids_json,capabilities_json,interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms)
+      VALUES ('worker:1','Studio','macos','{}','["alpha"]','[]',0,1,'active','os_user_and_exclusive_slot',1)`;
+    yield* sql`INSERT INTO factory_distributed_jobs(job_id,project_id,request_id,run_id,step_id,action_id,content_sha256,revision,capability,version,timeout_ms,state,worker_id,deadline_ms,ok,output_sha256,created_at_ms,updated_at_ms)
+      VALUES ('old','alpha','root','prior','review','lint','hash','rev','node',1,30000,'indeterminate','worker:1',30000,NULL,NULL,1,1),
+      ('b','alpha','root','corr','charge','build.codex','hash','rev','node',1,30000,'passed','worker:1',30000,1,'hash',1,1),
+      ('c','alpha','root','run','review','lint','hash','rev','node',1,30000,'passed','worker:1',30000,1,'hash',1,1)`;
+    assert.deepEqual((yield* board)[0]?.buildNotice, ["locations", "Studio", ["Studio"]]);
+    yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
+    yield* sql`UPDATE factory_distributed_jobs SET state='running',lease_digest='digest',lease_until_ms=30000,ok=NULL,output_sha256=NULL WHERE job_id='c'`;
+    assert.deepEqual((yield* board)[0]?.buildNotice, ["remote_check", "Studio", 1, true]);
+    yield* sql`UPDATE factory_distributed_jobs SET updated_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE job_id='c'`;
+    assert.strictEqual((yield* board)[0]?.buildNotice?.[3], false);
+    yield* sql`UPDATE factory_interpreter_runs SET status='failed'`;
+    yield* sql`UPDATE factory_distributed_jobs SET state='indeterminate' WHERE job_id='c'`;
+    assert.strictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
+    yield* sql`UPDATE factory_distributed_jobs SET indeterminate_reason='snapshot_missing' WHERE job_id='c'`;
+    assert.notStrictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
+    yield* sql`DELETE FROM factory_distributed_jobs`;
+    yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
     yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)
       VALUES ('bob','subject-bob','Bob',1)`;
     yield* sql`INSERT INTO factory_project_memberships(project_id,actor_id,role,updated_at_ms)
