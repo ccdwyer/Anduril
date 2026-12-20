@@ -1,5 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Private staging, SQLite snapshot sanitization and atomic directory publication.
-import * as NodeCrypto from "node:crypto";
+import {
+  isExactServiceVersion,
+  compareExactServiceVersions,
+} from "../../../cloud/serviceProtocol.ts";
+import { copyPrivate, sha256File } from "./BackupFiles.ts";
+import { hasTable, newerLedger, supportedLedgers } from "./BackupCompatibility.ts";
+import { attachmentName, referencedAttachments } from "./BackupAttachments.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -8,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Tar from "tar";
 import packageJson from "../../../../package.json" with { type: "json" };
-import { LATEST_EXECUTION_MIGRATION_ID } from "../../execution/ExecutionMigrations.ts";
+
 import { makeEncryptedFileSecretBackend } from "../../org/credentials/CredentialVaultManager.ts";
 import * as Creator from "./BackupBundleCreator.ts";
 import * as Restore from "./RestoreVerifier.ts";
@@ -35,16 +41,30 @@ const files = [
   "factory-audit-anchor.json",
 ];
 const vault = "factory-vault.enc.json";
-const digest = (file: string) => NodeCrypto.hash("sha256", NodeFS.readFileSync(file));
+
 class BackupError extends Schema.TaggedError<BackupError>()("PortableBackupError", {
   message: Schema.String,
 }) {}
-const invalid = new BackupError({
-  message:
-    "This backup is incomplete, damaged or from a different version. Use a complete backup with the same version of Anduril.",
+const invalid = new BackupError({ message: "This backup is damaged. Try another copy." });
+const incomplete = new BackupError({
+  message: "This backup is incomplete. Copy the entire file again.",
 });
+const storageError = new BackupError({
+  message: "Check folder permissions and free space, then try again.",
+});
+const isBackupError = Schema.is(BackupError);
+function classify(cause: unknown, fallback = invalid) {
+  if (isBackupError(cause)) return cause;
+  if (
+    cause instanceof Error &&
+    "code" in cause &&
+    ["EACCES", "EPERM", "ENOSPC", "EROFS"].includes(String(cause.code))
+  )
+    return storageError;
+  return fallback;
+}
 const attempt = <A>(tryIt: () => A, error = invalid) =>
-  Effect.try({ try: tryIt, catch: () => error });
+  Effect.try({ try: tryIt, catch: (cause) => classify(cause, error) });
 const stage = (parent: string) =>
   Effect.acquireRelease(
     attempt(
@@ -58,23 +78,29 @@ function sanitize(file: string) {
   const db = new NodeSqlite.DatabaseSync(file);
   try {
     db.exec("PRAGMA secure_delete=ON; BEGIN");
-    for (const table of accessTables) db.exec(`DELETE FROM ${table}`);
-    db.exec("COMMIT; VACUUM");
+    for (const table of accessTables) if (hasTable(db, table)) db.exec(`DELETE FROM ${table}`);
+    db.exec("COMMIT");
   } finally {
     db.close();
   }
 }
 
-function inspectDatabase(file: string) {
-  const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+function inspectDatabase(
+  dir: string,
+  heads: ReadonlyMap<string, number>,
+  config: Record<string, string>,
+) {
+  const db = new NodeSqlite.DatabaseSync(storagePath(dir, "db.sqlite"), { readOnly: true });
   try {
-    if (
-      db.prepare("SELECT MAX(migration_id) AS id FROM factory_execution_sql_migrations").get()
-        ?.id !== LATEST_EXECUTION_MIGRATION_ID
-    )
-      throw invalid;
+    if (newerLedger(db, heads))
+      throw new BackupError({
+        message:
+          "This backup was made by a newer version of Anduril. Install the latest version to restore it.",
+      });
     for (const table of accessTables)
-      if (db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw invalid;
+      if (hasTable(db, table) && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw invalid;
+    for (const name of referencedAttachments(db, dir)) if (!config[name]) throw incomplete;
+    if (!hasTable(db, "factory_org_credential_versions")) return [];
     return db
       .prepare(
         "SELECT backend_key FROM factory_org_credential_versions WHERE backend_kind='encrypted_file' AND status!='revoked'",
@@ -91,16 +117,34 @@ const decodeConfig = Schema.decodeUnknownSync(
 );
 const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) {
   const verifier = yield* Restore.RestoreVerifier;
-  const { manifest } = yield* verifier.verifyBundle(dir);
+  const { manifest } = yield* verifier
+    .verifyBundle(dir)
+    .pipe(Effect.mapError((error) => (error.reason.includes("missing") ? incomplete : invalid)));
+  const versionError = new BackupError({
+    message: "Could not check the database version. Reinstall Anduril and try again.",
+  });
+  const heads = yield* supportedLedgers.pipe(Effect.mapError(() => versionError));
   const keys = yield* attempt(() => {
     const config = decodeConfig(NodeFS.readFileSync(storagePath(dir, "config.json"), "utf8"));
-    if (config.version !== packageJson.version || config.format !== "offline-1") throw invalid;
+    if (!config.version || !isExactServiceVersion(config.version)) throw invalid;
+    if (compareExactServiceVersions(config.version, packageJson.version) > 0)
+      throw new BackupError({
+        message: `This backup was made by a newer version. Install version ${config.version} or later.`,
+      });
+    if (config.format !== "offline-1") throw invalid;
+    for (const name of Object.keys(config).filter((key) => attachmentName.test(key))) {
+      const file = storagePath(dir, name);
+      if (!NodeFS.existsSync(file)) throw incomplete;
+      if (sha256File(file) !== config[name]) throw invalid;
+    }
     for (const name of files) {
       const path = storagePath(dir, name);
-      if ((NodeFS.existsSync(path) ? digest(path) : "absent") !== config[name]) throw invalid;
+      if (!config[name] || (config[name] !== "absent" && !NodeFS.existsSync(path)))
+        throw incomplete;
+      if ((NodeFS.existsSync(path) ? sha256File(path) : "absent") !== config[name]) throw invalid;
     }
     if (Boolean(manifest.vaultFile) !== NodeFS.existsSync(storagePath(dir, vault))) throw invalid;
-    return inspectDatabase(storagePath(dir, "db.sqlite"));
+    return inspectDatabase(dir, heads, config);
   });
   const locked = new BackupError({
     message:
@@ -125,33 +169,47 @@ const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) 
 }, Effect.provide(Restore.layer));
 
 function privateFolder(base: string, dbPath: string) {
+  if (!NodeFS.statSync(dbPath, { throwIfNoEntry: false })?.isFile())
+    throw new BackupError({
+      message: `No database found at ${dbPath}. Check --base-dir and try again.`,
+    });
   const parent = NodeFS.realpathSync(base);
+  const folder = NodePath.join(parent, "backups");
+  const disk = NodeFS.statfsSync(parent);
+  if (disk.bavail * disk.bsize < NodeFS.statSync(dbPath).size * 2)
+    throw new BackupError({
+      message: "Free at least twice the database size for a temporary copy and the archive.",
+    });
   const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
   try {
     for (const row of db.prepare("SELECT workspace_root FROM projection_projects").iterate()) {
       const root = String(row.workspace_root);
       const rel = NodePath.relative(
         NodeFS.existsSync(root) ? NodeFS.realpathSync(root) : root,
-        parent,
+        folder,
       );
       if (
         !rel ||
         (!rel.startsWith(".." + NodePath.sep) && rel !== ".." && !NodePath.isAbsolute(rel))
       )
-        throw invalid;
+        throw new BackupError({
+          message:
+            "This backup would be inside a registered project. Move the Anduril home outside the project first.",
+        });
     }
   } finally {
     db.close();
   }
-  for (let dir = parent; ; dir = NodePath.dirname(dir)) {
-    if (NodeFS.existsSync(NodePath.join(dir, ".git"))) throw invalid;
-    if (NodePath.dirname(dir) === dir) break;
-  }
-  const folder = NodePath.join(parent, "backups");
-  if (NodeFS.existsSync(NodePath.join(folder, ".git"))) throw invalid;
   if (!NodeFS.existsSync(folder)) NodeFS.mkdirSync(folder, { mode: 0o700 });
   const stat = NodeFS.lstatSync(folder);
-  if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) throw invalid;
+  if (!stat.isDirectory() || (stat.mode & 0o077) !== 0)
+    throw new BackupError({
+      message: `The backups folder must be private. Restrict access to ${folder} to your account.`,
+    });
+  const ignore = storagePath(folder, ".gitignore");
+  if (!NodeFS.existsSync(ignore)) NodeFS.writeFileSync(ignore, "*\n", { mode: 0o600, flag: "wx" });
+  else if (NodeFS.readFileSync(ignore, "utf8").trim() !== "*")
+    throw new BackupError({ message: `Protect the backup files by putting only * in ${ignore}.` });
   return folder;
 }
 
@@ -159,12 +217,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
   function* (base: string) {
     const state = NodePath.join(base, "userdata");
     const dbPath = NodePath.join(state, "statev2.sqlite");
-    const parent = yield* attempt(
-      () => privateFolder(base, dbPath),
-      new BackupError({
-        message: "Choose an Anduril home outside project folders with a private backups folder.",
-      }),
-    );
+    const parent = yield* attempt(() => privateFolder(base, dbPath), storageError);
     const tmp = yield* stage(parent);
     const dir = NodePath.join(tmp, "bundle");
     const config: Record<string, string> = { version: packageJson.version, format: "offline-1" };
@@ -174,9 +227,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         const source = storagePath(state, name);
         config[name] = "absent";
         if (!NodeFS.existsSync(source)) continue;
-        const bytes = NodeFS.readFileSync(source);
-        NodeFS.writeFileSync(NodePath.join(tmp, name), bytes, { flag: "wx", mode: 0o600 });
-        config[name] = NodeCrypto.hash("sha256", bytes);
+        config[name] = copyPrivate(source, NodePath.join(tmp, name));
         names.push(name);
       }
       return names;
@@ -185,7 +236,19 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
     const { manifest } = yield* creator.createBundle({
       dbPath,
       bundleDir: dir,
-      prepareSnapshot: sanitize,
+      prepareSnapshot: (file) => {
+        sanitize(file);
+        const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+        try {
+          const names = referencedAttachments(db, state);
+          if (names.size) NodeFS.mkdirSync(NodePath.join(dir, "attachments"), { mode: 0o700 });
+          for (const name of names) {
+            config[name] = copyPrivate(storagePath(state, name), storagePath(dir, name));
+          }
+        } finally {
+          db.close();
+        }
+      },
       checkpointsDir: NodePath.join(state, "factory/checkpoints"),
       evidenceDir: NodePath.join(state, "factory/evidence"),
       snapshotsDir: NodePath.join(state, "factory/snapshots"),
@@ -197,16 +260,25 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         NodeFS.renameSync(NodePath.join(tmp, name), NodePath.join(dir, name));
     });
     yield* checkHome(dir);
-    return yield* attempt(
-      () => {
+    return yield* Effect.tryPromise({
+      try: async () => {
         const file = NodePath.join(tmp, "backup.tar.gz");
-        Tar.create(
-          { sync: true, file, cwd: dir, strict: true, gzip: true, portable: true, mode: 0o600 },
+        await Tar.create(
+          {
+            maxReadSize: 256 * 1024,
+            file,
+            cwd: dir,
+            strict: true,
+            gzip: true,
+            portable: true,
+            mode: 0o600,
+          },
           [
             "manifest.json",
             "db.sqlite",
             "config.json",
             ...saved,
+            ...Object.keys(config).filter((name) => attachmentName.test(name)),
             ...(manifest.vaultFile ? [vault] : []),
             ...manifest.blobs.map((blob) => "blobs/" + blob.sha256),
           ],
@@ -215,10 +287,8 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         NodeFS.linkSync(file, output);
         return output;
       },
-      new BackupError({
-        message: "Could not save the backup. Check free space and folder permissions.",
-      }),
-    );
+      catch: () => storageError,
+    });
   },
   Effect.provide(Creator.layer),
   Effect.scoped,
@@ -241,40 +311,45 @@ export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (
   const home = NodePath.join(tmp, "home");
   // Even older servers must fail to open SQLite before any runtime or recovery writer can start.
   const dir = NodePath.join(home, "userdata", "statev2.sqlite");
-  yield* attempt(() => {
-    NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const seen = new Set<string>();
-    let refused = false;
-    Tar.extract({
-      sync: true,
-      file,
-      cwd: dir,
-      strict: true,
-      preserveOwner: false,
-      keep: true,
-      filter: (name, entry) => {
-        if (
-          !("type" in entry) ||
-          entry.type !== "File" ||
-          seen.has(name) ||
-          !(
-            [...files, vault, "manifest.json", "config.json", "db.sqlite"].includes(name) ||
-            /^blobs\/[0-9a-f]{64}$/.test(name)
-          )
-        ) {
-          refused = true;
-          return false;
-        }
-        seen.add(name);
-        return true;
-      },
-    });
-    if (refused) throw invalid;
-    for (const name of seen) NodeFS.chmodSync(storagePath(dir, name), 0o600);
+  yield* Effect.tryPromise({
+    try: async () => {
+      NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const seen = new Set<string>();
+      let refused = false;
+      await Tar.extract({
+        maxReadSize: 32 * 1024,
+        file,
+        cwd: dir,
+        strict: true,
+        preserveOwner: false,
+        keep: true,
+        filter: (name, entry) => {
+          if (
+            !("type" in entry) ||
+            entry.type !== "File" ||
+            seen.has(name) ||
+            !(
+              [...files, vault, "manifest.json", "config.json", "db.sqlite"].includes(name) ||
+              attachmentName.test(name) ||
+              /^blobs\/[0-9a-f]{64}$/.test(name)
+            )
+          ) {
+            refused = true;
+            return false;
+          }
+          seen.add(name);
+          return true;
+        },
+      });
+      if (refused) throw invalid;
+      for (const name of seen) NodeFS.chmodSync(storagePath(dir, name), 0o600);
+    },
+    catch: (cause) => classify(cause),
   });
   const manifest = yield* checkHome(dir);
   yield* attempt(() => {
     empty();
+    if (NodeFS.existsSync(target)) NodeFS.rmdirSync(target);
     NodeFS.renameSync(home, target);
   }, occupied);
   return manifest.blobs.length;

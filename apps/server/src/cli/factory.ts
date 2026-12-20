@@ -892,12 +892,12 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
                   ? error.message
                   : error._tag === "BackupBundleError" && error.sha256
                     ? `Missing or damaged proof file ${error.sha256}. Recover it and try again.`
-                    : "Could not verify the backup. Check the database, proof files and free space.",
+                    : "Could not finish the backup. Check the database, chat attachments, proof files and free space.",
             }),
         ),
       );
       yield* Console.log(
-        `Backup saved to ${file}\nAnyone with this file can read your stored secrets. Keep it private. Back up Git repositories separately. Provider sign-ins are excluded. Restore is offline only.`,
+        `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.\nYou can restore it, but this version can't start a restored factory yet.`,
       );
     }).pipe(reportThreadErrors),
   ),

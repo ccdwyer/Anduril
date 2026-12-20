@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { sha256File } from "./BackupFiles.ts";
 import * as Tar from "tar";
 import { BackupId, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -41,33 +42,32 @@ const sha256Hex = (bytes: Uint8Array): string =>
 const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-e10-test-"));
 
 describe("BackupBundleCreator & RestoreVerifier", () => {
-  it.effect(
-    "keeps only committed work, proof and readable secrets in a private, offline home",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (dir) =>
-          Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-        );
-        const state = NodePath.join(root, "userdata");
-        const proof = Buffer.from("fake build proof");
-        const hash = sha256Hex(proof);
-        const evidence = NodePath.join(state, "factory/evidence", hash);
-        NodeFS.mkdirSync(NodePath.dirname(evidence), { recursive: true });
-        NodeFS.writeFileSync(evidence, proof);
-        const key = NodeCrypto.randomBytes(32).toString("hex");
-        const keyFile = NodePath.join(state, "factory-vault.key");
-        NodeFS.writeFileSync(keyFile, key);
-        NodeFS.writeFileSync(NodePath.join(state, "settings.json"), '{"enabled":true}');
-        const vault = makeEncryptedFileSecretBackend({
-          filePath: NodePath.join(state, "factory-vault.enc.json"),
-          masterKeyHex: key,
-        });
-        yield* vault.putSecret("test", "fixture");
-        const writer = new NodeSqlite.DatabaseSync(NodePath.join(state, "statev2.sqlite"));
-        const target = NodePath.join(root, "empty");
-        NodeFS.mkdirSync(target);
-        try {
-          writer.exec(`PRAGMA journal_mode=WAL;
+  const fixture = Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (dir) =>
+      Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    );
+    const state = NodePath.join(root, "userdata");
+    const proof = Buffer.from("fake build proof");
+    const hash = sha256Hex(proof);
+    const evidence = NodePath.join(state, "factory/evidence", hash);
+    NodeFS.mkdirSync(NodePath.dirname(evidence), { recursive: true });
+    NodeFS.writeFileSync(evidence, proof);
+    const key = NodeCrypto.randomBytes(32).toString("hex");
+    const keyFile = NodePath.join(state, "factory-vault.key");
+    NodeFS.writeFileSync(keyFile, key);
+    NodeFS.writeFileSync(NodePath.join(state, "settings.json"), '{"enabled":true}');
+    const vault = makeEncryptedFileSecretBackend({
+      filePath: NodePath.join(state, "factory-vault.enc.json"),
+      masterKeyHex: key,
+    });
+    yield* vault.putSecret("test", "fixture");
+    const writer = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(NodePath.join(state, "statev2.sqlite"))),
+      (db) => Effect.sync(() => db.close()),
+    );
+    const target = NodePath.join(root, "empty");
+    NodeFS.mkdirSync(target);
+    writer.exec(`PRAGMA journal_mode=WAL;
           CREATE TABLE projection_projects(workspace_root TEXT);
           CREATE TABLE factory_execution_sql_migrations(migration_id INTEGER);
           INSERT INTO factory_execution_sql_migrations VALUES (${LATEST_EXECUTION_MIGRATION_ID});
@@ -80,83 +80,204 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
           CREATE TABLE builds(status TEXT);
           INSERT INTO builds VALUES ('waiting_approval'),('queued'),('completed');
 `);
-          for (const table of accessTables) {
-            writer.exec(`CREATE TABLE ${table}(id TEXT); INSERT INTO ${table} VALUES ('old');`);
-          }
-          const patches = NodePath.join(state, "factory/checkpoints");
-          NodeFS.mkdirSync(patches);
-          const patch = sha256Hex(Buffer.from("patch"));
-          NodeFS.writeFileSync(NodePath.join(patches, patch + ".patch"), "patch");
-          writer.exec("BEGIN IMMEDIATE; UPDATE builds SET status='running'");
-          const archive = yield* backupHome(root);
-          assert.strictEqual(NodeFS.statSync(archive).mode & 0o777, 0o600);
-          assert.strictEqual(NodeFS.statSync(NodePath.dirname(archive)).mode & 0o777, 0o700);
-          const bad = NodePath.join(root, "broken");
-          NodeFS.writeFileSync(bad, NodeFS.readFileSync(archive).subarray(0, 100));
-          yield* Effect.flip(restoreHome(bad, target));
-          assert.deepEqual(NodeFS.readdirSync(target), []);
-          const unpacked = NodePath.join(root, "unpacked");
-          NodeFS.mkdirSync(unpacked);
-          Tar.extract({ file: archive, cwd: unpacked, sync: true });
-          const manifestFile = NodePath.join(unpacked, "manifest.json");
-          const manifest = NodeFS.readFileSync(manifestFile, "utf8");
-          const repack = () =>
-            Tar.create(
-              { file: bad, cwd: unpacked, sync: true, gzip: true },
-              NodeFS.readdirSync(unpacked)
-                .filter((name) => name !== "blobs")
-                .concat(["blobs/" + hash, "blobs/" + patch]),
-            );
+    for (const table of accessTables) {
+      writer.exec(`CREATE TABLE ${table}(id TEXT); INSERT INTO ${table} VALUES ('old');`);
+    }
+    const patches = NodePath.join(state, "factory/checkpoints");
+    NodeFS.mkdirSync(patches);
+    const patch = sha256Hex(Buffer.from("patch"));
+    NodeFS.writeFileSync(NodePath.join(patches, patch + ".patch"), "patch");
+    return { root, state, writer, keyFile, target, hash, patch, evidence, proof };
+  });
+
+  it.effect("hashes multiple chunks and a short final chunk without reading the entire file", () =>
+    Effect.gen(function* () {
+      const { evidence } = yield* fixture;
+      const bytes = NodeCrypto.randomBytes(1024 * 1024 + 19);
+      NodeFS.writeFileSync(evidence, bytes);
+      assert.strictEqual(sha256File(evidence), sha256Hex(bytes));
+    }),
+  );
+
+  it.effect(
+    "keeps committed WAL work, proof and readable secrets but no old access in a private offline home",
+    () =>
+      Effect.gen(function* () {
+        const { root, writer, target, patch, hash, proof } = yield* fixture;
+        writer.exec("BEGIN IMMEDIATE; UPDATE builds SET status='running'");
+        const archive = yield* backupHome(root);
+        assert.strictEqual(NodeFS.statSync(archive).mode & 0o777, 0o600);
+        assert.strictEqual(NodeFS.statSync(NodePath.dirname(archive)).mode & 0o777, 0o700);
+        yield* restoreHome(archive, target);
+        yield* Effect.flip(restoreHome(archive, target));
+        const hold = NodePath.join(target, "userdata/statev2.sqlite");
+        assert.throws(() => new NodeSqlite.DatabaseSync(hold));
+        assert.throws(() => new NodeSqlite.DatabaseSync(hold, { readOnly: true }));
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(hold, "blobs", patch), "utf8"),
+          "patch",
+        );
+        const db = new NodeSqlite.DatabaseSync(NodePath.join(hold, "db.sqlite"), {
+          readOnly: true,
+        });
+        try {
+          assert.strictEqual(
+            db.prepare("SELECT COUNT(*) AS n FROM builds WHERE status='queued'").get()?.n,
+            1,
+          );
+          for (const table of accessTables)
+            assert.strictEqual(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n, 0);
+        } finally {
+          db.close();
+        }
+        assert.deepEqual(NodeFS.readFileSync(NodePath.join(hold, "blobs", hash)), proof);
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(hold, "settings.json"), "utf8"),
+          '{"enabled":true}',
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a truncated archive, newer manifest or missing key without touching the target",
+    () =>
+      Effect.gen(function* () {
+        const { root, target, hash, patch } = yield* fixture;
+        const archive = yield* backupHome(root);
+        const bad = NodePath.join(root, "broken");
+        NodeFS.writeFileSync(bad, NodeFS.readFileSync(archive).subarray(0, 100));
+        yield* Effect.flip(restoreHome(bad, target));
+        assert.deepEqual(NodeFS.readdirSync(target), []);
+        const unpacked = NodePath.join(root, "unpacked");
+        NodeFS.mkdirSync(unpacked);
+        Tar.extract({ file: archive, cwd: unpacked, sync: true });
+        const manifestFile = NodePath.join(unpacked, "manifest.json");
+        const manifest = NodeFS.readFileSync(manifestFile, "utf8");
+        const repack = () =>
+          Tar.create(
+            { file: bad, cwd: unpacked, sync: true, gzip: true },
+            NodeFS.readdirSync(unpacked)
+              .filter((name) => name !== "blobs")
+              .concat(["blobs/" + hash, "blobs/" + patch]),
+          );
+        NodeFS.writeFileSync(
+          manifestFile,
+          manifest.replace('"schemaVersion":1', '"schemaVersion":2'),
+        );
+        repack();
+        yield* Effect.flip(restoreHome(bad, target));
+        NodeFS.writeFileSync(manifestFile, manifest);
+        NodeFS.unlinkSync(NodePath.join(unpacked, "factory-vault.key"));
+        repack();
+        yield* Effect.flip(restoreHome(bad, target));
+        assert.deepEqual(NodeFS.readdirSync(target), []);
+      }),
+  );
+
+  it.effect("refuses an unrelated key, a registered project and missing proof", () =>
+    Effect.gen(function* () {
+      const { root, writer, keyFile, evidence, hash } = yield* fixture;
+      NodeFS.writeFileSync(keyFile, "a".repeat(64));
+      yield* Effect.flip(backupHome(root));
+
+      writer.prepare("INSERT INTO projection_projects VALUES (?)").run(root);
+      yield* Effect.flip(backupHome(root));
+      writer.exec("DELETE FROM projection_projects");
+      NodeFS.unlinkSync(evidence);
+      assert.include((yield* Effect.flip(backupHome(root))).message, hash);
+    }),
+  );
+
+  it.effect(
+    "distinguishes missing homes and public folders and protects dotfile repositories",
+    () =>
+      Effect.gen(function* () {
+        const { root, target } = yield* fixture;
+        assert.include((yield* Effect.flip(backupHome(target))).message, "No database found");
+        NodeFS.mkdirSync(NodePath.join(root, ".git"));
+        const archive = yield* backupHome(root);
+        const folder = NodePath.dirname(archive);
+        assert.strictEqual(NodeFS.readFileSync(NodePath.join(folder, ".gitignore"), "utf8"), "*\n");
+        NodeFS.chmodSync(folder, 0o755);
+        assert.include((yield* Effect.flip(backupHome(root))).message, folder);
+      }),
+  );
+
+  it.effect("copies referenced chat images and refuses missing or damaged bytes", () =>
+    Effect.gen(function* () {
+      const { root, state, writer, target } = yield* fixture;
+      const name = "attachments/thread-a.png";
+      NodeFS.mkdirSync(NodePath.join(state, "attachments"));
+      NodeFS.writeFileSync(NodePath.join(state, name), "picture");
+      NodeFS.writeFileSync(NodePath.join(state, "attachments/unrelated.png"), "private");
+      writer.exec(`CREATE TABLE orchestration_v2_projection_messages(payload_json TEXT);
+ INSERT INTO orchestration_v2_projection_messages VALUES ('{"attachments":[{"id":"thread-a","type":"image"}]}');`);
+      const archive = yield* backupHome(root);
+      yield* restoreHome(archive, target);
+      const held = NodePath.join(target, "userdata/statev2.sqlite");
+      assert.deepEqual(NodeFS.readdirSync(NodePath.join(held, "attachments")), ["thread-a.png"]);
+      assert.strictEqual(NodeFS.readFileSync(NodePath.join(held, name), "utf8"), "picture");
+      NodeFS.unlinkSync(NodePath.join(state, name));
+      yield* Effect.flip(backupHome(root));
+      NodeFS.writeFileSync(NodePath.join(held, name), "corrupt");
+      const bad = NodePath.join(root, "tampered");
+      Tar.create(
+        { file: bad, cwd: held, sync: true, gzip: true },
+        NodeFS.readdirSync(held, { recursive: true, encoding: "utf8" }).filter((f) =>
+          NodeFS.statSync(NodePath.join(held, f)).isFile(),
+        ),
+      );
+      assert.include(
+        (yield* Effect.flip(restoreHome(bad, NodePath.join(root, "new")))).message,
+        "damaged",
+      );
+    }),
+  );
+
+  it.effect(
+    "restores older releases with missing access tables and refuses a newer release or ledger",
+    () =>
+      Effect.gen(function* () {
+        const { root, target, writer } = yield* fixture;
+        writer.exec(
+          "DROP TABLE auth_connect_devices; UPDATE factory_execution_sql_migrations SET migration_id=1",
+        );
+        const archive = yield* backupHome(root);
+        const tmp = NodePath.join(root, "edit");
+        NodeFS.mkdirSync(tmp);
+        Tar.extract({ file: archive, cwd: tmp, sync: true });
+        const configFile = NodePath.join(tmp, "config.json");
+        const manifestFile = NodePath.join(tmp, "manifest.json");
+        const version = (v: string) => {
+          const config = JSON.parse(NodeFS.readFileSync(configFile, "utf8"));
+          NodeFS.writeFileSync(configFile, JSON.stringify({ ...config, version: v }));
+          const payload = {
+            ...JSON.parse(NodeFS.readFileSync(manifestFile, "utf8")),
+            configSha256: sha256File(configFile),
+          };
           NodeFS.writeFileSync(
             manifestFile,
-            manifest.replace('"schemaVersion":1', '"schemaVersion":2'),
+            JSON.stringify({ ...payload, manifestSha256: computeManifestDigest(payload) }),
           );
-          repack();
-          yield* Effect.flip(restoreHome(bad, target));
-          NodeFS.writeFileSync(manifestFile, manifest);
-          NodeFS.unlinkSync(NodePath.join(unpacked, "factory-vault.key"));
-          repack();
-          yield* Effect.flip(restoreHome(bad, target));
-          assert.deepEqual(NodeFS.readdirSync(target), []);
-          yield* restoreHome(archive, target);
-          yield* Effect.flip(restoreHome(archive, target));
-          const hold = NodePath.join(target, "userdata/statev2.sqlite");
-          assert.throws(() => new NodeSqlite.DatabaseSync(hold));
-          assert.throws(() => new NodeSqlite.DatabaseSync(hold, { readOnly: true }));
-          assert.strictEqual(
-            NodeFS.readFileSync(NodePath.join(hold, "blobs", patch), "utf8"),
-            "patch",
+          Tar.create(
+            { file: archive, cwd: tmp, sync: true, gzip: true },
+            NodeFS.readdirSync(tmp, { recursive: true, encoding: "utf8" }).filter((f) =>
+              NodeFS.statSync(NodePath.join(tmp, f)).isFile(),
+            ),
           );
-          const db = new NodeSqlite.DatabaseSync(NodePath.join(hold, "db.sqlite"), {
-            readOnly: true,
-          });
-          try {
-            assert.strictEqual(
-              db.prepare("SELECT COUNT(*) AS n FROM builds WHERE status='queued'").get()?.n,
-              1,
-            );
-            for (const table of accessTables)
-              assert.strictEqual(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n, 0);
-          } finally {
-            db.close();
-          }
-          assert.deepEqual(NodeFS.readFileSync(NodePath.join(hold, "blobs", hash)), proof);
-          assert.strictEqual(
-            NodeFS.readFileSync(NodePath.join(hold, "settings.json"), "utf8"),
-            '{"enabled":true}',
-          );
-          NodeFS.writeFileSync(keyFile, "a".repeat(64));
-          yield* Effect.flip(backupHome(root));
-          NodeFS.writeFileSync(keyFile, key);
-          writer.exec("ROLLBACK");
-          writer.prepare("INSERT INTO projection_projects VALUES (?)").run(root);
-          yield* Effect.flip(backupHome(root));
-          writer.exec("DELETE FROM projection_projects");
-          NodeFS.unlinkSync(evidence);
-          assert.include((yield* Effect.flip(backupHome(root))).message, hash);
-        } finally {
-          writer.close();
-        }
+        };
+        version("999.0.0");
+        assert.include(
+          (yield* Effect.flip(restoreHome(archive, target))).message,
+          "Install version 999.0.0 or later",
+        );
+        assert.deepEqual(NodeFS.readdirSync(target), []);
+        version("0.0.1");
+        yield* restoreHome(archive, target);
+        writer.exec(
+          "CREATE TABLE factory_fleet_sql_migrations(migration_id INTEGER); INSERT INTO factory_fleet_sql_migrations VALUES(99999)",
+        );
+        assert.include((yield* Effect.flip(backupHome(root))).message, "newer version");
       }),
   );
 
