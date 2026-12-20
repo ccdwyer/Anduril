@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   checkRouteSettings,
+  closeBuilderCheck,
   configuration,
   groupGuard,
   once,
@@ -57,7 +58,11 @@ async function fixture(t, script) {
   commit("file");
   const bytes = `#!/bin/sh
 set -eu
-if [ "$*" = "login status" ]; then exit 0; fi
+if [ "$*" = "login status" ]; then
+  echo "$0" >> "${marker}.checks"
+  if [ -f "${marker}.slow" ]; then sleep 10; fi
+  exit 0
+fi
 pwd > "${marker}"
 printf x >> "${marker}.runs"
 ${script}
@@ -111,7 +116,13 @@ async function coordinator(t, fixture, renew, finish) {
         () => true,
         () => false,
       ));
-    calls.push({ operation, body: JSON.parse(data), auth: req.headers.authorization, present });
+    calls.push({
+      builder: req.headers["x-factory-builder"],
+      operation,
+      body: JSON.parse(data),
+      auth: req.headers.authorization,
+      present,
+    });
     // An outage starts with the snapshot transfer and ends after the given number of renewals fail.
     if (operation === "snapshot" && fixture.renewOutage) fixture.outage ??= true;
     if (fixture.outage && ["renew", "snapshot"].includes(operation)) {
@@ -161,6 +172,7 @@ async function coordinator(t, fixture, renew, finish) {
     ...fixture.env,
     FACTORY_COORDINATOR_URL: "http://127.0.0.1:" + server.address().port,
   });
+  t.onTestFinished(() => closeBuilderCheck(config));
   return { calls, config };
 }
 
@@ -1917,6 +1929,61 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
       review: { model, prompt: "Implement" },
     };
   }
+  it("reuses one verified executable across idle polls and checks changed files immediately", async (t) => {
+    const f = await builder(t, "exit 1");
+    f.draining = true;
+    const { calls, config } = await coordinator(t, f);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    t.onTestFinished(() => clock.mockRestore());
+    const checks = async () =>
+      (await NodeFSP.readFile(f.marker + ".checks", "utf8")).trim().split("\n");
+    for (let n = 0; n < 60; n++) {
+      clock.mockReturnValue(n * 15000);
+      await once(config, signal());
+    }
+    const [file] = await checks();
+    expect(await checks()).toEqual([file]);
+    const staged = await NodeFSP.stat(file, { bigint: true });
+    clock.mockReturnValue(900000);
+    await once(config, signal());
+    expect(await checks()).toEqual([file, file]);
+    expect((await NodeFSP.stat(file, { bigint: true })).ctimeNs).toBe(staged.ctimeNs);
+    await NodeFSP.writeFile(NodePath.join(f.entry.codexHome, "auth.json"), "{}");
+    await once(config, signal());
+    expect(await checks()).toHaveLength(3);
+    await NodeFSP.utimes(f.executable, 1, 1);
+    await once(config, signal());
+    expect(await checks()).toHaveLength(4);
+    await NodeFSP.appendFile(f.executable, "# changed");
+    await once(config, signal());
+    expect(calls.at(-1).builder).toBe("setup");
+    expect(await checks()).toHaveLength(4);
+  });
+  it("retains sign-in on a timed out poll and executes the admitted repair once", async (t) => {
+    const f = await builder(t, "echo repaired > file");
+    f.draining = true;
+    const { calls, config } = await coordinator(t, f, (res) =>
+      res.end(JSON.stringify({ leaseUntilMs: 130000 })),
+    );
+    await once(config, signal());
+    await NodeFSP.writeFile(f.marker + ".slow", "");
+    await NodeFSP.writeFile(NodePath.join(f.entry.codexHome, "auth.json"), "{}");
+    const timeout = AbortSignal.timeout;
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => timeout(1000));
+    t.onTestFinished(() => deadline.mockRestore());
+    f.draining = false;
+    await once(config, signal());
+    expect(deadline).toHaveBeenNthCalledWith(1, 5000);
+    expect(calls.filter((c) => c.operation === "pull").map((c) => c.builder)).toEqual([
+      "local",
+      "local",
+    ]);
+    expect(calls.at(-1).body.receipt.ok).toBe(true);
+    expect(await NodeFSP.readFile(f.marker + ".runs", "utf8")).toBe("x");
+    expect((await NodeFSP.readFile(f.marker + ".checks", "utf8")).trim().split("\n")).toHaveLength(
+      2,
+    );
+  });
   it("fetches a worker-pinned mirror into a disposable writable tree and returns only its patch", async (t) => {
     const f = await builder(t, "echo changed > file; echo added > new.txt");
     const result = await runCheck(f.config, f.job, signal(), f.review);

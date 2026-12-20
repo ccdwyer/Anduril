@@ -173,6 +173,7 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         if (occupied.length) return denied();
         const allowed = new Set<string>(projects);
         if (input.operation === "pull") {
+          if (request.headers["x-factory-builder"] === "retry") return idle();
           if (yield* hasChoices(sql)) {
             const [action] = input.body.actions;
             const proof = request.headers["x-factory-builder"];
@@ -256,10 +257,17 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         }
         if (input.operation === "renew") {
           const renewal = yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored);
-          if (view.job.actionId === "build.codex" && (yield* hasChoices(sql)))
-            yield* sql`UPDATE factory_builder_reports SET renewed_at_ms=${yield* Clock.currentTimeMillis}
+          if (view.job.actionId === "build.codex")
+            yield* Effect.gen(function* () {
+              if (!(yield* hasChoices(sql))) return;
+              yield* sql`UPDATE factory_builder_reports SET renewed_at_ms=${yield* Clock.currentTimeMillis}
               WHERE worker_id=${workerId} AND json_extract(route,'$.projectId')=${view.job.projectId}
               AND json_extract(route,'$.contentSha256')=${view.job.contentSha256}`;
+            }).pipe(
+              Effect.catch(() =>
+                Effect.logWarning("Could not record builder contact after lease renewal."),
+              ),
+            );
           return response(200, renewal);
         }
         if (input.operation === "abandon") {

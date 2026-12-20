@@ -607,6 +607,14 @@ it.effect(
       assert.deepEqual(yield* sql`SELECT signed_in,reported_at_ms FROM factory_builder_reports`, [
         { signed_in: 1, reported_at_ms: 0 },
       ]);
+      yield* sql`CREATE TRIGGER fail_contact BEFORE UPDATE OF renewed_at_ms ON factory_builder_reports BEGIN SELECT RAISE(ABORT,'contact unavailable'); END`;
+      yield* TestClock.adjust("10 seconds");
+      const renewal = yield* call(token, "renew", { jobId: "long", leaseToken });
+      assert.equal(renewal.status, 200);
+      assert.deepEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(renewal).json()), {
+        leaseUntilMs: 120000,
+        leaseDurationMs: 30000,
+      });
       yield* TestClock.adjust("61 seconds");
       assert.equal((yield* call(token, "renew", { jobId: "long", leaseToken })).status, 409);
       assert.deepEqual((yield* waitingBuilders(sql)).get(projectId), {

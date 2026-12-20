@@ -542,6 +542,8 @@ function environment(home) {
   };
 }
 
+class InvalidPin extends Error {}
+
 // Hash exactly the staged bytes. Native Codex distributions can exceed 250 MiB.
 async function stageExecutable(action, file, signal) {
   const limit = (action.codexHome ? 512 : 16) * 1024 * 1024;
@@ -565,7 +567,8 @@ async function stageExecutable(action, file, signal) {
       : NodeFS.createWriteStream(file, { flags: "wx", mode: 0o500 }),
     { signal },
   );
-  requireValid(digest.digest("hex") === action.contentSha256);
+  if (digest.digest("hex") !== action.contentSha256)
+    throw new InvalidPin("Invalid worker configuration or response");
 }
 
 async function verifyAbsent(path) {
@@ -734,36 +737,90 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
 }
 
 const loginChecks = new WeakMap();
+const identity = (stat) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+const statOf = (file) => NodeFSP.lstat(file, { bigint: true });
+
+function requiredPath(error) {
+  if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw new InvalidPin();
+  throw error;
+}
+
+async function authIdentity(home) {
+  const stat = await statOf(home).catch(requiredPath);
+  if (!stat.isDirectory() || (stat.mode & 0o077n) !== 0n || (await NodeFSP.realpath(home)) !== home)
+    throw new InvalidPin();
+  const auth = await statOf(NodePath.join(home, "auth.json")).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  return identity(stat) + "/" + (auth ? identity(auth) : "");
+}
+
+export async function closeBuilderCheck(config) {
+  const cached = loginChecks.get(config);
+  loginChecks.delete(config);
+  if (cached?.scratch) await NodeFSP.rm(cached.scratch, { recursive: true, force: true });
+}
+
 async function builderHeaders(config, signal) {
   const [pin] = config.actions;
   if (pin?.actionId !== builderAction || config.actions.length !== 1) return {};
   const action = config.installed.get(JSON.stringify(pin));
-  const prior = loginChecks.get(config);
-  if (prior && performance.now() < prior.until) return prior.headers;
-  const scratch = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-login-"));
-  let status = "setup";
+  const cache = loginChecks.get(config) ?? { status: "retry", until: 0 };
+  loginChecks.set(config, cache);
+  const now = performance.now();
   try {
-    await requirePrivateHome(action.codexHome);
-    const file = NodePath.join(scratch, "codex");
-    await stageExecutable(action, file, signal);
-    const result = await supervisedTool({
-      file,
-      args: ["login", "status"],
-      cwd: scratch,
-      env: { ...environment(scratch), CODEX_HOME: action.codexHome },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-      limit: 16384,
-      guard: config.guard,
-    });
-    status = result.code !== 0 ? "login" : action.source.snapshot ? "snapshot" : "local";
-  } catch {
+    const source = await statOf(action.executable).catch(requiredPath);
+    if (!source.isFile() || source.size > 512n * 1024n * 1024n || !(source.mode & 0o111n))
+      throw new InvalidPin();
+    const binary = identity(source);
+    if (cache.rejected === binary) return { "x-factory-builder": "setup" };
+    const auth = await authIdentity(action.codexHome);
+    if (cache.binary !== binary || cache.auth !== auth || now >= cache.until) {
+      const staged =
+        cache.file &&
+        (await statOf(cache.file)
+          .then(identity)
+          .catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+          }));
+      if (cache.binary !== binary || !staged || staged !== cache.staged) {
+        cache.scratch ??= await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-login-"));
+        const file = NodePath.join(cache.scratch, "codex");
+        cache.file = undefined;
+        await NodeFSP.rm(file, { force: true });
+        await stageExecutable(action, file, signal).catch((error) => {
+          if (error instanceof InvalidPin) cache.rejected = binary;
+          if (error.code === "ENOENT") cache.scratch = undefined;
+          throw error;
+        });
+        cache.staged = identity(await statOf(file));
+        cache.binary = binary;
+        cache.file = file;
+      }
+      cache.auth = auth;
+      const result = await supervisedTool({
+        file: cache.file,
+        args: ["login", "status"],
+        cwd: cache.scratch,
+        env: { ...environment(cache.scratch), CODEX_HOME: action.codexHome },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        limit: 16384,
+        guard: config.guard,
+      });
+      cache.status = result.code !== 0 ? "login" : action.source.snapshot ? "snapshot" : "local";
+      cache.auth = await authIdentity(action.codexHome);
+      cache.until = now + 15 * 60_000;
+    }
+  } catch (error) {
     signal.throwIfAborted();
-  } finally {
-    await wipeScratch(scratch);
+    if (error instanceof InvalidPin) {
+      cache.status = "setup";
+      cache.until = 0;
+    } else {
+      cache.until = now + 30_000;
+    }
   }
-  const headers = { "x-factory-builder": status };
-  loginChecks.set(config, { headers, until: performance.now() + 30000 });
-  return headers;
+  return { "x-factory-builder": cache.status };
 }
 
 export async function once(config, signal, onCheckIn) {
@@ -828,6 +885,7 @@ export async function once(config, signal, onCheckIn) {
         },
       );
     } finally {
+      if (!receipt?.ok && loginChecks.has(config)) loginChecks.get(config).until = 0;
       done.abort();
       await heartbeat;
     }
@@ -1638,7 +1696,7 @@ async function signInBuilder(config, signal) {
       login.once("error", reject);
       login.once("close", resolve);
     });
-    loginChecks.delete(config);
+    loginChecks.get(config).until = 0;
   } finally {
     await wipeScratch(scratch);
   }
@@ -1905,7 +1963,13 @@ async function workerProfile(args, env, signal, options = {}) {
 
 async function finishSetup(config, { foreground, builder, signal }) {
   if (!config) return null;
-  if (builder) await signInBuilder(config, signal);
+  if (builder) {
+    try {
+      await signInBuilder(config, signal);
+    } finally {
+      await closeBuilderCheck(config);
+    }
+  }
   await adoptRelease(NodePath.dirname(config.profile));
   const profile = NodePath.basename(config.profile, ".json");
   if (!foreground && (await installService(profile))) return null;
@@ -2102,6 +2166,8 @@ async function main() {
   } catch (error) {
     if (error instanceof Revoked) return retireWorker(config);
     if (!controller.signal.aborted) throw error;
+  } finally {
+    await closeBuilderCheck(config);
   }
 }
 
