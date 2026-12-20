@@ -85,7 +85,9 @@ it("tells everyone a stop is in force, who set it and who can lift it, read-only
   const status = screen.getByRole("status");
   await expect.poll(() => status.element().textContent).toContain("Factory frozen");
   const text = status.element().textContent;
-  expect(text).toContain("No new request or new turn can start. Open turns can finish.");
+  expect(text).toContain(
+    "New builds wait. After a restart, a running build may start another paid turn.",
+  );
   expect(text).toContain("Set by Olu Operator");
   expect(text).toContain("Bad deploy");
   expect(text).toContain("A global operator can lift it.");
@@ -109,7 +111,9 @@ it("lets a global operator freeze with a reason after a confirmation that says w
   await userEvent.click(screen.getByRole("button", { name: "Freeze" }));
   const dialog = page.getByRole("alertdialog");
   const consequence = dialog.element().textContent;
-  expect(consequence).toContain("No new request or new turn can start. Open turns can finish.");
+  expect(consequence).toContain(
+    "New builds wait. After a restart, a running build may start another paid turn.",
+  );
   expect(consequence).toContain(
     "A chat started while Factory is stopped can never be queued, even after you resume.",
   );

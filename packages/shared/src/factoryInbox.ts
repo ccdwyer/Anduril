@@ -202,6 +202,7 @@ export function inboxTitle(row: Row, gt: Translate) {
   }
 }
 export function inboxQueue(row: Row, gt: Translate) {
+  if (row.reason === "settled") return settledBuildText(gt);
   return row.reason === "unknown"
     ? gt`Status unavailable`
     : (runProgress(row, gt) ?? deliveryStop(row, gt)?.label);
@@ -443,11 +444,30 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   }
 }
 
+export function buildNoticeText(op: Ticket["operation"] | undefined, gt: Translate) {
+  switch (op?.buildNotice) {
+    case "result_frozen":
+      return gt`Build finished. Factory will collect the result when it reopens.`;
+    case "checks_frozen":
+      return gt`Build finished. Checks wait until Factory reopens.`;
+    case "checks_restarting":
+      return gt`Checks were interrupted. They’ll restart automatically.`;
+    case "restart_limit": {
+      const cost = op.spendUsd == null ? gt`Unknown` : requestCost.format(op.spendUsd);
+      return gt`Factory restarted too often and stopped trying to continue. Estimated cost so far: ${{ cost }}. Starting again costs another turn.`;
+    }
+    default:
+      return null;
+  }
+}
+
 export function runProgress(
   ticket: Ticket | undefined,
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const notice = buildNoticeText(ticket?.operation, gt);
+  if (notice) return notice;
   const text = requestProgressText(
     requestProgress(ticket?.operation ?? null),
     gt,
@@ -531,6 +551,8 @@ export function statusText(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const notice = buildNoticeText(ticket?.operation, gt);
+  if (notice) return notice;
   const text = requestProgressText(
     requestProgress(ticket.operation),
     gt,
@@ -688,6 +710,10 @@ export function comparisonMessage(
           : result.reason === "phone"
             ? gt`Not compared. Phone builds aren’t compared yet.`
             : gt`Not compared. The check couldn’t run on the starting version.`;
+}
+
+export function settledBuildText(gt: Translate) {
+  return gt`Build settled. A project owner can choose Reopen build on the Board.`;
 }
 
 export function requestProgressText(

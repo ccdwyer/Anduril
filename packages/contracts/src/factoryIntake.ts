@@ -237,8 +237,13 @@ export const FactoryFeatureProgress = Schema.Struct({
 });
 export type FactoryFeatureProgress = typeof FactoryFeatureProgress.Type;
 
+const buildNotice = Schema.optionalKey(
+  Schema.Literals(["result_frozen", "checks_frozen", "checks_restarting", "restart_limit"]),
+);
+
 // Add new Board states here too. Only clients and tests narrow the open wire fields below.
 export const FactoryKnownBoardStates = Schema.Struct({
+  buildNotice,
   intake: Schema.NullOr(
     Schema.Literals([
       "brief_changed",
@@ -260,6 +265,7 @@ export const FactoryKnownBoardStates = Schema.Struct({
 });
 
 export const FactoryWorkItemOperation = Schema.Struct({
+  buildNotice,
   feature: Schema.optionalKey(FactoryFeatureProgress),
   comparisonCandidateId: Schema.optionalKey(Schema.String),
   comparisons: Schema.optionalKey(Schema.Array(FactoryCheckComparison)),

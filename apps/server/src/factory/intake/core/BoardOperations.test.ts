@@ -264,6 +264,26 @@ it.effect("counts only the current verified release card and removes its owner o
         VALUES (${mode},'open','alice','owner','2026-12-12','private reason')`;
     yield* control("freeze");
     assert.propertyVal((yield* board)[0], "controlHold", "freeze");
+    yield* sql`UPDATE factory_candidate_jobs SET status='pending'`;
+    assert.propertyVal((yield* board)[0], "buildNotice", "checks_frozen");
+    for (const status of ["cancelled", "pr_opened"]) {
+      yield* sql`UPDATE factory_execution_correlations SET status=${status}`;
+      const [ended] = yield* board;
+      assert.deepInclude(ended, { execution: status, verification: "pending" });
+      assert.isUndefined(ended?.buildNotice, status);
+    }
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
+    yield* sql`UPDATE factory_candidate_jobs SET status='running',claimed_at_ms=1`;
+    assert.propertyVal((yield* board)[0], "buildNotice", "checks_frozen");
+    yield* sql`UPDATE factory_candidate_jobs SET claimed_at_ms=unixepoch('subsec')*1000`;
+    assert.isUndefined((yield* board)[0]?.buildNotice);
+    yield* control("open");
+    yield* sql`UPDATE factory_candidate_jobs SET claimed_at_ms=1`;
+    assert.propertyVal((yield* board)[0], "buildNotice", "checks_restarting");
+    yield* sql`UPDATE factory_execution_correlations SET status='cancelled'`;
+    assert.isUndefined((yield* board)[0]?.buildNotice, "cancelled before check recovery");
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified',claimed_at_ms=NULL`;
     yield* control("drain");
     assert.propertyVal((yield* board)[0], "controlHold", null);
     yield* control("open");
@@ -349,6 +369,17 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`UPDATE factory_workflow_starter_runs SET status='failed',
       error_message='Candidate finalization failed after step "build" (no_commit_advance): internal'`;
     yield* sql`UPDATE factory_dispatch_outbox SET structured_output_json=${JSON.stringify("Conflicting checks. " + "x".repeat(800))} WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted',error_message='Factory restarted too often and stopped trying to continue' WHERE dispatch_id='charge'`;
+    assert.propertyVal((yield* board)[0], "buildNotice", "restart_limit");
+    assert.propertyVal((yield* inbox)[0], "buildNotice", "restart_limit");
+    yield* sql`UPDATE factory_interpreter_runs SET status='cancelled'`;
+    assert.isUndefined(
+      (yield* board)[0]?.buildNotice,
+      "cancelled after reaching the restart limit",
+    );
+    yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',error_message=NULL WHERE dispatch_id='charge'`;
+    assert.isUndefined((yield* board)[0]?.buildNotice);
     assert.propertyVal((yield* board)[0], "builderNote", "Conflicting checks. " + "x".repeat(380));
     assert.isNull((yield* readBoardOperations(sql, projectId, [item]))[0]?.builderNote);
     yield* sql`UPDATE factory_workflow_starter_runs SET status='pending',error_message='Paused [budget_cap_reached].'`;
@@ -356,6 +387,16 @@ it.effect("counts only the current verified release card and removes its owner o
       claimed_at_ms=1,payload_json='{"intentRevision":0}'`;
     yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL`;
     assert.strictEqual((yield* board)[0]?.budgetHoldScope, "request");
+    yield* control("freeze");
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message=NULL`;
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id='accepted' WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_candidate_jobs SET intent_revision=1`;
+    assert.propertyVal((yield* board)[0], "buildNotice", "result_frozen");
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=1 WHERE dispatch_id='charge'`;
+    assert.isUndefined((yield* board)[0]?.buildNotice);
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0,turn_id=NULL WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_candidate_jobs SET intent_revision=0`;
+    yield* control("open");
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Workflow changed'`;
     assert.isUndefined((yield* board)[0]?.stoppedStartAction, "a retry remains claimed");
     yield* sql`UPDATE factory_intake_outbox SET status='failed'`;

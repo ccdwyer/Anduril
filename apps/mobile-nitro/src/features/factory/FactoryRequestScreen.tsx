@@ -298,10 +298,6 @@ export function FactoryRequestScreen() {
           <Text color={theme.muted}>
             {[m(msg("Update required")), updateDetail(operation)].filter(Boolean).join(" · ")}
           </Text>
-        ) : settled ? (
-          <Text fontSize={14} color={theme.muted}>
-            {m(msg("Settled by a project owner."))}
-          </Text>
         ) : operation === undefined ? null : (
           <Text fontSize={14} color={theme.muted}>
             {requestStatusText(requestStatus(operation), m)}

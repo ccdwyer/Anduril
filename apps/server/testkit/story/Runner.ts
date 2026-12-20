@@ -55,6 +55,7 @@ export interface StoryOptions extends Pick<
   | "wrapProjectionStore"
 > {
   readonly name?: string;
+  readonly expectedRestartLimitReceipts?: number;
   readonly defaultModel?: ModelSelection;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
@@ -78,6 +79,7 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
+    expectedRestartLimitReceipts,
     providers,
     settings,
     ...harnessOptions
@@ -458,7 +460,7 @@ const run = Effect.fn("Story.run")(function* (
     if (pending.length > 0) {
       problems.push(`unanswered provider calls: ${pending.map(Calls.describeCall).join(", ")}`);
     }
-    const failed = yield* sql<{
+    const effectsWithErrors = yield* sql<{
       readonly effect_type: string;
       readonly status: string;
       readonly attempt_count: number;
@@ -467,8 +469,22 @@ const run = Effect.fn("Story.run")(function* (
       SELECT effect_type, status, attempt_count, last_error
       FROM orchestration_v2_effect_outbox
       WHERE status = 'failed'
-         OR (status != 'cancelled' AND attempt_count > 0 AND last_error IS NOT NULL)
+         OR (status != 'cancelled' AND (attempt_count > 0 OR status = 'succeeded') AND last_error IS NOT NULL)
     `.pipe(Effect.orDie);
+    const failed = effectsWithErrors.filter(
+      (row) =>
+        !(
+          row.effect_type === "provider-runtime.continue" &&
+          row.status === "succeeded" &&
+          row.last_error === "restart-limit"
+        ),
+    );
+    const receipts = effectsWithErrors.length - failed.length;
+    if (expectedRestartLimitReceipts !== undefined && receipts !== expectedRestartLimitReceipts) {
+      problems.push(
+        `expected ${expectedRestartLimitReceipts} restart-limit receipts, got ${receipts}`,
+      );
+    }
     if (failed.length > 0) {
       problems.push(
         `failed outbox effects: ${failed

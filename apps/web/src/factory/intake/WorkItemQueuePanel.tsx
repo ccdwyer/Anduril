@@ -19,6 +19,7 @@ import { Button } from "~/components/ui/button";
 import { mobileVerifierFix } from "./MobileVerifierNotice";
 import { type ServerHealth, waitingForDispatch } from "./serverHealth";
 import {
+  buildNoticeText,
   budgetStopLabel,
   workerPausedStop,
   queueWaitText,
@@ -148,6 +149,8 @@ export function chatProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  const notice = buildNoticeText(ticket?.operation, gt);
+  if (notice) return notice;
   return (ticket?.reason === "checking" && !ticket.operation?.resuming) ||
     ticket?.reason === "verified"
     ? gt`See Review build for the latest check results.`
@@ -259,6 +262,8 @@ export function failedRunNextStep(
   gt: Translate,
   noProvider = false,
 ) {
+  const notice = buildNoticeText(operation, gt);
+  if (notice) return notice;
   if (operation?.stoppedStartAction === "retry") return startFailureNextStep(operation, gt);
   if (operation?.restoreWorkflow)
     return operation.restoreWorkflow === "owner"

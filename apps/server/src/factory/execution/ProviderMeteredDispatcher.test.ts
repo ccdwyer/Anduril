@@ -4988,7 +4988,7 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
   const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   let turn = 0;
-  let mode: "interrupted" | "restart" | "bad output" = "interrupted";
+  let mode: "interrupted" | "restart" | "limit" | "bad output" = "interrupted";
   const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
     dispatchTurn: () =>
       Effect.sync(() => {
@@ -4998,12 +4998,14 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
           turnId: `u${turn}`,
           text: mode === "bad output" ? "not json" : "",
           status: mode === "bad output" ? ("completed" as const) : ("interrupted" as const),
-          ...(mode === "restart"
-            ? {
-                errorMessage:
-                  "the server restarted during this turn, and its continuation was stopped",
-              }
-            : {}),
+          ...(mode === "limit"
+            ? { errorMessage: "Factory restarted too often and stopped trying to continue" }
+            : mode === "restart"
+              ? {
+                  errorMessage:
+                    "the server restarted during this turn, and its continuation was stopped",
+                }
+              : {}),
           usage: { inputTokens: 5, outputTokens: 1, cachedInputTokens: 0 },
         };
       }),
@@ -5049,6 +5051,13 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
       restarted.message,
       "The provider turn was stopped before it finished: the server restarted during this turn, and its continuation was stopped. Its recorded usage is kept. Start again when you are ready.",
     );
+    mode = "limit";
+    const limit = yield* Effect.flip(dispatcher.dispatchStep(step("limit")));
+    assert.include(
+      limit.message,
+      "Factory restarted too often and stopped trying to continue. Estimated cost kept for this step: $0.",
+    );
+    assert.include(limit.message, "Starting again costs another turn.");
     mode = "bad output";
     const malformed = yield* Effect.flip(
       dispatcher.dispatchStep(step("four", { outputSchema: OutputSchema })),

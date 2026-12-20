@@ -62,6 +62,7 @@ function progressLabel(
 }
 
 export interface FactoryActivityPanelViewProps {
+  readonly notice?: string | null | undefined;
   readonly progress?: RequestProgress | undefined;
   readonly data: FactoryActivityClientState | null;
   readonly now: number;
@@ -97,6 +98,7 @@ export function FactoryActivityPanelView({
   onRetry,
   timestampFormat = "locale",
   decidedBy,
+  notice,
   progress,
 }: FactoryActivityPanelViewProps) {
   const gt = useGT();
@@ -143,7 +145,8 @@ export function FactoryActivityPanelView({
     decidedBy && theirs?.[0] && full?.state === "needs_you" && view?.state !== "needs_you"
       ? decidedBy.describe(data?.projection.needsYou[theirs[0]] ?? "")
       : null;
-  const outcome = view?.controlMode === "freeze" ? null : progressLabel(progress, view?.state, gt);
+  const outcome =
+    notice ?? (view?.controlMode === "freeze" ? null : progressLabel(progress, view?.state, gt));
   const stateText = (shown: FactoryActivityView) => outcome ?? elsewhere ?? stateLabel(shown, gt);
   const nextText = (shown: FactoryActivityView) =>
     elsewhere
@@ -153,7 +156,7 @@ export function FactoryActivityPanelView({
       : nextActorLabel(shown, gt);
   const modeLine =
     view?.controlMode === "freeze"
-      ? gt`Factory frozen: no new work starts`
+      ? gt`Factory frozen. After a restart, a running build may start another paid turn.`
       : view?.controlMode === "drain"
         ? gt`Factory draining: no new requests start`
         : null;

@@ -201,7 +201,7 @@ export function FactoryStopHolds(props: {
       : gt`Factory controls`;
   const restriction =
     controlMode === "freeze"
-      ? gt`Factory frozen. Open turns can finish. New turns wait until a global operator lifts the freeze, or the environment owner where project roles are off.`
+      ? gt`Factory frozen. After a restart, a running build may start another paid turn. New builds wait until a global operator lifts the freeze, or the environment owner where project roles are off.`
       : controlMode === "drain"
         ? gt`Factory draining. Existing requests can continue. New requests cannot start.`
         : null;

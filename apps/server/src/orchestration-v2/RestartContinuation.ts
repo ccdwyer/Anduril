@@ -269,10 +269,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         ? chainLength >= MAX_CONTINUATION_CHAIN
         : input.processLossCount > MAX_CONTINUATION_CHAIN
     ) {
-      return yield* Effect.logWarning("orchestration-v2.restart-continuation.skipped", {
+      yield* Effect.logWarning("orchestration-v2.restart-continuation.skipped", {
         ...ids,
         reason: "restart-limit",
       });
+      return "restart-limit" as const;
     }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source))
       return yield* skip("stop-requested");
@@ -348,7 +349,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
   // Declined child continuations still owe parent results; existing continuation runs settle them instead.
   (effect, input) =>
     effect.pipe(
-      Effect.andThen(
+      Effect.tap(
         Effect.gen(function* () {
           const threads = yield* ThreadManagementService.ThreadManagementService;
           yield* threads.recoverDelegatedTask(input.threadId, { sourceRunId: input.sourceRunId });

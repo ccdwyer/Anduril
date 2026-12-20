@@ -1,4 +1,4 @@
-import { statusText } from "@t3tools/shared/factoryInbox";
+import { buildNoticeText, statusText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -180,9 +180,9 @@ function verificationLabel(operation: Ticket["operation"] | undefined, gt: Trans
     case "verified":
       return gt`Verified build`;
     case "pending":
-      return gt`Verification queued`;
+      return buildNoticeText(operation, gt) ?? gt`Verification queued`;
     case "running":
-      return gt`Checking build`;
+      return buildNoticeText(operation, gt) ?? gt`Checking build`;
     case "failed":
       return gt`Failed`;
     case "blocked":

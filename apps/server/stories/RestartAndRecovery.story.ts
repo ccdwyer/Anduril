@@ -127,7 +127,12 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",
     () => {
       const t1 = Thread.ref("restart-process-loss-cap");
-      return autoContinueStory(
+      const cappedStory = Story.make({
+        name: "restart-process-loss-cap",
+        continueThreadsAfterServerUpdate: true,
+        expectedRestartLimitReceipts: 1,
+      });
+      return cappedStory(
         Story.runningTurn(t1, "long running job"),
 
         Story.advance("8 minutes"),

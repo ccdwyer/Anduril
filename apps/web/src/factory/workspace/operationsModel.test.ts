@@ -125,6 +125,27 @@ describe("Factory ticket classification", () => {
       },
       "Updating the build after the review note",
     ],
+    [
+      { verification: "pending", buildNotice: "checks_frozen" },
+      "Build finished. Checks wait until Factory reopens.",
+    ],
+    [
+      { verification: "running", buildNotice: "checks_restarting" },
+      "Checks were interrupted. They’ll restart automatically.",
+    ],
+    [
+      {
+        verification: null,
+        checkingResult: true,
+        pendingApprovals: 0,
+        buildNotice: "result_frozen",
+      },
+      "Build finished. Factory will collect the result when it reopens.",
+    ],
+    [
+      { run: "failed", execution: "failed", buildNotice: "restart_limit", spendUsd: 0.52 },
+      "Factory restarted too often and stopped trying to continue. Estimated cost so far: $0.52. Starting again costs another turn.",
+    ],
     [{ verification: "pending", resuming: true }, "Picking up where it left off, up to 5 minutes."],
     [{ execution: "merged", deliveryKind: "local" }, "Added to your project"],
     [
