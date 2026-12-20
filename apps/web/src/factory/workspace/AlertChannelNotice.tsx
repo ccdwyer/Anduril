@@ -1,5 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { Button } from "../../components/ui/button";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -9,25 +12,33 @@ import { factoryLocation } from "./factoryLocation";
 
 /** Says on the board when budget breaches and blocked verifications reach no one. */
 export function AlertChannelNotice({
-  emptyProject,
   environmentId,
   projectId,
 }: {
-  emptyProject: boolean;
   environmentId: EnvironmentId;
   projectId: ProjectId;
 }) {
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "action" } }));
+  const [dismissed, dismiss] = useLocalStorage(
+    `factory.alertSetup.${environmentId}.${projectId}`,
+    false,
+    Schema.Boolean,
+  );
   const channel = query.data?.alertChannel;
   if (!channel || (channel.configured && channel.undeliveredAlerts === 0)) return null;
-  if (emptyProject && !channel.hasApprovedBuild && channel.undeliveredAlerts === 0) {
+  if (channel.undeliveredAlerts === 0) {
+    if (dismissed) return null;
     return (
-      <Link
-        {...factoryLocation(environmentId, projectId, "connections")}
-        className="text-xs text-info underline"
-      >{gt`Choose where alerts go`}</Link>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>{gt`Optional`}</span>
+        <Link
+          {...factoryLocation(environmentId, projectId, "connections")}
+          className="text-xs text-info underline"
+        >{gt`Choose where alerts go`}</Link>
+        <Button size="xs" variant="ghost" onClick={() => dismiss(true)}>{gt`Dismiss`}</Button>
+      </div>
     );
   }
   return (

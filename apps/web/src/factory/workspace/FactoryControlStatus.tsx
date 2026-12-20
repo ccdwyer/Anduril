@@ -109,13 +109,36 @@ export function FactoryControlStatus({
     );
   };
 
+  function action(mode: FactoryControlMode) {
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={pending}
+        onClick={() => {
+          setTarget(mode);
+          setMessage(null);
+        }}
+      >
+        {label[mode]}
+      </Button>
+    );
+  }
+
   return (
-    <div className="flex flex-wrap items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs wrap-anywhere">
+    <div
+      className={
+        control.mode === "open"
+          ? "text-xs text-muted-foreground"
+          : "flex flex-wrap items-start gap-2 rounded-md border border-warning/32 bg-warning-surface px-3 py-2 text-xs wrap-anywhere"
+      }
+    >
       {query.error && <p role="alert">{query.error}</p>}
       <div role="status" className="min-w-0 flex-1 space-y-0.5">
-        <p className="font-medium">{title}</p>
         {control.mode !== "open" && (
           <>
+            <p className="font-medium">{title}</p>
+            <p>{gt`These controls affect every project on this server.`}</p>
             <p>{stops[control.mode]}</p>
             {setBy && (
               <p className="text-muted-foreground">
@@ -129,23 +152,25 @@ export function FactoryControlStatus({
           </>
         )}
       </div>
-      {offered.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {offered.map((mode) => (
-            <Button
-              key={mode}
-              size="xs"
-              variant="outline"
-              disabled={pending}
-              onClick={() => {
-                setTarget(mode);
-                setMessage(null);
-              }}
-            >
-              {label[mode]}
-            </Button>
-          ))}
-        </div>
+      {offered.includes("open") && action("open")}
+      {offered.some((mode) => mode !== "open") && (
+        <details className="w-full space-y-2">
+          <summary className="cursor-pointer font-medium">{gt`Administrator controls`}</summary>
+          {control.mode === "open" && (
+            <>
+              <p>{title}</p>
+              <p>{gt`These controls affect every project on this server.`}</p>
+            </>
+          )}
+          {offered
+            .filter((mode) => mode !== "open")
+            .map((mode) => (
+              <div key={mode} className="flex items-baseline gap-2">
+                {action(mode)}
+                <span>{consequence[mode]}</span>
+              </div>
+            ))}
+        </details>
       )}
       {message && (
         <p role="alert" className="w-full text-destructive">

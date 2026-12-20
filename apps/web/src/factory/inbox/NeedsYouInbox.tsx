@@ -170,6 +170,12 @@ export function NeedsYouInbox({
           </span>
         )}
       </header>
+      {rows.some(
+        ({ item, operation, needsYou }) =>
+          needsYou.kind === "approval" && (operation?.requestId ?? item.requestId),
+      ) && (
+        <p className="text-xs text-muted-foreground">{gt`Open chat to review the build and approve it.`}</p>
+      )}
       {truncated && (
         <p className="text-warning">{gt`More than 200 requests are waiting. Some are not listed.`}</p>
       )}
@@ -212,7 +218,7 @@ export function NeedsYouInbox({
                       {projectNames?.get(item.projectId) ?? item.projectId}
                     </span>
                   </div>
-                  <p className="truncate">{item.redactedSummary}</p>
+                  <p className="line-clamp-2 wrap-anywhere">{item.redactedSummary}</p>
                   {op?.mobileVerifierPlatform && op.mobileVerifierHold && (
                     <p>{mobileVerifierFix(op.mobileVerifierPlatform, op.mobileVerifierHold, gt)}</p>
                   )}

@@ -106,6 +106,13 @@ it("lets a global operator freeze with a reason after a confirmation that says w
     AsyncResult.success({ changed: true, mode: "freeze", previousMode: "open" }),
   );
   await using screen = await render(<FactoryControlStatus environmentId={env} />);
+  const controls = screen.getByText("Administrator controls");
+  await expect.element(controls).toBeVisible();
+  expect(screen.getByRole("button", { name: "Drain" }).query()).toBeNull();
+  controls.element().focus();
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(controls.element());
+  await expect.element(screen.getByRole("button", { name: "Drain" })).toBeVisible();
   await expect.element(screen.getByText("Factory open")).toBeVisible();
   expect(screen.getByRole("button", { name: "Resume" }).query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Freeze" }));
@@ -140,6 +147,7 @@ it("offers Resume only to someone who may lift, and says why a refused change di
   await using screen = await render(<FactoryControlStatus environmentId={env} />);
   expect(screen.getByRole("button", { name: "Resume" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Drain" }).query()).toBeNull();
+  await userEvent.click(screen.getByText("Administrator controls"));
   await expect.element(screen.getByRole("button", { name: "Freeze" })).toBeVisible();
 
   state.control = { ...current(), canLift: true };

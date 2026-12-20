@@ -42,6 +42,22 @@ export interface VerdictSummaryTableProps {
   readonly onGrantException?: (draft: GrantExceptionDraft) => void | Promise<void>;
 }
 
+// The web verifier sends one string. Update these patterns when its wording changes
+// and leave unfamiliar observations intact.
+function visibleObservation(record: VerdictRecord) {
+  const text = record.observedSummary;
+  if (record.pluginName !== "factory.verifier.web") return text;
+  const result = text.replace(
+    / Build: (?:sandbox-exec|bwrap), network off\.(?: Network enabled for npm ci only\.)?$/,
+    "",
+  );
+  if (record.verdict === "pass") {
+    const index = result.lastIndexOf(" Verified at http");
+    if (index > 0 && result.indexOf(" Not covered:", index) > index) return result.slice(0, index);
+  }
+  return result.replace(/Observed failure at https?:\/\/\S+: /, "");
+}
+
 function verdictBadgeClass(verdict: CriterionVerdict): string {
   switch (verdict) {
     case "pass":
@@ -292,6 +308,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
               canGrantException &&
               onGrantException !== undefined &&
               (effectiveVerdict === "fail" || effectiveVerdict === "blocked");
+            const observation = record && visibleObservation(record);
             const status = props.waiverStatus?.(criterion.criterionId) ?? "approved";
             const isWaiving =
               canWaive && status === "approved" && waivingVerdictId === record.verdictId;
@@ -339,7 +356,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                     <span>
                       {record === undefined
                         ? gt`Awaiting verification`
-                        : record.observedSummary || gt`No visible observation`}
+                        : observation || gt`No visible observation`}
                     </span>
                   </div>
                 </div>
@@ -402,8 +419,11 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                 ) : null}
                 {record ? (
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-                    <span>{gt`Verifier ${{ name: record.pluginName }} · ${{ version: record.pluginVersion }}`}</span>
-                    <TechnicalDetails>{gt`Attempt ${{ id: record.attemptId }}`}</TechnicalDetails>
+                    <TechnicalDetails>
+                      {observation !== record.observedSummary && <p>{record.observedSummary}</p>}
+                      <p>{gt`Verifier ${{ name: record.pluginName }} · ${{ version: record.pluginVersion }}`}</p>
+                      {gt`Attempt ${{ id: record.attemptId }}`}
+                    </TechnicalDetails>
                     {record.artifactIds.length > 0 ? (
                       <details>
                         <summary className="cursor-pointer font-medium text-foreground">{gt`Proof references (${{ count: record.artifactIds.length }})`}</summary>
