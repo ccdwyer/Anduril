@@ -64,6 +64,7 @@ import {
   neverStarted,
 } from "../../orchestration-v2/RestartBackgroundNote.ts";
 
+import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -173,6 +174,9 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
       if (Option.isNone(threadsOpt)) return yield* route(unavailable);
 
       const threads = threadsOpt.value;
+      const shuttingDown =
+        Option.getOrUndefined(yield* Effect.serviceOption(ProviderSessionManagerV2))
+          ?.isShuttingDown ?? Effect.succeed(false);
       const launches = Option.getOrUndefined(
         yield* Effect.serviceOption(ThreadLaunch.ThreadLaunchService),
       );
@@ -883,23 +887,28 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               runId = match.id;
             }
 
-            const interruptActiveTurn = (reason: string, activeRunId: RunId = runId) =>
-              threads
-                .interruptThread({
-                  projectId,
-                  commandId: CommandId.make(
-                    `factory-int:${hash.slice(0, 24)}:${NodeCrypto.randomUUID().slice(0, 8)}`,
-                  ),
-                  threadId,
-                  runId: activeRunId,
-                  followRestart: true,
-                  reason,
-                })
-                .pipe(
-                  Effect.interruptible,
-                  Effect.timeout(Duration.millis(Math.min(request.timeoutMs, 5_000))),
-                  Effect.ignore,
-                );
+            const interruptActiveTurn = Effect.fn("ExecutionRuntime.interruptActiveTurn")(
+              function* (reason: string, activeRunId: RunId = runId) {
+                // A durable interrupt would veto restart recovery as if the owner had pressed Stop.
+                if (yield* shuttingDown) return;
+                yield* threads
+                  .interruptThread({
+                    projectId,
+                    commandId: CommandId.make(
+                      `factory-int:${hash.slice(0, 24)}:${NodeCrypto.randomUUID().slice(0, 8)}`,
+                    ),
+                    threadId,
+                    runId: activeRunId,
+                    followRestart: true,
+                    reason,
+                  })
+                  .pipe(
+                    Effect.interruptible,
+                    Effect.timeout(Duration.millis(Math.min(request.timeoutMs, 5_000))),
+                    Effect.ignore,
+                  );
+              },
+            );
 
             if (request.onAccepted) {
               yield* request
@@ -935,6 +944,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 ),
               );
 
+            if (yield* shuttingDown) return yield* Effect.interrupt;
             if (waited.timedOut || waited.run === null) {
               // H-2: Actively stop the timed-out provider turn so it cannot keep running and spending!
               yield* interruptActiveTurn(
@@ -982,6 +992,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                     ),
                     Effect.mapError(carryError),
                   );
+                if (yield* shuttingDown) return yield* Effect.interrupt;
                 if (next.timedOut || next.run === null) {
                   const message = `Agent turn ${carriedRunId} timed out after ${request.timeoutMs}ms.`;
                   yield* interruptActiveTurn(message, carriedRunId);

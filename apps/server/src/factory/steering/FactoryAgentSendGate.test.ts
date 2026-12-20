@@ -752,6 +752,56 @@ it.effect("refuses an agent's send or delegation into a step a person stopped", 
   }).pipe(Effect.provide(layerWith())),
 );
 
+it.effect.each(["freeze", "cancelled", "failed", "completed", "held", "frozen hold"] as const)(
+  "continues an existing dispatch through freeze but respects a stop (%s)",
+  (reason) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* tree;
+      yield* step("child", "root", null);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE run_id='run:child'`;
+      yield* sql`INSERT INTO factory_dispatch_outbox (
+        dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+        thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms
+      ) VALUES ('disp','corr','build','step:child','attempt:child','codex','gpt-5.4',
+        'child','run:child',${reason === "completed" ? "completed" : "dispatched"},'project','root','digest',0,0)`;
+      if (reason === "freeze" || reason === "frozen hold")
+        yield* sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+          VALUES ('freeze','open','owner','owner','0','test')`;
+      if (reason === "cancelled" || reason === "failed")
+        yield* sql`INSERT INTO factory_execution_correlations (correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms)
+          VALUES ('corr','project','root',${reason},0,0)`;
+      if (reason === "held" || reason === "frozen hold") {
+        yield* sql`INSERT INTO factory_steering_stops (command_id,payload_json,request_id,attempt_id,state,received_at)
+          VALUES ('stop','{}','root','attempt:child','delivered','0')`;
+        yield* sql`INSERT INTO factory_steering_stop_holds (command_id,request_id,step_id,stopped_at,cursor_attempt_id,cursor_epoch,state)
+          VALUES ('stop','root','step:child','0','attempt:child',1,'holding')`;
+      }
+      const continuation = {
+        ...send("child"),
+        creationSource: "server",
+        messageId: "message:restart-continuation:run:child",
+        restartContinuationOfRunId: "run:child",
+      };
+      const result = yield* fire(continuation);
+      if (reason === "freeze") {
+        assert.isTrue(Exit.isSuccess(result));
+        return;
+      }
+      assert.include(
+        String(Exit.isFailure(result) && result.cause),
+        reason === "held" || reason === "frozen hold" ? "stopped this step" : "build ended",
+      );
+    }).pipe(
+      Effect.provide(
+        BudgetTracker.layer.pipe(
+          Layer.provide(RunOutcomeLedger.layer),
+          Layer.provideMerge(layerWith()),
+        ),
+      ),
+    ),
+);
+
 it.effect.each([
   { name: "request dollar cap reached", scope: "request", thread: "root", spent: 1, refused: true },
   { name: "project dollar cap reached", scope: "project", thread: "root", spent: 1, refused: true },

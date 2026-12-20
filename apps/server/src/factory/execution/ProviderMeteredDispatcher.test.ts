@@ -49,6 +49,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import {
@@ -499,10 +500,14 @@ describe("ProviderMeteredDispatcher", () => {
   );
 
   it.effect.each([
+    "shutdown during acceptance",
+    "shutdown during wait",
+    "shutdown during correction",
+    "ordinary cancellation",
     "queued while the turn ran",
     "started after it ended",
     "a correction held only for another step",
-  ] as const)("settles a steered turn the same way live and on readback (%s)", (scenario) => {
+  ] as const)("preserves the accepted turn across steering and cancellation (%s)", (scenario) => {
     const model = { instanceId: "codex", model: "gpt-5-codex" };
     let threadId = "unlaunched";
     let acceptedMessageId = "factory:unset";
@@ -533,13 +538,20 @@ describe("ProviderMeteredDispatcher", () => {
     const pending = scenario !== "a correction held only for another step";
     const sentAtMs = !pending
       ? Number.POSITIVE_INFINITY
-      : scenario === "queued while the turn ran"
+      : scenario === "queued while the turn ran" || scenario === "shutdown during correction"
         ? 0
         : 1_000;
     const waited: Array<string> = [];
+    const blocked = Deferred.makeUnsafe<void>();
+    const block = Deferred.succeed(blocked, undefined).pipe(Effect.andThen(Effect.never));
+    let shuttingDown = false;
+    const stops: string[] = [];
     const live = makeLiveAgentTurnTransportLayer({ forceEnabled: true }).pipe(
       Layer.provide(
         Layer.mergeAll(
+          Layer.mock(ProviderSessionManagerV2, {
+            isShuttingDown: Effect.sync(() => shuttingDown),
+          }),
           Layer.mock(ProviderRegistry, {
             getProviders: Effect.succeed([
               {
@@ -569,13 +581,17 @@ describe("ProviderMeteredDispatcher", () => {
           }),
           Layer.mock(ThreadManagementService, {
             waitForThread: ({ runId }) =>
-              Effect.sync(() => {
-                waited.push(runId ?? "");
-                if (runId !== carried.id) return { threadId, run: accepted(), timedOut: false };
-                carried.status = "completed";
-                carried.completedAt = DateTime.makeUnsafe(300);
-                return { threadId, run: { ...carried, threadId }, timedOut: false };
-              }) as never,
+              scenario === "shutdown during wait" ||
+              scenario === "ordinary cancellation" ||
+              (scenario === "shutdown during correction" && runId === carried.id)
+                ? block
+                : (Effect.sync(() => {
+                    waited.push(runId ?? "");
+                    if (runId !== carried.id) return { threadId, run: accepted(), timedOut: false };
+                    carried.status = "completed";
+                    carried.completedAt = DateTime.makeUnsafe(300);
+                    return { threadId, run: { ...carried, threadId }, timedOut: false };
+                  }) as never),
             getProjectThreadRecords: (_target, fields, filter) =>
               Effect.map(Clock.currentTimeMillis, (now) => ({
                 runs: !fields.some((field) => field === "runs")
@@ -593,7 +609,11 @@ describe("ProviderMeteredDispatcher", () => {
                   turnTokenUsage: { usageStatus: "complete", inputTokens: 100, outputTokens: 20 },
                 })),
               })) as never,
-            interruptThread: () => Effect.succeed({ type: "already_terminal" } as never),
+            interruptThread: ({ runId }) =>
+              Effect.sync(() => {
+                stops.push(runId ?? "");
+                return { type: "already_terminal" } as never;
+              }),
           }),
         ),
       ),
@@ -614,6 +634,7 @@ describe("ProviderMeteredDispatcher", () => {
       const transport = yield* ProviderMeteredDispatcher.AgentTurnTransportPort;
       const dispatching = yield* transport
         .dispatchTurn({
+          ...(scenario === "shutdown during acceptance" ? { onAccepted: () => block } : {}),
           dispatchId: "dispatch",
           correlationId: "correlation",
           nodeId: "build",
@@ -628,6 +649,13 @@ describe("ProviderMeteredDispatcher", () => {
           requestId: "request",
         } as never)
         .pipe(Effect.forkChild);
+      if (scenario.startsWith("shutdown") || scenario === "ordinary cancellation") {
+        yield* Deferred.await(blocked);
+        shuttingDown = scenario !== "ordinary cancellation";
+        yield* Fiber.interrupt(dispatching);
+        assert.deepStrictEqual(stops, shuttingDown ? [] : ["accepted"]);
+        return;
+      }
       if (!pending) {
         // Nothing owed to this step: it settles at once, with no clock passing.
         const settled = yield* Fiber.join(dispatching);
