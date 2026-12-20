@@ -13,6 +13,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -26,7 +27,12 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
-import { LOCAL_COORDINATOR_PAUSED } from "../execution/LocalCoordinatorWorker.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import { runSchedulerMigrations } from "../fleet/scheduler/SchedulerMigrations.ts";
+import {
+  LOCAL_COORDINATOR_WORKER_ID,
+  LOCAL_COORDINATOR_PAUSED,
+} from "../execution/LocalCoordinatorWorker.ts";
 import { restartWorkspaceBinding } from "../execution/WorktreeSessionCoordinator.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runIntakeMigrations } from "./core/IntakeMigrations.ts";
@@ -56,7 +62,7 @@ const enqueue = (store: IntakeStorePort["Service"], projectId: ProjectId, workfl
         incidentKey: "custom",
         occurrenceKey: "first",
         trigger: "first_seen",
-        idempotencyKey: "install/custom/bugsnag/custom/first/first_seen",
+        idempotencyKey: `install/${projectId}/bugsnag/custom/first/first_seen`,
         redactedSummary: "Crash",
         sourceRecordUrl: null,
         externalPayloadRef: {
@@ -72,6 +78,26 @@ const enqueue = (store: IntakeStorePort["Service"], projectId: ProjectId, workfl
     ],
     nowMs: 1,
   });
+
+const occupyWorker = Effect.fnUntraced(function* (kind: "lease" | "placement") {
+  yield* runFleetMigrations();
+  yield* runSchedulerMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  const id = LOCAL_COORDINATOR_WORKER_ID;
+  yield* sql`INSERT INTO factory_fleet_workers
+    (worker_id,host_name,os,labels_json,capabilities_json,interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms)
+    VALUES (${id},'fixture','linux','{}','["headless.build"]',0,1,'active','os_user_and_exclusive_slot',1)`;
+  if (kind === "lease") {
+    yield* sql`INSERT INTO factory_fleet_leases
+      (lease_id,worker_id,project_id,request_id,run_id,step_id,attempt_id,slot_id,pool_kind,fence_token,
+       emitter_id,emitter_epoch,acquired_at_ms,expires_at_ms,active)
+      VALUES ('lease',${id},'feature','ticket','run','step','attempt','slot','headless',1,'worker',1,1,900000,1)`;
+  } else {
+    yield* sql`INSERT INTO factory_scheduler_slots
+      (slot_id,worker_id,pool_kind,occupied_by_request_id,occupied_by_run_id,occupied_by_step_id,occupied_by_project_id,assigned_at_ms)
+      VALUES ('slot',${id},'headless','ticket','run','step','feature',1)`;
+  }
+});
 
 it.effect(
   "keeps a custom intake pending through an offline bridge and an unpublished retry",
@@ -111,7 +137,7 @@ it.effect(
         starter.startWorkflow({
           projectId,
           workflowName: "factory.custom",
-          idempotencyKey: "install/custom/bugsnag/custom/first/first_seen",
+          idempotencyKey: `install/${projectId}/bugsnag/custom/first/first_seen`,
           input: {},
         }),
       );
@@ -170,6 +196,7 @@ it.effect(
       // The last attempt started successfully, but the worker stopped before acknowledgement.
       yield* sql`UPDATE factory_workflow_starter_runs SET status='running', error_message=NULL`;
       yield* mode("freeze");
+      yield* occupyWorker("lease");
       const acknowledged = yield* worker.drainOnce({ nowMs: 400_000 });
       assert.strictEqual(acknowledged.deduplicatedCount, 1);
       assert.strictEqual(acknowledged.dispatchedCount, 1);
@@ -177,12 +204,26 @@ it.effect(
         yield* sql`SELECT status, attempts, dispatched_run_id FROM factory_intake_outbox`,
         [{ status: "dispatched", attempts: 3, dispatched_run_id: receipt!.run_id }],
       );
+      yield* mode("open");
+      yield* enqueue(store, ProjectId.make("waiting"), "factory.custom");
+      yield* enqueue(store, ProjectId.make("expired"), "factory.custom");
+      yield* sql`UPDATE factory_intake_outbox SET status='claimed', attempts=3, claimed_at_ms=1
+        WHERE project_id='expired'`;
+      assert.strictEqual((yield* worker.drainOnce({ nowMs: 400_001 })).claimedCount, 0);
+      assert.deepStrictEqual(
+        yield* sql`SELECT status, attempts FROM factory_intake_outbox WHERE project_id<>${projectId} ORDER BY project_id`,
+        [
+          { status: "failed", attempts: 3 },
+          { status: "pending", attempts: 0 },
+        ],
+      );
     }).pipe(Effect.provide(Outbox.layer.pipe(Layer.provideMerge(services))));
   },
 );
 
 it.effect.each([
   "lost acceptance",
+  "reserved correction at cap",
   "never launched",
   "accepted",
   "failed receipt",
@@ -204,6 +245,7 @@ it.effect.each([
       nodes: workflow.nodes.slice(0, 1),
       edges: [],
     });
+    const reservedCorrection = failure === "reserved correction at cap";
     let launches = 0;
     let lookups = 0;
     let recovering = false;
@@ -217,7 +259,11 @@ it.effect.each([
     const transport = Layer.succeed(Dispatcher.AgentTurnTransportPort, {
       dispatchTurn: (request) =>
         Effect.gen(function* () {
-          if (failure === "never launched") return yield* Effect.interrupt;
+          if (
+            failure === "never launched" ||
+            (reservedCorrection && !recovering && request.threadId)
+          )
+            return yield* Effect.interrupt;
           launches++;
           if (failure === "lost acceptance") return yield* Effect.interrupt;
           yield* request.onAccepted!(turn.threadId, turn.turnId);
@@ -229,7 +275,7 @@ it.effect.each([
       findReservation: () =>
         Effect.sync(() => {
           lookups++;
-          return launches === 1 ? turn : null;
+          return !reservedCorrection && launches === 1 ? turn : null;
         }),
       // A restart marks the dead process's turn interrupted.
       readAcceptedTurn: () =>
@@ -243,7 +289,9 @@ it.effect.each([
             : turn,
         ),
     });
-    const metering = Dispatcher.layer.pipe(
+    const metering = (
+      reservedCorrection ? Dispatcher.layerWith({ now: () => 10 }) : Dispatcher.layer
+    ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           transport,
@@ -274,6 +322,9 @@ it.effect.each([
                   providerFamily: "codex",
                   model: "gpt-5-codex",
                   prompt: "build",
+                  ...(reservedCorrection
+                    ? { outputSchema: Schema.Struct({ ok: Schema.Boolean }) }
+                    : {}),
                 })
                 .pipe(
                   Effect.mapError((error) =>
@@ -314,7 +365,10 @@ it.effect.each([
         projectId,
         scopeKind: "project",
         scopeId: projectId,
-        cap: { maxCostUsd: failure === "cap raised before restart" ? 0 : 1, maxTurns: 1 },
+        cap: {
+          maxCostUsd: failure === "cap raised before restart" ? 0 : 1,
+          maxTurns: reservedCorrection ? 2 : 1,
+        },
       });
       const sql = yield* SqlClient.SqlClient;
       const worker = yield* Outbox.IntakeOutboxWorker;
@@ -333,6 +387,40 @@ it.effect.each([
         getRunNodePin: interpreter.getRunNodePin,
       });
       yield* enqueue(yield* IntakeStorePort, projectId, workflow.workflowId);
+      if (reservedCorrection) {
+        assert.strictEqual((yield* Effect.exit(worker.drainOnce({ nowMs: 2 })))._tag, "Failure");
+        assert.deepStrictEqual(
+          yield* sql`SELECT status,turn_id FROM factory_dispatch_outbox ORDER BY attempt_id`,
+          [
+            { status: "completed", turn_id: "turn" },
+            { status: "reserved", turn_id: null },
+          ],
+        );
+        // The old process died before the correction launched. A cap was reached meanwhile.
+        yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1 WHERE status='reserved'`;
+        yield* sql`UPDATE factory_workflow_starter_runs SET error_message='[budget_cap_reached]'`;
+        yield* budget.setBudgetCap({
+          projectId,
+          scopeKind: "project",
+          scopeId: projectId,
+          cap: { maxCostUsd: 1, maxTurns: 1 },
+        });
+        assert.strictEqual(
+          (yield* budget.getBudgetUsage({ projectId })).projectBudget?.exceededReason,
+          "max_turns",
+        );
+        recovering = true;
+        const result = yield* worker.drainOnce({ nowMs: 100_000 });
+        assert.strictEqual(result.claimedCount, 1);
+        assert.strictEqual(lookups, 1);
+        assert.strictEqual(result.failedCount, 1);
+        assert.include(result.failures[0]?.message ?? "", "[budget_cap_reached]");
+        assert.strictEqual(launches, 1);
+        const usage = (yield* budget.getBudgetUsage({ projectId })).projectBudget;
+        assert.strictEqual(usage?.spentTurns, 1);
+        assert.strictEqual(usage?.spentCostUsd, 0.075);
+        return;
+      }
       if (failure === "failed receipt") {
         const first = yield* worker.drainOnce({ nowMs: 2 });
         assert.include(
@@ -354,12 +442,18 @@ it.effect.each([
       if (failure === "killed, then restarted") {
         assert.strictEqual((yield* Effect.exit(worker.drainOnce({ nowMs: 2 })))._tag, "Failure");
         // The next process boots at 50, long before the claim's 60 s lease runs out.
+        yield* occupyWorker("placement");
+        yield* enqueue(yield* IntakeStorePort, ProjectId.make("waiting"), workflow.workflowId);
         const boot = { orphanedBeforeMs: 50 };
         assert.strictEqual((yield* worker.drainOnce({ nowMs: 50, ...boot })).claimedCount, 0);
         yield* (yield* Dispatcher.ProviderMeteredDispatcher).reconcileDispatches();
         recovering = true;
         const recovered = yield* worker.drainOnce({ nowMs: 51, ...boot });
         assert.strictEqual(recovered.deduplicatedCount, 1);
+        assert.deepStrictEqual(
+          yield* sql`SELECT status, attempts FROM factory_intake_outbox WHERE project_id='waiting'`,
+          [{ status: "pending", attempts: 0 }],
+        );
         assert.deepStrictEqual(
           yield* sql`SELECT o.status AS outbox, s.status AS starter, r.status AS interpreter
           FROM factory_intake_outbox o

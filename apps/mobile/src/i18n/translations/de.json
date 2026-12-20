@@ -8193,6 +8193,16 @@
     ]
   ],
   "f5655e9e3559a718": "Arbeitet",
+  "9b5131a2cc86e7a6": [
+    "„",
+    ["title"],
+    "“ wird gerade in diesem Projekt gebaut. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
+  "399292e7ad9d3235": [
+    "Auf diesem Computer laufen bereits ",
+    ["count"],
+    " Builds. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
   "5fd3e9d8430ef53c": "In der Warteschlange",
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",

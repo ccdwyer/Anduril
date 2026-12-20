@@ -510,6 +510,13 @@ it.effect("counts only the current verified release card and removes its owner o
     const unknown = (yield* board)[0];
     assert.deepInclude(unknown, { dispatchHold: "outcome_unknown", restartable: null });
     assert.isUndefined(unknown?.stoppedStartAction);
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',turn_id='accepted',settled_at_ms=1 WHERE dispatch_id='charge'`;
+    for (const view of [board, inbox]) {
+      assert.deepInclude((yield* view)[0], { intake: "claimed", startError: null });
+    }
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Unrelated refusal'`;
+    assert.strictEqual((yield* board)[0]?.intake, "retry_pending");
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id=NULL WHERE dispatch_id='charge'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Paused [budget_cap_reached].'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=1 WHERE dispatch_id='charge'`;
     yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='root'`;
@@ -1071,6 +1078,15 @@ it.effect("only a live continuation of the current feature ticket confirms its m
     yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted' WHERE run_id='continued'`;
     assert.strictEqual((yield* read).tickets[0]?.state, "unknown");
     yield* sql`UPDATE factory_attempts SET active=0`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='continued'`;
+    assert.deepInclude((yield* read).tickets[0], { state: "building", checkingResult: true });
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=2`;
+    assert.deepInclude((yield* read).tickets[0], { state: "building", checkingResult: true });
+    assert.deepInclude((yield* read).tickets[1], { state: "waiting", waitingFor: ["A"] });
+    yield* sql`UPDATE factory_execution_correlations SET status='completed'`;
+    assert.deepInclude((yield* read).tickets[0], { state: "building", checkingResult: true });
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted' WHERE run_id='continued'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted'`;
     assert.deepInclude((yield* read).tickets[0], { state: "failed", restartStopped: true });
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

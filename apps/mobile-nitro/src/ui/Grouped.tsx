@@ -109,6 +109,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
+  readonly subtitleLines?: number;
   readonly detail?: string;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
@@ -155,7 +156,11 @@ export const GroupedRow = memo(function GroupedRow(props: {
           >
             {props.title}
           </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={props.subtitleLines ?? 2}
+          >
             {props.subtitle}
           </Text>
         </View>
@@ -248,7 +253,11 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
           >
             {props.title}
           </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={props.subtitleLines ?? 2}
+          >
             {props.subtitle}
           </Text>
         </View>

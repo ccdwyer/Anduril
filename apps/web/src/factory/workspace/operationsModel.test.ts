@@ -136,6 +136,22 @@ describe("Factory ticket classification", () => {
     expect(runProgress(ticket(fields), gt)).toBe(expected);
     expect(statusText(ticket(fields), gt)).toBe(expected);
   });
+  it("names only the same-project build and explains automatic starts at capacity", async () => {
+    const gt = await getGT();
+    const pending = {
+      intake: "pending",
+      execution: null,
+      run: null,
+      verification: null,
+      pendingApprovals: 0,
+    };
+    expect(statusText(ticket({ ...pending, queueWait: { building: "Blue sky" } }), gt)).toBe(
+      "“Blue sky” is building in this project. This waits its turn and starts automatically.",
+    );
+    expect(statusText(ticket({ ...pending, queueWait: { running: 3 } }), gt)).toBe(
+      "This computer is already running 3 builds. This waits its turn and starts automatically.",
+    );
+  });
   it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {
     const added = { execution: "merged", deliveryKind: "local" };
     const receipt = {
@@ -413,4 +429,32 @@ it("names the restarted ticket and warns about charges on the board and in the i
     "Checkout · Building again after the interruption. This may incur charges.",
   );
   expect(runProgress(resumed, gt)).toBe(statusText(resumed, gt));
+});
+
+it("shows collected results as checks and a verified decision as ready", async () => {
+  const gt = await getGT();
+  const collecting = { intake: "claimed", run: "running", verification: null, pendingApprovals: 0 };
+  for (const current of [
+    ticket({ ...collecting, checkingResult: true }),
+    ticket({
+      ...collecting,
+      runId: null,
+      feature: {
+        id: "feature",
+        generation: 1,
+        notice: null,
+        tickets: [
+          { id: "A", title: "Checkout", state: "building", checkingResult: true },
+          { id: "B", title: "Total", state: "waiting", waitingFor: ["A"] },
+        ],
+      },
+    }),
+  ]) {
+    expect(current.lane).toBe("verifying");
+    expect(statusText(current, gt)).toBe("Checking build");
+    expect(requestProgress(current.operation)).toBe("checking");
+  }
+  const ready = ticket({ resuming: true });
+  expect(requestProgress(ready.operation)).toBe("approval");
+  expect(openDecisionCount([ready])).toBe(1);
 });

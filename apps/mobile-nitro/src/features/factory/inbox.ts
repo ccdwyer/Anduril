@@ -19,7 +19,7 @@ export type RequestStatus =
   | { readonly kind: "verifying" }
   | { readonly kind: "pullRequestReview" }
   | { readonly kind: "running" }
-  | { readonly kind: "queued" }
+  | { readonly kind: "queued"; readonly wait?: FactoryWorkItemOperation["queueWait"] }
   | { readonly kind: "done" }
   | { readonly kind: "unknown" };
 
@@ -67,7 +67,8 @@ export function requestStatus(op: FactoryWorkItemOperation | undefined): Request
   if (op.verification === "pending" || op.verification === "running") return { kind: "verifying" };
   if (op.run === "running" || op.execution === "running" || op.intake === "claimed")
     return { kind: "running" };
-  if (op.intake === "pending" || op.run === "pending") return { kind: "queued" };
+  if (op.intake === "pending" || op.run === "pending")
+    return { kind: "queued", wait: op.queueWait };
   return { kind: "unknown" };
 }
 

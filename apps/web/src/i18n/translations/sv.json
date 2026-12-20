@@ -9891,6 +9891,10 @@
   "f438fadd0a448d3c": ["Dölj terminal (", ["shortcut"], ")"],
   "e78f574e0e98f656": "Dölj terminal",
   "9b1326a11cfe3308": "Inga terminalsessioner för den här tråden än.",
+  "2628e81bd2538f05": [
+    ["app"],
+    " har uppdaterats. Spara ditt arbete innan du läser in sidan igen."
+  ],
   "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
   "98afc858aabb8604": "Körs när en tråds worktree tas bort",
   "7e8476e7306acabe": "Låta det här projektet köra sina worktree-kommandon?",
@@ -27646,6 +27650,16 @@
     " i designverktyget och bygg sedan om ärendet. Du kan också stoppa funktionen och skicka in den igen."
   ],
   "9ade5ca8c034adcd": "Bygget misslyckades. Bygg om ärendet.",
+  "9b5131a2cc86e7a6": [
+    "”",
+    ["title"],
+    "” byggs i det här projektet. Den här begäran startar automatiskt när det är dess tur."
+  ],
+  "399292e7ad9d3235": [
+    "Den här datorn kör redan ",
+    ["count"],
+    " byggen. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "ef97f2ef7d614864": "Bygg om ärendet",
   "9634654c2b2f5c02": "Meddelande till byggaren (valfritt)",
   "4fab293610df0de3": "Det här ärendet och alla ärenden som är beroende av det byggs om. Avgifter kan tillkomma.",

@@ -21,6 +21,7 @@ import { type ServerHealth, waitingForDispatch } from "./serverHealth";
 import {
   budgetStopLabel,
   workerPausedStop,
+  queueWaitText,
   deliveryStop,
   runProgress,
   needsVerifyAgain,
@@ -418,7 +419,9 @@ export function admissionGuidance(
     case "claimed":
       return gt`Starting the build. Wait for it to appear on the board before queuing again.`;
     case "pending":
-      return waitingForDispatch(workers.health, gt, workers.link);
+      return workers.health?.thisServer === "running" && operation.queueWait
+        ? queueWaitText(operation.queueWait, gt)
+        : waitingForDispatch(workers.health, gt, workers.link);
     default:
       return gt`No build is showing for this yet. Check the board before queuing again.`;
   }

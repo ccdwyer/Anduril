@@ -211,6 +211,7 @@ export const FactoryFeatureProgress = Schema.Struct({
         "proof",
       ]),
       requestId: Schema.optionalKey(Schema.String),
+      checkingResult: Schema.optionalKey(Schema.Literal(true)),
       restartAttemptId: Schema.optionalKey(FactoryAttemptId),
       restartStopped: Schema.optionalKey(Schema.Literal(true)),
       reviewSkipped: Schema.optionalKey(Schema.Literal(true)),
@@ -271,6 +272,12 @@ export const FactoryWorkItemOperation = Schema.Struct({
   currentNode: Schema.NullOr(Schema.String),
   intake: Schema.NullOr(Schema.String),
   controlHold: Schema.optionalKey(Schema.NullOr(Schema.Literals(["drain", "freeze"]))),
+  queueWait: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ building: Schema.String }),
+      Schema.Struct({ running: NonNegativeInt }),
+    ]),
+  ),
   /** This server's worker is paused, so the build waits without spending attempts. */
   workerPaused: Schema.optionalKey(Schema.Literal(true)),
   settlementRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
@@ -304,6 +311,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   deliveryUndone: Schema.optionalKey(Schema.Literal(true)),
   execution: Schema.NullOr(Schema.String),
   verification: Schema.NullOr(Schema.String),
+  checkingResult: Schema.optionalKey(Schema.Literal(true)),
   resuming: Schema.optional(Schema.Boolean),
   revising: Schema.optional(Schema.Boolean),
   /** Why a verified build must be verified again, from the review's read-time checks. */

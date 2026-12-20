@@ -100,6 +100,13 @@ export function classifyOperation(op: Op | null): {
     )
       return status("blocked", "verification");
     if (blocker) return status("blocked", "ticketBlocked");
+    if (
+      op.intake === "claimed" &&
+      !op.runId &&
+      !op.resuming &&
+      op.feature.tickets.some((t) => t.checkingResult)
+    )
+      return status("verifying", "checking");
     if (op.intake === "claimed" && !op.runId) return status("active", "tickets");
   }
   if (op.verification === "blocked") return status("blocked", "verification");
@@ -109,6 +116,7 @@ export function classifyOperation(op: Op | null): {
     return status("verifying", "checking");
   if (op.execution === "pr_opened") return status("review", "pr");
   if (op.pendingApprovals > 0) return status("review", "approval");
+  if (op.checkingResult) return status("verifying", "checking");
   if (op.run === "waiting_approval")
     return op.reviewedAtMs != null ? status("active", "answered") : status("review", "waiting");
   if (op.verification === "verified" && op.reviewedAtMs == null)

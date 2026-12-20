@@ -1,5 +1,8 @@
 import {
   FactoryAttemptId,
+  type FactoryLeaseFence,
+  type LeaseId,
+  LOCAL_COORDINATOR_WORKER_ID,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -124,6 +127,56 @@ export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCand
   },
 );
 
+// A restarted dispatcher borrows the old builder fence to commit the manifest.
+// Release only that fence, inside the claim transaction, after native work has ended.
+const releaseFinishedBuilders = Effect.fn("CandidateVerification.releaseFinishedBuilders")(
+  function* (sql: SqlClient.SqlClient, leases: LeasePort["Service"], now: number) {
+    const local = LOCAL_COORDINATOR_WORKER_ID;
+    const builders = yield* sql<{
+      leaseId: LeaseId;
+      fenceToken: FactoryLeaseFence;
+      thread: string;
+      turn: string;
+      request: string;
+    }>`
+    SELECT l.lease_id AS leaseId,l.fence_token AS fenceToken,d.thread_id AS thread,
+      d.turn_id AS turn,m.request_id AS request
+    FROM factory_candidate_jobs j JOIN factory_candidate_manifests m ON m.candidate_id=j.candidate_id
+    JOIN factory_fleet_leases l ON l.lease_id=m.lease_id AND l.fence_token=m.lease_fence
+      AND l.request_id=m.request_id AND l.project_id=m.project_id AND l.run_id=m.run_id
+      AND l.step_id=m.step_id AND l.attempt_id=m.attempt_id AND l.worker_id=m.worker_id
+    JOIN factory_dispatch_outbox d ON d.correlation_id=m.correlation_id AND d.project_id=m.project_id
+      AND d.request_id=m.request_id AND d.attempt_id=m.attempt_id AND d.step_id=m.step_id
+    WHERE j.status='pending' AND m.status='committed' AND l.worker_id=${local}
+      AND l.active=1 AND l.acquired_at_ms < ${Math.floor(performance.timeOrigin)} AND l.expires_at_ms>${now}
+      AND l.emitter_id='emitter:local:' || l.worker_id AND l.slot_id='slot:local:' || l.attempt_id
+      AND d.input_digest IS NOT NULL AND d.status='completed' AND d.debit_pending=0 AND d.settled_at_ms IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM factory_dispatch_outbox other WHERE other.correlation_id=m.correlation_id
+        AND other.step_id=m.step_id AND other.dispatch_id<>d.dispatch_id)
+  `;
+    for (const builder of builders) {
+      const [ended] = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_runs original
+      JOIN orchestration_v2_projection_runs r ON r.thread_id=original.thread_id
+        AND r.payload_json->>'restartContinuationOfRunId'=original.run_id
+        AND r.payload_json->>'userMessageId'='message:restart-continuation:' || original.run_id
+      JOIN factory_attempts a ON a.request_id=${builder.request} AND a.run_id=r.run_id
+      WHERE original.thread_id=${builder.thread} AND original.run_id=${builder.turn}
+        AND original.status IN ('cancelled','interrupted') AND r.status='completed' AND a.active=0
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs other
+          WHERE other.thread_id=original.thread_id AND other.run_id NOT IN (original.run_id,r.run_id))
+        AND NOT EXISTS (SELECT 1 FROM factory_attempts active WHERE active.request_id=${builder.request} AND active.active=1)
+    `;
+      if (ended)
+        yield* leases.release({
+          leaseId: builder.leaseId,
+          fenceToken: builder.fenceToken,
+          workerId: local,
+        });
+    }
+  },
+);
+
 // The manifest insert and enqueue are one SQLite transaction. A claim outlives
 // the verifier timeout, so a crashed process leaves recoverable work.
 export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCandidate")(
@@ -149,7 +202,11 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
   `;
     const [job] = yield* sql.withTransaction(
       readInstalledControlMode(sql).pipe(
-        Effect.flatMap((mode) => (mode === "freeze" ? Effect.succeed([]) : claim)),
+        Effect.flatMap((mode) =>
+          mode === "freeze"
+            ? Effect.succeed([])
+            : Effect.andThen(releaseFinishedBuilders(sql, leases, now), claim),
+        ),
       ),
     );
     if (!job) return null;

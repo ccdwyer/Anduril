@@ -1,11 +1,11 @@
-import { SteeringAuthorId } from "@t3tools/contracts";
+import { LOCAL_COORDINATOR_WORKER_ID, SteeringAuthorId } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
@@ -172,6 +172,22 @@ const forwardAmbientFactoryCoordinator = Layer.unwrap(
   ),
 );
 
+// Only the local worker dies with this server. Recover before exposing the scheduler,
+// since even a very old reservation can belong to a live start after that point.
+const recoverLocalSlots = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const [slots] =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_scheduler_slots'`;
+    if (!slots) return;
+    yield* sql`UPDATE factory_scheduler_slots
+      SET occupied_by_request_id=NULL, occupied_by_run_id=NULL, occupied_by_step_id=NULL,
+          occupied_by_project_id=NULL, assigned_at_ms=NULL
+      WHERE worker_id=${LOCAL_COORDINATOR_WORKER_ID} AND occupied_by_request_id IS NOT NULL
+        AND occupied_lease_id IS NULL`;
+  }).pipe(Effect.orDie),
+);
+
 /**
  * Composes live SQLite-backed C1 fleet services across registry, leases, roles, scheduler,
  * checkpoints, isolation probe, and worker HTTP/RPC gateways, sharing `FactoryCoordinator.layer`.
@@ -225,7 +241,9 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
   const staleQueueTtlMs =
     options.leaseReaper?.staleQueueTtlMs ?? FleetScheduler.DEFAULT_STALE_QUEUE_TTL_MS;
   const layerScheduler = FleetScheduler.liveLayerWith({ staleQueueTtlMs }).pipe(
-    Layer.provide(Layer.mergeAll(layerWorkerRegistry, forwardAmbientFactoryCoordinator)),
+    Layer.provide(
+      Layer.mergeAll(layerWorkerRegistry, forwardAmbientFactoryCoordinator, recoverLocalSlots),
+    ),
   );
 
   const layerCheckpoints = (

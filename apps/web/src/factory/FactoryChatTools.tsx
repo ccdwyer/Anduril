@@ -351,7 +351,11 @@ export function FactoryChatTools(props: Props) {
     ) : progress === "pullRequest" ? (
       gt`Pull request open`
     ) : progress === "queued" ? (
-      gt`Queued`
+      ticket?.operation?.queueWait ? (
+        statusText(ticket, gt)
+      ) : (
+        gt`Queued`
+      )
     ) : progress === "checking" ? (
       gt`Checking build`
     ) : progress === "rebuild" ? (

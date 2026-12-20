@@ -14,6 +14,7 @@ import {
   CriterionId,
   FACTORY_NOTIFICATIONS_PLUGIN,
   FactoryAttemptId,
+  LOCAL_COORDINATOR_WORKER_ID,
   FactoryIntentRevision,
   FactoryStepId,
   NonNegativeInt,
@@ -272,7 +273,7 @@ const setupCandidate = (candidate: typeof baseCandidate) =>
     yield* runFactoryEvidenceMigrations();
     const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
     yield* workers.enroll({
-      workerId: WorkerId.make(baseCandidate.workerId),
+      workerId: WorkerId.make(candidate.workerId),
       hostName: "worker",
       os: "macos",
       capabilities: [],
@@ -1789,4 +1790,52 @@ it.effect.each([
     Effect.provide(inMemoryLedger),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
   ),
+);
+
+it.effect("only the settled local builder's completed continuation releases a pre-boot lease", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const local = LOCAL_COORDINATOR_WORKER_ID;
+    yield* setupCandidate({ ...baseCandidate, workerId: local });
+    yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT)`;
+    yield* sql`CREATE TABLE factory_attempts(run_id TEXT,request_id TEXT,active INTEGER,step_id TEXT,lease_fence INTEGER)`;
+    yield* sql`INSERT INTO factory_attempts VALUES ('continued','request',1,'build',1)`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}'),
+      ('continued','thread','running',json_object('restartContinuationOfRunId','original','userMessageId','message:restart-continuation:original'))`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+      VALUES('charge','correlation','build','build','attempt','codex','m','dispatched','project','request','input','thread','original',1,1)`;
+    yield* sql`INSERT INTO factory_fleet_leases(lease_id,worker_id,project_id,request_id,run_id,step_id,attempt_id,
+      slot_id,pool_kind,fence_token,emitter_id,emitter_epoch,acquired_at_ms,expires_at_ms,active)
+      VALUES('lease',${local},'project','request','run','build','attempt','slot:local:attempt','headless',1,
+        ${"emitter:local:" + local},1,1,100000,1)`;
+    yield* TestClock.setTime(100);
+    const verify = verifyWith(() =>
+      recordPass(sql, "pass", 1).pipe(
+        Effect.as(evidenceFrom(passEvaluation("pass", "head", "build"))),
+      ),
+    );
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=2`;
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='continued'`;
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE factory_attempts SET active=0`;
+    yield* sql`UPDATE factory_fleet_leases SET worker_id='remote'`;
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE factory_fleet_leases SET worker_id=${local},fence_token=2`;
+    assert.isNull(yield* verify);
+    const boot = Math.floor(performance.timeOrigin);
+    yield* TestClock.setTime(boot + 100);
+    yield* sql`UPDATE factory_fleet_leases SET fence_token=1,acquired_at_ms=${boot},expires_at_ms=${boot + 100000}`;
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE factory_fleet_leases SET acquired_at_ms=1`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('another','thread','running','{}')`;
+    assert.isNull(yield* verify);
+    yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='another'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET settled_at_ms=NULL`;
+    assert.isNull(yield* verify);
+    yield* sql`UPDATE factory_dispatch_outbox SET settled_at_ms=2`;
+    assert.strictEqual(yield* verify, "verified");
+  }).pipe(Effect.provide(inMemoryLedger)),
 );

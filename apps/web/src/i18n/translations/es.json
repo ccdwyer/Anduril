@@ -10032,6 +10032,11 @@
   "f438fadd0a448d3c": ["Ocultar terminal (", ["shortcut"], ")"],
   "e78f574e0e98f656": "Ocultar terminal",
   "9b1326a11cfe3308": "Aún no hay sesiones de terminal en este hilo.",
+  "2628e81bd2538f05": [
+    "Se actualizó ",
+    ["app"],
+    ". Guarda los cambios pendientes antes de recargar la página."
+  ],
   "f49a87f1d9610d58": "Se ejecuta cuando empieza un hilo en un worktree y cuando se restaura su carpeta",
   "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
   "7e8476e7306acabe": "¿Permitir que este proyecto ejecute sus comandos de worktree?",
@@ -27930,6 +27935,16 @@
     " y vuelve a compilar este ticket. También puedes detener la función y volver a enviarla."
   ],
   "9ade5ca8c034adcd": "Error de compilación. Vuelve a compilar este ticket.",
+  "9b5131a2cc86e7a6": [
+    "Se está compilando «",
+    ["title"],
+    "» en este proyecto. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
+  "399292e7ad9d3235": [
+    "Este equipo ya está ejecutando ",
+    ["count"],
+    " compilaciones. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
   "ef97f2ef7d614864": "Volver a compilar el ticket",
   "9634654c2b2f5c02": "Nota para el agente de compilación (opcional)",
   "4fab293610df0de3": "Se volverán a compilar este ticket y los que dependen de él. Puede haber cargos.",

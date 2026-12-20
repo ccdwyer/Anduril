@@ -270,6 +270,7 @@ export function ticketStatus(
     case "queued":
       return gt`Queued`;
     case "building":
+      if (t.checkingResult) return gt`Checking build`;
       return t.restartAttemptId
         ? gt`Building again after the interruption. This may incur charges.`
         : gt`Building`;
@@ -516,6 +517,13 @@ export function runProgress(
 export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
   operation?.reverify === "proof_lost" || operation?.reverify === "settings_changed";
 
+export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: Translate) {
+  if (!wait) return null;
+  if ("building" in wait)
+    return gt`“${{ title: wait.building }}” is building in this project. This waits its turn and starts automatically.`;
+  return gt`This computer is already running ${{ count: wait.running }} builds. This waits its turn and starts automatically.`;
+}
+
 export function statusText(
   ticket: Ticket,
   gt: Translate,
@@ -531,7 +539,7 @@ export function statusText(
     case "unknown":
       return gt`Status unavailable`;
     case "queued":
-      return gt`Awaiting dispatch`;
+      return queueWaitText(ticket.operation?.queueWait, gt) ?? gt`Awaiting dispatch`;
     case "deferred": {
       const untilMs = ticket.operation?.deferral?.untilMs;
       return untilMs == null

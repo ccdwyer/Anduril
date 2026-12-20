@@ -8112,6 +8112,16 @@
     ]
   ],
   "f5655e9e3559a718": "Arbetar",
+  "9b5131a2cc86e7a6": [
+    "”",
+    ["title"],
+    "” byggs i det här projektet. Den här begäran startar automatiskt när det är dess tur."
+  ],
+  "399292e7ad9d3235": [
+    "Den här datorn kör redan ",
+    ["count"],
+    " byggen. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "5fd3e9d8430ef53c": "I kö",
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
