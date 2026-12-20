@@ -45,6 +45,18 @@ export const DecisionRecordView = Schema.Struct({
   /** The command id that settled the card. */
   commandId: Schema.optionalKey(Schema.NullOr(SteeringCommandId)),
   approvalValid: Schema.Boolean,
+  sentBackNote: Schema.optionalKey(Schema.String),
+  sendBack: Schema.optionalKey(
+    Schema.Struct({
+      candidateId: Schema.String,
+      blocked: Schema.NullOr(Schema.String),
+      tickets: Schema.Array(
+        Schema.Struct({ id: Schema.String, title: Schema.String, rebuilds: Schema.Number }),
+      ),
+      version: Schema.Number,
+      previousNote: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 export type DecisionRecordView = typeof DecisionRecordView.Type;
 
@@ -78,7 +90,10 @@ export type FactoryDecisionsGetResult = typeof FactoryDecisionsGetResult.Type;
 export const FactoryDecisionsDecideInput = Schema.Struct({
   commandId: SteeringCommandId,
   decisionId: SteeringDecisionId,
-  action: SteeringDecisionAction,
+  action: Schema.Literals(["approve", "reject", "send_back"]),
+  correction: Schema.optionalKey(
+    Schema.Struct({ candidateId: Schema.String, ticketId: Schema.optionalKey(Schema.String) }),
+  ),
   seenBinding: SteeringDecisionBinding,
   projectJudgment: SteeringDecide.fields.projectJudgment,
   rationale: Schema.String,

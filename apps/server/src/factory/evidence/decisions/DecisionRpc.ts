@@ -18,6 +18,10 @@ import {
   ProjectId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import { BudgetEnforcementPort } from "../../org/budgets/BudgetEnforcementPort.ts";
+import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";
+import { reviewTarget, sendBack } from "./SendBack.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -157,6 +161,11 @@ const makeDecisionReadPort = Effect.gen(function* () {
     });
 
   return DecisionReadPort.of({
+    validateDecision: Effect.fn("DecisionReadPort.validateDecision")((command) =>
+      decisions
+        .validateDecision(command)
+        .pipe(Effect.asVoid, Effect.mapError(mapSteeringDecisionError)),
+    ),
     listForRequest,
     getDecision,
     decide,
@@ -192,6 +201,7 @@ const featureRefusal = (approval: Extract<FeatureApproval, { readonly approvable
 
 const makeRpc = Effect.gen(function* () {
   const port = yield* DecisionReadPort;
+  const budget = yield* BudgetEnforcementPort;
   const sql = yield* SqlClient.SqlClient;
   const constructedCoordinator = yield* Effect.serviceOption(FactoryCoordinator);
   const identity = yield* SteeringIdentity.SteeringIdentity;
@@ -279,7 +289,14 @@ const makeRpc = Effect.gen(function* () {
       .listForRequest(input.requestId)
       .pipe(Effect.mapError(mapPortError));
     yield* requireRequestRead(input.requestId, session);
-    return { decisions: [...decisions] };
+    return {
+      decisions: yield* Effect.forEach(decisions, (card) =>
+        reviewTarget(sql, card, budget).pipe(
+          Effect.map((target) => (target ? { ...card, sendBack: target.view } : card)),
+          Effect.orElseSucceed(() => card),
+        ),
+      ),
+    };
   });
 
   const getDecision: DecisionRpc["Service"]["getDecision"] = Effect.fn("DecisionRpc.getDecision")(
@@ -675,12 +692,39 @@ const makeRpc = Effect.gen(function* () {
         commandId: input.commandId,
         decisionId: input.decisionId,
         actor,
-        action: input.action,
+        action: input.action === "send_back" ? ("reject" as const) : input.action,
         seenBinding: input.seenBinding,
         ...(input.projectJudgment ? { projectJudgment: input.projectJudgment } : {}),
         rationale: input.rationale,
         alternativesConsidered: input.alternativesConsidered,
       };
+      if (input.action === "send_back") {
+        if (!port.validateDecision || !input.decisionId.startsWith("gate:"))
+          return yield* new FactoryDecisionError({
+            reason: "not_permitted",
+            message: "Only a current build review can request a fix.",
+          });
+        const read = port.getDecision(input.decisionId).pipe(
+          Effect.mapError(mapPortError),
+          Effect.flatMap(
+            Effect.fromOption(
+              () =>
+                new FactoryDecisionError({
+                  reason: "not_found",
+                  message: "This review is no longer available.",
+                }),
+            ),
+          ),
+        );
+        return yield* sendBack(
+          sql,
+          budget,
+          input,
+          actor,
+          read,
+          port.validateDecision(command).pipe(Effect.mapError(mapPortError)),
+        );
+      }
       const settle = port.decide(command).pipe(Effect.mapError(mapPortError));
       // The caller may still decide here, and exactly this command (its actor included) already
       // settled: the reply it never received is the stored one, whatever the build has done since.
@@ -802,4 +846,6 @@ const makeRpc = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DecisionRpc, makeRpc);
+export const layer = Layer.effect(DecisionRpc, makeRpc).pipe(
+  Layer.provide(BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer))),
+);

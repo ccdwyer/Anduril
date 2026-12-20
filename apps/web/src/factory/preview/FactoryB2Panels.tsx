@@ -6,6 +6,7 @@ import {
   chatReleaseDecisionId,
   CommandId,
   type CriterionId,
+  type DecisionRecordView,
   waiverCommandId,
   type EnvironmentId,
   type FactoryEvidenceGetRunReportResult,
@@ -24,7 +25,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
@@ -185,6 +186,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
   const waiverRequests = useRef(new Map<string, CommandId>());
+  const fillCorrection = useRef<
+    ((decision: DecisionRecordView, note: string, ticket?: string) => void) | null
+  >(null);
   const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
   const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -228,11 +232,32 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       : null,
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
+  const [sentCandidate, setSentCandidate] = useState<string | null>(null);
+  const awaitingReplacement =
+    currentReview &&
+    matchesRequest &&
+    ((sentCandidate !== null &&
+      candidate?.candidateId === sentCandidate &&
+      ["waiting_approval", "superseded", "cancelled", "running"].includes(correlation.status)) ||
+      (candidate &&
+        candidate.runId !== correlation.interpretedRunId &&
+        ["waiting_approval", "running"].includes(correlation.status)));
+  const refreshReplacement = useEffectEvent(() => {
+    runs.refresh();
+    candidates.refresh();
+    decisionsQuery.refresh();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The same correlation returns the old terminal manifest until the next builder commits.
+  useEffect(() => {
+    if (!awaitingReplacement) return;
+    const timer = window.setInterval(refreshReplacement, 5000);
+    return () => window.clearInterval(timer);
+  }, [awaitingReplacement]);
   const building =
     matchesRequest &&
     correlation.status === "running" &&
     !correlation.pendingDelivery &&
-    !candidate &&
+    (!candidate || candidate.runId !== correlation.interpretedRunId) &&
     (!candidates.error ||
       (isExecutionError(candidates.failure) && candidates.failure.reason === "not_found"));
   const selectedRun =
@@ -301,10 +326,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       // oxlint-disable-next-line react/set-state-in-effect -- Records the reread this effect starts next.
       setProofRead({ requested: proofKey, read: proofRead.read });
       artifactsQuery.refresh();
+      decisionsQuery.refresh();
       reportQuery.refresh();
     } else if (proofRead.read !== proofKey && !proofFetching)
       setProofRead({ requested: proofKey, read: proofKey });
-  }, [proofKey, proofRead, proofFetching, artifactsQuery, reportQuery]);
+  }, [proofKey, proofRead, proofFetching, artifactsQuery, reportQuery, decisionsQuery]);
   const proofSettling = proofKey !== null && proofRead.read !== proofKey;
 
   const snapshotsQuery = useEnvironmentQuery(
@@ -700,15 +726,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       decisionId: draft.decisionId,
       ...confirmation,
       action: draft.action,
+      ...(draft.correction ? { correction: draft.correction } : {}),
       seenBinding: draft.seenBinding,
       rationale: draft.rationale,
       alternativesConsidered: [...draft.alternativesConsidered],
     }).finally(() => {
       decisionsQuery.refresh();
       reportQuery.refresh();
-      if (judgment) candidates.refresh();
+      if (draft.action === "send_back") runs.refresh();
+      if (judgment || draft.action === "send_back") candidates.refresh();
     });
-    if (AsyncResult.isSuccess(result)) return;
+    if (AsyncResult.isSuccess(result)) {
+      if (draft.action === "send_back" && draft.correction)
+        setSentCandidate(draft.correction.candidateId);
+      return;
+    }
     return {
       error: AsyncResult.isFailure(result)
         ? formatEnvironmentQueryError(result.cause, m)
@@ -819,6 +851,18 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     ...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {}),
   };
 
+  const target =
+    props.reviewOpen && currentCandidate && canApprove
+      ? decisions.find(
+          (d) =>
+            d.sendBack?.candidateId === candidate.candidateId &&
+            d.permittedActions.includes("reject"),
+        )
+      : undefined;
+  const askForFix = target
+    ? (note: string, ticket?: string) => fillCorrection.current?.(target, note, ticket)
+    : undefined;
+
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
   const shownReport =
     report && proofWithdrawn && !verifiedReport
@@ -920,6 +964,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           canGrantException={props.reviewOpen ? canApprove : canOperate}
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
+          onAskForFix={askForFix}
           onGrantException={handleGrantException}
         />
       ) : null}
@@ -973,11 +1018,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     >
       {props.reviewOpen && projectId ? (
         <CandidateReview
-          key={reviewerKey}
+          key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}
           projectId={projectId}
           requestId={requestId}
-          drawer={drawer}
+          drawer={{ ...drawer, fillCorrection }}
           tryBuild={
             verifiedReport &&
             report?.acceptance.accepted &&
@@ -985,6 +1030,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             candidate &&
             projectId ? (
               <TryBuild
+                onAskForFix={askForFix}
                 key={JSON.stringify([reviewerKey, candidate.candidateId])}
                 environmentId={environmentId}
                 projectId={projectId}

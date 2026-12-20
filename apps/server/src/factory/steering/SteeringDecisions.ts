@@ -89,6 +89,9 @@ export class SteeringDecisions extends Context.Service<
     readonly open: (
       card: SteeringDecisionCard,
     ) => Effect.Effect<{ readonly duplicate: boolean }, DecisionError>;
+    readonly validateDecision: (
+      command: SteeringDecide,
+    ) => Effect.Effect<SteeringDecisionCard, DecisionError>;
     readonly decide: (
       command: SteeringDecide,
     ) => Effect.Effect<{ readonly duplicate: boolean }, DecisionError>;
@@ -141,6 +144,15 @@ export const pinnedGateRole = Effect.fn("SteeringDecisions.pinnedGateRole")(func
 });
 const encodeDecideJson = Schema.encodeSync(decideJson);
 const decodeDecideJson = Schema.decodeOption(decideJson);
+const decodeSendBack = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      action: Schema.Literal("send_back"),
+      decisionId: SteeringDecisionId,
+      rationale: Schema.String.check(Schema.isMaxLength(1000)),
+    }),
+  ),
+);
 const readReceipt = (json: string | null) =>
   json === null ? null : Option.getOrNull(decodeDecideJson(json));
 
@@ -336,6 +348,61 @@ const make = Effect.gen(function* () {
     return used !== undefined && used.decide_json === encodeDecideJson(command);
   });
 
+  const validateDecision = Effect.fn("SteeringDecisions.validateDecision")(
+    function* (command: SteeringDecide) {
+      const refuseThis = (reason: SteeringDecisionRefused["reason"]) =>
+        refuse(command.decisionId, reason);
+      const [row] = yield* readRow(command.decisionId);
+      if (row === undefined) return yield* refuseThis("not_found");
+      const card = decodeCardJson(row.card_json);
+      if (row.state !== "open") return yield* refuseThis("not_open");
+      const projectRoles = yield* resolveProjectRoles();
+      if (Option.isSome(projectRoles)) {
+        const roles = projectRoles.value;
+        const projectId = yield* approvalProject(roles, card, command.actor).pipe(
+          Effect.mapError(() => refuseThis("not_permitted")),
+        );
+        if (projectId === null) return yield* refuseThis("not_permitted");
+        let required = card.requiredRole;
+        if (!required && card.decisionId.startsWith("gate:")) {
+          const pinned = yield* pinnedGateRole(sql, projectId, card.decisionId);
+          if (pinned === undefined) return yield* refuseThis("stale_binding");
+          required = pinned;
+        }
+        if (!required && card.owner.startsWith("role:")) {
+          const role = card.owner.slice(5);
+          if (!isGateRole(role)) return yield* refuseThis("not_permitted");
+          required = role;
+        }
+        // The PM who asked for a waiver may withdraw it.
+        const withdrawal =
+          (card.decisionId.startsWith("waiver-v2:") || card.decisionId.startsWith("waiver-v3:")) &&
+          command.action === "reject" &&
+          command.actor === card.owner;
+        if (
+          required &&
+          !withdrawal &&
+          !(yield* hasGateRole(roles, projectId, command.actor, required).pipe(
+            Effect.orElseSucceed(() => false),
+          ))
+        )
+          return yield* refuseThis("not_permitted");
+      } else if (command.actor !== card.owner || card.owner.startsWith("role:")) {
+        return yield* refuseThis("not_permitted");
+      }
+      if (!card.permittedActions.includes(command.action)) {
+        return yield* refuseThis("action_not_permitted");
+      }
+      if (!command.rationale.trim()) return yield* refuseThis("rationale_required");
+      if (!sameBinding(command.seenBinding, card.binding) || !(yield* bindingCurrent(card))) {
+        return yield* refuseThis("stale_binding");
+      }
+      return card;
+    },
+    (effect, command) =>
+      effect.pipe(Effect.catchTags({ SqlError: storeError(command.decisionId) })),
+  );
+
   const decide: SteeringDecisions["Service"]["decide"] = Effect.fn("SteeringDecisions.decide")(
     function* (command) {
       const json = encodeDecideJson(command);
@@ -352,52 +419,7 @@ const make = Effect.gen(function* () {
               if (used.decide_json !== json) return yield* refuseThis("command_id_reused");
               return { duplicate: true };
             }
-            const [row] = yield* readRow(command.decisionId);
-            if (row === undefined) return yield* refuseThis("not_found");
-            const card = decodeCardJson(row.card_json);
-            if (row.state !== "open") return yield* refuseThis("not_open");
-            const projectRoles = yield* resolveProjectRoles();
-            if (Option.isSome(projectRoles)) {
-              const roles = projectRoles.value;
-              const projectId = yield* approvalProject(roles, card, command.actor).pipe(
-                Effect.mapError(() => refuseThis("not_permitted")),
-              );
-              if (projectId === null) return yield* refuseThis("not_permitted");
-              let required = card.requiredRole;
-              if (!required && card.decisionId.startsWith("gate:")) {
-                const pinned = yield* pinnedGateRole(sql, projectId, card.decisionId);
-                if (pinned === undefined) return yield* refuseThis("stale_binding");
-                required = pinned;
-              }
-              if (!required && card.owner.startsWith("role:")) {
-                const role = card.owner.slice(5);
-                if (!isGateRole(role)) return yield* refuseThis("not_permitted");
-                required = role;
-              }
-              // The PM who asked for a waiver may withdraw it.
-              const withdrawal =
-                (card.decisionId.startsWith("waiver-v2:") ||
-                  card.decisionId.startsWith("waiver-v3:")) &&
-                command.action === "reject" &&
-                command.actor === card.owner;
-              if (
-                required &&
-                !withdrawal &&
-                !(yield* hasGateRole(roles, projectId, command.actor, required).pipe(
-                  Effect.orElseSucceed(() => false),
-                ))
-              )
-                return yield* refuseThis("not_permitted");
-            } else if (command.actor !== card.owner || card.owner.startsWith("role:")) {
-              return yield* refuseThis("not_permitted");
-            }
-            if (!card.permittedActions.includes(command.action)) {
-              return yield* refuseThis("action_not_permitted");
-            }
-            if (!command.rationale.trim()) return yield* refuseThis("rationale_required");
-            if (!sameBinding(command.seenBinding, card.binding) || !(yield* bindingCurrent(card))) {
-              return yield* refuseThis("stale_binding");
-            }
+            const card = yield* validateDecision(command);
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
               UPDATE factory_steering_decisions
@@ -483,6 +505,10 @@ const make = Effect.gen(function* () {
     const card = decodeCardJson(row.card_json);
     const receipt = readReceipt(row.decide_json);
     const decide = matchesDecisionReceipt(card, row.action, receipt) ? receipt : null;
+    const correction =
+      row.action === "superseded" && row.decide_json
+        ? Option.getOrNull(decodeSendBack(row.decide_json))
+        : null;
     const isApprovalValid =
       row.state === "closed" &&
       row.action === "approve" &&
@@ -517,6 +543,7 @@ const make = Effect.gen(function* () {
       decidedBy: decide === null ? null : decide.actor,
       commandId: decide === null ? null : decide.commandId,
       approvalValid: isApprovalValid,
+      ...(correction?.decisionId === card.decisionId ? { sentBackNote: correction.rationale } : {}),
     } satisfies DecisionRecordView;
   });
 
@@ -570,6 +597,7 @@ const make = Effect.gen(function* () {
 
   return SteeringDecisions.of({
     open,
+    validateDecision,
     decide,
     isCommittedReplay,
     get,

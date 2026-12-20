@@ -1108,7 +1108,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       .element(screen.getByText("Expected usage instructions, got no output."))
       .toBeVisible();
     expect(screen.container.textContent).toContain("Project checks did not pass");
-    expect(screen.container.textContent).toContain("say what to fix in this request's chat");
+    expect(screen.container.textContent).toContain(
+      "Review the failed checks below before deciding what to do.",
+    );
     const failureReason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
     await userEvent.type(failureReason, "Show usage when no arguments are given.");
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeEnabled();

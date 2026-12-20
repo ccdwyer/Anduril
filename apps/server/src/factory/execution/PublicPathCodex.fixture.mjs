@@ -221,7 +221,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
           delete pkg.scripts.test;
           NodeFS.writeFileSync(file, JSON.stringify(pkg));
         }
-        if (input.ticketId) {
+        if (input.reviewCorrection?.note === "Add a second paragraph.") {
+          if (!original.includes(banner)) throw Error("The first build is missing");
+          NodeFS.appendFileSync(page, "<p>Weekly shopping</p>");
+        } else if (input.ticketId) {
           const ticketBanner =
             action?.[1] === "Show address"
               ? "<button onclick=\"this.nextElementSibling.textContent='Shipping address'\">Show address</button><p></p>"

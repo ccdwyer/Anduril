@@ -401,11 +401,10 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
             );
           }
           if (failed) {
-            const action =
-              "A check failed. Review the recorded observations, correct the candidate and rebuild.";
+            const observed = verdicts.find((v) => v.verdict === "fail")?.observedSummary.trim();
             return yield* finish(
               "failed",
-              [action, ...acceptance.blockingReasons].join(" ").slice(0, 1000),
+              (observed || "A check failed. Review the observations below.").slice(0, 1000),
             );
           }
           // A web pass says nothing about a mobile app the change touches; a waiver is not a check.

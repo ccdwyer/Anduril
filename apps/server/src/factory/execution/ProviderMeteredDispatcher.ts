@@ -1793,6 +1793,41 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               corr.intentRevision,
               hookOptions.templateResolver,
             );
+        const correction = Predicate.isObject(context.input)
+          ? context.input.reviewCorrection
+          : undefined;
+        let reviewedHead: string | undefined;
+        if (
+          Predicate.isObject(correction) &&
+          corr.prBranch?.includes(".restart-") &&
+          !corr.prBranch.startsWith("factory/feature-")
+        ) {
+          const source =
+            Option.isSome(ambientSql) && typeof correction.candidateId === "string"
+              ? yield* ambientSql.value<{ head_sha: string }>`
+            SELECT m.head_sha FROM factory_candidate_manifests m JOIN factory_steering_decisions d ON d.request_id=m.request_id
+            WHERE m.candidate_id=${correction.candidateId} AND m.correlation_id=${correlationId} AND m.base_sha=${corr.baseSha}
+            AND d.action='superseded' AND d.decide_json->>'action'='send_back' AND d.decide_json->>'$.correction.candidateId'=m.candidate_id
+          `.pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Could not read the correction receipt", { cause }),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new FactoryAuthoringError({
+                        reason: "store",
+                        message: "Cannot read the reviewed commit.",
+                      }),
+                  ),
+                )
+              : [];
+          if (!source[0] || source[0].head_sha !== correction.head)
+            return yield* new FactoryAuthoringError({
+              reason: "store",
+              message: "The reviewed commit changed. Refresh the review.",
+            });
+          reviewedHead = source[0].head_sha;
+        }
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
         const leasePort = hookOptions.leasePort ?? Option.getOrUndefined(ambientLeaseOpt);
@@ -2158,6 +2193,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     worktreeRoot,
                     correlationId,
                     baseRef,
+                    ...(reviewedHead ? { reviewedHead } : {}),
                     ...(preparedBranchName !== null ? { branchName: preparedBranchName } : {}),
                     ...(preparedBranchName?.startsWith("factory/feature-")
                       ? { sessionKey: preparedBranchName.slice(8) }
@@ -2483,6 +2519,17 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   launch.cost_usd ?? undefined,
                 );
               }
+              if (
+                reviewedHead &&
+                !prior &&
+                context.node.nodeId === context.definition.entryNodeId &&
+                (yield* runGit(checkout, ["rev-parse", "HEAD"]).pipe(
+                  Effect.mapError(() => leaseFailure("Cannot read the reviewed checkout.")),
+                )).stdout.trim() !== reviewedHead
+              )
+                return yield* leaseFailure(
+                  "The reviewed checkout moved. Refresh before requesting a fix.",
+                );
               const integrated = combinedHead;
               if (
                 integrated &&
@@ -2637,6 +2684,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   yield* worktreeCoordinator
                     .finalizeCandidate({
                       verifyBinding,
+                      ...(reviewedHead ? { reviewedHead } : {}),
                       worktreeRoot,
                       workspacePath,
                       correlationId,

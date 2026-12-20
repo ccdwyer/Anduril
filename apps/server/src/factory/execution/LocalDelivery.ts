@@ -109,7 +109,8 @@ export const deliverLocal = Effect.fn("LocalDelivery.deliver")(function* (
   // overlapping files left by the prior attempt, and the CAS cannot displace a concurrent claim.
   const claim =
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=${raw},local_delivery_issue=NULL
-    WHERE correlation_id=${id} AND status<>'merged' AND pr_number IS NULL AND pending_delivery IS NULL
+    WHERE correlation_id=${id} AND status NOT IN ('merged','superseded','cancelled') AND pr_number IS NULL AND pending_delivery IS NULL
+      AND interpreted_run_id=(SELECT run_id FROM factory_candidate_manifests WHERE candidate_id=${intent.candidateId})
       AND local_delivery IS ${pending} AND intent_revision=${intent.revision} AND base_sha=${intent.baseSha} RETURNING correlation_id`;
   if (!claim.length) return yield* refused(changed);
   // Take the SQLite writer lock before rereading approvals. The intent above must survive
