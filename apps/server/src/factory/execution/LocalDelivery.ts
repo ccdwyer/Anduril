@@ -3,13 +3,18 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FactoryRequestId } from "@t3tools/contracts";
+import {
+  FactoryRequestId,
+  CHAT_RELEASE_DECISION_SUFFIX,
+  nextIntakeRestartKey,
+} from "@t3tools/contracts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { ExecutionCorrelationRecord, ExecutionLedgerStore } from "./ExecutionLedgerStore.ts";
 import {
   createLocalUndo,
   localUndoPaths,
+  conflictingLocalTip,
   prepareLocalCheckout,
   undoBranchMoved,
   CheckoutRefusal,
@@ -22,6 +27,86 @@ import {
   type EligibilityCheckResult,
 } from "./GitHubPrDeliveryModel.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
+
+export const movedLocalBase = Effect.fn("LocalDelivery.movedBase")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  candidateId: string,
+) {
+  const rows = yield* sql<{
+    previousKey: string | null;
+    currentKey: string | null;
+    intake: string | null;
+    settled: number;
+    superseded: number;
+    repoPath: string;
+    baseBranch: string;
+    baseSha: string;
+    headSha: string;
+    workItemId: string | null;
+  }>`
+    SELECT c.repo_path AS repoPath, c.base_branch AS baseBranch, m.base_sha AS baseSha, m.head_sha AS headSha,
+      s.idempotency_key AS previousKey, w.idempotency_key AS currentKey, o.status AS intake,
+      c.status='superseded' AS superseded,
+      (SELECT action FROM factory_intake_settlements WHERE outbox_id=o.outbox_id ORDER BY revision DESC LIMIT 1) IS 'settle' AS settled,
+      CASE WHEN c.status='completed' AND s.status='completed' AND o.status='dispatched'
+        AND o.dispatched_run_id=s.run_id
+        AND w.source='manual' AND json_type(o.payload_json,'$.reviewCorrection') IS NULL AND j.status IN ('verified','project_checks_passed')
+        AND NOT EXISTS (SELECT 1 FROM factory_feature_runs f WHERE f.request_id=c.request_id AND f.retired=0)
+        AND EXISTS (SELECT 1 FROM factory_steering_decisions d WHERE d.request_id=c.request_id
+          AND d.decision_id='gate:'||m.run_id||${CHAT_RELEASE_DECISION_SUFFIX} AND d.action='approve' AND d.superseded_by IS NULL AND d.card_json->>'$.binding.headRevision'=m.head_sha
+          AND d.card_json->>'$.binding.build'=m.build_id)
+        THEN w.work_item_id END AS workItemId
+    FROM factory_candidate_manifests m JOIN factory_execution_correlations c ON c.correlation_id=m.correlation_id
+      AND c.interpreted_run_id=m.run_id AND m.base_sha=c.base_sha AND m.request_id=c.request_id
+    JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
+    LEFT JOIN factory_workflow_starter_runs s ON s.run_id=c.outer_run_id AND s.project_id=c.project_id
+    LEFT JOIN factory_work_items w ON w.request_id=c.request_id AND w.project_id=c.project_id
+      AND (c.status='superseded' OR w.idempotency_key=s.idempotency_key)
+    LEFT JOIN factory_intake_outbox o ON o.work_item_id=w.work_item_id AND o.project_id=w.project_id AND o.idempotency_key=w.idempotency_key
+    WHERE m.candidate_id=${candidateId} AND c.project_id=${projectId} AND c.repo IS NULL AND c.repo_path IS NOT NULL
+      AND c.base_branch IS NOT NULL AND c.local_delivery IS NULL AND c.pending_delivery IS NULL
+      AND c.pr_number IS NULL AND c.merge_commit_sha IS NULL
+      AND NOT EXISTS (SELECT 1 FROM factory_candidate_manifests n WHERE n.correlation_id=c.correlation_id
+        AND n.candidate_id<>m.candidate_id AND n.created_at_ms>=m.created_at_ms)`;
+  // Until dispatch, the correlation still points at the previous run but intake has advanced its key.
+  const row = rows.find(
+    (r) => !r.superseded || (r.previousKey && r.currentKey === nextIntakeRestartKey(r.previousKey)),
+  );
+  if (!row) return;
+  if (row.superseded) {
+    if (!row.intake) return;
+    const restartStatus = row.settled
+      ? ("settled" as const)
+      : row.intake === "failed"
+        ? ("start_failed" as const)
+        : ("queued" as const);
+    return { workItemId: null, title: null, restartStatus };
+  }
+  const binding = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
+  if (
+    !binding ||
+    binding.requiresConfirmation ||
+    binding.repo ||
+    binding.repoPath !== row.repoPath ||
+    binding.baseBranch !== row.baseBranch
+  )
+    return;
+  const tip = yield* Effect.promise(() => conflictingLocalTip(row).catch(() => undefined));
+  if (!tip) return;
+  const [added] = yield* sql<{ title: string }>`
+    SELECT w.redacted_summary AS title FROM factory_execution_correlations c
+    JOIN factory_work_items w ON w.project_id=c.project_id AND w.request_id=c.request_id
+    WHERE c.project_id=${projectId} AND c.status='merged' AND c.local_delivery IS NOT NULL
+      AND c.merge_commit_sha=${tip} AND c.base_branch=${row.baseBranch} LIMIT 1`;
+  const title = added?.title
+    .replace(/^\[[^\]]+\] /, "")
+    .split(": ", 1)[0]
+    ?.trim();
+  if (row.settled)
+    return { workItemId: null, title: title || null, restartStatus: "settled" as const };
+  return { workItemId: row.workItemId, title: title || null };
+});
 
 const refused = (message: string) =>
   new GitHubPrDeliveryError({ reason: "eligibility_failed", message });

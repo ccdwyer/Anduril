@@ -37,7 +37,7 @@ import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
 import { ProjectCheckResults } from "./ProjectCheckResults";
 import { BugfixProofPanel } from "./BugfixProofPanel";
-import { LocalDeliveryAction, LocalUndoAction } from "./LocalDeliveryAction";
+import { LocalDeliveryAction, LocalUndoAction, RebuildLocalChange } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
 import {
   addFactoryLocal,
@@ -536,7 +536,9 @@ export function CandidateReview({
     invalidLink ||
     (!repairing && remote.prHeadSha && remote.prHeadSha !== candidate.headSha) ||
     (remote.prBranch && remote.prBranch !== candidate.branchName);
+  const restartStatus = candidates.data?.movedBase?.restartStatus;
   const ready =
+    !restartStatus &&
     !readOnly &&
     !stale &&
     (verification?.status === "verified" ||
@@ -655,6 +657,13 @@ export function CandidateReview({
           !!run.repairReason ||
           (prNumber == null && !run.pendingDelivery))
       ? deliveryError.message
+      : null;
+  const movedBase =
+    localBuild && !merged && !run.localDelivery && approval
+      ? (candidates.data?.movedBase ??
+        (shownError?.includes("The project branch changed.")
+          ? { title: null, workItemId: undefined }
+          : null))
       : null;
   const technical =
     shownError &&
@@ -1070,7 +1079,15 @@ export function CandidateReview({
           </p>
         </div>
       ) : null}
-      {!merged && stoppedNotice ? (
+      {restartStatus ? (
+        <p role="status">
+          {restartStatus === "settled"
+            ? gt`This request is settled. Reopen it on the Board first.`
+            : restartStatus === "start_failed" || progress === "startFailed"
+              ? gt`The new build failed to start. Ask a project owner to try starting again on the Board.`
+              : gt`New build queued. Follow it on the Board.`}
+        </p>
+      ) : !merged && stoppedNotice ? (
         stoppedNotice
       ) : readOnly ? (
         unconfirmed
@@ -1096,7 +1113,7 @@ export function CandidateReview({
           {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
       ) : null}
-      {!readOnly && !merged && canVerifyAgain ? (
+      {!restartStatus && !readOnly && !merged && canVerifyAgain ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="compact"
@@ -1200,12 +1217,12 @@ export function CandidateReview({
           persisted={runs.data?.revert ?? null}
         />
       ) : null}
-      {(!landing && shownError) || run.localDeliveryIssue ? (
+      {!restartStatus && !movedBase && ((!landing && shownError) || run.localDeliveryIssue) ? (
         <p role="alert" className="wrap-anywhere text-destructive">
           {shownError ?? run.localDeliveryIssue}
         </p>
       ) : null}
-      {technical ? (
+      {!restartStatus && technical ? (
         <details>
           <summary>{gt`Error details`}</summary>
           <code className="wrap-anywhere">{technical}</code>
@@ -1224,7 +1241,18 @@ export function CandidateReview({
               onClick={publish}
             >{gt`Publish preview`}</Button>
           ) : null}
-          {localReady && run.baseBranch ? (
+          {movedBase ? (
+            <RebuildLocalChange
+              key={candidate.candidateId}
+              environmentId={environmentId}
+              projectId={projectId}
+              candidateId={candidate.candidateId}
+              workItemId={movedBase.workItemId}
+              canRestart={!!canDeliverFor("owner")}
+              title={movedBase.title}
+              refresh={refresh}
+            />
+          ) : localReady && run.baseBranch ? (
             <>
               {judgment?.confirmed && (
                 <p>
@@ -1334,6 +1362,7 @@ export function CandidateReview({
   const deliveryStep = () => {
     if (merged && !conflictingPr) return deliveredLabel;
     if (!ready) return null;
+    if (movedBase) return gt`This approval applies only to the earlier build.`;
     if (hold) return hold;
     if (localReady)
       return (

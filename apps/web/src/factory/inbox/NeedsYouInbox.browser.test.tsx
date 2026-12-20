@@ -319,15 +319,33 @@ it("names a blocked build in the board's words, and is empty only when every req
       },
     },
   };
+  const owners = waiting("owners", ProjectId.make("gamma"), t0 + 5, "alice");
+  const ids = ["one", "two", "three"];
+  const ownerGate = {
+    item: owners.item,
+    operation: {
+      ...owners.operation,
+      needsYou: { ...gate.operation.needsYou, deciderRole: "owner", deciders: ids },
+    },
+  };
   using _roster = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
     Effect.succeed({
-      members: ["dave", "zed"].map((actorId) => ({
-        actorId,
-        displayName: actorId === "dave" ? "Dave" : "Zed",
-        projectId: "gamma",
-        roles: ["gate_approver"],
-        updatedAtMs: t0,
-      })),
+      members: [
+        ...ids.map((actorId) => ({
+          actorId,
+          displayName: actorId,
+          projectId: "gamma",
+          roles: ["owner"],
+          updatedAtMs: t0,
+        })),
+        ...["dave", "zed"].map((actorId) => ({
+          actorId,
+          displayName: actorId === "dave" ? "Dave" : "Zed",
+          projectId: "gamma",
+          roles: ["gate_approver"],
+          updatedAtMs: t0,
+        })),
+      ],
     }),
   );
   const unknown = waiting("unknown", ProjectId.make("alpha"), t0 + 3, "amy");
@@ -352,7 +370,7 @@ it("names a blocked build in the board's words, and is empty only when every req
     },
   };
   const lists: Record<string, { item: unknown; operation: unknown }[]> = {
-    eve: [failed, android, gate, unknown, stopped],
+    eve: [failed, android, gate, unknown, stopped, ownerGate],
     fay: quiet(3, "few"),
     gil: quiet(201, "full"),
     hal: [],
@@ -400,6 +418,9 @@ it("names a blocked build in the board's words, and is empty only when every req
   await expect
     .poll(() => gateRow.element().textContent, { timeout: 10_000 })
     .toContain("Waiting on Gate approver: Dave, Zed");
+  await expect
+    .element(inboxes.nth(0).getByTestId("needs-you-owners").getByText("Any of 3 project owners"))
+    .toBeVisible();
   expect(gateRow.element().textContent).not.toMatch(/alice|gone/);
   await expect.element(gateRow.getByText("Approval requested")).toBeVisible();
   expect(gateRow.element().textContent).not.toContain("Status unavailable");

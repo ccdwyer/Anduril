@@ -16,6 +16,7 @@ import { FactoryIntentRevision, SteeringAuthorId, SteeringDecisionId } from "@t3
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { undoLocal, recoverLocalDeliveries } from "./LocalDelivery.ts";
 import {
+  conflictingLocalTip,
   createLocalUndo,
   localUndoPaths,
   applyLocalCheckout,
@@ -84,6 +85,9 @@ it("adds exactly the approved build and keeps unrelated edits", async () => {
   NodeFS.chmodSync(file(".git/hooks/post-merge"), 0o755);
   await applyLocalCheckout(target);
   expect(git("rev-parse", "main")).toBe(target.headSha);
+  expect(await conflictingLocalTip(target)).toBeUndefined();
+  git("commit", "--allow-empty", "-qm", "later");
+  expect(await conflictingLocalTip(target)).toBeUndefined();
   expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("new");
   expect(NodeFS.readFileSync(file("other"), "utf8")).toBe("keep");
   expect(NodeFS.existsSync(file("hook-ran"))).toBe(false);

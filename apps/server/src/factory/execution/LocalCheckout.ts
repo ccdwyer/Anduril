@@ -318,6 +318,20 @@ export async function localCheckoutFolder(repoPath: string, baseBranch: string) 
   return dir ? NodePath.basename(dir) : null;
 }
 
+export async function conflictingLocalTip({ repoPath, baseBranch, baseSha, headSha }: LocalTarget) {
+  const tip = (
+    await git(repoPath, ["rev-parse", "--verify", "--end-of-options", "refs/heads/" + baseBranch])
+  ).trim();
+  if (tip === baseSha || tip === headSha) return;
+  // Delivery can finish recording a change that is already on the branch.
+  try {
+    await git(repoPath, ["merge-base", "--is-ancestor", headSha, tip]);
+  } catch (error) {
+    if (missing(error)) return tip;
+    throw error;
+  }
+}
+
 export async function prepareLocalCheckout(target: LocalTarget, undo?: "new" | "pending") {
   const { repoPath, baseBranch, baseSha, headSha } = target;
   const root = await NodeFSP.realpath(repoPath);

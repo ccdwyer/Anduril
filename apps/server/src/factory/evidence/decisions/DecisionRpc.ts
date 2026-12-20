@@ -324,6 +324,21 @@ const makeRpc = Effect.gen(function* () {
       yield* port.getDecision(input.decisionId).pipe(Effect.mapError(mapPortError)),
     );
     if (!card) return;
+    if (card.sentBackNote) {
+      const roles = Option.getOrUndefined(yield* resolveProjectRoles());
+      const members = roles
+        ? yield* roles
+            .listProjectMembers(ProjectId.make(card.project))
+            .pipe(Effect.orElseSucceed(() => []))
+        : [];
+      const name = members.find((member) => member.actorId === card.decidedBy)?.displayName?.trim();
+      const who = name && name !== card.decidedBy ? name : "Another reviewer";
+      return yield* new FactoryDecisionError({
+        reason: "stale_binding",
+        decisionId: input.decisionId,
+        message: `${who} requested changes. A new version will be ready for review after it passes its checks.`,
+      });
+    }
     // Approving a card that binds a build approves that build, whatever the gate is called.
     const namedRelease = isChatReleaseDecisionId(card.decisionId);
     if (!namedRelease && card.build === null) {

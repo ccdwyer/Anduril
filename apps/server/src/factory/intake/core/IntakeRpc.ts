@@ -1,3 +1,4 @@
+import { movedLocalBase } from "../../execution/LocalDelivery.ts";
 import { boardComparisons, withComparisons } from "./BoardComparisons.ts";
 import {
   featureParentRecovery,
@@ -11,6 +12,7 @@ import { chatRequestAdmission } from "../ChatExecutionAccess.ts";
 import {
   AuthOrchestrationOperateScope,
   FactoryIntakeError,
+  nextIntakeRestartKey,
   FactoryProjectRole,
   type FactoryIntakeGetWorkItemInput,
   type FactoryIntakeGetWorkItemResult,
@@ -688,6 +690,14 @@ const make = Effect.gen(function* () {
     "IntakeRpc.restartWorkItem",
   )(function* (input, session) {
     yield* requireNonMcpSession(session);
+    if (
+      input.movedCandidateId &&
+      (input.feature || !session.scopes.includes(AuthOrchestrationOperateScope))
+    )
+      return yield* new FactoryIntakeError({
+        reason: "not_permitted",
+        message: "Project build access is required.",
+      });
     const principal = input.feature
       ? yield* requireProjectAccess(session, input.projectId, "submit_work")
       : yield* resolvePrincipalIfRolesActive(session);
@@ -803,7 +813,18 @@ const make = Effect.gen(function* () {
             );
           const runFailed =
             row.intake === "dispatched" && row.run === "failed" && row.runId !== null;
-          if (row.intake !== "failed" && !runFailed) {
+          const moved = input.movedCandidateId;
+          if (moved) {
+            const target = principal
+              ? yield* movedLocalBase(db, input.projectId, moved)
+              : undefined;
+            if (target?.restartStatus === "settled")
+              return yield* refuse("Reopen this request on the Board first.");
+            if (target?.workItemId !== input.workItemId)
+              return yield* refuse("This build changed. Refresh the review before trying again.");
+            yield* db`UPDATE factory_execution_correlations SET status='superseded',local_delivery_issue=NULL
+              WHERE outer_run_id=${row.runId} AND project_id=${input.projectId} AND request_id=${row.requestId}`;
+          } else if (row.intake !== "failed" && !runFailed) {
             return yield* refuse(
               "Only a build that failed to start, or whose run failed, can be started again.",
             );
@@ -815,9 +836,7 @@ const make = Effect.gen(function* () {
           }
           // The starter keeps a finished run under its key, so a new run needs a new key.
           const finished = row.run !== null && row.run !== "pending" && row.run !== "running";
-          const base = row.key.replace(/#restart-\d+$/, "");
-          const generation = Number(/#restart-(\d+)$/.exec(row.key)?.[1] ?? 0) + 1;
-          const key = finished ? `${base}#restart-${generation}` : row.key;
+          const key = finished ? nextIntakeRestartKey(row.key) : row.key;
           const nowMs = yield* Clock.currentTimeMillis;
           const [reset] = yield* db`
             UPDATE factory_intake_outbox
@@ -834,9 +853,11 @@ const make = Effect.gen(function* () {
             UPDATE factory_work_items
             SET idempotency_key=${key}, workflow_run_id=NULL, updated_at_ms=${nowMs}
             WHERE work_item_id=${input.workItemId} AND project_id=${input.projectId}`;
-          const summary = runFailed
-            ? `Started work item ${input.workItemId} again. Its run ${row.runId} had failed.`
-            : `Started work item ${input.workItemId} again. It had failed to start after ${row.attempts} attempts.`;
+          const summary = moved
+            ? "Requested a new build on the updated project."
+            : runFailed
+              ? `Started work item ${input.workItemId} again. Its run ${row.runId} had failed.`
+              : `Started work item ${input.workItemId} again. It had failed to start after ${row.attempts} attempts.`;
           yield* auditLog.value.append({
             actorId: principal?.actorId ?? SteeringAuthorId.make(session.subject),
             projectId: input.projectId,
@@ -850,7 +871,7 @@ const make = Effect.gen(function* () {
           });
           return {
             workItemId: input.workItemId,
-            restarted: runFailed ? ("run" as const) : ("start" as const),
+            restarted: moved || runFailed ? ("run" as const) : ("start" as const),
           };
         }),
       )

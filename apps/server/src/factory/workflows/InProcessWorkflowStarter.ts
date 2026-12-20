@@ -813,6 +813,9 @@ export const makeInProcessWorkflowStarterLayer = (
                   const restartAfterFailure =
                     !sameRun &&
                     (correcting ||
+                      (input.fromIntake &&
+                        existing.status === "superseded" &&
+                        /#restart-\d+$/.test(input.idempotencyKey)) ||
                       !!child ||
                       existing.status === "failed" ||
                       existing.status === "cancelled");

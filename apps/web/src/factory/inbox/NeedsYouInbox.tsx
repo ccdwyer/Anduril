@@ -24,7 +24,7 @@ import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
-import { memberName } from "../org/memberName";
+import { memberDisplayName, memberName } from "../org/memberName";
 import { requestCost } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
@@ -98,18 +98,36 @@ function Owner({
       : null,
   );
   const members = roster.error ? undefined : roster.data?.members;
+  const waiting = (label: string) => (
+    <span>
+      {gt`Waiting on`} {label}
+    </span>
+  );
   const named = (id: string) => {
     const member = members?.find((m) => m.projectId === projectId && m.actorId === id);
     return member ? memberName(member, gt) : undefined;
   };
   // A gate waits on its role; only people still in the project's roster are named.
   if (deciders && deciderRole) {
-    const names = deciders.flatMap((id) => named(id) ?? []);
+    const eligible =
+      members?.filter(
+        (m) => m.projectId === projectId && m.actorId && deciders.includes(m.actorId),
+      ) ?? [];
+    const names = [...new Set(eligible.flatMap((m) => memberDisplayName(m) ?? []))];
+    const count = eligible.length;
+    if (count > 1 && names.length !== count) {
+      return (
+        <span>
+          {deciderRole === "owner"
+            ? gt`Any of ${{ count }} project owners`
+            : gt`Any of ${{ count }} eligible reviewers`}
+        </span>
+      );
+    }
     const label = gateRoleLabel(deciderRole, gt);
-    return <span>{names.length ? `${label}: ${names.join(", ")}` : label}</span>;
+    return waiting(names.length ? `${label}: ${names.join(", ")}` : label);
   }
-  if (!actorId) return <span>{roleLabel(role, gt)}</span>;
-  return <span>{named(actorId) ?? actorId}</span>;
+  return waiting(actorId ? (named(actorId) ?? actorId) : roleLabel(role, gt));
 }
 
 /** M5-1: everything across projects that waits on a person, longest wait first. */
@@ -200,7 +218,6 @@ export function NeedsYouInbox({
                   )}
                   <p className="flex flex-wrap gap-x-3 text-muted-foreground">
                     <span>
-                      {gt`Waiting on`}{" "}
                       <Owner
                         environmentId={environmentId}
                         projectId={item.projectId}
