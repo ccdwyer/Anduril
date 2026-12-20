@@ -174,15 +174,19 @@ export function FactoryItemScreen({
   const { servers, rows } = useAtomValue(inboxAtom);
   const { environmentId, workItemId } = route.params;
   const registry = useContext(RegistryContext);
+  const server = servers.find((s) => s.environmentId === environmentId);
   const { row, note, setNote } = useOpenedItem(
     rows.find((r) => r.environmentId === environmentId && r.item.workItemId === workItemId),
+    !!server,
   );
-  const server = servers.find((s) => s.environmentId === environmentId);
   return (
     <Page title={gt`Review build`}>
-      {row ? (
+      {!server || (server.actor && row && server.actor !== row.actor) ? (
+        <Text accessibilityRole="alert">{gt`Access unavailable`}</Text>
+      ) : row ? (
         <FactoryReview
           row={row}
+          connected={!!server.actor}
           note={note}
           setNote={setNote}
           refresh={() => {
@@ -193,7 +197,7 @@ export function FactoryItemScreen({
         <Text accessibilityRole="alert">
           {server?.answer === "offline"
             ? gt`Offline`
-            : !server || typeof server.answer === "string"
+            : typeof server.answer === "string"
               ? gt`Status unavailable`
               : gt`This item is no longer waiting for you.`}
         </Text>

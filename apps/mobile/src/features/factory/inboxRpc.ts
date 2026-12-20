@@ -32,6 +32,7 @@ import { environmentSession, sessionHasScope } from "../../state/session";
 import {
   displayableProof,
   inboxAccess,
+  listStatus,
   personalWait,
   serverState,
   type Review,
@@ -95,14 +96,13 @@ const perServer = Atom.family((environmentId: EnvironmentId) =>
     if (typeof principal === "string") return principal;
     const target = list({ environmentId, input: query(principal) });
     const result = get(target);
-    if (!AsyncResult.isSuccess(result))
-      return serverState(true, AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null);
+    if (!AsyncResult.isSuccess(result)) return listStatus(result);
     if (!result.value.operations || result.value.operations.some((op) => op.needsYou === undefined))
       return "unknown";
     const rows = inboxRows(result.value).filter((r) =>
       personalWait(r.needsYou, principal, r.item.projectId),
     );
-    return { target, rows, more: result.value.workItems.length > PAGE };
+    return { target, rows, actor: principal.actorId, more: result.value.workItems.length > PAGE };
   }),
 );
 
@@ -110,9 +110,17 @@ export const inboxAtom = Atom.make((get) => {
   const servers = [...get(environmentPresentations.presentationsAtom)].flatMap(
     ([environmentId, server]) => {
       const answer = get(perServer(environmentId));
+      const principal = get(access(environmentId));
       return answer === "hidden"
         ? []
-        : [{ environmentId, label: server.entry.target.label, answer }];
+        : [
+            {
+              environmentId,
+              label: server.entry.target.label,
+              actor: typeof principal === "string" ? null : principal.actorId,
+              answer,
+            },
+          ];
     },
   );
   const rows = servers
@@ -121,6 +129,7 @@ export const inboxAtom = Atom.make((get) => {
         ? []
         : answer.rows.map((row) => ({
             ...row,
+            actor: answer.actor,
             environmentId,
             label,
             projectName:

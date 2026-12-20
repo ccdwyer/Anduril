@@ -20,7 +20,7 @@ import {
 } from "@t3tools/shared/factoryInbox";
 import * as Crypto from "expo-crypto";
 import { useGT } from "gt-react-native";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Image, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -30,7 +30,13 @@ import { usePreparedConnection, useEnvironmentSessionId } from "../../state/sess
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   displayableProof,
-  receiptStatus,
+  proofStatus,
+  reviewHeader,
+  reviewChanged,
+  submissionKey,
+  rememberSubmission,
+  resumeReview,
+  type Submission,
   matchesReceipt,
   decisionAttempt,
   reviewActions,
@@ -38,7 +44,12 @@ import {
 } from "./inboxModel";
 import { decisionReceipt, decide, proofImage, readReview } from "./inboxRpc";
 
-type ServerRow = Row & { environmentId: EnvironmentId; label: string; projectName: string };
+type ServerRow = Row & {
+  actor: Review["principal"]["actorId"];
+  environmentId: EnvironmentId;
+  label: string;
+  projectName: string;
+};
 
 function Proof({
   title,
@@ -49,7 +60,7 @@ function Proof({
   title: string;
   artifact: VerificationArtifact;
   environmentId: EnvironmentId;
-  onReady: () => void;
+  onReady: (ready: boolean) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -78,45 +89,73 @@ function Proof({
       className="h-80 w-full"
       accessible
       accessibilityLabel={gt`Proof ${{ id: title }}`}
-      onLoad={onReady}
-      onError={() => setUri(null)}
+      onLoad={() => onReady(true)}
+      onError={() => {
+        onReady(false);
+        setUri(null);
+      }}
     />
   );
 }
 
+function Submitted({ submission }: { submission: Submission }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  return (
+    <>
+      <Text accessibilityRole="alert" className="font-t3-bold text-lg">{gt`Review submitted`}</Text>
+      <Text>
+        {submission.input.action === "approve"
+          ? submission.local
+            ? gt`Approval lets a project approver add this build to your project.`
+            : gt`A project approver must deliver this build.`
+          : gt`Factory saved your note and stopped this build from being delivered.`}
+      </Text>
+      <Button label={gt`Back to list`} onPress={() => navigation.goBack()} />
+    </>
+  );
+}
+
 function Decision({
+  online,
+  previous,
   review,
   note,
   setNote,
   environmentId,
   refresh,
   replace,
+  checkStatus,
 }: {
+  online: boolean;
+  previous: Submission | undefined;
   review: Review;
   note: string;
   setNote: (value: string) => void;
   environmentId: EnvironmentId;
   refresh: () => void;
   replace: (next: Review | null) => void;
+  checkStatus: () => void;
 }) {
   const gt = useGT();
   const read = useAtomCommand(readReview, { reportFailure: false });
   const lookup = useAtomCommand(decisionReceipt, { reportFailure: false });
   const send = useAtomCommand(decide, { reportFailure: false });
   const allowed = useAtomValue(decide.permissionAtom(environmentId));
-  const [attempt] = useState(decisionAttempt);
-  const navigation = useNavigation();
-  const [submitted, setSubmitted] = useState<FactoryDecisionsDecideInput>();
+  const [attempt] = useState(() => decisionAttempt(previous?.input));
+  const [submitted, setSubmitted] = useState<FactoryDecisionsDecideInput | undefined>(
+    previous?.input,
+  );
   const [state, setState] = useState<"ready" | "checking" | "sent" | "unknown">("ready");
   const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set());
   const active = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A native confirmation can outlive the selected run or connection.
   useEffect(() => {
-    active.current = true;
+    active.current = online;
     return () => {
       active.current = false;
     };
-  }, []);
+  }, [online]);
   const actions = allowed ? reviewActions(review) : null;
   const { candidate, artifacts } = review;
   const report = review.report && checkReportedProof(review.report, artifacts.artifacts);
@@ -127,13 +166,13 @@ function Decision({
   );
   const ready = images.every((a) => loaded.has(a.artifactId));
   const approve = actions?.approve && ready;
-  const busy = state === "checking" || state === "sent";
+  const busy = !online || state === "checking" || state === "sent";
   const approval =
     review.row.operation?.deliveryTarget === "local"
       ? gt`Approval lets a project approver add this build to your project.`
       : gt`A project approver must deliver this build.`;
   const submit = async (action: "approve" | "reject") => {
-    if (!active.current || busy) return;
+    if (!active.current || busy || !note.trim()) return;
     setState("checking");
     let current: Review | null = null;
     const result = await attempt(
@@ -149,6 +188,10 @@ function Decision({
       () => CommandId.make("decide:" + Crypto.randomUUID()),
       async (input) => {
         if (!active.current) return false;
+        rememberSubmission(submissionKey(environmentId, review.principal.actorId, review.row), {
+          input,
+          local: review.row.operation?.deliveryTarget === "local",
+        });
         setSubmitted(input);
         const response = await send({ environmentId, input });
         const receipt =
@@ -164,19 +207,6 @@ function Decision({
     if (result === "ignored" || !active.current) return;
     if (result === "changed") replace(current);
     setState(result === "sent" ? "sent" : result === "changed" ? "ready" : "unknown");
-    refresh();
-  };
-  const checkStatus = async () => {
-    if (!submitted || busy) return;
-    setState("checking");
-    const result = await lookup({ environmentId, input: { decisionId: submitted.decisionId } });
-    if (!active.current) return;
-    const status =
-      result._tag === "Success"
-        ? receiptStatus(submitted, review.principal.actorId, result.value.decision)
-        : "unknown";
-    if (status === "changed") replace(null);
-    else setState(status);
     refresh();
   };
   const confirm = (action: "approve" | "reject") =>
@@ -237,7 +267,7 @@ function Decision({
                   title={c.title}
                   artifact={a}
                   environmentId={environmentId}
-                  onReady={() => setLoaded((old) => new Set(old).add(a.artifactId))}
+                  onReady={(ok) => setLoaded((old) => proofStatus(old, a.artifactId, ok))}
                 />
               ))}
           </View>
@@ -309,19 +339,10 @@ function Decision({
           ))}
         </View>
       )}
-      {state === "sent" ? (
-        <>
-          <Text
-            accessibilityRole="alert"
-            className="font-t3-bold text-lg"
-          >{gt`Review submitted`}</Text>
-          <Text>
-            {submitted?.action === "approve"
-              ? approval
-              : gt`Factory saved your note and stopped this build from being delivered.`}
-          </Text>
-          <Button label={gt`Back to list`} onPress={() => navigation.goBack()} />
-        </>
+      {state === "sent" && submitted ? (
+        <Submitted
+          submission={{ input: submitted, local: review.row.operation?.deliveryTarget === "local" }}
+        />
       ) : actions && (actions.approve || actions.reject) ? (
         <>
           {actions.approve && <Text>{approval}</Text>}
@@ -336,7 +357,7 @@ function Decision({
           {state === "unknown" && submitted && (
             <>
               <Text accessibilityRole="alert">{gt`Could not confirm the decision. Refresh to check its status before trying again.`}</Text>
-              <Button label={gt`Refresh`} onPress={() => void checkStatus()} />
+              <Button label={gt`Refresh`} disabled={busy} onPress={checkStatus} />
             </>
           )}
           {state === "unknown" && !submitted && (
@@ -378,42 +399,92 @@ function Decision({
 
 export function FactoryReview({
   row,
+  connected,
   refresh,
   note,
   setNote,
 }: {
   row: ServerRow;
+  connected: boolean;
   refresh: () => void;
   note: string;
   setNote: (value: string) => void;
 }) {
   const gt = useGT();
-  const { environmentId, item, operation } = row;
+  const { environmentId, actor } = row;
   const registry = useContext(RegistryContext);
   const prepared = usePreparedConnection(environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
-  const [review, setReview] = useState<Review | null | "failed">();
-  const [revision, setRevision] = useState(0);
-  const stop = deliveryStop(row, gt);
-
+  const session = useMemo(
+    () => (connected && sessionId ? { sessionId } : null),
+    [connected, sessionId],
+  );
+  const [view, setView] = useState<{
+    review?: Review | null;
+    status: "ready" | "failed" | "sent" | "unknown" | "changed";
+    saved?: Submission;
+    revision: number;
+    generation: number;
+    session?: { sessionId: string };
+  }>({ status: "ready", revision: 0, generation: 0 });
+  const { review, revision } = view;
+  const header = reviewHeader(row, review);
+  const { item, operation } = header;
+  const stop = deliveryStop(header, gt);
   const requestId = operation?.requestId ?? item.requestId;
-  const inspect = !!operation?.runId && !!requestId;
-  const [opened, setOpened] = useState(item);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read a fresh review when opening the item or reconnecting.
+  const inspect = !!row.operation?.runId && !!requestId;
+  const [opened, setOpened] = useState(row.item);
+  const retry = () => setOpened({ ...row.item });
+  const key = submissionKey(environmentId, actor, header);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconcile the previous command before reading a queue which may no longer contain it.
   useEffect(() => {
-    if (!inspect || !sessionId) return;
+    if (!inspect || !session) return;
     const controller = new AbortController();
-    void runAtomCommand(
-      registry,
-      readReview,
-      { environmentId, item: opened },
-      { signal: controller.signal, reportFailure: false },
-    ).then((result) => {
-      if (!controller.signal.aborted)
-        setReview(result._tag === "Success" ? result.value : "failed");
-    });
+    const options = { signal: controller.signal, reportFailure: false };
+    void resumeReview(
+      key,
+      actor,
+      async (input) => {
+        const result = await runAtomCommand(
+          registry,
+          decisionReceipt,
+          { environmentId, input: { decisionId: input.decisionId } },
+          options,
+        );
+        return result._tag === "Success" ? result.value.decision : null;
+      },
+      async () => {
+        const result = await runAtomCommand(
+          registry,
+          readReview,
+          { environmentId, item: opened },
+          options,
+        );
+        if (result._tag !== "Success") throw new Error("Review unavailable");
+        return result.value?.principal.actorId === actor ? result.value : null;
+      },
+    )
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setView((old) => {
+          const changed =
+            result.status === "changed" ||
+            (result.review !== undefined && reviewChanged(old.review, result.review));
+          return {
+            ...old,
+            ...result,
+            saved: result.saved,
+            session,
+            generation: old.generation + 1,
+            revision: old.revision + Number(changed),
+          };
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setView((old) => ({ ...old, status: "failed" }));
+      });
     return () => controller.abort();
-  }, [registry, environmentId, opened, inspect, sessionId]);
+  }, [registry, environmentId, actor, key, opened, inspect, session]);
   const open = async () => {
     if (prepared._tag !== "Some") return;
     const url = new URL("/workflows", prepared.value.httpBaseUrl);
@@ -430,7 +501,7 @@ export function FactoryReview({
         {row.label} · {row.projectName}
       </Text>
       <Text className="font-t3-bold text-xl">{item.redactedSummary}</Text>
-      <Text>{inboxTitle(row, gt)}</Text>
+      <Text>{inboxTitle(header, gt)}</Text>
       {stop && <Text>{stop.action}</Text>}
       {operation?.builderNote ? <Text>{operation.builderNote}</Text> : null}
       <Text>
@@ -441,30 +512,38 @@ export function FactoryReview({
         <Text accessibilityRole="alert">{gt`This item changed. Review it again before deciding.`}</Text>
       )}
       {inspect &&
-        (review === "failed" ? (
+        (view.status === "sent" && view.saved ? (
+          <Submitted submission={view.saved} />
+        ) : view.status === "failed" || view.status === "unknown" ? (
           <>
-            <Text>{gt`Status unavailable`}</Text>
-            <Button
-              label={gt`Retry`}
-              onPress={() => {
-                setReview(undefined);
-                setOpened({ ...item });
-              }}
-            />
+            <Text accessibilityRole="alert">
+              {view.status === "unknown"
+                ? gt`Could not confirm the decision. Refresh to check its status before trying again.`
+                : gt`Status unavailable`}
+            </Text>
+            <Button label={gt`Refresh`} disabled={!session} onPress={retry} />
           </>
         ) : review === null ? (
           <Text>{gt`This item is no longer waiting for you.`}</Text>
-        ) : review && sessionId ? (
+        ) : review ? (
           <Decision
-            key={JSON.stringify([sessionId, revision])}
-            note={note}
+            key={view.generation}
+            online={!!session && view.session === session}
+            checkStatus={retry}
+            previous={view.saved}
+            note={view.saved?.input.rationale ?? note}
             setNote={setNote}
             review={review}
             environmentId={environmentId}
             refresh={refresh}
             replace={(next) => {
-              setRevision((value) => value + 1);
-              setReview(next);
+              setView((old) => ({
+                ...old,
+                review: next,
+                revision: old.revision + 1,
+                generation: old.generation + 1,
+                saved: undefined,
+              }));
             }}
           />
         ) : (

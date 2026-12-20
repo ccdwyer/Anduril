@@ -7,6 +7,13 @@ import { comparisonFor, inboxRows } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
   decisionAttempt,
+  reviewHeader,
+  reviewChanged,
+  proofStatus,
+  listStatus,
+  submissionKey,
+  rememberSubmission,
+  resumeReview,
   matchesReceipt,
   knownServers,
   receiptStatus,
@@ -115,6 +122,129 @@ function review() {
 }
 
 describe("phone inbox", () => {
+  it("uses the entire refreshed row for the summary, warnings, builder note and spend", () => {
+    const r = review();
+    const row = {
+      ...r.row,
+      item: { ...r.row.item, redactedSummary: "New build" },
+      operation: { ...r.row.operation!, builderNote: "New evidence", spendUsd: 4 },
+    };
+    expect(reviewHeader(r.row, { ...r, row })).toBe(row);
+    expect(reviewHeader(r.row, undefined)).toBe(r.row);
+  });
+  it("flags replaced proof on reconnect and removes an image that failed after loading", () => {
+    const r = review();
+    const replacement = {
+      ...r,
+      artifacts: {
+        artifacts: r.artifacts.artifacts.map((a) => ({
+          ...a,
+          binding: { ...a.binding, contentSha256: "changed" },
+        })),
+      },
+    };
+    expect(reviewChanged(r, review())).toBe(false);
+    expect(reviewChanged(r, replacement)).toBe(true);
+    const loaded = proofStatus(new Set(), "image", true);
+    expect(loaded.has("image")).toBe(true);
+    expect(proofStatus(loaded, "image", false).has("image")).toBe(false);
+  });
+  it("never hides a failed list after successful identity, even on permission failures", () => {
+    for (const reason of ["not_permitted", "unimplemented"]) {
+      const failure = { _tag: "Failure" as const, cause: { reason } };
+      expect(serverState(true, failure.cause)).toBe("hidden");
+      expect(listStatus(failure)).toBe("unknown");
+    }
+  });
+  it("recovers the original receipt after losing the session between send and reply", async () => {
+    const r = review();
+    const actor = r.principal.actorId;
+    const key = submissionKey("phone", actor, r.row);
+    const reply = Promise.withResolvers<boolean>();
+    const sent = Promise.withResolvers<FactoryDecisionsDecideInput>();
+    const submit = decisionAttempt()(
+      r,
+      "approve",
+      "Checked",
+      async () => r,
+      () => CommandId.make("decide:reconnect"),
+      async (input) => {
+        rememberSubmission(key, { input, local: false });
+        sent.resolve(input);
+        return reply.promise;
+      },
+    );
+    const input = await sent.promise;
+    reply.resolve(false);
+    expect(await submit).toBe("unknown");
+    const read = vi.fn(async () => r);
+    const gate = r.decisions[0]!;
+    const confirmed = {
+      ...gate,
+      state: "closed" as const,
+      commandId: input.commandId,
+      action: input.action,
+      decidedBy: actor,
+    };
+    const restored = await resumeReview(key, actor, async () => confirmed, read);
+    expect(restored).toMatchObject({ status: "sent", saved: { input } });
+    expect(read).not.toHaveBeenCalled();
+    const open = await resumeReview(key, actor, async () => gate, read);
+    expect(open.status).toBe("ready");
+    const send = vi.fn(async (_: FactoryDecisionsDecideInput) => true);
+    await decisionAttempt(open.saved?.input)(
+      r,
+      "approve",
+      "Checked",
+      read,
+      () => {
+        throw new Error("minted a second ID");
+      },
+      send,
+    );
+    expect(send.mock.calls[0]?.[0]).toBe(input);
+    expect(submissionKey("other", actor, r.row)).not.toBe(key);
+    expect(submissionKey("phone", "other", r.row)).not.toBe(key);
+    expect(
+      (await resumeReview(key, actor, async () => ({ ...confirmed, build: null }), read)).status,
+    ).toBe("changed");
+  });
+  it("rereads a changed receipt and never reports a failed read as no item", async () => {
+    const r = review(),
+      actor = r.principal.actorId,
+      key = submissionKey("manual", actor, r.row);
+    await decisionAttempt()(
+      r,
+      "approve",
+      "Checked",
+      async () => r,
+      () => CommandId.make("decide:manual"),
+      async (input) => {
+        rememberSubmission(key, { input, local: false });
+        return false;
+      },
+    );
+    const gate = { ...r.decisions[0]!, headRevision: "replacement" };
+    const updated = { ...r, decisions: [gate] };
+    await expect(
+      resumeReview(
+        key,
+        actor,
+        async () => gate,
+        async () => {
+          throw new Error("could not check");
+        },
+      ),
+    ).rejects.toThrow("could not check");
+    expect(
+      await resumeReview(
+        key,
+        actor,
+        async () => gate,
+        async () => updated,
+      ),
+    ).toEqual({ status: "changed", review: updated });
+  });
   it("shows an offline server on Home only after Factory access and forgets revoked access", () => {
     const states = new Map<string, string | Review["principal"]>([
       ["server", "offline"],

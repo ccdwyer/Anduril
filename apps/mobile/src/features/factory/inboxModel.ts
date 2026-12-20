@@ -232,10 +232,9 @@ export function receiptStatus(
   return decision ? "changed" : "unknown";
 }
 
-export function decisionAttempt() {
+export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
   let busy = false;
   let done = false;
-  let previous: FactoryDecisionsDecideInput | undefined;
   return async (
     opened: Review,
     action: "approve" | "reject",
@@ -274,4 +273,67 @@ export function decisionAttempt() {
       busy = false;
     }
   };
+}
+
+export function reviewHeader(opened: Row, current: Review | null | undefined) {
+  return current?.row ?? opened;
+}
+
+export function listStatus(result: { readonly _tag: "Failure" | "Initial" }) {
+  return result._tag === "Failure" ? "unknown" : "loading";
+}
+
+export function proofStatus(loaded: ReadonlySet<string>, id: string, ready: boolean) {
+  const next = new Set(loaded);
+  if (ready) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
+export function reviewChanged(previous: Review | null | undefined, next: Review | null) {
+  return !!previous && (!next || reviewKey(previous) !== reviewKey(next));
+}
+
+export interface Submission {
+  input: FactoryDecisionsDecideInput;
+  local: boolean;
+}
+
+export function submissionKey(environmentId: string, actor: string, row: Row) {
+  return JSON.stringify([
+    environmentId,
+    actor,
+    row.item.projectId,
+    row.item.workItemId,
+    row.item.requestId,
+    row.operation?.runId,
+  ]);
+}
+
+// Keep only the bound command, never the proof or the review, across screen lifetimes.
+const submissions = new Map<string, Submission>();
+
+export function rememberSubmission(key: string, submission: Submission) {
+  submissions.set(key, submission);
+}
+
+export async function resumeReview(
+  key: string,
+  actor: ProjectPrincipal["actorId"],
+  lookup: (input: FactoryDecisionsDecideInput) => Promise<DecisionRecordView | null>,
+  read: () => Promise<Review | null>,
+) {
+  const saved = submissions.get(key);
+  if (saved) {
+    const status = receiptStatus(saved.input, actor, await lookup(saved.input));
+    if (status === "sent" || status === "unknown") return { status, saved } as const;
+    const review = await read();
+    const gate = review && reviewActions(review)?.decision;
+    if (status === "changed" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
+      if (submissions.get(key) === saved) submissions.delete(key);
+      return { status: "changed", review } as const;
+    }
+    return { status: "ready", review, saved } as const;
+  }
+  return { status: "ready", review: await read() } as const;
 }

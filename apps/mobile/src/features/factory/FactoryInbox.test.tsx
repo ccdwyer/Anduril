@@ -38,3 +38,32 @@ it("keeps the opened build and note when polling updates a row, then removes it 
     act(() => root.unmount());
   }
 });
+
+it("retains the opened review offline but drops the row and draft when access is revoked", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Screen({ access }: { access: "online" | "offline" | "hidden" }) {
+    const { row, note, setNote } = useOpenedItem(
+      access === "online" ? "proof" : undefined,
+      access !== "hidden",
+    );
+    return (
+      <button onClick={() => setNote("draft")}>
+        {row}
+        {note}
+      </button>
+    );
+  }
+  try {
+    act(() => root.render(<Screen access="online" />));
+    act(() => container.querySelector("button")!.click());
+    act(() => root.render(<Screen access="offline" />));
+    expect(container.textContent).toBe("proofdraft");
+    act(() => root.render(<Screen access="hidden" />));
+    expect(container.textContent).toBe("");
+    act(() => root.render(<Screen access="offline" />));
+    expect(container.textContent).toBe("");
+  } finally {
+    act(() => root.unmount());
+  }
+});
