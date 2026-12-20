@@ -22,6 +22,7 @@ describe("WorkflowCompositionMigrations", () => {
           [1, "FactoryWorkflowComposition"],
           [2, "FactoryWorkflowDurability"],
           [3, "FactoryWorkflowAdmissionDigest"],
+          [4, "StarterByKey"],
         ]);
         assert.isFalse(yield* hasPendingWorkflowCompositionMigrations());
 

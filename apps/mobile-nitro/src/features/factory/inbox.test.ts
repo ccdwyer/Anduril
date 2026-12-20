@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { inboxRows, requestStatus } from "./inbox.ts";
+import { inboxRows, requestStatus, requestWork } from "./inbox.ts";
 
 const item = (id: string, overrides: Partial<FactoryWorkItem> = {}) =>
   ({
@@ -38,6 +38,16 @@ const result = (
 ): FactoryIntakeListWorkItemsResult => ({ workItems: items, operations });
 
 describe("factory inbox", () => {
+  it("shows the same request when a server ignores the detail filter", () => {
+    const target = operation("b");
+    const unrelated = { ...item("a"), factoryUpdateRequired: "" };
+    const full = result([unrelated, item("b")], [operation("a"), target]);
+    const scoped = result([item("b")], [target]);
+    const source = { ...item("b", { requestId: null }), factoryUpdateRequired: "" };
+    expect(requestWork(result([source], [target]), target.requestId!).update).toBe(true);
+    expect(requestWork(full, target.requestId!)).toEqual({ operation: target, update: false });
+    expect(requestWork(scoped, target.requestId!)).toEqual(requestWork(full, target.requestId!));
+  });
   it("keeps a future operation out of Finished and leaves the other request alone", () => {
     const future = {
       ...operation("a", { run: "completed", pendingApprovals: 1 }),

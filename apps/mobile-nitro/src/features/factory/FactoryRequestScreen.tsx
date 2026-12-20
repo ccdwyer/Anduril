@@ -38,7 +38,7 @@ import { decisionCardText, type MemberNames } from "./decisionCardText.ts";
 import { readFactoryAccess, workStatusNotice } from "./factoryAccess.ts";
 import { IdeationCard } from "./IdeationCard.tsx";
 import { requestStatusText } from "./FactoryInboxScreen.tsx";
-import { requestStatus } from "./inbox.ts";
+import { requestStatus, requestWork } from "./inbox.ts";
 
 const isUnbound = Schema.is(FactoryDecisionUnboundError);
 
@@ -212,7 +212,7 @@ export function FactoryRequestScreen() {
   );
   const work = factoryWork.listWorkItems({
     environmentId,
-    input: { projectId, includeOperations: true },
+    input: { projectId, requestId, includeOperations: true },
   });
   const workResult = useAtomValue(work);
   const refreshWork = useAtomRefresh(work);
@@ -268,15 +268,14 @@ export function FactoryRequestScreen() {
       </View>
     );
   }
-  const operation = AsyncResult.getOrElse(workResult, () => null)?.operations?.find(
-    (candidate) => candidate.requestId === requestId,
+  const { operation, update: workUpdate } = requestWork(
+    AsyncResult.getOrElse(workResult, () => null),
+    requestId,
   );
   const update =
-    needsUpdate(operation) ||
+    workUpdate ||
     needsUpdate(decisionsResult.value) ||
-    (access.kind === "member" && needsUpdate(access.principal)) ||
-    (workResult._tag === "Success" &&
-      workResult.value.workItems.some((item) => item.requestId === requestId && needsUpdate(item)));
+    (access.kind === "member" && needsUpdate(access.principal));
   const location = !update && remoteProofText(operation?.buildNotice, t);
   const settled = !update && operation?.intake === "settled";
   const viewer =

@@ -5,11 +5,13 @@ import {
   type FactoryIntakeTriggerPollNowInput,
   type FactoryRequestId,
   type FactoryWorkflowsCancelNodeInput,
+  PositiveInt,
   type ProjectId,
 } from "@t3tools/contracts";
+import { PAGE } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useContext } from "react";
+import { useContext, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
@@ -58,15 +60,29 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
     requestId,
     principal?.actorId,
   ]);
+  const [projectLimit, setProjectLimit] = useState(0);
   const workItemsQuery = useEnvironmentQuery(
     canRead
       ? factoryIntakeEnvironment.listWorkItems({
           environmentId,
-          input: { projectId, includeOperations: true, controlsFor: principal?.actorId },
+          input: { projectId, requestId, includeOperations: true, controlsFor: principal?.actorId },
         })
       : null,
   );
 
+  const history = useEnvironmentQuery(
+    canRead && projectLimit > 0
+      ? factoryIntakeEnvironment.listWorkItems({
+          environmentId,
+          input: {
+            projectId,
+            includeOperations: true,
+            controlsFor: principal?.actorId,
+            limit: PositiveInt.make(projectLimit + 1),
+          },
+        })
+      : null,
+  );
   useRefetchOnRequestActivity(environmentId, requestId, workItemsQuery.refresh);
 
   const cursorsQuery = useEnvironmentQuery(
@@ -102,14 +118,24 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
     : (pilotWorkflowsQuery.data?.workflows ?? []);
 
   // A duplicate submission refreshes the queue timestamp even for a superseded run.
-  const tickets = projectTickets(workItemsQuery.data ?? { workItems: [] }, projectId);
+  const tickets = projectTickets(workItemsQuery.data ?? { workItems: [] }, projectId).filter(
+    ({ item, operation }) => (item.requestId ?? operation?.requestId) === requestId,
+  );
+  const historyControls = history.data?.controls;
+  const historyUnavailable =
+    history.error ||
+    (historyControls &&
+      (historyControls.actorId !== principal?.actorId || historyControls.projectId !== projectId));
+  const loadingHistory = projectLimit > 0 && !history.data && !historyUnavailable;
+  const visible = projectLimit
+    ? projectTickets(history.data ?? { workItems: [] }, projectId).slice(0, projectLimit)
+    : tickets;
   const loadingQueue =
     canRead &&
     !intakeUnavailable &&
     (workItemsQuery.data === null || (workItemsQuery.isPending && tickets.length === 0));
   const [linked, competing] = tickets.filter(
     ({ item, operation }) =>
-      item.requestId === requestId &&
       (item.workflowRunId !== null ||
         operation?.runId != null ||
         operation?.budgetHoldRunId != null) &&
@@ -138,6 +164,7 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
 
   const refreshC2 = () => {
     workItemsQuery.refresh();
+    if (projectLimit) history.refresh();
     cursorsQuery.refresh();
     compositionTreeQuery.refresh();
     if (pilotWorkflowsQuery.error) pilotWorkflowsQuery.refresh();
@@ -167,7 +194,7 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
       aria-label={gt`Intake queue and workflow composition panels`}
       className="mb-2 space-y-2"
     >
-      {(intakeUnavailable || treeUnavailable) && (
+      {(intakeUnavailable || treeUnavailable || historyUnavailable) && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
           {gt`Could not verify this project’s history. Try again.`}
           <Button
@@ -181,15 +208,34 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
           >{gt`Refresh`}</Button>
         </div>
       )}
-      {loadingQueue && <p role="status" className="text-xs">{gt`Loading history…`}</p>}
+      {(loadingQueue || loadingHistory) && (
+        <p role="status" className="text-xs">{gt`Loading history…`}</p>
+      )}
       {canRead && !intakeUnavailable && !loadingQueue && (
+        <div className="flex gap-1">
+          <Button
+            size="compact"
+            variant={projectLimit ? "outline" : "default"}
+            aria-pressed={!projectLimit}
+            onClick={() => setProjectLimit(0)}
+          >{gt`Request`}</Button>
+          <Button
+            size="compact"
+            variant={projectLimit ? "default" : "outline"}
+            aria-pressed={!!projectLimit}
+            onClick={() => setProjectLimit(projectLimit || PAGE)}
+          >{gt`Project`}</Button>
+        </div>
+      )}
+      {canRead && !intakeUnavailable && !loadingQueue && !loadingHistory && !historyUnavailable && (
         <WorkItemQueuePanel
+          requestOnly={!projectLimit}
           reviewRequestId={requestId}
-          key={`queue:${actorKey}`}
+          key={`queue:${actorKey}:${!!projectLimit}`}
           projectId={projectId}
           serverOffsetMs={toServerClock(environmentId, 0)}
-          workItems={tickets.map(({ item }) => item)}
-          operations={tickets.flatMap(({ operation }) => (operation ? [operation] : []))}
+          workItems={visible.map(({ item }) => item)}
+          operations={visible.flatMap(({ operation }) => (operation ? [operation] : []))}
           cursors={cursors}
           workers={{
             health,
@@ -206,6 +252,17 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
             : {})}
         />
       )}
+      {canRead &&
+        !intakeUnavailable &&
+        projectLimit > 0 &&
+        !historyUnavailable &&
+        (history.data?.workItems.length ?? 0) > projectLimit && (
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={() => setProjectLimit(projectLimit + PAGE)}
+          >{gt`Load older tickets`}</Button>
+        )}
 
       <ChatIntake {...props} refreshQueue={refreshC2} />
 

@@ -13,15 +13,20 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:factory:inbox-changes",
   tag: FACTORY_INBOX_WS_METHODS.subscribeChanges,
-  idleTtlMs: 0,
+  // Keep the same tick stream through brief remounts while the workspace opens.
+  idleTtlMs: 1_000,
 });
 
 export const refreshOnFactoryChange = ({ environmentId }: { environmentId: EnvironmentId }) =>
   changes({ environmentId, input: {} });
 
-export const createWorkItemsQuery = (label: string) =>
+export const createWorkItemsQuery = (
+  label: string,
+  lifetime?: { idleTtlMs: number; staleTimeMs: number },
+) =>
   createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label,
+    ...lifetime,
     tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
     refreshIntervalMs: 10_000,
     refreshTrigger: refreshOnFactoryChange,

@@ -2337,10 +2337,10 @@ describe("Factory operations board", () => {
       state.queued = null;
     });
     const inspect = vi.fn();
-    const view = (actor: string) => (
+    const view = (actor: string, projectId = alpha) => (
       <OperationsBoard
         environmentId={env}
-        projectId={alpha}
+        projectId={projectId}
         actorId={SteeringAuthorId.make(actor)}
         onInspect={inspect}
         onOpenChat={vi.fn()}
@@ -2348,6 +2348,15 @@ describe("Factory operations board", () => {
     );
     await using screen = await render(view("operator"));
     const operatorBoard = state.atom;
+    await screen.rerender(view("operator", ProjectId.make("beta")));
+    expect(state.atom).not.toBe(operatorBoard);
+    expect(state.query).toHaveBeenLastCalledWith({
+      environmentId: env,
+      input: expect.objectContaining({ projectId: "beta" }),
+    });
+    await screen.rerender(view("operator"));
+    expect(state.atom).toBe(operatorBoard);
+    await screen.rerender(<></>);
     await screen.rerender(view("operator"));
     expect(state.atom).toBe(operatorBoard);
     await userEvent.click(screen.getByRole("button", { name: "All projects" }));

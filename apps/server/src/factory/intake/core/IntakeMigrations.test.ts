@@ -24,6 +24,7 @@ it.effect("runs all intake migrations cleanly and stays idempotent under query_o
       [9, "SettlementEndedDeferral"],
       [10, "WorkItemTicketKind"],
       [11, "WorkItemKindOverride"],
+      [12, "WorkItemsByRequest"],
     ]);
     assert.isFalse(yield* hasPendingIntakeMigrations());
 
@@ -128,7 +129,8 @@ it.effect("keeps a bug marker written before owners could also say not a bug", (
     const sql = yield* SqlClient.SqlClient;
     yield* runIntakeMigrations();
     // Put the table back as migration 10 left it, with a marked bug in it.
-    yield* sql`DELETE FROM factory_intake_sql_migrations WHERE migration_id = 11`;
+    yield* sql`DROP INDEX factory_work_items_by_request`;
+    yield* sql`DELETE FROM factory_intake_sql_migrations WHERE migration_id >= 11`;
     yield* sql`ALTER TABLE factory_work_items DROP COLUMN ticket_kind`;
     yield* sql`ALTER TABLE factory_work_items
       ADD COLUMN ticket_kind TEXT CHECK (ticket_kind IS NULL OR ticket_kind = 'bug')`;
@@ -144,7 +146,10 @@ it.effect("keeps a bug marker written before owners could also say not a bug", (
     yield* insert("wi:auto", null);
     assert.isTrue(Exit.isFailure(yield* Effect.exit(insert("wi:early", "not_bug"))));
 
-    assert.deepStrictEqual(yield* runIntakeMigrations(), [[11, "WorkItemKindOverride"]]);
+    assert.deepStrictEqual(yield* runIntakeMigrations(), [
+      [11, "WorkItemKindOverride"],
+      [12, "WorkItemsByRequest"],
+    ]);
     yield* insert("wi:not-bug", "not_bug");
     assert.isTrue(Exit.isFailure(yield* Effect.exit(insert("wi:other", "feature"))));
     const rows = yield* sql<{ id: string; kind: string | null }>`

@@ -322,7 +322,12 @@ it.for([
     expect(actions).toBe(expected + 1);
     expect(state.listWorkItems).toHaveBeenLastCalledWith({
       environmentId: chat.environmentId,
-      input: { projectId: chat.projectId, includeOperations: true, controlsFor: "alice" },
+      input: {
+        projectId: chat.projectId,
+        requestId,
+        includeOperations: true,
+        controlsFor: "alice",
+      },
     });
     expect(state.submit).toHaveBeenCalledTimes(1);
     expect(state.submit.mock.calls[0]?.[2]).toEqual({

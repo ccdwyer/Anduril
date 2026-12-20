@@ -40,6 +40,7 @@ type Translate = ReturnType<typeof useGT>;
 export interface WorkItemQueuePanelProps {
   readonly projectId: ProjectId;
   readonly reviewRequestId?: string;
+  readonly requestOnly?: boolean;
   readonly serverOffsetMs?: number;
   readonly workItems: ReadonlyArray<FactoryWorkItem>;
   readonly operations?: ReadonlyArray<FactoryWorkItemOperation>;
@@ -468,7 +469,8 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
       dispatchRun: ticket.item.workflowRunId ?? budgetStarterId(ticket),
       guidance:
         stoppedRunGuidance(ticket, gt) ??
-        (ticket.item.requestId === props.reviewRequestId
+        ((ticket.item.requestId ?? ticket.operation?.requestId) === props.reviewRequestId &&
+        props.reviewRequestId !== undefined
           ? chatProgress(ticket, gt)
           : runProgress(ticket, gt)),
     }));
@@ -556,9 +558,15 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
 
       {visibleItems.length === 0 ? (
         <p data-testid="work-item-empty" className="text-2xs text-muted-foreground">
-          {onlyUnlinked
-            ? gt`No unlinked items match. Clear the no-run filter to see linked runs.`
-            : gt`No intake work items to display.`}
+          {onlyUnlinked ? (
+            gt`No unlinked items match. Clear the no-run filter to see linked runs.`
+          ) : props.requestOnly ? (
+            <>
+              {gt`Request`} · {gt`No tickets yet`}
+            </>
+          ) : (
+            gt`No intake work items to display.`
+          )}
         </p>
       ) : (
         <ul className="space-y-2" data-testid="work-item-list">

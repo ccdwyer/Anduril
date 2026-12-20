@@ -413,7 +413,7 @@ it("keeps rebuild available during a successful board poll and blocks it after a
   const runId = FactoryRunId.make("combined");
   const board = factoryIntakeEnvironment.listWorkItems({
     environmentId,
-    input: { projectId, includeOperations: true },
+    input: { projectId, requestId, includeOperations: true },
   });
   const success = AsyncResult.success({
     ...data,

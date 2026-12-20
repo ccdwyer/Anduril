@@ -1812,6 +1812,29 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
   const listWorkItems: IntakeStorePort["Service"]["listWorkItems"] = Effect.fn(
     "IntakeStore.listWorkItems",
   )(function* (filter) {
+    const requestId = filter?.requestId;
+    const hasStarter =
+      requestId !== undefined &&
+      (yield* sql`SELECT 1 FROM sqlite_schema
+      WHERE type='table' AND name='factory_workflow_starter_runs'`.pipe(
+        Effect.mapError(mapStoreError("Check intake starter table")),
+      )).length > 0;
+    // Source tickets use their starter run as the request. UNION ALL keeps both
+    // lookups indexed instead of scanning the project in update order.
+    const items =
+      requestId === undefined
+        ? sql`factory_work_items`
+        : sql`(
+      SELECT * FROM factory_work_items WHERE request_id=${requestId}
+      ${
+        hasStarter
+          ? sql`UNION ALL
+        SELECT w.* FROM factory_workflow_starter_runs s
+        JOIN factory_work_items w ON w.idempotency_key=s.idempotency_key AND w.project_id=s.project_id
+        WHERE s.run_id=${requestId} AND w.request_id IS NULL`
+          : sql``
+      }
+    ) AS factory_work_items`;
     // Rank text matches before the page boundary. The client also searches translated statuses and names.
     const terms = filter?.historySearch?.toLowerCase().match(/\S+/g);
     const rows = yield* sql<WorkItemRow>`
@@ -1821,7 +1844,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
         occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind,
         ${originalActor}
-      FROM factory_work_items
+      FROM ${items}
       WHERE ${sql.and([
         ...projectFilters(filter),
         ...(filter?.source === undefined ? [] : [sql`source = ${filter.source}`]),

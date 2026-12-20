@@ -415,6 +415,7 @@ export type FactoryWorkItemOperation = typeof FactoryWorkItemOperation.Type;
 export const MAX_HISTORY_SEARCH_LENGTH = 200;
 
 export const FactoryIntakeListWorkItemsInput = Schema.Struct({
+  requestId: Schema.optional(FactoryRequestId),
   includeOperations: Schema.optional(Schema.Boolean),
   controlsFor: Schema.optional(SteeringAuthorId),
   /** Opt into the oldest-first inbox across this actor's readable projects. */

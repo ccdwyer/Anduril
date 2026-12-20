@@ -30,6 +30,7 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_builder_reports`;
       yield* sql`DROP TABLE factory_check_comparisons`;
       yield* sql`DROP TABLE factory_second_reviews`;
+      yield* sql`DROP INDEX factory_execution_correlations_by_outer_run`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=34`;
       yield* sql`INSERT INTO factory_execution_correlations
         (correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms)
@@ -50,6 +51,7 @@ describe("ExecutionMigrations", () => {
         [35, "SecondReviews"],
         [36, "CheckComparisons"],
         [37, "BuilderChoices"],
+        [38, "ExecutionByOuterRun"],
       ]);
       assert.deepEqual(yield* rows, before);
       assert.isEmpty(yield* sql`SELECT * FROM factory_project_admissions`);
@@ -59,11 +61,13 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_builder_reports`;
       yield* sql`DROP TABLE factory_check_comparisons`;
       yield* sql`DROP TABLE factory_second_reviews`;
+      yield* sql`DROP INDEX factory_execution_correlations_by_outer_run`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=35`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), [
         [35, "SecondReviews"],
         [36, "CheckComparisons"],
         [37, "BuilderChoices"],
+        [38, "ExecutionByOuterRun"],
       ]);
       assert.deepEqual(yield* sql`SELECT decision_id FROM factory_project_judgments`, [
         { decision_id: "decision" },
@@ -73,10 +77,12 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_builder_choices`;
       yield* sql`DROP TABLE factory_builder_reports`;
       yield* sql`DROP TABLE factory_check_comparisons`;
+      yield* sql`DROP INDEX factory_execution_correlations_by_outer_run`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=36`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), [
         [36, "CheckComparisons"],
         [37, "BuilderChoices"],
+        [38, "ExecutionByOuterRun"],
       ]);
       assert.isEmpty(yield* sql`SELECT * FROM factory_check_comparisons`);
       assert.deepEqual(yield* sql`SELECT text FROM factory_second_reviews`, [{ text: "review" }]);
@@ -97,6 +103,7 @@ describe("ExecutionMigrations", () => {
       yield* sql`DROP TABLE factory_check_comparisons`;
       yield* sql`DROP TABLE factory_second_reviews`;
       yield* sql`DROP TABLE factory_project_checks`;
+      yield* sql`DROP INDEX factory_execution_correlations_by_outer_run`;
       yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=33`;
       assert.deepEqual(yield* runFactoryExecutionMigrations(), [
         [33, "ProjectChecks"],
@@ -104,6 +111,7 @@ describe("ExecutionMigrations", () => {
         [35, "SecondReviews"],
         [36, "CheckComparisons"],
         [37, "BuilderChoices"],
+        [38, "ExecutionByOuterRun"],
       ]);
       assert.deepEqual(yield* sql`SELECT * FROM factory_project_checks`, []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -167,6 +175,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_model_prices`;
           yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
           yield* sql`DROP TABLE factory_builds_switches`;
+          yield* sql`DROP INDEX factory_execution_correlations_by_outer_run`;
           yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=9`;
           yield* sql`INSERT INTO factory_execution_correlations
           (correlation_id,project_id,request_id,interpreted_run_id,created_at_ms,updated_at_ms)
@@ -206,6 +215,7 @@ describe("ExecutionMigrations", () => {
             [35, "SecondReviews"],
             [36, "CheckComparisons"],
             [37, "BuilderChoices"],
+            [38, "ExecutionByOuterRun"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -323,6 +333,7 @@ describe("ExecutionMigrations", () => {
           [35, "SecondReviews"],
           [36, "CheckComparisons"],
           [37, "BuilderChoices"],
+          [38, "ExecutionByOuterRun"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 

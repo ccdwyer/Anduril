@@ -214,7 +214,7 @@ export function TryBuild({
   const query = useEnvironmentQuery(
     factoryIntakeEnvironment.listWorkItems({
       environmentId,
-      input: { projectId, includeOperations: true },
+      input: { projectId, requestId, includeOperations: true },
     }),
   );
   const operation = query.error

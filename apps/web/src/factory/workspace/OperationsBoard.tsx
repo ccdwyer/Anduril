@@ -13,6 +13,7 @@ import {
   type SteeringAuthorId,
 } from "@t3tools/contracts";
 import { QueueWarning } from "../QueueWarning";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -780,6 +781,16 @@ function EmptyBoardRequest({
   );
 }
 
+// Opening the workspace can mount the Board several times. Share the in-flight
+// read across those mounts, but never share a viewer's decisions with another actor.
+const boardLabel = "environment-data:factory:operations-board";
+const boardQueries = Atom.family((_actor: SteeringAuthorId) =>
+  createWorkItemsQuery(boardLabel, {
+    idleTtlMs: 1_000,
+    staleTimeMs: 1_000,
+  }),
+);
+
 function ProjectBoard({
   environmentId,
   projectId,
@@ -792,9 +803,8 @@ function ProjectBoard({
   onOpenChat,
 }: OperationsBoardProps) {
   const gt = useGT();
-  // A family retains results across unmounts. Keep it inside the actor-keyed board.
   const [boardQuery] = useState(() =>
-    createWorkItemsQuery("environment-data:factory:operations-board"),
+    actorId ? boardQueries(actorId) : createWorkItemsQuery(boardLabel),
   );
   const [inbox, setInbox] = useState(false);
   const name = useActorNames(environmentId, inbox ? null : projectId);

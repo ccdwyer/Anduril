@@ -131,6 +131,7 @@ export interface RecordRateLimitBackoffInput {
 }
 
 export interface ListWorkItemsFilter {
+  readonly requestId?: FactoryRequestId;
   readonly oldestFirst?: boolean;
   readonly historySearch?: string;
   /** Leave out work whose outer run, interpreted run or execution has ended. Needs the run tables. */

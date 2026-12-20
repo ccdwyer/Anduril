@@ -416,6 +416,11 @@ export const makeFakeIntakeStore = (options?: {
         if (filter?.projectId !== undefined) {
           items = items.filter((item) => item.projectId === filter.projectId);
         }
+        if (filter?.requestId !== undefined) {
+          items = items.filter(
+            (item) => (item.requestId ?? item.workflowRunId) === filter.requestId,
+          );
+        }
         if (filter?.source !== undefined) {
           items = items.filter((item) => item.source === filter.source);
         }
@@ -1169,6 +1174,7 @@ export const makeFakeC2RpcGateway = (options: {
       const workItems = yield* options.store
         .listWorkItems({
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
           ...(input.source === undefined ? {} : { source: input.source }),
           ...(input.severity === undefined ? {} : { severity: input.severity }),
           ...(input.limit === undefined ? {} : { limit: input.limit }),

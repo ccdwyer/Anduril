@@ -180,7 +180,7 @@ export function ChatIntake(props: ChatIntakeProps) {
     props.quick && permission === "allowed"
       ? factoryIntakeEnvironment.listWorkItems({
           environmentId,
-          input: { projectId, includeOperations: true, controlsFor: principal?.actorId },
+          input: { projectId, requestId, includeOperations: true, controlsFor: principal?.actorId },
         })
       : null,
   );

@@ -448,7 +448,9 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
 
   it("picks up the dispatched run in a request chat without a reload", async () => {
     using _environment = installFakeEnvironment([]);
+    const requestId = FactoryRequestId.make("req:triage-1");
     const item = makeWorkItem({
+      requestId,
       source: TrimmedNonEmptyString.make("manual"),
       workflowRunId: null,
     });
@@ -501,7 +503,7 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
       const queue = useEnvironmentQuery(
         factoryIntakeEnvironment.listWorkItems({
           environmentId: ENVIRONMENT_ID,
-          input: { projectId: PROJECT_ALPHA, includeOperations: true },
+          input: { projectId: PROJECT_ALPHA, requestId, includeOperations: true },
         }),
       );
       return (

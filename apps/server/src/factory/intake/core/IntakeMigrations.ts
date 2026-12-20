@@ -233,6 +233,11 @@ const INTAKE_MIGRATIONS = {
     yield* sql`ALTER TABLE factory_work_items DROP COLUMN ticket_kind`;
     yield* sql`ALTER TABLE factory_work_items RENAME COLUMN ticket_kind_next TO ticket_kind`;
   }),
+  "12_WorkItemsByRequest": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE INDEX factory_work_items_by_request
+      ON factory_work_items(request_id, project_id, updated_at_ms DESC, work_item_id)`;
+  }),
 };
 
 const loader = Migrator.fromRecord(INTAKE_MIGRATIONS);
