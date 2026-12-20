@@ -14840,6 +14840,25 @@
     ["cost"],
     ". Recomeçar custa mais um turno."
   ],
+  "e382dc8b40126cc5": [
+    "Aguardando ",
+    ["computer"],
+    " se reconectar. Para mudar de computador, abra Conexões → Trabalhadores."
+  ],
+  "e0081642a1fbd68e": [
+    "Aguardando ",
+    ["computer"],
+    ". Confira a configuração e confirme o computador em Conexões → Trabalhadores."
+  ],
+  "8e2f4c9c539edadb": [
+    "Aguardando ",
+    ["computer"],
+    ". Restaure o modelo do Codex com esforço padrão no quadro ou escolha outro computador em Conexões → Trabalhadores."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " foi removido. As compilações aguardam a escolha de um computador em Conexões → Trabalhadores."
+  ],
   "6ee2bd095317da19": "Verificando a compilação combinada.",
   "d545428b934d2c5a": "Compilando tickets",
   "098b9e2f07fce0ea": "Verificado",

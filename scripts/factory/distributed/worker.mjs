@@ -775,6 +775,9 @@ async function builderHeaders(config, signal) {
     const binary = identity(source);
     if (cache.rejected === binary) return { "x-factory-builder": "setup" };
     const auth = await authIdentity(action.codexHome);
+    if (cache.retryBinary === binary && now < cache.until)
+      return { "x-factory-builder": cache.status };
+    cache.retryBinary = undefined;
     if (cache.binary !== binary || cache.auth !== auth || now >= cache.until) {
       const staged =
         cache.file &&
@@ -788,8 +791,10 @@ async function builderHeaders(config, signal) {
         const file = NodePath.join(cache.scratch, "codex");
         cache.file = undefined;
         await NodeFSP.rm(file, { force: true });
-        await stageExecutable(action, file, signal).catch((error) => {
+        await stageExecutable(action, file, signal).catch(async (error) => {
           if (error instanceof InvalidPin) cache.rejected = binary;
+          else cache.retryBinary = binary;
+          await NodeFSP.rm(file, { force: true });
           if (error.code === "ENOENT") cache.scratch = undefined;
           throw error;
         });

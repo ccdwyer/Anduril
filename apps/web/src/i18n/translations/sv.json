@@ -13694,6 +13694,25 @@
     ["cost"],
     ". En ny start kostar ytterligare en tur."
   ],
+  "e382dc8b40126cc5": [
+    "Väntar på att ",
+    ["computer"],
+    " ska ansluta igen. Öppna Anslutningar → Arbetare för att byta dator."
+  ],
+  "e0081642a1fbd68e": [
+    "Väntar på ",
+    ["computer"],
+    ". Kontrollera inställningarna och bekräfta datorn under Anslutningar → Arbetare."
+  ],
+  "8e2f4c9c539edadb": [
+    "Väntar på ",
+    ["computer"],
+    ". Återställ rätt Codex-modell med standardnivå på tavlan eller välj en annan dator under Anslutningar → Arbetare."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " togs bort. Byggen väntar tills du väljer en dator under Anslutningar → Arbetare."
+  ],
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
   "90487122b9954f87": "Platsförval",
@@ -23005,12 +23024,14 @@
   "3c425871f1b280b4": "Ändringen har inte bekräftats. Uppdatera och kontrollera arbetarens status och dina behörigheter innan du försöker igen.",
   "1933e426a651d270": "Återupptagen",
   "ec77bddb62e05cbb": "Pausad. Pågående jobb kan slutföras.",
+  "e0e0a8ab5a0173f7": "Kunde inte bekräfta byggdatorn. Uppdatera arbetarna och kontrollera valet.",
   "1c567245565a2e82": "Pausa före en planerad avveckling.",
   "be0d73add67e2aa1": "Borttagning avslutar åtkomsten direkt och begär rensning. Nedladdade filer kan inte återkallas kryptografiskt. Kontrollera rensningen och byt ut röjda hemligheter.",
   "06316a8d3080e442": "Hantera arbetare",
   "812e5852a751af92": "Endast operatörer och projektägare kan lägga till, märka, pausa och ta bort workers.",
   "12111090bda243bf": "Redo datorer kan köra tilldelade kontroller. Byggen körs på servern tills en administratör konfigurerar en särskild dator för projektet.",
   "9ea508a9644eaa79": "Konfigurera en byggdator",
+  "c2b4fa686a1e3b53": "Lägg till en arbetare nedan. Välj ”Ersätt oanvänt kommando med bygginställningar” ovan innan du kör kommandot.",
   "525d89f6012d322a": "Inställningar för arbetsnod",
   "27ec2bcbda055c8d": [
     "Endast för projektet ",
@@ -23074,6 +23095,7 @@
   "6d973999ba4d4b81": "Lägg till arbetsnod och kopiera kommandot",
   "d23f77e7db78ec75": "Kopiera installationskommando",
   "206e6f8357853972": "Markera kommandot och kopiera det manuellt.",
+  "35029affd1124ff9": "Klistra in kommandot i en terminal på den andra datorn. Följ inloggningsanvisningarna för Codex och välj sedan datorn ovan. Spara kommandot för Codex-uppdateringar.",
   "6cd12e70bd03d128": "Klistra in kommandot i en terminal på workerdatorn. Det konfigurerar workern och håller den igång i bakgrunden, även efter en omstart.",
   "f90a6f7c0636c5b1": "Den här sidan är öppen på serverns egen dator, så kommandot kör workern här, bredvid servern. Om du vill lägga till en annan dator öppnar du sidan på serverns nätverksadress och lägger till workern där.",
   "da5591bbdc0f6d92": "Den här sidan är öppen på serverns egen dator, så kommandot fungerar bara här, och det stannar innan en worker körs bredvid servern. Öppna sidan på serverns nätverksadress för att lägga till en annan dator. Kryssa i ”Kör den här workern på serverns egen dator” och lägg till den igen om du ändå vill köra workern här.",
@@ -23091,6 +23113,32 @@
   "3e3702045b8b0918": "Pågående jobb slutförs. Inga nya jobb tilldelas.",
   "32706dbfaba6c67e": "Ta bort arbetare",
   "d2ad4911f28c2153": "Åtkomsten upphör omedelbart i alla projekt. Dess pågående jobb avslutas direkt utan resultat, och köade agentsteg som bara den kunde köra avbryts. En arbetare som körs tar bort sin tillfälliga arbetskopia och sparade inloggningsuppgift. Om den inte körs ligger dess inloggningsuppgift kvar i ~/.anduril-workers på den datorn tills du kör dess sparade omstartskommando en gång eller tar bort filen. Källrepot ligger kvar på disken.",
+  "e2acb3767a54320f": "Väck datorn och anslut arbetaren igen.",
+  "2581b3335f998026": "Kör konfigurationskommandot igen och logga in i Codex på datorn.",
+  "e0f9f5c5944b0f16": "Kör konfigurationskommandot här. Lägg till en separat byggarbetare om arbetaren kör kontroller.",
+  "40e2e92fc74d400f": "Håll granskningar åtskilda. Lägg till en annan arbetare för byggen.",
+  "55acf9fdfd87fbf2": "Projektet använder personliga konton. Bygg på den här servern.",
+  "482f8682a2f768a5": "Lägg till en särskild macOS- eller Linux-arbetare för projektet.",
+  "dc476379ffe1b465": "Återuppta arbetaren nedan.",
+  "762491f44dd46bc4": "Bekräfta projektets kodförråd på tavlan.",
+  "7fb3ad0044ff28ec": "Välj motsvarande Codex-modell med standardnivå på tavlan.",
+  "64ac3bd203d46f97": "Var ska byggen köras?",
+  "696fd68faa5169e0": "Serveradministratören har bestämt var byggen körs.",
+  "319b44a1178df402": "Köade byggen använder ditt val vid start. Redan skickat arbete flyttas inte.",
+  "a33c74ab851a7dcd": [["computer"], " togs bort. Välj en dator för att återuppta byggen."],
+  "35f38d87f5d3f5c6": [
+    "Inställningarna på ",
+    ["computer"],
+    " har ändrats. Bekräfta för att återuppta byggen."
+  ],
+  "5daa7bf3659c7b34": ["Byggen väntar på ", ["computer"], "."],
+  "5318ad2cb51356c2": "Bygg på den här servern i stället",
+  "f1caf9148de64369": ["Bekräfta ", ["computer"]],
+  "63ca171f6ed41eac": "Kan inte bygga än",
+  "c1e3e6295b95c9ba": "Ersätt oanvänt kommando med bygginställningar",
+  "9bc2ebff9b4fb25b": "Använd en separat arbetare med inbyggd Codex installerad. Datorn får projektfilerna. Logga in där med ett separat konto.",
+  "b1432771612bf0cb": "Anslut först den andra datorn nedan.",
+  "3603a3df4e5d14e1": "Lägg till byggare och kopiera kommando",
   "4c4c727f8bad2288": "Söker efter obesvarade frågor…",
   "c38b5c9f4e2956ef": "Ny begäran",
   "3c015eef050d9bd1": "Öppna projektets ursprungliga chatt med kontot som startade den här förfrågan.",

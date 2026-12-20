@@ -426,6 +426,7 @@ export function admissionGuidance(
     case "claimed":
       return gt`Starting the build. Wait for it to appear on the board before queuing again.`;
     case "pending":
+      if (operation.waitingForBuilder) return buildNoticeText(operation, gt);
       return workers.health?.thisServer === "running" && operation.queueWait
         ? queueWaitText(operation.queueWait, gt)
         : waitingForDispatch(workers.health, gt, workers.link);

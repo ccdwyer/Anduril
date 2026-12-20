@@ -101,6 +101,14 @@ describe("factory inbox", () => {
     const wait = { building: "Shop" };
     const pending = operation("a", { intake: "pending", run: null, queueWait: wait });
     expect(requestStatus(pending)).toEqual({ kind: "queued", wait });
+    for (const reason of ["away", "removed", "model", "setup"] as const) {
+      const op = operation("b", {
+        intake: "pending",
+        run: null,
+        waitingForBuilder: { name: "Workshop", reason },
+      });
+      expect(requestStatus(op)).toEqual({ kind: "notice", operation: op });
+    }
     expect(requestStatus({ ...pending, workerPaused: true })).toEqual({
       kind: "paused",
       hold: "worker",

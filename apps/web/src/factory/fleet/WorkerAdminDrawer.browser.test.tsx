@@ -497,6 +497,161 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       expect(input.capabilities).toEqual(["os.linux", "node.build", "fixture.verify"]);
   });
 
+  it("keeps the saved computer through outages, pin changes and removal until an explicit choice", async () => {
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(390, 844);
+    try {
+      const worker = {
+        ...sampleWorker,
+        hostName: TrimmedNonEmptyString.make("Workshop"),
+        workerId: WorkerId.make("private-enrollment"),
+        labels: { dispatch: TrimmedNonEmptyString.make("distributed") },
+        allowedProjectIds: [ProjectId.make("demo")],
+      };
+      const { workerId } = worker;
+      const choose = vi.fn().mockResolvedValue(true);
+      const selected = { workerId, name: worker.hostName };
+      const props = {
+        projectId: ProjectId.make("demo"),
+        onChooseBuilder: choose,
+        canManageFleet: true,
+        defaultOpen: true,
+        coordinatorUrl: "https://factory.example.org",
+      };
+      const view = (
+        status: "ready" | "offline" | "removed" | "setup" | "model" | "login",
+        chosen = true,
+        fixed = false,
+        needsConfirmation = false,
+      ) => (
+        <div style={{ width: 390, padding: 16 }}>
+          <WorkerAdminDrawer
+            {...props}
+            workers={status === "removed" ? [] : [worker]}
+            builder={{
+              fixed,
+              setupModel: "demo-model",
+              selected: chosen
+                ? needsConfirmation
+                  ? { ...selected, needsConfirmation: true }
+                  : selected
+                : null,
+              choices: status === "removed" ? [] : [{ workerId, status }],
+            }}
+          />
+        </div>
+      );
+      await using screen = await render(view("ready", false));
+      const picker = () =>
+        screen.getByRole("region", { name: "Where should builds run?" }).element();
+      const checkWidth = () => {
+        expect(picker().scrollWidth).toBeLessThanOrEqual(picker().clientWidth);
+        expect(picker().textContent).not.toContain(workerId);
+      };
+      checkWidth();
+      await userEvent.click(screen.getByRole("button", { name: "Workshop" }));
+      expect(choose).toHaveBeenCalledWith(workerId);
+      for (const status of ["offline", "setup", "model", "login", "removed"] as const) {
+        await screen.rerender(view(status));
+        checkWidth();
+        expect(picker().textContent).toContain("Workshop");
+        expect(screen.getByRole("button", { name: "Workshop" }).query()).toBeNull();
+        expect(
+          screen.getByRole("button", { name: "Build on this server instead" }).element(),
+        ).toBeVisible();
+      }
+      expect(choose).toHaveBeenCalledOnce();
+      await userEvent.click(screen.getByRole("button", { name: "Build on this server instead" }));
+      expect(choose).toHaveBeenLastCalledWith(null);
+      await screen.rerender(view("ready", true, false, true));
+      await userEvent.click(screen.getByRole("button", { name: "Confirm Workshop" }));
+      expect(choose).toHaveBeenLastCalledWith(workerId);
+      await screen.rerender(view("ready", true, true));
+      expect(picker().querySelector("button")).toBeNull();
+      expect(picker().textContent).toContain("administrator");
+    } finally {
+      await page.viewport(innerWidth, innerHeight);
+    }
+  });
+
+  it("copies a single builder command for a separate enrollment without exposing the secret", async () => {
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const projectId = ProjectId.make("demo");
+    const onEnrollWorker = vi.fn(async (input: FactoryFleetEnrollWorkerInput) => ({
+      workerInstallerAvailable: true,
+      worker: {
+        ...sampleWorker,
+        allowedProjectIds: input.allowedProjectIds ?? null,
+        workerId: WorkerId.make("new"),
+        lastCheckInAtMs: null,
+      },
+      credentialId: WorkerCredentialId.make("new-token"),
+      enrollmentToken: TrimmedNonEmptyString.make("fws1_" + "z".repeat(43)),
+      setupExpiresAtMs: NonNegativeInt.make(Date.now() + 300000),
+    }));
+    await using screen = await render(
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        projectId={projectId}
+        workers={[sampleWorker]}
+        coordinatorUrl="https://factory.example.org"
+        onEnrollWorker={onEnrollWorker}
+        onChooseBuilder={vi.fn()}
+        builder={{
+          fixed: false,
+          selected: null,
+          setupModel: "demo-model",
+          choices: [{ workerId: sampleWorker.workerId, status: "setup" }],
+        }}
+      />,
+    );
+    await userEvent.click(screen.getByText("Set up a builder"));
+    await userEvent.click(screen.getByRole("button", { name: "Add builder and copy command" }));
+    expect(onEnrollWorker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedProjectIds: [projectId],
+        labels: { dispatch: "distributed" },
+      }),
+    );
+    const command = write.mock.calls[0]?.[0];
+    expect(command).toMatch(/^curl .* --builder demo-model$/);
+    expect(command).not.toContain("\n");
+    expect(screen.getByTestId("worker-setup-command").query()).toBeNull();
+    const receipt = await onEnrollWorker.mock.results[0]!.value;
+    const unused = {
+      ...receipt.worker,
+      labels: { dispatch: TrimmedNonEmptyString.make("distributed") },
+      setup: { used: false, expiresAtMs: receipt.setupExpiresAtMs },
+    };
+    const reissue = vi
+      .fn()
+      .mockResolvedValue({ ...receipt, worker: unused, enrollmentToken: "fws1_" + "b".repeat(43) });
+    await screen.rerender(
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        projectId={projectId}
+        workers={[unused]}
+        coordinatorUrl="https://factory.example.org"
+        onChooseBuilder={vi.fn()}
+        onReissueSetup={reissue}
+        builder={{
+          fixed: false,
+          selected: null,
+          setupModel: "demo-model",
+          choices: [{ workerId: unused.workerId, status: "setup" }],
+        }}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replace unused command with builder setup" }),
+    );
+    expect(reissue).toHaveBeenCalledWith(expect.objectContaining({ workerId: unused.workerId }));
+    expect(write.mock.calls[1]?.[0]).toMatch(/^curl .* --builder demo-model$/);
+    expect(write.mock.calls[1]?.[0]).not.toBe(command);
+  });
+
   it("says what is still missing before a worker command is copied, and what added workers run", async () => {
     const props = {
       canManageFleet: true,
@@ -514,6 +669,17 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     expect(
       screen.getByRole("link", { name: "Set up a builder" }).element().getAttribute("href"),
     ).toContain("distributed-checks.md#optional-codex-builders");
+    expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
+    await screen.rerender(
+      <WorkerAdminDrawer
+        {...props}
+        onChooseBuilder={vi.fn()}
+        checkSetup={{ reason: "no_routes" }}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Set up a builder" }));
+    expect(screen.container.textContent).toContain("Replace unused command with builder setup");
     const missing = () => screen.getByTestId("worker-check-setup").element().textContent ?? "";
     expect(missing()).toContain("No remote check is set up for this project.");
     expect(missing()).toContain(

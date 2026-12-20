@@ -152,6 +152,31 @@ function correctionReview(
 }
 
 describe("phone inbox", () => {
+  it("names the waiting computer and how to resume in the phone inbox", async () => {
+    const { row } = review();
+    const gt = await getGT();
+    for (const [reason, hint] of [
+      ["away", "reconnect"],
+      ["model", "default effort"],
+      ["removed", "was removed"],
+      ["setup", "confirm"],
+    ] as const) {
+      const text = inboxQueue(
+        {
+          ...row,
+          reason: "queued",
+          operation: {
+            ...row.operation!,
+            intake: "pending",
+            waitingForBuilder: { name: "Workshop", reason },
+          },
+        },
+        gt,
+      );
+      expect(text).toContain("Workshop");
+      expect(text).toContain(hint);
+    }
+  });
   it("directs a lost builder to owner settlement on the phone", async () => {
     const { row } = review();
     expect(

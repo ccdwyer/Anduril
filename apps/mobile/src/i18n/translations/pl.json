@@ -15978,6 +15978,26 @@
     ["cost"],
     ". Ponowny start kosztuje dodatkową turę."
   ],
+  "e382dc8b40126cc5": [
+    "Czekamy na ponowne połączenie z ",
+    ["computer"],
+    ". Aby zmienić komputer, otwórz Połączenia → Pracownicy."
+  ],
+  "e0081642a1fbd68e": [
+    "Czekamy na ",
+    ["computer"],
+    ". Sprawdź konfigurację i potwierdź komputer w Połączenia → Pracownicy."
+  ],
+  "8e2f4c9c539edadb": [
+    "Czekamy na ",
+    ["computer"],
+    ". Przywróć na tablicy odpowiedni model Codex z domyślnym wysiłkiem lub wybierz inny komputer w Połączenia → Pracownicy."
+  ],
+  "8c7c6ef7f891dfd1": [
+    "Usunięto ",
+    ["computer"],
+    ". Kompilacje czekają na wybór komputera w Połączenia → Pracownicy."
+  ],
   "6ee2bd095317da19": "Trwa sprawdzanie wspólnej kompilacji.",
   "d545428b934d2c5a": "Budowanie zadań",
   "098b9e2f07fce0ea": "Zweryfikowano",

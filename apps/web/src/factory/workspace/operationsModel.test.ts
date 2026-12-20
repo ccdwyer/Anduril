@@ -198,6 +198,20 @@ describe("Factory ticket classification", () => {
       verification: null,
       pendingApprovals: 0,
     };
+    for (const [reason, hint] of [
+      ["away", "reconnect"],
+      ["setup", "confirm"],
+      ["model", "default effort"],
+      ["removed", "was removed"],
+    ] as const) {
+      const text = statusText(
+        ticket({ ...pending, waitingForBuilder: { name: "Workshop", reason } }),
+        gt,
+      );
+      expect(text).toContain("Workshop");
+      expect(text).toContain(hint);
+      expect(text).toContain("Connections → Workers");
+    }
     expect(statusText(ticket({ ...pending, queueWait: { building: "Blue sky" } }), gt)).toBe(
       "“Blue sky” is building in this project. This waits its turn and starts automatically.",
     );

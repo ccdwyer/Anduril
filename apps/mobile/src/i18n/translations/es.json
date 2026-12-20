@@ -14863,6 +14863,26 @@
     ["cost"],
     ". Volver a empezar cuesta otro turno."
   ],
+  "e382dc8b40126cc5": [
+    "Esperando a que ",
+    ["computer"],
+    " vuelva a conectarse. Para cambiar de equipo, abre Conexiones → Trabajadores."
+  ],
+  "e0081642a1fbd68e": [
+    "Esperando a ",
+    ["computer"],
+    ". Revisa la configuración y confirma el equipo en Conexiones → Trabajadores."
+  ],
+  "8e2f4c9c539edadb": [
+    "Esperando a ",
+    ["computer"],
+    ". Restaura su modelo de Codex con el esfuerzo predeterminado en el tablero o elige otro equipo en Conexiones → Trabajadores."
+  ],
+  "8c7c6ef7f891dfd1": [
+    "Se eliminó ",
+    ["computer"],
+    ". Las compilaciones esperan hasta que elijas un equipo en Conexiones → Trabajadores."
+  ],
   "6ee2bd095317da19": "Verificando la compilación conjunta.",
   "d545428b934d2c5a": "Compilando tickets",
   "098b9e2f07fce0ea": "Verificado",

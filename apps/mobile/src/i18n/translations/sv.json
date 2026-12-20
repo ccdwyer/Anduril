@@ -14698,6 +14698,25 @@
     ["cost"],
     ". En ny start kostar ytterligare en tur."
   ],
+  "e382dc8b40126cc5": [
+    "Väntar på att ",
+    ["computer"],
+    " ska ansluta igen. Öppna Anslutningar → Arbetare för att byta dator."
+  ],
+  "e0081642a1fbd68e": [
+    "Väntar på ",
+    ["computer"],
+    ". Kontrollera inställningarna och bekräfta datorn under Anslutningar → Arbetare."
+  ],
+  "8e2f4c9c539edadb": [
+    "Väntar på ",
+    ["computer"],
+    ". Återställ rätt Codex-modell med standardnivå på tavlan eller välj en annan dator under Anslutningar → Arbetare."
+  ],
+  "8c7c6ef7f891dfd1": [
+    ["computer"],
+    " togs bort. Byggen väntar tills du väljer en dator under Anslutningar → Arbetare."
+  ],
   "6ee2bd095317da19": "Kontrollerar det kombinerade bygget.",
   "d545428b934d2c5a": "Bygger ärenden",
   "098b9e2f07fce0ea": "Verifierad",

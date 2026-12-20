@@ -353,7 +353,8 @@ export function FactoryChatTools(props: Props) {
     ) : activity.error ? (
       gt`Live updates unavailable`
     ) : notice &&
-      (operation?.buildNotice === "remote_unknown" ||
+      (operation?.waitingForBuilder ||
+        operation?.buildNotice === "remote_unknown" ||
         operation?.buildNotice?.[0] === "remote_check") &&
       !mismatch ? (
       <RemoteChatNotice {...scope} operation={operation} />

@@ -68,6 +68,8 @@ export interface WorkerAdminDrawerProps {
   readonly onCheckAddress?: () => Promise<WorkerAddress>;
   readonly localWorkerScript?: string | undefined;
   readonly coordinatorOs?: ExecutionEnvironmentPlatformOs | undefined;
+  readonly builder?: FactoryFleetListWorkersResult["builder"];
+  readonly onChooseBuilder?: (workerId: WorkerDescriptor["workerId"] | null) => Promise<boolean>;
   readonly checkSetup?: FactoryFleetListWorkersResult["checkSetup"];
   readonly held?: NonNullable<FactoryFleetListWorkersResult["health"]>["held"];
   readonly repositoryConfirmed?: boolean | undefined;
@@ -189,8 +191,17 @@ function HeldJobs({ jobs, untilMs }: { readonly jobs: number; readonly untilMs: 
 
 export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const gt = useGT();
-  const nameOf = (worker: WorkerDescriptor) =>
-    worker.workerId === LOCAL_COORDINATOR_WORKER_ID ? gt`This server` : worker.hostName;
+  const nameOf = (worker: WorkerDescriptor) => {
+    if (worker.workerId === LOCAL_COORDINATOR_WORKER_ID) return gt`This server`;
+    if (
+      props.builder &&
+      props.workers.some(
+        (other) => other.workerId !== worker.workerId && other.hostName === worker.hostName,
+      )
+    )
+      return worker.hostName + " · " + new Date(worker.enrolledAtMs).toLocaleString();
+    return worker.hostName;
+  };
   const {
     canManageFleet,
     defaultOpen = false,
@@ -230,6 +241,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           (a, b) => Number(isHistory(a)) - Number(isHistory(b)) || b.enrolledAtMs - a.enrolledAtMs,
         )
       : props.workers;
+  const [showBuilderHelp, setShowBuilderHelp] = useState(false);
   const [hostName, setHostName] = useState("");
   const url = props.coordinatorUrl ? URL.parse(props.coordinatorUrl) : null;
   const loopback = isLocalCoordinator(url);
@@ -304,6 +316,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const [issuedEnrollment, setIssuedEnrollment] = useState<
     | (Omit<FactoryFleetEnrollWorkerResult, "enrollmentToken"> & {
         listed: boolean;
+        builder: boolean;
         command: string;
         runsOn: "this-server" | "refused-here" | "installer" | "checkout" | "powershell";
         copied?: boolean;
@@ -432,7 +445,13 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   // Shows the one-time command only in memory; a reload loses it and "Show a new command" replaces it.
   const showSetupCommand = async (
     enrolled: FactoryFleetEnrollWorkerResult,
-    target: { projectId: ProjectId; os: WorkerOs; distributed: boolean; listed: boolean },
+    target: {
+      projectId: ProjectId;
+      os: WorkerOs;
+      distributed: boolean;
+      listed: boolean;
+      builderModel?: string | undefined;
+    },
   ) => {
     const selected = remote && target.distributed ? address : undefined;
     const localSetup = loopback && !selected;
@@ -470,6 +489,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       (enrolled.workerInstallerAvailable ??
         (!loopback && !!localWorkerLauncher(target.os, script)));
     const here = localSetup && target.distributed && (!!local || installer);
+    if (target.builderModel && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(target.builderModel))
+      throw new Error("Invalid builder model");
     const command =
       (installer
         ? workerInstallCommand(origin, payload)
@@ -477,12 +498,15 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
             target.os,
             local ?? "scripts/factory/distributed/worker.mjs",
             payload,
-          )) + (here && onServer ? " --on-coordinator" : "");
+          )) +
+      (here && onServer ? " --on-coordinator" : "") +
+      (target.builderModel ? " --builder " + target.builderModel : "");
     setIssuedEnrollment({
       worker,
       credentialId,
       setupExpiresAtMs,
       listed: target.listed,
+      builder: !!target.builderModel,
       command,
       runsOn:
         here && onServer
@@ -501,7 +525,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     await copyCommand(command, credentialId);
   };
 
-  const handleEnroll = async (trigger: HTMLElement, chosen?: WorkerCapability) => {
+  const handleEnroll = async (
+    trigger: HTMLElement,
+    chosen?: WorkerCapability,
+    builderModel?: string,
+  ) => {
     if (!canManageFleet || !onEnrollWorker || mutationsDisabled) return;
     setFeedbackTarget(null);
     setNotice(null);
@@ -543,7 +571,13 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           setBusyKey(null);
           return;
         }
-        await showSetupCommand(enrolled, { projectId, os, distributed, listed: false });
+        await showSetupCommand(enrolled, {
+          projectId,
+          os,
+          distributed,
+          listed: false,
+          builderModel,
+        });
         if (chosen) setCapabilitiesRaw(capabilities.join(", "));
       }
       setHostName("");
@@ -561,7 +595,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   };
 
   const notReissued = gt`No new command was issued. Refresh the fleet. If the worker already used its setup command, remove it and add it again.`;
-  const handleReissueSetup = async (worker: WorkerDescriptor) => {
+  const handleReissueSetup = async (worker: WorkerDescriptor, builderModel?: string) => {
     if (!canManageFleet || !onReissueSetup || mutationsDisabled) return;
     setFeedbackTarget(worker);
     setNotice(null);
@@ -587,6 +621,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           os: worker.os,
           distributed: worker.labels.dispatch === "distributed",
           listed: true,
+          builderModel,
         });
       else setError(notReissued);
     } catch (cause) {
@@ -723,6 +758,20 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     ) : notice && feedbackWorker?.status !== "revoked" ? (
       <p role="status">{notice.message}</p>
     ) : null;
+  const builder = props.onChooseBuilder && props.projectId ? props.builder : undefined;
+  const chooseBuilder = async (id: WorkerDescriptor["workerId"] | null) => {
+    if (!props.onChooseBuilder || mutationsDisabled || !builder || builder.fixed) return;
+    setBusyKey("builder");
+    setFeedbackTarget(null);
+    setNotice(null);
+    setError(null);
+    try {
+      if (!(await props.onChooseBuilder(id).catch(() => false)))
+        setError(gt`Could not confirm the build computer. Refresh Workers and check the choice.`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
   const addCheckFirst =
     !!props.onRouteCheck && setup && "reason" in setup && setup.reason === "no_routes";
   const enrollButton = (
@@ -797,19 +846,48 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
               disabled={props.expired || busyKey !== null}
               className="min-w-0 space-y-3 [overflow-wrap:anywhere]"
             >
+              {builder && (
+                <BuilderPicker
+                  builder={builder}
+                  nameOf={nameOf}
+                  workers={workers}
+                  disabled={mutationsDisabled}
+                  choose={chooseBuilder}
+                  addressReady={!!setupOrigin && (!loopback || !!address || onServer)}
+                  canEnroll={distributed && os !== "windows" && !!onEnrollWorker}
+                  enroll={(trigger) => handleEnroll(trigger, undefined, builder.setupModel)}
+                  reissue={
+                    onReissueSetup
+                      ? (worker) => handleReissueSetup(worker, builder.setupModel)
+                      : undefined
+                  }
+                />
+              )}
               <div
                 data-testid="worker-admin-enroll-form"
                 className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5"
               >
-                {props.projectId && (
+                {!builder && props.projectId && (
                   <p className="text-muted-foreground">
                     {gt`Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.`}{" "}
-                    <a
-                      className="text-info underline"
-                      target="_blank"
-                      rel="noreferrer"
-                      href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
-                    >{gt`Set up a builder`}</a>
+                    {props.onChooseBuilder ? (
+                      <button
+                        type="button"
+                        className="text-info underline"
+                        aria-expanded={showBuilderHelp}
+                        onClick={() => setShowBuilderHelp(!showBuilderHelp)}
+                      >{gt`Set up a builder`}</button>
+                    ) : (
+                      <a
+                        className="text-info underline"
+                        target="_blank"
+                        rel="noreferrer"
+                        href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
+                      >{gt`Set up a builder`}</a>
+                    )}
+                    {props.onChooseBuilder && showBuilderHelp && (
+                      <span className="mt-2 block">{gt`Add a worker below. Before running its command, choose “Replace unused command with builder setup” above.`}</span>
+                    )}
                   </p>
                 )}
                 <details>
@@ -1152,15 +1230,17 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                       >{gt`Select the command and copy it manually.`}</p>
                     )}
                     <p>
-                      {issuedEnrollment.runsOn === "installer"
-                        ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
-                        : issuedEnrollment.runsOn === "this-server"
-                          ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
-                          : issuedEnrollment.runsOn === "refused-here"
-                            ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
-                            : issuedEnrollment.runsOn === "powershell"
-                              ? gt`Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.`
-                              : gt`Download the Anduril source code on the worker, open its folder in a terminal and run this command.`}
+                      {issuedEnrollment.builder
+                        ? gt`Paste the command in a terminal on the other computer. Follow the Codex sign-in instructions there, then choose the computer above. Keep the command for Codex updates.`
+                        : issuedEnrollment.runsOn === "installer"
+                          ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
+                          : issuedEnrollment.runsOn === "this-server"
+                            ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
+                            : issuedEnrollment.runsOn === "refused-here"
+                              ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
+                              : issuedEnrollment.runsOn === "powershell"
+                                ? gt`Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.`
+                                : gt`Download the Anduril source code on the worker, open its folder in a terminal and run this command.`}
                     </p>
                     {issuedEnrollment.copied === false ? (
                       <Textarea
@@ -1173,7 +1253,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                         onFocus={(event) => event.currentTarget.select()}
                         value={issuedEnrollment.command}
                       />
-                    ) : (
+                    ) : issuedEnrollment.builder ? null : (
                       <code
                         data-testid="worker-setup-command"
                         className="block select-all break-all rounded border border-border bg-background p-2 font-mono"
@@ -1188,7 +1268,9 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
               {workers.length > 0 ? (
                 <ul className="space-y-2" data-testid="worker-admin-controls-list">
                   {workers.map((worker) => {
-                    const identity = nameOf(worker) + " · " + worker.workerId;
+                    const identity = builder
+                      ? nameOf(worker)
+                      : nameOf(worker) + " · " + worker.workerId;
                     // Removing this server's own worker could never be undone, and it has no labels to route by.
                     const thisServer = worker.workerId === LOCAL_COORDINATOR_WORKER_ID;
                     const launcher = loopback
@@ -1234,6 +1316,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           </span>
                           <span className="font-mono text-2xs text-muted-foreground">
                             <WorkerHealth
+                              collapseRecovery={!!builder}
                               admin
                               launcher={launcher}
                               worker={worker}
@@ -1254,7 +1337,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                                 </>
                               )}
                           </span>
-                          {worker.labels.dispatch && (
+                          {!builder && worker.labels.dispatch && (
                             <span className="text-2xs text-muted-foreground">
                               {gt`Dispatch: ${worker.labels.dispatch}. Changing dispatch requires a new enrollment.`}
                             </span>
@@ -1410,7 +1493,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           >
                             <p role="alert">
                               <strong>
-                                {gt`Remove worker`} · {worker.hostName} ({worker.workerId})
+                                {gt`Remove worker`} ·{" "}
+                                {builder
+                                  ? nameOf(worker)
+                                  : worker.hostName + " (" + worker.workerId + ")"}
                               </strong>{" "}
                               {gt`Access ends immediately across all projects. Its running jobs end at once without a result, and queued agent steps that only it could run are cancelled. A running worker deletes its temporary checkout and saved credential. If it is not running, its credential stays in ~/.anduril-workers on that machine until you run its saved restart command once or delete the file. The source repository stays on disk.`}
                             </p>
@@ -1446,6 +1532,162 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           )}
         </div>
       ) : null}
+    </section>
+  );
+}
+
+function BuilderPicker({
+  nameOf,
+  builder,
+  workers,
+  disabled,
+  choose,
+  addressReady,
+  canEnroll,
+  enroll,
+  reissue,
+}: {
+  nameOf: (worker: WorkerDescriptor) => string;
+  builder: NonNullable<WorkerAdminDrawerProps["builder"]>;
+  workers: readonly WorkerDescriptor[];
+  disabled: boolean;
+  choose: (id: WorkerDescriptor["workerId"] | null) => Promise<void>;
+  addressReady: boolean;
+  canEnroll: boolean;
+  enroll: (trigger: HTMLElement) => Promise<void>;
+  reissue: ((worker: WorkerDescriptor) => Promise<void>) | undefined;
+}) {
+  const gt = useGT();
+  const { selected, choices, setupModel, fixed } = builder;
+  const current = choices.find((c) => c.workerId === selected?.workerId);
+  const waiting = selected && (current?.status !== "ready" || selected.needsConfirmation);
+  const reason = (status: (typeof choices)[number]["status"]) => {
+    switch (status) {
+      case "ready":
+        return null;
+      case "offline":
+        return gt`Wake this computer and reconnect the worker.`;
+      case "login":
+        return gt`Run the builder setup command again and sign in to Codex on this computer.`;
+      case "setup":
+        return gt`Run the builder setup command on this computer. For a checks worker, add a separate builder.`;
+      case "reviewer":
+        return gt`Keep reviews separate. Add a different worker for builds.`;
+      case "membership":
+        return gt`This project uses personal accounts. Build on this server.`;
+      case "project":
+        return gt`Add a dedicated macOS or Linux worker for this project.`;
+      case "paused":
+        return gt`Resume this worker below.`;
+      case "trust":
+        return gt`Confirm the project repository on the Board.`;
+      case "model":
+        return gt`Choose the matching Codex model with default effort on the Board.`;
+    }
+  };
+  return (
+    <section
+      aria-label={gt`Where should builds run?`}
+      className="space-y-2 rounded-md border border-border p-3 text-xs"
+    >
+      <h4 className="font-medium text-foreground">{gt`Where should builds run?`}</h4>
+      {fixed ? (
+        <p>
+          {gt`The server administrator has fixed where builds run.`}
+          {selected && <> · {selected.name}</>}
+        </p>
+      ) : (
+        <>
+          <p className="text-muted-foreground">{gt`Queued builds use your choice when they start. Work already sent stays where it is.`}</p>
+          {waiting && (
+            <p role="status" className="text-warning-foreground">
+              {!current
+                ? gt`${{ computer: selected.name }} was removed. Choose a computer to resume builds.`
+                : selected.needsConfirmation
+                  ? gt`The setup on ${{ computer: selected.name }} changed. Confirm it to resume builds.`
+                  : gt`Builds are waiting for ${{ computer: selected.name }}.`}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm-multiline"
+              variant={!selected ? "default" : "outline"}
+              aria-pressed={!selected}
+              disabled={disabled || !selected}
+              onClick={() => void choose(null)}
+            >
+              {!selected && <span aria-hidden="true">✓ </span>}
+              {waiting ? gt`Build on this server instead` : gt`This server`}
+            </Button>
+            {choices.map(({ workerId, status }) => {
+              const worker = workers.find((w) => w.workerId === workerId);
+              if (!worker || status !== "ready") return null;
+              const active = selected?.workerId === workerId;
+              const confirm = active && selected.needsConfirmation;
+              return (
+                <Button
+                  key={workerId}
+                  type="button"
+                  size="sm-multiline"
+                  variant={active && !confirm ? "default" : "outline"}
+                  aria-pressed={!!active && !confirm}
+                  disabled={disabled || (active && !confirm)}
+                  onClick={() => void choose(workerId)}
+                >
+                  {active && !confirm && <span aria-hidden="true">✓ </span>}
+                  {confirm ? gt`Confirm ${{ computer: nameOf(worker) }}` : nameOf(worker)}
+                </Button>
+              );
+            })}
+          </div>
+          {choices.map(({ workerId, status }) => {
+            const worker = workers.find((w) => w.workerId === workerId);
+            if (!worker || status === "ready") return null;
+            const unused = worker.setup && !worker.setup.used && worker.lastCheckInAtMs === null;
+            return (
+              <div key={workerId} className="space-y-1 border-t border-border pt-2">
+                <p>
+                  <strong>{nameOf(worker)}</strong> · {gt`Can’t build yet`}
+                </p>
+                <p className="text-muted-foreground">{reason(status)}</p>
+                {unused && status === "setup" && setupModel && reissue && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm-multiline"
+                    disabled={disabled || !addressReady}
+                    onClick={() => void reissue(worker)}
+                  >{gt`Replace unused command with builder setup`}</Button>
+                )}
+              </div>
+            );
+          })}
+          {setupModel ? (
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-info">{gt`Set up a builder`}</summary>
+              <p>{gt`Use a separate worker with native Codex installed. The computer receives the project files. Sign in there with a separate account.`}</p>
+              {!addressReady ? (
+                <p>{gt`Connect the other computer below first.`}</p>
+              ) : !canEnroll ? (
+                <p>{reason("project")}</p>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm-multiline"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={(event) => void enroll(event.currentTarget)}
+                >{gt`Add builder and copy command`}</Button>
+              )}
+            </details>
+          ) : (
+            !choices.some(
+              (c) => c.status === "membership" || c.status === "trust" || c.status === "model",
+            ) && <p>{reason("model")}</p>
+          )}
+        </>
+      )}
     </section>
   );
 }
