@@ -130,6 +130,7 @@ const state = vi.hoisted(() => ({
   olderWebDefinition: false,
   listVerifier: vi.fn(() => "workspace-verifier"),
   commandsReady: false,
+  readinessVersion: 7,
   savedVersion: 7,
   savedCommand: "npm run build",
   webChecksOptIn: false,
@@ -195,6 +196,7 @@ function setup(role = "owner") {
   state.malformedPreset = false;
   state.olderWebDefinition = false;
   state.commandsReady = false;
+  state.readinessVersion = 7;
   state.savedVersion = 7;
   state.savedCommand = savedPreset.buildCommand;
   state.listVerifier.mockClear();
@@ -441,7 +443,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                         projectCommandsReady: state.commandsReady,
                         suggestedProducts: state.suggestion,
                         mobileVerifierBindings: state.mobileVerifierBindings,
-                        webBindingUpdatedAtMs: state.webBuild === "missing" ? undefined : 7,
+                        webBindingUpdatedAtMs:
+                          state.webBuild === "missing" ? undefined : state.readinessVersion,
                         webBuildIssue: state.issue || undefined,
                         defaultProvider: state.provider,
                         isolationProblem: state.isolationProblem,
@@ -2154,9 +2157,17 @@ function readyProject(role = "owner") {
 it("keeps a bound mobile verifier optional and visible when its server switch is off", async () => {
   readyProject();
   state.mobileVerifierBindings = ["ios"];
-  await using screen = await render(setupBoard());
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.ios",
+      config: { buildCommand: "xcodebuild" },
+    },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-ios-verifier" });
   const row = screen.container.querySelector("#factory-ios-verifier");
   expect(row?.textContent).toContain("ANDURIL_FACTORY_IOS_VERIFIER=1");
+  expect(row?.querySelector("input")?.value).toBe("xcodebuild");
   // Both platforms always show, so a new owner can see why mobile verification is off.
   expect(screen.container.querySelector("#factory-android-verifier")?.textContent).toContain(
     "Not set up",
@@ -2426,6 +2437,43 @@ it("lets an owner review an Android preset without dropping its other settings",
     config: saved,
     secretBindings: { LOGIN: "PRIVATE_REF" },
   });
+});
+
+it("restores the last phone command after a tool check fails", async () => {
+  readyProject();
+  state.mobile = { ios: null, android: "server" };
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.ios",
+      enabled: true,
+      updatedAtMs: 5,
+      config: { buildCommand: "npx expo run:ios", bundleId: "app.example", simulatorUdid: "SIM" },
+    },
+  ];
+  state.save.mockImplementation((_registry, _environment, input) => {
+    const binding = { ...input, updatedAtMs: input.expectedUpdatedAtMs + 1 };
+    state.mobileBindings = [binding];
+    state.phoneChecks = { ios: "xcode" };
+    return Promise.resolve(AsyncResult.success({ binding }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-ios-verifier" });
+  await userEvent.click(screen.getByRole("button", { name: "Change iOS verification settings" }));
+  await userEvent.fill(screen.getByLabelText("iOS build command"), "xcodebuild");
+  await userEvent.click(screen.getByRole("button", { name: "Save and enable iOS verification" }));
+  await act(state.change);
+  expect(screen.container.querySelector("#factory-ios-verifier")?.textContent).toContain(
+    "Install Xcode",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Restore previous command" }));
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.anything(),
+    "env",
+    expect.objectContaining({
+      expectedUpdatedAtMs: 6,
+      config: expect.objectContaining({ buildCommand: "npx expo run:ios" }),
+    }),
+  );
 });
 
 it("lets an owner turn a configured mobile verifier off, keeping its preset", async () => {
@@ -3414,6 +3462,47 @@ it("shows an owner's unfinished setup on a phone with the next action expanded",
 
 const consequence =
   "Builds already verified but not yet approved will need Verify again. Approved builds are not affected.";
+
+it("keeps a saved check editable and restores the previous command when the new tool is missing", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.savedCommand = "node build.mjs";
+  state.save.mockImplementation(async (registry, env, command) => {
+    state.savedCommand = command.config.buildCommand;
+    state.webToolProblem = state.savedCommand === "npm run build" ? "npm" : undefined;
+    state.readinessVersion = ++state.savedVersion;
+    return AsyncResult.success({ binding: { ...command, updatedAtMs: state.savedVersion } });
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const change = screen.getByRole("button", { name: "Change browser check settings" });
+  await userEvent.click(change);
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Web build command" }),
+    "npm run build",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await act(state.change);
+  expect(screen.container.querySelector("#factory-web-verifier")?.textContent).toContain(
+    "couldn’t start npm",
+  );
+  await expect.element(change).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Restore previous command" }));
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.anything(),
+    "env",
+    expect.objectContaining({
+      expectedUpdatedAtMs: 8,
+      config: expect.objectContaining({ buildCommand: "node build.mjs" }),
+    }),
+  );
+  state.browserReady = false;
+  await act(state.change);
+  await expect.element(change).toBeVisible();
+  state.webBuild = "invalid";
+  state.issue = "command";
+  await act(state.change);
+  await expect.element(screen.getByRole("button", { name: "Repair web preset" })).toBeVisible();
+});
 
 it("lets the owner change the web build command and output directory once the consequence is stated", async () => {
   setup();

@@ -3457,6 +3457,7 @@
   "3826bde055ecd51f": "依頼内容が変更されました。新しく提出する前に確認してください。",
   "5f7c4c2352f9b670": "ビルド保留中",
   "f0df283b3848aba9": "プロジェクト所有者はこのビルドを再開できます。元の依頼がキューに戻り、料金が発生する場合があります。",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "アクティビティは一時停止中です",
   "032a58d043aba735": ["ビルドを開始できませんでした。試行回数: ", ["attempts"], "。"],
   "23feec0d9749d4a8": "ビルドを開始できませんでした。Factory が自動的に再試行します。",
@@ -3482,6 +3483,7 @@
   "43f267236c5bded1": "プロジェクトのオペレーターに前のターンの精算を依頼してください。同じ実行が自動的に再開されます。",
   "fb93218c3bbaa475": "再試行する前に、この作業の依頼者をプロジェクトのオーナーに確認してもらってください。",
   "bf02246c1bf8752e": "プロジェクトのオーナーまたはオペレーターに、記録済みの使用量を超える値まで上限を引き上げるよう依頼してください。同じ実行が自動的に再開されます。",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "サーバー管理者",
   "bf563e97db69ce1b": [
     "サーバー管理者に、",
@@ -14227,6 +14229,7 @@
   "cc61c0e08d01bcfe": "すべて",
   "edbf20fd9c940163": "フィルターをクリア",
   "0079bacd5785089e": ["読み込み済み ", ["loaded"], "件中 ", ["shown"], "件のチケットを表示"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["報告済みの費用は少なくとも", ["amount"]],
   "061df2e5ff2c7894": ["報告された支出 ", ["amount"]],
   "5e1888ce5adbbb13": "（見積もりを含む）",
@@ -14489,6 +14492,7 @@
   "391ef7ebc9d0e00b": "ウェブプレビュー URL",
   "21bb171cc8206042": "承認して有効にする",
   "31a7288f7a649b43": "検証済みでまだ承認されていないビルドは「もう一度検証」が必要になります。承認済みのビルドには影響しません。",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "ブラウザーチェックの設定を変更",
   "964c27130714a806": "ブラウザーチェックをオフにする",
   "29360aaddfc9e6e0": "ビルド出力ディレクトリ",
@@ -26851,5 +26855,6 @@
   "7d5f3147ea86bbcf": "チェック結果はここに自動で表示されます。",
   "f6b507725aa75e9f": "「ビルドを確認」を開き、失敗したチェックの横で「修正を依頼」を選び、「決定」で「メモを添えて差し戻す」を選んでください。",
   "9a846ab3fcde34c3": "未チェック",
-  "fb07fdb9bde3d245": "以前の結果"
+  "fb07fdb9bde3d245": "以前の結果",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

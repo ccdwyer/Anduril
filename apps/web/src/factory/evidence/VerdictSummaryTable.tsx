@@ -26,6 +26,7 @@ export interface GrantExceptionDraft {
 
 export interface VerdictSummaryTableProps {
   readonly progress?: RequestProgress;
+  readonly earlierSettings?: boolean;
   readonly operation?: FactoryWorkItemOperation | undefined;
   readonly criteria: ReadonlyArray<CriterionSpec>;
   readonly verdicts: ReadonlyArray<VerdictRecord>;
@@ -146,11 +147,12 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
   const blocked = Math.max(0, accounting.blocked - missing);
   const pendingOnly = missing > 0 && blocked === 0 && accounting.failed === 0;
   const previous =
-    waiting &&
-    (props.progress === "revising" ||
-      props.progress === "building" ||
-      props.progress === "resuming") &&
-    (accounting.failed > 0 || blocked > 0);
+    props.earlierSettings ||
+    (waiting &&
+      (props.progress === "revising" ||
+        props.progress === "building" ||
+        props.progress === "resuming") &&
+      (accounting.failed > 0 || blocked > 0));
   const handleSubmitWaiver = async (criterionId: CriterionId) => {
     const trimmedRationale = rationale.trim();
     if (trimmedRationale.length === 0 || !onGrantException) return;
@@ -190,25 +192,29 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         <div
           data-testid="verdict-acceptance-banner"
           className={`rounded-md border px-3 py-2 ${
-            acceptance.accepted
-              ? "border-success/35 bg-success/10 text-success"
-              : "border-destructive/35 bg-destructive/10 text-destructive"
+            props.earlierSettings
+              ? "border-border bg-muted text-muted-foreground"
+              : acceptance.accepted
+                ? "border-success/35 bg-success/10 text-success"
+                : "border-destructive/35 bg-destructive/10 text-destructive"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">
               {previous && <>{gt`Earlier result`} · </>}
-              {!acceptance.accepted
-                ? gt`Run not accepted`
-                : accounting.excepted > 0
-                  ? gt`${plural(
-                      { waived: accounting.excepted },
-                      {
-                        one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
-                        other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
-                      },
-                    )}`
-                  : gt`Run accepted`}
+              {props.earlierSettings
+                ? gt`Check settings changed since this result. Verify again before approving.`
+                : !acceptance.accepted
+                  ? gt`Run not accepted`
+                  : accounting.excepted > 0
+                    ? gt`${plural(
+                        { waived: accounting.excepted },
+                        {
+                          one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
+                          other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
+                        },
+                      )}`
+                    : gt`Run accepted`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">
@@ -239,7 +245,13 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         <span className="rounded border border-border px-2 py-0.5">
           {gt`Executed: ${{ count: accounting.executed }}`}
         </span>
-        <span className="rounded border border-success/30 px-2 py-0.5 text-success">
+        <span
+          className={
+            props.earlierSettings
+              ? "rounded border border-border px-2 py-0.5"
+              : "rounded border border-success/30 px-2 py-0.5 text-success"
+          }
+        >
           {gt`Passed: ${{ count: accounting.passed }}`}
         </span>
         <span className="rounded border border-destructive/30 px-2 py-0.5 text-destructive">
@@ -297,7 +309,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                     ) : (
                       <span
                         data-testid={`verdict-badge-${criterion.criterionId}`}
-                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${verdictBadgeClass(effectiveVerdict)}`}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${props.earlierSettings ? "border-border text-muted-foreground" : verdictBadgeClass(effectiveVerdict)}`}
                       >
                         {verdictLabel(effectiveVerdict, gt)}
                       </span>

@@ -2805,7 +2805,9 @@ describe("Candidate review from chat", () => {
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
-      expect(screen.container.textContent).not.toMatch(/Verifier settings changed|turned off/);
+      expect(screen.container.textContent).not.toMatch(
+        /settings changed|turned off|Earlier result/,
+      );
       expect(
         [...screen.container.querySelectorAll("button")].map((button) => button.textContent),
       ).not.toContain("Verify again");

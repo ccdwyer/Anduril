@@ -5,6 +5,7 @@ import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/sta
 import { Link } from "@tanstack/react-router";
 import {
   FACTORY_INTAKE_WS_METHODS,
+  MAX_HISTORY_SEARCH_LENGTH,
   PositiveInt,
   type EnvironmentId,
   type FactoryRequestId,
@@ -42,6 +43,7 @@ import {
   SheetTitle,
 } from "../../components/ui/sheet";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
 import { BugKindChoice, bugTicketLabel } from "../intake/BugKindChoice";
@@ -58,6 +60,7 @@ import {
   deliveryStop,
   needsVerifyAgain,
   reverifyGuidance,
+  reopenGuidance,
   runProgress,
   failedRunNextStep,
   startFailureNextStep,
@@ -290,7 +293,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
     case "briefChanged":
       return gt`The brief changed. Review it before starting a new submission.`;
     case "settled":
-      return gt`A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.`;
+      return reopenGuidance(ticket.operation, gt);
     case "unknown":
       return gt`Refresh the board. If status stays unavailable, give the ticket ID to a project operator.`;
     case "approval":
@@ -798,7 +801,7 @@ function ProjectBoard({
   const [inbox, setInbox] = useState(false);
   const name = useActorNames(environmentId, inbox ? null : projectId);
   const [mode, setMode] = useState<"board" | "list" | "steps" | "console">("board");
-  const [search, setSearch] = useState("");
+  const [searchText, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   // On a phone the filters fold away so the work is on screen first.
   const folded = filtersOpen ? "" : "max-sm:hidden";
@@ -813,11 +816,18 @@ function ProjectBoard({
   }
   const [selected, setSelected] = useState<string | null>(null);
   const [limit, setLimit] = useState(200);
+  const history = inbox && focus !== "attention";
+  const search = history ? searchText.slice(0, MAX_HISTORY_SEARCH_LENGTH) : searchText;
+  const historySearch = useDebouncedValue(history ? search.trim() : "", 250);
   const query = useEnvironmentQuery(
     boardQuery({
       environmentId,
       input: {
-        ...(inbox && actorId ? { inboxActorId: actorId } : { projectId }),
+        ...(inbox && actorId
+          ? history
+            ? { historyActorId: actorId, ...(historySearch ? { historySearch } : {}) }
+            : { inboxActorId: actorId }
+          : { projectId }),
         includeOperations: true,
         limit: PositiveInt.make(limit + 1),
       },
@@ -899,11 +909,13 @@ function ProjectBoard({
           ? (groups.get(focus) ?? [])
           : filtered;
   const visible = focused.toSorted(
-    inbox
-      ? (a, b) => a.item.createdAtMs - b.item.createdAtMs
-      : (a, b) =>
-          severityOrder.indexOf(a.item.severity) - severityOrder.indexOf(b.item.severity) ||
-          lastUpdate(b) - lastUpdate(a),
+    history
+      ? (a, b) => lastUpdate(b) - lastUpdate(a)
+      : inbox
+        ? (a, b) => a.item.createdAtMs - b.item.createdAtMs
+        : (a, b) =>
+            severityOrder.indexOf(a.item.severity) - severityOrder.indexOf(b.item.severity) ||
+            lastUpdate(b) - lastUpdate(a),
   );
   const selectedTicket = visible.find((ticket) => ticket.item.workItemId === selected);
   if (selected && !selectedTicket) setSelected(null);
@@ -992,7 +1004,13 @@ function ProjectBoard({
           className={`flex w-full items-center justify-between gap-1.5 text-2xs text-muted-foreground tabular-nums ${list ? "" : "mt-auto border-t border-border/60 pt-2"}`}
         >
           <span>{requestSpend(op, gt)}</span>
-          <span>{age(inbox ? item.createdAtMs : lastUpdate(ticket), query.dataUpdatedAt, gt)}</span>
+          <span>
+            {age(
+              inbox && !history ? item.createdAtMs : lastUpdate(ticket),
+              query.dataUpdatedAt,
+              gt,
+            )}
+          </span>
         </span>
       </button>
     );
@@ -1069,6 +1087,7 @@ function ProjectBoard({
             size="compact"
             aria-label={gt`Search tickets`}
             placeholder={gt`Search tickets, people or runs`}
+            maxLength={history ? MAX_HISTORY_SEARCH_LENGTH : undefined}
             value={search}
             onChange={(e) => setSearch(e.currentTarget.value)}
           />
@@ -1206,7 +1225,10 @@ function ProjectBoard({
             className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
           >
             <span role="status">{gt`Showing ${{ shown: visible.length }} of ${{ loaded: page.length }} loaded tickets`}</span>
-            {inbox && <span>{gt`Oldest first`}</span>}
+            {inbox && <span>{history ? gt`Newest first` : gt`Oldest first`}</span>}
+            {tickets.length > limit && (
+              <span>{gt`Counts and spend cover loaded tickets only.`}</span>
+            )}
             {spend !== null ? (
               <span>
                 {spend.incomplete
@@ -1277,7 +1299,7 @@ function ProjectBoard({
               {page.length === 0 ? (
                 <>
                   <p className="font-medium">
-                    {inbox
+                    {inbox && !history
                       ? gt`No open tickets in projects you can read.`
                       : quiet
                         ? gt`No requests yet`

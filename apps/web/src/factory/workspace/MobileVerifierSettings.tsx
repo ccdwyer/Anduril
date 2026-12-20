@@ -28,7 +28,7 @@ export function MobileVerifierSettings({
   environmentId: EnvironmentId;
   projectId: ProjectId;
   platform: Platform;
-  hold: Exclude<Hold, "server" | "unavailable"> | null;
+  hold: Hold | null;
   suggest?: boolean;
   refresh: (saved?: boolean) => void;
 }) {
@@ -51,6 +51,7 @@ export function MobileVerifierSettings({
   const ios = platform === "ios";
   const name = ios ? gt`iOS` : gt`Android`;
   const [advancedOpen, setAdvancedOpen] = useState<boolean>();
+  const [previous, setPrevious] = useState<{ version: number; command: string }>();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const reload = (saved?: boolean) => {
@@ -69,6 +70,7 @@ export function MobileVerifierSettings({
   const binding = query.data.bindings.find(
     (b) => b.projectId === projectId && b.pluginName === pluginName,
   );
+  if ((hold === "server" || hold === "unavailable") && !binding) return null;
   const saved = binding?.config ?? {};
   // An older server's verifier definition refuses keys it does not declare.
   const schema = query.data.plugins.find((p) => p.name === pluginName)?.configSchema;
@@ -198,7 +200,7 @@ export function MobileVerifierSettings({
       </div>
     );
   };
-  const save = async (enabled: boolean) => {
+  const save = async (enabled: boolean, restore?: string) => {
     if (busy || (enabled && !ready)) return;
     setStatus("saving");
     const config: Record<string, Schema.Json> = enabled
@@ -216,7 +218,7 @@ export function MobileVerifierSettings({
     if (enabled) {
       if (recipe) delete config.buildCommand;
       else {
-        config.buildCommand = buildCommand;
+        config.buildCommand = restore ?? buildCommand;
         delete config.buildRecipe;
       }
       if (device) config[deviceKey] = device;
@@ -244,6 +246,12 @@ export function MobileVerifierSettings({
         config,
       });
       if (AsyncResult.isSuccess(result) && result.value.binding.enabled === enabled) {
+        const oldCommand = text(saved.buildCommand);
+        setPrevious(
+          enabled && !restore && oldCommand && oldCommand !== buildCommand
+            ? { version: result.value.binding.updatedAtMs, command: oldCommand }
+            : undefined,
+        );
         setEdits({});
         setStatus("idle");
         setMode("view");
@@ -262,24 +270,36 @@ export function MobileVerifierSettings({
     setMode(hold === null ? "view" : "edit");
   };
   const state =
-    hold === "review"
-      ? gt`Project owner review required`
-      : hold === "invalid"
-        ? gt`Check the saved settings for missing or incorrect details.`
-        : hold === "disabled"
-          ? gt`Turned off`
-          : hold === "missing"
-            ? gt`Not set up`
-            : gt`Configured`;
+    hold === "server" || hold === "unavailable"
+      ? gt`Saved settings`
+      : hold === "review"
+        ? gt`Project owner review required`
+        : hold === "invalid"
+          ? gt`Check the saved settings for missing or incorrect details.`
+          : hold === "disabled"
+            ? gt`Turned off`
+            : hold === "missing"
+              ? gt`Not set up`
+              : gt`Configured`;
   return (
     <div className="flex min-w-0 flex-wrap items-end gap-2">
       <span>{state}</span>
       {mode === "view" && (
         <>
-          <Button size="xs" variant="outline" onClick={() => setMode("edit")}>
+          {previous && previous.version === binding?.updatedAtMs && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy || !ready}
+              onClick={() => save(true, previous.command)}
+            >
+              {gt`Restore previous command`}
+            </Button>
+          )}
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => setMode("edit")}>
             {gt`Change ${{ platform: name }} verification settings`}
           </Button>
-          <Button size="xs" variant="ghost" onClick={() => setMode("off")}>
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => setMode("off")}>
             {gt`Turn off ${{ platform: name }} verification`}
           </Button>
         </>

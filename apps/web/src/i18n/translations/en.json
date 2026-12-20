@@ -3668,6 +3668,7 @@
   "3826bde055ecd51f": "The brief changed. Review it before starting a new submission.",
   "5f7c4c2352f9b670": "Build settled",
   "f0df283b3848aba9": "A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Activity paused",
   "032a58d043aba735": ["Build failed to start. Attempts: ", ["attempts"], "."],
   "23feec0d9749d4a8": "Build failed to start. Factory retries it automatically.",
@@ -3693,6 +3694,7 @@
   "43f267236c5bded1": "Ask a project operator to reconcile the earlier turn. The same run resumes automatically.",
   "fb93218c3bbaa475": "Ask a project owner to confirm who requested this work before retrying.",
   "bf02246c1bf8752e": "Ask a project owner or operator to raise the limit above recorded usage. The same run resumes automatically.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Server administrator",
   "bf563e97db69ce1b": [
     "Ask the server administrator to enable the ",
@@ -14580,6 +14582,7 @@
   "cc61c0e08d01bcfe": "All",
   "edbf20fd9c940163": "Clear filters",
   "0079bacd5785089e": ["Showing ", ["shown"], " of ", ["loaded"], " loaded tickets"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["At least ", ["amount"], " reported spend"],
   "061df2e5ff2c7894": [["amount"], " reported spend"],
   "5e1888ce5adbbb13": " (includes estimates)",
@@ -14850,6 +14853,7 @@
   "391ef7ebc9d0e00b": "Web preview URL",
   "21bb171cc8206042": "Approve and enable",
   "31a7288f7a649b43": "Builds already verified but not yet approved will need Verify again. Approved builds are not affected.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Change browser check settings",
   "964c27130714a806": "Turn off the browser check",
   "29360aaddfc9e6e0": "Build output directory",
@@ -27579,5 +27583,6 @@
   "7d5f3147ea86bbcf": "Check results will appear here automatically.",
   "f6b507725aa75e9f": "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
   "9a846ab3fcde34c3": "Not checked yet",
-  "fb07fdb9bde3d245": "Earlier result"
+  "fb07fdb9bde3d245": "Earlier result",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

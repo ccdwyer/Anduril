@@ -3241,6 +3241,7 @@
   "3826bde055ecd51f": "需求说明已更改。开始新的提交前请先查看。",
   "5f7c4c2352f9b670": "构建已暂缓",
   "f0df283b3848aba9": "项目所有者可以重新开启此构建。原始请求将重新排队，可能产生费用。",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "活动已暂停",
   "032a58d043aba735": ["构建未能启动。尝试次数：", ["attempts"], "。"],
   "23feec0d9749d4a8": "构建未能启动。Factory 会自动重试。",
@@ -3266,6 +3267,7 @@
   "43f267236c5bded1": "请项目操作员核对上一轮的费用。核对后，本次运行将自动恢复。",
   "fb93218c3bbaa475": "重试前，请项目所有者确认是谁提出了这项工作请求。",
   "bf02246c1bf8752e": "请联系项目所有者或运维人员，将上限提高到已记录的用量以上。系统会自动恢复本次运行。",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "服务器管理员",
   "bf563e97db69ce1b": ["请联系服务器管理员启用 ", ["platform"], " 验证器并重启服务器。"],
   "4ae5af6f0b014ad5": ["请联系项目所有者为此项目配置并启用 ", ["plugin"], "。"],
@@ -13699,6 +13701,7 @@
   "cc61c0e08d01bcfe": "全部",
   "edbf20fd9c940163": "清除筛选",
   "0079bacd5785089e": ["显示已加载的 ", ["loaded"], " 个工单中的 ", ["shown"], " 个"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["已报告的费用至少为", ["amount"]],
   "061df2e5ff2c7894": ["已报告支出 ", ["amount"]],
   "5e1888ce5adbbb13": "（含估算）",
@@ -13957,6 +13960,7 @@
   "391ef7ebc9d0e00b": "Web 预览网址",
   "21bb171cc8206042": "批准并启用",
   "31a7288f7a649b43": "已验证但尚未批准的构建需要重新验证。已批准的构建不受影响。",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "更改浏览器检查设置",
   "964c27130714a806": "关闭浏览器检查",
   "29360aaddfc9e6e0": "构建输出目录",
@@ -26052,5 +26056,6 @@
   "7d5f3147ea86bbcf": "检查结果会自动显示在这里。",
   "f6b507725aa75e9f": "打开“审核构建”。在失败的检查旁选择“请求修复”，然后在“决策”中选择“附备注退回”。",
   "9a846ab3fcde34c3": "尚未检查",
-  "fb07fdb9bde3d245": "之前的结果"
+  "fb07fdb9bde3d245": "之前的结果",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

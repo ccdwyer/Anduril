@@ -3372,6 +3372,7 @@
   "3826bde055ecd51f": "개요가 변경되었습니다. 새 제출을 시작하기 전에 검토하세요.",
   "5f7c4c2352f9b670": "빌드 보류됨",
   "f0df283b3848aba9": "프로젝트 소유자가 이 빌드를 재개할 수 있습니다. 원래 요청이 대기열에 다시 추가되며 요금이 발생할 수 있습니다.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "활동 일시 중지됨",
   "032a58d043aba735": ["빌드를 시작하지 못했습니다. 시도 횟수: ", ["attempts"], "."],
   "23feec0d9749d4a8": "빌드를 시작하지 못했습니다. Factory가 자동으로 다시 시도합니다.",
@@ -3397,6 +3398,7 @@
   "43f267236c5bded1": "프로젝트 운영자에게 이전 턴의 정산을 요청하세요. 같은 실행이 자동으로 재개됩니다.",
   "fb93218c3bbaa475": "다시 시도하기 전에 프로젝트 소유자에게 이 작업의 요청자를 확인해 달라고 하세요.",
   "bf02246c1bf8752e": "프로젝트 소유자나 운영자에게 기록된 사용량보다 높게 한도를 올려 달라고 요청하세요. 같은 실행이 자동으로 재개됩니다.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "서버 관리자",
   "bf563e97db69ce1b": [
     "서버 관리자에게 ",
@@ -14057,6 +14059,7 @@
   "cc61c0e08d01bcfe": "전체",
   "edbf20fd9c940163": "필터 지우기",
   "0079bacd5785089e": ["불러온 티켓 ", ["loaded"], "개 중 ", ["shown"], "개 표시"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["보고된 비용 최소 ", ["amount"]],
   "061df2e5ff2c7894": [["amount"], " 보고된 지출"],
   "5e1888ce5adbbb13": " (추정치 포함)",
@@ -14319,6 +14322,7 @@
   "391ef7ebc9d0e00b": "웹 미리보기 URL",
   "21bb171cc8206042": "승인 및 활성화",
   "31a7288f7a649b43": "이미 검증되었지만 아직 승인되지 않은 빌드는 다시 검증해야 합니다. 승인된 빌드는 영향을 받지 않습니다.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "브라우저 확인 설정 변경",
   "964c27130714a806": "브라우저 확인 끄기",
   "29360aaddfc9e6e0": "빌드 출력 디렉터리",
@@ -26637,5 +26641,6 @@
   "7d5f3147ea86bbcf": "검사 결과가 여기에 자동으로 표시됩니다.",
   "f6b507725aa75e9f": "빌드 검토를 열고 실패한 검사 옆에서 ‘수정 요청’을 선택한 다음 결정에서 ‘메모와 함께 돌려보내기’를 선택하세요.",
   "9a846ab3fcde34c3": "아직 확인하지 않음",
-  "fb07fdb9bde3d245": "이전 결과"
+  "fb07fdb9bde3d245": "이전 결과",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

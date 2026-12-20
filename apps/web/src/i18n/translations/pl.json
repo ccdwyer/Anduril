@@ -4433,6 +4433,7 @@
   "3826bde055ecd51f": "Opis zadania się zmienił. Przejrzyj go, zanim prześlesz nową wersję.",
   "5f7c4c2352f9b670": "Kompilacja wstrzymana",
   "f0df283b3848aba9": "Właściciel projektu może wznowić kompilację. Pierwotne zgłoszenie wróci do kolejki, co może wiązać się z opłatami.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Aktywność wstrzymana",
   "032a58d043aba735": ["Nie udało się uruchomić kompilacji. Próby: ", ["attempts"], "."],
   "23feec0d9749d4a8": "Nie udało się uruchomić kompilacji. Factory ponowi próbę automatycznie.",
@@ -4458,6 +4459,7 @@
   "43f267236c5bded1": "Poproś operatora projektu o rozliczenie poprzedniej tury. To samo uruchomienie zostanie automatycznie wznowione.",
   "fb93218c3bbaa475": "Przed ponowną próbą poproś właściciela projektu o potwierdzenie, kto zlecił tę pracę.",
   "bf02246c1bf8752e": "Poproś właściciela lub operatora projektu o podniesienie limitu powyżej zarejestrowanego zużycia. To samo uruchomienie zostanie automatycznie wznowione.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Administrator serwera",
   "bf563e97db69ce1b": [
     "Poproś administratora serwera o włączenie weryfikatora dla ",
@@ -15967,6 +15969,7 @@
   "cc61c0e08d01bcfe": "Wszystkie",
   "edbf20fd9c940163": "Wyczyść filtry",
   "0079bacd5785089e": ["Wyświetlono ", ["shown"], " z ", ["loaded"], " wczytanych zgłoszeń"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["Zgłoszone wydatki wynoszą co najmniej ", ["amount"]],
   "061df2e5ff2c7894": ["Zgłoszone wydatki: ", ["amount"]],
   "5e1888ce5adbbb13": " (zawiera szacunki)",
@@ -16237,6 +16240,7 @@
   "391ef7ebc9d0e00b": "Adres URL podglądu WWW",
   "21bb171cc8206042": "Zatwierdź i włącz",
   "31a7288f7a649b43": "Kompilacje już zweryfikowane, ale jeszcze niezatwierdzone, trzeba będzie zweryfikować ponownie. Zatwierdzone kompilacje nie są objęte zmianą.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Zmień ustawienia sprawdzenia w przeglądarce",
   "964c27130714a806": "Wyłącz sprawdzenie w przeglądarce",
   "29360aaddfc9e6e0": "Katalog wyjściowy kompilacji",
@@ -29715,5 +29719,6 @@
   "7d5f3147ea86bbcf": "Wyniki kontroli pojawią się tutaj automatycznie.",
   "f6b507725aa75e9f": "Otwórz przegląd kompilacji. Przy nieudanej kontroli wybierz „Poproś o poprawkę”, a następnie w decyzjach „Odeślij z uwagą”.",
   "9a846ab3fcde34c3": "Jeszcze nie sprawdzono",
-  "fb07fdb9bde3d245": "Wcześniejszy wynik"
+  "fb07fdb9bde3d245": "Wcześniejszy wynik",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

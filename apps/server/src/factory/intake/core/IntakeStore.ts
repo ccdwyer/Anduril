@@ -1535,6 +1535,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
   const listWorkItems: IntakeStorePort["Service"]["listWorkItems"] = Effect.fn(
     "IntakeStore.listWorkItems",
   )(function* (filter) {
+    // Rank text matches before the page boundary. The client also searches translated statuses and names.
+    const terms = filter?.historySearch?.toLowerCase().match(/\S+/g);
     const rows = yield* sql<WorkItemRow>`
       SELECT
         work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
@@ -1550,13 +1552,17 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         ...(filter?.openOnly ? [openWorkItem] : []),
       ])}
       ORDER BY ${
-        filter?.firstRequestIds?.length
-          ? // Source intake has no request id; the board keys its run by the starter run instead.
-            sql`COALESCE(request_id, (SELECT s.run_id FROM factory_workflow_starter_runs s
+        terms?.length
+          ? sql`NOT EXISTS (SELECT 1 FROM json_each(${encodeJsonValue(terms)}) term
+              WHERE instr(lower(concat_ws(' ', redacted_summary, incident_key, work_item_id, project_id,
+                source, severity, request_id, workflow_run_id)), term.value)=0) DESC,`
+          : filter?.firstRequestIds?.length
+            ? // Source intake has no request id; the board keys its run by the starter run instead.
+              sql`COALESCE(request_id, (SELECT s.run_id FROM factory_workflow_starter_runs s
               WHERE s.idempotency_key=factory_work_items.idempotency_key
                 AND s.project_id=factory_work_items.project_id LIMIT 1))
               IN (SELECT value FROM json_each(${encodeJsonValue([...filter.firstRequestIds])})) DESC,`
-          : sql``
+            : sql``
       } ${filter?.oldestFirst ? sql`created_at_ms ASC` : sql`updated_at_ms DESC`}, work_item_id ASC
       ${filter?.limit === undefined ? sql`` : sql`LIMIT ${Math.max(0, Math.trunc(filter.limit))}`}
     `.pipe(Effect.mapError(mapStoreError("List intake work items")));

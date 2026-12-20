@@ -131,6 +131,7 @@ export interface RecordRateLimitBackoffInput {
 
 export interface ListWorkItemsFilter {
   readonly oldestFirst?: boolean;
+  readonly historySearch?: string;
   /** Leave out work whose outer run, interpreted run or execution has ended. Needs the run tables. */
   readonly openOnly?: boolean;
   /** Apply before limiting. An empty list grants no projects. */

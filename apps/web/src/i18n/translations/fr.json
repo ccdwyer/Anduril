@@ -3779,6 +3779,7 @@
   "3826bde055ecd51f": "Le brief a changé. Consultez-le avant de lancer une nouvelle soumission.",
   "5f7c4c2352f9b670": "Compilation suspendue",
   "f0df283b3848aba9": "Un propriétaire du projet peut rouvrir cette compilation. La demande initiale sera remise en file et pourra entraîner des frais.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Activité en pause",
   "032a58d043aba735": ["Le build n’a pas pu démarrer. Tentatives : ", ["attempts"], "."],
   "23feec0d9749d4a8": "Le build n’a pas pu démarrer. Factory réessaie automatiquement.",
@@ -3804,6 +3805,7 @@
   "43f267236c5bded1": "Demandez à un opérateur du projet de régulariser le tour précédent. La même exécution reprendra automatiquement.",
   "fb93218c3bbaa475": "Demandez à un propriétaire du projet de confirmer qui a demandé ce travail avant de réessayer.",
   "bf02246c1bf8752e": "Demandez à un propriétaire ou à un opérateur du projet de relever la limite au-delà de la consommation enregistrée. La même exécution reprendra automatiquement.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Administrateur du serveur",
   "bf563e97db69ce1b": [
     "Demandez à l’administrateur du serveur d’activer le vérificateur ",
@@ -14916,6 +14918,7 @@
   "cc61c0e08d01bcfe": "Tous",
   "edbf20fd9c940163": "Effacer les filtres",
   "0079bacd5785089e": ["Affichage de ", ["shown"], " sur ", ["loaded"], " tickets chargés"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["Dépenses déclarées d’au moins ", ["amount"]],
   "061df2e5ff2c7894": [["amount"], " de dépenses signalées"],
   "5e1888ce5adbbb13": " (estimations incluses)",
@@ -15186,6 +15189,7 @@
   "391ef7ebc9d0e00b": "URL de l’aperçu web",
   "21bb171cc8206042": "Approuver et activer",
   "31a7288f7a649b43": "Les builds déjà vérifiés mais pas encore approuvés devront passer par Vérifier à nouveau. Les builds approuvés ne sont pas concernés.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Modifier les réglages de la vérification dans le navigateur",
   "964c27130714a806": "Désactiver la vérification dans le navigateur",
   "29360aaddfc9e6e0": "Répertoire de sortie du build",
@@ -28105,5 +28109,6 @@
   "7d5f3147ea86bbcf": "Les résultats des contrôles s’afficheront ici automatiquement.",
   "f6b507725aa75e9f": "Ouvrez Examiner le build. Choisissez « Demander une correction » à côté de la vérification en échec, puis « Renvoyer avec une note » dans Décisions.",
   "9a846ab3fcde34c3": "Pas encore vérifié",
-  "fb07fdb9bde3d245": "Résultat précédent"
+  "fb07fdb9bde3d245": "Résultat précédent",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

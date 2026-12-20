@@ -15,15 +15,34 @@ type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 const insideRepository = (dir: string) =>
   !dir.startsWith("/") && !dir.startsWith("\\") && !dir.split(/[/\\]/).includes("..");
 
-/** Lets the owner change or turn off a working web verifier, stating the effect on verified builds. */
-export function WebVerifierSettings({
-  environmentId,
-  setup,
-  refresh,
-}: {
+type Props = {
   environmentId: EnvironmentId;
   setup: Setup;
   refresh: (saved?: boolean) => void;
+};
+type PreviousCommand = { command: string; version: number };
+
+export function WebVerifierSettings(props: Props) {
+  const [previous, setPrevious] = useState<PreviousCommand>();
+  return (
+    <WebSettingsEditor
+      key={props.setup.webBindingUpdatedAtMs}
+      {...props}
+      previous={previous}
+      setPrevious={setPrevious}
+    />
+  );
+}
+
+function WebSettingsEditor({
+  environmentId,
+  setup,
+  refresh,
+  previous,
+  setPrevious,
+}: Props & {
+  previous: PreviousCommand | undefined;
+  setPrevious: (value: PreviousCommand | undefined) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -75,14 +94,14 @@ export function WebVerifierSettings({
     setOutputDir(null);
     setStatus("idle");
   };
-  const save = async (enabled: boolean) => {
-    if (busy || (enabled && !ready)) return;
+  const save = async (enabled: boolean, restore?: string) => {
+    if (busy || (enabled && !restore && !ready)) return;
     setStatus("saving");
     const { buildOutputDir: _previous, ...rest } = saved;
     const config = enabled
       ? {
           ...rest,
-          buildCommand: nextCommand,
+          buildCommand: restore ?? nextCommand,
           ...(nextOutput ? { buildOutputDir: nextOutput } : {}),
         }
       : saved;
@@ -103,6 +122,11 @@ export function WebVerifierSettings({
         next.enabled === enabled &&
         next.updatedAtMs > updatedAtMs
       ) {
+        setPrevious(
+          enabled && !restore && savedCommand && savedCommand !== nextCommand
+            ? { command: savedCommand, version: next.updatedAtMs }
+            : undefined,
+        );
         cancel();
         reload(true);
         return;
@@ -116,12 +140,28 @@ export function WebVerifierSettings({
   const savedRecipe = recipes.find((recipe) => recipe === savedCommand);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <span>{gt`Configured`}</span>
+      <span>
+        {setup.webToolProblem || setup.browserReady === false ? gt`Saved settings` : gt`Configured`}
+      </span>
       {savedRecipe ? <code>{savedRecipe}</code> : gt`Custom build command`}
       {savedOutput && <code>{savedOutput}</code>}
       {mode === "view" && (
         <>
+          {previous?.version === updatedAtMs && setup.webToolProblem && (
+            <>
+              <span className="basis-full">{consequence}</span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => save(true, previous.command)}
+              >
+                {gt`Restore previous command`}
+              </Button>
+            </>
+          )}
           <Button
+            disabled={busy}
             size="xs"
             variant="outline"
             onClick={() => setMode("edit")}
@@ -129,6 +169,7 @@ export function WebVerifierSettings({
           <Button
             size="xs"
             variant="ghost"
+            disabled={busy}
             onClick={() => setMode("off")}
           >{gt`Turn off the browser check`}</Button>
         </>

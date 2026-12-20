@@ -3718,6 +3718,7 @@
   "3826bde055ecd51f": "Uppdragsbeskrivningen har ändrats. Granska den innan du startar en ny inlämning.",
   "5f7c4c2352f9b670": "Bygge pausat",
   "f0df283b3848aba9": "En projektägare kan återuppta bygget. Den ursprungliga begäran placeras då i kön igen och kan medföra kostnader.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Aktiviteten är pausad",
   "032a58d043aba735": ["Bygget kunde inte startas. Försök: ", ["attempts"], "."],
   "23feec0d9749d4a8": "Bygget kunde inte startas. Factory försöker igen automatiskt.",
@@ -3743,6 +3744,7 @@
   "43f267236c5bded1": "Be en projektoperatör att stämma av föregående körsteg. Samma körning återupptas automatiskt.",
   "fb93218c3bbaa475": "Be en projektägare att bekräfta vem som begärde arbetet innan du försöker igen.",
   "bf02246c1bf8752e": "Be en projektägare eller operatör att höja gränsen över den registrerade förbrukningen. Samma körning återupptas automatiskt.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Serveradministratör",
   "bf563e97db69ce1b": [
     "Be serveradministratören att aktivera verifieraren för ",
@@ -14737,6 +14739,7 @@
   "cc61c0e08d01bcfe": "Alla",
   "edbf20fd9c940163": "Rensa filter",
   "0079bacd5785089e": ["Visar ", ["shown"], " av ", ["loaded"], " inlästa ärenden"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["Rapporterad kostnad på minst ", ["amount"]],
   "061df2e5ff2c7894": [["amount"], " i rapporterade kostnader"],
   "5e1888ce5adbbb13": " (inkl. uppskattningar)",
@@ -15007,6 +15010,7 @@
   "391ef7ebc9d0e00b": "URL för webbförhandsvisning",
   "21bb171cc8206042": "Godkänn och aktivera",
   "31a7288f7a649b43": "Byggen som redan är verifierade men inte godkända behöver Verifiera igen. Godkända byggen påverkas inte.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Ändra inställningarna för webbläsarkontrollen",
   "964c27130714a806": "Stäng av webbläsarkontrollen",
   "29360aaddfc9e6e0": "Utdatakatalog för bygget",
@@ -27763,5 +27767,6 @@
   "7d5f3147ea86bbcf": "Kontrollresultaten visas här automatiskt.",
   "f6b507725aa75e9f": "Öppna Granska bygge. Välj ”Begär en rättelse” vid den misslyckade kontrollen och sedan ”Skicka tillbaka med kommentar” under Beslut.",
   "9a846ab3fcde34c3": "Inte kontrollerad än",
-  "fb07fdb9bde3d245": "Tidigare resultat"
+  "fb07fdb9bde3d245": "Tidigare resultat",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

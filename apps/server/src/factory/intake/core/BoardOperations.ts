@@ -18,7 +18,10 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { featureParentRecovery } from "../../features/FeatureRecovery.ts";
-import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
+import {
+  deliveredOrOpenForRequest,
+  stepsLeftAfterPr,
+} from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import { REVIEW_SWITCH_UNREADABLE } from "../../execution/BuildsSwitch.ts";
 import { REVIEW_STARTED } from "../../execution/ReviewOutcome.ts";
@@ -329,6 +332,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowVersion: number | null;
       featureJson: string | null;
       starterStatus: string | null;
+      deliveredOrOpen: number | null;
       previousLease: number;
       correction: number | null;
       waitingForTickets: number | null;
@@ -364,6 +368,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       COALESCE(c.workflow_id,o.workflow_name) AS workflow,
       c.interpreted_run_id AS runId, r.current_node_id AS currentNode,
       ${settlementRevision} AS settlementRevision,
+      CASE WHEN q.action='settle' THEN ${deliveredOrOpenForRequest(sql)} END AS deliveredOrOpen,
       ${controlHold} AS controlHold,
       CASE WHEN o.status IN ('pending','claimed') AND s.status='pending'
         AND s.error_message=${LOCAL_COORDINATOR_PAUSED} THEN 1 END AS workerPaused,
@@ -573,8 +578,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       refused,
       workflowDigest,
       workflowVersion,
+      deliveredOrOpen,
       ...op
     }) {
+      if (op.intake === "settled") op.reopenQueuesBuild = !deliveredOrOpen;
       const key = spendKey([op.projectId, op.requestId]);
       const parentRequest = parents.get(key);
       if (parentRequest) op.spendIncludedIn = parentRequest;

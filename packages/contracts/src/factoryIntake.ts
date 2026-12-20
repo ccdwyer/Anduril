@@ -268,6 +268,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   settlementRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Settlement cancels the starter, which can outlive the interpreter or delivery. */
   settlementMayStop: Schema.optionalKey(Schema.Boolean),
+  reopenQueuesBuild: Schema.optionalKey(Schema.Boolean),
   /** Settled past its PR, open or merged, with workflow steps that reopen will not run again. */
   stepsLeftAfterPr: Schema.optionalKey(Schema.Literals(["review", "merged"])),
   /** A queued build held by its request's deferral; `untilMs` null waits for someone to resume. */
@@ -360,11 +361,17 @@ export const FactoryWorkItemOperation = Schema.Struct({
 });
 export type FactoryWorkItemOperation = typeof FactoryWorkItemOperation.Type;
 
+export const MAX_HISTORY_SEARCH_LENGTH = 200;
+
 export const FactoryIntakeListWorkItemsInput = Schema.Struct({
   includeOperations: Schema.optional(Schema.Boolean),
   controlsFor: Schema.optional(SteeringAuthorId),
   /** Opt into the oldest-first inbox across this actor's readable projects. */
   inboxActorId: Schema.optional(SteeringAuthorId),
+  historyActorId: Schema.optional(SteeringAuthorId),
+  historySearch: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(MAX_HISTORY_SEARCH_LENGTH)),
+  ),
   projectId: Schema.optional(ProjectId),
   source: Schema.optional(TrimmedNonEmptyString),
   severity: Schema.optional(IntakeSeverity),

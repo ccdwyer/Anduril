@@ -431,6 +431,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         record.headRevision === candidate.headSha &&
         record.buildId === candidate.buildId,
     );
+  const earlierSettings =
+    boundCandidate &&
+    (verificationJob?.reverify === "settings_changed" ||
+      verificationJob?.reverify === "verifier_off");
   const proofWithdrawn =
     recorded?.acceptance.accepted &&
     ((currentReview && runs.error) ||
@@ -930,6 +934,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         );
       return (
         !!props.reviewOpen &&
+        !earlierSettings &&
         !!verifiedReport &&
         decision.project === projectId &&
         decision.requestId === requestId &&
@@ -980,15 +985,18 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (v) => v.verdict === "fail" || v.verdict === "blocked",
   );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
-  const withOpinion = (checks: ReactNode) =>
-    reviews ? (
-      <>
-        {checks}
-        <SecondReview reviews={reviews} />
-      </>
-    ) : (
-      checks
-    );
+  const withOpinion =
+    (content: ReactNode | ((approved: boolean) => ReactNode)) => (approved: boolean) => {
+      const checks = typeof content === "function" ? content(approved) : content;
+      return reviews ? (
+        <>
+          {checks}
+          <SecondReview reviews={reviews} />
+        </>
+      ) : (
+        checks
+      );
+    };
   const trialCard =
     currentReview &&
     verifiedReport &&
@@ -1022,7 +1030,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
     />
   );
-  const evidence = (
+  const renderEvidence = (approved = false) => (
     <>
       {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
@@ -1090,6 +1098,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             (shownReport.accounting.blocked > 0 &&
               shownReport.verdicts.length < shownReport.criteria.length)))) ? (
         <VerdictSummaryTable
+          earlierSettings={earlierSettings && !approved}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
@@ -1113,9 +1122,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
-          {...(artifactsQuery.data?.currentArtifactIds
-            ? { currentArtifactIds: new Set(artifactsQuery.data.currentArtifactIds) }
-            : {})}
+          {...(earlierSettings && !approved
+            ? { currentArtifactIds: new Set<string>() }
+            : artifactsQuery.data?.currentArtifactIds
+              ? { currentArtifactIds: new Set(artifactsQuery.data.currentArtifactIds) }
+              : {})}
           unavailableArtifactIds={new Set(artifactsQuery.data?.unavailableArtifactIds)}
           canAnnotate={({ binding }) =>
             !currentReview ||
@@ -1189,7 +1200,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               >{gt`Refresh`}</Button>
             </div>
           )}
-          {evidence}
+          {renderEvidence()}
           {!waiting && visibleDecisions.length > 0 && (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           )}
@@ -1313,7 +1324,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                 ))}
               </section>
             ) : (
-              evidence
+              renderEvidence
             ),
           )}
           readOnly={readOnly}
@@ -1409,7 +1420,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : (
         <>
-          {evidence}
+          {renderEvidence()}
           {visibleDecisions.length ? (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           ) : null}
