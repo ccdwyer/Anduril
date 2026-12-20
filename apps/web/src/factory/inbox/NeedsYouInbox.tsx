@@ -233,8 +233,11 @@ export function NeedsYouInbox({
           {rows.map((row) => {
             const { item, operation: op, needsYou } = row;
             const requestId = op?.requestId ?? item.requestId;
+            const title = kindLabel(row, gt);
             const queue =
-              runProgress(row, gt) ?? deliveryStop(row, gt)?.label ?? gt`Status unavailable`;
+              row.reason === "unknown"
+                ? gt`Status unavailable`
+                : (runProgress(row, gt) ?? deliveryStop(row, gt)?.label);
             return (
               <li
                 key={item.workItemId}
@@ -251,7 +254,7 @@ export function NeedsYouInbox({
                         {gt`Held`} · {gt`Quiet hours`}
                       </Badge>
                     )}
-                    <span className="font-medium">{kindLabel(row, gt)}</span>
+                    <span className="font-medium">{title}</span>
                     <span className="truncate text-muted-foreground">
                       {projectNames?.get(item.projectId) ?? item.projectId}
                     </span>
@@ -272,7 +275,7 @@ export function NeedsYouInbox({
                     {waited(needsYou.sla.ageMs, gt) && (
                       <span>{waited(needsYou.sla.ageMs, gt)}</span>
                     )}
-                    {row.reason !== "ticketBlocked" && <span>{queue}</span>}
+                    {queue && queue !== title && <span>{queue}</span>}
                     {op?.spendUsd != null && (
                       <span>
                         {gt`Request spend`} {requestCost.format(op.spendUsd)}

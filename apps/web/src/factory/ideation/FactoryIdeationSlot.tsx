@@ -692,18 +692,18 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               {correctingApproval && cancel}
             </div>
             {session.frozenCriteria?.map((c) => (
-              <p className="wrap-anywhere" key={c.criterionId}>
-                {c.title} · {!manual && c.platform + " · "} {c.expectedObservations.join(" · ")}
-              </p>
+              <div className="wrap-anywhere" key={c.criterionId}>
+                <p>
+                  {c.title} · {!manual && c.platform + " · "} {c.expectedObservations.join(" · ")}
+                </p>
+                {isDisplayOnly(c) && <DisplayOnlyScope testId="frozen-criteria-scope" />}
+              </div>
             ))}
             <p className="font-medium">
               {manual
                 ? gt`Factory runs the project’s commands. A person judges the criteria.`
                 : plannedChecks(session.frozenCriteria?.map((c) => c.platform) ?? [], gt)}
             </p>
-            {session.frozenCriteria?.some(isDisplayOnly) && (
-              <DisplayOnlyScope testId="frozen-criteria-scope" />
-            )}
             <TechnicalDetails>{gt`Revision ${{ revision: session.intentRevision }}`}</TechnicalDetails>
             <details key={approved} className="space-y-2">
               <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>

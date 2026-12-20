@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { factoryEvidenceEnvironment } from "../evidence/evidenceRpc";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { TryBuild, TrySteps } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
@@ -457,4 +458,76 @@ it("keeps rebuild available during a successful board poll and blocks it after a
     .toHaveValue("Total excludes tax");
   await screen.unmount();
   registry.dispose();
+});
+
+it("shows the whole check and its participating tickets without assigning blame", async () => {
+  const operation = sampleBoard(ProjectId.make("alpha")).operations?.find((op) => op.feature);
+  if (!operation?.feature) throw new Error("Missing feature");
+  const environmentId = EnvironmentId.make("local");
+  const requestId = FactoryRequestId.make("checkout");
+  const runId = FactoryRunId.make("combined");
+  const query = factoryEvidenceEnvironment.getRunReport({
+    environmentId,
+    input: { requestId, runId },
+  });
+  const scope = { requestId, runId, intentRevision: 1, criterionId: "checkout" };
+  const expectationText = 'Press button "Pay". Press button "Continue". Then "Done" is shown.';
+  const report = {
+    acceptance: scope,
+    criteria: [{ ...scope, scopeStepIds: ["whole-feature"], expectationText }],
+    verdicts: [
+      {
+        ...scope,
+        valid: true,
+        invalidatedAtMs: null,
+        executed: true,
+        verdict: "fail",
+        artifactIds: ["proof:combined"],
+        observedSummary: "Still on payment.",
+      },
+    ],
+  };
+  const registry = AtomRegistry.make({
+    initialValues: [[query, AsyncResult.success(report), { skipInitialRun: true }]],
+  });
+  const tickets = (
+    [
+      ["Billing", 'After clicking "Pay", the page shows "Paid".'],
+      ["Tax", 'Displays "Tax"'],
+      ["Delivery", 'Press button "Continue". Then "Address" is shown.'],
+    ] as const
+  ).map(([title, expectation]) => ({
+    title,
+    id: title,
+    state: "verified" as const,
+    rebuilds: [title],
+    checks: [{ criterionId: title, expectation }],
+  }));
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <FeatureTickets
+        environmentId={environmentId}
+        operation={{
+          ...operation,
+          requestId,
+          runId,
+          verification: "failed",
+          feature: { ...operation.feature, tickets, notice: { code: "verification" } },
+        }}
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText(/Every ticket passed on its own/)).toBeVisible();
+  await expect.element(screen.getByText("Expected: " + expectationText)).toBeVisible();
+  await expect.element(screen.getByText("Observed: Still on payment.")).toBeVisible();
+  await expect
+    .element(screen.getByText("This check uses steps from: Billing, Delivery."))
+    .toBeVisible();
+  expect(screen.getByRole("link", { name: "Open proof" }).element().getAttribute("href")).toBe(
+    "/api/factory/evidence/proof%3Acombined/content",
+  );
+  expect(screen.getByRole("button", { name: "Rebuild ticket" }).all()).toHaveLength(3);
+  await act(() => registry.ensureNode(query).setInitialValue(AsyncResult.initial()));
+  expect(screen.getByText(/Still on payment/).query()).toBeNull();
+  await expect.element(screen.getByText(/The combined build failed verification/)).toBeVisible();
 });
