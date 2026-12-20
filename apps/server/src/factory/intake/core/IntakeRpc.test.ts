@@ -841,9 +841,9 @@ describe("C2-3 IntakeRpc", () => {
           provider_family,model,status,project_id,request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
           VALUES('dispatch','correlation-1','build','build','actual-run:build','codex','m','dispatched',
             ${PROJECT_ALPHA},${requestId},'digest','thread','original',1,1)`;
-        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT)`;
-        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}'),
-          ('resumed','thread','running','{"restartContinuationOfRunId":"original","userMessageId":"message:restart-continuation:original"}')`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}',NULL),
+          ('resumed','thread','running','{"restartContinuationOfRunId":"original","userMessageId":"message:restart-continuation:original"}',NULL)`;
         const wait = rpc
           .listWorkItems({ projectId: PROJECT_ALPHA, includeOperations: true }, PM_ALICE_SESSION)
           .pipe(
@@ -853,8 +853,12 @@ describe("C2-3 IntakeRpc", () => {
             ),
           );
         assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
-        yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed' WHERE run_id='resumed'`;
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=59000 WHERE work_item_id=${ticket.workItemId}`;
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed',completed_at='1970-01-01T00:01:00.000Z' WHERE run_id='resumed'`;
+        assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=60001 WHERE work_item_id=${ticket.workItemId}`;
         assert.isUndefined(yield* wait);
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=1 WHERE work_item_id=${ticket.workItemId}`;
         yield* sql`DELETE FROM factory_dispatch_outbox WHERE dispatch_id='dispatch'`;
         yield* sql`DELETE FROM factory_interpreter_runs WHERE run_id='actual-run'`;
         yield* sql`UPDATE factory_workflow_starter_runs SET status='pending',error_message='[budget_cap_reached]' WHERE run_id='run-1'`;

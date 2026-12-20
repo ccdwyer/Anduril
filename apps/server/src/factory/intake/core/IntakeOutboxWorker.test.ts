@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  IntakeOutboxId,
   ProjectId,
   WorkItemId,
   TrimmedNonEmptyString,
@@ -66,9 +67,16 @@ const makeItem = (incidentKey: string, observedAtMs: number, projectId = PROJECT
 });
 
 describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
-  it.effect(
-    "shares slots with recovered turns through startup, a second crash and reclamation",
-    () => {
+  it.effect.each([
+    { turn: "original", outcome: "completed" },
+    { turn: "original", outcome: "interrupted" },
+    { turn: "original", outcome: "failed" },
+    { turn: "repair", outcome: "completed" },
+    { turn: "current process", outcome: "interrupted" },
+    { turn: "reservation", outcome: "failed" },
+  ])(
+    "shares slots through two crashes and collects the $turn turn first ($outcome)",
+    ({ turn, outcome }) => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       return Effect.gen(function* () {
         yield* runIntakeMigrations();
@@ -78,7 +86,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         const sql = yield* SqlClient.SqlClient;
         const store = yield* IntakeStorePort;
         const worker = yield* IntakeOutboxWorker;
-        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
         yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT)`;
         const enqueue = (id: string, n: number) =>
           store.ingestBatchAtomic({
@@ -99,7 +107,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
         request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
         SELECT run_id,run_id,'build','build',run_id||':build','codex','m','dispatched',project_id,run_id,'digest',run_id,run_id,2,2 FROM factory_workflow_starter_runs`;
-        yield* sql`INSERT INTO orchestration_v2_projection_runs SELECT turn_id,thread_id,'running','{}' FROM factory_dispatch_outbox`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs SELECT turn_id,thread_id,'running','{}',NULL FROM factory_dispatch_outbox`;
         for (let n = 3; n < 60; n++) yield* enqueue("a", n);
         yield* enqueue("d", 60);
         const drain = (nowMs: number) =>
@@ -115,6 +123,20 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
           0,
           "accepted before the turn ID was saved",
         );
+        if (turn === "reservation") {
+          const [last] = yield* sql<{
+            outbox_id: string;
+          }>`UPDATE factory_intake_outbox SET attempts=5 WHERE project_id='a' AND status='claimed' RETURNING outbox_id`;
+          const timeout = yield* store.markOutboxFailed!({
+            outboxId: IntakeOutboxId.make(last!.outbox_id),
+            expectedClaimedAtMs: 2,
+            nowMs: 101,
+            message: "Provider acceptance lookup failed.",
+          });
+          assert.strictEqual(timeout.status, "claimed");
+          assert.strictEqual(timeout.attempts, 4);
+          assert.strictEqual((yield* drain(101)).claimedCount, 0);
+        }
         yield* sql`UPDATE factory_dispatch_outbox SET status='dispatched',thread_id='a',turn_id='a' WHERE dispatch_id='a'`;
         yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id='a',status='queued',payload_json='{"queueHeld":true}' WHERE run_id='a'`;
         assert.strictEqual((yield* occupancy).running.size, 2, "handed back to the held queue");
@@ -127,7 +149,15 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         yield* sql`UPDATE factory_workflow_starter_runs SET status='cancelled' WHERE run_id='c'`;
         assert.isFalse((yield* occupancy).projects.has(ProjectId.make("c")));
         yield* sql`UPDATE factory_workflow_starter_runs SET status='pending' WHERE run_id='c'`;
-        yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled'`;
+        if (turn === "repair") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=4,turn_id='first' WHERE dispatch_id='a'`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('first','a','completed','{}','1970-01-01T00:00:00.004Z')`;
+          yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
+            request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+            VALUES ('correction','a','build','build','a:build:repair','codex','m','dispatched','a','a','digest','a','a',5,5)`;
+          assert.strictEqual((yield* drain(102)).claimedCount, 0);
+        }
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE status='running'`;
         yield* sql`INSERT INTO orchestration_v2_effect_outbox SELECT 'effect:restart-continuation:'||run_id,thread_id,'pending' FROM orchestration_v2_projection_runs`;
         assert.strictEqual((yield* drain(102)).claimedCount, 0);
         yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed'`;
@@ -138,7 +168,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
           to: string,
           status: string,
         ) => sql`INSERT INTO orchestration_v2_projection_runs
-        SELECT ${to},thread_id,${status},json_object('restartContinuationOfRunId',run_id,'userMessageId','message:restart-continuation:'||run_id)
+        SELECT ${to},thread_id,${status},json_object('restartContinuationOfRunId',run_id,'userMessageId','message:restart-continuation:'||run_id),NULL
         FROM orchestration_v2_projection_runs WHERE run_id=${from}`;
         yield* resume("a", "a1", "cancelled");
         yield* resume("a1", "a2", "starting");
@@ -146,6 +176,11 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         yield* resume("c", "c1", "running");
         assert.strictEqual((yield* drain(103)).claimedCount, 0);
         yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='a2'`;
+        if (turn === "current process") {
+          yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=101 WHERE dispatch_id='a'`;
+          yield* sql`UPDATE factory_intake_outbox SET last_error='Cancellation is unconfirmed.',claimed_at_ms=102 WHERE project_id='a' AND status='claimed'`;
+          assert.strictEqual((yield* drain(104)).claimedCount, 0);
+        }
         const { projects } = yield* occupancy;
         const a = ProjectId.make("a");
         const local = new Map([[a, projects.get(a)!]]);
@@ -174,27 +209,70 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
             orphanedBeforeMs: 100,
           });
         for (let i = 0; i < 3; i++) {
-          const [self] = yield* claim(60_002);
+          const [self] = yield* claim(60_202);
           assert.strictEqual(self?.createdAtMs, 1);
           yield* store.markOutboxFailed!({
             outboxId: self!.outboxId,
-            expectedClaimedAtMs: 60_002,
-            nowMs: 60_003,
+            expectedClaimedAtMs: 60_202,
+            nowMs: 60_203,
             message: "No terminal receipt yet.",
           });
         }
-        assert.strictEqual((yield* drain(60_004)).claimedCount, 0);
+        assert.strictEqual((yield* drain(60_204)).claimedCount, 0);
         yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='b1'`;
-        assert.strictEqual((yield* drain(60_005)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(60_205)).dispatchedCount, 1);
         assert.deepStrictEqual(
           yield* sql`SELECT project_id FROM factory_intake_outbox WHERE status='dispatched'`,
           [{ project_id: "d" }],
         );
-        assert.strictEqual((yield* drain(60_006)).claimedCount, 0);
-        yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted' WHERE run_id='a2'`;
-        assert.strictEqual((yield* drain(60_007)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(60_206)).claimedCount, 0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status=${outcome},completed_at='1970-01-01T00:01:00.206Z' WHERE run_id='a2'`;
+        if (outcome === "completed") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=60207 WHERE turn_id='a'`;
+        }
+        const finished = yield* occupancy;
+        assert.strictEqual(finished.running.size, 1);
+        assert.strictEqual(finished.projects.get(a), projects.get(a));
+        assert.isEmpty(
+          yield* store.claimPendingOutbox({
+            nowMs: 60_208,
+            limit: 1,
+            orphanedBeforeMs: 100,
+            reclaimBeforeMs: 60_202,
+          }),
+          "do not collect twice in one drain",
+        );
+        assert.isEmpty(
+          yield* store.claimPendingOutbox({
+            nowMs: 60_208,
+            limit: 1,
+            orphanedBeforeMs: 100,
+            activeProjects: new Map(
+              ["one", "two"].map((id) => [ProjectId.make(id), WorkItemId.make(id)]),
+            ),
+          }),
+          "collection can advance the workflow and needs a free slot",
+        );
+        if (outcome === "failed") {
+          const [older] = yield* claim(60_208);
+          assert.strictEqual(older?.createdAtMs, 1);
+          yield* store.markOutboxFailed!({
+            outboxId: older!.outboxId,
+            expectedClaimedAtMs: 60_208,
+            nowMs: 60_209,
+            message: "Still unconfirmed.",
+          });
+          assert.isFalse((yield* occupancy).projects.has(a));
+        } else {
+          assert.strictEqual((yield* drain(60_208)).dispatchedCount, 1);
+          assert.deepStrictEqual(
+            yield* sql`SELECT created_at_ms FROM factory_intake_outbox WHERE project_id='a' AND status='dispatched'`,
+            [{ created_at_ms: 1 }],
+          );
+        }
+        assert.strictEqual((yield* drain(60_210)).dispatchedCount, 1);
         assert.deepStrictEqual(
-          yield* sql`SELECT created_at_ms FROM factory_intake_outbox WHERE project_id='a' AND status='dispatched'`,
+          yield* sql`SELECT created_at_ms FROM factory_intake_outbox WHERE project_id='a' AND status='dispatched' AND created_at_ms>1`,
           [{ created_at_ms: 3 }],
         );
       }).pipe(
