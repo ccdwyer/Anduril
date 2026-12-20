@@ -1,3 +1,4 @@
+import { statusText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -265,59 +266,6 @@ function attentionText(ticket: Ticket, gt: Translate, name?: KnownName) {
   if (op?.holdSinceMs != null) return gt`Hold`;
   if (op?.pendingCharges) return gt`Budget charge pending`;
   return statusText(ticket, gt, name);
-}
-
-export function statusText(ticket: Ticket, gt: Translate, name?: KnownName) {
-  switch (ticket.reason) {
-    case "unknown":
-      return gt`Status unavailable`;
-    case "queued":
-      return gt`Awaiting dispatch`;
-    case "deferred": {
-      const untilMs = ticket.operation?.deferral?.untilMs;
-      return untilMs == null
-        ? gt`Deferred until someone resumes it.`
-        : gt`Deferred until ${{ time: new Date(untilMs).toLocaleString() }}. It starts by itself then.`;
-    }
-    case "settled":
-      return gt`Build settled`;
-    case "briefChanged":
-      return gt`Build superseded`;
-    case "repository":
-      return gt`Repository and base branch`;
-    case "quarantined":
-      return gt`Activity paused`;
-    case "dispatching":
-      return gt`Starting workflow`;
-    case "approval":
-      return gt`Approval needed`;
-    case "waiting":
-      return gt`Waiting at gate`;
-    case "superseded":
-      return gt`Replaced by a later run`;
-    case "cancelled":
-      return gt`Cancelled`;
-    case "stale":
-      return gt`Build superseded`;
-    case "failed":
-      return gt`Workflow failed`;
-    case "budget":
-      return ticket.operation?.budgetHold
-        ? budgetStopLabel(ticket.operation, gt)
-        : gt`Budget reached`;
-    case "retry":
-      return gt`Start failed, retry pending`;
-    case "intake":
-      return gt`Failed to start`;
-    case "verification":
-      return needsVerifyAgain(ticket.operation) ? gt`Verify again` : gt`Verification blocked`;
-    case "verificationFailed":
-      return gt`Verification failed`;
-    default:
-      return (
-        runProgress(ticket, gt, name) ?? deliveryStop(ticket, gt)?.label ?? gt`Status unavailable`
-      );
-  }
 }
 
 function age(at: number, now: number, gt: Translate) {

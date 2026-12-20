@@ -1,43 +1,8 @@
+import { reviewMessage } from "@t3tools/shared/factoryInbox";
 import type { FactoryExecutionGetCandidateManifestResult } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 type Reviews = NonNullable<FactoryExecutionGetCandidateManifestResult["secondReviews"]>;
-
-function reviewMessage(review: Reviews[number], gt: ReturnType<typeof useGT>) {
-  switch (review.status) {
-    case "opinion":
-      return review.text;
-    case "missing":
-      return gt`No second review was recorded for this change.`;
-    case "skipped":
-      if (
-        review.text === "No second review was started because the ticket check had not passed yet."
-      )
-        return gt`No second review was started because the ticket check had not passed yet.`;
-      return gt`This change is too large for the second review`;
-    case "unknown":
-      return gt`The second review may have been charged. Its cost is still being checked.`;
-    case "estimated":
-      return gt`A project owner settled this turn at its estimated cost.`;
-    case "failed":
-      switch (review.text) {
-        case "The second review could not start. Nothing was charged.":
-          return gt`The second review could not start. Nothing was charged.`;
-        case "Claude's usage limit was reached.":
-          return gt`Claude's usage limit was reached.`;
-        case "Claude refused the sign-in.":
-          return gt`Claude refused the sign-in.`;
-        case "Claude was too busy.":
-          return gt`Claude was too busy.`;
-        case "Claude declined the second review. Nothing was charged.":
-          return gt`Claude declined the second review. Nothing was charged.`;
-        case "The recorded change could not be read for the second review.":
-          return gt`The recorded change could not be read for the second review.`;
-        default:
-          return gt`Claude did not return a usable second review.`;
-      }
-  }
-}
 
 export function SecondReview({ reviews }: { reviews: Reviews }) {
   const gt = useGT();

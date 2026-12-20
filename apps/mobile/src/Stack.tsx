@@ -1,3 +1,4 @@
+import { FactoryInboxScreen, FactoryItemScreen } from "./features/factory/FactoryInbox";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -816,6 +817,8 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
+    FactoryInbox: createNativeStackScreen({ screen: FactoryInboxScreen, options: pageRoute() }),
+    FactoryInboxItem: createNativeStackScreen({ screen: FactoryItemScreen, options: pageRoute() }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,
       linking: { path: "workflows/:environmentId/:runId" },
