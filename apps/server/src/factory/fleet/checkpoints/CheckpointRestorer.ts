@@ -1,4 +1,4 @@
-import { resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
+import { toolLookup, resolveGit, gitEnvironment } from "../../verification/TrustedTools.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content & lockfile hashing plus temp patch UUIDs.
 import * as NodeCrypto from "node:crypto";
 
@@ -106,8 +106,9 @@ const make = Effect.gen(function* () {
   > =>
     Effect.scoped(
       Effect.gen(function* () {
+        const gitPath = yield* toolLookup(() => resolveGit([cwd]));
         const handle = yield* spawner.spawn(
-          ChildProcess.make(resolveGit([cwd]), [...args], {
+          ChildProcess.make(gitPath, [...args], {
             cwd,
             env: { ...gitEnvironment, ...env },
             extendEnv: false,
@@ -145,8 +146,9 @@ const make = Effect.gen(function* () {
   > =>
     Effect.scoped(
       Effect.gen(function* () {
+        const gitPath = yield* toolLookup(() => resolveGit([cwd]));
         const handle = yield* spawner.spawn(
-          ChildProcess.make(resolveGit([cwd]), [...args], {
+          ChildProcess.make(gitPath, [...args], {
             cwd,
             env: { ...gitEnvironment, ...env },
             extendEnv: false,

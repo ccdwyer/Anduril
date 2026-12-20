@@ -309,6 +309,11 @@ describe("CheckpointRestorer (cross-host git repo restore)", () => {
           const restorer = yield* CheckpointRestorer.CheckpointRestorer;
 
           const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-c1-s208-" });
+          const refused = yield* Effect.flip(
+            restorer.captureWorkspaceState(path.parse(rootDir).root),
+          );
+          assert.strictEqual(refused.reason, "store");
+          assert.include(refused.message, "Install Git outside the project to run this check.");
           const originDir = path.join(rootDir, "origin.git");
           const sourceRepo = path.join(rootDir, "source");
           const targetRepo = path.join(rootDir, "target");

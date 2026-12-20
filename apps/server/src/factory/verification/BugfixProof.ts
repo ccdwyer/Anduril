@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the change's tests in throwaway git checkouts of the base and head commits.
-import { resolveGit, gitEnvironment, gitProblem } from "./TrustedTools.ts";
+import { resolveGit, gitEnvironment, toolLookup } from "./TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -314,10 +314,9 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         NodeFS.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }),
       ),
   );
-  const gitPath = yield* Effect.try({
-    try: () => resolveGit([root, input.repoPath]),
-    catch: storeError(gitProblem),
-  });
+  const gitPath = yield* toolLookup(() => resolveGit([input.repoPath], { writable: [root] })).pipe(
+    Effect.mapError((message) => new BugfixProofError({ message })),
+  );
   const env = proofEnv(root);
   const changes = yield* Effect.tryPromise({
     try: (signal) =>

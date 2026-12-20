@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Resolve installed executables before handing control to project code.
+import * as Effect from "effect/Effect";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -20,47 +21,80 @@ export const gitEnvironment = {
 
 function real(path: string) {
   try {
-    return NodeFS.realpathSync(path);
+    return NodeFS.realpathSync.native(path);
   } catch {
     return undefined;
   }
 }
 
+const gitProblem = "Install Git outside the project to run this check.";
+export const metadataProblem = "Check the Git worktree metadata and try again.";
+const maxWorktrees = 1024;
+
 function pointer(path: string) {
-  const info = NodeFS.lstatSync(path, { throwIfNoEntry: false });
-  if (!info?.isFile() || info.size > 8192) return undefined;
-  return NodeFS.readFileSync(path, "utf8").trim();
+  const info = NodeFS.lstatSync(path);
+  if (!info.isFile() || info.size > 8192) throw new Error(metadataProblem);
+  const value = NodeFS.readFileSync(path, "utf8").trimEnd();
+  if (!value.trim() || /[\r\n\0]/.test(value)) throw new Error(metadataProblem);
+  return value;
 }
 
 // Read worktree pointers without invoking the Git executable we are still selecting.
 function repositoryRoots(root: string) {
-  for (let dir = root; ; dir = NodePath.dirname(dir)) {
-    const dot = NodePath.join(dir, ".git");
-    if (NodeFS.existsSync(dot)) {
-      const gitdir = pointer(dot)?.match(/^gitdir: (.+)$/)?.[1];
-      if (!gitdir && !NodeFS.statSync(dot).isDirectory()) return [dir];
-      const admin = gitdir ? NodePath.resolve(dir, gitdir) : dot;
-      const common = NodePath.resolve(admin, pointer(NodePath.join(admin, "commondir")) ?? ".");
-      const roots = [dir, common];
+  try {
+    for (let dir = real(root) ?? NodePath.resolve(root); ; dir = NodePath.dirname(dir)) {
+      const dot = NodePath.join(dir, ".git");
+      const info = NodeFS.lstatSync(dot, { throwIfNoEntry: false });
+      if (!info) {
+        if (NodePath.dirname(dir) === dir) return [];
+        continue;
+      }
+      let admin = dot;
+      if (!info.isDirectory()) {
+        const gitdir = pointer(dot).match(/^gitdir: (.+)$/)?.[1];
+        if (!gitdir?.trim()) throw new Error(metadataProblem);
+        admin = NodePath.resolve(dir, gitdir);
+      }
+      const commonFile = NodePath.join(admin, "commondir");
+      const common = NodeFS.lstatSync(commonFile, { throwIfNoEntry: false })
+        ? NodePath.resolve(admin, pointer(commonFile))
+        : admin;
+      if (!NodeFS.statSync(common).isDirectory()) throw new Error(metadataProblem);
+      const roots = [dir, admin, common];
       if (NodePath.basename(common) === ".git") roots.push(NodePath.dirname(common));
       const linked = NodePath.join(common, "worktrees");
-      if (NodeFS.existsSync(linked)) {
-        for (const name of NodeFS.readdirSync(linked)) {
-          const entry = NodePath.join(linked, name);
-          const target = pointer(NodePath.join(entry, "gitdir"));
-          if (target) roots.push(NodePath.dirname(NodePath.resolve(entry, target)));
+      const entries = NodeFS.lstatSync(linked, { throwIfNoEntry: false });
+      if (!entries) return roots;
+      if (!entries.isDirectory()) throw new Error(metadataProblem);
+      const folder = NodeFS.opendirSync(linked);
+      try {
+        for (let count = 0; ; count++) {
+          const entry = folder.readSync();
+          if (!entry) return roots;
+          if (!entry.isDirectory() || count >= maxWorktrees) throw new Error(metadataProblem);
+          const path = NodePath.join(linked, entry.name);
+          const target = pointer(NodePath.join(path, "gitdir"));
+          if (NodePath.basename(target) !== ".git") throw new Error(metadataProblem);
+          roots.push(NodePath.dirname(NodePath.resolve(path, target)));
         }
+      } finally {
+        folder.closeSync();
       }
-      return roots;
     }
-    if (NodePath.dirname(dir) === dir) return [];
+  } catch {
+    throw new Error(metadataProblem);
   }
 }
 
 // A packaged server may itself be installed under a Git-managed tool prefix.
-const factoryRoots = NodeFS.existsSync(NodePath.join(import.meta.dirname, "TrustedTools.ts"))
-  ? repositoryRoots(import.meta.dirname)
-  : [];
+let factoryRoots: string[] | undefined;
+
+export const toolLookup = <A>(lookup: () => A) =>
+  Effect.try({
+    try: lookup,
+    catch: (cause) =>
+      cause instanceof Error && cause.message === metadataProblem ? metadataProblem : gitProblem,
+  });
 
 export function stateRoots() {
   const owner = NodeOS.homedir();
@@ -74,13 +108,17 @@ export function stateRoots() {
   ].flatMap((dir) => (dir ? [NodePath.resolve(dir)] : []));
 }
 
-export function toolPolicy(roots: readonly string[]) {
+export function toolPolicy(roots: readonly string[], writable: readonly string[] = []) {
+  factoryRoots ??= NodeFS.existsSync(NodePath.join(import.meta.dirname, "TrustedTools.ts"))
+    ? repositoryRoots(import.meta.dirname)
+    : [];
   const blocked = new Set<string>();
   for (const root of [
     ...factoryRoots,
     ...stateRoots(),
     ...roots,
-    ...roots.flatMap((dir) => repositoryRoots(real(dir) ?? NodePath.resolve(dir))),
+    ...writable,
+    ...[...new Set(roots)].flatMap(repositoryRoots),
   ]) {
     blocked.add(NodePath.resolve(root));
     blocked.add(real(root) ?? NodePath.resolve(root));
@@ -132,29 +170,24 @@ function executable(path: string) {
   }
 }
 
-export const gitProblem = "Install Git outside the project to run this check.";
-let fallback: { path: string; file: string; target: string } | undefined;
-
 export function resolveGit(
   roots: readonly string[],
-  preferred = systemGit,
-  path = process.env.PATH ?? "",
+  {
+    preferred = systemGit,
+    path = process.env.PATH ?? "",
+    writable = [],
+  }: {
+    preferred?: string;
+    path?: string;
+    writable?: readonly string[];
+  } = {},
 ) {
-  const { allowed, directories } = toolPolicy(roots);
-  if (allowed(preferred) && executable(preferred)) return NodeFS.realpathSync(preferred);
-  if (
-    fallback?.path === path &&
-    allowed(fallback.file) &&
-    allowed(fallback.target) &&
-    executable(fallback.target)
-  ) {
-    return fallback.target;
-  }
+  const { allowed, directories } = toolPolicy(roots, writable);
+  if (allowed(preferred) && executable(preferred)) return NodeFS.realpathSync.native(preferred);
   for (const dir of directories(path)) {
     const file = NodePath.join(dir, NodePath.basename(systemGit));
     if (allowed(file) && executable(file)) {
-      fallback = { path, file, target: NodeFS.realpathSync(file) };
-      return fallback.target;
+      return NodeFS.realpathSync.native(file);
     }
   }
   throw new Error(gitProblem);
@@ -204,7 +237,7 @@ export function installedTool(binary: string, roots: readonly string[] = []) {
     ? [binary]
     : directories(process.env.PATH ?? "/usr/bin:/bin").map((dir) => NodePath.join(dir, binary));
   for (const path of candidates) {
-    if (allowed(path) && executable(path)) return NodeFS.realpathSync(path);
+    if (allowed(path) && executable(path)) return NodeFS.realpathSync.native(path);
   }
   throw new Error(`Install ${NodePath.basename(binary)} outside the project to run this check.`);
 }

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process for git with a fixed commit identity and date, and node:crypto for the branch name.
-import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
+import { toolLookup, resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
@@ -135,51 +135,56 @@ const isolatedGitEnv = (): NodeJS.ProcessEnv => ({
 });
 
 const git = (cwd: string, args: ReadonlyArray<string>, extraEnv: Record<string, string> = {}) =>
-  Effect.callback<{ readonly stdout: string; readonly code: number }, FeatureIntegrationError>(
-    (resume) => {
-      const child = NodeChildProcess.execFile(
-        resolveGit([cwd]),
-        [
-          "--no-replace-objects",
-          "-c",
-          "core.hooksPath=/dev/null",
-          "-c",
-          "core.fsmonitor=false",
-          "-c",
-          "protocol.allow=never",
-          ...args,
-        ],
-        {
-          cwd,
-          env: { ...isolatedGitEnv(), ...extraEnv },
-          timeout: GIT_TIMEOUT_MS,
-          maxBuffer: GIT_MAX_BUFFER_BYTES,
-          encoding: "utf8",
-        },
-        (error, stdout, stderr) => {
-          if (error === null) {
-            resume(Effect.succeed({ stdout, code: 0 }));
-            return;
-          }
-          const code = (error as { code?: unknown }).code;
-          if (typeof code === "number") {
-            resume(Effect.succeed({ stdout: stdout ?? "", code }));
-            return;
-          }
-          resume(
-            Effect.fail(
-              new FeatureIntegrationError({
-                reason: "git",
-                message: `Git could not run ${args[0]}: ${stderr || error.message}`,
-              }),
-            ),
+  toolLookup(() => resolveGit([cwd])).pipe(
+    Effect.mapError((message) => new FeatureIntegrationError({ reason: "git", message })),
+    Effect.flatMap((gitPath) =>
+      Effect.callback<{ readonly stdout: string; readonly code: number }, FeatureIntegrationError>(
+        (resume) => {
+          const child = NodeChildProcess.execFile(
+            gitPath,
+            [
+              "--no-replace-objects",
+              "-c",
+              "core.hooksPath=/dev/null",
+              "-c",
+              "core.fsmonitor=false",
+              "-c",
+              "protocol.allow=never",
+              ...args,
+            ],
+            {
+              cwd,
+              env: { ...isolatedGitEnv(), ...extraEnv },
+              timeout: GIT_TIMEOUT_MS,
+              maxBuffer: GIT_MAX_BUFFER_BYTES,
+              encoding: "utf8",
+            },
+            (error, stdout, stderr) => {
+              if (error === null) {
+                resume(Effect.succeed({ stdout, code: 0 }));
+                return;
+              }
+              const code = (error as { code?: unknown }).code;
+              if (typeof code === "number") {
+                resume(Effect.succeed({ stdout: stdout ?? "", code }));
+                return;
+              }
+              resume(
+                Effect.fail(
+                  new FeatureIntegrationError({
+                    reason: "git",
+                    message: `Git could not run ${args[0]}: ${stderr || error.message}`,
+                  }),
+                ),
+              );
+            },
           );
+          return Effect.sync(() => {
+            child.kill("SIGTERM");
+          });
         },
-      );
-      return Effect.sync(() => {
-        child.kill("SIGTERM");
-      });
-    },
+      ),
+    ),
   );
 
 const gitOut = Effect.fn("FeatureIntegration.gitOut")(function* (

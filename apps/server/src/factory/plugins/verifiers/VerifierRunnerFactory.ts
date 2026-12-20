@@ -680,7 +680,7 @@ export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandid
     try: async (signal) => {
       const snapshot = NodePath.join(root, "candidate");
       await NodeFS.promises.mkdir(NodePath.join(root, "home"));
-      const gitPath = resolveGit([root, repoPath]);
+      const gitPath = resolveGit([repoPath], { writable: [root] });
       const git = async (cwd: string, args: string[]) =>
         NodeUtil.promisify(NodeChildProcess.execFile)(
           gitPath,
@@ -996,16 +996,15 @@ export interface MobileBuildRefusal {
 }
 
 const gitOutput = (cwd: string, args: ReadonlyArray<string>, original = cwd) =>
-  Effect.promise(() =>
-    NodeUtil.promisify(NodeChildProcess.execFile)(
-      resolveGit([cwd, original]),
-      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
-      { cwd, env: gitEnvironment, timeout: 30_000, encoding: "utf8" },
-    ).then(
-      ({ stdout }) => stdout,
-      () => null,
-    ),
-  );
+  Effect.tryPromise({
+    try: () =>
+      NodeUtil.promisify(NodeChildProcess.execFile)(
+        resolveGit([cwd, original]),
+        ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+        { cwd, env: gitEnvironment, timeout: 30_000, encoding: "utf8" },
+      ).then(({ stdout }) => stdout),
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
 
 const MOBILE_OUTPUT_DRAIN_MS = 2_000;
 

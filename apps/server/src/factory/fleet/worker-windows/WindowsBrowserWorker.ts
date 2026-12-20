@@ -137,6 +137,7 @@ export const makeLiveWindowsSessionProbe = (): WindowsSessionProbe["Service"] =>
         message: `Live WindowsSessionProbe requires a win32 host (current platform: ${platform}).`,
       });
     }
+    const env = yield* HostProcess.Environment;
     const script = [
       "$proc = Get-Process -Id $PID;",
       "$sid = $proc.SessionId;",
@@ -148,7 +149,7 @@ export const makeLiveWindowsSessionProbe = (): WindowsSessionProbe["Service"] =>
     const raw = yield* Effect.tryPromise({
       try: () =>
         execCommand(
-          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          (env.SystemRoot || "C:\\Windows") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
           ["-NoProfile", "-Command", script],
           10_000,
         ),

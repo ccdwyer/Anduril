@@ -106,18 +106,23 @@ export const quarantineRefusal = (status: FactoryTestQuarantineStatus) => {
 };
 
 const runGit = (repoPath: string, args: ReadonlyArray<string>) =>
-  Effect.promise(() =>
-    exec(resolveGit([repoPath]), ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
-      cwd: repoPath,
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024,
-      timeout: 10_000,
-      env: gitEnvironment,
-    }).then(
-      ({ stdout }) => ({ ok: true as const, stdout }),
-      (error: { readonly code?: unknown }) => ({ ok: false as const, code: error.code }),
-    ),
-  );
+  Effect.tryPromise({
+    try: async () => {
+      const { stdout } = await exec(
+        resolveGit([repoPath]),
+        ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args],
+        {
+          cwd: repoPath,
+          encoding: "utf8",
+          maxBuffer: 1024 * 1024,
+          timeout: 10_000,
+          env: gitEnvironment,
+        },
+      );
+      return { ok: true as const, stdout };
+    },
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => ({ ok: false as const })));
 
 /** The list's text at `revision`, null when that commit has none, or "unreadable" on any doubt. */
 const readListText = Effect.fn("TestQuarantine.readListText")(function* (

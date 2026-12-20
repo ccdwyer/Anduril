@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to verify digests and spawn non-shell trusted actions.
-import { scriptPath } from "../verification/TrustedTools.ts";
+import { scriptPath, toolLookup } from "../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -401,11 +401,17 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
       });
 
       const timeoutMs = Math.max(50, input.timeoutMs ?? defaultTimeoutMs);
-      const env = buildScrubbedEnv(realWorkspaceRoot, realCwd, {
-        ...input.envMetadata,
-        FACTORY_ACTION_ID: descriptor.actionId,
-        FACTORY_ACTION_VERSION: String(descriptor.version),
-      });
+      const env = yield* toolLookup(() =>
+        buildScrubbedEnv(realWorkspaceRoot, realCwd, {
+          ...input.envMetadata,
+          FACTORY_ACTION_ID: descriptor.actionId,
+          FACTORY_ACTION_VERSION: String(descriptor.version),
+        }),
+      ).pipe(
+        Effect.mapError(
+          (message) => new TrustedScriptExecutionError({ reason: "verification_failed", message }),
+        ),
+      );
 
       if (input.beforeLaunch) yield* input.beforeLaunch;
       const run = yield* spawnVerifiedScript({

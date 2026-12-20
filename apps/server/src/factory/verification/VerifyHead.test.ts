@@ -31,11 +31,15 @@ import { makeFakeVerdictPort } from "./fakes/FakeVerificationPorts.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { SCENARIOS } from "../../../scripts/mobile-live-check/scenarios.ts";
 import {
+  toolPolicy,
   outsideProject,
   hostToolEnvironment,
   resolveGit,
   fetchEnvironment,
 } from "./TrustedTools.ts";
+import { isolationAvailable } from "./CandidateIsolation.ts";
+import { streamGitRecords } from "../execution/WorktreeSessionCoordinator.ts";
+import { readTestQuarantine } from "../fleet/checks/TestQuarantine.ts";
 import { parseCriteriaText, readVerifyHead, startVerifyHead } from "./VerifyHead.ts";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -117,11 +121,11 @@ it("keeps unrelated Git-managed tools and operator helpers outside the project's
     assert.isFalse(outsideProject(NodePath.join(alias, "git"), [repo]));
     const path = [repo, sibling, alias, bin].join(NodePath.delimiter);
     const missing = NodePath.join(root, "missing");
-    const fallback = resolveGit([sibling], missing, path);
+    const fallback = resolveGit([sibling], { preferred: missing, path });
     assert.strictEqual(fallback, NodePath.join(bin, "git"));
-    assert.strictEqual(resolveGit([repo], fallback, ""), fallback);
+    assert.strictEqual(resolveGit([repo], { preferred: fallback, path: "" }), fallback);
     assert.throws(
-      () => resolveGit([repo], missing, sibling),
+      () => resolveGit([repo], { preferred: missing, path: sibling }),
       "Install Git outside the project to run this check.",
     );
     const env = fetchEnvironment(sibling, { PATH: path });
@@ -139,6 +143,112 @@ it("keeps unrelated Git-managed tools and operator helpers outside the project's
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
+});
+
+it.effect("returns normal check failures when every Git location is excluded", () =>
+  Effect.gen(function* () {
+    const root = NodePath.parse(process.cwd()).root;
+    const quarantine = yield* readTestQuarantine(root, "HEAD");
+    assert.lengthOf(quarantine!.problems, 2);
+    const error = yield* Effect.flip(streamGitRecords(root, ["ls-files"], () => true));
+    assert.strictEqual(error.reason, "git_error");
+    assert.strictEqual(error.message, "Install Git outside the project to run this check.");
+  }),
+);
+
+function toolFixture() {
+  const root = NodeFS.realpathSync.native(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-tools-")),
+  );
+  const repo = NodePath.join(root, "Widget");
+  NodeFS.mkdirSync(NodePath.join(repo, ".git"), { recursive: true });
+  return { root, repo };
+}
+
+it("refuses malformed worktree metadata without trusting a partial list", () => {
+  const { root, repo } = toolFixture();
+  const linked = NodePath.join(repo, ".git", "worktrees");
+  const message = /Git worktree metadata/;
+  try {
+    NodeFS.writeFileSync(linked, "file");
+    assert.throws(() => resolveGit([repo]), message);
+    NodeFS.unlinkSync(linked);
+    NodeFS.mkdirSync(linked);
+    const entry = NodePath.join(linked, "entry");
+    NodeFS.mkdirSync(entry);
+    assert.throws(() => resolveGit([repo]), message);
+    NodeFS.writeFileSync(NodePath.join(entry, "gitdir"), "malformed");
+    assert.throws(() => resolveGit([repo]), message);
+    NodeFS.writeFileSync(NodePath.join(entry, "gitdir"), NodePath.join(root, "linked", ".git"));
+    for (let index = 0; index < 1024; index++) {
+      const dir = NodePath.join(linked, String(index));
+      NodeFS.mkdirSync(dir);
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "gitdir"),
+        NodePath.join(root, String(index), ".git"),
+      );
+    }
+    assert.throws(() => resolveGit([repo]), message);
+    NodeFS.symlinkSync(".git", NodePath.join(root, ".git"));
+    assert.throws(() => resolveGit([root]), message);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses a different spelling of the checkout on case-insensitive volumes", (context) => {
+  const { root, repo } = toolFixture();
+  try {
+    const alias = NodePath.join(root, "widget");
+    if (!NodeFS.existsSync(alias)) return context.skip();
+    NodeFS.writeFileSync(NodePath.join(repo, "adb"), "marker");
+    const alternate = NodePath.join(alias, "adb");
+    assert.isTrue(NodeFS.existsSync(alternate));
+    assert.isFalse(outsideProject(alternate, [repo]));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("excludes writable directories without excluding tools in a dotfiles repository", () => {
+  const { root, repo } = toolFixture();
+  try {
+    const writable = NodePath.join(repo, "cache");
+    const tools = NodePath.join(repo, ".nvm");
+    NodeFS.mkdirSync(writable);
+    NodeFS.mkdirSync(tools);
+    const policy = toolPolicy([], [writable]);
+    assert.isFalse(policy.allowed(writable));
+    assert.isTrue(policy.allowed(tools));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("resolves PATH Git independently of which project ran first", () => {
+  const { root, repo } = toolFixture();
+  try {
+    for (const dir of [root, repo])
+      NodeFS.writeFileSync(NodePath.join(dir, "git"), "marker", { mode: 0o755 });
+    const missing = NodePath.join(root, "missing");
+    const path = [repo, root].join(NodePath.delimiter);
+    assert.strictEqual(
+      resolveGit([repo], { preferred: missing, path }),
+      NodePath.join(root, "git"),
+    );
+    assert.strictEqual(resolveGit([], { preferred: missing, path }), NodePath.join(repo, "git"));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("shares in-flight and completed isolation probes independently per project", async () => {
+  const first = isolationAvailable("first-project");
+  const second = isolationAvailable("second-project");
+  const again = isolationAvailable("first-project");
+  await Promise.all([first, second, again]);
+  assert.strictEqual(again, first);
+  assert.strictEqual(isolationAvailable("second-project"), second);
 });
 
 const PROJECT = "project-shop";

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path for real git worktree management and digesting.
 import {
   resolveGit,
-  gitProblem,
+  toolLookup,
   gitEnvironment,
   fetchEnvironment,
 } from "../verification/TrustedTools.ts";
@@ -226,6 +226,8 @@ const ISOLATED_GIT_ARGS = [
   "advice.detachedHead=false",
 ];
 
+const gitFailure = (message: string) => new WorktreeSessionError({ reason: "git_error", message });
+
 export const runGit = (
   cwd: string,
   args: ReadonlyArray<string>,
@@ -233,43 +235,45 @@ export const runGit = (
   { readonly stdout: string; readonly stderr: string; readonly code: number },
   WorktreeSessionError
 > =>
-  Effect.callback((resume) => {
-    const env = buildIsolatedGitEnv();
-    let gitPath;
-    try {
-      gitPath = resolveGit([cwd]);
-    } catch {
-      resume(Effect.fail(new WorktreeSessionError({ reason: "git_error", message: gitProblem })));
-      return;
-    }
-    const child = NodeChildProcess.execFile(
-      gitPath,
-      [...ISOLATED_GIT_ARGS, ...args],
-      {
-        cwd,
-        env,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER_BYTES,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        if (error === null) {
-          resume(Effect.succeed({ stdout, stderr, code: 0 }));
-          return;
-        }
-        const exitCode =
-          typeof (error as { code?: unknown }).code === "number"
-            ? (error as { code: number }).code
-            : 1;
-        resume(
-          Effect.succeed({ stdout: stdout ?? "", stderr: stderr ?? error.message, code: exitCode }),
+  toolLookup(() => resolveGit([cwd])).pipe(
+    Effect.mapError(gitFailure),
+    Effect.flatMap((gitPath) =>
+      Effect.callback<{ stdout: string; stderr: string; code: number }>((resume) => {
+        const env = buildIsolatedGitEnv();
+        const child = NodeChildProcess.execFile(
+          gitPath,
+          [...ISOLATED_GIT_ARGS, ...args],
+          {
+            cwd,
+            env,
+            timeout: GIT_TIMEOUT_MS,
+            maxBuffer: GIT_MAX_BUFFER_BYTES,
+            encoding: "utf8",
+          },
+          (error, stdout, stderr) => {
+            if (error === null) {
+              resume(Effect.succeed({ stdout, stderr, code: 0 }));
+              return;
+            }
+            const exitCode =
+              typeof (error as { code?: unknown }).code === "number"
+                ? (error as { code: number }).code
+                : 1;
+            resume(
+              Effect.succeed({
+                stdout: stdout ?? "",
+                stderr: stderr ?? error.message,
+                code: exitCode,
+              }),
+            );
+          },
         );
-      },
-    );
-    return Effect.sync(() => {
-      child.kill("SIGTERM");
-    });
-  });
+        return Effect.sync(() => {
+          child.kill("SIGTERM");
+        });
+      }),
+    ),
+  );
 
 /**
  * Runs git like `runGit`, but hands each NUL-terminated stdout record to `onRecord` as it arrives,
@@ -280,56 +284,53 @@ export const streamGitRecords = (
   cwd: string,
   args: ReadonlyArray<string>,
   onRecord: (record: string) => boolean | void,
-): Effect.Effect<{ readonly code: number }> =>
-  Effect.callback<{ readonly code: number }>((resume) => {
-    let gitPath;
-    try {
-      gitPath = resolveGit([cwd]);
-    } catch {
-      resume(Effect.succeed({ code: 1 }));
-      return;
-    }
-    const child = NodeChildProcess.spawn(gitPath, [...ISOLATED_GIT_ARGS, ...args], {
-      cwd,
-      env: buildIsolatedGitEnv(),
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const decoder = new TextDecoder("utf-8");
-    let partial = "";
-    let stopped = false;
-    let settled = false;
-    const settle = (code: number) => {
-      if (settled) return;
-      settled = true;
-      resume(Effect.succeed({ code }));
-    };
-    const stop = () => {
-      stopped = true;
-      child.kill("SIGTERM");
-    };
-    const deliver = (text: string) => {
-      const records = text.split("\0");
-      partial = records.pop() ?? "";
-      if (partial.length > GIT_MAX_RECORD_CHARS) stop();
-      for (const record of records) {
-        if (stopped) return;
-        if (onRecord(record) === false) stop();
-      }
-    };
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (!stopped) deliver(partial + decoder.decode(chunk, { stream: true }));
-    });
-    child.on("error", () => settle(1));
-    child.on("close", (code) => {
-      // A record without its terminator is a cut-off listing.
-      const tail = partial + decoder.decode();
-      settle(stopped || tail !== "" ? 1 : (code ?? 1));
-    });
-    return Effect.sync(() => {
-      stopped = true;
-      child.kill("SIGTERM");
-    });
-  }).pipe(
+): Effect.Effect<{ readonly code: number }, WorktreeSessionError> =>
+  toolLookup(() => resolveGit([cwd])).pipe(
+    Effect.mapError(gitFailure),
+    Effect.flatMap((gitPath) =>
+      Effect.callback<{ readonly code: number }>((resume) => {
+        const child = NodeChildProcess.spawn(gitPath, [...ISOLATED_GIT_ARGS, ...args], {
+          cwd,
+          env: buildIsolatedGitEnv(),
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        const decoder = new TextDecoder("utf-8");
+        let partial = "";
+        let stopped = false;
+        let settled = false;
+        const settle = (code: number) => {
+          if (settled) return;
+          settled = true;
+          resume(Effect.succeed({ code }));
+        };
+        const stop = () => {
+          stopped = true;
+          child.kill("SIGTERM");
+        };
+        const deliver = (text: string) => {
+          const records = text.split("\0");
+          partial = records.pop() ?? "";
+          if (partial.length > GIT_MAX_RECORD_CHARS) stop();
+          for (const record of records) {
+            if (stopped) return;
+            if (onRecord(record) === false) stop();
+          }
+        };
+        child.stdout.on("data", (chunk: Buffer) => {
+          if (!stopped) deliver(partial + decoder.decode(chunk, { stream: true }));
+        });
+        child.on("error", () => settle(1));
+        child.on("close", (code) => {
+          // A record without its terminator is a cut-off listing.
+          const tail = partial + decoder.decode();
+          settle(stopped || tail !== "" ? 1 : (code ?? 1));
+        });
+        return Effect.sync(() => {
+          stopped = true;
+          child.kill("SIGTERM");
+        });
+      }),
+    ),
     Effect.timeoutOrElse({
       duration: GIT_TIMEOUT_MS,
       orElse: () => Effect.succeed({ code: 1 }),
@@ -509,52 +510,48 @@ const layerLiveBaseRemote = Layer.succeed(
   WorktreeBaseRemote,
   WorktreeBaseRemote.of({
     fetchBase: Effect.fn("WorktreeBaseRemote.fetchBase")((repoRoot: string, branch: string) =>
-      Effect.callback<void, WorktreeSessionError>((resume) => {
-        let gitPath;
-        try {
-          gitPath = resolveGit([repoRoot]);
-        } catch {
-          resume(
-            Effect.fail(new WorktreeSessionError({ reason: "git_error", message: gitProblem })),
-          );
-          return;
-        }
-        const child = NodeChildProcess.execFile(
-          gitPath,
-          [
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "fetch",
-            "--no-tags",
-            "--quiet",
-            "--no-write-fetch-head",
-            "origin",
-            `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-          ],
-          {
-            cwd: repoRoot,
-            env: fetchEnvironment(repoRoot),
-            timeout: GIT_TIMEOUT_MS,
-            encoding: "utf8",
-          },
-          (error) =>
-            resume(
-              error === null
-                ? Effect.void
-                : Effect.fail(
-                    new WorktreeSessionError({
-                      reason: "git_error",
-                      message: `Could not refresh ${branch} from origin. Check the connection to the remote, then retry.`,
-                    }),
-                  ),
-            ),
-        );
-        return Effect.sync(() => {
-          child.kill("SIGTERM");
-        });
-      }),
+      toolLookup(() => ({ gitPath: resolveGit([repoRoot]), env: fetchEnvironment(repoRoot) })).pipe(
+        Effect.mapError(gitFailure),
+        Effect.flatMap(({ gitPath, env }) =>
+          Effect.callback<void, WorktreeSessionError>((resume) => {
+            const child = NodeChildProcess.execFile(
+              gitPath,
+              [
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "fetch",
+                "--no-tags",
+                "--quiet",
+                "--no-write-fetch-head",
+                "origin",
+                `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+              ],
+              {
+                cwd: repoRoot,
+                env,
+                timeout: GIT_TIMEOUT_MS,
+                encoding: "utf8",
+              },
+              (error) =>
+                resume(
+                  error === null
+                    ? Effect.void
+                    : Effect.fail(
+                        new WorktreeSessionError({
+                          reason: "git_error",
+                          message: `Could not refresh ${branch} from origin. Check the connection to the remote, then retry.`,
+                        }),
+                      ),
+                ),
+            );
+            return Effect.sync(() => {
+              child.kill("SIGTERM");
+            });
+          }),
+        ),
+      ),
     ),
   }),
 );

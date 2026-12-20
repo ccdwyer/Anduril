@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { stateRoots, toolPolicy } from "./TrustedTools.ts";
+import { stateRoots, toolPolicy, metadataProblem } from "./TrustedTools.ts";
 import * as Schema from "effect/Schema";
 import { parse as parseToml } from "smol-toml";
 
@@ -52,21 +52,24 @@ const linuxBase = [
   "/tmp",
 ];
 
-let probe: Promise<boolean> | undefined;
-let retryAt = 0;
+const probes = new Map<string | undefined, { promise: Promise<boolean>; retryAt: number }>();
 
-let probeRepo: string | undefined;
 export function isolationAvailable(repo?: string | AbortSignal) {
   const project = typeof repo === "string" ? repo : undefined;
-  if (!probe || project !== probeRepo || performance.now() >= retryAt) {
-    probeRepo = project;
-    retryAt = Infinity;
-    probe = probeIsolation(project).then((ok) => {
-      retryAt = performance.now() + (ok ? 300_000 : 30_000);
-      return ok;
-    });
-  }
-  return probe;
+  const current = probes.get(project);
+  if (current && performance.now() < current.retryAt) return current.promise;
+  if (!current && probes.size >= 64) probes.delete(probes.keys().next().value);
+  const entry = {
+    retryAt: Infinity,
+    promise: probeIsolation(project)
+      .catch(() => false)
+      .then((ok) => {
+        entry.retryAt = performance.now() + (ok ? 300_000 : 30_000);
+        return ok;
+      }),
+  };
+  probes.set(project, entry);
+  return entry.promise;
 }
 
 export async function probeIsolation(original?: string) {
@@ -141,7 +144,9 @@ const isIsolationError = Schema.is(IsolationError);
 const isolationError = (message: string) => new IsolationError({ message });
 
 export const isolationFailure = (error: unknown) =>
-  isIsolationError(error) ? error.message : isolationProblem;
+  isIsolationError(error) || (error instanceof Error && error.message === metadataProblem)
+    ? error.message
+    : isolationProblem;
 
 export function isolatedCommand(input: CandidateCommand) {
   try {
@@ -368,7 +373,7 @@ function prepareCommand({
     if (!NodeFS.lstatSync(runtime).isDirectory()) throw isolationError(isolationProblem);
     env = { ...env, XDG_RUNTIME_DIR: runtime };
   }
-  const policy = toolPolicy([...writable, original ?? pinSource?.root ?? checkout]);
+  const policy = toolPolicy([checkout, original ?? pinSource?.root ?? checkout], writable);
   const paths = policy.directories(env.PATH ?? "");
   const files = new Set<string>();
   const trees = new Set<string>();

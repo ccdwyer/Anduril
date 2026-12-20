@@ -253,37 +253,37 @@ const regularFileBytes = async (root: string, file: string) => {
   return readRegularFile(file);
 };
 const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: string) =>
-  Effect.promise(async () => {
-    const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
-    if (!root) return null;
-    const file = NodePath.resolve(root, scriptRelPath);
-    if (!file.startsWith(root + NodePath.sep)) return null;
-    const onDisk = await regularFileBytes(root, file);
-    if (onDisk && sha256(onDisk) === digest) return onDisk;
-    const committed = await exec(
-      resolveGit([root]),
-      [
-        "--no-replace-objects",
-        "-c",
-        "core.fsmonitor=false",
-        ...gitLockdown,
-        "cat-file",
-        "blob",
-        `HEAD:${scriptRelPath}`,
-      ],
-      {
-        cwd: root,
-        encoding: "buffer",
-        maxBuffer: MAX_SERVED_FILE_BYTES,
-        timeout: 10_000,
-        env: offlineGit,
-      },
-    ).then(
-      ({ stdout }) => stdout,
-      () => null,
-    );
-    return committed && sha256(committed) === digest ? committed : null;
-  });
+  Effect.tryPromise({
+    try: async () => {
+      const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
+      if (!root) return null;
+      const file = NodePath.resolve(root, scriptRelPath);
+      if (!file.startsWith(root + NodePath.sep)) return null;
+      const onDisk = await regularFileBytes(root, file);
+      if (onDisk && sha256(onDisk) === digest) return onDisk;
+      const { stdout } = await exec(
+        resolveGit([root]),
+        [
+          "--no-replace-objects",
+          "-c",
+          "core.fsmonitor=false",
+          ...gitLockdown,
+          "cat-file",
+          "blob",
+          `HEAD:${scriptRelPath}`,
+        ],
+        {
+          cwd: root,
+          encoding: "buffer",
+          maxBuffer: MAX_SERVED_FILE_BYTES,
+          timeout: 10_000,
+          env: offlineGit,
+        },
+      );
+      return sha256(stdout) === digest ? stdout : null;
+    },
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
 
 /**
  * The registered bytes of a check this worker is offered and that runs on the server's snapshot,
