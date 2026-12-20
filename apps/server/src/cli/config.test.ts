@@ -197,6 +197,15 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           expect(yield* fs.readDirectory(NodePath.dirname(held))).toEqual(["statev2.sqlite"]);
           expect(yield* fs.readDirectory(held)).toEqual([]);
         }
+        yield* fs.rename(NodePath.dirname(held), NodePath.join(base, "recovery-hold"));
+        const interrupted = yield* resolveManualWebLaunch(base, NodePath.join(base, "project"));
+        assert(Result.isFailure(interrupted));
+        expect(interrupted.failure).toContain("anduril factory recover");
+        expect(yield* fs.readDirectory(base)).toEqual(["recovery-hold"]);
+        yield* fs.writeFileString(NodePath.join(base, "userdata"), "blocked");
+        const unreadable = yield* resolveManualWebLaunch(base, NodePath.join(base, "project"));
+        assert(Result.isFailure(unreadable));
+        expect(unreadable.failure).toContain("Cannot check whether this factory is on hold");
       }),
   );
 

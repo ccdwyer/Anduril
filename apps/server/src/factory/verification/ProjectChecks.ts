@@ -1,3 +1,4 @@
+import { wasRestored } from "../execution/RestoredCandidate.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- A server-owned disposable checkout and the same log scrubber as web builds.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -275,7 +276,8 @@ export const nextCheck = Effect.fn("ProjectChecks.next")(function* (
       workspace_path: string;
       base_sha: string;
     }>`SELECT workspace_path,base_sha FROM factory_candidate_manifests
- WHERE candidate_id=${id} AND head_sha=${job.head}`;
+ WHERE candidate_id=${id} AND head_sha=${job.head}
+ AND NOT ${wasRestored(sql, id)}`;
     if (!m) return;
     return yield* runProjectCheck(root, m.workspace_path, m.base_sha, job);
   });
@@ -289,6 +291,7 @@ export const nextCheck = Effect.fn("ProjectChecks.next")(function* (
 export const retryCheck = (sql: SqlClient.SqlClient, id: string, script: FactoryCheckScript) =>
   sql`UPDATE factory_project_checks SET status='pending', log='', changed_json='[]'
  WHERE candidate_id=${id} AND script=${script} AND status IN ${sql.in(retryableProjectCheckStatuses)}
+ AND NOT ${wasRestored(sql, id)}
  AND EXISTS(SELECT 1 FROM factory_candidate_manifests m JOIN factory_plugin_project_bindings b ON b.project_id=m.project_id
  WHERE m.candidate_id=${id} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1 AND b.requires_review=0
  AND json_extract(b.config_json,${"$." + script})=1) RETURNING candidate_id`;

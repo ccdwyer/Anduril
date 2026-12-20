@@ -2790,7 +2790,9 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         !record ||
         record.settledAtMs !== null ||
         record.inputDigest === null ||
-        (record.status !== "reserved" && record.status !== "dispatched")
+        (record.status !== "reserved" &&
+          record.status !== "dispatched" &&
+          record.status !== "interrupted")
       ) {
         return yield* refuse(
           "not_unresolved",

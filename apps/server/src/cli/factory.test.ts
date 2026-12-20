@@ -482,7 +482,7 @@ it.effect.each([
   }),
 );
 
-it.effect.each([["backup"], ["restore", "--from", "archive", "--into", "fresh"]])(
+it.effect.each([["recover"], ["backup"], ["restore", "--from", "archive", "--into", "fresh"]])(
   "refuses owner-only recovery in an agent shell (%s)",
   (args) =>
     Effect.gen(function* () {

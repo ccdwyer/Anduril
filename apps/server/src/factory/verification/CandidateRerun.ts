@@ -1,3 +1,4 @@
+import { wasRestored, detachedReason } from "../execution/RestoredCandidate.ts";
 import { FactoryIntentRevision, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -71,6 +72,8 @@ export const rerunCandidateVerification = Effect.fn("CandidateRerun.rerunCandida
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          if ((yield* sql`SELECT 1 WHERE ${wasRestored(sql, input.candidateId)}`).length)
+            return yield* fail("stale", detachedReason);
           const [replay] = yield* sql<{ candidate_id: string; rerun_by: string }>`
           SELECT candidate_id, rerun_by FROM factory_candidate_job_history
           WHERE rerun_command_id=${input.commandId}
