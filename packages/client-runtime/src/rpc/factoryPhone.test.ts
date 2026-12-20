@@ -30,8 +30,11 @@ function fixture(ast: AST, paths: Path[] = [], path: Path = []): unknown {
       return 1;
     case "Boolean":
       return true;
-    case "Arrays":
-      return [child((ast.elements[0] ?? ast.rest[0])!, "0")];
+    case "Arrays": {
+      const values = ast.elements.map((element, index) => child(element, String(index)));
+      if (ast.rest[0]) values.push(child(ast.rest[0], "[]"));
+      return values;
+    }
     case "Objects":
       return Object.fromEntries([
         ...ast.propertySignatures.map((p) => [p.name, child(p.type, String(p.name))]),
@@ -51,7 +54,14 @@ function decode(group: typeof WsRpcClientGroup | typeof phoneGroup, tag: string)
 }
 function replace(value: unknown, [key, ...rest]: Path): unknown {
   if (key === undefined) return "future";
-  if (Array.isArray(value)) return [replace(value[0], rest), value[0]];
+  if (Array.isArray(value)) {
+    const copy = [...value];
+    // Only a repeatable element can keep an unchanged neighbor in the same array.
+    const index = key === "[]" ? copy.length - 1 : Number(key);
+    if (key === "[]") copy.push(value[index]);
+    copy[index] = replace(value[index], rest);
+    return copy;
+  }
   const fields = value as Record<string, unknown>;
   return { ...fields, [key]: replace(fields[key], rest) };
 }
@@ -111,6 +121,54 @@ it.each(tags)(
     }
   },
 );
+
+const knownNotices = [
+  "result_frozen",
+  "checks_frozen",
+  "checks_restarting",
+  "restart_limit",
+  "remote_unknown",
+  ["remote_check", "Lab", 123, false],
+  ["locations", "Studio", ["Lab"]],
+  ["locations", null, []],
+] as const satisfies ReadonlyArray<C.FactoryWorkItemOperation["buildNotice"]>;
+
+it.each([
+  { notice: "future" },
+  { notice: ["future", "Lab", 123, false] },
+  { notice: ["remote_check", "Lab", 123, false, "extra"] },
+  { notice: ["locations", "Studio", ["Lab"], "extra"] },
+])("isolates an unsupported build notice $notice from every known notice", ({ notice }) => {
+  const tag = C.FACTORY_INTAKE_WS_METHODS.listWorkItems;
+  const wire = fixture(
+    C.FactoryIntakeListWorkItemsResult.ast,
+  ) as C.FactoryIntakeListWorkItemsResult;
+  const notices = [notice, ...knownNotices];
+  const mixed = {
+    ...wire,
+    workItems: notices.map((_, index) => ({ ...wire.workItems[0], workItemId: String(index) })),
+    operations: notices.map((buildNotice, index) => ({
+      ...wire.operations![0],
+      workItemId: String(index),
+      chatId: null,
+      intake: "dispatched",
+      execution: "running",
+      run: "running",
+      verification: "verified",
+      rollback: null,
+      buildNotice,
+    })),
+  };
+  expect(() => decode(WsRpcClientGroup, tag)(mixed)).toThrow();
+  const page = decode(phoneGroup, tag)(mixed) as C.FactoryIntakeListWorkItemsResult;
+  expect(page.operations?.slice(1)).toEqual(mixed.operations.slice(1));
+  const rows = inboxRows(page);
+  expect(rows).toHaveLength(notices.length);
+  expect(rows.filter((row) => needsUpdate(row.needsYou)).map((row) => row.item.workItemId)).toEqual(
+    ["0"],
+  );
+  expect(rows.find((row) => row.item.workItemId === "0")?.operation).toBeNull();
+});
 
 it("keeps stale verification distinct from a new server state while the wire accepts both", () => {
   const tag = C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest;

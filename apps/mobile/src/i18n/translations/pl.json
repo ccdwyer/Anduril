@@ -12883,6 +12883,8 @@
   "1ccdf4fc5e883bf8": "kontrole oczekują",
   "5c1d2b6a4c2adc66": "Kontrole przechodzą",
   "0ebc3a7fd7185e43": "Kontrole oczekują",
+  "15368d3ee209354d": "Wynik nieznany. Praca mogła już zostać wykonana. Aby kontynuować, właściciel projektu musi rozliczyć turę po szacowanej cenie w szczegółach uruchomienia.",
+  "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -15873,6 +15875,7 @@
   "908656813038aaad": "Usuń ikonę",
   "b7a6a8d6c37949f6": ["Przenieś ", ["name"], " na inną maszynę"],
   "cbce45c044c91933": "Opublikowano już jedną poprawkę. Uwzględnij uwagi do tej kompilacji lub utwórz nowe zgłoszenie, jeśli potrzebne są kolejne zmiany.",
+  "2a93b313a4e77c40": "Wynik nieznany",
   "3f661cf6f276edfa": "Przytrzymanie",
   "f0e1a3c479431623": "Zablokowane polecenie",
   "5d683d82779e7fbb": "Praca została wznowiona po zatrzymaniu",
@@ -15978,6 +15981,14 @@
   "6ee2bd095317da19": "Trwa sprawdzanie wspólnej kompilacji.",
   "d545428b934d2c5a": "Budowanie zadań",
   "098b9e2f07fce0ea": "Zweryfikowano",
+  "991d2e1b88ccaa80": [
+    "Oczekiwanie na wynik kontroli z ",
+    ["worker"],
+    ". Ostatni kontakt ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "Brak odpowiedzi w ostatnim czasie.",
   "d7e65df8a5302a6f": "Zweryfikuj ponownie",
   "94dc0748f4e9bfe2": "Weryfikacja zablokowana",
   "534eff1fe5e7cf9c": "Weryfikacja nie powiodła się",
@@ -16068,6 +16079,9 @@
   "8c4f4fe505c97987": "Claude odmówił drugiej weryfikacji. Nie naliczono opłat.",
   "e81db12d21005676": "Nie udało się odczytać zapisanej zmiany do drugiej weryfikacji.",
   "3f427f1e7f023dcd": "Claude nie zwrócił użytecznego wyniku drugiej weryfikacji.",
+  "5b24d6bae497fe2d": ["Zbudowano na ", ["worker"], ". Zweryfikowano na tym serwerze."],
+  "b7e0bbe9d6a4b296": "tym serwerze",
+  "b7513d59aaf04c21": ["Dodatkowe kontrole na ", ["workers"], "."],
   "40cca3237c47fa38": "Ta zmiana jest zbyt duża do drugiej weryfikacji",
   "035884d97dcf34ac": "Nie zarejestrowano drugiej weryfikacji tej zmiany.",
   "c92c71007261fb79": "Przesłano przegląd",

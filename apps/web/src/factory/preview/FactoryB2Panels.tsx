@@ -25,6 +25,7 @@ import {
   type VerificationArtifact,
 } from "@t3tools/contracts";
 import {
+  remoteProofText,
   checkReportedProof,
   matchesAcceptedChecks,
   requestProgressText,
@@ -484,6 +485,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             (!op.comparisonCandidateId || op.comparisonCandidateId === candidate.candidateId),
         )
       : undefined;
+  const location = remoteProofText(operation?.buildNotice, gt);
   const report = proofWithdrawn
     ? {
         ...recorded,
@@ -1223,6 +1225,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </>
       ) : props.reviewOpen && projectId ? (
         <CandidateReview
+          location={location}
           notice={wrongRun ? null : props.notice}
           key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}

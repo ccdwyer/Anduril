@@ -1,4 +1,4 @@
-import { buildNoticeText, statusText } from "@t3tools/shared/factoryInbox";
+import { buildNoticeText, remoteOutcome, statusText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -285,6 +285,8 @@ function age(at: number, now: number, gt: Translate) {
 }
 
 function nextStep(ticket: Ticket, gt: Translate) {
+  const remote = remoteOutcome(ticket.operation, gt);
+  if (remote) return remote.action;
   switch (ticket.reason) {
     case "pr":
       return gt`A project approver must deliver this build.`;
@@ -536,7 +538,7 @@ function TicketPanel({
         <SheetHeader>
           <SheetTitle className="mr-6 wrap-anywhere">
             <span className={`mr-2 inline-block size-2 rounded-full ${dot[ticket.lane]}`} />
-            {statusText(ticket, gt, knownName(name))}
+            {remoteOutcome(op, gt)?.label ?? statusText(ticket, gt, knownName(name))}
           </SheetTitle>
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {item.redactedSummary || item.incidentKey}

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  remoteProofText,
   reviewDecisionText,
   reviewTicket,
   reviewMessage,
@@ -596,6 +597,7 @@ export function FactoryReview({
       });
     return () => controller.abort();
   }, [registry, environmentId, actor, key, opened, inspect, session]);
+  const location = remoteProofText(operation?.buildNotice, gt);
   const open = async () => {
     if (prepared._tag !== "Some") return;
     const url = new URL("/workflows", prepared.value.httpBaseUrl);
@@ -614,6 +616,7 @@ export function FactoryReview({
       <Text className="font-t3-bold text-xl">{item.redactedSummary}</Text>
       <Text>{inboxTitle(header, gt)}</Text>
       {stop && <Text>{stop.action}</Text>}
+      {location && <Text>{location}</Text>}
       {operation?.builderNote ? <Text>{operation.builderNote}</Text> : null}
       <Text>
         {gt`Request spend`} ·{" "}

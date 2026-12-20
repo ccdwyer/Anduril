@@ -238,7 +238,22 @@ export const FactoryFeatureProgress = Schema.Struct({
 export type FactoryFeatureProgress = typeof FactoryFeatureProgress.Type;
 
 const buildNotice = Schema.optionalKey(
-  Schema.Literals(["result_frozen", "checks_frozen", "checks_restarting", "restart_limit"]),
+  Schema.Union([
+    Schema.Literals([
+      "result_frozen",
+      "checks_frozen",
+      "checks_restarting",
+      "restart_limit",
+      "remote_unknown",
+    ]),
+    // Job contact is measured on the queue clock. A null builder means the server built it.
+    Schema.Tuple([Schema.Literal("remote_check"), Schema.String, NonNegativeInt, Schema.Boolean]),
+    Schema.Tuple([
+      Schema.Literal("locations"),
+      Schema.NullOr(Schema.String),
+      Schema.Array(Schema.String),
+    ]),
+  ]),
 );
 
 // Add new Board states here too. Only clients and tests narrow the open wire fields below.

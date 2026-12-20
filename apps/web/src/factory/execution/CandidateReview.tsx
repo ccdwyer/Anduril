@@ -57,6 +57,7 @@ interface CandidateReviewProps {
   drawer: DecisionRecordDrawerProps;
   visibleDecisions?: DecisionRecordDrawerProps["decisions"];
   evidence: (approved: boolean) => ReactNode;
+  location?: string | null;
   tryBuild?: ReactNode;
   readOnly: boolean;
   building: boolean;
@@ -91,6 +92,7 @@ export function CandidateReview({
   drawer,
   visibleDecisions: visible,
   evidence: renderEvidence,
+  location,
   tryBuild,
   building,
   readOnly,
@@ -241,7 +243,7 @@ export function CandidateReview({
           : run.status === "budget_exceeded"
             ? gt`Budget reached`
             : run.status === "failed" || run.status === "timed_out"
-              ? gt`Workflow failed`
+              ? (notice ?? gt`Workflow failed`)
               : null;
   const unconfirmed =
     matches &&
@@ -985,6 +987,9 @@ export function CandidateReview({
         </span>
         {refreshButton}
       </div>
+      {!stale && verification?.status === "verified" && location && (
+        <p className="wrap-anywhere">{location}</p>
+      )}
       {!merged && !stale && verification?.status === "verified" && tryBuild}
       {!!candidates.data?.projectChecks?.length && (
         <ProjectCheckResults

@@ -1,3 +1,4 @@
+import { RemoteChatNotice } from "../FactoryChatTools";
 import "../../index.css";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -628,6 +629,23 @@ it("tells a member on the open tab that their project role changed until they di
   expect(screen.getByText(changed).query()).toBeNull();
   await screen.rerender(workspace());
   expect(screen.getByText(changed).query()).toBeNull();
+});
+
+it("links a lost builder in chat to settlement for that request", async () => {
+  setup();
+  await using screen = await render(
+    <RemoteChatNotice
+      environmentId={EnvironmentId.make("env")}
+      projectId={ProjectId.make("alpha")}
+      requestId={FactoryRequestId.make("req")}
+      operation={{ buildNotice: "remote_unknown", dispatchHold: "outcome_unknown", spendUsd: null }}
+    />,
+  );
+  expect(screen.container.textContent).toContain("Result unknown. Work may already have run.");
+  expect(screen.container.textContent).toContain("A project owner must settle");
+  expect(screen.getByRole("link", { name: "Run detail" }).element().getAttribute("href")).toBe(
+    "/workflows?env=env&factoryProject=alpha&section=run&request=req",
+  );
 });
 
 it("opens the run a board ticket inspects in Run detail and keeps the way back to the board", async () => {

@@ -1,4 +1,3 @@
-import { RemoteChecks } from "./RemoteChecks";
 import { FactoryC1Panels } from "../fleet/FactoryC1Panels";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -189,11 +188,6 @@ function Connections({
         <h3 className="font-medium">{gt`Workers`}</h3>
         <FactoryC1Panels environmentId={environmentId} projectId={projectId} />
       </section>
-      <RemoteChecks
-        environmentId={environmentId}
-        projectId={projectId}
-        actorId={principal.actorId}
-      />
       {!canWrite && (
         <p className="text-xs text-muted-foreground">{gt`Read only. A project owner or operator can configure connections.`}</p>
       )}
@@ -345,11 +339,11 @@ function SourceCard({
           result.value.cursor.pluginName !== plugin.name
         ) {
           setNotice(gt`Poll unconfirmed. Refresh to check this source before retrying.`);
-          return;
+        } else {
+          const { lastPolledAtMs, rateLimitResetAtMs } = result.value.cursor;
+          setReceipt({ lastPolledAtMs, rateLimitResetAtMs });
+          setNotice(gt`${ingestedCount} new · ${deduplicatedCount} duplicates`);
         }
-        const { lastPolledAtMs, rateLimitResetAtMs } = result.value.cursor;
-        setReceipt({ lastPolledAtMs, rateLimitResetAtMs });
-        setNotice(gt`${ingestedCount} new · ${deduplicatedCount} duplicates`);
       } else
         setNotice(
           AsyncResult.isFailure(result)
@@ -358,10 +352,9 @@ function SourceCard({
         );
     } catch {
       setNotice(gt`Polling failed. Refresh before retrying.`);
-    } finally {
-      setPolling(false);
-      onRefresh();
     }
+    setPolling(false);
+    onRefresh();
   };
   return (
     <div className={shell} data-testid={plugin.name}>
@@ -528,9 +521,8 @@ function SourceWizard({
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not save this source.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
     <div className={shell} data-testid="source-wizard">

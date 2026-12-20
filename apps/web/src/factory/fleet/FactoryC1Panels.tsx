@@ -28,6 +28,7 @@ import { useProject } from "../../state/entities";
 import { useEnvironmentScope, useEnvironmentSessionId } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
 import { formatFullTimestamp } from "../../timestampFormat";
+import { RemoteChecks } from "../workspace/RemoteChecks";
 import { FleetStatusPanel } from "./FleetStatusPanel";
 import { PlacementBadge } from "./PlacementBadge";
 import { TestQuarantinePanel } from "./TestQuarantinePanel";
@@ -505,6 +506,15 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
             : {})}
         />
       ) : null}
+      {!requestId && principal && !whoamiQuery.error && (
+        <RemoteChecks
+          environmentId={environmentId}
+          projectId={projectId}
+          actorId={principal.actorId}
+          workers={unavailable ? [] : workers}
+          serverOffsetMs={serverOffsetMs}
+        />
+      )}
     </div>
   );
 }

@@ -43,6 +43,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { WorkflowExecutionBridge } from "../../workflows/WorkflowStarterPort.ts";
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import { readBoardOperations } from "./BoardOperations.ts";
 import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
 import { fullWorkerSlots, readBuildHolds, readBuildOccupancy } from "./IntakeStore.ts";
@@ -130,6 +131,7 @@ const make = Effect.gen(function* () {
   const poller = yield* IntakePollerScheduler;
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const bridge = yield* Effect.serviceOption(WorkflowExecutionBridge);
+  const constructedQueue = yield* Effect.serviceOption(QueueClient);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
@@ -373,6 +375,7 @@ const make = Effect.gen(function* () {
           approvalRoles,
           Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
           Option.getOrUndefined(bridge)?.getDelegate()?.getVersion,
+          Option.getOrUndefined(constructedQueue),
         );
         // A failed start can still await an outbox acknowledgement after the run has ended.
         const finished = (op: FactoryWorkItemOperation) =>

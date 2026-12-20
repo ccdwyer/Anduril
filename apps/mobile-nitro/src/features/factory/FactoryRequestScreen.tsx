@@ -12,7 +12,8 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
+import { remoteProofText } from "@t3tools/shared/factoryInbox";
+import { msg, t } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -276,6 +277,7 @@ export function FactoryRequestScreen() {
     (access.kind === "member" && needsUpdate(access.principal)) ||
     (workResult._tag === "Success" &&
       workResult.value.workItems.some((item) => item.requestId === requestId && needsUpdate(item)));
+  const location = !update && remoteProofText(operation?.buildNotice, t);
   const settled = !update && operation?.intake === "settled";
   const viewer =
     !update && workResult._tag === "Success" && access.kind === "member" ? access.principal : null;
@@ -301,6 +303,7 @@ export function FactoryRequestScreen() {
         ) : operation === undefined ? null : (
           <Text fontSize={14} color={theme.muted}>
             {requestStatusText(requestStatus(operation), m)}
+            {location ? "\n" + location : ""}
           </Text>
         )}
       </View>

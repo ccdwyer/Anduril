@@ -11778,6 +11778,8 @@
   "1ccdf4fc5e883bf8": "kontroller väntar",
   "5c1d2b6a4c2adc66": "Kontroller godkända",
   "0ebc3a7fd7185e43": "Kontroller väntar",
+  "15368d3ee209354d": "Okänt resultat. Arbetet kan redan ha utförts. För att fortsätta måste en projektägare reglera kostnaden för turen till det uppskattade priset i körningsinformationen.",
+  "72933a17c88bf617": "Okänt resultat. Arbetet kan redan ha utförts. Be serverägaren kontrollera vad som hände innan du startar igen.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14597,6 +14599,7 @@
   "908656813038aaad": "Ta bort ikon",
   "b7a6a8d6c37949f6": ["Flytta ", ["name"], " till en annan dator"],
   "cbce45c044c91933": "En korrigering har redan publicerats. Hantera återkopplingen på det här bygget eller skapa en ny begäran för fler ändringar.",
+  "2a93b313a4e77c40": "Okänt resultat",
   "3f661cf6f276edfa": "Håll ned",
   "f0e1a3c479431623": "Blockerat kommando",
   "5d683d82779e7fbb": "Arbetet återupptogs efter stopp",
@@ -14698,6 +14701,14 @@
   "6ee2bd095317da19": "Kontrollerar det kombinerade bygget.",
   "d545428b934d2c5a": "Bygger ärenden",
   "098b9e2f07fce0ea": "Verifierad",
+  "991d2e1b88ccaa80": [
+    "Väntar på kontrollresultat från ",
+    ["worker"],
+    ". Senaste kontakt ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "Inget svar på ett tag.",
   "d7e65df8a5302a6f": "Verifiera igen",
   "94dc0748f4e9bfe2": "Verifiering blockerad",
   "534eff1fe5e7cf9c": "Verifieringen misslyckades",
@@ -14784,6 +14795,9 @@
   "8c4f4fe505c97987": "Claude avböjde den andra granskningen. Inget debiterades.",
   "e81db12d21005676": "Den sparade ändringen kunde inte läsas inför den andra granskningen.",
   "3f427f1e7f023dcd": "Claude gav inget användbart resultat från den andra granskningen.",
+  "5b24d6bae497fe2d": ["Byggd på ", ["worker"], ". Verifierad på den här servern."],
+  "b7e0bbe9d6a4b296": "den här servern",
+  "b7513d59aaf04c21": ["Extra kontroller på ", ["workers"], "."],
   "40cca3237c47fa38": "Ändringen är för stor för en andra granskning",
   "035884d97dcf34ac": "Ingen andra granskning har registrerats för ändringen.",
   "c92c71007261fb79": "Granskningen skickades",
