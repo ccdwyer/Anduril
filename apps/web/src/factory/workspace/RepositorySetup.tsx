@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -76,6 +76,16 @@ function OwnerSetup({
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
   const setup = query.data?.repositorySetup;
+  const initialized = useRef<string | null>(null);
+  const nextControl = useRef<HTMLButtonElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Git initialization replaces the focused button after the folder is rechecked.
+  useEffect(() => {
+    if (!initialized.current || query.isPending || !setup || setup.status === "not_git") return;
+    const path = initialized.current;
+    initialized.current = null;
+    if (path === setup.repoPath && document.activeElement === document.body)
+      nextControl.current?.focus();
+  }, [setup, query.isPending]);
   const reload = (saved?: boolean) => {
     query.refresh();
     refresh(saved);
@@ -120,6 +130,9 @@ function OwnerSetup({
             key={setup.repoPath}
             environmentId={environmentId}
             cwd={setup.repoPath}
+            onInitialized={() => {
+              initialized.current = setup.repoPath;
+            }}
             reload={reload}
             disabled={query.isPending}
           />
@@ -131,6 +144,7 @@ function OwnerSetup({
       <RepositoryForm
         key={JSON.stringify([setup.repoPath, setup.status === "managed"])}
         setup={setup}
+        nextControl={nextControl}
         unavailableView={query.error ? fallback : null}
         environmentId={environmentId}
         reload={reload}
@@ -157,11 +171,13 @@ function OwnerSetup({
 function Initialize({
   environmentId,
   cwd,
+  onInitialized,
   reload,
   disabled,
 }: {
   environmentId: EnvironmentId;
   cwd: string;
+  onInitialized: () => void;
   reload: (saved?: boolean) => void;
   disabled: boolean;
 }) {
@@ -182,7 +198,8 @@ function Initialize({
           onClick={async () => {
             setFailed(false);
             try {
-              setFailed(!AsyncResult.isSuccess(await init.run()));
+              if (AsyncResult.isSuccess(await init.run())) onInitialized();
+              else setFailed(true);
             } catch {
               setFailed(true);
             }
@@ -210,6 +227,7 @@ type Checkout = Exclude<FactoryRepositorySetup, { status: "not_git" }>;
 function RepositoryForm({
   environmentId,
   setup,
+  nextControl,
   unavailableView,
   reload,
   disabled,
@@ -218,6 +236,7 @@ function RepositoryForm({
 }: {
   environmentId: EnvironmentId;
   setup: Checkout;
+  nextControl: Ref<HTMLButtonElement>;
   unavailableView: ReactNode;
   reload: (saved?: boolean) => void;
   disabled: boolean;
@@ -227,6 +246,7 @@ function RepositoryForm({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
+  const instructions = useId();
   const [edit, setEdit] = useState<Checkout | null>(null);
   const [receipt, setReceipt] = useState<{ source: Checkout; saved: Checkout } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -374,6 +394,8 @@ function RepositoryForm({
         type="button"
         size="compact"
         variant="outline"
+        ref={saveDisabled ? nextControl : undefined}
+        aria-describedby={setup.status === "no_commit" ? instructions : undefined}
         disabled={busy || disabled}
         onClick={() => {
           setEdit(null);
@@ -411,7 +433,10 @@ function RepositoryForm({
         <p>{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
       )}
       {setup.status === "no_commit" && (
-        <p>{gt`Create the first commit in this folder, then refresh.`}</p>
+        <p
+          id={instructions}
+          role="status"
+        >{gt`Create the first commit in this folder, then refresh.`}</p>
       )}
       {current.status === "invalid_origin" && !message && <p>{repositoryFix("origin", gt)}</p>}
       {current.status === "invalid_branch" && !message && <p>{repositoryFix("branch", gt)}</p>}
@@ -447,6 +472,7 @@ function RepositoryForm({
           <Button
             type="button"
             size="sm-multiline"
+            ref={saveDisabled ? undefined : nextControl}
             disabled={saveDisabled}
             onClick={() => save(offerWeb)}
           >
