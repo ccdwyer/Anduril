@@ -68,11 +68,15 @@ it("recognizes only the entire published starter with an explicit Claude review 
     "review",
   ]);
   expect(definition.nodes[1]?.extensions).toEqual({
+    afterTicketCheck: true,
     providerFamily: "claude",
     model: pin.model,
     options: [{ id: "effort", value: "high" }],
   });
   expect(starterReview(definition, digest)).toEqual(pin);
+  expect(definition.nodes[1]?.label).toBe("Second review after ticket check");
+  const legacy = { ...pin, legacy: true as const };
+  expect(starterReview(reviewStarter(projectId, 6, legacy), digest)).toEqual(legacy);
   expect(starterReview({ ...definition, name: "Custom" }, digest)).toBeUndefined();
   expect(
     starterReview({ ...definition, edges: definition.edges.slice(1) }, digest),

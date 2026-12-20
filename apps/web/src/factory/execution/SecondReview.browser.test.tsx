@@ -30,6 +30,12 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
     { ...failed, ticket: "C", reviewer: null, status: "missing" },
     { ...failed, ticket: "D", status: "unknown" },
     { ...failed, ticket: "E", status: "skipped" },
+    {
+      ...failed,
+      ticket: "F",
+      status: "skipped",
+      text: "No second review was started because the ticket check did not pass.",
+    },
   ] as const;
   await using screen = await render(<SecondReview reviews={reviews} />);
   const text = screen.container.textContent;
@@ -44,6 +50,7 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
     "not known",
     "may have been charged",
     "too large",
+    "because the ticket check did not pass",
     "No second review was recorded",
   ])
     expect(text).toContain(phrase);

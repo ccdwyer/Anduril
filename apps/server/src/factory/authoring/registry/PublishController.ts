@@ -232,7 +232,10 @@ const make = Effect.gen(function* () {
   ) {
     const before = active && starterReview(active, canonicalDefinitionSha256);
     const after = starterReview(definition, canonicalDefinitionSha256);
-    const reviewChanged = before?.model !== after?.model || before?.effort !== after?.effort;
+    const reviewChanged =
+      before?.model !== after?.model ||
+      before?.effort !== after?.effort ||
+      before?.legacy !== after?.legacy;
     if (reviewChanged) yield* assertReviewOwner(session, definition.projectId);
     if (
       reviewStarterVersion !== undefined &&

@@ -889,6 +889,8 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   milestone:
     | "pinnedChat"
     | "reviewHold"
+    | "skippedTickets"
+    | "legacyTickets"
     | "reviewedTickets"
     | "featureStarted"
     | "paidCheckpoint"
@@ -914,9 +916,14 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     {
       pinnedChat: "SELECT 1 FROM factory_interpreter_runs WHERE project_id=? AND status='running'",
       reviewHold: "SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?",
+      skippedTickets: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
+          (SELECT count(*) FROM json_each(f.progress_json) WHERE value->>'reviewSkipped'=1)=2`,
+      legacyTickets: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
+          (SELECT count(*) FROM factory_feature_children t JOIN factory_candidate_manifests m ON m.request_id=t.request_id
+          JOIN factory_second_reviews r USING(candidate_id) WHERE t.feature_id=f.feature_id AND r.status='opinion')=3`,
       reviewedTickets: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
           (SELECT count(*) FROM factory_feature_children t JOIN factory_candidate_manifests m ON m.request_id=t.request_id
-          JOIN factory_second_reviews r USING(candidate_id) WHERE t.feature_id=f.feature_id AND r.status='opinion')=3
+          JOIN factory_second_reviews r USING(candidate_id) WHERE t.feature_id=f.feature_id AND r.status='opinion')>=2
           AND (SELECT count(*) FROM json_each(f.progress_json) WHERE value->>'state'='verified')>=2`,
       featureStarted: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
           (SELECT count(*) FROM factory_feature_children t
@@ -1285,7 +1292,11 @@ const withRemoteCheck = (workflow: WorkflowDefinitionV1): WorkflowDefinitionV1 =
   };
 };
 
-const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta: object) {
+const setup = Effect.fn("PublicPath.setup")(function* (
+  scenario: Scenario,
+  meta: object,
+  legacyReview = false,
+) {
   const enabled = scenario !== "disabled" && scenario !== "same-title";
   const findings = scenario === "findings";
   const selected = scenario === "owner-selected" || findings;
@@ -1564,6 +1575,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       )[0]!.definition
     : scenario.endsWith("opinion")
       ? reviewStarter(projectId, 1, {
+          ...(legacyReview ? { legacy: true as const } : {}),
           model: scenario === "price-opinion" ? "claude-fable-5" : "claude-opus-5-5",
           effort: "high",
         })
@@ -6781,18 +6793,62 @@ it.live.each(["feature", "feature-clash"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
-it.live(
-  "reviews each feature ticket once and only the rebuilt ticket after integration restart",
-  ({ task }) =>
+it.live("skips blocked and superseded ticket checks without reserving a review", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit, requestId, admin } = yield* setup("feature-opinion", task.meta);
+    const db = new NodeSqlite.DatabaseSync(
+      NodePath.join(server.home, "userdata", "statev2.sqlite"),
+      { timeout: 5000 },
+    );
+    try {
+      db.exec(`CREATE TRIGGER end_check AFTER INSERT ON factory_candidate_jobs
+        BEGIN UPDATE factory_candidate_jobs SET status=CASE WHEN EXISTS (
+          SELECT 1 FROM factory_candidate_manifests m JOIN factory_feature_children t USING(request_id)
+          WHERE m.candidate_id=NEW.candidate_id AND t.ticket_id='A'
+        ) THEN 'blocked' ELSE 'superseded' END WHERE candidate_id=NEW.candidate_id; END;`);
+      const { accepted } = yield* submit("Secure checkout");
+      yield* waitForCommit(server.home, "skippedTickets", requestId);
+      const board = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const tickets = board.operations?.find((o) => o.workItemId === accepted.workItem.workItemId)
+        ?.feature?.tickets;
+      assert.deepStrictEqual(
+        tickets
+          ?.filter((t) => t.reviewSkipped)
+          .map((t) => t.id)
+          .toSorted(),
+        ["A", "C"],
+      );
+      assert.isUndefined(
+        db
+          .prepare("SELECT 1 FROM factory_dispatch_outbox WHERE node_id='factory-second-review'")
+          .get(),
+      );
+      assert.isFalse(NodeFS.existsSync(NodePath.join(server.home, "opinions")));
+    } finally {
+      db.close();
+    }
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each([false, true])(
+  "reviews each feature ticket once and only the rebuilt ticket after integration restart (legacy %s)",
+  (legacy, { task }) =>
     Effect.gen(function* () {
-      const { server, admin, submit, requestId } = yield* setup("feature-opinion", task.meta);
+      const { server, admin, submit, requestId } = yield* setup(
+        "feature-opinion",
+        task.meta,
+        legacy,
+      );
       const db = new NodeSqlite.DatabaseSync(
         NodePath.join(server.home, "userdata", "statev2.sqlite"),
         { timeout: 5000 },
       );
       let workItemId: WorkItemId;
       try {
-        // Keep B's check in flight until all three opinions have been recorded.
+        // Keep B's check in flight while the other tickets finish.
         db.exec(`CREATE TRIGGER hold_last_check AFTER INSERT ON factory_candidate_jobs
           WHEN EXISTS (SELECT 1 FROM factory_candidate_manifests m JOIN factory_feature_children t USING(request_id)
             WHERE m.candidate_id=NEW.candidate_id AND t.ticket_id='B')
@@ -6800,6 +6856,16 @@ it.live(
         const { accepted } = yield* submit("Secure checkout");
         workItemId = accepted.workItem.workItemId;
         yield* waitForCommit(server.home, "reviewedTickets", requestId);
+        if (legacy) yield* waitForCommit(server.home, "legacyTickets", requestId);
+        else yield* waitForCommit(server.home, "reviewHold", "%Waiting for the ticket check%");
+        assert.strictEqual(
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM factory_dispatch_outbox WHERE node_id='factory-second-review'",
+            )
+            .get()?.n,
+          legacy ? 3 : 2,
+        );
         const board = yield* admin["factory.intake.listWorkItems"]({
           projectId,
           includeOperations: true,
@@ -6823,6 +6889,16 @@ it.live(
         assert.notStrictEqual(ticket.state, "verified");
         assert.isUndefined(ticket.checks?.[0]?.result);
         assert.isUndefined(db.prepare("SELECT 1 FROM factory_feature_integrations").get());
+        if (!legacy) {
+          assert.isUndefined(
+            db
+              .prepare(
+                "SELECT 1 FROM factory_fleet_leases WHERE active=1 AND step_id='factory-second-review'",
+              )
+              .get(),
+          );
+          NodeFS.writeFileSync(NodePath.join(server.home, "pause"), "");
+        }
         db.exec("DROP TRIGGER hold_last_check");
         assert.strictEqual(
           db
@@ -6836,7 +6912,12 @@ it.live(
         db.close();
       }
       yield* waitForCommit(server.home, "featureStarted", requestId);
+      if (!legacy) {
+        yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
+        yield* waitForCommit(server.home, "featureHoldReleased", requestId);
+      }
       const { client } = yield* connect(yield* server.restart(), owner);
+      if (!legacy) NodeFS.unlinkSync(NodePath.join(server.home, "pause"));
       const check = Effect.fn("ticket.review")(function* (count: number) {
         yield* waitForCommit(server.home, "intake", workItemId);
         const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
@@ -7303,7 +7384,26 @@ it.live.each(["feature-child", "feature-child-opinion"] as const)(
         const proof = yield* admin["factory.execution.getCandidateManifest"]({
           candidateId: failed.candidateId,
         });
-        assert.deepInclude(proof.secondReviews?.[0], { status: "opinion", text: "Looks good." });
+        assert.deepInclude(proof.secondReviews?.[0], {
+          status: "skipped",
+          text: "No second review was started because the ticket check did not pass.",
+        });
+        assert.isTrue(failed.reviewSkipped);
+        const db = new NodeSqlite.DatabaseSync(
+          NodePath.join(server.home, "userdata", "statev2.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          assert.isUndefined(
+            db
+              .prepare(
+                "SELECT 1 FROM factory_dispatch_outbox WHERE request_id=? AND node_id='factory-second-review'",
+              )
+              .get(failed.requestId!),
+          );
+        } finally {
+          db.close();
+        }
       }
       assert.isNotEmpty(failed?.checks?.[0]?.artifactId);
       const passed = feature.tickets.find((t) => t.id === "C");
@@ -7360,6 +7460,10 @@ it.live.each(["feature-child", "feature-child-opinion"] as const)(
         ?.feature?.tickets.find((t) => t.id === "A");
       assert.strictEqual(replacement?.checks?.[0]?.result, "pass");
       assert.notStrictEqual(replacement?.candidateId, failed?.candidateId);
+      if (recorded !== undefined) {
+        assert.lengthOf(recorded.trim().split("\n"), 1);
+        assert.lengthOf(NodeFS.readFileSync(opinions, "utf8").trim().split("\n"), 3);
+      }
       assert.notStrictEqual(replacement?.checks?.[0]?.artifactId, failed?.checks?.[0]?.artifactId);
       assert.deepStrictEqual(
         server

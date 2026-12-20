@@ -1,5 +1,8 @@
 import {
   REVIEW_STARTED,
+  WAIT_FOR_TICKET,
+  CHECK_NOT_PASSED,
+  ticketCheck,
   SEPARATE_TICKETS,
   reviewInput,
   readReview,
@@ -1801,6 +1804,63 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const sql = Option.isSome(ambientSql)
           ? ambientSql
           : yield* Effect.serviceOption(SqlClient.SqlClient);
+        const ticket = opinion && !reviewPin?.legacy && requestId.startsWith("freq:");
+        let verifyTicket: Effect.Effect<void, FactoryAuthoringError> = Effect.void;
+        let checkedCandidateId: string | undefined;
+        if (ticket) {
+          const key = Predicate.isObject(context.input) ? context.input.childKey : undefined;
+          const latest = yield* ledger.getLatestCandidateManifest(correlationId).pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not read the ticket build", { cause }),
+            ),
+            Effect.mapError(
+              () =>
+                new FactoryAuthoringError({
+                  reason: "store",
+                  message: "Could not read the recorded build.",
+                }),
+            ),
+          );
+          if (
+            Option.isNone(sql) ||
+            typeof key !== "string" ||
+            Option.isNone(latest) ||
+            latest.value.runId !== context.runId ||
+            latest.value.requestId !== requestId ||
+            latest.value.projectId !== projectId
+          )
+            return yield* new FactoryAuthoringError({
+              reason: "store",
+              message: "No recorded ticket build for the second review.",
+            });
+          const manifest = latest.value;
+          checkedCandidateId = manifest.candidateId;
+          const check = ticketCheck(sql.value, manifest, corr.intentRevision, key);
+          const status = yield* check;
+          if (!prior && (status === "pending" || status === "running"))
+            return yield* new DispatchHold({
+              reason: "store",
+              dispatchHold: "reconciling",
+              message: WAIT_FOR_TICKET,
+            });
+          if (!prior && status !== "verified") {
+            const saved = yield* saveReview(
+              sql.value,
+              manifest,
+              context.runId + ":" + REVIEW_NODE_ID,
+              { status: "skipped", text: CHECK_NOT_PASSED },
+            );
+            return { output: { secondReview: saved.status }, turnsUsed: 0, durationMs: 0 };
+          }
+          // The ledger repeats this check inside both reservation and launch transactions.
+          verifyTicket = Effect.gen(function* () {
+            if ((yield* check) !== "verified")
+              return yield* new FactoryAuthoringError({
+                reason: "store",
+                message: WAIT_FOR_TICKET,
+              });
+          });
+        }
         const targets: unknown[] = [];
         if (Predicate.isObject(context.input)) {
           const { targetPlatforms, acceptedCriteria, frozenCriteria } = context.input;
@@ -2264,6 +2324,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   .pipe(Effect.mapError(() => leaseFailure("Could not read the recorded build.")));
                 if (
                   Option.isNone(latest) ||
+                  (checkedCandidateId !== undefined &&
+                    latest.value.candidateId !== checkedCandidateId) ||
                   latest.value.runId !== context.runId ||
                   latest.value.projectId !== projectId ||
                   latest.value.requestId !== requestId
@@ -2343,7 +2405,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   heartbeat,
                   Effect.result(
                     dispatchStep({
-                      verifyLease: Effect.andThen(verifyLease, verifySettings),
+                      verifyLease: verifyLease.pipe(
+                        Effect.andThen(verifySettings),
+                        Effect.andThen(verifyTicket),
+                      ),
                       verifyWorkspace: Effect.andThen(verifyWorkspace, verifyComputer),
                       correlationId,
                       projectId,

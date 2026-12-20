@@ -192,6 +192,7 @@ export const FactoryFeatureProgress = Schema.Struct({
         "proof",
       ]),
       requestId: Schema.optionalKey(Schema.String),
+      reviewSkipped: Schema.optionalKey(Schema.Literal(true)),
       candidateId: Schema.optionalKey(Schema.String),
       checks: Schema.optionalKey(
         Schema.Array(

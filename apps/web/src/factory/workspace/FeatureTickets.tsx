@@ -203,6 +203,9 @@ export function FeatureTickets({
               t.requestId &&
               t.candidateId &&
               renderBuild?.(t.requestId, t.candidateId)}
+            {t.reviewSkipped && (
+              <p>{gt`No second review was started because the ticket check did not pass.`}</p>
+            )}
             {t.checks?.map((check) => (
               <p key={check.criterionId} className="text-muted-foreground">
                 {check.expectation} ·{" "}
