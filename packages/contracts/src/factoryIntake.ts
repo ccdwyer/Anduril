@@ -301,6 +301,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   waitingForBuilder: Schema.optionalKey(
     Schema.Struct({
       name: Schema.String,
+      requiredModel: Schema.optionalKey(Schema.String),
+      builderModel: Schema.optionalKey(Schema.String),
       reason: Schema.Literals(["away", "setup", "model", "removed"]),
     }),
   ),

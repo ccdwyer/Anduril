@@ -2691,6 +2691,7 @@
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
+  "1e80161cd937fef8": "Update the app to keep using this factory.",
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -3674,6 +3675,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "No recent response.",
+  "eae978cf42cce403": [
+    "This project requires ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " uses Codex with ",
+    ["builderModel"],
+    " and default effort. Match these settings under Board → Project setup → Default model, or choose another computer in Connections → Workers."
+  ],
   "72933a17c88bf617": "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
   "e121151a772965f8": "Replaced by a later run",
   "a298ec443239b14e": "Find the latest request revision and check its build before reviewing.",
@@ -10485,6 +10495,7 @@
   "3a046338454e5d36": "Files",
   "76711c22a3f59fcb": "Clipboard API is unavailable while copying error-report.",
   "7a679c7892b828b7": "Failed to copy error-report to the clipboard.",
+  "7b89df6f89fcfd5e": "Refresh this page to keep using this factory.",
   "207c38a9d85f6d9a": "An unexpected router error occurred.",
   "8e4277cf7192b12d": "Something went wrong.",
   "8aaa4a65ac8ecb40": "Copy error",

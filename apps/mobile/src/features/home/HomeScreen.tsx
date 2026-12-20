@@ -132,7 +132,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
-import { deriveHomeEmptyState } from "./home-empty-state";
+import { deriveHomeEmptyState, workspaceNeedsUpdate } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import {
@@ -964,7 +964,9 @@ export function HomeScreen(props: HomeScreenProps) {
               }}
             >
               <View className="w-full max-w-[430px]">
-                {!hasSearchQuery && !selectionMode ? <FactoryInboxEntry /> : null}
+                {!hasSearchQuery && !selectionMode && !workspaceNeedsUpdate(props.catalogState) ? (
+                  <FactoryInboxEntry />
+                ) : null}
                 <CatalogRecovery>
                   <EmptyState
                     title={emptyState.title}

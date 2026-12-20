@@ -67,22 +67,30 @@ const projectModel = Effect.fn("BuilderChoice.projectModel")(function* (sql: Sql
     yield* Config.String("T3CODE_FACTORY_DEFAULT_PROVIDER").pipe(Effect.orElseSucceed(() => "")),
     yield* Config.String("T3CODE_FACTORY_DEFAULT_MODEL").pipe(Effect.orElseSucceed(() => "")),
   );
-  return defaults.providerFamily === "codex" && !saved?.effort && validModel(defaults.model)
-    ? defaults.model
-    : undefined;
+  return {
+    requiredModel: defaults.model,
+    eligible: defaults.providerFamily === "codex" && !saved?.effort && validModel(defaults.model),
+  };
 });
 
 export const waitingBuilders = Effect.fn("BuilderChoice.waitingBuilders")(function* (sql: Sql) {
   const waiting = new Map<string, NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>>();
   if ((yield* builderSetting) !== undefined) return waiting;
   for (const row of yield* choices(sql)) {
-    let reason: NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>["reason"] | null =
-      row.reason;
-    if (!reason || reason === "away") {
+    if (!row.reason || row.reason === "away") {
       const route = yield* decode(row.route);
-      if ((yield* projectModel(sql, row.project_id)) !== route.model) reason = "model";
+      const { requiredModel, eligible } = yield* projectModel(sql, row.project_id);
+      if (!eligible || requiredModel !== route.model) {
+        waiting.set(row.project_id, {
+          name: row.name,
+          reason: "model",
+          requiredModel,
+          builderModel: route.model,
+        });
+        continue;
+      }
     }
-    if (reason) waiting.set(row.project_id, { name: row.name, reason });
+    if (row.reason) waiting.set(row.project_id, { name: row.name, reason: row.reason });
   }
   return waiting;
 });
@@ -149,7 +157,8 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
     json_extract(route,'$.needsSetup') AS needs_setup,json_extract(route,'$.updated') AS updated,COALESCE(renewed_at_ms,reported_at_ms) AS contact_at_ms FROM factory_builder_reports WHERE json_extract(route,'$.projectId')=${project}`;
   const reviews = yield* reviewRoutes;
   const personal = (yield* memberProviderPins) !== undefined;
-  const model = yield* projectModel(sql, project);
+  const { requiredModel, eligible } = yield* projectModel(sql, project);
+  const model = eligible ? requiredModel : undefined;
   const pins = new Map<WorkerId, string>();
   const options: Builder["choices"][number][] = [];
   for (const w of added) {
@@ -182,6 +191,7 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
     options.push({
       workerId,
       status,
+      ...(status === "model" && route ? { requiredModel, builderModel: route.model } : {}),
       ...((status === "setup" || status === "login") && report?.repair_profile
         ? { repairProfile: report.repair_profile }
         : {}),

@@ -56,6 +56,8 @@ const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompat
               previous?.checkedAt !== status.checkedAt ||
               (previous.descriptor?.orchestrationProtocolVersion ?? 1) !==
                 (descriptor.orchestrationProtocolVersion ?? 1) ||
+              previous.descriptor?.minimumFactoryClientVersion !==
+                descriptor.minimumFactoryClientVersion ||
               previous.descriptor?.serverVersion !== descriptor.serverVersion;
             const error = orchestrationProtocolCompatibilityError(descriptor);
             // A replayed health result must not clear a newer socket rejection.

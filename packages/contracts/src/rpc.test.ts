@@ -1,3 +1,4 @@
+import { FACTORY_CLIENT_VERSION, MINIMUM_FACTORY_CLIENT_VERSION } from "./environment.ts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -7,6 +8,26 @@ import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
+  it("requires a new Factory minimum for new closed reply values", async () => {
+    // Track literal values, including stream items, without tying the revision to optional data fields.
+    const values: string[] = [];
+    for (const rpc of WsRpcGroup.requests.values()) {
+      if (!rpc._tag.startsWith("factory.")) continue;
+      JSON.stringify(Schema.toRepresentation(rpc.successSchema), (key, value: unknown) => {
+        if (key === "literal") values.push(`${rpc._tag}=${String(value)}`);
+        return value;
+      });
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(values.sort()));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+    // Keep prior revisions. Add a row when raising the minimum for an incompatible change.
+    const revisions: Record<number, string> = {
+      1: "0974e63b13afbf5d2e9db44425ef9e455cec2f64004e7796ae29324c81371383",
+    };
+    expect(FACTORY_CLIENT_VERSION).toBeGreaterThanOrEqual(MINIMUM_FACTORY_CLIENT_VERSION);
+    expect(digest).toBe(revisions[MINIMUM_FACTORY_CLIENT_VERSION]);
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

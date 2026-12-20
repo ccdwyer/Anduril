@@ -7373,6 +7373,7 @@
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
+  "1e80161cd937fef8": "Mettez à jour l’application pour continuer à utiliser cette usine.",
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],
@@ -14931,6 +14932,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Pas de réponse récente.",
+  "eae978cf42cce403": [
+    "Ce projet nécessite ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " utilise Codex avec ",
+    ["builderModel"],
+    " et le niveau d’effort par défaut. Modifiez ces paramètres dans Tableau → Configuration du projet → Modèle par défaut ou choisissez un autre ordinateur dans Connexions → Workers."
+  ],
   "d7e65df8a5302a6f": "Vérifier à nouveau",
   "94dc0748f4e9bfe2": "Vérification bloquée",
   "534eff1fe5e7cf9c": "Échec de la vérification",

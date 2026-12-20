@@ -7346,6 +7346,7 @@
   "84d2e00915e85ac4": "No se pudo crear la prueba de autorización del entorno.",
   "bb92b468263bf828": "No se pudo cargar la clave de autorización del entorno.",
   "10a08bee0ec77b65": "Se agotó el tiempo al renovar la credencial del entorno.",
+  "1e80161cd937fef8": "Actualiza la aplicación para seguir usando esta fábrica.",
   "9c707077ee352c90": [
     "Este servidor no admite este cliente. Actualiza la app o usa una versión compatible para conectarte a ",
     ["host"],
@@ -14894,6 +14895,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Sin respuesta reciente.",
+  "eae978cf42cce403": [
+    "Este proyecto requiere ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " usa Codex con ",
+    ["builderModel"],
+    " y el esfuerzo predeterminado. Ajusta estos valores en Tablero → Configuración del proyecto → Modelo predeterminado o elige otro equipo en Conexiones → Trabajadores."
+  ],
   "d7e65df8a5302a6f": "Verificar de nuevo",
   "94dc0748f4e9bfe2": "Verificación bloqueada",
   "534eff1fe5e7cf9c": "Verificación fallida",

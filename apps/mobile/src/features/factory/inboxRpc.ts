@@ -1,3 +1,4 @@
+import { requiresFactoryUpdate } from "@t3tools/client-runtime/connection";
 import { createInboxLists, inboxQuery } from "./inboxLists";
 import { needsUpdate, personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
@@ -52,7 +53,8 @@ const access = Atom.family((environmentId: EnvironmentId) =>
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (AsyncResult.isSuccess(session) && !sessionHasScope(session, AuthOrchestrationReadScope))
       return "hidden";
-    if (server.connection.phase !== "connected") return serverState(false, null);
+    if (server.connection.phase !== "connected")
+      return serverState(false, null, requiresFactoryUpdate(server.connection));
     const who = get(identity({ environmentId, input: {} }));
     if (!AsyncResult.isSuccess(who))
       return serverState(true, AsyncResult.isFailure(who) ? Cause.squash(who.cause) : null);

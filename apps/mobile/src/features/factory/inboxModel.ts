@@ -45,7 +45,8 @@ export function homeInboxCount(
   return count ? { count, partial, ...(uncertain && { uncertain: true }) } : null;
 }
 
-export function serverState(connected: boolean, failure: unknown) {
+export function serverState(connected: boolean, failure: unknown, updateRequired = false) {
+  if (updateRequired) return "update";
   const detail = failure instanceof Error ? failure.message : failure;
   if (typeof detail === "string" && detail.includes("Unknown request tag: factory."))
     return "hidden";

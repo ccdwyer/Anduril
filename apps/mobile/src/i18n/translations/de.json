@@ -7338,6 +7338,7 @@
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
+  "1e80161cd937fef8": "Aktualisiere die App, um diese Factory weiter zu nutzen.",
   "9c707077ee352c90": [
     "Dieser Client wird von diesem Server nicht unterstützt. Aktualisiere deine App oder verwende eine kompatible Version, um dich mit ",
     ["host"],
@@ -14914,6 +14915,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Keine aktuelle Antwort.",
+  "eae978cf42cce403": [
+    "Dieses Projekt erfordert ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " verwendet Codex mit ",
+    ["builderModel"],
+    " und dem Standardaufwand. Passe die Einstellungen unter Board → Projekteinrichtung → Standardmodell an oder wähle unter Verbindungen → Worker einen anderen Computer."
+  ],
   "d7e65df8a5302a6f": "Erneut prüfen",
   "94dc0748f4e9bfe2": "Überprüfung blockiert",
   "534eff1fe5e7cf9c": "Überprüfung fehlgeschlagen",

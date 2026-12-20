@@ -7238,6 +7238,7 @@
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
+  "1e80161cd937fef8": "Update the app to keep using this factory.",
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -14645,6 +14646,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "No recent response.",
+  "eae978cf42cce403": [
+    "This project requires ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " uses Codex with ",
+    ["builderModel"],
+    " and default effort. Match these settings under Board → Project setup → Default model, or choose another computer in Connections → Workers."
+  ],
   "d7e65df8a5302a6f": "Verify again",
   "94dc0748f4e9bfe2": "Verification blocked",
   "534eff1fe5e7cf9c": "Verification failed",

@@ -536,7 +536,18 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
                   ? { ...selected, needsConfirmation: true }
                   : selected
                 : null,
-              choices: status === "removed" ? [] : [{ workerId, status }],
+              choices:
+                status === "removed"
+                  ? []
+                  : [
+                      {
+                        workerId,
+                        status,
+                        ...(status === "model"
+                          ? { requiredModel: "demo-model", builderModel: "other-model" }
+                          : {}),
+                      },
+                    ],
             }}
           />
         </div>
@@ -553,6 +564,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       expect(choose).toHaveBeenCalledWith(workerId);
       for (const status of ["offline", "setup", "model", "login", "removed"] as const) {
         await screen.rerender(view(status));
+        if (status === "model") {
+          expect(picker().textContent).toContain("demo-model");
+          expect(picker().textContent).toContain("other-model");
+        }
         checkWidth();
         expect(picker().textContent).toContain("Workshop");
         expect(screen.getByRole("button", { name: "Workshop" }).query()).toBeNull();

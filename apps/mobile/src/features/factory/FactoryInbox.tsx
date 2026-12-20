@@ -12,7 +12,8 @@ import {
   inboxQueue,
   requestCost,
 } from "@t3tools/shared/factoryInbox";
-import { useGT } from "gt-react-native";
+import { factoryUpdateMessage } from "@t3tools/client-runtime/connection";
+import { useGT, useMessages } from "gt-react-native";
 import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import { Keyboard, TextInput, type ScrollViewInstance, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -91,7 +92,9 @@ export function FactoryInboxEntry() {
   const total = useAtomValue(homeInboxCountAtom(useIsFocused(), useAppForeground()));
   const count = inboxCount(total, gt);
   const label = total?.uncertain ? gt`May need you` : gt`Needs you`;
-  const visible = known.length > 0;
+  const m = useMessages();
+  const update = [...states.values()].includes("update");
+  const visible = known.length > 0 || update;
   return visible ? (
     <ListActionRow
       label={label}
@@ -99,7 +102,7 @@ export function FactoryInboxEntry() {
         detail: count.text,
         accessibilityLabel: total?.uncertain ? label + " · " + count.text : count.label,
       })}
-      description={gt`Factory`}
+      description={update ? m(factoryUpdateMessage) : gt`Factory`}
       onPress={() => navigation.dispatch(StackActions.push("FactoryInbox"))}
     />
   ) : null;
@@ -110,21 +113,24 @@ export function FactoryInboxScreen() {
   const navigation = useNavigation();
   const registry = useContext(RegistryContext);
   const { servers, rows } = useAtomValue(inboxAtom);
+  const m = useMessages();
   const complete =
     servers.length > 0 && servers.every((s) => typeof s.answer !== "string" && !s.answer.more);
   return (
     <Page title={gt`Needs you`}>
       {servers.map(({ label, environmentId, answer }) => {
         const message =
-          answer === "offline"
-            ? gt`Offline`
-            : answer === "loading"
-              ? gt`Checking…`
-              : typeof answer === "string"
-                ? gt`Could not check this server.`
-                : answer.more
-                  ? gt`More than 200 open requests. Blocked builds past the first 200 are not listed.`
-                  : null;
+          answer === "update"
+            ? m(factoryUpdateMessage)
+            : answer === "offline"
+              ? gt`Offline`
+              : answer === "loading"
+                ? gt`Checking…`
+                : typeof answer === "string"
+                  ? gt`Could not check this server.`
+                  : answer.more
+                    ? gt`More than 200 open requests. Blocked builds past the first 200 are not listed.`
+                    : null;
         return message ? (
           <Text key={environmentId} className="text-warning-foreground">
             {label} · {message}
@@ -188,6 +194,7 @@ export function FactoryItemScreen({
   const { servers, rows } = useAtomValue(inboxAtom);
   const { environmentId, workItemId } = route.params;
   const registry = useContext(RegistryContext);
+  const m = useMessages();
   const server = servers.find((s) => s.environmentId === environmentId);
   const { row, note, setNote } = useOpenedItem(
     rows.find((r) => r.environmentId === environmentId && r.item.workItemId === workItemId),
@@ -197,6 +204,8 @@ export function FactoryItemScreen({
     <Page title={gt`Review build`}>
       {!server || (server.actor && row && server.actor !== row.actor) ? (
         <Text accessibilityRole="alert">{gt`Access unavailable`}</Text>
+      ) : server.answer === "update" ? (
+        <Text accessibilityRole="alert">{m(factoryUpdateMessage)}</Text>
       ) : row && needsUpdate(row.needsYou) ? (
         <Text>
           {gt`Update required`} {updateDetail(row.needsYou)}

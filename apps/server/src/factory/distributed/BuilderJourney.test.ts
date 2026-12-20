@@ -367,6 +367,11 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
         expect((yield* builderOptions(sql, projectId, workers, true))?.builder.choices).toEqual([
           { workerId, status: "ready" },
         ]);
+        yield* sql`UPDATE factory_builder_reports SET route=json_set(route,'$.model','other')`;
+        expect((yield* builderOptions(sql, projectId, workers, true)).builder.choices).toEqual([
+          { workerId, status: "model", requiredModel: model, builderModel: "other" },
+        ]);
+        yield* poll();
         yield* choose;
         yield* sql`UPDATE factory_builder_reports SET reported_at_ms=0`;
         expect((yield* waitingBuilders(sql)).get(projectId)).toEqual({

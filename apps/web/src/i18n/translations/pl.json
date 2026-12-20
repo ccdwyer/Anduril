@@ -3377,6 +3377,7 @@
   "84d2e00915e85ac4": "Nie udało się utworzyć dowodu autoryzacji środowiska.",
   "bb92b468263bf828": "Nie udało się załadować klucza autoryzacji środowiska.",
   "10a08bee0ec77b65": "Minął limit czasu podczas odnawiania poświadczenia środowiska.",
+  "1e80161cd937fef8": "Zaktualizuj aplikację, aby nadal korzystać z tej fabryki.",
   "9c707077ee352c90": [
     "Ten klient nie jest obsługiwany przez ten serwer. Zaktualizuj aplikację lub użyj zgodnego wydania, aby połączyć się z ",
     ["host"],
@@ -4439,6 +4440,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Brak odpowiedzi w ostatnim czasie.",
+  "eae978cf42cce403": [
+    "Ten projekt wymaga modelu ",
+    ["requiredModel"],
+    ". Komputer ",
+    ["computer"],
+    " używa Codex z modelem ",
+    ["builderModel"],
+    " i domyślnym poziomem wysiłku. Dopasuj ustawienia w Tablica → Konfiguracja projektu → Model domyślny lub wybierz inny komputer w Połączenia → Procesy robocze."
+  ],
   "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
   "e121151a772965f8": "Zastąpiony późniejszym przebiegiem",
   "a298ec443239b14e": "Znajdź najnowszą wersję zlecenia i sprawdź jej kompilację przed przeglądem.",
@@ -11673,6 +11683,7 @@
   "3a046338454e5d36": "Pliki",
   "76711c22a3f59fcb": "Clipboard API jest niedostępne podczas kopiowania raportu o błędach.",
   "7a679c7892b828b7": "Nie udało się skopiować raportu o błędach do schowka.",
+  "7b89df6f89fcfd5e": "Odśwież tę stronę, aby nadal korzystać z tej fabryki.",
   "207c38a9d85f6d9a": "Wystąpił nieoczekiwany błąd routera.",
   "8e4277cf7192b12d": "Coś poszło nie tak.",
   "8aaa4a65ac8ecb40": "Kopiuj błąd",

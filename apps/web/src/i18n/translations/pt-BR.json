@@ -2721,6 +2721,7 @@
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
+  "1e80161cd937fef8": "Atualize o aplicativo para continuar usando esta fábrica.",
   "9c707077ee352c90": [
     "Este cliente não é compatível com este servidor. Atualize o app ou use uma versão compatível para se conectar a ",
     ["host"],
@@ -3762,6 +3763,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Sem resposta recente.",
+  "eae978cf42cce403": [
+    "Este projeto requer ",
+    ["requiredModel"],
+    ". O computador ",
+    ["computer"],
+    " usa Codex com ",
+    ["builderModel"],
+    " e o esforço padrão. Ajuste as configurações em Quadro → Configuração do projeto → Modelo padrão ou escolha outro computador em Conexões → Workers."
+  ],
   "72933a17c88bf617": "Resultado desconhecido. O trabalho pode já ter sido executado. Peça ao proprietário do servidor que confira o que aconteceu antes de iniciar novamente.",
   "e121151a772965f8": "Substituído por uma execução posterior",
   "a298ec443239b14e": "Encontre a revisão mais recente da solicitação e verifique o build dela antes de revisar.",
@@ -10745,6 +10755,7 @@
   "3a046338454e5d36": "Arquivos",
   "76711c22a3f59fcb": "A API da área de transferência não está disponível ao copiar o relatório de erro.",
   "7a679c7892b828b7": "Falha ao copiar o relatório de erro para a área de transferência.",
+  "7b89df6f89fcfd5e": "Atualize esta página para continuar usando esta fábrica.",
   "207c38a9d85f6d9a": "Ocorreu um erro inesperado no roteador.",
   "8e4277cf7192b12d": "Algo deu errado.",
   "8aaa4a65ac8ecb40": "Copiar erro",

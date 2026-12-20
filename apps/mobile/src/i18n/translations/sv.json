@@ -7306,6 +7306,7 @@
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
+  "1e80161cd937fef8": "Uppdatera appen för att fortsätta använda den här fabriken.",
   "9c707077ee352c90": [
     "Den här klienten stöds inte av servern. Uppdatera appen eller använd en kompatibel version för att ansluta till ",
     ["host"],
@@ -14728,6 +14729,15 @@
     "."
   ],
   "e9c37cd1ea0083d0": "Inget svar på ett tag.",
+  "eae978cf42cce403": [
+    "Projektet kräver ",
+    ["requiredModel"],
+    ". ",
+    ["computer"],
+    " använder Codex med ",
+    ["builderModel"],
+    " och standardnivån för ansträngning. Matcha inställningarna under Tavla → Projektinställningar → Standardmodell eller välj en annan dator under Anslutningar → Arbetare."
+  ],
   "d7e65df8a5302a6f": "Verifiera igen",
   "94dc0748f4e9bfe2": "Verifiering blockerad",
   "534eff1fe5e7cf9c": "Verifieringen misslyckades",

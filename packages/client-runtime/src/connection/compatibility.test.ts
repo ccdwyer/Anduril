@@ -1,4 +1,5 @@
 import {
+  FACTORY_CLIENT_VERSION,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
@@ -36,6 +37,19 @@ describe("orchestration protocol compatibility", () => {
     );
     expect(socketUrl.searchParams.get("wsTicket")).toBe("secret");
     expect(socketUrl.searchParams.get("connectionMethod")).toBe("relay");
+  });
+
+  it("blocks a newer Factory minimum without requesting a server update", () => {
+    const current = descriptor(ORCHESTRATION_PROTOCOL_VERSION);
+    const check = (minimumFactoryClientVersion: number) =>
+      orchestrationProtocolCompatibilityError({ ...current, minimumFactoryClientVersion });
+    expect(check(FACTORY_CLIENT_VERSION)).toBeNull();
+    const blocked = check(FACTORY_CLIENT_VERSION + 1);
+    expect(blocked).toMatchObject({
+      reason: "unsupported",
+      detail: "Update the app to keep using this factory.",
+    });
+    expect(blocked).not.toHaveProperty("serverUpdateRequired");
   });
 
   it("blocks a different protocol before connecting", () => {
