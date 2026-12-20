@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, FactoryIntakeListWorkItemsInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-i18n";
+import { buildNoticeText, settledBuildText } from "@t3tools/shared/factoryInbox";
+import { msg, t } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -25,7 +26,9 @@ export function requestStatusText(status: RequestStatus, m: MessageResolver): st
     case "update":
       return m(msg("Update required"));
     case "settled":
-      return m(msg("Settled"));
+      return settledBuildText(t);
+    case "notice":
+      return buildNoticeText(status.operation, t) ?? m(msg("Update required"));
     case "decision":
       return status.count === 1
         ? m(msg("1 decision waiting"))

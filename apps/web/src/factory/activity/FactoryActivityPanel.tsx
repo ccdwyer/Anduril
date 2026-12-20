@@ -32,6 +32,7 @@ type FactoryActivityPanelProps =
   | {
       readonly environmentId: EnvironmentId;
       readonly requestId: FactoryRequestId;
+      readonly notice?: string | null | undefined;
       readonly progress?: FactoryActivityPanelViewProps["progress"];
       readonly waitForBinding?: boolean;
     }
@@ -114,6 +115,7 @@ const isActivityRefusal = (error: unknown) => {
 };
 
 function ConnectedFactoryActivityPanel(props: {
+  readonly notice?: string | null | undefined;
   readonly progress?: FactoryActivityPanelViewProps["progress"];
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
@@ -132,6 +134,7 @@ function ConnectedFactoryActivityPanel(props: {
   return (
     <FactoryActivityPanelView
       key={JSON.stringify([props.environmentId, props.requestId])}
+      notice={props.notice}
       progress={props.progress}
       {...(decidedBy ? { decidedBy } : {})}
       data={data}

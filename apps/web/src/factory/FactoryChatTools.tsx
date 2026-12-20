@@ -1,5 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { requestProgressText, statusText } from "@t3tools/shared/factoryInbox";
+import {
+  buildNoticeText,
+  settledBuildText,
+  requestProgressText,
+  statusText,
+} from "@t3tools/shared/factoryInbox";
 import {
   AuthOrchestrationOperateScope,
   isChatReleaseDecisionId,
@@ -96,6 +101,8 @@ export function FactoryChatTools(props: Props) {
   const operation = ticket?.operation ?? null;
   const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
   const progress = current === "rebuild" && !writable ? "blocked" : current;
+  const notice =
+    ticket?.reason === "settled" ? settledBuildText(gt) : buildNoticeText(operation, gt);
   const decisions = useEnvironmentQuery(
     work ? factoryDecisionEnvironment.listForRequest(input) : null,
   );
@@ -306,6 +313,14 @@ export function FactoryChatTools(props: Props) {
     const progressText = requestProgressText(progress, gt, operation?.feature);
     const next = props.offline ? (
       gt`You are offline`
+    ) : ticket?.reason === "settled" ? (
+      <>
+        {notice}{" "}
+        <Link
+          {...factoryLocation(environmentId, projectId, "board", requestId)}
+          className="text-info underline"
+        >{gt`Factory board`}</Link>
+      </>
     ) : activity.error ? (
       gt`Live updates unavailable`
     ) : progress === "unconfirmed" ? (
@@ -314,7 +329,7 @@ export function FactoryChatTools(props: Props) {
       </>
     ) : progress === "stopped" ? (
       <>
-        {gt`Build stopped`} · {retryLink ?? review}
+        {notice ?? gt`Build stopped`} · {retryLink ?? review}
       </>
     ) : progress === "blocked" && ticket ? (
       <>
@@ -344,6 +359,8 @@ export function FactoryChatTools(props: Props) {
             ),
         )}
       </span>
+    ) : notice && progress === "checking" ? (
+      notice
     ) : progressText ? (
       progressText
     ) : progress === "merged" ? (
@@ -357,7 +374,11 @@ export function FactoryChatTools(props: Props) {
         gt`Queued`
       )
     ) : progress === "checking" ? (
-      gt`Checking build`
+      ticket ? (
+        statusText(ticket, gt)
+      ) : (
+        gt`Checking build`
+      )
     ) : progress === "rebuild" ? (
       action(gt`Rebuild ticket`, '[data-testid="factory-rebuild-ticket"]')
     ) : progress === "startFailed" ? (
@@ -469,6 +490,7 @@ export function FactoryChatTools(props: Props) {
       <div id={id} ref={panel} hidden={!open} className="space-y-2 pb-2">
         <FactoryEntry {...scope} />
         <FactoryActivityPanel
+          notice={notice}
           progress={progress}
           environmentId={environmentId}
           requestId={requestId}
@@ -491,6 +513,7 @@ export function FactoryChatTools(props: Props) {
           </details>
         )}
         <FactoryB2Slot
+          notice={notice}
           progress={progress}
           offline={props.offline}
           expectedRunId={operation?.runId}

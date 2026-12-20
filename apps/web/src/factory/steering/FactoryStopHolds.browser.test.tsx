@@ -904,7 +904,7 @@ it("says a global operator lifts a freeze, not the project owner", async () => {
   );
   const text = screen.getByRole("region", { name: "Factory controls" }).element().textContent;
   expect(text).toContain(
-    "New turns wait until a global operator lifts the freeze, or the environment owner where project roles are off.",
+    "After a restart, a running build may start another paid turn. New builds wait until a global operator lifts the freeze, or the environment owner where project roles are off.",
   );
   expect(text).not.toContain("project owner");
 });

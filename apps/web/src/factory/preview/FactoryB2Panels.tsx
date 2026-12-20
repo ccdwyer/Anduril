@@ -91,6 +91,7 @@ function reviewLookupState(input: {
 export interface FactoryB2PanelsProps {
   readonly offline?: boolean | undefined;
   readonly expectedRunId?: string | null | undefined;
+  readonly notice?: string | null | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -1222,6 +1223,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </>
       ) : props.reviewOpen && projectId ? (
         <CandidateReview
+          notice={wrongRun ? null : props.notice}
           key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}
           projectId={projectId}

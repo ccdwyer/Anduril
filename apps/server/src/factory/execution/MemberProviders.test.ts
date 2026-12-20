@@ -1248,6 +1248,13 @@ describe("member provider routing", () => {
         'the server restarted during this turn, and the provider could not continue it ("codex: command not found")',
     },
     {
+      name: "restart limit",
+      status: "cancelled",
+      continued: true,
+      failure: undefined,
+      message: "Factory restarted too often and stopped trying to continue",
+    },
+    {
       name: "continuation stopped",
       status: "cancelled",
       continued: true,
@@ -1256,7 +1263,7 @@ describe("member provider routing", () => {
     },
   ] as const)(
     "records in plain words why a started turn ended ($name)",
-    ({ status, continued, failure, message }) => {
+    ({ name, status, continued, failure, message }) => {
       const metering = Layer.mergeAll(
         Ledger.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
@@ -1316,6 +1323,12 @@ describe("member provider routing", () => {
           threadId: "thread",
           turnId: "turn",
         });
+        if (name === "restart limit") {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id,thread_id,effect_type,status,last_error)`;
+          yield* sql`INSERT INTO orchestration_v2_effect_outbox VALUES
+            ('effect:restart-continuation:run-2','thread','provider-runtime.continue','succeeded','restart-limit')`;
+        }
         yield* dispatcher.reconcileDispatches();
         const settled = Option.getOrThrow(yield* store.getDispatchById(req.dispatchId));
         assert.strictEqual(settled.errorMessage, message);

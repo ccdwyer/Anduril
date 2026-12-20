@@ -94,7 +94,7 @@ import {
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 
-import { BUILDER_THREAD_DELETED } from "./FactoryThreadGuards.ts";
+import { BUILDER_THREAD_DELETED, RESTART_LIMIT } from "./FactoryThreadGuards.ts";
 import { readBuildsPin } from "./BuildsSwitch.ts";
 
 const CARRIED_SEND_WAIT_MS = 10 * 60_000;
@@ -278,6 +278,14 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         lastRun: OrchestrationV2Run,
         continued: boolean,
       ) {
+        if (sql && lastRun.status === "cancelled") {
+          const skipped = yield* sql`
+            SELECT 1 FROM orchestration_v2_effect_outbox
+            WHERE effect_id=${"effect:restart-continuation:" + lastRun.id} AND thread_id=${target.threadId}
+              AND effect_type='provider-runtime.continue' AND status='succeeded' AND last_error='restart-limit'
+          `.pipe(Effect.orElseSucceed(() => []));
+          if (skipped.length) return RESTART_LIMIT;
+        }
         const failure = yield* turnRecords(target, ["turnItems"], {
           turnItemRunId: lastRun.id,
           turnItemTypes: ["error"],

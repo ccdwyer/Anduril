@@ -60,6 +60,7 @@ interface CandidateReviewProps {
   tryBuild?: ReactNode;
   readOnly: boolean;
   building: boolean;
+  notice?: string | null | undefined;
   progress?: RequestProgress;
   canOpen: boolean;
   approvalAccess: "loading" | "failed" | "ready";
@@ -93,6 +94,7 @@ export function CandidateReview({
   tryBuild,
   building,
   readOnly,
+  notice,
   progress,
   canOpen,
   approvalAccess,
@@ -296,6 +298,8 @@ export function CandidateReview({
                 {gt`Owner`} · <bdi>{pmName}</bdi>
                 {candidates.error ? <TechnicalDetails>{candidates.error}</TechnicalDetails> : null}
               </div>
+            ) : notice ? (
+              notice
             ) : progress === "queued" ? (
               gt`Queued`
             ) : progress === "resuming" ? (
@@ -965,15 +969,18 @@ export function CandidateReview({
                   ? gt`Failed`
                   : verification?.status === "blocked"
                     ? gt`Blocked`
-                    : verification?.status === "pending"
-                      ? progress === "resuming"
-                        ? requestProgressText("resuming", gt)
-                        : gt`Queued for verification`
-                      : verification?.status === "running"
-                        ? gt`Verifying`
-                        : verification?.status === "verified"
-                          ? gt`Verified`
-                          : gt`Unknown`}{" "}
+                    : notice &&
+                        (verification?.status === "pending" || verification?.status === "running")
+                      ? notice
+                      : verification?.status === "pending"
+                        ? progress === "resuming"
+                          ? requestProgressText("resuming", gt)
+                          : gt`Queued for verification`
+                        : verification?.status === "running"
+                          ? gt`Verifying`
+                          : verification?.status === "verified"
+                            ? gt`Verified`
+                            : gt`Unknown`}{" "}
           {!judgment && verification?.detail && blockedDetail(verification.detail)}
         </span>
         {refreshButton}

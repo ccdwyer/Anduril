@@ -6,7 +6,8 @@ import {
   type FactoryDecisionsDecideInput,
   type FactoryIntakeListWorkItemsResult,
 } from "@t3tools/contracts";
-import { comparisonFor, inboxRows } from "@t3tools/shared/factoryInbox";
+import { getGT } from "gt-react-native/testing";
+import { comparisonFor, inboxQueue, inboxRows } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
   answered,
@@ -151,6 +152,21 @@ function correctionReview(
 }
 
 describe("phone inbox", () => {
+  it("explains a stopped build and the cost of another turn on the phone", async () => {
+    const { row } = review();
+    const gt = await getGT();
+    expect(inboxQueue({ ...row, reason: "settled" }, gt)).toContain("Reopen build on the Board");
+    expect(
+      inboxQueue(
+        {
+          ...row,
+          reason: "failed",
+          operation: { ...row.operation!, buildNotice: "restart_limit", spendUsd: 0.52 },
+        },
+        gt,
+      ),
+    ).toContain("Estimated cost so far: $0.52. Starting again costs another turn.");
+  });
   it("counts unfamiliar waits without claiming the person definitely needs to act", () => {
     const { row } = review();
     const unknown = { ...row, needsYou: { ...row.needsYou, factoryUpdateRequired: "" } };

@@ -77,6 +77,16 @@ describe("factory inbox", () => {
     expect(inboxRows(result([item("a")], [op]))[0]?.group).toBe("finished");
   });
 
+  it.each(["result_frozen", "checks_frozen", "checks_restarting", "restart_limit"] as const)(
+    "retains %s on the phone",
+    (buildNotice) => {
+      const op = operation("a", { buildNotice });
+      const [row] = inboxRows(result([item("a")], [op]));
+      expect(row?.status).toEqual({ kind: "notice", operation: op });
+      expect(row?.group).toBe(buildNotice === "restart_limit" ? "blocked" : "active");
+    },
+  );
+
   it("keeps the queue reason on the phone until a hold takes precedence", () => {
     const wait = { building: "Shop" };
     const pending = operation("a", { intake: "pending", run: null, queueWait: wait });

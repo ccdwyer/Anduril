@@ -342,6 +342,7 @@ export interface EffectOutboxV2Shape {
     readonly waiting: boolean;
   }) => Effect.Effect<void, EffectOutboxError>;
   readonly succeed: (input: {
+    readonly skipped?: "restart-limit";
     readonly effectId: string;
     readonly workerId: string;
   }) => Effect.Effect<boolean, EffectOutboxError>;
@@ -904,7 +905,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(
-        function* ({ effectId, workerId }) {
+        function* ({ effectId, workerId, skipped }) {
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -913,7 +914,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = NULL,
               completed_at = ${now},
               updated_at = ${now},
-              last_error = NULL
+              last_error = ${skipped ?? null}
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}

@@ -34,6 +34,7 @@ import {
 import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
 import { readInstalledControlMode } from "../../steering/FactoryDrainControl.ts";
 import { readEscalationDeadlines } from "../../steering/SteeringResolution.ts";
+import { RESTART_LIMIT } from "../../execution/FactoryThreadGuards.ts";
 import {
   admissionBudgetHolds,
   approvalBudgetHolds,
@@ -335,6 +336,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       deliveredOrOpen: number | null;
       previousLease: number;
       collected: number;
+      oldCheck: number;
+      restartLimit: number;
       correction: number | null;
       waitingForTickets: number | null;
       undone: number | null;
@@ -349,6 +352,13 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
+      j.status='running' AND j.claimed_at_ms < ${startedAtMs} AS oldCheck,
+      CASE WHEN o.status='dispatched' AND s.status='failed' AND c.intent_revision=${revision}
+        THEN EXISTS(SELECT 1 FROM factory_dispatch_outbox d
+          WHERE d.correlation_id=c.correlation_id AND d.project_id=c.project_id AND d.request_id=c.request_id
+            AND d.attempt_id IN (r.run_id || ':' || d.node_id,r.run_id || ':' || d.node_id || ':repair')
+            AND d.node_id=r.current_node_id AND d.status='interrupted' AND d.error_message=${RESTART_LIMIT}
+            AND d.settled_at_ms IS NOT NULL) END AS restartLimit,
       s.status AS starterStatus, ${previousLease} AS previousLease,
       CASE WHEN o.status='claimed' AND s.status='pending' AND c.intent_revision=${revision}
         AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')
@@ -359,7 +369,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             AND d.settled_at_ms IS NOT NULL AND d.debit_pending=0
             AND d.node_id=r.current_node_id
             AND (instr(s.error_message,'Outcome and cost for ' || d.dispatch_id || ' are unconfirmed.')>0
-              OR (s.error_message IS NULL AND o.last_error IS NULL AND ${previousLease})))
+              OR (s.error_message IS NULL AND o.last_error IS NULL AND (${previousLease} OR ${mode}='freeze'))))
       END AS collected,
       CASE WHEN json_valid(o.payload_json) THEN
         json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
@@ -586,6 +596,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       starterStatus,
       previousLease,
       collected,
+      oldCheck,
+      restartLimit,
       correction,
       waitingForTickets,
       refused,
@@ -617,6 +629,14 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         op.intake = "claimed";
         op.startError = null;
         if (!op.verification && !op.pendingApprovals) op.checkingResult = true;
+      }
+      if (op.intake !== "settled" && op.intake !== "brief_changed") {
+        if (restartLimit) op.buildNotice = "restart_limit";
+        else if (mode === "freeze" && op.checkingResult) op.buildNotice = "result_frozen";
+        else if (op.verification === "running" && oldCheck)
+          op.buildNotice = mode === "freeze" ? "checks_frozen" : "checks_restarting";
+        else if (mode === "freeze" && op.verification === "pending")
+          op.buildNotice = "checks_frozen";
       }
       if (previousLease && !op.pendingApprovals && !op.checkingResult && !op.verification)
         op.resuming = true;
