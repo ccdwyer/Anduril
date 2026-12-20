@@ -64,12 +64,14 @@ const featureCosts = (sql: SqlClient.SqlClient, requests: string) =>
   }>`
     WITH visible(project,parent) AS (SELECT DISTINCT value->>0,value->>1 FROM json_each(${requests})),
     children AS (
-      SELECT DISTINCT v.project,v.parent,c.request_id AS request
+      SELECT v.project,v.parent,c.request_id AS request,
+        MIN(c.start_attempted=0 AND c.run_id IS NULL AND c.status IN ('planned','superseded')) AS unstarted
       FROM factory_feature_children c JOIN visible v
         ON v.project=c.project_id AND v.parent=c.parent_request_id
+      GROUP BY v.project,v.parent,c.request_id
     ), members AS (
-      SELECT project,parent,request FROM children
-      UNION SELECT project,parent,parent FROM children
+      SELECT project,parent,request,unstarted FROM children WHERE request<>parent
+      UNION SELECT project,parent,parent,0 FROM children
     ), receipts AS (
       SELECT d.project_id,d.request_id,
         SUM(d.pricing_source='tariff_estimate' AND d.cost_usd>0 AND d.debit_pending=0
@@ -81,7 +83,8 @@ const featureCosts = (sql: SqlClient.SqlClient, requests: string) =>
         AND (d.project_id,d.request_id) IN (SELECT project,request FROM members)
       GROUP BY d.project_id,d.request_id
     )
-    SELECT m.project,m.parent,m.request,ROUND(SUM(e.cost_usd_delta),6) AS amount,
+    SELECT m.project,m.parent,m.request,COALESCE(ROUND(SUM(e.cost_usd_delta),6),
+      CASE WHEN m.unstarted AND r.request_id IS NULL THEN 0 END) AS amount,
       COALESCE(r.estimates,0) AS estimates,COALESCE(r.missing,0) AS missing
     FROM members m LEFT JOIN factory_org_budget_events e
       ON e.project_id=m.project AND e.request_id=m.request

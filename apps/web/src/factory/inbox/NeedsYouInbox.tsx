@@ -6,15 +6,14 @@ import type {
   FactoryRequestId,
   FactorySlaState,
   ProjectId,
-  SteeringAuthorId,
+  ProjectPrincipal,
 } from "@t3tools/contracts";
-import { PositiveInt } from "@t3tools/contracts";
+import { InboxBadge, useInboxRows } from "./InboxBadge";
 import {
   slaLabel,
   waited,
   inboxTitle,
   inboxQueue,
-  inboxRows,
   PAGE,
   type Row,
 } from "@t3tools/shared/factoryInbox";
@@ -27,13 +26,12 @@ import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { memberName } from "../org/memberName";
 import { requestCost } from "../workspace/operationsModel";
-import { factoryInboxEnvironment } from "./inboxRpc";
 
 type Translate = ReturnType<typeof useGT>;
 export interface NeedsYouInboxProps {
   hideEmpty?: boolean;
   environmentId: EnvironmentId;
-  actorId: SteeringAuthorId;
+  principal: ProjectPrincipal;
   projectNames?: ReadonlyMap<ProjectId, string>;
   onInspect: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
   onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
@@ -118,36 +116,33 @@ function Owner({
 export function NeedsYouInbox({
   hideEmpty,
   environmentId,
-  actorId,
+  principal,
   projectNames,
   onInspect,
   onOpenChat,
 }: NeedsYouInboxProps) {
   const gt = useGT();
-  const query = useEnvironmentQuery(
-    factoryInboxEnvironment.list({
-      environmentId,
-      input: { inboxActorId: actorId, includeOperations: true, limit: PositiveInt.make(PAGE + 1) },
-    }),
-  );
-  const rows = query.data && !query.error ? inboxRows(query.data) : [];
+  const { query, rows, total } = useInboxRows(environmentId, principal);
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
-  const count = (state: FactorySlaState) =>
+  const slaCount = (state: FactorySlaState) =>
     rows.filter((row) => !isHeld(row) && row.needsYou.sla.state === state).length;
   const held = rows.filter(isHeld).length;
   // Holds, decisions, budget and reconcile waits are read before quiet work, so only more than a page
   // of them leaves one out; other blocked builds are found only within the page the server read.
   const truncated = rows.length > PAGE;
-  const pastPage = !truncated && (query.data?.workItems.length ?? 0) > PAGE;
+  const pastPage = !truncated && total.partial;
   if (hideEmpty && query.data && !query.error && !pastPage && rows.length === 0) return null;
   return (
     <section data-testid="needs-you-inbox" className="space-y-2 rounded-xl border p-3 text-sm">
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">{gt`Needs you`}</h2>
+        <h2 className="inline-flex items-center gap-2 font-medium">
+          {gt`Needs you`}
+          <InboxBadge total={total} />
+        </h2>
         {rows.length > 0 && (
           <span className="text-muted-foreground">
-            {count("overdue")} {gt`Overdue`} · {count("due_soon")} {gt`Due soon`} ·{" "}
+            {slaCount("overdue")} {gt`Overdue`} · {slaCount("due_soon")} {gt`Due soon`} ·{" "}
             {held > 0 && (
               <>
                 {held} {gt`Held`} ·{" "}

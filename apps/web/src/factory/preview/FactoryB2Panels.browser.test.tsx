@@ -2034,7 +2034,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         attemptId === "previous" ? "Verified" : "Blocked",
       );
     }
-    fixture.report = {
+    const blockedReport = (blockedCause: string) => ({
       ...failed,
       accounting: { total: 1, passed: 0, blocked: 1, failed: 0, excepted: 0, executed: 0 },
       verdicts: [
@@ -2042,16 +2042,21 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
           ...scope,
           attemptId: "attempt",
           verdict: "blocked",
-          blockedCause: "driver_unavailable",
+          blockedCause,
           executed: false,
         },
       ],
-    };
+    });
+    fixture.report = blockedReport("driver_unavailable");
     await screen.rerender(panel());
     expect(review.element().textContent).toContain("Blocked");
     // The hint is shown inside the build review, so it must not point back at it.
     expect(review.element().textContent).toContain("Check the verifier setup.");
     expect(review.element().textContent).not.toContain("The build review shows");
+    fixture.report = blockedReport("result_without_click");
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Send the build back or change the check.");
+    expect(review.element().textContent).not.toContain("Check the verifier setup.");
     fixture.report = report(true, "current");
     fixture.correlation = {
       correlation: {

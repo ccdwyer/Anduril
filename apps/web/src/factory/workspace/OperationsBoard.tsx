@@ -308,7 +308,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
         return admissionGuidance(ticket.operation, gt);
       return (
         reverifyGuidance(ticket.operation, gt) ??
-        gt`Check the verifier setup. The build review shows whether this build can be verified again.`
+        gt`Open Review build to see why verification stopped and what to do next.`
       );
     case "verificationFailed":
       if (ticket.operation?.feature) return null;
@@ -449,6 +449,7 @@ function TicketPanel({
           op.run ?? "",
         ) || op.execution === "merged"
       : !op.settlementMayStop);
+  const warnBeforeStop = op?.intake === "dispatched" && !finished;
   const facts = [
     [gt`Ticket`, item.workItemId],
     [gt`Project`, item.projectId],
@@ -605,15 +606,16 @@ function TicketPanel({
               op.intake === "settled" ||
               op.intake === "quarantined") && (
               <QueueAction
-                key={JSON.stringify([item.workItemId, op.settlementRevision])}
+                key={JSON.stringify([
+                  item.workItemId,
+                  op.settlementRevision,
+                  op.intake,
+                  warnBeforeStop,
+                ])}
                 environmentId={environmentId}
                 refresh={refresh}
                 finished={finished}
-                started={
-                  op.intake === "dispatched" && !finished
-                    ? { pullRequest: op.prNumber != null }
-                    : null
-                }
+                started={warnBeforeStop ? { pullRequest: op.prNumber != null } : null}
                 stepsLeftAfterPr={op.stepsLeftAfterPr}
                 change={{
                   workItemId: item.workItemId,
@@ -622,6 +624,7 @@ function TicketPanel({
                   projectId: item.projectId,
                   action: op.intake === "settled" ? "reopen" : "settle",
                   revision: op.settlementRevision,
+                  ...(op.intake === "settled" ? {} : { expectedStarted: warnBeforeStop }),
                 }}
               />
             )}

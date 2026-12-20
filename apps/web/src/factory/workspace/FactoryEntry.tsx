@@ -1,3 +1,4 @@
+import { InboxNavigationCount } from "../inbox/InboxBadge";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
@@ -1676,7 +1677,10 @@ export function FactoryEntry({
         className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1.5 font-medium hover:bg-accent"
       >
         <FactoryIcon className="size-3.5 text-info" />
-        {gt`Factory board`}
+        <span>{gt`Factory board`}</span>
+        {identity.isSuccess && identity.data && (
+          <InboxNavigationCount environmentId={environmentId} principal={identity.data.principal} />
+        )}
       </Link>
       {request && (
         <Link

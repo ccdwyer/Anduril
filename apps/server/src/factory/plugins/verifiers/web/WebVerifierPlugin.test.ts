@@ -1890,7 +1890,8 @@ it.effect(
           buttonAction: { ...clicked, ...receipt, buttonVisible: true, resultVisible: true },
         });
         assert.strictEqual(uncaused.verdict, "blocked", JSON.stringify(receipt));
-        assert.strictEqual(uncaused.blockedCause, "no_check_executed");
+        assert.isFalse(uncaused.executed);
+        assert.strictEqual(uncaused.blockedCause, "result_without_click");
       }
       const result = (visibleText: string, resultVisible: boolean, proof = actionProof) =>
         WebVerifierPlugin.evaluateWebCriterionObservation(save, {

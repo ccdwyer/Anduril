@@ -1,3 +1,4 @@
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   chatReleaseDecisionId,
   isChatReleaseDecisionId,
@@ -25,27 +26,20 @@ export function inboxAccess(principal: ProjectPrincipal) {
   );
 }
 
-export function personalWait(
-  { owner, deciders, role }: Row["needsYou"],
-  principal: ProjectPrincipal,
-  project: Row["item"]["projectId"],
+export function homeInboxCount(
+  answers: readonly (string | { rows: readonly Row[]; more: boolean })[],
 ) {
-  if (deciders) return deciders.includes(principal.actorId) || principal.globalOperator;
-  if (owner) return owner === principal.actorId;
-  const roles = principal.rolesByProject[project] ?? [];
-  if (principal.globalOperator) return true;
-  switch (role) {
-    case "operator":
-      return roles.includes("operator") || roles.includes("owner");
-    case "project_manager":
-      return roles.includes("pm") || roles.includes("owner");
-    case "approver":
-      return roles.includes("gate_approver") || roles.includes("owner");
-    case "server_administrator":
-      return false;
-    default:
-      return roles.includes("owner");
+  let count = 0;
+  let partial = false;
+  for (const answer of answers) {
+    if (typeof answer === "string") {
+      partial = true;
+    } else {
+      count += answer.rows.length;
+      partial ||= answer.more;
+    }
   }
+  return count ? { count, partial } : null;
 }
 
 export function serverState(connected: boolean, failure: unknown) {

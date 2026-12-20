@@ -62,6 +62,7 @@ interface CandidateReviewProps {
   building: boolean;
   progress?: RequestProgress;
   canOpen: boolean;
+  approvalAccess: "loading" | "failed" | "ready";
   canDeliverFor: (role: "owner" | "gate_approver") => boolean;
   isOwner: boolean;
   canPublish: boolean;
@@ -94,6 +95,7 @@ export function CandidateReview({
   readOnly,
   progress,
   canOpen,
+  approvalAccess,
   canDeliverFor,
   isOwner,
   canPublish,
@@ -569,17 +571,26 @@ export function CandidateReview({
   const approvalPrompt = localBuild
     ? gt`Approve this build in Decisions before adding it.`
     : gt`Approve this build in Decisions before merging.`;
-  const prompt = pending ? (
-    <Button
-      size="sm-multiline"
-      variant="outline"
-      onClick={() => focusReason.current?.(pending.decisionId)}
-    >
-      {approvalPrompt}
-    </Button>
-  ) : (
-    approvalPrompt
-  );
+  const prompt =
+    approvalAccess === "loading" ? (
+      gt`Checking permissions…`
+    ) : approvalAccess === "failed" ? (
+      gt`Could not check approval access. Refresh to try again.`
+    ) : pending ? (
+      <Button
+        size="sm-multiline"
+        variant="outline"
+        onClick={() => focusReason.current?.(pending.decisionId)}
+      >
+        {approvalPrompt}
+      </Button>
+    ) : releaseGate && decisionGateRole(releaseGate) === "owner" ? (
+      gt`Waiting for the project owner to approve this build.`
+    ) : !drawer.onDecide || releaseGate?.state === "open" ? (
+      gt`Waiting for a project approver to approve this build.`
+    ) : (
+      approvalPrompt
+    );
   const localPermission = gt`Approved. Ask a project approver to add it to your project.`;
   const deliveryHold = () => {
     if (invalidLink)

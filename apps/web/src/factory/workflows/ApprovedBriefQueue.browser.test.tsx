@@ -849,7 +849,10 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
       },
       "The same run resumes automatically",
     ],
-    [{ intake: "dispatched", verification: "blocked" }, "Check the verifier setup"],
+    [
+      { intake: "dispatched", verification: "blocked" },
+      "Open Review build to see why verification stopped and what to do next.",
+    ],
     [
       { intake: "dispatched", verification: "failed" },
       "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",

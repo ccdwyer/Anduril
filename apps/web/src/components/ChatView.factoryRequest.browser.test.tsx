@@ -73,6 +73,30 @@ const chatA = { ...threadWithHistory("thread-request-a", 0), title: "New request
 const chatB = { ...threadWithHistory("thread-request-b", 0), title: "New request" };
 const builderThread = { ...threadWithHistory("thread-request-builder", 6), title: "Builder" };
 
+const prUrl = "https://example.com/pull/4";
+const blockedRequests = (
+  [
+    [{ execution: "pr_ci_failed", prUrl }, "GitHub · Checks failed", prUrl],
+    [{ execution: "pr_changes_requested", prUrl }, "GitHub · Changes requested", prUrl],
+    [{ execution: "pr_conflict", prUrl }, "Resolve conflicts", prUrl],
+    [{ execution: "pr_closed", prUrl }, "Closed", prUrl],
+    [{ repositoryHold: true }, "Repository and base branch", "#factory-repository"],
+    [{ webVerifierHold: "server" }, "Verification blocked", "#factory-web-verifier"],
+    [{ controlHold: "drain" }, "New requests paused", "section=board"],
+    [{ workerPaused: true }, "Paused on this server", "section=connections"],
+    [{ budgetHold: "max_cost_usd" }, "Request cap · Cost limit reached", "Budgets & Outcomes"],
+  ] as const
+).map(([fields, label, destination], index) => {
+  const thread = threadWithHistory("blocked-" + index, 0);
+  const item = {
+    workItemId: thread.id,
+    requestId: thread.id,
+    projectId: PROJECT_ID,
+    source: "manual",
+  };
+  return { thread, item, label, destination, operation: { ...item, ...fields } };
+});
+
 /** The fake environment with an owner who sees every Factory tool, including the organization's. */
 function ownerEnvironment(): Disposable {
   const item = {
@@ -82,11 +106,15 @@ function ownerEnvironment(): Disposable {
     source: "manual",
   };
   const held = [
-    installFakeEnvironment([phoneThread, chatA, chatB, builderThread], { acceptCommands: true }),
+    installFakeEnvironment(
+      [phoneThread, chatA, chatB, builderThread, ...blockedRequests.map((r) => r.thread)],
+      { acceptCommands: true },
+    ),
     answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
       Effect.succeed({
-        workItems: [item],
+        workItems: [item, ...blockedRequests.map((r) => r.item)],
         operations: [
+          ...blockedRequests.map((r) => r.operation),
           {
             ...item,
             runId: "run",
@@ -410,25 +438,7 @@ it.each([
 ])("shows one priority action for %s in a collapsed request", async (status, label, action) => {
   using _environment = ownerEnvironment();
   const requestId = status === "running" ? builderThread.id : chatB.id;
-  using _composer = answerRpc(FACTORY_STEERING_WS_METHODS.getComposerState, () =>
-    Effect.succeed({
-      active: true,
-      author: null,
-      intentRevision: 0,
-      controlMode: "open",
-      controlReason: null,
-      controlSetAtMs: null,
-      liftIncomplete: null,
-      unconfirmedContinuations: null,
-      targets: [],
-      receipts: [],
-      unheldSends: [],
-      unrecordedAgentMessages: [],
-      detectionGaps: [],
-      stopHolds: [],
-      failedStops: [],
-    }),
-  );
+  using _composer = activeComposer();
   using _run = answerRpc(FACTORY_EXECUTION_WS_METHODS.getCorrelation, () =>
     Effect.succeed({ correlation: { requestId, projectId: PROJECT_ID, status } }),
   );
@@ -482,3 +492,87 @@ it.each([
     await userEvent.click(toggle);
   }
 });
+
+function activeComposer() {
+  return answerRpc(FACTORY_STEERING_WS_METHODS.getComposerState, () =>
+    Effect.succeed({
+      active: true,
+      author: null,
+      intentRevision: 0,
+      controlMode: "open",
+      controlReason: null,
+      controlSetAtMs: null,
+      liftIncomplete: null,
+      unconfirmedContinuations: null,
+      targets: [],
+      receipts: [],
+      unheldSends: [],
+      unrecordedAgentMessages: [],
+      detectionGaps: [],
+      stopHolds: [],
+      failedStops: [],
+    }),
+  );
+}
+
+it.each(blockedRequests)(
+  "links a blocked request to its resolution for $label",
+  async ({ thread, label, destination }) => {
+    using _environment = ownerEnvironment();
+    const requestId = thread.id;
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const toggle = page.getByRole("button", { name: "More factory tools" });
+    await expect.element(toggle).toBeVisible();
+    const compact = toggle.element().parentElement!;
+    await expect.poll(() => compact.textContent).toContain(label);
+    expect(
+      compact.querySelector("a")?.href ?? compact.querySelector("button")?.textContent,
+    ).toContain(destination);
+  },
+);
+
+it.each(["automatic", "manual"])(
+  "recovers from a stale first refresh with %s follow-up",
+  async (mode) => {
+    using _environment = ownerEnvironment();
+    using _composer = activeComposer();
+    const requestId = builderThread.id;
+    let caughtUp = false;
+    using _run = answerRpc(FACTORY_EXECUTION_WS_METHODS.getCorrelation, () =>
+      Effect.succeed({
+        correlation: {
+          projectId: PROJECT_ID,
+          requestId,
+          status: "merged",
+          mergeCommitSha: "abc",
+          mergeMethod: "merge",
+          interpretedRunId: caughtUp ? "run" : "old",
+        },
+      }),
+    );
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const toggle = page.getByRole("button", { name: "More factory tools" });
+    await expect.element(toggle).toBeVisible();
+    const compact = toggle.element().parentElement!;
+    await expect.poll(() => compact.textContent).toContain("Refreshing…");
+    if (mode === "manual") {
+      await expect
+        .poll(() => compact.textContent, { timeout: 8000 })
+        .toContain("Status unavailable");
+    }
+    caughtUp = true;
+    if (mode === "manual")
+      await userEvent.click(
+        page.getByRole("status").getByRole("button", { name: "Refresh", exact: true }),
+      );
+    await expect.poll(() => compact.textContent, { timeout: 5000 }).toContain("Merged");
+  },
+);

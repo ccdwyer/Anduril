@@ -207,7 +207,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
         <>
           {needsVerifyAgain(ticket.operation) ? gt`Verify again` : gt`Verification blocked`} ·{" "}
           {reverifyGuidance(ticket.operation, gt) ??
-            gt`Check the verifier setup. The build review shows whether this build can be verified again.`}
+            gt`Open Review build to see why verification stopped and what to do next.`}
         </>
       );
     case "verificationFailed":

@@ -1,4 +1,5 @@
-import { requestProgressText } from "@t3tools/shared/factoryInbox";
+import { Link } from "@tanstack/react-router";
+import { requestProgressText, statusText } from "@t3tools/shared/factoryInbox";
 import {
   AuthOrchestrationOperateScope,
   isChatReleaseDecisionId,
@@ -21,7 +22,8 @@ import {
 } from "./activity/FactoryActivityPanel";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { FeatureTickets } from "./workspace/FeatureTickets";
-import { projectTickets } from "./workspace/operationsModel";
+import { factoryLocation } from "./workspace/factoryLocation";
+import { projectTickets, sourceLink } from "./workspace/operationsModel";
 import { factoryIntakeEnvironment } from "./intake/intakeRpc";
 import { FactoryB2Slot } from "./b2/FactoryB2Slot";
 import { FactoryC1Slot } from "./c1/FactoryC1Slot";
@@ -110,17 +112,32 @@ export function FactoryChatTools(props: Props) {
     if (disconnected.current && !props.offline) refreshConnection();
     disconnected.current = props.offline;
   }, [props.offline]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The Board and execution stream can advance to a replacement in either order.
+  const mismatch =
+    !props.offline &&
+    status &&
+    operation?.runId &&
+    run?.interpretedRunId &&
+    operation.runId !== run.interpretedRunId
+      ? JSON.stringify([environmentId, projectId, requestId, operation.runId, run.interpretedRunId])
+      : null;
+  const [expired, setExpired] = useState<string | null>(null);
+  if (expired && expired !== mismatch) setExpired(null);
+  const refreshRuns = () => {
+    board.refresh();
+    runs.refresh();
+  };
+  const retrySync = useEffectEvent(refreshRuns);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The replacement may still be pending on the first read, with no further activity event.
   useEffect(() => {
-    if (
-      !props.offline &&
-      operation?.runId &&
-      run?.interpretedRunId &&
-      operation.runId !== run.interpretedRunId &&
-      status
-    )
-      refreshConnection();
-  }, [props.offline, operation?.runId, run?.interpretedRunId, status]);
+    if (!mismatch) return;
+    retrySync();
+    const retries = [750, 2000, 4000].map((delay) => window.setTimeout(retrySync, delay));
+    const timeout = window.setTimeout(() => setExpired(mismatch), 5500);
+    return () => {
+      window.clearTimeout(timeout);
+      retries.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [mismatch]);
   const pending = decisions.error
     ? []
     : (decisions.data?.decisions.filter(
@@ -233,6 +250,58 @@ export function FactoryChatTools(props: Props) {
       </button>
     );
     const review = action(gt`Review build`, '[data-testid="factory-review-build"]');
+    const resolution = () => {
+      const pr = ticket?.reason.startsWith("pr") && sourceLink(operation?.prUrl ?? null);
+      if (pr)
+        return (
+          <a
+            className="text-info underline"
+            href={pr.href}
+            target="_blank"
+            rel="noreferrer"
+          >{gt`Pull request`}</a>
+        );
+      if (ticket?.reason === "paused" && operation?.workerPaused && !operation.controlHold)
+        return (
+          <Link
+            {...factoryLocation(environmentId, projectId, "connections")}
+            className="text-info underline"
+          >{gt`Connections`}</Link>
+        );
+      if (ticket?.reason === "budget" && owner && writable)
+        return action(gt`Budgets & Outcomes`, '[data-testid="factory-org-toggle-panels"]');
+      const verifier = operation?.mobileVerifierHold
+        ? operation.mobileVerifierPlatform
+        : operation?.webVerifierHold
+          ? "web"
+          : null;
+      const hash =
+        ticket?.reason === "repository"
+          ? "factory-repository"
+          : ticket?.reason === "verification" && verifier
+            ? `factory-${verifier}-verifier`
+            : undefined;
+      if (hash)
+        return (
+          <Link
+            {...factoryLocation(environmentId, projectId)}
+            hash={hash}
+            className="text-info underline"
+          >{gt`Project setup`}</Link>
+        );
+      if (
+        ticket?.reason === "verificationFailed" ||
+        ticket?.reason === "verification" ||
+        ticket?.reason === "stale"
+      )
+        return review;
+      return (
+        <Link
+          {...factoryLocation(environmentId, projectId, "board", requestId)}
+          className="text-info underline"
+        >{gt`Factory board`}</Link>
+      );
+    };
     const problem = limit ? gt`Budget exceeded` : (blocked[0] ?? gt`Build stopped`);
     const progressText = requestProgressText(progress, gt);
     const next = props.offline ? (
@@ -246,6 +315,19 @@ export function FactoryChatTools(props: Props) {
     ) : progress === "stopped" ? (
       <>
         {gt`Build stopped`} · {retryLink ?? review}
+      </>
+    ) : progress === "blocked" && ticket ? (
+      <>
+        {statusText(ticket, gt)} · {resolution()}
+      </>
+    ) : progress === "syncing" && expired ? (
+      <>
+        {gt`Status unavailable`} ·{" "}
+        <button
+          type="button"
+          className="text-info underline"
+          onClick={refreshRuns}
+        >{gt`Refresh`}</button>
       </>
     ) : progressText ? (
       progressText

@@ -3768,8 +3768,8 @@
   "4766f19033d97a41": "Actualisez le tableau. Si le statut reste indisponible, demandez à un opérateur du projet de vérifier cette demande sur le tableau.",
   "a8f758902a174e85": "En attente à l’étape d’approbation",
   "b482e172faf4bd88": "Aucune décision ne vous est attribuée. Demandez à un propriétaire du projet de vérifier qui peut examiner cette exécution.",
+  "d0dc7f36e5b880d2": "Ouvrez « Vérifier la compilation » pour savoir pourquoi la vérification s’est arrêtée et comment continuer.",
   "94dc0748f4e9bfe2": "Vérification bloquée",
-  "95b9ea2daa3c257b": "Vérifiez la configuration du vérificateur. La revue du build indique si ce build peut être vérifié à nouveau.",
   "534eff1fe5e7cf9c": "Échec de la vérification",
   "e121151a772965f8": "Remplacé par une exécution ultérieure",
   "a298ec443239b14e": "Trouvez la dernière révision de la demande et vérifiez son build avant de la passer en revue.",
@@ -4524,6 +4524,26 @@
   "cad708379ab5b015": "Une vérification a échoué",
   "9a121d0873edd41f": ["Échec dans ", ["failing"], ", réussite dans ", ["passing"]],
   "e45955b278eea3aa": ["Le serveur a refusé cette décision : ", ["reason"]],
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Au moins ", ["count"], " demande nécessite votre attention"],
+        "other": ["Au moins ", ["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande nécessite votre attention"],
+        "other": [["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "Cela change le plan",
   "e26237b42e8239d3": "Cela ne change pas le plan",
   "de5dd95927ea9cdb": "Renvoyer",
@@ -26478,6 +26498,7 @@
   "1bcd99f29c6856dd": "La preuve est manquante ou ne correspond pas à cette vérification. Relancez la vérification pour obtenir une nouvelle preuve.",
   "c2751105422aa732": "Demandez à un administrateur du projet d’activer ce vérificateur, puis relancez la vérification.",
   "c197e9b432598fa2": "Le pilote de test n’était pas disponible. Rétablissez l’environnement de test et réessayez.",
+  "8abde58fe3b30700": "Ce texte apparaît sans clic. Le contrôle ne peut donc pas prouver que le bouton fonctionne. Renvoyez la compilation ou modifiez le contrôle.",
   "685c8ee2ba9b6f6d": "Aucune vérification n’a abouti. Vérifiez la configuration du vérificateur et réessayez.",
   "2ae54f69c222f7ce": "Le build n’a pas pu télécharger un paquet privé. Liez un jeton de registre au vérificateur, puis relancez la vérification.",
   "e640070eb65246aa": "Le build de ce commit par le vérificateur a échoué. Ouvrez le journal de build joint à cette vérification pour en voir la raison, corrigez le build et relancez la vérification.",
@@ -26562,8 +26583,11 @@
   "c6bada71bd146587": "Un approbateur du projet doit livrer ce build.",
   "641abc6d6aaf8e16": "Modification annulée dans votre projet",
   "ca40fc0b2ea325b8": "L’approbation est suspendue. Terminez la revue en attente avant de continuer.",
+  "48206698327a38b9": "En attente de l’approbation de cette compilation par le propriétaire du projet.",
+  "2a84586a41d145c7": "En attente de l’approbation de cette compilation par un approbateur du projet.",
   "0f8d023131783c19": "Ce build a été approuvé à une étape qui n’exige ni un approbateur de porte ni le propriétaire, il ne peut donc pas être fusionné. Publiez une version du workflow dont l’étape après le build exige l’un d’eux, puis relancez-la.",
   "5225375680589346": "Approuvez ce build dans Décisions avant de fusionner.",
+  "aab8ebe5bb9eb4fc": "Impossible de vérifier vos droits d’approbation. Actualisez pour réessayer.",
   "35e80ea8babfe252": "Approuvé. Demandez à une personne habilitée à approuver les modifications de l’ajouter à votre projet.",
   "073ca7e94960f628": "Actualisez le projet pour vérifier si la version a été ajoutée.",
   "9d34ba5e880a8446": "Le reçu de fusion ne correspond pas à ce build. Actualisez et rapprochez la pull request.",
