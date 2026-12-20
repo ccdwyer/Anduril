@@ -157,6 +157,12 @@ anduril factory verify --ref main --criteria criteria.txt --wait
 
 `--wait` exits with 1 when a check fails and 2 when verification is blocked.
 
+## Repeat a project check
+
+For a library, tool or service, open **Run the project checks yourself** on the Board and choose **Copy commands**. Paste the commands into a terminal on the computer running Anduril. Each `anduril factory try-check` command includes the project folder, the original revision, the build revision and the script to run. If the checkout has changed, refresh the Board and copy the commands again.
+
+Setup can download packages. The check runs AI-written code in a disposable copy with network access blocked. If the sandbox is unavailable, the check stops.
+
 ## Let an agent do the setup
 
 To let a setup agent run these commands for a while, give it a setup grant from your own terminal:
