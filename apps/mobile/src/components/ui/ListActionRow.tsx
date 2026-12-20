@@ -8,6 +8,7 @@ import { RowPressable } from "./RowPressable";
 export function ListActionRow(
   props: ListRowContentProps & {
     readonly tone?: "default" | "danger";
+    readonly accessibilityLabel?: string;
     readonly loading?: boolean;
     readonly onPress: () => void;
   },
@@ -17,7 +18,7 @@ export function ListActionRow(
   return (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityHint={props.description}
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
       disabled={disabled}

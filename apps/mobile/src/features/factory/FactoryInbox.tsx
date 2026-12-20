@@ -1,5 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import {
   slaLabel,
   waited,
@@ -18,8 +23,10 @@ import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import * as SecureStore from "expo-secure-store";
+import { inboxCount } from "@t3tools/shared/factoryInboxCount";
+import { useAppForeground } from "../../lib/appState";
 import { knownServers } from "./inboxModel";
-import { inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
+import { homeInboxCountAtom, inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
 import { useOpenedItem } from "./useOpenedItem";
 import { FactoryReview } from "./FactoryReview";
 
@@ -81,10 +88,15 @@ export function FactoryInboxEntry() {
       .then(() => setSaved(known))
       .catch(() => {});
   }, [known, saved]);
+  const count = inboxCount(
+    useAtomValue(homeInboxCountAtom(useIsFocused(), useAppForeground())),
+    gt,
+  );
   const visible = known.length > 0;
   return visible ? (
     <ListActionRow
       label={gt`Needs you`}
+      {...(count && { detail: count.text, accessibilityLabel: count.label })}
       description={gt`Factory`}
       onPress={() => navigation.dispatch(StackActions.push("FactoryInbox"))}
     />

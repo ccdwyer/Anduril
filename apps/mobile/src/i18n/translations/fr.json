@@ -14807,6 +14807,26 @@
   "d6ede84fe50a80b8": "Vérifier la compilation",
   "c3b74ba91e0e8485": "Statut indisponible",
   "c13666e0c9dc13b6": "Cet élément n’attend plus votre réponse.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Au moins ", ["count"], " demande nécessite votre attention"],
+        "other": ["Au moins ", ["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande nécessite votre attention"],
+        "other": [["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "En attente d’envoi",
   "4b01ea58ff8e0431": "Reporté jusqu’à ce que quelqu’un le reprenne.",
   "af5b5ebf88ac87e3": ["Reporté jusqu’à ", ["time"], ". Il démarrera alors de lui-même."],

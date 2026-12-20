@@ -1,3 +1,4 @@
+import { factoryInboxTitleAtom } from "./factory/inbox/inboxTitle";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -188,7 +189,10 @@ function startDocumentTitle(router: AppRouter): void {
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
-          threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
+          threadStatus:
+            thread === null
+              ? appAtomRegistry.get(factoryInboxTitleAtom)
+              : resolveWindowTitleThreadStatus(thread, m),
         },
       }),
       desktop: isElectron,
@@ -226,6 +230,7 @@ function startDocumentTitle(router: AppRouter): void {
   watchOpenThread();
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
+  appAtomRegistry.subscribe(factoryInboxTitleAtom, write);
   subscribeClientSettings(write);
   subscribeClientSettingsHydration(write);
   onLocaleChange(write);

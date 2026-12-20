@@ -4515,6 +4515,26 @@
   "cad708379ab5b015": "Uma verificação do verificador falhou",
   "9a121d0873edd41f": ["Falhou em ", ["failing"], ", passou em ", ["passing"]],
   "e45955b278eea3aa": ["O servidor recusou esta decisão: ", ["reason"]],
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pelo menos ", ["count"], " solicitação precisa da sua atenção"],
+        "other": ["Pelo menos ", ["count"], " solicitações precisam da sua atenção"]
+      }
+    ]
+  ],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitação precisa da sua atenção"],
+        "other": [["count"], " solicitações precisam da sua atenção"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "Muda o plano",
   "e26237b42e8239d3": "Não muda o plano",
   "de5dd95927ea9cdb": "Enviar novamente",

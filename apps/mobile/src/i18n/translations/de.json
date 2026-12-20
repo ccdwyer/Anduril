@@ -14794,6 +14794,26 @@
   "d6ede84fe50a80b8": "Build prüfen",
   "c3b74ba91e0e8485": "Status nicht verfügbar",
   "c13666e0c9dc13b6": "Dieser Eintrag wartet nicht mehr auf dich.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mindestens ", ["count"], " Anfrage erfordert deine Aufmerksamkeit"],
+        "other": ["Mindestens ", ["count"], " Anfragen erfordern deine Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anfrage erfordert deine Aufmerksamkeit"],
+        "other": [["count"], " Anfragen erfordern deine Aufmerksamkeit"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "Wartet auf Zuteilung",
   "4b01ea58ff8e0431": "Zurückgestellt, bis jemand es fortsetzt.",
   "af5b5ebf88ac87e3": ["Zurückgestellt bis ", ["time"], ". Dann startet es von selbst."],

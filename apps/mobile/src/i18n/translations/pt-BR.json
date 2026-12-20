@@ -14746,6 +14746,26 @@
   "d6ede84fe50a80b8": "Revisar compilação",
   "c3b74ba91e0e8485": "Status indisponível",
   "c13666e0c9dc13b6": "Este item não precisa mais da sua atenção.",
+  "d315cd5956ab5c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pelo menos ", ["count"], " solicitação precisa da sua atenção"],
+        "other": ["Pelo menos ", ["count"], " solicitações precisam da sua atenção"]
+      }
+    ]
+  ],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitação precisa da sua atenção"],
+        "other": [["count"], " solicitações precisam da sua atenção"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "Aguardando envio",
   "4b01ea58ff8e0431": "Adiado até que alguém o retome.",
   "af5b5ebf88ac87e3": ["Adiado até ", ["time"], ". Então ele começa sozinho."],
