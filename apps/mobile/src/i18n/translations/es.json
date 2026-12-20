@@ -14867,6 +14867,7 @@
   "216b24e83cc77bef": "En pausa en este servidor",
   "7fda674c9a1e2b1f": "Un propietario u operador del proyecto puede elegir Reanudar en Conexiones → Trabajadores → Este servidor. Las compilaciones en cola empezarán solas. No necesitas enviarlo de nuevo.",
   "6a54a7d0c8388dbc": ["Esperando a que ", ["step"], " termine de editar los mismos archivos."],
+  "e38f1607583f8d42": "La compilación se reanudó tras la interrupción. Esto puede generar cargos.",
   "ee193f262887e88d": "Pide al propietario del proyecto que revise el gasto de la solicitud y el límite de presupuesto antes de reanudar.",
   "98a57ad0ab1a7f35": "Inicio sin confirmar. Actualiza el tablero antes de volver a intentarlo.",
   "b495cf90e046d103": [

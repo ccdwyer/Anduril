@@ -14619,6 +14619,7 @@
   "216b24e83cc77bef": "Paused on this server",
   "7fda674c9a1e2b1f": "A project owner or operator can choose Resume in Connections → Workers → This server. Queued builds then start on their own. You do not need to submit again.",
   "6a54a7d0c8388dbc": ["Waiting for ", ["step"], " to finish editing the same files."],
+  "e38f1607583f8d42": "Building again after the interruption. This may incur charges.",
   "ee193f262887e88d": "Ask the project owner to review the request spend and budget limit before resuming.",
   "98a57ad0ab1a7f35": "Start unconfirmed. Refresh the board before trying again.",
   "b495cf90e046d103": ["The evidence for ", ["ticket"], " is out of date. Rebuild this ticket."],

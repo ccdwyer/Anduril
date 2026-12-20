@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { FactoryRequestId, FactoryRunId } from "./factory.ts";
+import { FactoryAttemptId, FactoryRequestId, FactoryRunId } from "./factory.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 import { FactoryVerifierHold } from "./factoryRoles.ts";
 import { WorkflowDefId } from "./factoryAuthoring.ts";
@@ -205,6 +205,8 @@ export const FactoryFeatureProgress = Schema.Struct({
         "proof",
       ]),
       requestId: Schema.optionalKey(Schema.String),
+      restartAttemptId: Schema.optionalKey(FactoryAttemptId),
+      restartStopped: Schema.optionalKey(Schema.Literal(true)),
       reviewSkipped: Schema.optionalKey(Schema.Literal(true)),
       candidateId: Schema.optionalKey(Schema.String),
       checks: Schema.optionalKey(

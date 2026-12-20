@@ -270,7 +270,9 @@ export function ticketStatus(
     case "queued":
       return gt`Queued`;
     case "building":
-      return gt`Building`;
+      return t.restartAttemptId
+        ? gt`Building again after the interruption. This may incur charges.`
+        : gt`Building`;
     case "budget":
       return gt`Ask the project owner to review the request spend and budget limit before resuming.`;
     case "unknown":
@@ -278,6 +280,7 @@ export function ticketStatus(
     case "proof":
       return gt`The evidence for ${{ ticket: t.title }} is out of date. Rebuild this ticket.`;
     case "failed":
+      if (t.restartStopped) return gt`Stopped`;
       if (t.workflowChangedFrom)
         return gt`The workflow changed after this feature started. In Designer, roll back to version ${{ version: t.workflowChangedFrom }}, then rebuild this ticket. Or stop the feature and submit it again.`;
       return gt`Build failed. Rebuild this ticket.`;
@@ -444,7 +447,11 @@ export function runProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
-  const text = requestProgressText(requestProgress(ticket?.operation ?? null), gt);
+  const text = requestProgressText(
+    requestProgress(ticket?.operation ?? null),
+    gt,
+    ticket?.operation?.feature,
+  );
   if (text) return text;
   switch (ticket?.reason) {
     case "tickets":
@@ -521,7 +528,11 @@ export function statusText(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
-  const text = requestProgressText(requestProgress(ticket.operation), gt);
+  const text = requestProgressText(
+    requestProgress(ticket.operation),
+    gt,
+    ticket.operation?.feature,
+  );
   if (text) return text;
   switch (ticket.reason) {
     case "unknown":
@@ -676,12 +687,22 @@ export function comparisonMessage(
             : gt`Not compared. The check couldn’t run on the starting version.`;
 }
 
-export function requestProgressText(progress: RequestProgress | undefined, gt: Translate) {
+export function requestProgressText(
+  progress: RequestProgress | undefined,
+  gt: Translate,
+  feature?: FactoryFeatureProgress,
+) {
   switch (progress) {
     case "syncing":
       return gt`Refreshing…`;
-    case "resuming":
+    case "resuming": {
+      const resumed = feature?.tickets.filter((t) => t.state === "building" && t.restartAttemptId);
+      if (feature && resumed?.length)
+        return (
+          resumed.map((t) => t.title).join(", ") + " · " + ticketStatus(resumed[0]!, feature, gt)
+        );
       return gt`Picking up where it left off, up to 5 minutes.`;
+    }
     case "revising":
       return gt`Updating the build after the review note`;
     case "added":

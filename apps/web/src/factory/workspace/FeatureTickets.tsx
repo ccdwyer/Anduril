@@ -4,6 +4,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type FactoryFeatureProgress,
+  FactoryRequestId,
   type FactoryWorkItemOperation,
   parseWebExpectation,
   webStepSentence,
@@ -16,6 +17,69 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryEvidenceEnvironment } from "../evidence/evidenceRpc";
 import { restartIntakeWorkItem } from "../intake/intakeRpc";
+import { useFactoryComposerConnection } from "../steering/useFactoryComposerConnection";
+import { useStopCommand } from "../steering/FactorySteeringComposer";
+import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
+import { toastManager } from "../../components/ui/toast";
+
+type TicketStopProps = {
+  ticket: FactoryFeatureProgress["tickets"][number];
+  environmentId: EnvironmentId;
+  refresh?: (() => void) | undefined;
+};
+
+export function TicketStop(props: TicketStopProps) {
+  const { ticket, environmentId } = props;
+  const requestId =
+    ticket.state === "building" && ticket.restartAttemptId && ticket.requestId
+      ? FactoryRequestId.make(ticket.requestId)
+      : null;
+  const connection = useFactoryComposerConnection(requestId ? { environmentId, requestId } : null);
+  if (
+    !requestId ||
+    !connection ||
+    connection === "checking" ||
+    !connection.author ||
+    !connection.snapshot.active ||
+    !connection.snapshot.canStop
+  )
+    return null;
+  return <ConnectedTicketStop {...props} connection={connection} requestId={requestId} />;
+}
+
+function ConnectedTicketStop({
+  ticket,
+  environmentId,
+  refresh,
+  requestId,
+  connection,
+}: TicketStopProps & {
+  requestId: FactoryRequestId;
+  connection: FactoryComposerConnection;
+}) {
+  const gt = useGT();
+  const stop = useStopCommand(environmentId, requestId, connection);
+  const [pending, setPending] = useState(false);
+  const target = connection.snapshot.targets.find((t) => t.attemptId === ticket.restartAttemptId);
+  if (!target) return null;
+  return (
+    <Button
+      size="compact"
+      variant="outline"
+      disabled={pending}
+      onClick={async () => {
+        setPending(true);
+        try {
+          await stop(target.stepId);
+        } catch {
+          toastManager.add({ type: "error", title: gt`The factory did not accept that` });
+        }
+        setPending(false);
+        refresh?.();
+      }}
+    >{gt`Stop ${{ label: ticket.title }}`}</Button>
+  );
+}
 
 export function FeatureTickets({
   operation,
@@ -101,6 +165,9 @@ export function FeatureTickets({
                   ? gt`Stopped`
                   : ticketStatus(t, feature, gt)}
               </span>
+              {environmentId && t.restartAttemptId && (
+                <TicketStop ticket={t} environmentId={environmentId} refresh={refresh} />
+              )}
               {eligible(t) && selected !== t.id && (
                 <Button
                   size="compact"

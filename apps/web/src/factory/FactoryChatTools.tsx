@@ -21,7 +21,7 @@ import {
   useFactoryRequestActivity,
 } from "./activity/FactoryActivityPanel";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
-import { FeatureTickets } from "./workspace/FeatureTickets";
+import { FeatureTickets, TicketStop } from "./workspace/FeatureTickets";
 import { factoryLocation } from "./workspace/factoryLocation";
 import { projectTickets, sourceLink } from "./workspace/operationsModel";
 import { factoryIntakeEnvironment } from "./intake/intakeRpc";
@@ -303,7 +303,7 @@ export function FactoryChatTools(props: Props) {
       );
     };
     const problem = limit ? gt`Budget exceeded` : (blocked[0] ?? gt`Build stopped`);
-    const progressText = requestProgressText(progress, gt);
+    const progressText = requestProgressText(progress, gt, operation?.feature);
     const next = props.offline ? (
       gt`You are offline`
     ) : activity.error ? (
@@ -329,6 +329,21 @@ export function FactoryChatTools(props: Props) {
           onClick={refreshRuns}
         >{gt`Refresh`}</button>
       </>
+    ) : progress === "resuming" && operation?.feature && writable ? (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        {progressText}
+        {operation.feature.tickets.map(
+          (ticket) =>
+            ticket.restartAttemptId && (
+              <TicketStop
+                key={ticket.id}
+                ticket={ticket}
+                environmentId={environmentId}
+                refresh={board.refresh}
+              />
+            ),
+        )}
+      </span>
     ) : progressText ? (
       progressText
     ) : progress === "merged" ? (
