@@ -430,3 +430,31 @@ it("names the restarted ticket and warns about charges on the board and in the i
   );
   expect(runProgress(resumed, gt)).toBe(statusText(resumed, gt));
 });
+
+it("shows collected results as checks and a verified decision as ready", async () => {
+  const gt = await getGT();
+  const collecting = { intake: "claimed", run: "running", verification: null, pendingApprovals: 0 };
+  for (const current of [
+    ticket({ ...collecting, checkingResult: true }),
+    ticket({
+      ...collecting,
+      runId: null,
+      feature: {
+        id: "feature",
+        generation: 1,
+        notice: null,
+        tickets: [
+          { id: "A", title: "Checkout", state: "building", checkingResult: true },
+          { id: "B", title: "Total", state: "waiting", waitingFor: ["A"] },
+        ],
+      },
+    }),
+  ]) {
+    expect(current.lane).toBe("verifying");
+    expect(statusText(current, gt)).toBe("Checking build");
+    expect(requestProgress(current.operation)).toBe("checking");
+  }
+  const ready = ticket({ resuming: true });
+  expect(requestProgress(ready.operation)).toBe("approval");
+  expect(openDecisionCount([ready])).toBe(1);
+});
