@@ -1,3 +1,5 @@
+import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
+import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -442,6 +444,25 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       recorded.verdicts.some((record) =>
         proofUnavailable(record.runId, record.intentRevision, record.headRevision, record.buildId),
       ));
+  const board = useEnvironmentQuery(
+    currentReview && verifiedReport && projectId && !proofWithdrawn
+      ? factoryIntakeEnvironment.listWorkItems({
+          environmentId,
+          input: { projectId, includeOperations: true },
+        })
+      : null,
+  );
+  const operation =
+    !board.error && verifiedReport && !proofWithdrawn
+      ? board.data?.operations?.find(
+          (op) =>
+            op.projectId === projectId &&
+            op.requestId === requestId &&
+            op.runId === candidate.runId &&
+            op.verification === "verified" &&
+            (!op.comparisonCandidateId || op.comparisonCandidateId === candidate.candidateId),
+        )
+      : undefined;
   const report = proofWithdrawn
     ? {
         ...recorded,
@@ -714,6 +735,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       : canOperate);
 
   const drawer: DecisionRecordDrawerProps = {
+    approvalNote: (decision) =>
+      candidate &&
+      decision.build === candidate.buildId &&
+      decision.headRevision === candidate.headSha &&
+      recorded?.criteria.map((c) => {
+        const comparison = comparisonFor(operation, c.criterionId);
+        return (
+          comparison?.result.state === "already_true" && (
+            <p key={c.criterionId} className="text-sm wrap-anywhere">
+              {c.expectationText}
+              <ComparisonNote {...comparison} />
+            </p>
+          )
+        );
+      }),
     decisions,
     readOnlyNote: (decision) => {
       if (!viewer) return null;
@@ -876,6 +912,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ) ? (
         <VerdictSummaryTable
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
+          operation={operation}
           criteria={shownReport.criteria}
           verdicts={shownReport.verdicts}
           accounting={shownReport.accounting}

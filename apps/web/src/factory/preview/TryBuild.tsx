@@ -1,3 +1,4 @@
+import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   projectCommand,
@@ -145,7 +146,10 @@ export function TryBuild({
     ? undefined
     : query.data?.operations?.find(
         (op) =>
-          op.projectId === projectId && op.requestId === requestId && op.runId === candidate.runId,
+          op.projectId === projectId &&
+          op.requestId === requestId &&
+          op.runId === candidate.runId &&
+          (!op.comparisonCandidateId || op.comparisonCandidateId === candidate.candidateId),
       );
   return (
     <TrySteps
@@ -231,6 +235,7 @@ function Checklist({
       <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
       <ol className="list-decimal space-y-3 pl-5">
         {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
+          const comparison = comparisonFor(operation, id);
           const scoped =
             feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
           const choices = scoped.length ? scoped : (feature?.tickets ?? []);
@@ -248,6 +253,9 @@ function Checklist({
                 scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
               )}
               <p>{expectationText}</p>
+              {!unavailable && comparison?.result.state === "already_true" && (
+                <ComparisonNote {...comparison} />
+              )}
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="compact"

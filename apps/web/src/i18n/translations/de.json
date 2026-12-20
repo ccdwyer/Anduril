@@ -27942,5 +27942,14 @@
   "76739958eba81171": [
     "Warte mit der Änderung der zweiten Prüfung, bis jede dieser Funktionen fertiggestellt oder gestoppt wurde. ",
     ["features"]
-  ]
+  ],
+  "47779fde57dd5606": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was sich durch dieses Ticket geändert hat.",
+  "42880b93c1c1ac1e": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was sich durch diese Funktion geändert hat.",
+  "d0721e2d2bb93dce": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was diese Änderung bewirkt hat.",
+  "2c7f1b71495914e3": "Vergleich mit der Ausgangsversion läuft…",
+  "f9dce245338a57b0": "Kein Vergleich. Die Ausgangsversion ließ sich nicht erstellen.",
+  "4d84e31a57c645a1": "Kein Vergleich. Die Seite ließ sich in der Ausgangsversion nicht öffnen.",
+  "6ff643129afccf65": "Kein Vergleich. Der Vergleich dauerte zu lange.",
+  "1fc67d6a58320450": "Kein Vergleich. Smartphone-Builds werden noch nicht verglichen.",
+  "520b82a638970d10": "Kein Vergleich. Die Prüfung ließ sich für die Ausgangsversion nicht ausführen."
 }

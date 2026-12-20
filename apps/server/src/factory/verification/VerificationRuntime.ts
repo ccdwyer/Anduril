@@ -1,6 +1,7 @@
 import { retainBuild } from "../preview/BuildFiles.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
+  type WebVerifierPresetConfig,
   type CriterionPlatform,
   type CriterionSpec,
   type FactoryAttemptId,
@@ -311,10 +312,17 @@ export const productionVerifierRunnersOptions = (input: {
       ...(previewDir || input.localBuildDir
         ? {
             onVerifiedBuild: Effect.fn("VerificationRuntime.onVerifiedBuild")(function* (
-              build: VerifiedWebBuild,
+              build: VerifiedWebBuild & {
+                projectId: string;
+                preset: WebVerifierPresetConfig;
+              },
             ) {
               if (previewDir) yield* stageVerifiedWebBuild(previewDir, build);
-              if (input.localBuildDir) yield* retainBuild(input.localBuildDir, build);
+              if (input.localBuildDir)
+                yield* retainBuild(input.localBuildDir, {
+                  ...build,
+                  settings: { projectId: build.projectId, preset: build.preset },
+                });
             }),
           }
         : {}),

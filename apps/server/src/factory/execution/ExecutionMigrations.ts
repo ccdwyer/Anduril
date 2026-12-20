@@ -609,6 +609,17 @@ const migration0030BuildsSwitches = Effect.gen(function* () {
   `;
 });
 
+const checkComparisons = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE factory_check_comparisons (
+    candidate_id TEXT NOT NULL REFERENCES factory_candidate_manifests(candidate_id) ON DELETE CASCADE,
+    criterion_id TEXT NOT NULL, verdict_id TEXT NOT NULL, preset TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('comparing','already_true','not_already_true','not_compared')),
+    reason TEXT CHECK(reason IN ('build','page','timeout','phone','unavailable')),
+    PRIMARY KEY(candidate_id,criterion_id)
+  ) WITHOUT ROWID`;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -684,6 +695,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
  candidate_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('opinion','skipped','failed','unknown')),
  text TEXT NOT NULL CHECK(length(text)<=8000), PRIMARY KEY(run_id,node_id,attempt_id,head_sha))`;
   }),
+  "36_CheckComparisons": checkComparisons,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

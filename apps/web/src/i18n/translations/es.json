@@ -27920,5 +27920,14 @@
   "76739958eba81171": [
     "Espera a que cada una de estas funciones termine o se detenga antes de cambiar la segunda revisión. ",
     ["features"]
-  ]
+  ],
+  "47779fde57dd5606": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con este ticket.",
+  "42880b93c1c1ac1e": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con esta función.",
+  "d0721e2d2bb93dce": "Esta comprobación ya se superaba antes de la compilación, así que no muestra el efecto de este cambio.",
+  "2c7f1b71495914e3": "Comparando con la versión inicial…",
+  "f9dce245338a57b0": "Sin comparar. No se pudo compilar la versión inicial.",
+  "4d84e31a57c645a1": "Sin comparar. No se pudo abrir la página en la versión inicial.",
+  "6ff643129afccf65": "Sin comparar. La comparación tardó demasiado.",
+  "1fc67d6a58320450": "Sin comparar. Aún no se comparan las compilaciones para móviles.",
+  "520b82a638970d10": "Sin comparar. No se pudo ejecutar la comprobación en la versión inicial."
 }
