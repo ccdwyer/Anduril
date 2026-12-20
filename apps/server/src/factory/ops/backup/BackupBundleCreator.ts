@@ -79,6 +79,8 @@ export interface BackupBundleCreatorOptions {
 
 export interface CreateBackupBundleInput {
   readonly dbPath: string;
+  readonly checkpointsDir?: string;
+  readonly prepareSnapshot?: (file: string) => void;
   readonly bundleDir: string;
   readonly backupId?: BackupId;
   readonly localBlobsDir?: string;
@@ -251,6 +253,17 @@ export const discoverReferencedBlobsAndPins = (
       }
     }
 
+    if (hasTable("factory_checkpoints")) {
+      for (const row of db
+        .prepare("SELECT DISTINCT uncommitted_diff_sha256 FROM factory_checkpoints")
+        .iterate()) {
+        const sha = row.uncommitted_diff_sha256;
+        if (typeof sha !== "string" || !SHA256_RE.test(sha))
+          throw new Error("Invalid checkpoint digest in the database.");
+        if (!blobSources.has(sha)) blobSources.set(sha, "checkpoint");
+      }
+    }
+
     if (hasTable("factory_workflow_published_pointers")) {
       const rows = db
         .prepare(
@@ -367,6 +380,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
         } finally {
           srcDb.close();
         }
+        input.prepareSnapshot?.(dbOutPath);
       },
       catch: (cause) =>
         new BackupBundleError({
@@ -448,6 +462,10 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
           resolvedRelPath = foundSnap.relPath;
         }
       }
+      if (bytes === null && input.checkpointsDir && source === "checkpoint") {
+        const patch = NodePath.join(input.checkpointsDir, sha + ".patch");
+        if (NodeFS.existsSync(patch)) bytes = NodeFS.readFileSync(patch);
+      }
       if (bytes === null) {
         return yield* new BackupBundleError({
           reason: "missing_blob",
@@ -464,7 +482,11 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
         });
       }
       yield* Effect.try({
-        try: () => NodeFS.writeFileSync(NodePath.join(blobsOutDir, sha), bytes!),
+        try: () =>
+          NodeFS.writeFileSync(NodePath.join(blobsOutDir, sha), bytes!, {
+            flag: "wx",
+            mode: 0o600,
+          }),
         catch: (cause) =>
           new BackupBundleError({
             reason: "io_error",
@@ -536,7 +558,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
       try: () => {
         NodeFS.writeFileSync(configOutPath, configJson, { flag: "wx", mode: 0o600 });
         const tmpManifest = `${manifestPath}.tmp.${process.pid}`;
-        NodeFS.writeFileSync(tmpManifest, manifestJson, "utf8");
+        NodeFS.writeFileSync(tmpManifest, manifestJson, { flag: "wx", mode: 0o600 });
         NodeFS.renameSync(tmpManifest, manifestPath);
       },
       catch: (cause) =>

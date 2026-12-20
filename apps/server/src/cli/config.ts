@@ -262,6 +262,17 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
   });
+  if (
+    yield* fs.stat(derivedPaths.dbPath).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    )
+  ) {
+    return yield* new CliError.UserError({
+      cause:
+        "This factory was restored from a backup and is on hold. Keep the backup and use a version of Anduril that supports recovery before starting this home.",
+    });
+  }
   // An interactive CLI must not start over a discovered server. Lifetime locking
   // and supervisor handoff are separate; this preflight cannot arbitrate two starts.
   if (options?.rejectRunningServer && mode === "web") {
