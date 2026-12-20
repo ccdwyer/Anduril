@@ -141,7 +141,11 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       secondReview: Schema.optionalKey(
         Schema.Union([
           Schema.Literal("custom"),
-          Schema.Struct({ model: Schema.String, effort: Schema.String }),
+          Schema.Struct({
+            model: Schema.String,
+            effort: Schema.String,
+            legacy: Schema.optionalKey(Schema.Literal(true)),
+          }),
         ]),
       ),
       latestWorkflowVersion: Schema.optionalKey(PositiveInt),
