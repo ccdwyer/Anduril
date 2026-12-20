@@ -1,4 +1,5 @@
 import { FactoryRunId, type QueuedBuildChange, type SteeringAuthorId } from "@t3tools/contracts";
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -179,5 +180,7 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
     yield* sql`UPDATE factory_collab_shared SET settled_through=NULL
       WHERE project=${p} AND request=${r}`;
   }
+  const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
+  if (Option.isSome(coordinator)) yield* coordinator.value.notifyStatusChange(r);
   return 204;
 });

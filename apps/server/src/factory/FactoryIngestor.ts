@@ -847,6 +847,7 @@ const commitStoredEvent = Effect.fn("FactoryIngestor.commitStoredEvent")(functio
         VALUES (${stored.sequence},${bound.project_id},${bound.request_id},${yield* coordinator.now},
           ${reason})`;
       yield* enqueue(bound.request_id, stored.sequence, [first, ...rest]);
+      yield* coordinator.notifyStatusChange(bound.request_id);
       return true;
     }),
   );
@@ -965,6 +966,7 @@ const release = Effect.fn("FactoryIngestor.release")(function* ({
       }
       yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=${yield* coordinator.now},
       released_by=${actorId} WHERE failed_sequence=${failedSequence}`;
+      yield* coordinator.notifyStatusChange(requestId);
       return true;
     }),
   );

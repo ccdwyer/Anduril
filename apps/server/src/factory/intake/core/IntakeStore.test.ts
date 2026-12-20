@@ -11,6 +11,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -107,6 +109,44 @@ describe("C2-3 SQLite IntakeStore", () => {
     });
     assert.isNotNull(validateN11ItemIdempotencyKey(wrongTrigger));
   });
+
+  it.effect(
+    "announces intake without a request binding only after commit, through dispatch",
+    () => {
+      const services = FactoryCoordinator.layer.pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      );
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* runIntakeMigrations();
+          const store = yield* IntakeStorePort;
+          const sql = yield* SqlClient.SqlClient;
+          const changes = yield* (yield* FactoryCoordinator.FactoryCoordinator).openBoardChanges;
+          const ingest = (projectId: ProjectId) =>
+            store.ingestBatchAtomic({
+              projectId,
+              pluginName: "sentry",
+              items: [makeItem({ projectId })],
+            });
+          yield* sql
+            .withTransaction(
+              ingest(ProjectId.make("rolled-back")).pipe(Effect.andThen(Effect.fail("abort"))),
+            )
+            .pipe(Effect.ignore);
+          yield* ingest(PROJECT_ALPHA);
+          const [claim] = yield* store.claimPendingOutbox({ limit: 1 });
+          yield* store.markOutboxDispatched({
+            outboxId: claim!.outboxId,
+            workflowRunId: FactoryRunId.make("started"),
+          });
+          assert.deepStrictEqual(
+            yield* changes.pipe(Stream.take(3), Stream.runCollect),
+            Array.from({ length: 3 }, () => ({ projectId: PROJECT_ALPHA })),
+          );
+        }),
+      ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(services))));
+    },
+  );
 
   it.effect("looks up inbox runs and chat history by key within the project", () =>
     Effect.gen(function* () {

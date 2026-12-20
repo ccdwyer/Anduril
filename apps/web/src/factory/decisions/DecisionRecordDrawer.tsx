@@ -11,6 +11,7 @@ import {
   useContext,
   type ReactNode,
   type Ref,
+  type RefObject,
   useImperativeHandle,
   useRef,
   useState,
@@ -23,12 +24,23 @@ import { Textarea } from "~/components/ui/textarea";
 function useDecisionDrafts() {
   const [rationaleById, setRationaleById] = useState<Readonly<Record<string, string>>>({});
   const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
-  return { rationaleById, setRationaleById, busyDecisionId, setBusyDecisionId };
+  const submitted = useRef<string | null>(null);
+  const setSubmitted = (key: string | null) => {
+    submitted.current = key;
+  };
+  return {
+    rationaleById,
+    setRationaleById,
+    busyDecisionId,
+    setBusyDecisionId,
+    submitted,
+    setSubmitted,
+  };
 }
 
 const DraftContext = createContext<ReturnType<typeof useDecisionDrafts> | null>(null);
 
-// Closing a send-back decision remounts the review panel before the drawer sees the answer.
+// A decision can remount the review panel before the drawer sees the result or focuses the next action.
 export function DecisionDraftProvider({
   children,
   enabled,
@@ -81,7 +93,13 @@ export interface DecisionRecordDrawerProps {
   >;
   readonly focusReason?: Ref<(id: SteeringDecisionId) => void>;
   readonly approvalNote?: (decision: DecisionRecordView) => ReactNode;
-  readonly nextStep?: { decisionId: SteeringDecisionId; content: ReactNode } | undefined;
+  readonly nextStep?:
+    | {
+        decisionId: SteeringDecisionId;
+        content: ReactNode;
+        actionRef?: RefObject<HTMLButtonElement | null>;
+      }
+    | undefined;
   readonly defaultOpen?: boolean;
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
   readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
@@ -139,8 +157,14 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
     decisions.find(isPending)?.decisionId ?? decisions[0]?.decisionId ?? null,
   );
   const localDrafts = useDecisionDrafts();
-  const { rationaleById, setRationaleById, busyDecisionId, setBusyDecisionId } =
-    useContext(DraftContext) ?? localDrafts;
+  const {
+    rationaleById,
+    setRationaleById,
+    busyDecisionId,
+    setBusyDecisionId,
+    submitted,
+    setSubmitted,
+  } = useContext(DraftContext) ?? localDrafts;
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
 
   const available = (decision: DecisionRecordView, action: DecisionActionDraft["action"]) => {
@@ -161,7 +185,6 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
 
   const reason = useRef<HTMLTextAreaElement>(null);
   const requested = useRef<SteeringDecisionId | null>(null);
-  const submitted = useRef<string | null>(null);
   useImperativeHandle(
     props.focusReason,
     () => (id) => {
@@ -213,7 +236,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
       .filter((line) => line.length > 0);
     if (!rationale || (action === "send_back" && decision.sendBack?.tickets.length && !ticketId))
       return;
-    submitted.current = action === "approve" ? key : null;
+    setSubmitted(action === "approve" ? key : null);
     setFailure(null);
     setBusyDecisionId(decision.decisionId);
     try {
@@ -237,13 +260,13 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
         alternativesConsidered,
       });
       if (result) {
-        submitted.current = null;
+        setSubmitted(null);
         setFailure({ key, message: result.error });
       } else {
         setRationaleById((prev) => ({ ...prev, [key]: "" }));
       }
     } catch {
-      submitted.current = null;
+      setSubmitted(null);
       setFailure({ key });
     }
     setBusyDecisionId(null);
@@ -338,8 +361,10 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                         className="space-y-2 text-xs"
                         ref={(node) => {
                           if (node && submitted.current === key) {
-                            submitted.current = null;
-                            node.scrollIntoView({ block: "center" });
+                            setSubmitted(null);
+                            const action = props.nextStep?.actionRef?.current;
+                            action?.focus({ preventScroll: true });
+                            (action ?? node).scrollIntoView({ block: "center" });
                           }
                         }}
                       >

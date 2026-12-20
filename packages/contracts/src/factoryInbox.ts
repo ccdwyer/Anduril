@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt } from "./baseSchemas.ts";
+import { FactoryRequestId } from "./factory.ts";
+import { NonNegativeInt, ProjectId } from "./baseSchemas.ts";
 import { FactoryProjectRole } from "./factoryProjectRole.ts";
 
 /**
@@ -115,13 +116,22 @@ export const FactoryNeedsYou = Schema.Struct({
 export type FactoryNeedsYou = typeof FactoryNeedsYou.Type;
 
 export const FACTORY_INBOX_WS_METHODS = {
-  /** A content-free tick when a request the caller can read changes; clients re-read the inbox. */
+  /** A scoped tick when a request the caller can read changes; clients re-read the inbox. */
   subscribeChanges: "factory.inbox.subscribeChanges",
 } as const;
 
 export const FactoryInboxChange = Schema.Struct({
   /** Server time when sent, for the client's SLA countdown. */
   serverNow: NonNegativeInt,
+  /** Absent on older servers and on subscription start. Intake can precede a request binding. */
+  changes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        projectId: ProjectId,
+        requestId: Schema.optionalKey(FactoryRequestId),
+      }),
+    ),
+  ),
 });
 export type FactoryInboxChange = typeof FactoryInboxChange.Type;
 

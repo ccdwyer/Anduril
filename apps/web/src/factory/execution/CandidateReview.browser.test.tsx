@@ -695,20 +695,14 @@ describe("Candidate review from chat", () => {
         expect(drawer.element().textContent).not.toContain("Add to my project");
         state.approved = true;
         await screen.rerender(reviewSlot("checking"));
-        const next = drawer.getByRole("button", { name: "Add to my project" });
-        await expect.element(next).toBeVisible();
+        const add = screen.getByRole("button", { name: "Add to my project" });
         expect(drawer.element().textContent).toContain("Approved. Add it to your project next.");
-        const rect = next.element().getBoundingClientRect();
+        expect(add.all()).toHaveLength(1);
+        await expect.element(add).toBeVisible();
+        await expect.element(add).toHaveFocus();
+        const rect = add.element().getBoundingClientRect();
         expect(rect.top).toBeGreaterThanOrEqual(0);
         expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
-        await userEvent.click(next);
-        await expect
-          .element(
-            screen
-              .getByTestId("candidate-review")
-              .getByRole("button", { name: "Add to my project" }),
-          )
-          .toHaveFocus();
         expect(state.addLocal).not.toHaveBeenCalled();
         expect(state.deliver).not.toHaveBeenCalled();
       } finally {

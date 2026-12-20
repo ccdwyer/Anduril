@@ -25,9 +25,13 @@ import {
   UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { Activity, lazy, Suspense, useState } from "react";
+import { Activity, lazy, Suspense, useEffect, useState } from "react";
 
-import { ComputerSetupButton } from "../../components/onboarding/ComputerSetupHost";
+import {
+  ComputerSetupButton,
+  openComputerSetup,
+  useCanSetUpComputer,
+} from "../../components/onboarding/ComputerSetupHost";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Button } from "../../components/ui/button";
 import { SidebarInset, useSidebar } from "../../components/ui/sidebar";
@@ -148,6 +152,23 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
         })
       : null,
   );
+  const canSetup = useCanSetUpComputer(environmentId);
+  const continuing = section === "board" && hash === "finish-computer-setup";
+  const resume =
+    continuing &&
+    ready &&
+    owner &&
+    canSetup &&
+    !boardRoster.error &&
+    boardRoster.data?.readiness?.repository &&
+    boardRoster.data.readiness.actorId === actorId;
+  const refreshRoster = boardRoster.refresh;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Consume the setup link once the server confirms ownership and the repository.
+  useEffect(() => {
+    if (!resume) return;
+    void navigate({ ...factoryLocation(environmentId, projectId), replace: true });
+    openComputerSetup({ environmentId, projectId, onClose: refreshRoster });
+  }, [resume, environmentId, projectId, navigate, refreshRoster]);
   const requestAccess = boardRoster.data?.requestAccess;
   const requestBlocked =
     boardRoster.error ||
@@ -530,6 +551,12 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               <LessonsPanel environmentId={environmentId} projectId={projectId} />
             ) : section === "board" ? (
               <>
+                {continuing &&
+                  owner &&
+                  canSetup &&
+                  boardRoster.data?.readiness?.repository === false && (
+                    <h2 className="mb-3 text-sm font-medium">{gt`5. Confirm your repository`}</h2>
+                  )}
                 {ownerCheck}
                 <OperationsBoard
                   linked={!!requested || !!hash}

@@ -216,23 +216,27 @@ NodeTest.test(
         enter("Turn on building and web checks without changing the launch command");
         await text("Turn on building and web checks").click();
         await page.getByText(/Stop the server and start it again/).waitFor();
+        await text("Waiting for the server to come back").waitFor();
         await running.stop();
         running = start();
         await running.pairing;
-        await page.reload();
+        enter("Resume setup without refreshing the page");
         await text("Turn off web checks").waitFor();
         enter("Choose the Shop folder");
         await text("Choose folder").click();
         await text("Shop").click();
         await text("Use folder").click();
-        await page.getByText(/take ownership on the Board first/).waitFor();
+        await text("Continue to ownership").waitFor();
         NodeAssert.equal(await text("Install browser").count(), 0);
-        await text("Close").click();
+        await text("Continue to ownership").click();
+        await page.getByText(/administrator of this server who can manage every project/).waitFor();
         enter("Take ownership of the project");
         await text("Become the first owner of this project").click();
         await text("Use this repository").waitFor();
         enter("Keep the owner session after restarting the server");
-        const board = page.url();
+        const setupBoard = page.url();
+        const board = new URL(setupBoard);
+        board.hash = "";
         await running.stop();
         running = start();
         const freshLink = await running.pairing;
@@ -243,7 +247,7 @@ NodeTest.test(
           (url) => url.pathname.startsWith("/draft/") && !url.hash.includes("token="),
         );
         enter("Return to the saved project Board");
-        await page.goto(board);
+        await page.goto(setupBoard);
         await text("Use this repository").waitFor();
         NodeAssert.ok(!page.url().includes("token="));
         const other = await browser.newPage({ locale: "en-US" });
@@ -256,6 +260,12 @@ NodeTest.test(
             data: { action: "web-checks", enabled: false },
           });
         NodeAssert.equal((await changeChecks(other)).status(), 403);
+        enter("Show the owner referral to the other browser after pairing finishes", other);
+        await other.waitForURL((url) => url.pathname.startsWith("/draft/"));
+        await other.goto(board.href);
+        await other.getByRole("button", { name: "Computer setup" }).click();
+        await other.getByText(/Ask the project owner to install it/).waitFor();
+        NodeAssert.equal(await other.getByText("Continue to ownership").count(), 0);
         await other.close();
         const replay = await browser.newPage({ locale: "en-US" });
         enter("Refuse a second use after restart", replay);
@@ -267,7 +277,7 @@ NodeTest.test(
         NodeAssert.equal(await guidance.count(), 0);
         await text("Use this repository").click();
         await guidance.waitFor();
-        await page.locator("#factory-web-verifier").getByText("Computer setup").click();
+        enter("Return to Computer setup automatically");
         await text("Install browser").click();
         await page.getByText(/The browser could not start/).waitFor();
         await text("Try again").click();
@@ -369,7 +379,7 @@ NodeTest.test(
         await running.stop();
         running = start();
         await running.pairing;
-        await page.goto(board);
+        await page.goto(board.href);
         const setup = page.locator("summary").filter({ hasText: "Project setup" });
         await setup.waitFor();
         if (!(await page.locator("#factory-web-verifier").isVisible())) await setup.click();

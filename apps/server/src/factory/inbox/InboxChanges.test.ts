@@ -6,6 +6,7 @@ import {
   type FactoryEventInput,
   FactoryRequestId,
   FactoryRunId,
+  ProjectId,
   FactoryStepId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -46,6 +47,9 @@ const event = (requestId: string) => {
 const roles = (visible: readonly string[], mapped = true) =>
   Option.some({
     resolveActor: () => Effect.succeed(mapped ? Option.some({ actorId: "alice" }) : Option.none()),
+    getProjectForRequest: () => Effect.succeedSome(ProjectId.make("mine")),
+    canAccessProject: ({ projectId }: { projectId: string }) =>
+      Effect.succeed(projectId === "mine"),
     listVisibleRequestIds: (_actor: string, candidates: readonly string[] = []) =>
       Effect.succeed(candidates.filter((id) => visible.includes(id))),
   } as unknown as ProjectRolePort["Service"]);
@@ -133,7 +137,37 @@ it.layer(layer)("subscribeInboxChanges", (it) => {
         session,
       ).pipe(Stream.runCollect);
       assert.strictEqual(mixed.length, 1);
+      assert.deepStrictEqual(mixed[0]?.changes, [
+        { projectId: ProjectId.make("mine"), requestId: FactoryRequestId.make("req-mine") },
+      ]);
     }),
+  );
+
+  it.effect("subscribes before the reconnect tick and filters intake projects after commit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const commits = yield* coordinator.openBoardChanges;
+        const sql = yield* SqlClient.SqlClient;
+        const mine = ProjectId.make("mine");
+        yield* sql
+          .withTransaction(
+            coordinator.notifyProjectChange(mine).pipe(Effect.andThen(Effect.fail("abort"))),
+          )
+          .pipe(Effect.ignore);
+        yield* coordinator.notifyProjectChange(ProjectId.make("hidden"));
+        yield* coordinator.notifyProjectChange(mine);
+        const ticks = yield* subscribeInboxChanges(commits, roles([]), session, true).pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("500 millis");
+        const results = yield* Fiber.join(ticks);
+        assert.isUndefined(results[0]?.changes);
+        assert.deepStrictEqual(results[1]?.changes, [{ projectId: mine }]);
+      }),
+    ),
   );
 
   it.effect("refuses a session that is not a registered principal", () =>

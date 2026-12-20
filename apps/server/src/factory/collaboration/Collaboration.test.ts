@@ -15,6 +15,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -466,6 +467,7 @@ const inbox = (after?: TeamInboxCursor, reader = actorId) =>
 
 it.effect("settles an unclaimed manual build and reopens the same queue entry once", () =>
   Effect.gen(function* () {
+    const changes = yield* (yield* FactoryCoordinator.FactoryCoordinator).openBoardChanges;
     yield* runFactorySteeringMigrations();
     yield* runComplianceMigrations();
     yield* runIntakeMigrations();
@@ -586,6 +588,7 @@ it.effect("settles an unclaimed manual build and reopens the same queue entry on
     expect(yield* claim).toEqual([]);
     yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id=${requestId}`;
     expect(yield* change(reopen)).toBe(204);
+    expect(yield* changes.pipe(Stream.take(2), Stream.runCollect)).toEqual([requestId, requestId]);
     expect(yield* inbox()).toEqual([{ requestId }]);
     expect(yield* teamResponse(undefined, bob)).toMatchObject({
       inbox: [{ requestId, assigned: 1, unread: 2 }],
@@ -637,7 +640,14 @@ it.effect("settles an unclaimed manual build and reopens the same queue entry on
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(db, roles, access, setup, IntakeStore.layer.pipe(Layer.provide(db))),
+      Layer.mergeAll(
+        db,
+        roles,
+        access,
+        setup,
+        FactoryCoordinator.layer.pipe(Layer.provide(db)),
+        IntakeStore.layer.pipe(Layer.provide(db)),
+      ),
     ),
   ),
 );

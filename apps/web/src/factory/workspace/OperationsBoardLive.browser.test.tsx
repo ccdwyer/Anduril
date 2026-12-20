@@ -1,6 +1,8 @@
 import "../../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  type FactoryInboxChange,
+  FACTORY_INBOX_WS_METHODS,
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
@@ -15,7 +17,10 @@ import {
   WorkItemId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -104,9 +109,16 @@ const ticket = (projectId: ProjectId) => {
   return { item, operation };
 };
 
-// M5-1: one release clears the hold on every open web board; mobile has no Factory inbox yet (M6-2).
-it("clears a released hold on another reader's open board on its next poll, without Refresh", async () => {
+it("clears a released hold on another reader's open board on a push before the fallback poll", async () => {
   using _environment = installFakeEnvironment([]);
+  let ticks: Queue.Queue<FactoryInboxChange, Cause.Done>;
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+      }),
+    ),
+  );
   let released = false;
   const { item, operation } = ticket(alpha);
   const listed: string[] = [];
@@ -167,7 +179,15 @@ it("clears a released hold on another reader's open board on its next poll, with
   expect(released).toBe(true);
   expect(paused(boards.last())).toBe(true);
   const bobReads = listed.length;
+  await act(() => {
+    Queue.offerUnsafe(ticks, { serverNow: 1, changes: [{ projectId: ProjectId.make("other") }] });
+  });
   await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(listed).toHaveLength(bobReads);
+  await act(() => {
+    Queue.offerUnsafe(ticks, { serverNow: 2, changes: [{ projectId: alpha }] });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(500));
   expect(listed.length).toBeGreaterThan(bobReads);
   expect(paused(boards.first())).toBe(false);
   expect(paused(boards.last())).toBe(false);

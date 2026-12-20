@@ -113,6 +113,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
+  readonly coalesceRefresh?: boolean;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
   readonly refreshTrigger?: (
     target: {
@@ -602,7 +603,7 @@ function runInEnvironment<A, E, R>(
  * refreshes on its next read.
  */
 const refreshOnSignalWhileRead =
-  <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean) =>
+  <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean, defer: (value: V) => boolean) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> => {
     // The signal value each registry's data was read under. Held outside the node because the
     // registry can sweep this node while `self` keeps the data, and the rebuilt node must still
@@ -614,13 +615,22 @@ const refreshOnSignalWhileRead =
         const current = get(signal);
         const cacheAtom = self.initialValueTarget ?? self;
         const wasLive = get.registry.getNodes().has(cacheAtom);
-        get.subscribe(self, (value) => get.setSelf(value));
+        let pending = false;
+        get.subscribe(self, (value) => {
+          get.setSelf(value);
+          if (!pending || defer(value)) return;
+          pending = false;
+          if (!isFinal(value)) get.refresh(self);
+        });
         const changed =
           wasLive &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) get.refresh(self);
+        if (changed && !isFinal(get.once(self))) {
+          pending = defer(get.once(self));
+          if (!pending) get.refresh(self);
+        }
         return get.once(self);
       },
       { initialValueTarget: self },
@@ -922,15 +932,22 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
       // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
       // polling and drop their subscription to `cache` immediately while `cache` stays warm.
+      const defer = (result: AsyncResult.AsyncResult<A, unknown>) =>
+        options.coalesceRefresh === true && result.waiting;
       const intervalQuery =
         options.refreshIntervalMs === undefined
           ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+          : cache.pipe(
+              refreshEveryUntilFinal(
+                options.refreshIntervalMs,
+                (result: AsyncResult.AsyncResult<A, unknown>) => isFinal(result) || defer(result),
+              ),
+            );
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
           ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal, defer));
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }
@@ -1069,6 +1086,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly refreshIntervalMs?: number;
+    readonly coalesceRefresh?: boolean;
     readonly refreshTrigger?: (target: {
       readonly environmentId: EnvironmentIdType;
       readonly input: EnvironmentRpcInput<TTag>;
@@ -1085,6 +1103,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     ...(options.refreshIntervalMs === undefined
       ? {}
       : { refreshIntervalMs: options.refreshIntervalMs }),
+    ...(options.coalesceRefresh === undefined ? {} : { coalesceRefresh: options.coalesceRefresh }),
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
     ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),

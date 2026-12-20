@@ -10,7 +10,7 @@ The commands recognize an agent's shell by the variables agent tools set in it: 
 
 ## 1. Start the server with Factory on
 
-On a running server, choose **Turn on building and web checks** on the welcome page or in **Computer setup**. Wait for active agent turns to finish first. The background service restarts automatically. If you run the server in a terminal, stop it and start it again with the same command, then refresh the page.
+On a running server, choose **Turn on building and web checks** on the welcome page or in **Computer setup**. Wait for active agent turns to finish first. The background service restarts automatically. If you run the server in a terminal, stop it and start it again with the same command. Leave the page open. Setup checks for the server automatically. If it keeps waiting, check the server address and choose **Check again**.
 
 To do this entirely from a terminal, use `anduril up --web-checks` to save the choice for the background service or `anduril serve --web-checks` for a single foreground session. If the service uses a custom home, include its `--base-dir` on every command.
 

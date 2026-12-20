@@ -619,7 +619,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           <p className="text-muted-foreground">
             {manual
               ? gt`Factory runs the project’s commands. A person judges the criteria.`
-              : gt`Choose a platform and describe the change. Next, confirm the exact wording and review the draft before approving it.`}
+              : gt`Choose a platform. On the next screen, enter the exact text you want to see. For more changes, choose “Add ticket” for each one.`}
           </p>
         ) : null}
         <label className="block space-y-1">
@@ -628,7 +628,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               ? gt`Describe the correction`
               : manual
                 ? gt`Describe the change`
-                : gt`Describe one visible text change on the start screen`}
+                : gt`Describe the first text change on the start screen`}
           </span>
           <Textarea
             data-testid="factory-ideation-brief"
@@ -741,6 +741,27 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               <strong>{gt`Approved for build`}</strong>
               {correctingApproval && cancel}
             </div>
+            <ChatIntake
+              editingBrief={correctingApproval}
+              beforeQueue={
+                !correctingApproval && (
+                  <>
+                    {verifierNotice}
+                    <p>{gt`Choose “Queue this work” to send it for building.`}</p>
+                  </>
+                )
+              }
+              environmentId={environmentId}
+              projectId={projectId}
+              requestId={requestId}
+              quick={{
+                sessionId: session.sessionId,
+                revision: session.intentRevision,
+                hash: approved,
+                queueFailure: receipt?.failure,
+                queuedWorkItemId: receipt?.workItemId,
+              }}
+            />
             {session.frozenCriteria?.map((c) => (
               <div className="wrap-anywhere" key={c.criterionId}>
                 <p>
@@ -760,20 +781,6 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               <p>{gt`Revising this brief invalidates the previous approval.`}</p>
               {form}
             </details>
-            <ChatIntake
-              editingBrief={correctingApproval}
-              beforeQueue={!correctingApproval && verifierNotice}
-              environmentId={environmentId}
-              projectId={projectId}
-              requestId={requestId}
-              quick={{
-                sessionId: session.sessionId,
-                revision: session.intentRevision,
-                hash: approved,
-                queueFailure: receipt?.failure,
-                queuedWorkItemId: receipt?.workItemId,
-              }}
-            />
           </>
         ) : (
           form
