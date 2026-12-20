@@ -977,6 +977,10 @@ it.effect("counts feature usage once across rebuilds and delivery in one batch f
       estimatedCharges: 1,
     });
     const single = queries;
+    yield* sql`UPDATE factory_feature_children SET run_id=NULL,status='planned' WHERE request_id='second'`;
+    assert.strictEqual((yield* read([item]))[0]?.spendUsd, 0.5);
+    yield* sql`UPDATE factory_feature_children SET start_attempted=1 WHERE child_key='d'`;
+    assert.strictEqual((yield* read([item]))[0]?.spendAtLeastUsd, 0.5);
     assert.isAbove(single, 0);
     yield* sql`UPDATE factory_execution_correlations SET status='merged',merge_commit_sha='head',local_delivery='{}'`;
     yield* sql`INSERT INTO factory_org_budget_events(budget_id,scope_kind,project_id,request_id,event_kind,cost_usd_delta,recorded_at_ms)

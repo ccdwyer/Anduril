@@ -416,6 +416,13 @@ it("offers Initialize Git before binding and shows no paths or actions to nonown
   expect(state.init).toHaveBeenCalledTimes(1);
   expect(state.refresh).toHaveBeenCalled();
   expect(state.save).not.toHaveBeenCalled();
+  state.setup = { ...config, projectId, status: "no_commit", expectedUpdatedAtMs: null };
+  await screen.rerender(<RepositorySetup {...props} />);
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  await expect.element(refresh).toHaveFocus();
+  await expect
+    .element(refresh)
+    .toHaveAccessibleDescription("Create the first commit in this folder, then refresh.");
 });
 
 it("confirms the repository and web verification in one action when a build command is detected", async () => {
