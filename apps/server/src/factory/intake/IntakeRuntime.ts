@@ -3,8 +3,6 @@ import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
 import type { IntakeSdkPluginManifest } from "@t3tools/factory-intake-sdk";
 
-import * as Clock from "effect/Clock";
-
 import * as Config from "effect/Config";
 
 import * as Duration from "effect/Duration";
@@ -436,14 +434,9 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
         Effect.gen(function* () {
           const outboxWorker = yield* IntakeOutboxWorker.IntakeOutboxWorker;
           const poller = yield* IntakePollerScheduler.IntakePollerScheduler;
-          // On the worker's clock, which stamps claimed_at_ms.
-          const workerNow = options.intakeOutbox?.now;
-          const bootTime =
-            workerNow === undefined ? yield* Clock.currentTimeMillis : Math.trunc(workerNow());
-
           const outboxLoop = Effect.sleep(Duration.millis(outboxIntervalMs)).pipe(
             Effect.andThen(
-              outboxWorker.drainOnce({ orphanedBeforeMs: bootTime }).pipe(
+              outboxWorker.drainOnce().pipe(
                 Effect.tap(({ failures }) =>
                   Effect.forEach(
                     failures.filter(
