@@ -459,5 +459,29 @@ describe("VerdictSummaryTable (B2-3)", () => {
           .getByRole("button", { name: "Request waiver approval" }),
       )
       .toBeVisible();
+    await screen.rerender(
+      <VerdictSummaryTable
+        criteria={[lost, failed]}
+        verdicts={[
+          record(lost, {
+            verdict: "blocked",
+            executed: false,
+            blockedCause: "result_without_click",
+          }),
+          record(failed, {}),
+        ]}
+        accounting={{ ...accounting, executed: 1 }}
+        acceptance={{
+          requestId,
+          runId,
+          intentRevision: rev,
+          accepted: false,
+          accounting: { ...accounting, executed: 1 },
+          blockingReasons: [],
+        }}
+      />,
+    );
+    expect(lostRow.element().textContent).toContain("Send the build back or change the check.");
+    expect(lostRow.element().textContent).not.toContain("verifier setup");
   });
 });

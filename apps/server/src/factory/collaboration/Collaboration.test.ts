@@ -523,7 +523,7 @@ it.effect("settles an unclaimed manual build and reopens the same queue entry on
       (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
       VALUES ('active','build',1,'first',${projectId},'running',1)`;
     // A live run with nothing able to stop it: settle changes nothing.
-    expect(yield* change(settle)).toBe(503);
+    expect(yield* change({ ...settle, expectedStarted: true })).toBe(503);
     expect(yield* sql`SELECT 1 FROM factory_intake_settlements`).toEqual([]);
     yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='active'`;
     yield* sql`INSERT INTO factory_collab_shared(project,request,assignee) VALUES (${projectId},${requestId},'bob')`;
@@ -614,6 +614,27 @@ it.effect("settles an unclaimed manual build and reopens the same queue entry on
     ]);
     expect(yield* change({ ...settle, revision: 4 })).toBe(409);
     expect(yield* claim).toEqual([]);
+
+    for (const state of ["new", "retry", "finished", "quarantined"]) {
+      if (state === "quarantined")
+        yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+          VALUES(18,${projectId},${requestId},3)`;
+      for (const binding of [{ expectedStarted: false }, {}]) {
+        const id = state + ("expectedStarted" in binding ? "-board" : "-legacy");
+        yield* enqueue(id, requestId);
+        if (state !== "new")
+          yield* sql`UPDATE factory_intake_outbox SET attempts=1, last_error='Previous attempt failed'
+            WHERE outbox_id=${id}`;
+        if (state === "finished") {
+          yield* sql`UPDATE factory_intake_outbox SET status='dispatched', dispatched_run_id=${id}
+            WHERE outbox_id=${id}`;
+          yield* sql`INSERT INTO factory_workflow_starter_runs
+            (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+            VALUES (${id},'build',1,${id},${projectId},'completed',1)`;
+        }
+        expect(yield* change({ ...settle, ...binding, workItemId: id }), id).toBe(204);
+      }
+    }
   }).pipe(
     Effect.provide(
       Layer.mergeAll(db, roles, access, setup, IntakeStore.layer.pipe(Layer.provide(db))),
@@ -879,6 +900,7 @@ it.effect("replays a started build's lost settle across a restart, cancelling on
       workItemId: "first",
       revision: 0,
       mutationId: "6c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e01",
+      expectedStarted: true,
       reason: "The customer withdrew this change.",
     };
     const reopen = {
@@ -1041,7 +1063,12 @@ it.effect("settles a started build, keeps its PR, and reopens unfinished work on
     });
 
     expect(yield* inbox()).toEqual([{ requestId }]);
-    expect(yield* change(body("settle", 0, 1))).toBe(204);
+    expect(yield* change(body("settle", 0, 1))).toBe(409);
+    expect(yield* change({ ...body("settle", 0, 1), expectedStarted: false })).toBe(409);
+    expect(cancelled).toEqual([]);
+    expect(yield* inbox()).toEqual([{ requestId }]);
+    expect(yield* correlation).toEqual([{ status: "running", pr_number: null, pr_branch: null }]);
+    expect(yield* change({ ...body("settle", 0, 1), expectedStarted: true })).toBe(204);
     expect(cancelled).toEqual(["run-1"]);
     expect(yield* inbox()).toEqual([]);
     expect(yield* correlation).toEqual([{ status: "cancelled", pr_number: null, pr_branch: null }]);

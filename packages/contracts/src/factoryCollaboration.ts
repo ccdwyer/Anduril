@@ -14,6 +14,8 @@ export const QueuedBuildChange = Schema.Struct({
   workItemId: WorkItemId,
   expectedActorId: SteeringAuthorId,
   revision: Counter,
+  /** True when the Board warned that settlement could stop a live run. */
+  expectedStarted: Schema.optionalKey(Schema.Boolean),
   /** Lets a retry after a lost reply be recognized as the same change. */
   mutationId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),

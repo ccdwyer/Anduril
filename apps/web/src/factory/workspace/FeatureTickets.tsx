@@ -191,7 +191,7 @@ export function FeatureTickets({
       {!report && notice && !failedCheck && !operation.stoppedStartAction && (
         <p className="wrap-anywhere">
           {notice.code === "verification" && operation.verification === "blocked"
-            ? gt`Check the verifier setup. The build review shows whether this build can be verified again.`
+            ? gt`Open Review build to see why verification stopped and what to do next.`
             : featureGuidance(feature, gt)}
         </p>
       )}

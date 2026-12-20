@@ -576,7 +576,10 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
           "Ask a project owner to enable the browser check.",
         ],
         [{ intake: "dispatched", repositoryHold: true }, "restore the original repository"],
-        [{ verification: "blocked" }, "Check the verifier setup"],
+        [
+          { verification: "blocked" },
+          "Open Review build to see why verification stopped and what to do next.",
+        ],
         [
           { verification: "failed" },
           "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
