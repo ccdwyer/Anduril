@@ -265,12 +265,16 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   if (
     yield* fs.stat(derivedPaths.dbPath).pipe(
       Effect.map((info) => info.type === "Directory"),
-      Effect.orElseSucceed(() => false),
+      Effect.catch(() =>
+        fs
+          .exists(path.join(baseDir, "recovery-hold", "statev2.sqlite"))
+          .pipe(Effect.orElseSucceed(() => false)),
+      ),
     )
   ) {
     return yield* new CliError.UserError({
       cause:
-        "This factory was restored from a backup and is on hold. Keep the backup and use a version of Anduril that supports recovery before starting this home.",
+        "This factory was restored from a backup and is on hold. Turn off the old computer and every old builder for good, then run anduril factory recover --base-dir with this home.",
     });
   }
   // An interactive CLI must not start over a discovered server. Lifetime locking

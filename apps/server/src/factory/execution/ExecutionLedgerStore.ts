@@ -745,6 +745,7 @@ interface CandidateManifestRow {
   readonly head_sha: string;
   readonly branch_name: string;
   readonly workspace_path: string;
+  readonly detached_path?: string | null;
   readonly build_id: string;
   readonly build_digest: string;
   readonly changed_paths_json: string;
@@ -1042,7 +1043,7 @@ const rowToCandidateManifest = (row: CandidateManifestRow): CandidateManifestRec
   baseSha: row.base_sha,
   headSha: row.head_sha,
   branchName: row.branch_name,
-  workspacePath: row.workspace_path,
+  workspacePath: row.detached_path ?? row.workspace_path,
   buildId: row.build_id,
   buildDigest: row.build_digest,
   changedPaths: decodeStringArray(row.changed_paths_json),
@@ -1603,10 +1604,17 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         sql.withTransaction(effect).pipe(Effect.mapError(mapStoreError("recordCandidateManifest"))),
     );
 
+  // Keep the immutable historical manifest, but never hand its path to a live
+  // checkout reader. The SQLite file itself cannot contain a worktree.
+  const candidateColumns = sql`m.*, CASE WHEN EXISTS (
+    SELECT 1 FROM factory_candidate_job_history h WHERE h.rerun_command_id='restore:'||m.candidate_id
+      AND h.rerun_by='system:restore'
+  ) THEN (SELECT file FROM pragma_database_list WHERE name='main') || '/detached/worktree' END AS detached_path`;
+
   const getLatestCandidateManifest: ExecutionLedgerStore["Service"]["getLatestCandidateManifest"] =
     Effect.fn("ExecutionLedgerStore.getLatestCandidateManifest")(function* (correlationId) {
       const rows = yield* sql<CandidateManifestRow>`
-        SELECT * FROM factory_candidate_manifests
+        SELECT ${candidateColumns} FROM factory_candidate_manifests m
         WHERE correlation_id = ${correlationId}
         ORDER BY created_at_ms DESC, candidate_id DESC
         LIMIT 1
@@ -1617,7 +1625,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   const getCandidateManifestById: ExecutionLedgerStore["Service"]["getCandidateManifestById"] =
     Effect.fn("ExecutionLedgerStore.getCandidateManifestById")(function* (candidateId) {
       const rows = yield* sql<CandidateManifestRow>`
-        SELECT * FROM factory_candidate_manifests WHERE candidate_id = ${candidateId} LIMIT 1
+        SELECT ${candidateColumns} FROM factory_candidate_manifests m WHERE candidate_id = ${candidateId} LIMIT 1
       `.pipe(Effect.mapError(mapStoreError("getCandidateManifestById")));
       return rows[0] ? Option.some(rowToCandidateManifest(rows[0])) : Option.none();
     });

@@ -183,10 +183,12 @@ export const discoverReferencedBlobsAndPins = (
   extraVersionPins: ReadonlyArray<BackupVersionPin>,
 ): {
   readonly blobSources: ReadonlyMap<Sha256Hex, BackupBlobEntry["source"]>;
+  readonly checkpoints: ReadonlySet<string>;
   readonly snapshotRelPaths: ReadonlyMap<Sha256Hex, ReadonlyArray<string>>;
   readonly versionPins: ReadonlyArray<BackupVersionPin>;
 } => {
   const blobSources = new Map<Sha256Hex, BackupBlobEntry["source"]>();
+  const checkpoints = new Set<string>();
   const snapshotRelPaths = new Map<Sha256Hex, Array<string>>();
   const versionPins: Array<BackupVersionPin> = [...extraVersionPins];
 
@@ -261,6 +263,7 @@ export const discoverReferencedBlobsAndPins = (
         const sha = row.uncommitted_diff_sha256;
         if (typeof sha !== "string" || !SHA256_RE.test(sha))
           throw new Error("Invalid checkpoint digest in the database.");
+        checkpoints.add(sha);
         if (!blobSources.has(sha)) blobSources.set(sha, "checkpoint");
       }
     }
@@ -316,7 +319,7 @@ export const discoverReferencedBlobsAndPins = (
     }
   }
 
-  return { blobSources, snapshotRelPaths, versionPins };
+  return { blobSources, snapshotRelPaths, versionPins, checkpoints };
 };
 
 export class BackupBundleCreator extends Context.Service<

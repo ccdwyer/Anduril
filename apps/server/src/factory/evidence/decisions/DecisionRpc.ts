@@ -1,3 +1,4 @@
+import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -431,7 +432,10 @@ const makeRpc = Effect.gen(function* () {
       return yield* new FactoryDecisionError({
         decisionId: input.decisionId,
         reason: "stale_binding",
-        message: "This build has not been verified, so it cannot be approved. Verify it first.",
+        message:
+          job?.detail === detachedReason
+            ? detachedReason
+            : "This build has not been verified, so it cannot be approved. Verify it first.",
       });
     if (job.intentRevision !== card.intentRevision)
       return yield* new FactoryDecisionError({
