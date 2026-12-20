@@ -110,6 +110,7 @@ export type CriterionVerdict = typeof CriterionVerdict.Type;
 
 export const BlockedCause = Schema.Literals([
   "no_check_executed",
+  "result_without_click",
   "no_verdict_recorded",
   "plugin_disabled",
   "head_mismatch",

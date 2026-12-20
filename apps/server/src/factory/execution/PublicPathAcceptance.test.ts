@@ -2068,6 +2068,7 @@ it.live.each(["out", "probe-turn", "probe-cost", "probe-remote"] as const)(
         server.sessionFor(owner),
         {
           action: "settle",
+          expectedStarted: true,
           projectId,
           requestId,
           workItemId: accepted.workItem.workItemId,
@@ -5368,7 +5369,7 @@ it.live.each(actionCases)(
           {
             verdict: "blocked",
             executed: false,
-            blockedCause: "no_check_executed",
+            blockedCause: "result_without_click",
             observedSummary: `"Saved" appeared without clicking "Save", so the click cannot be credited with it. Build: ${isolationName}, network off.`,
           },
         ],
@@ -7716,6 +7717,7 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
       off.sessionFor(owner),
       {
         action: "settle",
+        expectedStarted: true,
         projectId,
         requestId,
         workItemId: disabled?.workItemId,
@@ -8032,6 +8034,7 @@ it.live.each(["rollback", "resubmit"] as const)(
           server.sessionFor(owner),
           {
             action: "settle",
+            expectedStarted: true,
             projectId,
             requestId,
             workItemId,

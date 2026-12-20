@@ -737,11 +737,18 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
   }
   if (action) {
     const receipt = observation.buttonAction;
-    if (receipt?.shownWithoutAction)
-      return noCheck(
-        criterion,
-        `"${action.present}" appeared without clicking "${action.button}", so the click cannot be credited with it.`,
-      );
+    if (
+      receipt?.button === action.button &&
+      receipt.present === action.present &&
+      (receipt.alreadyVisible || receipt.shownWithoutAction)
+    )
+      return {
+        ...noCheck(
+          criterion,
+          `"${action.present}" appeared without clicking "${action.button}", so the click cannot be credited with it.`,
+        ),
+        blockedCause: "result_without_click",
+      };
     if (
       !receipt ||
       receipt.button !== action.button ||

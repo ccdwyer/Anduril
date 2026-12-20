@@ -81,6 +81,8 @@ function recovery(record: VerdictRecord | undefined, gt: Translate) {
       return gt`Ask a project admin to enable this verifier, then run the check again.`;
     case "driver_unavailable":
       return gt`The test driver was unavailable. Restore the test environment and retry.`;
+    case "result_without_click":
+      return gt`This text appears without the click, so the check can't prove the button works. Send the build back or change the check.`;
     case "no_check_executed":
     case "no_verdict_recorded":
       return gt`No check completed. Review the verifier setup and retry.`;

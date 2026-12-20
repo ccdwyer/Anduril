@@ -666,7 +666,9 @@ describe("Factory operations board", () => {
       };
       await screen.rerender(view());
       const detail = page.getByTestId("board-ticket").element().textContent;
-      expect(detail).toContain("Check the verifier setup");
+      expect(detail).toContain(
+        "Open Review build to see why verification stopped and what to do next.",
+      );
       expect(detail).not.toContain("Rebuild the affected ticket");
     } finally {
       state.queued = null;
@@ -1095,6 +1097,43 @@ describe("Factory operations board", () => {
     }
   });
 
+  it("refreshes a stale settle and requires another click with the stop warning", async () => {
+    const view = () => (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        actorId={SteeringAuthorId.make("alice")}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    state.queued = { intake: "pending", settlementRevision: 2 };
+    http
+      .mockReset()
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    try {
+      await using screen = await render(view());
+      await userEvent.click(screen.getByTestId("board-item-queued"));
+      const ticket = page.getByTestId("board-ticket");
+      const settle = ticket.getByRole("button", { name: "Settle build" });
+      await userEvent.click(settle);
+      expect(state.refresh).toHaveBeenCalledOnce();
+      await expect.element(settle).toBeDisabled();
+      state.queued = { intake: "dispatched", settlementRevision: 2 };
+      await screen.rerender(view());
+      expect(ticket.element().textContent).toContain("charged for what it used");
+      expect(http).toHaveBeenCalledOnce();
+      await expect.element(settle).toBeEnabled();
+      await userEvent.click(settle);
+      const sent = http.mock.calls.map((call) => JSON.parse(String(call[2]?.body)));
+      expect(sent.map((change) => change.expectedStarted)).toEqual([false, true]);
+      expect(sent[0].mutationId).not.toBe(sent[1].mutationId);
+    } finally {
+      state.queued = null;
+    }
+  });
+
   it("settles a started build, saying what stops, and replays a lost reply as the same change", async () => {
     const view = () => (
       <OperationsBoard
@@ -1180,6 +1219,7 @@ describe("Factory operations board", () => {
       expect(JSON.parse(String(http.mock.calls[0]?.[2]?.body))).toEqual({
         ...body,
         action: "settle",
+        expectedStarted: false,
         revision: 0,
         mutationId: expect.any(String),
       });

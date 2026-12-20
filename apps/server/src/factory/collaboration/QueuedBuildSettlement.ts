@@ -120,6 +120,11 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
     item.dispatchedRunId === null &&
     item.workflowRunId === null &&
     item.runId === null;
+  if (cmd.action === "settle") {
+    if (cmd.expectedStarted !== undefined && cmd.expectedStarted === untouched) return 409;
+    // Older clients cannot confirm that they saw the stop warning.
+    if (live(item.runStatus) && cmd.expectedStarted !== true) return 409;
+  }
   // A claim with no run yet is a start in flight: its run would escape the settlement.
   if (item.status === "claimed" && item.runId === null) return 409;
   const starter = yield* Effect.serviceOption(WorkflowStarterPort);

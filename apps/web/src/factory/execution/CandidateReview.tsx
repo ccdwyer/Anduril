@@ -62,6 +62,7 @@ interface CandidateReviewProps {
   building: boolean;
   progress?: RequestProgress;
   canOpen: boolean;
+  approvalAccessKnown: boolean;
   canDeliverFor: (role: "owner" | "gate_approver") => boolean;
   isOwner: boolean;
   canPublish: boolean;
@@ -94,6 +95,7 @@ export function CandidateReview({
   readOnly,
   progress,
   canOpen,
+  approvalAccessKnown,
   canDeliverFor,
   isOwner,
   canPublish,
@@ -569,7 +571,9 @@ export function CandidateReview({
   const approvalPrompt = localBuild
     ? gt`Approve this build in Decisions before adding it.`
     : gt`Approve this build in Decisions before merging.`;
-  const prompt = pending ? (
+  const prompt = !approvalAccessKnown ? (
+    gt`Approval is on hold. Resolve the outstanding review before continuing.`
+  ) : pending ? (
     <Button
       size="sm-multiline"
       variant="outline"
@@ -577,6 +581,10 @@ export function CandidateReview({
     >
       {approvalPrompt}
     </Button>
+  ) : releaseGate && decisionGateRole(releaseGate) === "owner" ? (
+    gt`Waiting for the project owner to approve this build.`
+  ) : !drawer.onDecide || releaseGate?.state === "open" ? (
+    gt`Waiting for a project approver to approve this build.`
   ) : (
     approvalPrompt
   );

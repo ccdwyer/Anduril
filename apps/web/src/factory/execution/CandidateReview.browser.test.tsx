@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   canPublish: true,
   canOpen: true,
   canMerge: true,
+  access: "ready",
   canRevert: true,
   canSteer: false,
   judged: false,
@@ -162,6 +163,13 @@ vi.mock(import("../evidence/evidenceRpc"), async (original) => {
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((query: unknown) => {
+    if (query === "permissions" && state.access !== "ready")
+      return {
+        data: null,
+        isPending: state.access === "loading",
+        error: state.access === "failed" ? "Unavailable" : null,
+        refresh: state.refresh,
+      };
     if (query === "manifest" && (state.status === "denied" || state.status === "unavailable")) {
       return {
         data: null,
@@ -464,6 +472,7 @@ const slot = reviewSlot();
 describe("Candidate review from chat", () => {
   function reset() {
     vi.clearAllMocks();
+    state.access = "ready";
     state.judged = false;
     state.projectChecks = [];
     state.savedRevert = null;
@@ -563,6 +572,36 @@ describe("Candidate review from chat", () => {
       expect(state.rerun).not.toHaveBeenCalled();
     },
   );
+  it.each(["ready", "loading", "failed"])(
+    "guides a developer with %s approval access",
+    async (access) => {
+      reset();
+      state.repo = "";
+      state.approved = false;
+      state.role = "developer";
+      state.access = access;
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+      expect(screen.container.textContent?.includes("Waiting for a project approver")).toBe(
+        access === "ready",
+      );
+    },
+  );
+  it("names the owner for an owner-only local decision", async () => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.role = "developer";
+    state.waiver = "only";
+    state.extraCard = "deploy_open";
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain(
+      "Waiting for the project owner to approve this build.",
+    );
+    expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+  });
   it("hides project check retries from non-owners", async () => {
     reset();
     state.role = "developer";

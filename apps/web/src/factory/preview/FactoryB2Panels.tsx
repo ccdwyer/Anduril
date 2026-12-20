@@ -1320,6 +1320,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           building={building}
           progress={progress}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
+          approvalAccessKnown={permissions !== null && !actor.isPending && !projectAccess.isPending}
           canDeliverFor={(role) =>
             operateAllowed &&
             permissions?.deliverPr === "allowed" &&
@@ -1351,6 +1352,16 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               )
             )
               return { status: "blocked", detail: proofAction };
+            if (
+              checks?.some(
+                (record) =>
+                  record.verdict === "blocked" && record.blockedCause === "result_without_click",
+              )
+            )
+              return {
+                status: "blocked",
+                detail: gt`This text appears without the click, so the check can't prove the button works. Send the build back or change the check.`,
+              };
             if (checks?.some((record) => record.verdict === "blocked"))
               return {
                 status: "blocked",
