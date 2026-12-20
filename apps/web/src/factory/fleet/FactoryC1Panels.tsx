@@ -16,6 +16,7 @@ import type {
   ProjectId,
   ProjectPrincipal,
 } from "@t3tools/contracts";
+import { QueueWarning } from "../QueueWarning";
 import { useGT } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
@@ -243,6 +244,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     checkpoints.length === 0 &&
     !unavailable &&
     !partial &&
+    !workersQuery.data?.health?.queueUnavailable &&
     !canManageFleet
   ) {
     return null;
@@ -430,6 +432,9 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           {refreshing ? gt`Refreshing…` : gt`Refresh fleet`}
         </Button>
       </div>
+      {!unavailable && workersQuery.data?.health?.queueUnavailable ? (
+        <QueueWarning problem={workersQuery.data.health.queueUnavailable} />
+      ) : null}
       {!unavailable &&
       !expired &&
       !placementExpired &&

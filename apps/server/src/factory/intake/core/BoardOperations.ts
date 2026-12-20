@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
+import { queueWriterProblem } from "../../distributed/QueueOwnership.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { featureParentRecovery, liveFeatureProgress } from "../../features/FeatureRecovery.ts";
@@ -118,7 +119,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
 ) {
   const scoped =
     projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
-  if (!scoped.length) return [];
+  const queue = Option.getOrElse(
+    yield* Effect.serviceOption(QueueClient),
+    () => configuredQueue ?? sql,
+  );
+  const problem = () => (queue === sql ? Effect.undefined : queueWriterProblem(queue));
+  if (!scoped.length) return { operations: [], queueUnavailable: yield* problem() };
   const ids = encodeIds(scoped.map((item) => [item.workItemId, item.projectId]));
   const storeError = () =>
     new FactoryIntakeError({
@@ -579,15 +585,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   const runs = rows.flatMap((row) =>
     row.runId && row.requestId && row.correlationId ? [row.runId, row.correlationId] : [],
   );
+  let failedRead = false;
   if (
     runs.length &&
     tables.some((t) => t.name === "factory_fleet_workers") &&
     tables.some((t) => t.name === "factory_distributed_jobs")
   ) {
-    const queue = Option.getOrElse(
-      yield* Effect.serviceOption(QueueClient),
-      () => configuredQueue ?? sql,
-    );
     // Renewals are at most five seconds apart. Allow two missed renewals plus transit time.
     const now = queue.onDialectOrElse({
       pg: () => queue`EXTRACT(EPOCH FROM clock_timestamp())*1000`,
@@ -619,6 +622,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           Effect.tap(() => Effect.sync(() => unavailableQueues.delete(queue))),
           Effect.catch(() =>
             Effect.gen(function* () {
+              failedRead = true;
               if (!unavailableQueues.has(queue)) {
                 unavailableQueues.add(queue);
                 yield* Effect.logWarning(
@@ -679,6 +683,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       }
     }
   }
+  const queueUnavailable = failedRead ? ("unreachable" as const) : yield* problem();
   const totals = new Map<
     string,
     { amount: number | null; incomplete: boolean; estimates: number }
@@ -701,7 +706,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   }
   // Only recorded refusals need a live workflow or budget lookup.
-  return yield* Effect.forEach(
+  const operations = yield* Effect.forEach(
     rows,
     Effect.fnUntraced(function* ({
       correlationId: _correlationId,
@@ -897,4 +902,5 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     ),
     Effect.mapError(storeError),
   );
+  return { operations, queueUnavailable };
 });

@@ -8,4 +8,7 @@ export const checkBoardStates = (operations: readonly unknown[]) =>
   decodeStates(operations).pipe(Effect.orDie);
 
 export const readBoardOperations = (...args: Parameters<typeof read>) =>
-  read(...args).pipe(Effect.tap(checkBoardStates));
+  read(...args).pipe(
+    Effect.map(({ operations }) => operations),
+    Effect.tap(checkBoardStates),
+  );

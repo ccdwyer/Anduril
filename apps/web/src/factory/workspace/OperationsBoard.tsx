@@ -13,6 +13,7 @@ import {
   type QueuedBuildChange,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import { QueueWarning } from "../QueueWarning";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -1178,6 +1179,9 @@ function ProjectBoard({
           <RefreshCwIcon className={query.isPending ? "animate-spin" : ""} />
         </Button>
       </div>
+      {!query.error && query.data?.queueUnavailable ? (
+        <QueueWarning problem={query.data.queueUnavailable} />
+      ) : null}
       {query.error ? (
         <p role="alert" className="text-destructive">
           {query.error}

@@ -19,6 +19,21 @@ export const acquireQueueWriter = Effect.fn("Factory.acquireQueueWriter")(functi
   );
 });
 
+const ownsQueue = (pg: SqlClient.SqlClient) => pg`EXISTS (
+        SELECT 1 FROM pg_catalog.pg_locks l
+        JOIN pg_catalog.pg_stat_activity a ON a.pid=l.pid AND a.datid=l.database
+        WHERE a.datname=current_database() AND a.application_name=current_setting('application_name')
+          AND l.locktype='advisory' AND l.classid=174322192 AND l.objid=13
+          AND l.objsubid=2 AND l.granted AND l.mode='ExclusiveLock'
+      )`;
+
+export const queueWriterProblem = (pg: SqlClient.SqlClient) =>
+  pg<{ owned: boolean }>`SELECT ${ownsQueue(pg)} AS owned`.pipe(
+    Effect.timeout("1 second"),
+    Effect.map((rows) => (rows[0]?.owned ? undefined : ("restart" as const))),
+    Effect.orElseSucceed(() => "unreachable" as const),
+  );
+
 // Refuse writes if the lock connection disappears, even if other connections
 // from that process are still healthy. The advisory key is database scoped.
 export const installQueueFence = Effect.fn("Factory.installQueueFence")(function* (
@@ -28,13 +43,7 @@ export const installQueueFence = Effect.fn("Factory.installQueueFence")(function
     Effect.gen(function* () {
       yield* pg`CREATE OR REPLACE FUNCTION factory_require_queue_writer() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_locks l
-        JOIN pg_catalog.pg_stat_activity a ON a.pid=l.pid AND a.datid=l.database
-        WHERE a.datname=current_database() AND a.application_name=current_setting('application_name')
-          AND l.locktype='advisory' AND l.classid=174322192 AND l.objid=13
-          AND l.objsubid=2 AND l.granted AND l.mode='ExclusiveLock'
-      ) THEN
+      IF NOT ${ownsQueue(pg)} THEN
         RAISE EXCEPTION 'Factory queue writer lost ownership';
       END IF;
       RETURN NULL;

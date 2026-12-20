@@ -1,3 +1,4 @@
+import type { FactoryQueueProblem } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
@@ -5,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { metricAttributes } from "../../observability/Metrics.ts";
 import { runJetStream } from "./JetStream.ts";
 import { sweepExpired } from "./JobStore.ts";
+import { queueWriterProblem } from "./QueueOwnership.ts";
 
 const jobs = Metric.gauge("factory_queue_jobs", {
   description: "Remote jobs currently awaiting or holding a lease.",
@@ -38,19 +40,36 @@ export const collectQueue = Effect.gen(function* () {
   yield* Metric.update(health, 1);
   return wait;
 });
+export const makeQueueMonitor = (db: SqlClient.SqlClient) => {
+  let lastProblem: FactoryQueueProblem | undefined;
+  const postgres = db.onDialectOrElse({ pg: () => true, orElse: () => false });
+  return Effect.gen(function* () {
+    if (
+      yield* Effect.isSuccess(collectQueue.pipe(Effect.provideService(SqlClient.SqlClient, db)))
+    ) {
+      lastProblem = undefined;
+      return;
+    }
+    yield* Metric.update(health, 0);
+    if (!postgres) return;
+    const problem = yield* queueWriterProblem(db);
+    if (problem && problem !== lastProblem) {
+      yield* Effect.logWarning(
+        problem === "restart"
+          ? "Factory queue writer lost ownership. Check for another coordinator before restarting this server."
+          : "Factory queue is unreachable. Check the database connection.",
+      );
+    }
+    lastProblem = problem;
+  });
+};
+
 export const maintainQueue = Effect.fn("Factory.maintainQueue")(function* (
   db: SqlClient.SqlClient,
 ) {
-  const provide = Effect.provideService(SqlClient.SqlClient, db);
-  yield* Effect.forkScoped(runJetStream.pipe(provide));
+  yield* Effect.forkScoped(runJetStream.pipe(Effect.provideService(SqlClient.SqlClient, db)));
   yield* Effect.forkScoped(
-    Effect.forever(
-      collectQueue.pipe(
-        Effect.catch(() => Metric.update(health, 0)),
-        Effect.andThen(Effect.sleep("15 seconds")),
-        provide,
-      ),
-    ),
+    Effect.forever(makeQueueMonitor(db).pipe(Effect.andThen(Effect.sleep("15 seconds")))),
   );
   return db;
 });
