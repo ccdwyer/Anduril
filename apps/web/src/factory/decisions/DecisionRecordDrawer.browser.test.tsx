@@ -101,6 +101,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       screen.getByTestId("decision-rationale-input-dec:2"),
       "Use a shorter list",
     );
+    expect(screen.container.textContent).toContain("1 open");
     const fix = screen.getByRole("button", { name: "Send back with a note" });
     await expect.element(fix).toBeDisabled();
     await expect.element(screen.getByRole("button", { name: "Stop here" })).toBeEnabled();
@@ -113,6 +114,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
     await expect.element(fix).toBeDisabled();
     await expect.element(screen.getByRole("radio", { name: "Heading" })).not.toBeChecked();
     await userEvent.click(screen.getByRole("radio", { name: "List" }));
+    expect(screen.container.textContent).toContain("1 open");
     await userEvent.click(fix);
     expect(onDecide).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -270,6 +272,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       />,
     );
     await expect.element(input).toHaveValue("");
+    expect(screen.container.textContent).toContain("1 open");
     await expect.element(screen.getByTestId("decision-reject-button-dec:2")).toBeDisabled();
     await screen.rerender(
       <DecisionRecordDrawer
@@ -278,6 +281,7 @@ describe("DecisionRecordDrawer (B2-11)", () => {
         onDecide={onDecide}
       />,
     );
+    expect(screen.container.textContent).not.toContain("1 open");
     expect(screen.getByTestId("decision-approve-button-dec:2").query()).toBeNull();
     expect(screen.getByTestId("decision-reject-button-dec:2").query()).toBeNull();
   });

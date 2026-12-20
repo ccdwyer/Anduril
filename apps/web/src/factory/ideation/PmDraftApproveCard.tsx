@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { IdeationDraftItem } from "./ideationTypes";
 
 export interface PmDraftApproveCardProps {
+  readonly cost?: React.ReactNode;
   readonly versionNumber: number;
   readonly wholeFeatureCheck?: string;
   readonly drafts: ReadonlyArray<IdeationDraftItem>;
@@ -128,6 +129,7 @@ function DraftSelection(props: PmDraftApproveCardProps) {
         </p>
       )}
 
+      {drafts.length > 0 && props.cost}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="compact"

@@ -309,7 +309,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
       );
     case "verificationFailed":
       if (ticket.operation?.feature) return null;
-      return gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`;
+      return gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`;
     case "failed":
       return failedRunNextStep(ticket.operation, gt);
     case "stale":
@@ -707,7 +707,11 @@ function EmptyBoardRequest({
       </Link>
     );
   if (startRequestId && actorId && access === "allowed")
-    return <StartFactoryRequestLink startRequestId={startRequestId} />;
+    return (
+      <span className="group-has-[[data-setup-required]]/workspace:hidden">
+        <StartFactoryRequestLink startRequestId={startRequestId} />
+      </span>
+    );
   if (!startRequestId || !actorId || access === "role_required")
     return (
       <span>

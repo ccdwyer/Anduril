@@ -1,3 +1,4 @@
+import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -62,6 +63,8 @@ const isExecutionError = Schema.is(FactoryExecutionError);
 const isSnapshotError = Schema.is(FactorySnapshotError);
 
 export interface FactoryB2PanelsProps {
+  readonly progress?: RequestProgress;
+  readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
   readonly activeThreadId: ThreadId;
@@ -147,6 +150,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       : null,
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
+  const progress = props.progress ?? null;
   const [sentCandidate, setSentCandidate] = useState<string | null>(null);
   const sentBack =
     candidate &&
@@ -179,6 +183,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     return () => window.clearInterval(timer);
   }, [awaitingReplacement]);
   const building =
+    (progress === null || progress === "building") &&
     matchesRequest &&
     correlation.status === "running" &&
     !correlation.pendingDelivery &&
@@ -657,6 +662,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       rationale: draft.rationale,
       alternativesConsidered: [...draft.alternativesConsidered],
     }).finally(() => {
+      props.refreshProgress?.();
       decisionsQuery.refresh();
       reportQuery.refresh();
       if (draft.action === "send_back") runs.refresh();
@@ -692,6 +698,14 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ? permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"
       : canOperate);
 
+  const checking =
+    progress === "revising" ||
+    progress === "resuming" ||
+    progress === "checking" ||
+    (currentCandidate && (job === "pending" || job === "running"));
+  const visibleDecisions = checking
+    ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
+    : decisions;
   const drawer: DecisionRecordDrawerProps = {
     approvalNote: (decision) =>
       candidate &&
@@ -802,6 +816,15 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const updating =
+    building ||
+    checking ||
+    progress === "queued" ||
+    progress === "building" ||
+    (currentCandidate && proofSettling && !shownReport?.acceptance.accepted);
+  const previousFailure = shownReport?.verdicts.some(
+    (v) => v.verdict === "fail" || v.verdict === "blocked",
+  );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
   const withOpinion = (checks: ReactNode) =>
     reviews ? (
@@ -872,15 +895,17 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ) : null}
 
       {shownReport !== null &&
-      !building &&
+      progress !== "startFailed" &&
+      progress !== "rebuild" &&
       !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
-      !(
-        currentCandidate &&
-        (job === "pending" ||
-          job === "running" ||
-          (proofSettling && !shownReport.acceptance.accepted))
-      ) ? (
+      (!updating ||
+        (progress !== null &&
+          !shownReport.acceptance.accepted &&
+          (previousFailure ||
+            (shownReport.accounting.blocked > 0 &&
+              shownReport.verdicts.length < shownReport.criteria.length)))) ? (
         <VerdictSummaryTable
+          progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
           criteria={shownReport.criteria}
@@ -949,6 +974,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           projectId={projectId}
           requestId={requestId}
           drawer={{ ...drawer, fillCorrection }}
+          visibleDecisions={visibleDecisions}
           tryBuild={
             verifiedReport &&
             report?.acceptance.accepted &&
@@ -1063,6 +1089,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             ),
           )}
           building={building}
+          progress={progress}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
           canDeliverFor={(role) =>
             operateAllowed &&
@@ -1124,6 +1151,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           canRevert={permissions?.revertRun === "allowed"}
           canRerun={permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"}
           refreshReview={() => {
+            props.refreshProgress?.();
             actor.refresh();
             projectAccess.refresh();
             previewsQuery.refresh();
@@ -1136,7 +1164,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       ) : (
         <>
           {evidence}
-          {decisions.length ? <DecisionRecordDrawer key={reviewerKey} {...drawer} /> : null}
+          {visibleDecisions.length ? (
+            <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
+          ) : null}
         </>
       )}
     </div>

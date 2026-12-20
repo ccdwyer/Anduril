@@ -6173,6 +6173,14 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
       assert.isFalse(sent.duplicate);
       // The phone still decodes the original decision fields and action literals.
       assert.strictEqual(sent.decision.sentBackNote, fix.rationale);
+      const afterNote = yield* pm["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      assert.isTrue(
+        afterNote.operations?.find((op) => op.workItemId === accepted.workItem.workItemId)
+          ?.revising,
+      );
       assert.strictEqual(sent.decision.commandId, fix.commandId);
       assert.strictEqual(sent.decision.decidedBy, owner);
       const {
@@ -7382,6 +7390,7 @@ it.live(
   240_000,
 );
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- Building the combined change and rechecking it after a ticket revision can exceed 120s on CI.
 it.live(
   "sends a failed combined review back to one ticket and rechecks the new integration",
   ({ task }) =>
@@ -7440,6 +7449,7 @@ it.live(
         ["A", "A", "B", "B", "C"],
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+  240_000,
 );
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
@@ -8617,4 +8627,31 @@ it.live.each(["before", "after"] as const)(
         original.active_run_id,
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("shows recovery while the previous builder lease keeps verification queued", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit, requestId } = yield* setup("owner-selected", task.meta);
+    const stall = NodePath.join(server.home, "stall-turn");
+    NodeFS.writeFileSync(stall, "");
+    yield* submit("Secure checkout");
+    yield* Effect.sync(() => NodeFS.existsSync(stall + ".seen")).pipe(
+      Effect.repeat({
+        until: (seen) => seen,
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The fake provider signals only through a file.
+        schedule: Schedule.spaced("250 millis"),
+        times: 240,
+      }),
+    );
+    assert.isTrue(NodeFS.existsSync(stall + ".seen"), "The builder turn never started");
+
+    const { client } = yield* connect(yield* server.restart(), owner);
+    const board = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    const operation = board.operations?.find((op) => op.requestId === requestId);
+    assert.strictEqual(operation?.resuming, true);
+    assert.strictEqual(operation?.pendingApprovals, 0);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

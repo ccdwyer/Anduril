@@ -14670,5 +14670,7 @@
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "cdca07c0e43b0083": "Factory saved your note and stopped this build from being delivered.",
   "6b341a0578e58d5a": "Back to list",
-  "afb23493517ae028": "No second review was started because the ticket check had not passed yet."
+  "afb23493517ae028": "No second review was started because the ticket check had not passed yet.",
+  "2d8a76196f6e5ef1": "Updating the build after the review note",
+  "a03de85e71a1e1cd": "Picking up where it left off, up to 5 minutes."
 }

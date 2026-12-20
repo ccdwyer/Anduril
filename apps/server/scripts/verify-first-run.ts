@@ -283,7 +283,7 @@ NodeTest.test(
         enter("Open a request before setup finishes");
         await text("New request").click();
         const draft = page.getByPlaceholder(/Example: Add/);
-        const shortcut = page.getByRole("link", { name: "Next: Builds switched on" });
+        const shortcut = page.getByRole("link", { name: "Next: Build switch" });
         await shortcut.waitFor();
         await draft.fill("Show Secure checkout on the home page");
         enter("Finish setup without losing the draft");
@@ -404,7 +404,7 @@ NodeTest.test(
           "Publish recommended workflow",
           "Model to price",
           "Use this model",
-          "Builds switched on",
+          "Build switch",
           "Ready to build",
           "New request",
           "Continue to questions",

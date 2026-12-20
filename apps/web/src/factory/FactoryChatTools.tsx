@@ -1,5 +1,7 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import {
   AuthOrchestrationOperateScope,
+  isChatReleaseDecisionId,
   type EnvironmentId,
   type FactoryRequestId,
   type ProjectId,
@@ -17,6 +19,10 @@ import {
   FactoryActivityPanel,
   useFactoryRequestActivity,
 } from "./activity/FactoryActivityPanel";
+import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
+import { FeatureTickets } from "./workspace/FeatureTickets";
+import { projectTickets } from "./workspace/operationsModel";
+import { factoryIntakeEnvironment } from "./intake/intakeRpc";
 import { FactoryB2Slot } from "./b2/FactoryB2Slot";
 import { FactoryC1Slot } from "./c1/FactoryC1Slot";
 import { FactoryC2Slot } from "./c2/FactoryC2Slot";
@@ -66,13 +72,42 @@ export function FactoryChatTools(props: Props) {
   const runs = useEnvironmentQuery(work ? factoryExecutionEnvironment.getCorrelation(input) : null);
   const run = runs.error ? null : runs.data?.correlation;
   const status = run?.projectId === projectId && run.requestId === requestId ? run.status : null;
+  const board = useEnvironmentQuery(
+    principal.globalOperator || roles.length
+      ? factoryIntakeEnvironment.listWorkItems({
+          environmentId,
+          input: { projectId, includeOperations: true, controlsFor: principal.actorId },
+        })
+      : null,
+  );
+  const tickets =
+    board.data &&
+    !board.error &&
+    (!board.data.controls || board.data.controls.actorId === principal.actorId)
+      ? projectTickets(board.data, projectId).filter(
+          (t) => t.operation?.requestId === requestId && t.operation.intake !== "brief_changed",
+        )
+      : [];
+  const ticket =
+    tickets.find((t) => t.operation?.runId && t.operation.runId === run?.interpretedRunId) ??
+    tickets[0];
+  const operation = ticket?.operation ?? null;
+  const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
+  const progress = current === "rebuild" && !writable ? "blocked" : current;
   const decisions = useEnvironmentQuery(
     work ? factoryDecisionEnvironment.listForRequest(input) : null,
   );
   const pending = decisions.error
     ? []
     : (decisions.data?.decisions.filter(
-        (d) => d.state === "open" && d.project === projectId && d.requestId === requestId,
+        (d) =>
+          d.state === "open" &&
+          d.project === projectId &&
+          d.requestId === requestId &&
+          ((!d.build && !isChatReleaseDecisionId(d.decisionId)) ||
+            (progress === "approval" &&
+              operation?.pendingApprovals &&
+              d.headRevision === operation.head)),
       ) ?? []);
   const access = useEnvironmentQuery(
     pending.length
@@ -87,11 +122,19 @@ export function FactoryChatTools(props: Props) {
     setup?.projectId === projectId &&
     setup.actorId === principal.actorId &&
     (access.data?.requestAccess?.approve ?? setup.actions?.deliverPr) === "allowed";
-  const mine = pending.filter((d) => writable && (!d.build || approve) && canDecide(principal, d));
+  const mine = pending.filter(
+    (d) =>
+      writable &&
+      ((!d.build && !isChatReleaseDecisionId(d.decisionId)) || approve) &&
+      canDecide(principal, d),
+  );
   const blocked = Object.values(projection?.blocked ?? {});
-  const waiting = Object.values(projection?.needsYou ?? {});
+  const waiting = progress ? [] : Object.values(projection?.needsYou ?? {});
   const limit = status === "budget_exceeded";
   const stopped =
+    progress === "blocked" ||
+    progress === "startFailed" ||
+    progress === "rebuild" ||
     limit ||
     status === "failed" ||
     status === "cancelled" ||
@@ -100,6 +143,7 @@ export function FactoryChatTools(props: Props) {
     !!snapshot?.stopHolds.some((h) => h.state !== "released") ||
     !!snapshot?.failedStops.length;
   const checking =
+    progress === "checking" ||
     status === "verifying" ||
     status === "checking" ||
     Object.values(projection?.openWaits ?? {}).some(
@@ -109,14 +153,20 @@ export function FactoryChatTools(props: Props) {
     checking ||
     !!snapshot?.active ||
     !!Object.keys(projection?.activeTurns ?? {}).length ||
-    status === "running";
+    progress === "building" ||
+    (!progress && status === "running");
   const target = snapshot?.targets.find((t) => t.role === "child") ?? snapshot?.targets[0];
   const show = (selector?: string) => {
     setDirect(true);
     requestAnimationFrame(() => {
       const root = panel.current;
       if (!root) return;
-      const element = (selector && root.querySelector<HTMLElement>(selector)) || root;
+      const element = (selector && root.querySelector<HTMLElement>(selector)) || toggle.current;
+      if (!element) return;
+      if (element === toggle.current) {
+        element.focus();
+        return;
+      }
       const details = element.closest("details");
       if (details) details.open = true;
       if (element.getAttribute("aria-expanded") === "false") element.click();
@@ -132,7 +182,7 @@ export function FactoryChatTools(props: Props) {
   };
   const summary = (step?: { id: string; label: string; responsible?: string | undefined }) => {
     const count =
-      Number(stopped) + Math.max(waiting.length, pending.length) + Number(running) + Number(!!step);
+      Number(stopped) + mine.length + Number(running && !stopped && !progress) + Number(!!step);
     const more = count - 1;
     const action = (label: string, selector?: string) => (
       <button
@@ -145,10 +195,27 @@ export function FactoryChatTools(props: Props) {
     );
     const review = action(gt`Review build`, '[data-testid="factory-review-build"]');
     const problem = limit ? gt`Budget exceeded` : (blocked[0] ?? gt`Build stopped`);
+    const progressText = requestProgressText(progress, gt);
     const next = props.offline ? (
       gt`You are offline`
     ) : activity.error ? (
       gt`Live updates unavailable`
+    ) : progressText ? (
+      progressText
+    ) : progress === "merged" ? (
+      gt`Merged`
+    ) : progress === "pullRequest" ? (
+      gt`Pull request open`
+    ) : progress === "queued" ? (
+      gt`Queued`
+    ) : progress === "checking" ? (
+      gt`Checking build`
+    ) : progress === "rebuild" ? (
+      action(gt`Rebuild ticket`, '[data-testid="factory-rebuild-ticket"]')
+    ) : progress === "startFailed" ? (
+      <>
+        {gt`Failed to start`} · {action(gt`View progress`, '[data-testid="approved-work-receipt"]')}
+      </>
     ) : stopped && writable && (owner || (!limit && roles.includes("pm"))) ? (
       <>
         {problem} ·{" "}
@@ -158,7 +225,10 @@ export function FactoryChatTools(props: Props) {
       </>
     ) : mine.length ? (
       <>
-        {mine[0]?.build ? gt`A build is ready` : mine[0]?.title} · {review}
+        {mine[0] && (mine[0].build || isChatReleaseDecisionId(mine[0].decisionId))
+          ? gt`A build is ready`
+          : mine[0]?.title}{" "}
+        · {review}
       </>
     ) : stopped ? (
       <>
@@ -170,6 +240,8 @@ export function FactoryChatTools(props: Props) {
       <>
         {waiting[0]} {action(gt`View progress`)}
       </>
+    ) : progress === "waiting" ? (
+      gt`Waiting for review`
     ) : running ? (
       <>
         {checking ? gt`Checking` : gt`Building`}
@@ -246,10 +318,31 @@ export function FactoryChatTools(props: Props) {
           {gt`More factory tools`} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
         </button>
       </div>
-      <div id={id} ref={panel} hidden={!open} tabIndex={-1} className="space-y-2 pb-2">
+      <div id={id} ref={panel} hidden={!open} className="space-y-2 pb-2">
         <FactoryEntry {...scope} />
-        <FactoryActivityPanel environmentId={environmentId} requestId={requestId} waitForBinding />
+        <FactoryActivityPanel
+          progress={progress}
+          environmentId={environmentId}
+          requestId={requestId}
+          waitForBinding
+        />
+        {progress === "rebuild" && operation && writable && (
+          <details className="w-full">
+            <summary
+              className="cursor-pointer text-info underline"
+              data-testid="factory-rebuild-ticket"
+            >{gt`Rebuild ticket`}</summary>
+            <FeatureTickets
+              key={operation.workItemId}
+              operation={operation}
+              environmentId={environmentId}
+              refresh={board.refresh}
+            />
+          </details>
+        )}
         <FactoryB2Slot
+          progress={progress}
+          refreshProgress={board.refresh}
           {...scope}
           activeThreadId={props.activeThreadId}
           composerConnection={composerConnection}

@@ -1,3 +1,5 @@
+import { requestProgressText } from "@t3tools/shared/factoryInbox";
+import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -53,9 +55,11 @@ interface CandidateReviewProps {
   projectId: ProjectId;
   requestId: FactoryRequestId;
   drawer: DecisionRecordDrawerProps;
+  visibleDecisions?: DecisionRecordDrawerProps["decisions"];
   evidence: ReactNode;
   tryBuild?: ReactNode;
   building: boolean;
+  progress?: RequestProgress;
   canOpen: boolean;
   canDeliverFor: (role: "owner" | "gate_approver") => boolean;
   isOwner: boolean;
@@ -94,9 +98,11 @@ export function CandidateReview({
   projectId,
   requestId,
   drawer,
+  visibleDecisions: visible,
   evidence,
   tryBuild,
   building,
+  progress,
   canOpen,
   canDeliverFor,
   isOwner,
@@ -109,11 +115,17 @@ export function CandidateReview({
 }: CandidateReviewProps) {
   const gt = useGT();
   const { decisions } = drawer;
+  const visibleDecisions = visible ?? decisions;
   const focusReason = useRef<(id: SteeringDecisionId) => void>(null);
   const localAction = useRef<HTMLButtonElement>(null);
   const renderDrawer = (nextStep?: DecisionRecordDrawerProps["nextStep"]) =>
-    decisions.length ? (
-      <DecisionRecordDrawer {...drawer} focusReason={focusReason} nextStep={nextStep} />
+    visibleDecisions.length ? (
+      <DecisionRecordDrawer
+        {...drawer}
+        decisions={visibleDecisions}
+        focusReason={focusReason}
+        nextStep={nextStep}
+      />
     ) : null;
   const m = useMessages();
   // Verification reports some blocks as bare reason codes; the owner reads why and what to do.
@@ -287,6 +299,18 @@ export function CandidateReview({
                 {gt`Owner`} · <bdi>{pmName}</bdi>
                 {candidates.error ? <p>{candidates.error}</p> : null}
               </div>
+            ) : progress === "queued" ? (
+              gt`Queued`
+            ) : progress === "resuming" ? (
+              requestProgressText("resuming", gt)
+            ) : progress === "startFailed" ? (
+              gt`Failed to start`
+            ) : progress === "rebuild" ? (
+              gt`Build failed. Rebuild this ticket.`
+            ) : progress === "revising" ? (
+              requestProgressText("revising", gt)
+            ) : progress === "blocked" ? (
+              gt`See the request for its outcome.`
             ) : building ? (
               gt`The build is still running. Check results will appear here when they are ready.`
             ) : (
@@ -720,9 +744,9 @@ export function CandidateReview({
       });
   };
   const deliveredLabel = undo?.completed
-    ? gt`Undone in your project`
+    ? requestProgressText("undone", gt)
     : run.localDelivery
-      ? gt`Added to your project`
+      ? requestProgressText("added", gt)
       : gt`Merged`;
   const addLocal = async (undoPaths?: readonly string[]) => {
     if (
@@ -921,7 +945,9 @@ export function CandidateReview({
                   : verification?.status === "blocked"
                     ? gt`Blocked`
                     : verification?.status === "pending"
-                      ? gt`Queued for verification`
+                      ? progress === "resuming"
+                        ? requestProgressText("resuming", gt)
+                        : gt`Queued for verification`
                       : verification?.status === "running"
                         ? gt`Verifying`
                         : verification?.status === "verified"
@@ -1052,8 +1078,8 @@ export function CandidateReview({
                       : job?.status !== "blocked" || canVerifyAgain
                         ? gt`Resolve the verification failure and verify again before delivery.`
                         : gt`Verification is blocked. A project manager or developer can verify this build again.`
-                    : gt`Refresh after verification finishes to review delivery.`}
-          {holdOwner}
+                    : gt`Check results will appear here automatically.`}
+          {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
       ) : null}
       {!merged && canVerifyAgain ? (

@@ -40,6 +40,8 @@ import {
   unstartedBriefChanged,
 } from "./IntakeStore.ts";
 
+// A lease older than this process may still belong to another live server. Never shorten it.
+const startedAtMs = Math.floor(performance.timeOrigin);
 const decodeProgress = Schema.decodeEffect(Schema.fromJsonString(FactoryFeatureProgress));
 const encodeIds = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
@@ -74,8 +76,14 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     SELECT name FROM sqlite_schema WHERE type='table'
       AND name IN ('factory_requests','factory_collab_shared','factory_project_memberships',
         'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
-        'factory_feature_runs','factory_restore_recovery_state')
+        'factory_feature_runs','factory_restore_recovery_state','factory_fleet_leases')
   `.pipe(Effect.mapError(storeError));
+  const previousLease = tables.some((row) => row.name === "factory_fleet_leases")
+    ? sql`EXISTS (SELECT 1 FROM factory_fleet_leases l WHERE l.request_id=c.request_id
+        AND l.project_id=w.project_id AND l.run_id=c.interpreted_run_id AND l.active=1
+        AND l.acquired_at_ms < ${startedAtMs} AND l.expires_at_ms > unixepoch('subsec')*1000
+        AND l.step_id=COALESCE(m.step_id, r.current_node_id))`
+    : sql`FALSE`;
   const hasFeatures = tables.some((row) => row.name === "factory_feature_runs");
   // Only unfinished starters reuse their key. A retry must never revive the retired parent under that key.
   const featureParent = hasFeatures
@@ -274,6 +282,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowDigest: string | null;
       workflowVersion: number | null;
       featureJson: string | null;
+      previousLease: number;
+      correction: number | null;
       waitingForTickets: number | null;
       undone: number | null;
       workerPaused: number | null;
@@ -287,7 +297,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
-      (r.run_id IS NULL AND s.status='pending' AND COALESCE(o.last_error,s.error_message)=${FEATURE_WAIT}) AS waitingForTickets,
+      ${previousLease} AS previousLease,
+      CASE WHEN json_valid(o.payload_json) THEN
+        json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
+        AND json_extract(o.payload_json,'$.reviewCorrection.version')>=2 END AS correction,
+      (COALESCE(o.last_error,s.error_message)=${FEATURE_WAIT} AND
+        (s.error_message IS NULL OR s.error_message=${FEATURE_WAIT})) AS waitingForTickets,
       ${progress} AS featureJson, c.workflow_digest AS workflowDigest,c.workflow_version AS workflowVersion,
       CASE WHEN w.source='manual' AND w.workflow_run_id IS NULL AND c.status='running'
         AND c.pending_delivery IS NULL AND c.pr_number IS NULL
@@ -483,12 +498,16 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       budgetRetryRun,
       undone,
       featureJson,
+      previousLease,
+      correction,
       waitingForTickets,
       refused,
       workflowDigest,
       workflowVersion,
       ...op
     }) {
+      if (previousLease) op.resuming = true;
+      if (correction) op.revising = true;
       if (undone === 1) op.deliveryUndone = true;
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
@@ -496,7 +515,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       if (op.feature && waitingForTickets && op.intake === "retry_pending") {
         op.intake = "claimed";
         op.startError = null;
-        op.runId = null;
+        if (!op.run || op.run === "pending") op.runId = null;
       }
       const parent =
         op.feature && op.intake === "failed" && !op.dispatchHold && !op.budgetHold

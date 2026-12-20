@@ -1,3 +1,4 @@
+import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
 import type {
@@ -24,6 +25,7 @@ export interface GrantExceptionDraft {
 }
 
 export interface VerdictSummaryTableProps {
+  readonly progress?: RequestProgress;
   readonly operation?: FactoryWorkItemOperation | undefined;
   readonly criteria: ReadonlyArray<CriterionSpec>;
   readonly verdicts: ReadonlyArray<VerdictRecord>;
@@ -129,6 +131,24 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
     verdictsByCriterion.set(record.criterionId, record);
   }
 
+  const waiting =
+    props.progress === "queued" ||
+    props.progress === "building" ||
+    props.progress === "resuming" ||
+    props.progress === "checking" ||
+    props.progress === "revising";
+  const missing = waiting
+    ? criteria.filter((criterion) => !verdictsByCriterion.has(criterion.criterionId)).length
+    : 0;
+  // Acceptance treats missing records as blocked. Only the display distinguishes pending checks.
+  const blocked = Math.max(0, accounting.blocked - missing);
+  const pendingOnly = missing > 0 && blocked === 0 && accounting.failed === 0;
+  const previous =
+    waiting &&
+    (props.progress === "revising" ||
+      props.progress === "building" ||
+      props.progress === "resuming") &&
+    (accounting.failed > 0 || blocked > 0);
   const handleSubmitWaiver = async (criterionId: CriterionId) => {
     const trimmedRationale = rationale.trim();
     if (trimmedRationale.length === 0 || !onGrantException) return;
@@ -159,45 +179,53 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
       data-testid="verdict-summary-table"
       className="space-y-3 [overflow-wrap:anywhere] rounded-lg border border-border bg-background p-3 text-xs"
     >
-      <div
-        data-testid="verdict-acceptance-banner"
-        className={`rounded-md border px-3 py-2 ${
-          acceptance.accepted
-            ? "border-success/35 bg-success/10 text-success"
-            : "border-destructive/35 bg-destructive/10 text-destructive"
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold">
-            {!acceptance.accepted
-              ? gt`Run not accepted`
-              : accounting.excepted > 0
-                ? gt`${plural(
-                    { waived: accounting.excepted },
-                    {
-                      one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
-                      other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
-                    },
-                  )}`
-                : gt`Run accepted`}
-          </span>
-          <TechnicalDetails>
-            <span className="text-2xs opacity-85">
-              {gt`Intent rev ${{ rev: acceptance.intentRevision }}`}
+      {pendingOnly ? (
+        <p
+          role="status"
+          className="text-muted-foreground"
+        >{gt`Check results will appear here automatically.`}</p>
+      ) : (
+        <div
+          data-testid="verdict-acceptance-banner"
+          className={`rounded-md border px-3 py-2 ${
+            acceptance.accepted
+              ? "border-success/35 bg-success/10 text-success"
+              : "border-destructive/35 bg-destructive/10 text-destructive"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              {previous && <>{gt`Earlier result`} · </>}
+              {!acceptance.accepted
+                ? gt`Run not accepted`
+                : accounting.excepted > 0
+                  ? gt`${plural(
+                      { waived: accounting.excepted },
+                      {
+                        one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
+                        other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
+                      },
+                    )}`
+                  : gt`Run accepted`}
             </span>
-          </TechnicalDetails>
+            <TechnicalDetails>
+              <span className="text-2xs opacity-85">
+                {gt`Intent rev ${{ rev: acceptance.intentRevision }}`}
+              </span>
+            </TechnicalDetails>
+          </div>
+          {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer">{gt`View verification details`}</summary>
+              <ul className="mt-1 list-disc space-y-0.5 ps-4 text-2xs">
+                {acceptance.blockingReasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </div>
-        {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
-          <details className="mt-1">
-            <summary className="cursor-pointer">{gt`View verification details`}</summary>
-            <ul className="mt-1 list-disc space-y-0.5 ps-4 text-2xs">
-              {acceptance.blockingReasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
-      </div>
+      )}
 
       <div
         data-testid="verdict-suite-accounting"
@@ -216,7 +244,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
           {gt`Failed: ${{ count: accounting.failed }}`}
         </span>
         <span className="rounded border border-warning/35 px-2 py-0.5 text-warning-foreground">
-          {gt`Blocked: ${{ count: accounting.blocked }}`}
+          {gt`Blocked: ${{ count: blocked }}`}
         </span>
         <span className="rounded border border-info/30 px-2 py-0.5 text-info">
           {gt`Excepted: ${{ count: accounting.excepted }}`}
@@ -232,6 +260,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
           {criteria.map((criterion) => {
             const comparison = comparisonFor(props.operation, criterion.criterionId);
             const record = verdictsByCriterion.get(criterion.criterionId);
+            const pending = waiting && !record;
             const effectiveVerdict: CriterionVerdict =
               record === undefined || !record.valid || record.invalidatedAtMs !== null
                 ? "blocked"
@@ -258,12 +287,19 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      data-testid={`verdict-badge-${criterion.criterionId}`}
-                      className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${verdictBadgeClass(effectiveVerdict)}`}
-                    >
-                      {verdictLabel(effectiveVerdict, gt)}
-                    </span>
+                    {pending ? (
+                      <span
+                        data-testid={`verdict-badge-${criterion.criterionId}`}
+                        className="text-muted-foreground"
+                      >{gt`Not checked yet`}</span>
+                    ) : (
+                      <span
+                        data-testid={`verdict-badge-${criterion.criterionId}`}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${verdictBadgeClass(effectiveVerdict)}`}
+                      >
+                        {verdictLabel(effectiveVerdict, gt)}
+                      </span>
+                    )}
                     <span className="font-medium text-foreground">{criterion.title}</span>
                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
                       {criterion.platform}
@@ -344,7 +380,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                   ) : null}
                 </div>
 
-                {effectiveVerdict === "blocked" ? (
+                {!pending && effectiveVerdict === "blocked" ? (
                   <p className="text-warning-foreground">{recovery(record, gt)}</p>
                 ) : null}
                 {record ? (

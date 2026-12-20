@@ -153,6 +153,12 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
       workflow_name,workflow_version,payload_json,status,dispatched_run_id,created_at_ms,updated_at_ms)
       VALUES ('submitted','ticket','alpha','key','build',1,'{}','dispatched','outer',1,1)`;
+    assert.isUndefined((yield* board)[0]?.revising);
+    yield* sql`UPDATE factory_intake_outbox SET payload_json='{"reviewCorrection":{"version":2}}'`;
+    assert.isTrue((yield* board)[0]?.revising);
+    yield* sql`UPDATE factory_intake_outbox SET payload_json=json_set('{}','$.reviewCorrection',json_object('version',${2}))`;
+    assert.isTrue((yield* board)[0]?.revising);
+    yield* sql`UPDATE factory_intake_outbox SET payload_json='{}'`;
     yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
       VALUES(3,'alpha','root',25)`;
     const [heldRun] = yield* inbox;

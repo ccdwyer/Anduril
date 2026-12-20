@@ -14909,5 +14909,7 @@
   "9bfb06fb47f757bb": ["e mais ", ["count"]],
   "cdca07c0e43b0083": "O Factory salvou sua nota e interrompeu a entrega desta compilação.",
   "6b341a0578e58d5a": "Voltar à lista",
-  "afb23493517ae028": "A segunda revisão não foi iniciada porque a tarefa ainda não tinha passado na verificação."
+  "afb23493517ae028": "A segunda revisão não foi iniciada porque a tarefa ainda não tinha passado na verificação.",
+  "2d8a76196f6e5ef1": "Atualizando o build conforme o comentário da revisão",
+  "a03de85e71a1e1cd": "Retomando o trabalho. Pode levar até 5 minutos."
 }

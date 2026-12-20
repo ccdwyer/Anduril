@@ -53,6 +53,7 @@ import { ProjectProductsSetup } from "./ProjectProductsSetup";
 import { WorkerCopy } from "../fleet/WorkerCopy";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
+import { TechnicalDetails } from "../TechnicalDetails";
 import { BuildsSetup } from "./BuildsSetup";
 import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
@@ -432,20 +433,20 @@ function WebVerifierSetup({
         </>
       );
     const status = {
-      disabled: gt`Ask a project owner to enable factory.verifier.web.`,
+      disabled: gt`Ask a project owner to enable the browser check.`,
       review: (
         <>
-          {gt`Ask a project owner to review and save the updated factory.verifier.web settings.`}
+          {gt`Ask a project owner to review and save the updated browser check settings.`}
           <WebReviewLink environmentId={environmentId} setup={setup} />
         </>
       ),
-      invalid: gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in factory.verifier.web.`,
+      invalid: gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in the browser check.`,
       configured: gt`Configured`,
       unavailable: gt`Could not check the web preset. Refresh or contact the server administrator.`,
     };
     return status[setup.webBuild ?? "unavailable"];
   }
-  if (!owner) return gt`Ask a project owner to configure factory.verifier.web for this project.`;
+  if (!owner) return gt`Ask a project owner to configure the browser check for this project.`;
   if (!webBuildCommand)
     return (
       <>
@@ -481,8 +482,9 @@ function WebVerifierSetup({
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <code>factory.verifier.web</code>
-      <code>{webBuildCommand}</code>
+      <TechnicalDetails>
+        <code>factory.verifier.web</code> · <code>{webBuildCommand}</code>
+      </TechnicalDetails>
       <Button
         size="xs"
         variant="outline"
@@ -1117,7 +1119,7 @@ function ProjectSetup({
     },
     {
       id: "factory-execution",
-      label: gt`Builds switched on`,
+      label: gt`Build switch`,
       why: gt`When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.`,
       ready: setup.execution,
       responsible:
@@ -1225,15 +1227,9 @@ function ProjectSetup({
         ),
       ];
   const opensForOwner = !!nextStep;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the native details once for an owner with a step to take; they may close it again. A phone keeps the one-line Next row so the Board stays on screen.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the native details once for an owner with a step to take.
   useEffect(() => {
-    if (
-      !inChat &&
-      opensForOwner &&
-      panel.current &&
-      window.matchMedia("(min-width: 640px)").matches
-    )
-      panel.current.open = true;
+    if (!inChat && opensForOwner && panel.current) panel.current.open = true;
   }, [opensForOwner, inChat]);
   const optional = [
     [gt`Pull requests (optional)`, setup.pullRequests, "ANDURIL_FACTORY_GITHUB_PR_ENABLED=1"],
@@ -1266,8 +1262,12 @@ function ProjectSetup({
   }
   if (inChat && (!projectOwner || remaining.every((item) => item.waiting))) return null;
   const checklist = (
-    <details ref={panel} className="group/setup leading-5 wrap-anywhere">
-      <summary className="cursor-pointer font-medium max-sm:truncate">
+    <details
+      ref={panel}
+      data-setup-required={remaining.length && !inChat ? "" : undefined}
+      className="group/setup leading-5 wrap-anywhere"
+    >
+      <summary className="cursor-pointer font-medium">
         {remaining.length === 0 && !startable && <>{gt`Ready to build`} · </>}
         {startable && <>{gt`Ready to start a request`} · </>}
         <span className={startable ? "font-normal text-muted-foreground" : undefined}>
@@ -1425,10 +1425,10 @@ function ProjectSetup({
   if (!inChat)
     return (
       <>
+        {checklist}
         {setup.repository && setup.localRepository && (
           <p className="text-muted-foreground">{gt`After approval, choose “Add to my project” to update this folder.`}</p>
         )}
-        {checklist}
       </>
     );
   const missing = remaining.find((item) => !item.waiting);

@@ -138,7 +138,7 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
 }
 
 function buildSetupProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
-  if (!setup.execution) return { anchor: "factory-execution", label: gt`Builds switched on` };
+  if (!setup.execution) return { anchor: "factory-execution", label: gt`Build switch` };
   if (setup.proofStorage !== "protected")
     return { anchor: "factory-proof-storage", label: gt`Storage for build results` };
   if (setup.web && !setup.webPreview)

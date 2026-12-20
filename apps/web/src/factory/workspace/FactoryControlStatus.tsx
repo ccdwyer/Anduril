@@ -53,7 +53,7 @@ export function FactoryControlStatus({
     freeze: gt`No new request or new turn can start. Open turns can finish.`,
   };
   const title = {
-    open: gt`Factory open. New requests can start.`,
+    open: gt`Factory open`,
     drain: gt`New requests paused`,
     freeze: gt`Factory frozen`,
   }[control.mode];

@@ -80,9 +80,32 @@ vi.mock("./ideationRpc", () => ({
   acceptFactoryIdeationVersion: fixture.accept,
   approveFactoryIdeationDrafts: fixture.approve,
 }));
+vi.mock(import("../org/orgRpc"), async (original) => {
+  const rpc = await original();
+  return {
+    ...rpc,
+    factoryOrgEnvironment: {
+      ...rpc.factoryOrgEnvironment,
+      getBudgetUsage: (() => "budget") as never,
+    },
+  };
+});
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (key: string) => {
     const common = { refresh: fixture.refresh, isPending: false };
+    if (key === "budget")
+      return {
+        ...common,
+        data: {
+          projectBudget: {
+            projectId: "alpha",
+            scopeKind: "project",
+            budgetId: "limit",
+            spentCostUsd: 0.00015,
+            cap: { maxCostUsd: 10 },
+          },
+        },
+      };
     if (key === "identity")
       return {
         ...common,
@@ -762,6 +785,8 @@ it("accepts and queues in one action when the PM may submit work, never before t
     await screen.getByTestId("question-input-visible-web-1").fill("Open 9 to 5");
     const send = screen.getByTestId("submit-answers-btn");
     await expect.element(send).toHaveTextContent("Accept and queue");
+    expect(screen.container.textContent).toContain("$0.00015 spent of $10.00");
+    expect(screen.container.textContent).toContain("The cost of this build isn't known yet.");
     // A refused freeze queues nothing.
     await send.click();
     await expect.element(screen.getByText(/Your wording was saved but not frozen\./)).toBeVisible();
@@ -1303,6 +1328,7 @@ it("approves the single derived ticket when the PM accepts the guided wording", 
     fixture.draft = { sessionId: "session", versionNumber: 2, drafts: [ticket] };
     await screen.rerender(slot());
     await expect.element(screen.getByTestId("approve-drafts-btn")).toBeEnabled();
+    expect(screen.container.textContent).toContain("The cost of this build isn't known yet.");
   } finally {
     fixture.draft = null;
     fixture.accept.mockReset();

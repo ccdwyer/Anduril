@@ -14932,5 +14932,7 @@
   "9bfb06fb47f757bb": ["y ", ["count"], " más"],
   "cdca07c0e43b0083": "Factory guardó tu nota y detuvo la entrega de esta compilación.",
   "6b341a0578e58d5a": "Volver a la lista",
-  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación."
+  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación.",
+  "2d8a76196f6e5ef1": "Actualizando la compilación según el comentario de la revisión",
+  "a03de85e71a1e1cd": "Retomando el trabajo. Puede tardar hasta 5 minutos."
 }

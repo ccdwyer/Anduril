@@ -264,6 +264,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   deliveryUndone: Schema.optionalKey(Schema.Literal(true)),
   execution: Schema.NullOr(Schema.String),
   verification: Schema.NullOr(Schema.String),
+  resuming: Schema.optional(Schema.Boolean),
+  revising: Schema.optional(Schema.Boolean),
   /** Why a verified build must be verified again, from the review's read-time checks. */
   reverify: Schema.optionalKey(FactoryCandidateReverifyReason),
   repositoryHold: Schema.optionalKey(Schema.Boolean),

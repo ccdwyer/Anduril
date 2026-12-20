@@ -16039,5 +16039,7 @@
   "9bfb06fb47f757bb": ["i jeszcze ", ["count"]],
   "cdca07c0e43b0083": "Factory zapisało Twoją notatkę i wstrzymało dostarczenie tej kompilacji.",
   "6b341a0578e58d5a": "Wróć do listy",
-  "afb23493517ae028": "Nie rozpoczęto drugiej recenzji, ponieważ zadanie nie przeszło jeszcze wtedy testu."
+  "afb23493517ae028": "Nie rozpoczęto drugiej recenzji, ponieważ zadanie nie przeszło jeszcze wtedy testu.",
+  "2d8a76196f6e5ef1": "Aktualizowanie kompilacji zgodnie z uwagą z przeglądu",
+  "a03de85e71a1e1cd": "Wznawianie pracy może potrwać do 5 minut."
 }

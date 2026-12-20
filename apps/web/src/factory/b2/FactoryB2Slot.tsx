@@ -1,3 +1,4 @@
+import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { RegistryContext } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -27,6 +28,8 @@ import type { PreviewRevisionContext } from "../preview/PreviewCardList";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
 
 export interface FactoryB2SlotProps {
+  readonly progress?: RequestProgress;
+  readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
   readonly activeThreadId: ThreadId;
@@ -217,6 +220,8 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
       {toggle}
       <FactoryB2Panels
         key={requestId}
+        progress={props.progress ?? null}
+        refreshProgress={props.refreshProgress}
         reviewOpen={reviewOpen}
         environmentId={environmentId}
         requestId={requestId}

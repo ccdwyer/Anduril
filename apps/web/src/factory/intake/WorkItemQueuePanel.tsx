@@ -120,13 +120,13 @@ export function verifierFix(
     case "server":
       return gt`Ask the server administrator to enable the web verifier and restart the server.`;
     case "missing":
-      return gt`Ask a project owner to configure factory.verifier.web for this project.`;
+      return gt`Ask a project owner to configure the browser check for this project.`;
     case "disabled":
-      return gt`Ask a project owner to enable factory.verifier.web.`;
+      return gt`Ask a project owner to enable the browser check.`;
     case "review":
-      return gt`Ask a project owner to review and save the updated factory.verifier.web settings.`;
+      return gt`Ask a project owner to review and save the updated browser check settings.`;
     case "invalid":
-      return gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in factory.verifier.web.`;
+      return gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in the browser check.`;
     case "unavailable":
       return gt`Could not check the web preset. Refresh or contact the server administrator.`;
   }
@@ -146,7 +146,8 @@ export function chatProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
-  return ticket?.reason === "checking" || ticket?.reason === "verified"
+  return (ticket?.reason === "checking" && !ticket.operation?.resuming) ||
+    ticket?.reason === "verified"
     ? gt`See Review build for the latest check results.`
     : runProgress(ticket, gt, name);
 }
@@ -212,7 +213,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
       return (
         <>
           {gt`Verification failed`} ·{" "}
-          {gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`}
+          {gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`}
         </>
       );
     case "stale":

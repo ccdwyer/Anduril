@@ -430,8 +430,12 @@ vi.mock(import("../../state/query"), async (original) => ({
   }) as never,
 }));
 const env = EnvironmentId.make("env:factory");
-const reviewSlot = (connection: "checking" | null = null) => (
+const reviewSlot = (
+  connection: "checking" | null = null,
+  progress: "building" | "startFailed" | null = null,
+) => (
   <FactoryB2Slot
+    progress={progress}
     environmentId={env}
     projectId={ProjectId.make("alpha")}
     requestId={FactoryRequestId.make("root")}
@@ -1431,7 +1435,7 @@ describe("Candidate review from chat", () => {
     expect(drawer).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
-  it("waits for the builder but reports a missing build after completion", async () => {
+  it("uses the running correlation when the board is unavailable and hides old evidence", async () => {
     reset();
     state.remoteStatus = "running";
     state.status = "missing";
@@ -1442,7 +1446,25 @@ describe("Candidate review from chat", () => {
     expect(screen.container.textContent).not.toMatch(
       /Candidate manifest not found|Run not accepted|Blocked/i,
     );
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+  });
+
+  it("waits for the builder but reports a missing build after completion", async () => {
+    reset();
+    state.remoteStatus = "running";
+    state.status = "missing";
+    state.unreadProof = true;
+    await using screen = await render(reviewSlot(null, "building"));
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    expect(screen.container.textContent).toContain("The build is still running");
+    expect(screen.container.textContent).not.toMatch(
+      /Candidate manifest not found|Run not accepted|Blocked/i,
+    );
+    await screen.rerender(reviewSlot(null, "startFailed"));
+    expect(screen.container.textContent).toContain("Failed to start");
+    expect(screen.container.textContent).not.toContain("The build is still running");
     state.remoteStatus = null;
+    await screen.rerender(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
     expect(screen.container.textContent).toContain("Candidate manifest not found");
