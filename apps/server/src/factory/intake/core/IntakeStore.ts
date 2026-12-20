@@ -42,6 +42,8 @@ import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
 import { deferredBuildHeld } from "../../collaboration/RequestSettled.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { readControlMode } from "../../steering/FactoryDrainControl.ts";
+import { dispatchHash } from "../../execution/DispatchIdentity.ts";
+import { MAX_PARALLEL_BUILDS } from "./IntakeOutboxWorker.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { checkoutUnavailable, repositoryChanged, repositoryDigest } from "./RepositorySetup.ts";
 import {
@@ -313,22 +315,34 @@ const validateBatchItem = (
   return null;
 };
 
+const matchesNodeAttempt = (sql: SqlClient.SqlClient) => sql`
+  x.correlation_id=c.correlation_id AND x.project_id=c.project_id AND x.request_id=c.request_id
+    AND x.node_id=r.current_node_id AND x.input_digest IS NOT NULL
+    AND x.attempt_id IN (r.run_id||':'||x.node_id, r.run_id||':'||x.node_id||':repair')`;
+
+// A schema correction runs in the original thread after its first answer settled.
+// Only the correction can still be outstanding once both attempts exist.
+const currentDispatchId = (sql: SqlClient.SqlClient) => sql`(
+  SELECT x.dispatch_id FROM factory_dispatch_outbox x WHERE ${matchesNodeAttempt(sql)}
+  ORDER BY x.attempt_id DESC LIMIT 1)`;
+
 const nodeDispatch = (
   sql: SqlClient.SqlClient,
   purpose: "budget" | "reclaim" | "retry" = "budget",
 ) => {
-  // A cap never prevents reading an existing receipt, including a failed turn. A stale
-  // claim also gets one lookup of a lost acceptance. Only live or successful turns keep retrying.
+  // A reserved correction must not hide an accepted answer from receipt readback.
+  // The dispatcher checks the cap again before launching any new turn.
+  if (purpose === "budget") {
+    return sql`EXISTS (SELECT 1 FROM factory_dispatch_outbox x
+      WHERE ${matchesNodeAttempt(sql)} AND x.turn_id IS NOT NULL)`;
+  }
+  // A stale claim gets one lookup of a lost acceptance. Only live or successful turns keep retrying.
   const eligible =
-    purpose === "budget"
-      ? sql`d.turn_id IS NOT NULL`
-      : purpose === "reclaim"
-        ? sql`d.turn_id IS NOT NULL OR (d.status='reserved' AND d.settled_at_ms IS NULL)`
-        : sql`d.turn_id IS NOT NULL AND d.status IN ('dispatched','completed')`;
+    purpose === "reclaim"
+      ? sql`d.turn_id IS NOT NULL OR (d.status='reserved' AND d.settled_at_ms IS NULL)`
+      : sql`d.turn_id IS NOT NULL AND d.status IN ('dispatched','completed')`;
   return sql`EXISTS (SELECT 1 FROM factory_dispatch_outbox d
-    WHERE d.correlation_id=c.correlation_id AND d.project_id=c.project_id AND d.request_id=c.request_id
-      AND d.node_id=r.current_node_id AND d.attempt_id=r.run_id || ':' || d.node_id
-      AND d.input_digest IS NOT NULL AND (${eligible}))`;
+    WHERE d.dispatch_id=${currentDispatchId(sql)} AND (${eligible}))`;
 };
 
 // BudgetTracker checks request limits first, both on admission and after approval.
@@ -460,11 +474,10 @@ export const unstartedBriefChanged = (sql: SqlClient.SqlClient) => sql`
   AND json_type(o.payload_json,'$.intentRevision') IS 'integer' AND ${queuedBriefChanged(sql)}`;
 
 // Intake-only stores can run without the workflow and organization migrations.
-const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
-  sql: SqlClient.SqlClient,
-  reclaim = false,
-) {
+const outboxTables = Effect.fn("IntakeStore.outboxTables")(function* (sql: SqlClient.SqlClient) {
   const [tables] = yield* sql<{
+    runs: number;
+    effects: number;
     fleet: number;
     scheduler: number;
     quarantine: number;
@@ -476,7 +489,9 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
     interpreter: number;
     dispatch: number;
   }>`
-    SELECT COUNT(*) FILTER (WHERE name IN ('factory_fleet_workers','factory_fleet_leases')) AS fleet,
+    SELECT COUNT(*) FILTER (WHERE name='orchestration_v2_projection_runs') AS runs,
+      COUNT(*) FILTER (WHERE name='orchestration_v2_effect_outbox') AS effects,
+      COUNT(*) FILTER (WHERE name IN ('factory_fleet_workers','factory_fleet_leases')) AS fleet,
       COUNT(*) FILTER (WHERE name='factory_scheduler_slots') AS scheduler,
       COUNT(*) FILTER (WHERE name='factory_ingest_quarantine') AS quarantine,
       COUNT(*) FILTER (WHERE name='factory_requests') AS coordinator,
@@ -488,6 +503,158 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
       COUNT(*) FILTER (WHERE name IN ('factory_workflow_starter_runs','factory_execution_correlations',
         'factory_interpreter_runs','factory_org_request_budgets','factory_org_project_budgets')) AS budget
     FROM sqlite_schema WHERE type='table'`;
+  return tables;
+});
+
+// Recovery ends the old run and enqueues its continuation in one commit.
+// A claim can see either side, or a later continuation after another crash.
+const turnState = Effect.fn("IntakeStore.turnState")(function* (
+  sql: SqlClient.SqlClient,
+  dispatch: {
+    dispatchId: string;
+    correlationId: string;
+    stepId: string;
+    threadId: string | null;
+    turnId: string | null;
+  },
+  hasEffects: boolean,
+) {
+  // Acceptance can precede the write of the turn ID. Use the transport's original message.
+  const message = dispatch.turnId === null ? `factory:${dispatchHash(dispatch)}` : null;
+  const thread = dispatch.threadId ?? message;
+  const match =
+    message === null
+      ? sql`run_id=${dispatch.turnId}`
+      : sql`json_extract(payload_json,'$.userMessageId')=${message}`;
+  const continuing = hasEffects
+    ? sql`EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+        WHERE e.effect_id='effect:restart-continuation:'||chain.id AND e.thread_id=${thread}
+          AND e.status IN ('pending','running'))`
+    : sql`0`;
+  // As in ProjectionStore, unary + drops TEXT affinity so both continuation index keys match.
+  const [state] = yield* sql<{ live: number | null; ended: number | null }>`
+    WITH RECURSIVE chain(id,status,held,ended) AS (
+      SELECT run_id,status,payload_json->>'queueHeld',completed_at FROM orchestration_v2_projection_runs WHERE thread_id=${thread} AND ${match}
+      UNION
+      SELECT r.run_id,r.status,r.payload_json->>'queueHeld',r.completed_at FROM chain CROSS JOIN orchestration_v2_projection_runs r
+        ON r.thread_id=${thread} AND json_valid(r.payload_json)
+        AND json_extract(r.payload_json,'$.restartContinuationOfRunId')=+chain.id
+        AND json_extract(r.payload_json,'$.userMessageId')='message:restart-continuation:'||chain.id
+    )
+    SELECT MAX(status IN ('preparing','starting','running','waiting')
+      OR (status='queued' AND held IS NOT 1) OR ${continuing}) AS live,
+      CASE WHEN MAX(status='queued')=0 THEN ROUND(unixepoch(MAX(ended),'subsec')*1000) END AS ended
+    FROM chain`;
+  return state;
+});
+
+export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
+  function* (
+    sql: SqlClient.SqlClient,
+    active: ReadonlyMap<ProjectId, WorkItemId>,
+    bootMs: number,
+    cutoff?: number,
+    installed?: Effect.Success<ReturnType<typeof outboxTables>>,
+    nowMs?: number,
+  ) {
+    const cutoffMs = cutoff ?? (yield* Clock.currentTimeMillis) - DEFAULT_STALE_CLAIM_TIMEOUT_MS;
+    const tables = installed ?? (yield* outboxTables(sql));
+    const projects = new Map(active);
+    const running = new Set(active.values());
+    const reclaimable: WorkItemId[] = [];
+    const collectable: WorkItemId[] = [];
+    const hasExecution =
+      tables?.starter && tables.execution && tables.interpreter && tables.dispatch;
+    const starter = tables?.starter
+      ? sql`LEFT JOIN factory_workflow_starter_runs s
+    ON s.workflow_name=o.workflow_name AND s.idempotency_key=o.idempotency_key AND s.project_id=o.project_id`
+      : sql``;
+    const execution = hasExecution
+      ? sql`
+    LEFT JOIN factory_execution_correlations c ON c.project_id=o.project_id AND c.outer_run_id=s.run_id
+    LEFT JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
+    LEFT JOIN factory_dispatch_outbox d ON d.dispatch_id=${currentDispatchId(sql)}`
+      : sql``;
+    const claims = yield* sql<{
+      project: ProjectId;
+      item: WorkItemId;
+      claimed: number;
+      unstarted: number;
+      dispatchId: string | null;
+      outstanding: number;
+      correlationId: string;
+      stepId: string;
+      threadId: string | null;
+      turnId: string | null;
+    }>`
+    SELECT o.project_id AS project,o.work_item_id AS item,o.claimed_at_ms AS claimed,
+      o.last_error IS NULL AND o.claimed_at_ms<${bootMs} AND o.claimed_at_ms>${cutoffMs}
+        ${tables?.starter ? sql`AND s.error_message IS NULL` : sql``} AS unstarted,
+      ${
+        hasExecution
+          ? sql`d.dispatch_id AS dispatchId,d.correlation_id AS correlationId,d.step_id AS stepId,
+        d.thread_id AS threadId,d.turn_id AS turnId,
+        d.status IN ('reserved','dispatched') AND d.settled_at_ms IS NULL AS outstanding`
+          : sql`NULL AS dispatchId`
+      }
+    FROM factory_intake_outbox o ${starter} ${execution}
+    WHERE o.status='claimed' AND o.claimed_at_ms IS NOT NULL
+      ${tables?.starter ? sql`AND (s.run_id IS NULL OR s.status='pending')` : sql``}
+      ${
+        hasExecution
+          ? sql`AND (c.status IS NULL OR c.status='running') AND (r.status IS NULL OR r.status='running')`
+          : sql``
+      }
+      AND (SELECT action FROM factory_intake_settlements WHERE outbox_id=o.outbox_id
+        ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
+    ORDER BY o.created_at_ms,o.outbox_id`;
+    // Collection can advance to a paid step. Resolve live owners first, even when
+    // a younger request started while an older result was on hold.
+    const waiting: Array<{ row: (typeof claims)[number]; ended: number | null }> = [];
+    for (const row of claims) {
+      if (active.get(row.project) === row.item) continue;
+      const { dispatchId } = row;
+      const state =
+        dispatchId !== null && tables?.runs
+          ? yield* turnState(sql, { ...row, dispatchId }, !!tables.effects)
+          : undefined;
+      if (row.outstanding && state?.live) {
+        running.add(row.item);
+        if (row.claimed <= cutoffMs && !active.has(row.project)) reclaimable.push(row.item);
+        if (!projects.has(row.project)) projects.set(row.project, row.item);
+      } else {
+        waiting.push({ row, ended: state?.ended ?? null });
+      }
+    }
+    for (const { row, ended } of waiting) {
+      if (projects.has(row.project)) continue;
+      // A fresh claim abandoned before its read has no recorded error. A failed
+      // read or an expired post-turn claim consumes that recovery priority.
+      if (ended != null && (row.claimed < ended || row.unstarted) && ended <= (nowMs ?? Infinity)) {
+        const stale = row.claimed <= cutoffMs;
+        // A message-only reservation still needs the normal lost-acceptance lookup.
+        // Give it priority at expiry without accelerating a possible launch.
+        if (row.turnId != null || stale) collectable.push(row.item);
+        if (stale) continue;
+      } else if (
+        !row.unstarted ||
+        row.turnId != null ||
+        (row.dispatchId !== null && !row.outstanding)
+      )
+        continue;
+      // A crash before launch preserves FIFO only until the original claim is eligible again.
+      projects.set(row.project, row.item);
+    }
+    return { projects, running, reclaimable, collectable };
+  },
+  Effect.mapError(mapStoreError("Read recovering builds")),
+);
+
+const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
+  sql: SqlClient.SqlClient,
+  reclaim = false,
+) {
+  const tables = yield* outboxTables(sql);
   const accepted = tables?.dispatch ? nodeDispatch(sql) : sql`0`;
   const recoverable = tables?.dispatch ? nodeDispatch(sql, reclaim ? "reclaim" : "retry") : sql`0`;
   const budgetHeld =
@@ -508,16 +675,14 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
             AND r.workflow_id=s.workflow_name AND (r.status<>'running' OR ${recoverable}))`
       : sql`0`;
   const receipt = hasStarter ? hasStartReceipt(sql, interpreted) : sql`0`;
-  // A claim older than this boot belongs to a dead process (one server per home). It is reclaimed
-  // early only once its step's receipt is settled, so the replay sends no turn.
+  // This fast path can bypass fleet capacity. A completed answer can still need a
+  // correction or advance to another step, so leave it to ordinary admission.
   const orphanedBefore = (bootMs: number) =>
     hasStarter && tables?.execution && tables.interpreter && tables.dispatch
       ? sql`(claimed_at_ms < ${bootMs} AND EXISTS (SELECT 1 FROM factory_workflow_starter_runs s
           JOIN factory_execution_correlations c ON c.project_id=s.project_id AND c.outer_run_id=s.run_id
           JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
-          JOIN factory_dispatch_outbox d ON d.correlation_id=c.correlation_id AND d.project_id=c.project_id
-            AND d.request_id=c.request_id AND d.node_id=r.current_node_id
-            AND d.attempt_id=r.run_id || ':' || d.node_id AND d.input_digest IS NOT NULL
+          JOIN factory_dispatch_outbox d ON d.dispatch_id=${currentDispatchId(sql)}
           WHERE s.workflow_name=factory_intake_outbox.workflow_name
             AND s.idempotency_key=factory_intake_outbox.idempotency_key
             AND s.project_id=factory_intake_outbox.project_id AND s.status='pending'
@@ -532,6 +697,7 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
           AND NOT ${hasStarter ? hasStartReceipt(sql, sql`1`) : sql`0`})`
     : sql`0`;
   return {
+    tables,
     budgetHeld,
     controlHeld,
     orphanedBefore,
@@ -1139,6 +1305,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             if (!ready) return [];
           }
           const {
+            tables,
             fleet,
             scheduler,
             budgetHeld,
@@ -1149,6 +1316,33 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             receipt,
             staleBrief,
           } = yield* outboxGuards(sql, true);
+          const occupancy =
+            claimOptions?.orphanedBeforeMs !== undefined
+              ? yield* readBuildOccupancy(
+                  sql,
+                  active ?? new Map(),
+                  claimOptions.orphanedBeforeMs,
+                  reclaimCutoffMs,
+                  tables,
+                  nowMs,
+                )
+              : undefined;
+          const full = (occupancy?.running.size ?? 0) >= MAX_PARALLEL_BUILDS;
+          if (full && !occupancy?.reclaimable.length) return [];
+          const freeAfterRecovery = occupancy?.projects.size
+            ? sql`project_id NOT IN (SELECT value FROM json_each(${encodeJsonValue([...occupancy.projects.keys()])}))`
+            : freeProject;
+          const reclaim = occupancy?.reclaimable.length
+            ? sql`work_item_id IN (SELECT value FROM json_each(${encodeJsonValue(occupancy.reclaimable)}))`
+            : sql`0`;
+          // Successful answers can advance the workflow or need a paid correction. Only
+          // accelerate their read when there is room to run the normal admission path.
+          const collect =
+            !full && occupancy?.collectable.length
+              ? sql`(claimed_at_ms < ${claimOptions?.reclaimBeforeMs ?? nowMs}
+                    AND work_item_id IN (SELECT value FROM json_each(${encodeJsonValue(occupancy.collectable)})))`
+              : sql`0`;
+          const eligible = full ? reclaim : sql`(${freeAfterRecovery} OR ${reclaim} OR ${collect})`;
           let atCapacity = false;
           if (active && fleet) {
             // Count starts still preparing a workspace as well as occupied slots. A placement
@@ -1158,7 +1352,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               ? sql`UNION SELECT slot_id FROM factory_scheduler_slots
               WHERE worker_id=${worker} AND pool_kind='headless' AND occupied_by_request_id IS NOT NULL`
               : sql``;
-            const [full] = yield* sql`
+            const [fleetFull] = yield* sql`
               WITH leases AS (
                 SELECT slot_id, project_id, request_id FROM factory_fleet_leases
                 WHERE worker_id=${worker} AND pool_kind='headless' AND active=1
@@ -1167,10 +1361,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               SELECT 1 FROM factory_fleet_workers WHERE worker_id=${worker} AND status='active'
                 AND headless_slots_total <= (SELECT COUNT(*) FROM (SELECT slot_id FROM leases ${placements}))
                   + (SELECT COUNT(*) FROM factory_work_items w
-                    WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...active.values()])}))
+                    WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...(occupancy?.running ?? active.values())])}))
                     AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.project_id=w.project_id AND l.request_id=w.request_id))
             `;
-            atCapacity = !!full;
+            atCapacity = !!fleetFull;
           }
           const orphaned =
             claimOptions?.orphanedBeforeMs === undefined
@@ -1196,7 +1390,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               updated_at_ms = ${nowMs}
             WHERE status = 'claimed' AND ${freeProject}
               AND claimed_at_ms IS NOT NULL
-              AND claimed_at_ms <= ${reclaimCutoffMs}
+              AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${collect})
               AND attempts >= ${maxOutboxAttempts}
           `;
 
@@ -1224,9 +1418,9 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             WHERE (
               status = 'pending'
               OR (status = 'claimed' AND claimed_at_ms IS NOT NULL
-                AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${orphaned}))
+                AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${orphaned} OR ${collect}))
             )
-              AND ${freeProject}
+              AND ${eligible}
               AND ${capacity}
               AND attempts < ${maxOutboxAttempts}
               AND ${available}
@@ -1235,7 +1429,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               AND NOT ${deferred}
               AND (SELECT action FROM factory_intake_settlements
                 WHERE outbox_id=factory_intake_outbox.outbox_id ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
-            ORDER BY last_claim ASC, created_at_ms ASC, outbox_id ASC
+            ORDER BY CASE WHEN ${collect} THEN 0 ELSE 1 END, last_claim ASC, created_at_ms ASC, outbox_id ASC
             LIMIT ${limit}
           `;
           if (candidates.length === 0) return [];
@@ -1405,7 +1599,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
           let attempts = existing.attempts;
           let setupHeld = false;
           if (!input.terminal) {
-            const { budgetHeld, controlHeld, hasStarter, receipt } = yield* outboxGuards(sql);
+            const { tables, budgetHeld, controlHeld, hasStarter, receipt } =
+              yield* outboxGuards(sql);
             const held = yield* readBuildHolds(sql, {
               visibleIds: [WorkItemId.make(existing.work_item_id)],
               reclaimCutoffMs: existing.claimed_at_ms ?? -1,
@@ -1418,7 +1613,18 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                 WHERE outbox_id=${input.outboxId}
                   AND (${controlHeld} OR ${retryableRefusal(sql)}
                     OR (attempts>=${maxOutboxAttempts} AND (${budgetHeld} OR ${receipt})))`;
-              if (paused) attempts = Math.max(0, attempts - 1);
+              // Acceptance lookup can time out before the turn ID is saved. Only a matching
+              // live projection protects that reservation on its last attempt.
+              if (
+                paused ||
+                (attempts >= maxOutboxAttempts &&
+                  tables?.runs &&
+                  (yield* readBuildOccupancy(sql, new Map(), 0, nowMs, tables)).running.has(
+                    WorkItemId.make(existing.work_item_id),
+                  ))
+              ) {
+                attempts = Math.max(0, attempts - 1);
+              }
             }
           }
           const nextStatus: IntakeOutboxStatus = setupHeld

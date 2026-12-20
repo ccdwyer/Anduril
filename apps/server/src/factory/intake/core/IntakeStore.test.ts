@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   FactoryRequestId,
   FactoryRunId,
+  WorkItemId,
   ProjectId,
   TrimmedNonEmptyString,
   formatIntakeIdempotencyKey,
@@ -13,6 +14,10 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { IntakeStorePort, type IntakeBatchItemInput } from "./IntakeStorePort.ts";
+import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
+import { FACTORY_FROZEN } from "../../steering/FactoryDrainControl.ts";
+import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
+import { checkoutUnavailable } from "./RepositorySetup.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
@@ -20,6 +25,7 @@ import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import {
   layer,
   layerWith,
+  readBuildOccupancy,
   validateN11ItemIdempotencyKey,
   type IntakeStoreOptions,
 } from "./IntakeStore.ts";
@@ -95,6 +101,70 @@ describe("C2-3 SQLite IntakeStore", () => {
     });
     assert.isNotNull(validateN11ItemIdempotencyKey(wrongTrigger));
   });
+
+  it.effect("keeps a pre-start claim first without occupying a builder", () =>
+    Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const store = yield* IntakeStorePort;
+      const enqueue = (projectId: ProjectId, nowMs: number) =>
+        store.ingestBatchAtomic({
+          projectId,
+          nowMs,
+          pluginName: "sentry",
+          items: [makeItem({ projectId, incidentKey: String(nowMs) })],
+        });
+      yield* enqueue(PROJECT_ALPHA, 1);
+      const [older] = yield* store.claimPendingOutbox({ nowMs: 2, limit: 1 });
+      yield* enqueue(PROJECT_ALPHA, 3);
+      const beta = ProjectId.make("beta");
+      yield* enqueue(beta, 4);
+      const claim = (nowMs: number) =>
+        store.claimPendingOutbox({
+          nowMs,
+          limit: 1,
+          orphanedBeforeMs: 5,
+          activeProjects: new Map(
+            ["one", "two"].map((id) => [ProjectId.make(id), WorkItemId.make(id)]),
+          ),
+        });
+      assert.strictEqual((yield* claim(6))[0]?.projectId, beta);
+      assert.isEmpty(yield* claim(7));
+      assert.strictEqual((yield* claim(60_002))[0]?.outboxId, older!.outboxId);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("releases a waiting starter and its project before the claim expires", () =>
+    Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* IntakeStorePort;
+      yield* store.ingestBatchAtomic({
+        projectId: PROJECT_ALPHA,
+        pluginName: "sentry",
+        items: [makeItem()],
+        nowMs: 1,
+      });
+      yield* store.claimPendingOutbox({ nowMs: 2, limit: 1 });
+      yield* sql`INSERT INTO factory_workflow_starter_runs
+        (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+        SELECT 'outer',workflow_name,workflow_version,idempotency_key,project_id,'pending',2 FROM factory_intake_outbox`;
+      const occupancy = readBuildOccupancy(sql, new Map(), 3, 0);
+      assert.isTrue((yield* occupancy).projects.has(PROJECT_ALPHA));
+      for (const reason of [
+        "[budget_cap_reached]",
+        LOCAL_COORDINATOR_PAUSED,
+        checkoutUnavailable,
+        FACTORY_FROZEN,
+        FEATURE_WAIT,
+      ]) {
+        yield* sql`UPDATE factory_workflow_starter_runs SET error_message=${reason}`;
+        const { projects, running } = yield* occupancy;
+        assert.strictEqual(projects.size, 0, reason);
+        assert.strictEqual(running.size, 0, reason);
+      }
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 
   it.effect.each(["a".repeat(255), "a".repeat(256), "incident\0"] as const)(
     "keeps a retry stable across identifier encoding (%#)",

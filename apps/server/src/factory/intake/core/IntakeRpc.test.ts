@@ -150,6 +150,7 @@ describe("C2-3 IntakeRpc", () => {
             rolesLayer,
             sqlite,
             Layer.succeed(IntakeOutboxWorker.IntakeOutboxWorker, {
+              startedAtMs: 100,
               activeProjects,
               drainOnce: () => Effect.die("unused"),
             }),
@@ -830,6 +831,36 @@ describe("C2-3 IntakeRpc", () => {
         assert.strictEqual(active?.spendUsd, 4.32);
         yield* sql`UPDATE factory_intake_outbox SET status='claimed',dispatched_run_id=NULL,claimed_at_ms=1,attempts=1
           WHERE work_item_id=${ticket.workItemId}`;
+        yield* sql`UPDATE factory_workflow_starter_runs SET status='pending' WHERE run_id='run-1'`;
+        yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+          template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+          current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+          SELECT 'actual-run',project_id,workflow_name,version,${"a".repeat(64)},'{}','["build"]','{}','{}','build',
+            'running','build','[]','{}',1,1,1 FROM factory_workflow_starter_runs WHERE run_id='run-1'`;
+        yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+          provider_family,model,status,project_id,request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+          VALUES('dispatch','correlation-1','build','build','actual-run:build','codex','m','dispatched',
+            ${PROJECT_ALPHA},${requestId},'digest','thread','original',1,1)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}',NULL),
+          ('resumed','thread','running','{"restartContinuationOfRunId":"original","userMessageId":"message:restart-continuation:original"}',NULL)`;
+        const wait = rpc
+          .listWorkItems({ projectId: PROJECT_ALPHA, includeOperations: true }, PM_ALICE_SESSION)
+          .pipe(
+            Effect.map(
+              (board) =>
+                board.operations?.find((op) => op.workItemId === polledItem.workItemId)?.queueWait,
+            ),
+          );
+        assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=59000 WHERE work_item_id=${ticket.workItemId}`;
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed',completed_at='1970-01-01T00:01:00.000Z' WHERE run_id='resumed'`;
+        assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=60001 WHERE work_item_id=${ticket.workItemId}`;
+        assert.isUndefined(yield* wait);
+        yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=1 WHERE work_item_id=${ticket.workItemId}`;
+        yield* sql`DELETE FROM factory_dispatch_outbox WHERE dispatch_id='dispatch'`;
+        yield* sql`DELETE FROM factory_interpreter_runs WHERE run_id='actual-run'`;
         yield* sql`UPDATE factory_workflow_starter_runs SET status='pending',error_message='[budget_cap_reached]' WHERE run_id='run-1'`;
         yield* sql`INSERT INTO factory_org_project_budgets(project_id,budget_id,scope_id,max_turns,max_cost_usd,exceeded,exceeded_reason,updated_at_ms)
           VALUES (${PROJECT_BETA},'beta-limit','beta',1,10,1,'max_turns',6)`;

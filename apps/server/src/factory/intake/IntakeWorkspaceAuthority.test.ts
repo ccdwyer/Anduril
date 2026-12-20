@@ -13,6 +13,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -222,6 +223,7 @@ it.effect(
 
 it.effect.each([
   "lost acceptance",
+  "reserved correction at cap",
   "never launched",
   "accepted",
   "failed receipt",
@@ -243,6 +245,7 @@ it.effect.each([
       nodes: workflow.nodes.slice(0, 1),
       edges: [],
     });
+    const reservedCorrection = failure === "reserved correction at cap";
     let launches = 0;
     let lookups = 0;
     let recovering = false;
@@ -256,7 +259,11 @@ it.effect.each([
     const transport = Layer.succeed(Dispatcher.AgentTurnTransportPort, {
       dispatchTurn: (request) =>
         Effect.gen(function* () {
-          if (failure === "never launched") return yield* Effect.interrupt;
+          if (
+            failure === "never launched" ||
+            (reservedCorrection && !recovering && request.threadId)
+          )
+            return yield* Effect.interrupt;
           launches++;
           if (failure === "lost acceptance") return yield* Effect.interrupt;
           yield* request.onAccepted!(turn.threadId, turn.turnId);
@@ -268,7 +275,7 @@ it.effect.each([
       findReservation: () =>
         Effect.sync(() => {
           lookups++;
-          return launches === 1 ? turn : null;
+          return !reservedCorrection && launches === 1 ? turn : null;
         }),
       // A restart marks the dead process's turn interrupted.
       readAcceptedTurn: () =>
@@ -282,7 +289,9 @@ it.effect.each([
             : turn,
         ),
     });
-    const metering = Dispatcher.layer.pipe(
+    const metering = (
+      reservedCorrection ? Dispatcher.layerWith({ now: () => 10 }) : Dispatcher.layer
+    ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           transport,
@@ -313,6 +322,9 @@ it.effect.each([
                   providerFamily: "codex",
                   model: "gpt-5-codex",
                   prompt: "build",
+                  ...(reservedCorrection
+                    ? { outputSchema: Schema.Struct({ ok: Schema.Boolean }) }
+                    : {}),
                 })
                 .pipe(
                   Effect.mapError((error) =>
@@ -353,7 +365,10 @@ it.effect.each([
         projectId,
         scopeKind: "project",
         scopeId: projectId,
-        cap: { maxCostUsd: failure === "cap raised before restart" ? 0 : 1, maxTurns: 1 },
+        cap: {
+          maxCostUsd: failure === "cap raised before restart" ? 0 : 1,
+          maxTurns: reservedCorrection ? 2 : 1,
+        },
       });
       const sql = yield* SqlClient.SqlClient;
       const worker = yield* Outbox.IntakeOutboxWorker;
@@ -372,6 +387,40 @@ it.effect.each([
         getRunNodePin: interpreter.getRunNodePin,
       });
       yield* enqueue(yield* IntakeStorePort, projectId, workflow.workflowId);
+      if (reservedCorrection) {
+        assert.strictEqual((yield* Effect.exit(worker.drainOnce({ nowMs: 2 })))._tag, "Failure");
+        assert.deepStrictEqual(
+          yield* sql`SELECT status,turn_id FROM factory_dispatch_outbox ORDER BY attempt_id`,
+          [
+            { status: "completed", turn_id: "turn" },
+            { status: "reserved", turn_id: null },
+          ],
+        );
+        // The old process died before the correction launched. A cap was reached meanwhile.
+        yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1 WHERE status='reserved'`;
+        yield* sql`UPDATE factory_workflow_starter_runs SET error_message='[budget_cap_reached]'`;
+        yield* budget.setBudgetCap({
+          projectId,
+          scopeKind: "project",
+          scopeId: projectId,
+          cap: { maxCostUsd: 1, maxTurns: 1 },
+        });
+        assert.strictEqual(
+          (yield* budget.getBudgetUsage({ projectId })).projectBudget?.exceededReason,
+          "max_turns",
+        );
+        recovering = true;
+        const result = yield* worker.drainOnce({ nowMs: 100_000 });
+        assert.strictEqual(result.claimedCount, 1);
+        assert.strictEqual(lookups, 1);
+        assert.strictEqual(result.failedCount, 1);
+        assert.include(result.failures[0]?.message ?? "", "[budget_cap_reached]");
+        assert.strictEqual(launches, 1);
+        const usage = (yield* budget.getBudgetUsage({ projectId })).projectBudget;
+        assert.strictEqual(usage?.spentTurns, 1);
+        assert.strictEqual(usage?.spentCostUsd, 0.075);
+        return;
+      }
       if (failure === "failed receipt") {
         const first = yield* worker.drainOnce({ nowMs: 2 });
         assert.include(

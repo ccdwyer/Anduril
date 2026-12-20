@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProjectId, TrimmedNonEmptyString, formatIntakeIdempotencyKey } from "@t3tools/contracts";
+import {
+  IntakeOutboxId,
+  ProjectId,
+  WorkItemId,
+  TrimmedNonEmptyString,
+  formatIntakeIdempotencyKey,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -8,6 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { dispatchHash } from "../../execution/DispatchIdentity.ts";
 import { makeInProcessWorkflowStarterLayer } from "../IntakeRuntime.ts";
 import {
   WorkflowStarterPort,
@@ -57,7 +66,317 @@ const makeItem = (incidentKey: string, observedAtMs: number, projectId = PROJECT
   observedAtMs,
 });
 
+const recoveryStore = IntakeStore.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+const seedRunningBuilds = Effect.fnUntraced(function* (
+  builds: ReadonlyArray<readonly [runId: string, projectId: string, createdAt: number]>,
+) {
+  yield* runIntakeMigrations();
+  yield* runWorkflowCompositionMigrations();
+  yield* runInterpreterMigrations();
+  yield* runFactoryExecutionMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  const store = yield* IntakeStorePort;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT,completed_at TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT)`;
+  const enqueue = (id: string, n: number) =>
+    store.ingestBatchAtomic({
+      projectId: ProjectId.make(id),
+      pluginName: "bugsnag",
+      nowMs: n,
+      items: [makeItem(String(n), n, ProjectId.make(id))],
+    });
+  for (const [runId, projectId, createdAt] of builds) {
+    yield* enqueue(projectId, createdAt);
+    const [row] = yield* store.claimPendingOutbox({ nowMs: createdAt + 1, limit: 1 });
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      SELECT ${runId},workflow_name,workflow_version,idempotency_key,project_id,'pending',claimed_at_ms
+      FROM factory_intake_outbox WHERE work_item_id=${row!.workItemId}`;
+  }
+  yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,interpreted_run_id,status,created_at_ms,updated_at_ms)
+    SELECT run_id,project_id,run_id,run_id,run_id,'running',started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+    definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+    SELECT run_id,project_id,workflow_name,version,${"a".repeat(64)},'{}','["build"]','{}','{}',run_id,'running','build','[]','{}',started_at_ms,started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
+    request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+    SELECT run_id,run_id,'build','build',run_id||':build','codex','m','dispatched',project_id,run_id,'digest',run_id,run_id,started_at_ms,started_at_ms FROM factory_workflow_starter_runs`;
+  yield* sql`INSERT INTO orchestration_v2_projection_runs SELECT turn_id,thread_id,'running','{}',NULL FROM factory_dispatch_outbox`;
+  return { sql, store, enqueue };
+});
+
 describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
+  it.effect("waits for a younger recovered build before collecting an older stale result", () =>
+    Effect.gen(function* () {
+      const { sql, store, enqueue } = yield* seedRunningBuilds([
+        ["old", "a", 1],
+        ["young", "a", 59_003],
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:00:00.100Z' WHERE run_id='old'`;
+      yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=100 WHERE dispatch_id='old'`;
+      yield* enqueue("other", 60_005);
+      const claim = (nowMs: number) =>
+        store.claimPendingOutbox({ nowMs, limit: 1, orphanedBeforeMs: 60_006 });
+      assert.strictEqual((yield* claim(60_007))[0]?.projectId, ProjectId.make("other"));
+      assert.isEmpty(yield* claim(60_008));
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:01:00.009Z' WHERE run_id='young'`;
+      assert.strictEqual((yield* claim(60_010))[0]?.createdAtMs, 1);
+    }).pipe(Effect.provide(recoveryStore)),
+  );
+
+  it.effect("restores priority after a crash between claiming and reading a finished result", () =>
+    Effect.gen(function* () {
+      const { sql, store, enqueue } = yield* seedRunningBuilds([["old", "a", 1]]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='1970-01-01T00:00:00.100Z'`;
+      yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=100`;
+      yield* enqueue("a", 3);
+      const claim = (nowMs: number, boot: number) =>
+        store.claimPendingOutbox({ nowMs, limit: 1, orphanedBeforeMs: boot });
+      const [first] = yield* claim(101, 50);
+      assert.strictEqual(first?.createdAtMs, 1);
+      const expired = yield* IntakeStore.readBuildOccupancy(sql, new Map(), 102, 101);
+      assert.isEmpty(expired.collectable, "an expired post-turn claim loses priority");
+      const [recovered] = yield* claim(103, 102);
+      assert.strictEqual(recovered?.outboxId, first!.outboxId);
+      yield* store.markOutboxFailed!({
+        outboxId: first!.outboxId,
+        expectedClaimedAtMs: 103,
+        nowMs: 104,
+        message: "Still unconfirmed.",
+      });
+      assert.strictEqual((yield* claim(106, 105))[0]?.createdAtMs, 3);
+    }).pipe(Effect.provide(recoveryStore)),
+  );
+
+  it.effect.each([
+    { turn: "original", outcome: "completed" },
+    { turn: "original", outcome: "interrupted" },
+    { turn: "original", outcome: "failed" },
+    { turn: "repair", outcome: "completed" },
+    { turn: "current process", outcome: "interrupted" },
+    { turn: "reservation", outcome: "failed" },
+    { turn: "fresh claim", outcome: "completed" },
+    { turn: "expired claim", outcome: "completed" },
+    { turn: "expired reservation", outcome: "completed" },
+  ])(
+    "shares slots through two crashes and collects the $turn turn first ($outcome)",
+    ({ turn, outcome }) => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      return Effect.gen(function* () {
+        const { sql, store, enqueue } = yield* seedRunningBuilds([
+          ["a", "a", 1],
+          ["b", "b", 1],
+          ["c", "c", 1],
+        ]);
+        const worker = yield* IntakeOutboxWorker;
+        for (let n = 3; n < 60; n++) yield* enqueue("a", n);
+        yield* enqueue("d", 60);
+        const drain = (nowMs: number) =>
+          worker.drainOnce({ nowMs, limit: 1, orphanedBeforeMs: 100 });
+        assert.strictEqual((yield* drain(101)).claimedCount, 0);
+        const occupancy = IntakeStore.readBuildOccupancy(sql, new Map(), 100, 0);
+        const message = `factory:${dispatchHash({ dispatchId: "a", correlationId: "a", stepId: "build" })}`;
+        yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',thread_id=NULL,turn_id=NULL WHERE dispatch_id='a'`;
+        assert.strictEqual((yield* occupancy).running.size, 2, "reservation alone never launched");
+        yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id=${message},payload_json=json_object('userMessageId',${message}) WHERE run_id='a'`;
+        assert.strictEqual(
+          (yield* drain(101)).claimedCount,
+          0,
+          "accepted before the turn ID was saved",
+        );
+        if (turn === "reservation") {
+          const [last] = yield* sql<{
+            outbox_id: string;
+          }>`UPDATE factory_intake_outbox SET attempts=5 WHERE project_id='a' AND status='claimed' RETURNING outbox_id`;
+          const timeout = yield* store.markOutboxFailed!({
+            outboxId: IntakeOutboxId.make(last!.outbox_id),
+            expectedClaimedAtMs: 2,
+            nowMs: 101,
+            message: "Provider acceptance lookup failed.",
+          });
+          assert.strictEqual(timeout.status, "claimed");
+          assert.strictEqual(timeout.attempts, 4);
+          assert.strictEqual((yield* drain(101)).claimedCount, 0);
+        }
+        yield* sql`UPDATE factory_dispatch_outbox SET status='dispatched',thread_id='a',turn_id='a' WHERE dispatch_id='a'`;
+        yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id='a',status='queued',payload_json='{"queueHeld":true}' WHERE run_id='a'`;
+        assert.strictEqual((yield* occupancy).running.size, 2, "handed back to the held queue");
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='running',payload_json='{}' WHERE run_id='a'`;
+        yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+          SELECT outbox_id,1,'settle','owner',101 FROM factory_intake_outbox WHERE project_id='b'`;
+        assert.isFalse((yield* occupancy).projects.has(ProjectId.make("b")));
+        yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+          SELECT outbox_id,2,'reopen','owner',101 FROM factory_intake_outbox WHERE project_id='b'`;
+        yield* sql`UPDATE factory_workflow_starter_runs SET status='cancelled' WHERE run_id='c'`;
+        assert.isFalse((yield* occupancy).projects.has(ProjectId.make("c")));
+        yield* sql`UPDATE factory_workflow_starter_runs SET status='pending' WHERE run_id='c'`;
+        if (turn === "repair") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=4,turn_id='first' WHERE dispatch_id='a'`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('first','a','completed','{}','1970-01-01T00:00:00.004Z')`;
+          yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,project_id,
+            request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+            VALUES ('correction','a','build','build','a:build:repair','codex','m','dispatched','a','a','digest','a','a',5,5)`;
+          assert.strictEqual((yield* drain(102)).claimedCount, 0);
+        }
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE status='running'`;
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox SELECT 'effect:restart-continuation:'||run_id,thread_id,'pending' FROM orchestration_v2_projection_runs`;
+        assert.strictEqual((yield* drain(102)).claimedCount, 0);
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed'`;
+        assert.strictEqual((yield* occupancy).projects.size, 0, "recovery gave up");
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET status='succeeded'`;
+        const resume = (
+          from: string,
+          to: string,
+          status: string,
+        ) => sql`INSERT INTO orchestration_v2_projection_runs
+        SELECT ${to},thread_id,${status},json_object('restartContinuationOfRunId',run_id,'userMessageId','message:restart-continuation:'||run_id),NULL
+        FROM orchestration_v2_projection_runs WHERE run_id=${from}`;
+        yield* resume("a", "a1", "cancelled");
+        yield* resume("a1", "a2", "starting");
+        yield* resume("b", "b1", "running");
+        yield* resume("c", "c1", "running");
+        assert.strictEqual((yield* drain(103)).claimedCount, 0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='a2'`;
+        if (turn === "current process") {
+          yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=101 WHERE dispatch_id='a'`;
+          yield* sql`UPDATE factory_intake_outbox SET last_error='Cancellation is unconfirmed.',claimed_at_ms=102 WHERE project_id='a' AND status='claimed'`;
+          assert.strictEqual((yield* drain(104)).claimedCount, 0);
+        }
+        const { projects } = yield* occupancy;
+        const a = ProjectId.make("a");
+        const local = new Map([[a, projects.get(a)!]]);
+        assert.strictEqual(
+          (yield* IntakeStore.readBuildOccupancy(sql, local, 100, 0)).running.size,
+          3,
+          "the worker reading a recovered receipt counts only once",
+        );
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed' WHERE run_id='c1'`;
+        local.clear();
+        local.set(ProjectId.make("other"), WorkItemId.make("live"));
+        assert.isEmpty(
+          yield* store.claimPendingOutbox({
+            nowMs: 104,
+            limit: 1,
+            activeProjects: local,
+            orphanedBeforeMs: 100,
+          }),
+          "two recovered turns plus one local start fill all places",
+        );
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='c1'`;
+        const claim = (nowMs: number) =>
+          store.claimPendingOutbox({
+            nowMs,
+            limit: 1,
+            orphanedBeforeMs: 100,
+          });
+        for (let i = 0; i < 3; i++) {
+          const [self] = yield* claim(60_202);
+          assert.strictEqual(self?.createdAtMs, 1);
+          yield* store.markOutboxFailed!({
+            outboxId: self!.outboxId,
+            expectedClaimedAtMs: 60_202,
+            nowMs: 60_203,
+            message: "No terminal receipt yet.",
+          });
+        }
+        assert.strictEqual((yield* drain(60_204)).claimedCount, 0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='b1'`;
+        assert.strictEqual((yield* drain(60_205)).dispatchedCount, 1);
+        assert.deepStrictEqual(
+          yield* sql`SELECT project_id FROM factory_intake_outbox WHERE status='dispatched'`,
+          [{ project_id: "d" }],
+        );
+        assert.strictEqual((yield* drain(60_206)).claimedCount, 0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status=${outcome},completed_at='1970-01-01T00:01:00.206Z' WHERE run_id='a2'`;
+        if (turn === "expired reservation") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',turn_id=NULL WHERE dispatch_id='a'`;
+          yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_object('userMessageId',${message}) WHERE run_id='a'`;
+        } else if (outcome === "completed") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=60207 WHERE turn_id='a'`;
+        }
+        const finished = yield* occupancy;
+        assert.strictEqual(finished.running.size, 1);
+        assert.strictEqual(finished.projects.get(a), projects.get(a));
+        assert.isEmpty(
+          yield* store.claimPendingOutbox({
+            nowMs: 60_208,
+            limit: 1,
+            orphanedBeforeMs: 100,
+            reclaimBeforeMs: 60_202,
+          }),
+          "do not collect twice in one drain",
+        );
+        assert.isEmpty(
+          yield* store.claimPendingOutbox({
+            nowMs: 60_208,
+            limit: 1,
+            orphanedBeforeMs: 100,
+            activeProjects: new Map(
+              ["one", "two"].map((id) => [ProjectId.make(id), WorkItemId.make(id)]),
+            ),
+          }),
+          "collection can advance the workflow and needs a free slot",
+        );
+        if (turn === "fresh claim" || turn === "expired claim" || turn === "expired reservation") {
+          for (const id of ["e", "f", "g"]) yield* enqueue(id, 60_207);
+          const now = turn === "fresh claim" ? 60_208 : 120_208;
+          const oneFree = (nowMs: number) =>
+            store.claimPendingOutbox({
+              nowMs,
+              limit: 1,
+              orphanedBeforeMs: 100,
+              activeProjects: local,
+            });
+          const [older] = yield* oneFree(now);
+          assert.strictEqual(older?.workItemId, projects.get(a), "collect before any new project");
+          yield* store.markOutboxFailed!({
+            outboxId: older!.outboxId,
+            expectedClaimedAtMs: now,
+            nowMs: now + 1,
+            message: "Still unconfirmed.",
+          });
+          assert.include(
+            ["e", "f", "g"],
+            (yield* oneFree(now + 60_001))[0]?.projectId,
+            "an unconfirmed read cannot jump the queue again",
+          );
+          return;
+        }
+        if (outcome === "failed") {
+          const [older] = yield* claim(60_208);
+          assert.strictEqual(older?.createdAtMs, 1);
+          yield* store.markOutboxFailed!({
+            outboxId: older!.outboxId,
+            expectedClaimedAtMs: 60_208,
+            nowMs: 60_209,
+            message: "Still unconfirmed.",
+          });
+          assert.isFalse((yield* occupancy).projects.has(a));
+        } else {
+          assert.strictEqual((yield* drain(60_208)).dispatchedCount, 1);
+          assert.deepStrictEqual(
+            yield* sql`SELECT created_at_ms FROM factory_intake_outbox WHERE project_id='a' AND status='dispatched'`,
+            [{ created_at_ms: 1 }],
+          );
+        }
+        assert.strictEqual((yield* drain(60_210)).dispatchedCount, 1);
+        assert.deepStrictEqual(
+          yield* sql`SELECT created_at_ms FROM factory_intake_outbox WHERE project_id='a' AND status='dispatched' AND created_at_ms>1`,
+          [{ created_at_ms: 3 }],
+        );
+      }).pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(IntakeStore.layer, makeFakeWorkflowStarter().layer)),
+            Layer.provideMerge(sqlite),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect(
     "keeps live projects exclusive past expiry and fills free slots past a long backlog",
     () => {
