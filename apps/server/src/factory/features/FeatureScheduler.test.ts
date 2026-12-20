@@ -3,6 +3,9 @@ import { assert, it } from "@effect/vitest";
 import { FactoryRequestId, type FactoryRunId, ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +21,8 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
+import { featureRunsToReconcile } from "./FeatureRuntime.ts";
+import { driveFeatures, FEATURE_DRIVER_INTERVAL_MS } from "./FeatureDriver.ts";
 import { featureTurnHold } from "./FeatureBudget.ts";
 import { runFactoryFeatureMigrations } from "./FeatureMigrations.ts";
 import {
@@ -294,6 +299,107 @@ it.effect("dispatches A and C at once and B only on a verified candidate of A's 
     assert.strictEqual(engine.state.runsCreated, 3);
     assert.strictEqual(engine.state.startCalls.length, 3);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("selects each notified feature once and leaves unrelated features to the sweep", () =>
+  Effect.gen(function* () {
+    const file = yield* tempDb;
+    yield* inProcess(
+      file,
+      makeEngine(),
+      makeProof(),
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const scheduler = yield* FeatureScheduler;
+        const view = yield* scheduler.plan(plan({ featureId: "one", requestId: "one" }));
+        yield* runWorkflowCompositionMigrations();
+        for (const id of ["one", "two"]) {
+          yield* sql`INSERT INTO factory_workflow_starter_runs
+          (run_id,workflow_name,version,idempotency_key,status,started_at_ms)
+          VALUES (${id},'parent',1,${id},'pending',0)`;
+          yield* sql`INSERT INTO factory_feature_runs
+          (feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected)
+          VALUES (${id},'proj-1',${id},'[]',${id},'base',3)`;
+        }
+        const ids = view.children.map((c) => c.requestId);
+        assert.deepStrictEqual(
+          (yield* featureRunsToReconcile(ids)).map((r) => r.feature_id),
+          ["one"],
+        );
+        assert.deepStrictEqual(yield* featureRunsToReconcile(["freq:unknown"]), []);
+        assert.strictEqual((yield* featureRunsToReconcile()).length, 2);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "serializes two ticket wakes with a sweep and recovers a missed verification on restart",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* tempDb;
+      const engine = makeEngine();
+      const proof = makeProof();
+      const commits = yield* Queue.unbounded<string>();
+      const finished = yield* Queue.unbounded<FeatureView>();
+      let active = 0;
+      let peak = 0;
+      const start = FeatureScheduler.use((scheduler) =>
+        Effect.forkChild(
+          driveFeatures({
+            commits: Stream.fromQueue(commits),
+            reconcile: () =>
+              Effect.gen(function* () {
+                peak = Math.max(peak, ++active);
+                const view = yield* scheduler.advance("feat-1");
+                active--;
+                yield* Queue.offer(finished, view);
+              }),
+          }),
+        ),
+      );
+      yield* inProcess(
+        file,
+        engine,
+        proof,
+        Effect.gen(function* () {
+          const scheduler = yield* FeatureScheduler;
+          yield* scheduler.plan(
+            plan({ tickets: [ticket("A"), ticket("B", ["A"]), ticket("C", ["B"])] }),
+          );
+          const driver = yield* start;
+          const a = child(yield* Queue.take(finished), "A");
+          yield* TestClock.adjust(FEATURE_DRIVER_INTERVAL_MS - 100);
+          proof.byRequest.set(a.requestId, verified(a.runId!, "aaa111"));
+          engine.hooks.onStart = () => Effect.sleep(200);
+          yield* Queue.offer(commits, a.requestId);
+          yield* Queue.offer(commits, a.requestId);
+          yield* TestClock.adjust(500);
+          const b = child(yield* Queue.take(finished), "B");
+          assert.strictEqual(b.status, "dispatched");
+          assert.strictEqual(child(yield* Queue.take(finished), "B").runId, b.runId);
+          assert.strictEqual(peak, 1);
+          assert.strictEqual(engine.state.startCalls.length, 2);
+          engine.hooks.onStart = undefined;
+          proof.byRequest.set(b.requestId, verified(b.runId!, "bbb222"));
+          yield* Queue.offer(commits, b.requestId);
+          yield* Fiber.interrupt(driver);
+          assert.strictEqual(engine.state.startCalls.length, 2);
+        }),
+      );
+      yield* inProcess(
+        file,
+        engine,
+        proof,
+        Effect.gen(function* () {
+          const driver = yield* start;
+          assert.strictEqual(child(yield* Queue.take(finished), "C").status, "dispatched");
+          yield* Fiber.interrupt(driver);
+        }),
+      );
+      assert.strictEqual(engine.state.startCalls.length, 3);
+      assert.strictEqual(engine.state.runsCreated, 3);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("rejects B alone and schedules nothing", () =>
