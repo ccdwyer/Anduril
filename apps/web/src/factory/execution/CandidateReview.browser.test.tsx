@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   approved: true,
   deliver: vi.fn(),
   addLocal: vi.fn(),
+  restart: vi.fn(),
+  moved: false,
   check: vi.fn(),
   open: vi.fn(),
   role: "owner",
@@ -100,6 +102,19 @@ vi.mock(import("../fleet/fleetRpc"), async (original) => ({
     listProjectMembers: () => "permissions",
   } as never,
 }));
+vi.mock(import("../intake/intakeRpc"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const actual = await original();
+  return {
+    ...actual,
+    factoryIntakeEnvironment: {
+      ...actual.factoryIntakeEnvironment,
+      restartWorkItem: { permissionAtom: () => allowed } as never,
+    },
+    restartIntakeWorkItem: state.restart,
+  };
+});
 vi.mock(import("./executionRpc"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const yes = Atom.make(true),
@@ -351,6 +366,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         }
                       : undefined,
                   checkoutFolder: "Storefront",
+                  movedBase: state.moved ? { workItemId: "work", title: "Blue sky" } : undefined,
                   manifest: {
                     ...(state.unnamedCandidate ? {} : { candidateId: "candidate" }),
                     attemptId: "attempt",
@@ -496,6 +512,7 @@ describe("Candidate review from chat", () => {
     state.repo = "org/demo";
     state.prHost = undefined;
     state.allowed = true;
+    state.moved = false;
     state.role = "owner";
     state.actorId = "member";
     state.canPublish = true;
@@ -752,6 +769,30 @@ describe("Candidate review from chat", () => {
         baseBranch: "main",
       }),
     );
+  });
+  it("replaces both stale add actions with one confirmed paid build", async () => {
+    reset();
+    state.repo = "";
+    state.moved = true;
+    state.restart.mockResolvedValueOnce(AsyncResult.success({ restarted: "run" }));
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    await expect.element(review.getByText(/Blue sky/)).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Add to my project");
+    const build = review.getByRole("button", { name: "Build again" });
+    await userEvent.click(build);
+    await expect.element(review.getByText(/This may incur charges/)).toBeVisible();
+    await userEvent.click(review.getByRole("button", { name: "Cancel" }));
+    expect(state.restart).not.toHaveBeenCalled();
+    await userEvent.click(build);
+    await userEvent.click(review.getByRole("button", { name: "Confirm new build" }));
+    expect(state.restart).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
+      projectId: "alpha",
+      workItemId: "work",
+      movedCandidateId: "candidate",
+    });
+    await expect.element(review.getByText(/New build queued/)).toBeVisible();
   });
   it("confirms the entire local change and files before undo", async () => {
     reset();

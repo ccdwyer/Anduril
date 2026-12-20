@@ -6061,7 +6061,7 @@ const approveRelease = Effect.fn("PublicPath.approveRelease")(function* (
     expectedBuildId: manifest.buildId,
     expectedIntentRevision: gate.intentRevision,
   };
-  return { manifest, input };
+  return { manifest, input, workItemId: accepted.workItem.workItemId };
 });
 
 const deliveredReview = Effect.fn("PublicPath.deliveredReview")(function* (
@@ -6206,13 +6206,14 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
       assert.strictEqual(decoded.state, "closed");
       assert.isFalse(decoded.approvalValid);
       assert.isTrue((yield* admin["factory.decisions.decide"](fix)).duplicate);
-      yield* Effect.flip(
+      const lost = yield* Effect.flip(
         admin["factory.decisions.decide"]({
           ...fix,
           commandId: CommandId.make("race"),
           action: "approve",
         }),
       );
+      assert.include(lost.message, "requested changes");
       yield* Effect.flip(admin["factory.execution.addLocal"](first.deliver));
       yield* Effect.flip(
         admin["factory.execution.addLocal"]({ ...first.deliver, undoPaths: ["index.html"] }),
@@ -6291,6 +6292,68 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
       assert.isTrue((yield* client["factory.decisions.decide"](fix)).duplicate);
       assert.lengthOf(server.providerReceipts(), 2);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("rebuilds a second approved local change once on the new project version", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("local-delivery", task.meta);
+    const { server, admin, pm, openChat, requestId } = context;
+    const first = yield* approveRelease(context, "Secure checkout", requestId);
+    const other = yield* openChat(ThreadId.make("second-checkout"));
+    const second = yield* approveRelease(context, "Protected checkout", other);
+    const { manifest, workItemId } = second;
+    const retry = {
+      projectId,
+      workItemId,
+      movedCandidateId: TrimmedNonEmptyString.make(manifest.candidateId),
+    };
+    yield* Effect.flip(admin["factory.intake.restartWorkItem"](retry));
+    yield* admin["factory.execution.addLocal"]({ ...first.input, baseBranch: "main" });
+    const read = admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    const before = yield* read;
+    assert.strictEqual(before.movedBase?.workItemId, workItemId, JSON.stringify(before.movedBase));
+    assert.strictEqual(before.movedBase?.title, "Add a checkout banner");
+    yield* Effect.flip(
+      admin["factory.execution.addLocal"]({ ...second.input, baseBranch: "main" }),
+    );
+    yield* Effect.flip(pm["factory.intake.restartWorkItem"](retry));
+    assert.lengthOf(server.providerReceipts(), 2);
+    const results = yield* Effect.forEach(
+      [0, 1],
+      () => Effect.result(admin["factory.intake.restartWorkItem"](retry)),
+      { concurrency: "unbounded" },
+    );
+    assert.lengthOf(
+      results.filter((r) => r._tag === "Success"),
+      1,
+      JSON.stringify(results),
+    );
+    yield* waitForCommit(server.home, "intake", workItemId);
+    const next = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: manifest.correlationId,
+    });
+    assert.strictEqual(next.manifest.baseSha, first.manifest.headSha);
+    yield* waitForCommit(server.home, "verification", next.manifest.candidateId);
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId: other });
+    assert.isTrue(
+      decisions.some((d) => d.state === "open" && d.headRevision === next.manifest.headSha),
+    );
+    assert.isTrue(
+      decisions.some((d) => d.action === "approve" && d.headRevision === manifest.headSha),
+    );
+    assert.strictEqual((yield* read).manifest.headSha, manifest.headSha);
+    const previous = yield* admin["factory.evidence.getRunReport"]({
+      requestId: other,
+      runId: FactoryRunId.make(manifest.runId),
+    });
+    assert.strictEqual(previous.accounting.passed, 1);
+    yield* Effect.flip(
+      admin["factory.execution.addLocal"]({ ...second.input, baseBranch: "main" }),
+    );
+    assert.lengthOf(server.providerReceipts(), 3);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 it.live("adds the approved local build to the project folder without a remote", ({ task }) =>

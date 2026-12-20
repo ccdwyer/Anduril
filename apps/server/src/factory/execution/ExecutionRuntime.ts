@@ -75,7 +75,7 @@ import * as FactoryTrustedScriptExecutor from "./FactoryTrustedScriptExecutor.ts
 
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 
-import { localUndoView } from "./LocalDelivery.ts";
+import { localUndoView, movedLocalBase } from "./LocalDelivery.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
@@ -442,8 +442,15 @@ export const layerWith = (
                     readChecks(sql, result.manifest.candidateId),
                     readProjectJudgment(sql, result.manifest),
                     candidateReviews(sql, result.manifest),
+                    result.checkoutFolder === undefined
+                      ? Effect.undefined
+                      : movedLocalBase(
+                          sql,
+                          result.manifest.projectId,
+                          result.manifest.candidateId,
+                        ).pipe(Effect.orElseSucceed(() => undefined)),
                   ]).pipe(
-                    Effect.map(([projectChecks, projectJudgment, reviews]) => {
+                    Effect.map(([projectChecks, projectJudgment, reviews, movedBase]) => {
                       if (
                         result.verification?.status === "project_checks_passed" &&
                         !projectJudgment?.passed
@@ -459,6 +466,7 @@ export const layerWith = (
                         };
                       return {
                         ...result,
+                        ...(movedBase ? { movedBase } : {}),
                         projectChecks,
                         ...reviews,
                         ...(projectJudgment ? { projectJudgment } : {}),

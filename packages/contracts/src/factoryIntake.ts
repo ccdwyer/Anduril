@@ -438,6 +438,7 @@ export type FactoryIntakeTriggerPollNowResult = typeof FactoryIntakeTriggerPollN
 
 /** An owner puts a build that failed to start, or whose run failed, back in the queue. */
 export const FactoryIntakeRestartWorkItemInput = Schema.Struct({
+  movedCandidateId: Schema.optionalKey(TrimmedNonEmptyString),
   feature: Schema.optionalKey(
     Schema.Struct({
       id: Schema.String,

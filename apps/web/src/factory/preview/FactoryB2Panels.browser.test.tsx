@@ -1318,6 +1318,19 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(fixture.refresh).not.toHaveBeenCalled();
       expect(approve.query()).toBeNull();
       fixture.decisions = {
+        decisions: [
+          {
+            ...initialDecisions.decisions[0],
+            state: "closed",
+            action: "approve",
+            rationale: "Earlier approval reason",
+          },
+        ],
+      };
+      await screen.rerender(panel(requestId, projectId, next));
+      await userEvent.click(screen.getByText("Earlier version, replaced"));
+      await expect.element(screen.getByText("Earlier approval reason").first()).toBeVisible();
+      fixture.decisions = {
         decisions: [{ ...initialDecisions.decisions[0], decisionId: "dec:ship", runId: next }],
       };
       await screen.rerender(panel(requestId, projectId, next));

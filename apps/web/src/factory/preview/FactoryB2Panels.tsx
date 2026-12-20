@@ -190,15 +190,25 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
   const [sentCandidate, setSentCandidate] = useState<string | null>(null);
-  const replaced = decisionsQuery.error
+  const currentGate =
+    matchesRequest && correlation.interpretedRunId
+      ? chatReleaseDecisionId(correlation.interpretedRunId)
+      : null;
+  const earlierReviews = decisionsQuery.error
     ? []
     : (decisionsQuery.data?.decisions.filter(
         (d) =>
           d.project === projectId &&
           d.requestId === requestId &&
-          d.sentBackNote &&
-          d.state === "closed",
+          d.state === "closed" &&
+          (d.sentBackNote ||
+            (currentReview &&
+              currentGate &&
+              d.action === "approve" &&
+              isChatReleaseDecisionId(d.decisionId) &&
+              d.decisionId !== currentGate)),
       ) ?? []);
+  const replaced = earlierReviews.filter((d) => d.sentBackNote);
   const sentBack =
     candidate &&
     (candidate.candidateId === sentCandidate ||
@@ -245,7 +255,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
 
   const history = useEnvironmentQuery(
-    currentReview && replaced.length > 0
+    currentReview && earlierReviews.length > 0
       ? factoryEvidenceEnvironment.listArtifacts({ environmentId, input: { requestId } })
       : null,
   );
@@ -819,7 +829,12 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       decisionsQuery.refresh();
       reportQuery.refresh();
       if (draft.action === "send_back") runs.refresh();
-      if (judgment || draft.action === "send_back") candidates.refresh();
+      if (
+        judgment ||
+        draft.action === "send_back" ||
+        (draft.action === "approve" && !correlation?.repo)
+      )
+        candidates.refresh();
     });
     if (AsyncResult.isSuccess(result)) {
       if (draft.action === "send_back" && draft.correction)
@@ -1057,7 +1072,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </div>
       ) : null}
 
-      {replaced.map((decision) => {
+      {earlierReviews.map((decision) => {
         const earlier = history.error
           ? []
           : history.data?.artifacts.filter(
@@ -1070,7 +1085,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         return (
           <details key={decision.decisionId}>
             <summary className="cursor-pointer text-muted-foreground">{gt`Earlier version, replaced`}</summary>
-            <p>{decision.sentBackNote}</p>
+            <p>{decision.sentBackNote ?? decision.rationale}</p>
             {earlier?.length ? (
               <VerificationArtifactViewer
                 artifacts={earlier}

@@ -37,7 +37,7 @@ import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
 import { ProjectCheckResults } from "./ProjectCheckResults";
 import { BugfixProofPanel } from "./BugfixProofPanel";
-import { LocalDeliveryAction, LocalUndoAction } from "./LocalDeliveryAction";
+import { LocalDeliveryAction, LocalUndoAction, RebuildLocalChange } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
 import {
   addFactoryLocal,
@@ -656,6 +656,13 @@ export function CandidateReview({
           (prNumber == null && !run.pendingDelivery))
       ? deliveryError.message
       : null;
+  const movedBase =
+    localBuild && !merged && !run.localDelivery && approval
+      ? (candidates.data?.movedBase ??
+        (shownError?.includes("The project branch changed.")
+          ? { title: null, workItemId: null }
+          : null))
+      : null;
   const technical =
     shownError &&
     deliveryError?.candidateId === candidate.candidateId &&
@@ -1200,7 +1207,7 @@ export function CandidateReview({
           persisted={runs.data?.revert ?? null}
         />
       ) : null}
-      {(!landing && shownError) || run.localDeliveryIssue ? (
+      {!movedBase && ((!landing && shownError) || run.localDeliveryIssue) ? (
         <p role="alert" className="wrap-anywhere text-destructive">
           {shownError ?? run.localDeliveryIssue}
         </p>
@@ -1224,7 +1231,18 @@ export function CandidateReview({
               onClick={publish}
             >{gt`Publish preview`}</Button>
           ) : null}
-          {localReady && run.baseBranch ? (
+          {movedBase ? (
+            <RebuildLocalChange
+              key={candidate.candidateId}
+              environmentId={environmentId}
+              projectId={projectId}
+              candidateId={candidate.candidateId}
+              workItemId={movedBase.workItemId}
+              canRestart={!!canDeliverFor("owner")}
+              title={movedBase.title}
+              refresh={refresh}
+            />
+          ) : localReady && run.baseBranch ? (
             <>
               {judgment?.confirmed && (
                 <p>
@@ -1334,6 +1352,7 @@ export function CandidateReview({
   const deliveryStep = () => {
     if (merged && !conflictingPr) return deliveredLabel;
     if (!ready) return null;
+    if (movedBase) return gt`This approval applies only to the earlier build.`;
     if (hold) return hold;
     if (localReady)
       return (

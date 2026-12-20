@@ -537,6 +537,12 @@ export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
     ),
   ),
   projectChecks: Schema.optional(Schema.Array(ProjectCheck)),
+  movedBase: Schema.optional(
+    Schema.Struct({
+      workItemId: Schema.NullOr(Schema.String),
+      title: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** A folder name, null for a closed branch, or omitted if the location is unknown. */
   checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),
   manifest: FactoryExecutionCandidateManifestView,
