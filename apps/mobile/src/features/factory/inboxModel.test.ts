@@ -1,6 +1,7 @@
 import {
   CommandId,
   SteeringDecisionId,
+  SteeringAuthorId,
   type FactoryDecisionsDecideInput,
   type FactoryIntakeListWorkItemsResult,
 } from "@t3tools/contracts";
@@ -11,6 +12,8 @@ import {
   decisionAttempt,
   reviewHeader,
   reviewChanged,
+  draftDecisionChanged,
+  reviewForActor,
   proofStatus,
   listStatus,
   submissionKey,
@@ -284,6 +287,81 @@ describe("phone inbox", () => {
       expect(lookup).toHaveBeenCalledTimes(1);
     },
   );
+  it("preserves a draft across new evidence but clears it for a new decision even without a receipt", () => {
+    const r = review();
+    const next = {
+      ...r,
+      decisions: [{ ...r.decisions[0]!, decisionId: SteeringDecisionId.make("replacement") }],
+    };
+    expect(draftDecisionChanged(r, { ...r, artifacts: { artifacts: [] } })).toBe(false);
+    expect(draftDecisionChanged(r, next)).toBe(true);
+    expect(reviewForActor(r, r.principal.actorId)).toBe(r);
+    expect(
+      reviewForActor(
+        { ...r, principal: { ...r.principal, actorId: SteeringAuthorId.make("other") } },
+        r.principal.actorId,
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps an unresolved command through unusable reads and unlocks only withdrawn choices", async () => {
+    const ticket = { id: "banner", title: "Banner", rebuilds: 1 };
+    const r = correctionReview("one", [ticket]);
+    const gate = r.decisions[0]!;
+    const actor = r.principal.actorId;
+    const cases = [
+      [
+        "blocked",
+        "send_back",
+        { ...r, decisions: [{ ...gate, sendBack: { ...gate.sendBack!, blocked: "Paused" } }] },
+      ],
+      ["ticket gone", "send_back", correctionReview("one", [{ ...ticket, id: "footer" }])],
+      ["offer missing", "send_back", { ...r, decisions: review().decisions }],
+      ["candidate changed", "send_back", correctionReview("two", [ticket])],
+      ["approval withdrawn", "approve", { ...r, artifacts: { artifacts: [] } }],
+      [
+        "stop withdrawn",
+        "reject",
+        { ...r, decisions: [{ ...gate, permittedActions: ["approve"] }] },
+      ],
+    ] as const;
+    for (const [reason, action, changed] of cases) {
+      const key = submissionKey(reason, actor, r.row);
+      await decisionAttempt()(
+        r,
+        action,
+        "My note",
+        async () => r,
+        () => CommandId.make("retry"),
+        async (input) => {
+          rememberSubmission(key, { input, local: true });
+          return false;
+        },
+      );
+      const lookup = vi.fn(async () => gate);
+      const resume = (current: Review | null) =>
+        resumeReview(key, actor, lookup, async () => current);
+      for (const unavailable of [null, { ...r, decisions: [] }]) {
+        expect(await resume(unavailable), reason).toMatchObject({
+          status: "unknown",
+          saved: { input: { action, commandId: "retry" } },
+        });
+      }
+      expect(await resume(r), reason).toMatchObject({
+        status: "ready",
+        saved: { input: { action, commandId: "retry" } },
+      });
+      expect(await resume(changed), reason).toEqual({
+        status: "changed",
+        review: changed,
+        clearNote: false,
+        draft: "My note",
+      });
+      expect(await resume(changed), reason).toEqual({ status: "ready", review: changed });
+      expect(lookup).toHaveBeenCalledTimes(4);
+    }
+  });
+
   it("rereads a changed receipt and never reports a failed read as no item", async () => {
     const r = review(),
       actor = r.principal.actorId,

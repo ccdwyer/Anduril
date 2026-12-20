@@ -22,7 +22,7 @@ import {
 } from "@t3tools/shared/factoryInbox";
 import * as Crypto from "expo-crypto";
 import { useGT } from "gt-react-native";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Image, Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -36,6 +36,8 @@ import {
   proofStatus,
   reviewHeader,
   reviewChanged,
+  draftDecisionChanged,
+  reviewForActor,
   submissionKey,
   rememberSubmission,
   resumeReview,
@@ -201,7 +203,7 @@ function Decision({
       async () => {
         const next = await read({ environmentId, item: review.row.item });
         if (next._tag !== "Success") throw new Error("Review unavailable");
-        current = next.value;
+        current = reviewForActor(next.value, review.principal.actorId);
         return active.current ? current : null;
       },
       () => CommandId.make("decide:" + Crypto.randomUUID()),
@@ -225,16 +227,16 @@ function Decision({
       ticket?.id,
     ).catch(() => "unknown");
     if (result === "ignored" || !active.current) return;
-    if (result === "changed" && actions) {
+    if (result === "changed" && actions && !previous) {
       const { decisionId } = actions.decision;
       const latest = await lookup({ environmentId, input: { decisionId } });
       if (!active.current) return;
       const decision = latest._tag === "Success" ? latest.value.decision : null;
       const elsewhere = decision?.decisionId === decisionId && answered(decision);
-      if (elsewhere) setNote("");
+      if (elsewhere || draftDecisionChanged(review, current)) setNote("");
       replace(current, elsewhere);
     }
-    if (result === "unknown") checkStatus();
+    if (result === "unknown" || (result === "changed" && previous)) checkStatus();
     setState(result === "sent" ? "sent" : result === "changed" ? "ready" : "unknown");
     refresh();
   };
@@ -519,6 +521,16 @@ export function FactoryReview({
   const [opened, setOpened] = useState(row.item);
   const retry = () => setOpened({ ...row.item });
   const key = submissionKey(environmentId, actor, header);
+  const reconcileDraft = useEffectEvent((result: Awaited<ReturnType<typeof resumeReview>>) => {
+    if (
+      ("clearNote" in result && result.clearNote) ||
+      (result.review !== undefined && draftDecisionChanged(review, result.review))
+    ) {
+      setNote("");
+    } else if ("draft" in result && result.draft !== undefined && !note) {
+      setNote(result.draft);
+    }
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconcile the previous command before reading a queue which may no longer contain it.
   useEffect(() => {
     if (!inspect || !session) return;
@@ -544,13 +556,12 @@ export function FactoryReview({
           options,
         );
         if (result._tag !== "Success") throw new Error("Review unavailable");
-        return result.value?.principal.actorId === actor ? result.value : null;
+        return reviewForActor(result.value, actor);
       },
     )
       .then((result) => {
         if (controller.signal.aborted) return;
-        if ((result.status === "changed" || result.status === "elsewhere") && result.clearNote)
-          setNote("");
+        reconcileDraft(result);
         setView((old) => {
           const changed =
             result.status === "changed" ||
@@ -569,7 +580,7 @@ export function FactoryReview({
         if (!controller.signal.aborted) setView((old) => ({ ...old, status: "failed" }));
       });
     return () => controller.abort();
-  }, [registry, environmentId, actor, key, opened, inspect, session, setNote]);
+  }, [registry, environmentId, actor, key, opened, inspect, session]);
   const open = async () => {
     if (prepared._tag !== "Some") return;
     const url = new URL("/workflows", prepared.value.httpBaseUrl);

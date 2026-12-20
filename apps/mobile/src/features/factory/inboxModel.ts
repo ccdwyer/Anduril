@@ -94,6 +94,15 @@ function isOpenDecision(d: DecisionRecordView) {
   return d.state === "open" && !d.action && !d.supersededBy;
 }
 
+export function reviewForActor(review: Review | null, actor: ProjectPrincipal["actorId"]) {
+  return review?.principal.actorId === actor ? review : null;
+}
+
+export function draftDecisionChanged(previous: Review | null | undefined, next: Review | null) {
+  const id = previous?.decisions.find(isOpenDecision)?.decisionId;
+  return !!id && next?.decisions.find(isOpenDecision)?.decisionId !== id;
+}
+
 export function reviewActions(review: Review) {
   const { row, principal, access, correlation, candidate, decisions, report, artifacts, previews } =
     review;
@@ -263,6 +272,25 @@ export function receiptStatus(
   return decision ? "changed" : "unknown";
 }
 
+function offeredCorrection(fix: DecisionRecordView["sendBack"], ticketId?: string) {
+  const ticket = reviewTicket(fix, ticketId);
+  if (!fix || fix.blocked !== null || (fix.tickets.length && !ticket)) return null;
+  return { candidateId: fix.candidateId, ...(ticket ? { ticketId: ticket.id } : {}) };
+}
+
+function stillOffered(
+  actions: NonNullable<ReturnType<typeof reviewActions>>,
+  input: FactoryDecisionsDecideInput,
+) {
+  if (input.action !== "send_back") return actions[input.action];
+  const correction = offeredCorrection(actions.sendBack, input.correction?.ticketId);
+  return (
+    !!correction &&
+    correction.candidateId === input.correction?.candidateId &&
+    correction.ticketId === input.correction.ticketId
+  );
+}
+
 export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
   let busy = false;
   let done = false;
@@ -282,13 +310,9 @@ export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
       const fresh = await read();
       const actions = fresh && reviewActions(fresh);
       if (!fresh || !actions || reviewKey(opened) !== reviewKey(fresh)) return "changed";
-      let correction: FactoryDecisionsDecideInput["correction"];
-      if (action === "send_back") {
-        const fix = actions.sendBack;
-        const ticket = reviewTicket(fix, ticketId);
-        if (!fix || fix.blocked !== null || (fix.tickets.length && !ticket)) return "changed";
-        correction = { candidateId: fix.candidateId, ...(ticket ? { ticketId: ticket.id } : {}) };
-      } else if (!actions[action]) return "changed";
+      const correction =
+        action === "send_back" ? offeredCorrection(actions.sendBack, ticketId) : undefined;
+      if (action === "send_back" ? !correction : !actions[action]) return "changed";
       const { decisionId, intentRevision, headRevision, build } = actions.decision;
       const seenBinding = { intentRevision, headRevision, build };
       if (
@@ -377,16 +401,23 @@ export async function resumeReview(
       !!receipt?.supersededBy ||
       !!review?.decisions.some((d) => isOpenDecision(d) && d.decisionId !== saved.input.decisionId);
     if (status === "sent" && !newDecision) return { status, saved } as const;
-    const gate = review && reviewActions(review)?.decision;
-    if (status !== "ready" || !gate || receiptStatus(saved.input, actor, gate) !== "ready") {
-      if (submissions.get(key) === saved) submissions.delete(key);
-      return {
-        status: status === "elsewhere" ? "elsewhere" : "changed",
-        review,
-        clearNote: newDecision || status === "elsewhere",
-      } as const;
+    if (status === "ready") {
+      const actions = review && reviewActions(review);
+      if (!actions) return { status: "unknown", saved } as const;
+      if (
+        receiptStatus(saved.input, actor, actions.decision) === "ready" &&
+        stillOffered(actions, saved.input)
+      )
+        return { status: "ready", review, saved } as const;
     }
-    return { status: "ready", review, saved } as const;
+    if (submissions.get(key) === saved) submissions.delete(key);
+    const clearNote = newDecision || status === "elsewhere";
+    return {
+      status: status === "elsewhere" ? "elsewhere" : "changed",
+      review,
+      clearNote,
+      ...(status === "ready" && !clearNote ? { draft: saved.input.rationale } : {}),
+    } as const;
   }
   return { status: "ready", review: await read() } as const;
 }
