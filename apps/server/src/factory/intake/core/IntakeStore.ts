@@ -42,6 +42,8 @@ import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
 import { deferredBuildHeld } from "../../collaboration/RequestSettled.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { readControlMode } from "../../steering/FactoryDrainControl.ts";
+import { dispatchHash } from "../../execution/DispatchIdentity.ts";
+import { MAX_PARALLEL_BUILDS } from "./IntakeOutboxWorker.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { checkoutUnavailable, repositoryChanged, repositoryDigest } from "./RepositorySetup.ts";
 import {
@@ -460,11 +462,10 @@ export const unstartedBriefChanged = (sql: SqlClient.SqlClient) => sql`
   AND json_type(o.payload_json,'$.intentRevision') IS 'integer' AND ${queuedBriefChanged(sql)}`;
 
 // Intake-only stores can run without the workflow and organization migrations.
-const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
-  sql: SqlClient.SqlClient,
-  reclaim = false,
-) {
+const outboxTables = Effect.fn("IntakeStore.outboxTables")(function* (sql: SqlClient.SqlClient) {
   const [tables] = yield* sql<{
+    runs: number;
+    effects: number;
     fleet: number;
     scheduler: number;
     quarantine: number;
@@ -476,7 +477,9 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
     interpreter: number;
     dispatch: number;
   }>`
-    SELECT COUNT(*) FILTER (WHERE name IN ('factory_fleet_workers','factory_fleet_leases')) AS fleet,
+    SELECT COUNT(*) FILTER (WHERE name='orchestration_v2_projection_runs') AS runs,
+      COUNT(*) FILTER (WHERE name='orchestration_v2_effect_outbox') AS effects,
+      COUNT(*) FILTER (WHERE name IN ('factory_fleet_workers','factory_fleet_leases')) AS fleet,
       COUNT(*) FILTER (WHERE name='factory_scheduler_slots') AS scheduler,
       COUNT(*) FILTER (WHERE name='factory_ingest_quarantine') AS quarantine,
       COUNT(*) FILTER (WHERE name='factory_requests') AS coordinator,
@@ -488,6 +491,135 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
       COUNT(*) FILTER (WHERE name IN ('factory_workflow_starter_runs','factory_execution_correlations',
         'factory_interpreter_runs','factory_org_request_budgets','factory_org_project_budgets')) AS budget
     FROM sqlite_schema WHERE type='table'`;
+  return tables;
+});
+
+// Recovery ends the old run and enqueues its continuation in one commit.
+// A claim can see either side, or a later continuation after another crash.
+const liveTurn = Effect.fn("IntakeStore.liveTurn")(function* (
+  sql: SqlClient.SqlClient,
+  dispatch: {
+    dispatchId: string;
+    correlationId: string;
+    stepId: string;
+    threadId: string | null;
+    turnId: string | null;
+  },
+  hasEffects: boolean,
+) {
+  // Acceptance can precede the write of the turn ID. Use the transport's original message.
+  const message = dispatch.turnId === null ? `factory:${dispatchHash(dispatch)}` : null;
+  const thread = dispatch.threadId ?? message;
+  const match =
+    message === null
+      ? sql`run_id=${dispatch.turnId}`
+      : sql`json_extract(payload_json,'$.userMessageId')=${message}`;
+  const continuing = hasEffects
+    ? sql`EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+        WHERE e.effect_id='effect:restart-continuation:'||chain.id AND e.thread_id=${thread}
+          AND e.status IN ('pending','running'))`
+    : sql`0`;
+  const [live] = yield* sql`
+    WITH RECURSIVE chain(id,status,held) AS (
+      SELECT run_id,status,payload_json->>'queueHeld' FROM orchestration_v2_projection_runs WHERE thread_id=${thread} AND ${match}
+      UNION
+      SELECT r.run_id,r.status,r.payload_json->>'queueHeld' FROM chain JOIN orchestration_v2_projection_runs r
+        ON r.thread_id=${thread} AND json_valid(r.payload_json)
+        AND json_extract(r.payload_json,'$.restartContinuationOfRunId')=chain.id
+        AND json_extract(r.payload_json,'$.userMessageId')='message:restart-continuation:'||chain.id
+    )
+    SELECT 1 FROM chain WHERE status IN ('preparing','starting','running','waiting')
+      OR (status='queued' AND held IS NOT 1)
+      OR ${continuing} LIMIT 1`;
+  return !!live;
+});
+
+export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
+  function* (
+    sql: SqlClient.SqlClient,
+    active: ReadonlyMap<ProjectId, WorkItemId>,
+    bootMs: number,
+    cutoff?: number,
+    installed?: Effect.Success<ReturnType<typeof outboxTables>>,
+  ) {
+    const cutoffMs = cutoff ?? (yield* Clock.currentTimeMillis) - DEFAULT_STALE_CLAIM_TIMEOUT_MS;
+    const tables = installed ?? (yield* outboxTables(sql));
+    const projects = new Map(active);
+    const running = new Set(active.values());
+    const reclaimable: WorkItemId[] = [];
+    const hasExecution =
+      tables?.starter && tables.execution && tables.interpreter && tables.dispatch;
+    const starter = tables?.starter
+      ? sql`LEFT JOIN factory_workflow_starter_runs s
+    ON s.workflow_name=o.workflow_name AND s.idempotency_key=o.idempotency_key AND s.project_id=o.project_id`
+      : sql``;
+    // Reclaim updates claimed_at_ms even when the starter only reads an outstanding receipt.
+    // The dispatch keeps its original date across those retries.
+    const execution = hasExecution
+      ? sql`
+    LEFT JOIN factory_execution_correlations c ON c.project_id=o.project_id AND c.outer_run_id=s.run_id
+    LEFT JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
+    LEFT JOIN factory_dispatch_outbox d ON d.correlation_id=c.correlation_id AND d.project_id=c.project_id
+      AND d.request_id=c.request_id AND d.node_id=r.current_node_id
+      AND d.attempt_id=r.run_id||':'||d.node_id AND d.input_digest IS NOT NULL`
+      : sql``;
+    const claims = yield* sql<{
+      project: ProjectId;
+      item: WorkItemId;
+      claimed: number;
+      unstarted: number;
+      dispatchId: string | null;
+      correlationId: string;
+      stepId: string;
+      threadId: string | null;
+      turnId: string | null;
+    }>`
+    SELECT o.project_id AS project,o.work_item_id AS item,o.claimed_at_ms AS claimed,
+      o.last_error IS NULL AND o.claimed_at_ms<${bootMs} AND o.claimed_at_ms>${cutoffMs}
+        ${tables?.starter ? sql`AND s.error_message IS NULL` : sql``} AS unstarted,
+      ${
+        hasExecution
+          ? sql`d.dispatch_id AS dispatchId,d.correlation_id AS correlationId,d.step_id AS stepId,
+        d.thread_id AS threadId,d.turn_id AS turnId`
+          : sql`NULL AS dispatchId`
+      }
+    FROM factory_intake_outbox o ${starter} ${execution}
+    WHERE o.status='claimed' AND o.claimed_at_ms IS NOT NULL
+      ${tables?.starter ? sql`AND (s.run_id IS NULL OR s.status='pending')` : sql``}
+      ${
+        hasExecution
+          ? sql`AND (c.status IS NULL OR c.status='running') AND (r.status IS NULL OR r.status='running')
+        AND (d.dispatch_id IS NULL OR (d.status IN ('reserved','dispatched') AND d.settled_at_ms IS NULL
+          AND d.created_at_ms<${bootMs}))`
+          : sql``
+      }
+      AND (SELECT action FROM factory_intake_settlements WHERE outbox_id=o.outbox_id
+        ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
+    ORDER BY o.created_at_ms,o.outbox_id`;
+    for (const row of claims) {
+      if (active.get(row.project) === row.item) continue;
+      const { dispatchId } = row;
+      if (
+        dispatchId !== null &&
+        tables?.runs &&
+        (yield* liveTurn(sql, { ...row, dispatchId }, !!tables.effects))
+      ) {
+        running.add(row.item);
+        if (row.claimed <= cutoffMs && !active.has(row.project)) reclaimable.push(row.item);
+      } else if (!row.unstarted || row.turnId != null) continue;
+      // A crash before launch preserves FIFO only until the original claim is eligible again.
+      if (!projects.has(row.project)) projects.set(row.project, row.item);
+    }
+    return { projects, running, reclaimable };
+  },
+  Effect.mapError(mapStoreError("Read recovering builds")),
+);
+
+const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
+  sql: SqlClient.SqlClient,
+  reclaim = false,
+) {
+  const tables = yield* outboxTables(sql);
   const accepted = tables?.dispatch ? nodeDispatch(sql) : sql`0`;
   const recoverable = tables?.dispatch ? nodeDispatch(sql, reclaim ? "reclaim" : "retry") : sql`0`;
   const budgetHeld =
@@ -532,6 +664,7 @@ const outboxGuards = Effect.fn("IntakeStore.outboxGuards")(function* (
           AND NOT ${hasStarter ? hasStartReceipt(sql, sql`1`) : sql`0`})`
     : sql`0`;
   return {
+    tables,
     budgetHeld,
     controlHeld,
     orphanedBefore,
@@ -1139,6 +1272,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             if (!ready) return [];
           }
           const {
+            tables,
             fleet,
             scheduler,
             budgetHeld,
@@ -1149,6 +1283,24 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             receipt,
             staleBrief,
           } = yield* outboxGuards(sql, true);
+          const occupancy =
+            claimOptions?.orphanedBeforeMs !== undefined
+              ? yield* readBuildOccupancy(
+                  sql,
+                  active ?? new Map(),
+                  claimOptions.orphanedBeforeMs,
+                  reclaimCutoffMs,
+                  tables,
+                )
+              : undefined;
+          const full = (occupancy?.running.size ?? 0) >= MAX_PARALLEL_BUILDS;
+          if (full && !occupancy?.reclaimable.length) return [];
+          const freeAfterRecovery = occupancy?.projects.size
+            ? sql`project_id NOT IN (SELECT value FROM json_each(${encodeJsonValue([...occupancy.projects.keys()])}))`
+            : freeProject;
+          const eligible = occupancy?.reclaimable.length
+            ? sql`(${full ? sql`0` : freeAfterRecovery} OR work_item_id IN (SELECT value FROM json_each(${encodeJsonValue(occupancy.reclaimable)})))`
+            : freeAfterRecovery;
           let atCapacity = false;
           if (active && fleet) {
             // Count starts still preparing a workspace as well as occupied slots. A placement
@@ -1158,7 +1310,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               ? sql`UNION SELECT slot_id FROM factory_scheduler_slots
               WHERE worker_id=${worker} AND pool_kind='headless' AND occupied_by_request_id IS NOT NULL`
               : sql``;
-            const [full] = yield* sql`
+            const [fleetFull] = yield* sql`
               WITH leases AS (
                 SELECT slot_id, project_id, request_id FROM factory_fleet_leases
                 WHERE worker_id=${worker} AND pool_kind='headless' AND active=1
@@ -1167,10 +1319,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               SELECT 1 FROM factory_fleet_workers WHERE worker_id=${worker} AND status='active'
                 AND headless_slots_total <= (SELECT COUNT(*) FROM (SELECT slot_id FROM leases ${placements}))
                   + (SELECT COUNT(*) FROM factory_work_items w
-                    WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...active.values()])}))
+                    WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...(occupancy?.running ?? active.values())])}))
                     AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.project_id=w.project_id AND l.request_id=w.request_id))
             `;
-            atCapacity = !!full;
+            atCapacity = !!fleetFull;
           }
           const orphaned =
             claimOptions?.orphanedBeforeMs === undefined
@@ -1226,7 +1378,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               OR (status = 'claimed' AND claimed_at_ms IS NOT NULL
                 AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${orphaned}))
             )
-              AND ${freeProject}
+              AND ${eligible}
               AND ${capacity}
               AND attempts < ${maxOutboxAttempts}
               AND ${available}

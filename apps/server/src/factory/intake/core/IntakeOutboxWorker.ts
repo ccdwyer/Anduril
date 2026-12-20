@@ -64,6 +64,7 @@ export interface IntakeOutboxDrainResult {
 export class IntakeOutboxWorker extends Context.Service<
   IntakeOutboxWorker,
   {
+    readonly startedAtMs: number;
     readonly activeProjects: ReadonlyMap<ProjectId, WorkItemId>;
     readonly drainOnce: (
       options?: DrainOutboxOnceOptions,
@@ -93,6 +94,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         ? Effect.sync(() => Math.trunc(options.now!()))
         : Clock.currentTimeMillis;
 
+  const startedAtMs = yield* currentTimeMs();
   const drainOnce: IntakeOutboxWorker["Service"]["drainOnce"] = Effect.fn(
     "IntakeOutboxWorker.drainOnce",
   )(function* (drainOptions) {
@@ -116,9 +118,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
             nowMs,
             activeProjects: new Map(activeProjects),
             reclaimBeforeMs: drainStartedAtMs,
-            ...(drainOptions?.orphanedBeforeMs === undefined
-              ? {}
-              : { orphanedBeforeMs: drainOptions.orphanedBeforeMs }),
+            orphanedBeforeMs: drainOptions?.orphanedBeforeMs ?? startedAtMs,
           })
           .pipe(Effect.mapError(mapStoreError));
         if (row) activeProjects.set(row.projectId, row.workItemId);
@@ -253,6 +253,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
   });
 
   return IntakeOutboxWorker.of({
+    startedAtMs,
     activeProjects,
     drainOnce,
   });
