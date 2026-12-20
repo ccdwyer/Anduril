@@ -1,3 +1,8 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { restoredFolder } from "@t3tools/shared/path";
+import { useProject } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
+import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "../../state/threadWorkspace";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   FACTORY_REPOSITORY_PLUGIN,
@@ -56,12 +61,44 @@ function repositoryFix(
 }
 
 export function RepositorySetup(props: Props) {
+  const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const recorded = restoredFolder(project?.workspaceRoot);
+  if (props.canManage && recorded) return <Reconnect {...props} folder={recorded.folder} />;
   return props.canManage ? (
     <OwnerSetup
       key={JSON.stringify([props.environmentId, props.projectId, props.actorId])}
       {...props}
     />
   ) : null;
+}
+
+function Reconnect({ environmentId, projectId, folder }: Props & { folder: string }) {
+  const gt = useGT();
+  const threads = useAtomValue(
+    environmentThreadShells.threadShellsForProjectRefsAtom([
+      scopeProjectRef(environmentId, projectId),
+    ]),
+  );
+  const canMove = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const thread = threads.find(
+    (t) =>
+      t.archivedAt === null && !t.worktreePath && t.lineage.relationshipToParent !== "subagent",
+  );
+  return (
+    <div className="space-y-2">
+      <p>{gt`Recorded folder: ${{ folder }}`}</p>
+      {thread && canMove ? (
+        <Button
+          size="compact"
+          onClick={() =>
+            openThreadWorkspaceDialog(scopeThreadRef(environmentId, thread.id), "project-directory")
+          }
+        >{gt`Change project folder`}</Button>
+      ) : (
+        <p>{gt`Open a chat for this project and try again.`}</p>
+      )}
+    </div>
+  );
 }
 
 function OwnerSetup({

@@ -1,3 +1,4 @@
+import { checkRepository } from "../factory/ops/backup/RepositoryIdentity.ts";
 import {
   CommandId,
   isListedThreadLineage,
@@ -701,6 +702,8 @@ export const make = Effect.gen(function* () {
             });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        const detail = yield* Effect.promise(() => checkRepository(previousRoot, workspaceRoot));
+        if (detail) return yield* new ProjectInvalidError({ projectId: input.projectId, detail });
       }
       const command = {
         type: "project.meta.update",

@@ -1,6 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise offline recovery against a disposable migrated SQLite home.
+import * as NodeChildProcess from "node:child_process";
+import { restoredFolder } from "@t3tools/shared/path";
+import { checkRepository } from "./RepositoryIdentity.ts";
 import * as NodeFS from "node:fs";
-
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
@@ -12,6 +15,7 @@ import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";
 import * as Meter from "../../execution/ProviderMeteredDispatcher.ts";
 import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
+import { localUndoView } from "../../execution/LocalDelivery.ts";
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import { retryCheck } from "../../verification/ProjectChecks.ts";
 import * as Option from "effect/Option";
@@ -455,7 +459,15 @@ it.effect(
  VALUES ('candidate','corr','project','request','run','step','attempt','worker','lease',1,'base','head','branch',?,'build','digest','[]','committed',1)`).run(
         old,
       );
-      db.exec("UPDATE factory_candidate_jobs SET status='verified'");
+      db.exec(`UPDATE factory_candidate_jobs SET status='verified';
+      INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,status,started_at_ms)
+        VALUES ('outer','build',1,'first','running',1);
+      INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms,pending_decision_id)
+        VALUES('run','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','first','waiting_approval','[]','{}',1,1,1,'decision');
+      INSERT INTO factory_steering_decisions(decision_id,card_json,state,opened_at) VALUES('decision','{}','open','now');
+      UPDATE factory_execution_correlations SET outer_run_id='outer',interpreted_run_id='run';
+      INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms,base_branch,base_sha,landed_base_sha,merge_commit_sha,intent_revision,local_delivery)
+        VALUES('undo','project','done','merged',1,1,'main','base','base','head',1,'{"repoPath":"old","baseBranch":"main","baseSha":"base","headSha":"head","decisionId":"old","candidateId":"old","buildId":"old","revision":1,"undo":{"baseSha":"head","headSha":"undo","completed":true}}');`);
       const backup = yield* backupHome(root);
       yield* restoreHome(backup.file, target);
       yield* recoverHome(target);
@@ -467,6 +479,15 @@ it.effect(
         const original = yield* sql`SELECT workspace_path FROM factory_candidate_manifests`;
         assert.equal(original[0]?.workspace_path, old);
         const corr = Option.getOrThrow(yield* ledger.getCorrelationById("corr"));
+        assert.equal(corr.status, "failed");
+        const [starter] =
+          yield* sql`SELECT status,error_message FROM factory_workflow_starter_runs`;
+        assert.deepEqual({ ...starter }, { status: "failed", error_message: detachedReason });
+        const [run] = yield* sql`SELECT status FROM factory_interpreter_runs`;
+        assert.equal(run?.status, "failed");
+        const undo = Option.getOrThrow(yield* ledger.getCorrelationById("undo"));
+        assert.isTrue(undo.localDelivery);
+        assert.isTrue((yield* localUndoView(sql, undo)).completed);
         assert.isNull(corr.workspacePath);
         assert.isNull(corr.repoPath);
         assert.isNull(corr.worktreeRoot);
@@ -588,5 +609,92 @@ it.effect(
       }).pipe(
         Effect.provide(Meter.layer.pipe(Layer.provideMerge(Layer.mergeAll(shared, transport)))),
       );
+    }),
+);
+
+it.effect(
+  "reconnects only the recorded repository at or beyond its base and never needs a remote for local history",
+  () =>
+    Effect.gen(function* () {
+      const { root, db, target } = yield* fixture;
+      const repo = NodePath.join(root, "Shop");
+      NodeFS.mkdirSync(repo);
+      const git = (...args: string[]) =>
+        NodeChildProcess.execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=" + NodeOS.devNull,
+            ...args,
+          ],
+          {
+            cwd: repo,
+            env: {
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: NodeOS.devNull,
+              PATH: process.env.PATH,
+            },
+          },
+        )
+          .toString()
+          .trim();
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "-m", "first");
+      git("commit", "-q", "--allow-empty", "-m", "base");
+      const base = git("rev-parse", "HEAD");
+      db.prepare(
+        "INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES('p','Shop',?,'[]','now','now')",
+      ).run(repo);
+      db.exec(
+        "INSERT INTO factory_plugins VALUES('factory.workspace.repository','1','action','[]','[]','{}',0)",
+      );
+      db.prepare(
+        "INSERT INTO factory_plugin_project_bindings(project_id,plugin_name,config_json,secret_bindings_json,updated_at_ms) VALUES('p','factory.workspace.repository',?,'{}',1)",
+      ).run(JSON.stringify({ repoPath: repo, baseBranch: "main" }));
+      const recover = Effect.fnUntraced(function* (name: string) {
+        const backup = yield* backupHome(root);
+        yield* restoreHome(backup.file, target + name);
+        yield* recoverHome(target + name);
+        const copy = new NodeSqlite.DatabaseSync(
+          NodePath.join(target + name, "userdata/statev2.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          return String(
+            copy.prepare("SELECT workspace_root FROM projection_projects").get()?.workspace_root,
+          );
+        } finally {
+          copy.close();
+        }
+      });
+      const local = yield* recover("local");
+      assert.deepEqual(restoredFolder(local), { origin: "local", folder: "Shop", base });
+      assert.isUndefined(yield* Effect.promise(() => checkRepository(local, repo)));
+      git("remote", "add", "origin", "https://example.invalid/team/shop.git");
+      const saved = yield* recover("remote");
+      git("remote", "set-url", "origin", "git@example.invalid:team/shop.git");
+      assert.isUndefined(yield* Effect.promise(() => checkRepository(saved, repo)));
+      git("checkout", "-q", "--detach", "HEAD~1");
+      assert.include(
+        yield* Effect.promise(() => checkRepository(saved, repo)) ?? "",
+        "Update this folder first",
+      );
+      assert.include(yield* Effect.promise(() => checkRepository(saved, repo)) ?? "", base);
+      const missing = yield* Effect.promise(() => checkRepository(local, repo));
+      assert.include(missing ?? "", "Shop");
+      assert.notInclude(missing ?? "", root);
+      git("checkout", "-q", "main");
+      git("remote", "set-url", "origin", "https://example.invalid/team/other.git");
+      assert.include(
+        yield* Effect.promise(() => checkRepository(saved, repo)) ?? "",
+        "different repository",
+      );
+      assert.isUndefined(yield* Effect.promise(() => checkRepository(local, repo)));
     }),
 );

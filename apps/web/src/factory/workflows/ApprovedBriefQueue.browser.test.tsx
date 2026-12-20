@@ -876,7 +876,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     ],
     [
       { intake: "retry_pending", budgetHoldScope: "member", budgetHold: "settlement_pending" },
-      "reconcile the earlier turn",
+      "Inspect run → Settle unresolved turn",
     ],
     [
       { intake: "dispatched", budgetHoldScope: "request", budgetHold: "reserved" },

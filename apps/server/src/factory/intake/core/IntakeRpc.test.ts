@@ -1918,7 +1918,22 @@ describe("C2-3 IntakeRpc", () => {
       assert.strictEqual(yield* action, "start");
       yield* sql`UPDATE factory_intake_outbox SET status='dispatched' WHERE work_item_id='wi-start'`;
       assert.strictEqual(yield* action, "run");
+      yield* sql`UPDATE factory_intake_outbox SET payload_json='{"repositoryDigest":"system:restore"}' WHERE work_item_id='wi-start'`;
+      const held = yield* restart("wi-start");
+      assert.equal(
+        held._tag === "Failure" ? held.failure.message : null,
+        "Confirm the repository and turn on builds in Project setup first.",
+      );
+      assert.equal((yield* outbox())?.status, "dispatched");
+      yield* sql`CREATE TABLE projection_projects(project_id TEXT,workspace_root TEXT,deleted_at TEXT)`;
+      yield* sql`INSERT INTO projection_projects VALUES(${PROJECT_ALPHA},'/new-shop',NULL)`;
+      yield* sql`CREATE TABLE factory_plugin_project_bindings(project_id TEXT,plugin_name TEXT,enabled INTEGER,requires_review INTEGER,config_json TEXT)`;
+      yield* sql`INSERT INTO factory_plugin_project_bindings VALUES(${PROJECT_ALPHA},'factory.workspace.repository',1,0,'{"repoPath":"/new-shop","repo":"","baseBranch":"main","worktreeRoot":"/new-builds"}')`;
+      yield* sql`INSERT OR REPLACE INTO factory_builds_switches VALUES('server',1,'owner',1),(${"project:" + PROJECT_ALPHA},1,'owner',1)`;
       const again = yield* restart("wi-start");
+      const [pin] =
+        yield* sql`SELECT json_extract(payload_json,'$.repositoryDigest') AS digest FROM factory_intake_outbox WHERE work_item_id='wi-start'`;
+      assert.match(String(pin?.digest), /^[a-f0-9]{64}$/);
       assert.deepStrictEqual(again._tag === "Success" ? again.success : again, {
         workItemId: WorkItemId.make("wi-start"),
         restarted: "run",

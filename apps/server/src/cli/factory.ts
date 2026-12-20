@@ -972,7 +972,7 @@ const recoverCommand = Command.make("recover", { baseDir: baseDirFlag }).pipe(
         Effect.mapError((error) => new ThreadUsageError({ detail: error.message })),
       );
       yield* Console.log(
-        "History is ready. Builds are off. Builds that were waiting for approval must be built again and don't show on the Board yet. Start Anduril with this home and use its new pairing link. Choose a folder for each project and sign in to your providers before switching builds on.",
+        "History is ready. Builds are off. Builds that were waiting for approval must be built again from the Board. Start Anduril with this home and use its new pairing link. Only display preferences were kept from Settings. Sign in again in Settings → Providers, reconnect services and choose each project folder before switching builds on.",
       );
     }).pipe(reportThreadErrors),
   ),

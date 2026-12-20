@@ -6,7 +6,7 @@ import {
   statusText,
 } from "@t3tools/shared/factoryInbox";
 import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
-import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
+import { restoredBuildReason, requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -78,6 +78,31 @@ function ticket(fields: Record<string, unknown>) {
   return projectTickets(parsed, projectId)[0]!;
 }
 describe("Factory ticket classification", () => {
+  it("keeps a restored approval in Review and a completed undo in history", async () => {
+    const gt = await getGT();
+    const restored = ticket({
+      run: "failed",
+      execution: "failed",
+      verification: "blocked",
+      pendingApprovals: 0,
+      restartable: "run",
+      runError: restoredBuildReason,
+    });
+    expect(restored.lane).toBe("review");
+    expect(statusText(restored, gt)).toBe("Waiting for approval");
+    expect(runProgress(restored, gt)).toBe("Waiting for approval");
+    expect(ticket({ ...restored.operation, runError: "Other failure" }).lane).toBe("blocked");
+    const undone = ticket({
+      run: "completed",
+      execution: "merged",
+      deliveryKind: "local",
+      deliveryUndone: true,
+      verification: "blocked",
+      pendingApprovals: 0,
+    });
+    expect(statusText(undone, gt)).toMatch(/^Undone/);
+  });
+
   it.each([
     ["merged", true, "added"],
     ["pr_opened", false, "pullRequest"],

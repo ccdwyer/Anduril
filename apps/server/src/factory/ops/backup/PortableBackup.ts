@@ -3,6 +3,7 @@ import {
   isExactServiceVersion,
   compareExactServiceVersions,
 } from "../../../cloud/serviceProtocol.ts";
+import { recordRepositories } from "./RepositoryIdentity.ts";
 import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { hasTable, newerLedger, supportedLedgers } from "./BackupCompatibility.ts";
 import { attachmentName, referencedAttachments } from "./BackupAttachments.ts";
@@ -115,7 +116,7 @@ function inspectDatabase(
   }
 }
 
-const decodeConfig = Schema.decodeUnknownSync(
+export const decodeConfig = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
 export const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) {
@@ -243,6 +244,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         sanitize(file);
         const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
         try {
+          if (hasTable(db, "factory_plugin_project_bindings")) recordRepositories(db, config);
           if (usesExternalQueue(db)) config.queue = "external";
           const names = referencedAttachments(db, state);
           if (names.size) NodeFS.mkdirSync(NodePath.join(dir, "attachments"), { mode: 0o700 });

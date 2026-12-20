@@ -395,7 +395,7 @@ it.effect("converts every state of every table the recovery transaction writes",
       return SQLITE_OK;
     });
     try {
-      pauseRestoredState(db, 100, "unconnected/", "new-owner");
+      pauseRestoredState(db, 100, "unconnected/", "new-owner", {});
     } finally {
       db.setAuthorizer(null);
     }

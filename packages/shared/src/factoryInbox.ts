@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { type GT as Translate } from "gt-i18n";
 import {
+  restoredApproval,
   type BoardLane,
   requestProgress,
   type RequestProgress,
@@ -534,6 +535,7 @@ export function runProgress(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  if (restoredApproval(ticket?.operation)) return gt`Waiting for approval`;
   const notice = buildNoticeText(ticket?.operation, gt);
   if (notice) return notice;
   const text = requestProgressText(
@@ -619,6 +621,7 @@ export function statusText(
   gt: Translate,
   name?: (actorId: string) => string | null | undefined,
 ) {
+  if (restoredApproval(ticket.operation)) return gt`Waiting for approval`;
   const notice = buildNoticeText(ticket?.operation, gt);
   if (notice) return notice;
   const text = requestProgressText(
