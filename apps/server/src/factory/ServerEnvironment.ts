@@ -9,11 +9,16 @@ export function serverValue(name: string): string | undefined {
   return privateValues.get(name) ?? process.env[name];
 }
 
-// Called once when the CLI commits to running the server, before its dynamic
-// import. Other CLI commands (including the service launcher) must remain able
-// to pass the original configuration to their server.
-export function isolateFactoryEnvironment(webChecks = false, android = false, ios = false) {
+// The server CLI strips secrets before resolving the home, then builds its
+// provider with the saved choices. Other commands must still pass them on.
+export function isolateFactoryEnvironment(
+  webChecks = false,
+  android = false,
+  ios = false,
+  building = false,
+) {
   const snapshot = { ...Object.fromEntries(privateValues), ...process.env };
+  if (building) snapshot.T3CODE_FACTORY ??= "1";
   // An explicit administrator policy takes precedence. Never activate dormant device runners.
   if (webChecks || android || ios) {
     snapshot.T3CODE_FACTORY ??= "1";

@@ -1,11 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  type ComputerSetupResponse,
+  ProjectId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as SqlClient from "effect/sql/SqlClient";
-import { computerCheckTargets } from "./ComputerSetupHttp.ts";
+import { ProjectRoleError } from "../factory/roles/ProjectRolePort.ts";
+import { checkServerSetup, computerCheckTargets } from "./ComputerSetupHttp.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -103,6 +108,49 @@ it.layer(
     }),
   ),
 )("ComputerSetup", (it) => {
+  it.effect(
+    "shows tools without web controls to a non-startup administrator even if roles fail",
+    () =>
+      Effect.gen(function* () {
+        const { environment } = yield* fixture;
+        const server = {
+          mode: "web",
+          webChecksSetup: {
+            enabled: false,
+            building: false,
+            managed: false,
+            read: Effect.die("unexpected settings read"),
+            save: () => Effect.die("unexpected save"),
+          },
+        } as const;
+        const session = { subject: "another-admin", scopes: AuthAdministrativeClientScopes };
+        for (const result of [
+          Effect.succeedNone,
+          Effect.fail(new ProjectRoleError({ reason: "store", message: "Role lookup failed" })),
+        ]) {
+          const reply: ComputerSetupResponse = yield* checkServerSetup(
+            { action: "check" },
+            session,
+            server,
+            () => result,
+          ).pipe(environment);
+          expect(reply.error).toBeUndefined();
+          expect(reply.tools).toBeDefined();
+          expect(reply.webChecks).toBeUndefined();
+          expect(
+            yield* checkServerSetup(
+              { action: "web-checks", enabled: true },
+              session,
+              server,
+              () => result,
+            ),
+          ).toEqual({
+            error: "denied",
+          });
+        }
+      }),
+  );
+
   it.effect("waits for web evidence before recommending a web verifier restart", () =>
     Effect.gen(function* () {
       const { project, fs, source } = yield* fixture;

@@ -1031,6 +1031,10 @@ it("requires a working web build tool before reporting project readiness", async
   state.checkComputer
     .mockResolvedValueOnce({
       ...healthy,
+      webChecks: { building: false, enabled: false, managed: false, saved: false },
+    })
+    .mockResolvedValueOnce({
+      ...healthy,
       webChecksOptIn: true,
       webChecksCommand: "anduril up --web-checks",
     })
@@ -1051,6 +1055,10 @@ it("requires a working web build tool before reporting project readiness", async
     </RegistryContext.Provider>,
   );
   const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(screen.getByText("Turn on building and web checks")).toBeVisible();
+  await expect.element(screen.getByText(/Let agents build changes on this server/)).toBeVisible();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
   await expect.element(screen.getByText("anduril up --web-checks")).toBeVisible();
   expect(ready.query()).toBeNull();
   await click("Check again");

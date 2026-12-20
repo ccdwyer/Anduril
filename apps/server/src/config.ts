@@ -101,6 +101,13 @@ export class ServerConfig extends Context.Service<
     readonly startupPresentation: StartupPresentation;
     readonly cliLauncher?: string;
     readonly webChecksCommand?: string;
+    readonly webChecksSetup?: {
+      readonly managed: boolean;
+      readonly enabled: boolean;
+      readonly building: boolean;
+      readonly read: Effect.Effect<boolean, "unavailable">;
+      readonly save: (enabled: boolean) => Effect.Effect<void, "unavailable">;
+    };
     readonly webChecksSuppressed?: boolean;
     readonly phoneChecksCommands?: { readonly android?: string; readonly ios?: string };
     readonly desktopBootstrapToken: string | undefined;
