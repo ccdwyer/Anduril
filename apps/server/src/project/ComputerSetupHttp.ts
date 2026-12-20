@@ -17,7 +17,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config.ts";
-import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
+import {
+  INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  type AuthenticatedSession,
+} from "../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
 import {
   checkProjectBuildTool,
@@ -56,6 +60,51 @@ export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function*
   return { web, disabledBy, choice };
 });
 
+export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
+  cmd: Exclude<ComputerSetupCommand, { action: "install-git" }>,
+  session: ProjectRoleSession,
+  server: Pick<ServerConfig["Service"], "mode" | "webChecksSetup"> | undefined,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+) {
+  const setup = server?.webChecksSetup;
+  const canManage =
+    setup &&
+    session.scopes.includes(AuthOrchestrationReadScope) &&
+    session.scopes.includes(AuthOrchestrationOperateScope) &&
+    session.scopes.includes(AuthFilesystemWriteScope) &&
+    session.scopes.includes(AuthTerminalOperateScope) &&
+    ((session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+      (yield* readOwnerTable()) !== "owned") ||
+      Option.getOrUndefined(
+        yield* resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none())),
+      )?.globalOperator === true);
+  if (cmd.action === "web-checks") {
+    if (!setup || !canManage) return { error: "denied" } as const;
+    if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
+    yield* setup.save(cmd.enabled);
+  }
+  const control =
+    setup && canManage
+      ? {
+          webChecks: {
+            managed: setup.managed,
+            enabled: setup.enabled,
+            building: setup.building,
+            saved: yield* setup.read,
+          },
+        }
+      : {};
+  if (cmd.projectId === undefined) {
+    const disabled = server?.mode === "web" && !setup ? yield* webVerifierDisabledBy : undefined;
+    return {
+      ...control,
+      ...(disabled ? { webVerifierDisabledBy: disabled } : {}),
+      tools: yield* checkComputerTools(),
+    };
+  }
+  return control;
+});
+
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -73,7 +122,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
     }
-    if (cmd.projectId === undefined) return { tools: yield* checkComputerTools() };
+    const control = yield* checkServerSetup(cmd, session, server, roles.resolveActor);
+    if ("error" in control || cmd.projectId === undefined) return control;
     const found = yield* projects.getById(cmd.projectId);
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;
@@ -109,6 +159,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     ).pipe(Effect.orElseSucceed(() => []));
     return {
       tools,
+      ...control,
       ...webToolStatus(problem),
       ...(web
         ? {
@@ -117,8 +168,9 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           }
         : {}),
       ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
-      ...((disabledBy === "all" && (yield* webChecksOptIn)) ||
-      (disabledBy === "web" && server?.webChecksSuppressed)
+      ...(server?.mode !== "web" &&
+      ((disabledBy === "all" && (yield* webChecksOptIn)) ||
+        (disabledBy === "web" && server?.webChecksSuppressed))
         ? {
             webChecksOptIn: true,
             ...(server?.webChecksCommand ? { webChecksCommand: server.webChecksCommand } : {}),
@@ -148,9 +200,11 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     );
     if (command.action === "check") return action;
     const key =
-      command.action === "install-git" || command.action === "install-browser"
-        ? "installer"
-        : "project:" + command.projectId;
+      command.action === "web-checks"
+        ? "web-checks"
+        : command.action === "install-git" || command.action === "install-browser"
+          ? "installer"
+          : "project:" + command.projectId;
     return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
       if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
       changing.add(key);

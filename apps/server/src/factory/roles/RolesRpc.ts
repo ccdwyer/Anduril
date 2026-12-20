@@ -295,8 +295,14 @@ const make = Effect.gen(function* () {
         .findSubmitter(input.projectId, members)
         .pipe(Effect.orElseSucceed(() => undefined));
       // Owners choose models and server administrators maintain their rates.
-      const { secondReview, defaultModel, modelChoices, defaultModelProblem, ...shared } =
-        readiness;
+      const {
+        secondReview,
+        defaultModel,
+        modelChoices,
+        defaultModelProblem,
+        webChecksOptIn,
+        ...shared
+      } = readiness;
       const phoneChecksCommands: { android?: string; ios?: string } = {};
       if (session.scopes.includes(AuthEnvironmentMaintainScope)) {
         for (const platform of ["android", "ios"] as const) {
@@ -322,8 +328,15 @@ const make = Effect.gen(function* () {
           : {}),
         readiness: {
           ...shared,
+          ...((
+            server?.mode === "web"
+              ? server.webChecksSetup && !shared.webVerifier && principal.globalOperator
+              : webChecksOptIn
+          )
+            ? { webChecksOptIn: true }
+            : {}),
           ...(Object.keys(phoneChecksCommands).length ? { phoneChecksCommands } : {}),
-          ...((shared.webChecksOptIn || server?.webChecksSuppressed) &&
+          ...((webChecksOptIn || server?.webChecksSuppressed) &&
           server?.webChecksCommand &&
           session.scopes.includes(AuthEnvironmentMaintainScope)
             ? { webChecksCommand: server.webChecksCommand, webChecksOptIn: true }
