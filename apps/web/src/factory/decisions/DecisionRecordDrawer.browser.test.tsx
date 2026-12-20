@@ -70,6 +70,46 @@ const openDecision: DecisionRecordView = {
 };
 
 describe("DecisionRecordDrawer (B2-11)", () => {
+  it("keeps an unsent note apart from the accepted reason and the next decision", async () => {
+    const onDecide = vi.fn();
+    const answered = {
+      ...openDecision,
+      state: "closed",
+      action: "approve",
+      approvalValid: true,
+      rationale: "Looks good.",
+    } as const;
+    const next = { ...openDecision, decisionId: SteeringDecisionId.make("dec:3") };
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[openDecision]} onDecide={onDecide} />,
+    );
+    await userEvent.fill(
+      screen.getByTestId("decision-rationale-input-dec:2"),
+      "Please make the heading",
+    );
+    await screen.rerender(
+      <DecisionRecordDrawer decisions={[answered, next]} onDecide={onDecide} />,
+    );
+    await expect.element(screen.getByText("Someone answered while you were writing")).toBeVisible();
+    await expect
+      .element(screen.getByTestId("decision-rationale-dec:2"))
+      .toHaveTextContent("Looks good.");
+    await expect.element(screen.getByText("Please make the heading")).toBeVisible();
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      await screen.getByRole("button", { name: "Copy" }).click();
+      expect(copy).toHaveBeenCalledExactlyOnceWith("Please make the heading");
+    } finally {
+      copy.mockRestore();
+    }
+    await screen.getByTestId("decision-toggle-dec:3").click();
+    await expect.element(screen.getByTestId("decision-rationale-input-dec:3")).toHaveValue("");
+    await screen.getByTestId("decision-toggle-dec:2").click();
+    await screen.getByRole("button", { name: "Dismiss" }).click();
+    expect(screen.container.textContent).not.toContain("Please make the heading");
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
   it("keeps Stop here available when a ticket correction is over budget", async () => {
     const onDecide = vi.fn();
     const sendBack = {
@@ -222,6 +262,21 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       rationale: "Native camera plugin requires a fresh device binary.",
       alternativesConsidered: ["Skip device testing", "Force incompatible OTA"],
     });
+    await screen.rerender(
+      <DecisionRecordDrawer
+        decisions={[
+          {
+            ...openDecision,
+            action: "approve",
+            state: "closed",
+            approvalValid: true,
+            rationale: "Native camera plugin requires a fresh device binary.",
+          },
+        ]}
+        onDecide={onDecide}
+      />,
+    );
+    expect(screen.container.textContent).not.toContain("Someone answered while you were writing");
   });
 
   it("says why approval waits until a rationale is written", async () => {

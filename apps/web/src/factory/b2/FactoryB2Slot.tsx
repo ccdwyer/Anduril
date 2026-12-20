@@ -23,7 +23,7 @@ import {
   factoryIdeationEnvironment,
   submitFactoryScreenshotAnnotations,
 } from "../ideation/ideationRpc";
-import { FactoryB2Panels } from "../preview/FactoryB2Panels";
+import { FactoryReviewPanels } from "../preview/FactoryReviewPanels";
 import type { PreviewRevisionContext } from "../preview/PreviewCardList";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
 
@@ -174,7 +174,7 @@ function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
 
 /**
  * Milestone B2 UI integration seam mounted beside `FactoryActivityPanel` in `ChatView`.
- * Stays inert on non-factory threads and mounts `<FactoryB2Panels />` plus `<AnnotateScreenshotModal />`.
+ * Stays inert on non-factory threads and mounts `<FactoryReviewPanels />` plus `<AnnotateScreenshotModal />`.
  */
 export function FactoryB2Slot(props: FactoryB2SlotProps) {
   const { environmentId, requestId, activeThreadId, projectId, composerConnection } = props;
@@ -218,7 +218,7 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
   return (
     <>
       {toggle}
-      <FactoryB2Panels
+      <FactoryReviewPanels
         key={requestId}
         progress={props.progress ?? null}
         refreshProgress={props.refreshProgress}

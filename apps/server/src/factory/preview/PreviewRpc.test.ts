@@ -272,7 +272,12 @@ it.effect(
       const ambig = yield* rpc.publish(samplePublishInput("ios_device_build"), alphaSession);
       assert.strictEqual(ambig.card.state, "submission_ambiguous");
 
-      const alphaListed = yield* rpc.listByRequest({ requestId }, alphaSession);
+      const alphaListed = yield* rpc.listByRequest({ requestId }, alphaSession, false);
+      assert.strictEqual(alphaListed.localViewer, false);
+      assert.strictEqual(
+        (yield* rpc.listByRequest({ requestId }, alphaSession, true)).localViewer,
+        true,
+      );
       assert.strictEqual(alphaListed.cards.length, 1);
 
       // Project-beta PM CANNOT reconcile project-alpha's card.

@@ -3612,7 +3612,7 @@ const layerFactoryWsRpc = (
           b2Rpc.setModelPrice(input, currentSession),
         [FACTORY_PLUGIN_WS_METHODS.setBuilds]: (input) => b2Rpc.setBuilds(input, currentSession),
         [FACTORY_PREVIEW_WS_METHODS.listByRequest]: (input) =>
-          b2Rpc.listPreviewsByRequest(input, currentSession),
+          b2Rpc.listPreviewsByRequest(input, currentSession, localViewer),
         [FACTORY_PREVIEW_WS_METHODS.openBuild]: (input) =>
           b2Rpc.openBuild(input, currentSession, localViewer),
         [FACTORY_PREVIEW_WS_METHODS.publish]: (input) =>

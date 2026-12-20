@@ -33,7 +33,7 @@ import {
 import { FactoryActivityPanel } from "../activity/FactoryActivityPanel";
 import { VerificationArtifactViewer } from "../evidence/VerificationArtifactViewer";
 import { createEvidenceQueries } from "../evidence/evidenceRpc";
-import { FactoryB2Panels } from "../preview/FactoryB2Panels";
+import { FactoryReviewPanels } from "../preview/FactoryReviewPanels";
 import { requestCost } from "./operationsModel";
 import { createRunTraceQuery } from "./runTraceRpc";
 import { UnresolvedTurns } from "./UnresolvedTurns";
@@ -605,7 +605,7 @@ function LiveRun({
         />
       )}
       {review && !readOnly ? (
-        <FactoryB2Panels
+        <FactoryReviewPanels
           environmentId={environmentId}
           projectId={trace.projectId}
           requestId={trace.requestId}

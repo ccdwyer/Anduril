@@ -1340,6 +1340,58 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await expect.element(works).toHaveAttribute("aria-pressed", "false");
     expect(fixture.openBuild).toHaveBeenCalledTimes(opens);
     const openBuild = screen.getByRole("button", { name: "Open this build" });
+    const previews = fixture.previews;
+    fixture.previews = { cards: [], localViewer: false };
+    {
+      const slot = (refresh = false) => (
+        <FactoryB2Slot
+          environmentId={EnvironmentId.make("env")}
+          requestId={requestId}
+          projectId={projectId}
+          activeThreadId={ThreadId.make(requestId)}
+          composerConnection={refresh ? "checking" : null}
+        />
+      );
+      const decision = initialDecisions.decisions[0];
+      fixture.decisions = {
+        decisions: [
+          { ...decision, sendBack: { candidateId: "candidate", tickets: [], version: 1 } },
+        ],
+      };
+      await using remote = await render(slot());
+      await remote.getByTestId("factory-review-build").click();
+      expect(remote.getByRole("button", { name: "Open this build" }).query()).toBeNull();
+      await expect.element(remote.getByText(/only opens on the server computer/)).toBeVisible();
+      await expect
+        .element(remote.getByRole("link", { name: "View recorded proof 1" }))
+        .toHaveAttribute("href", "/api/factory/evidence/capture/content");
+      expect(fixture.openBuild).toHaveBeenCalledTimes(opens);
+      await userEvent.fill(
+        remote.getByTestId(`decision-rationale-input-${decisionId}`),
+        "My unfinished note",
+      );
+      fixture.decisions = {
+        decisions: [
+          {
+            ...decision,
+            state: "closed",
+            action: "approve",
+            approvalValid: true,
+            permittedActions: [],
+            rationale: "Looks good.",
+          },
+        ],
+      };
+      await remote.rerender(slot(true));
+      expect(remote.container.textContent).toContain("Looks good.");
+      expect(remote.container.textContent).toContain("My unfinished note");
+      fixture.actorId = "another-owner";
+      await remote.rerender(slot());
+      expect(remote.container.textContent).not.toContain("My unfinished note");
+      fixture.actorId = "owner";
+      fixture.decisions = initialDecisions;
+    }
+    fixture.previews = previews;
     fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
     await userEvent.click(openBuild);
     await expect.element(screen.getByText("http://localhost:9123")).toBeVisible();
