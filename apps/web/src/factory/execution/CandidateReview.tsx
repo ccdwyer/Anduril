@@ -23,7 +23,6 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { ArrowUpIcon } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 
 import {
@@ -1384,24 +1383,7 @@ export function CandidateReview({
     if (!ready) return null;
     if (movedBase) return gt`This approval applies only to the earlier build.`;
     if (hold) return hold;
-    if (localReady)
-      return (
-        <>
-          <p>{gt`Approved. Add it to your project next.`}</p>
-          <Button
-            size="sm-multiline"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              localAction.current?.focus();
-              localAction.current?.scrollIntoView({ block: "center" });
-            }}
-          >
-            <ArrowUpIcon aria-hidden />
-            {gt`Add to my project`}
-          </Button>
-        </>
-      );
+    if (localReady) return gt`Approved. Add it to your project next.`;
     const githubAction = canPrepare
       ? needsUpdate
         ? prepareLabel
@@ -1429,7 +1411,9 @@ export function CandidateReview({
       {panel}
       {!judgment && evidence}
       {renderDrawer(
-        approval && next ? { decisionId: approval.decisionId, content: next } : undefined,
+        approval && next
+          ? { decisionId: approval.decisionId, content: next, actionRef: localAction }
+          : undefined,
       )}
     </>
   );

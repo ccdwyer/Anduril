@@ -349,6 +349,7 @@ it("places keyboard input in the brief and then the single wording question from
     await using screen = await render(plan(), { router: "/local/chat#factory-plan-change" });
     const brief = screen.getByTestId("factory-ideation-brief");
     expect(brief.query()).not.toBeNull();
+    expect(screen.container.textContent).toContain("choose “Add ticket”");
     expect(brief.element()).toHaveFocus();
     await brief.fill(fixture.brief);
     fixture.start.mockResolvedValueOnce(AsyncResult.success({}));
@@ -1979,6 +1980,8 @@ it("sends dependent tickets for review without queuing or approving them", async
     await using screen = await render(slot());
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
     await screen.getByRole("button", { name: "Add ticket" }).click();
+    expect(screen.container.textContent).toContain("Ticket 1 is your first answer.");
+    expect(screen.container.textContent).toContain("Build this ticket after");
     const second = screen.getByRole("group", { name: "Ticket 2" });
     const hint = screen.getByText("Finish the check for ticket 2.");
     await expect.element(hint).toBeVisible();

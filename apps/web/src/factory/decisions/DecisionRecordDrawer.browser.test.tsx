@@ -14,7 +14,7 @@ import { createRef } from "react";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { DecisionRecordDrawer } from "./DecisionRecordDrawer";
+import { DecisionDraftProvider, DecisionRecordDrawer } from "./DecisionRecordDrawer";
 
 const requestId = FactoryRequestId.make("req:dec-1");
 const stepId = FactoryStepId.make("step:ios");
@@ -70,6 +70,28 @@ const openDecision: DecisionRecordView = {
 };
 
 describe("DecisionRecordDrawer (B2-11)", () => {
+  it("keeps the approval destination when the review remounts", async () => {
+    const actionRef = createRef<HTMLButtonElement>();
+    await using screen = await render(
+      <DecisionDraftProvider enabled>
+        <DecisionRecordDrawer decisions={[openDecision]} onDecide={vi.fn()} />
+      </DecisionDraftProvider>,
+    );
+    await userEvent.fill(screen.getByTestId("decision-rationale-input-dec:2"), "Checked");
+    await userEvent.click(screen.getByTestId("decision-approve-button-dec:2"));
+    await screen.rerender(
+      <DecisionDraftProvider enabled>
+        <button ref={actionRef}>Add</button>
+        <DecisionRecordDrawer
+          key="reviewed"
+          decisions={[{ ...openDecision, action: "approve", state: "closed", approvalValid: true }]}
+          nextStep={{ decisionId: openDecision.decisionId, content: "Approved", actionRef }}
+        />
+      </DecisionDraftProvider>,
+    );
+    expect(actionRef.current).toHaveFocus();
+  });
+
   it("keeps an unsent note apart from the accepted reason and the next decision", async () => {
     const onDecide = vi.fn();
     const answered = {

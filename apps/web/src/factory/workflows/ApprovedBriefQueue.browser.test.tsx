@@ -315,7 +315,13 @@ it.for([
     expect(state.submit).not.toHaveBeenCalled();
     expect(actions).toBe(expected);
     expect(screen.getByTestId("queue-approved-work").query()?.textContent).toBe("Queue this work");
+    const panel = screen.getByTestId("factory-ideation-empty").element();
+    expect(panel.textContent).toContain("Choose “Queue this work” to send it for building.");
+    expect(panel.querySelector("button, summary")).toBe(
+      screen.getByTestId("queue-approved-work").element(),
+    );
     await act("queue-approved-work");
+    expect(panel.textContent).not.toContain("Choose “Queue this work”");
     await expect
       .element(screen.getByTestId("approved-work-receipt"))
       .toHaveTextContent("Queued for a build.");

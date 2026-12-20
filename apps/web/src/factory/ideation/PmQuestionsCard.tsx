@@ -771,6 +771,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
         <div className="space-y-2 border-t border-border pt-2">
           {!manual && oneStep && (
             <div className="space-y-2">
+              {multiple && (
+                <p>{gt`Ticket 1 is your first answer. Each new ticket adds another change to the same feature.`}</p>
+              )}
               {extra.map((ticket, i) => (
                 <fieldset key={ticket.id} className="space-y-1 rounded-md border p-2">
                   <legend>
@@ -786,7 +789,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                     }
                   />
                   <div className="flex flex-wrap gap-2">
-                    {gt`Waiting on`}
+                    {gt`Build this ticket after`}
                     {Array.from({ length: i + 1 }, (_, j) => String(j + 1)).map((id) => (
                       <label key={id} className="flex items-center gap-1">
                         <input
