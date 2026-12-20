@@ -171,7 +171,9 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
     .element(screen.getByText(/The workflow changed after this feature started/))
     .toBeVisible();
   await expect
-    .element(screen.getByText(/No second review was started because the ticket check did not pass/))
+    .element(
+      screen.getByText(/No second review was started because the ticket check had not passed yet/),
+    )
     .toBeVisible();
   await expect.element(screen.getByText("Checking the combined build.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Rebuild ticket" }));

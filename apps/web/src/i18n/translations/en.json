@@ -27436,7 +27436,7 @@
   "6efde225033848b8": ["Reviewed by ", ["reviewer"]],
   "e431748811d66f0f": "The second review did not finish",
   "035884d97dcf34ac": "No second review was recorded for this change.",
-  "a10e1df68a7f062a": "No second review was started because the ticket check did not pass.",
+  "afb23493517ae028": "No second review was started because the ticket check had not passed yet.",
   "40cca3237c47fa38": "This change is too large for the second review",
   "62be2daf8c01a23c": "The second review may have been charged. Its cost is still being checked.",
   "84fbf542252a3481": "A project owner settled this turn at its estimated cost.",

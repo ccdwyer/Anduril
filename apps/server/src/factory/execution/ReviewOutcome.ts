@@ -82,7 +82,7 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
 
 export const WAIT_FOR_TICKET = "Waiting for the ticket check before starting the second review.";
 export const CHECK_NOT_PASSED =
-  "No second review was started because the ticket check did not pass.";
+  "No second review was started because the ticket check had not passed yet.";
 
 export const ticketCheck = Effect.fn("ReviewOutcome.ticketCheck")(function* (
   sql: SqlClient.SqlClient,

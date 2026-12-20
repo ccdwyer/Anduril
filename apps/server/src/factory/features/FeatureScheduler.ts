@@ -1118,7 +1118,6 @@ const make = Effect.gen(function* () {
             });
             const [busy] = yield* sql`SELECT 1 FROM factory_feature_children t
               WHERE t.status='planned' AND t.start_attempted=1 AND t.project_id=${row.project_id}
-              AND coalesce(t.last_error,'') NOT LIKE ${"%" + WAIT_FOR_TICKET}
               AND (${Number(!!usage.projectBudget)} OR (${Number(!!usage.requestBudget)} AND t.feature_id=${row.feature_id})) LIMIT 1`;
             if (busy) {
               waiting.set(row.ticket_id, [{ ticketId: row.ticket_id, reason: "slot" }]);

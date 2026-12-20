@@ -27904,7 +27904,7 @@
   "6efde225033848b8": ["Revisado por ", ["reviewer"]],
   "e431748811d66f0f": "La segunda revisión no terminó",
   "035884d97dcf34ac": "No se registró una segunda revisión para este cambio.",
-  "a10e1df68a7f062a": "No se inició la segunda revisión porque el ticket no superó la comprobación.",
+  "afb23493517ae028": "No se inició la segunda revisión porque el ticket aún no había superado la comprobación.",
   "40cca3237c47fa38": "Este cambio es demasiado grande para la segunda revisión",
   "62be2daf8c01a23c": "Es posible que se haya cobrado la segunda revisión. Se está comprobando el coste.",
   "84fbf542252a3481": "Un propietario del proyecto liquidó este turno por su coste estimado.",

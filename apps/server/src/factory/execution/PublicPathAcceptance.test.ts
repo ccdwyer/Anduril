@@ -889,6 +889,8 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   milestone:
     | "pinnedChat"
     | "reviewHold"
+    | "checkRetried"
+    | "secondTurn"
     | "skippedTickets"
     | "legacyTickets"
     | "reviewedTickets"
@@ -916,6 +918,11 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     {
       pinnedChat: "SELECT 1 FROM factory_interpreter_runs WHERE project_id=? AND status='running'",
       reviewHold: "SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?",
+      checkRetried: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
+          AND EXISTS (SELECT 1 FROM factory_candidate_jobs WHERE claimed_at_ms=9999999999998)
+          AND NOT EXISTS (SELECT 1 FROM factory_feature_advance_holds h WHERE h.feature_id=f.feature_id)`,
+      secondTurn:
+        "SELECT 1 FROM factory_dispatch_outbox WHERE project_id=? AND status='completed' LIMIT 1 OFFSET 1",
       skippedTickets: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
           (SELECT count(*) FROM json_each(f.progress_json) WHERE value->>'reviewSkipped'=1)=2`,
       legacyTickets: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=? AND
@@ -6827,6 +6834,20 @@ it.live("skips blocked and superseded ticket checks without reserving a review",
           .get(),
       );
       assert.isFalse(NodeFS.existsSync(NodePath.join(server.home, "opinions")));
+
+      const candidateId = tickets?.find((ticket) => ticket.id === "A")?.candidateId;
+      assert.isDefined(candidateId);
+      yield* admin["factory.execution.rerunCandidateVerification"]({
+        candidateId,
+        commandId: "retry-blocked-ticket",
+      });
+      yield* waitForCommit(server.home, "verification", candidateId);
+      const rerun = yield* admin["factory.execution.getCandidateManifest"]({ candidateId });
+      assert.strictEqual(rerun.verification?.status, "verified");
+      assert.deepInclude(rerun.secondReviews?.[0], {
+        status: "skipped",
+        text: "No second review was started because the ticket check had not passed yet.",
+      });
     } finally {
       db.close();
     }
@@ -7242,6 +7263,58 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+it.live("keeps the next project turn for a ticket waiting on its check", ({ task }) =>
+  Effect.gen(function* () {
+    const { admin, server, submit, requestId } = yield* setup("feature-opinion", task.meta);
+    yield* admin["factory.org.setBudgetCap"]({
+      projectId,
+      scopeKind: "project",
+      scopeId: TrimmedNonEmptyString.make(projectId),
+      cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(2) },
+    });
+    const db = new NodeSqlite.DatabaseSync(
+      NodePath.join(server.home, "userdata", "statev2.sqlite"),
+      { timeout: 5000 },
+    );
+    try {
+      // A and C are independent. Give the scheduler another full pass to try starting the sibling.
+      db.exec(`CREATE TRIGGER hold_check AFTER INSERT ON factory_candidate_jobs
+        BEGIN UPDATE factory_candidate_jobs SET status='running',claimed_at_ms=9999999999999 WHERE candidate_id=NEW.candidate_id; END;
+        CREATE TRIGGER saw_retry AFTER UPDATE OF last_error ON factory_feature_children
+        WHEN OLD.last_error LIKE '%Waiting for the ticket check%' AND NEW.last_error=OLD.last_error
+        BEGIN UPDATE factory_candidate_jobs SET claimed_at_ms=9999999999998 WHERE claimed_at_ms=9999999999999; END;`);
+      yield* submit("Secure checkout");
+      yield* waitForCommit(server.home, "checkRetried", requestId);
+      const turns = () =>
+        db
+          .prepare("SELECT request_id,node_id FROM factory_dispatch_outbox ORDER BY created_at_ms")
+          .all();
+      const first = turns();
+      assert.lengthOf(first, 1);
+      assert.strictEqual(first[0]?.node_id, "build");
+      assert.strictEqual(
+        db
+          .prepare("SELECT count(*) AS n FROM factory_feature_children WHERE start_attempted=1")
+          .get()?.n,
+        1,
+      );
+      db.exec(
+        "DROP TRIGGER hold_check; DROP TRIGGER saw_retry; UPDATE factory_candidate_jobs SET status='pending',claimed_at_ms=NULL WHERE claimed_at_ms=9999999999998",
+      );
+      yield* waitForCommit(server.home, "secondTurn", projectId);
+      assert.deepStrictEqual(
+        turns().map((t) => [t.request_id, t.node_id]),
+        [
+          [first[0]?.request_id, "build"],
+          [first[0]?.request_id, "factory-second-review"],
+        ],
+      );
+    } finally {
+      db.close();
+    }
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live("reserves the last feature turn once even for independent tickets", ({ task }) =>
   Effect.gen(function* () {
     const { admin, server, submit, requestId } = yield* setup("feature-budget", task.meta);
@@ -7386,7 +7459,7 @@ it.live.each(["feature-child", "feature-child-opinion"] as const)(
         });
         assert.deepInclude(proof.secondReviews?.[0], {
           status: "skipped",
-          text: "No second review was started because the ticket check did not pass.",
+          text: "No second review was started because the ticket check had not passed yet.",
         });
         assert.isTrue(failed.reviewSkipped);
         const db = new NodeSqlite.DatabaseSync(

@@ -27624,7 +27624,7 @@
   "6efde225033848b8": ["Granskad av ", ["reviewer"]],
   "e431748811d66f0f": "Den andra granskningen slutfördes inte",
   "035884d97dcf34ac": "Ingen andra granskning har registrerats för ändringen.",
-  "a10e1df68a7f062a": "Den andra granskningen startade inte eftersom ärendet inte klarade kontrollen.",
+  "afb23493517ae028": "Den andra granskningen startade inte eftersom ärendet ännu inte hade klarat kontrollen.",
   "40cca3237c47fa38": "Ändringen är för stor för en andra granskning",
   "62be2daf8c01a23c": "Den andra granskningen kan ha debiterats. Kostnaden kontrolleras fortfarande.",
   "84fbf542252a3481": "En projektägare har reglerat turen till den uppskattade kostnaden.",

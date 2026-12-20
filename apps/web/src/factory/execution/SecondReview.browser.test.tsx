@@ -34,7 +34,7 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
       ...failed,
       ticket: "F",
       status: "skipped",
-      text: "No second review was started because the ticket check did not pass.",
+      text: "No second review was started because the ticket check had not passed yet.",
     },
   ] as const;
   await using screen = await render(<SecondReview reviews={reviews} />);
@@ -50,7 +50,7 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
     "not known",
     "may have been charged",
     "too large",
-    "because the ticket check did not pass",
+    "because the ticket check had not passed yet",
     "No second review was recorded",
   ])
     expect(text).toContain(phrase);

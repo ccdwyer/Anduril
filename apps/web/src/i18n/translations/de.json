@@ -27926,7 +27926,7 @@
   "6efde225033848b8": ["Geprüft von ", ["reviewer"]],
   "e431748811d66f0f": "Die zweite Prüfung wurde nicht abgeschlossen",
   "035884d97dcf34ac": "Für diese Änderung wurde keine zweite Prüfung erfasst.",
-  "a10e1df68a7f062a": "Die zweite Prüfung wurde nicht gestartet, weil der Tickettest nicht bestanden wurde.",
+  "afb23493517ae028": "Die zweite Prüfung wurde nicht gestartet, weil der Tickettest zu diesem Zeitpunkt noch nicht bestanden war.",
   "40cca3237c47fa38": "Diese Änderung ist zu groß für die zweite Prüfung",
   "62be2daf8c01a23c": "Die zweite Prüfung wurde möglicherweise berechnet. Die Kosten werden noch geprüft.",
   "84fbf542252a3481": "Ein Projektinhaber hat den geschätzten Betrag für diesen Durchgang abgerechnet.",

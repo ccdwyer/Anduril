@@ -27891,7 +27891,7 @@
   "6efde225033848b8": ["Revisado por ", ["reviewer"]],
   "e431748811d66f0f": "A segunda revisão não foi concluída",
   "035884d97dcf34ac": "Não há registro de uma segunda revisão para esta alteração.",
-  "a10e1df68a7f062a": "A segunda revisão não foi iniciada porque a tarefa não passou na verificação.",
+  "afb23493517ae028": "A segunda revisão não foi iniciada porque a tarefa ainda não tinha passado na verificação.",
   "40cca3237c47fa38": "Esta alteração é grande demais para a segunda revisão",
   "62be2daf8c01a23c": "A segunda revisão pode ter sido cobrada. O custo ainda está sendo verificado.",
   "84fbf542252a3481": "Um proprietário do projeto acertou o valor deste turno pelo custo estimado.",
