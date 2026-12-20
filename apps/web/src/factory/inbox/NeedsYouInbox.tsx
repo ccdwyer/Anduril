@@ -8,9 +8,9 @@ import type {
   ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
-import { FactoryNeedsYou as NeedsYouSchema, PositiveInt } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { PositiveInt } from "@t3tools/contracts";
+import { inboxKind, reconcileLabel, inboxRows, PAGE, type Row } from "@t3tools/shared/factoryInbox";
+import { useGT, useMessages } from "gt-react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -20,13 +20,10 @@ import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { deliveryStop, runProgress } from "../intake/WorkItemQueuePanel";
 import { memberName } from "../org/memberName";
 import { statusText } from "../workspace/OperationsBoard";
-import { projectTickets, requestCost, type Ticket } from "../workspace/operationsModel";
+import { requestCost } from "../workspace/operationsModel";
 import { factoryInboxEnvironment } from "./inboxRpc";
 
 type Translate = ReturnType<typeof useGT>;
-const PAGE = 200;
-type Row = Ticket & { readonly needsYou: FactoryNeedsYou };
-
 export interface NeedsYouInboxProps {
   hideEmpty?: boolean;
   environmentId: EnvironmentId;
@@ -35,17 +32,6 @@ export interface NeedsYouInboxProps {
   onInspect: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
   onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
 }
-
-// Intake adds `needsYou` to the operation; until then, or from an older server, there is none.
-const isNeedsYou = Schema.is(NeedsYouSchema);
-const needsYouOf = (op: Ticket["operation"]) => {
-  const value: unknown = op ? (op as { readonly needsYou?: unknown }).needsYou : undefined;
-  return isNeedsYou(value) ? value : null;
-};
-
-// Rows with a recorded start first, oldest first; the server orders them the same way.
-const bySince = (a: Row, b: Row) =>
-  (a.needsYou.sinceMs ?? Infinity) - (b.needsYou.sinceMs ?? Infinity) || 0;
 
 const slaVariant = {
   overdue: "error",
@@ -67,25 +53,10 @@ function slaLabel(state: FactorySlaState, gt: Translate) {
   }
 }
 
-function kindLabel(row: Row, gt: Translate) {
-  switch (row.needsYou.kind) {
-    case "hold":
-      return gt`Hold`;
-    case "blocked":
-      return gt`Blocked command`;
-    case "stop":
-      return gt`Work restarted after Stop`;
-    case "approval":
-      return gt`Approval requested`;
-    case "reconcile":
-      return deliveryStop({ ...row, reason: "reconcile" }, gt)?.label ?? gt`Reconcile`;
-    case "budget":
-      return gt`Budget hold`;
-    case "status":
-      return statusText(row, gt);
-    case "charge":
-      return gt`Budget charge pending`;
-  }
+function kindLabel(row: Row, gt: Translate, m: ReturnType<typeof useMessages>) {
+  const kind = row.needsYou.kind;
+  if (kind === "status") return statusText(row, gt);
+  return m(kind === "reconcile" ? reconcileLabel(row.operation) : inboxKind[kind]);
 }
 
 function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
@@ -176,18 +147,14 @@ export function NeedsYouInbox({
   onOpenChat,
 }: NeedsYouInboxProps) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     factoryInboxEnvironment.list({
       environmentId,
       input: { inboxActorId: actorId, includeOperations: true, limit: PositiveInt.make(PAGE + 1) },
     }),
   );
-  const rows = (query.data && !query.error ? projectTickets(query.data, undefined) : [])
-    .flatMap((ticket): Row[] => {
-      const needsYou = needsYouOf(ticket.operation);
-      return needsYou ? [{ ...ticket, needsYou }] : [];
-    })
-    .toSorted(bySince);
+  const rows = query.data && !query.error ? inboxRows(query.data) : [];
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
   const count = (state: FactorySlaState) =>
@@ -251,7 +218,7 @@ export function NeedsYouInbox({
                         {gt`Held`} · {gt`Quiet hours`}
                       </Badge>
                     )}
-                    <span className="font-medium">{kindLabel(row, gt)}</span>
+                    <span className="font-medium">{kindLabel(row, gt, m)}</span>
                     <span className="truncate text-muted-foreground">
                       {projectNames?.get(item.projectId) ?? item.projectId}
                     </span>

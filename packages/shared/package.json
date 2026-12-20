@@ -46,6 +46,10 @@
       "types": "./src/factoryBoardStatus.ts",
       "import": "./src/factoryBoardStatus.ts"
     },
+    "./factoryInbox": {
+      "types": "./src/factoryInbox.ts",
+      "import": "./src/factoryInbox.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"
