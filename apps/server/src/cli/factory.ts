@@ -864,6 +864,9 @@ const tryCheck = Command.make("try-check", {
   ),
 );
 
+const restoreGuide =
+  "How to restore: https://github.com/ccdwyer/Anduril/blob/main/docs/user/restore.md";
+
 const backupLocation = Effect.fn("cli.factory.backupLocation")(function* (
   name: string,
   base: Option.Option<string>,
@@ -919,6 +922,7 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
             ? "1 chat attachment was already missing and is not in this backup."
             : `${missingAttachments} chat attachments were already missing and are not in this backup.`,
         );
+      yield* Console.log(restoreGuide);
     }).pipe(reportThreadErrors),
   ),
 );
@@ -952,6 +956,7 @@ const restoreCommand = Command.make("restore", {
       yield* Console.log(
         `Restored project records, requests, decisions, settings, history and ${count} proof files offline. Git repositories and provider sign-ins are missing. Keep your original backup. Builds, approvals and deliveries stay off. Run anduril factory recover --base-dir with the restored folder after shutting down the old computer and every old builder.`,
       );
+      yield* Console.log(restoreGuide);
     }).pipe(reportThreadErrors),
   ),
 );
@@ -984,6 +989,7 @@ const recoverCommand = Command.make("recover", { baseDir: baseDirFlag }).pipe(
       yield* Console.log(
         "History is ready. Builds are off. Builds that were waiting for approval must be built again from the Board. Start Anduril with this home and use its new pairing link. Only display preferences were kept from Settings. Sign in again in Settings → Providers, reconnect services and choose each project folder before switching builds on.",
       );
+      yield* Console.log(restoreGuide);
     }).pipe(reportThreadErrors),
   ),
 );
