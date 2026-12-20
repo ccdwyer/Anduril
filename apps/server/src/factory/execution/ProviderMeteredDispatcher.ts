@@ -1797,17 +1797,25 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           ? context.input.reviewCorrection
           : undefined;
         let reviewedHead: string | undefined;
-        if (
-          Predicate.isObject(correction) &&
-          corr.prBranch?.includes(".restart-") &&
-          !corr.prBranch.startsWith("factory/feature-")
-        ) {
+        if (correction !== undefined) {
+          if (
+            !Predicate.isObject(correction) ||
+            typeof correction.note !== "string" ||
+            !correction.note.trim() ||
+            correction.note.length > 1000
+          )
+            return yield* new FactoryAuthoringError({
+              reason: "invalid_input",
+              message: "The correction is invalid. Refresh the review.",
+            });
           const source =
             Option.isSome(ambientSql) && typeof correction.candidateId === "string"
-              ? yield* ambientSql.value<{ head_sha: string }>`
-            SELECT m.head_sha FROM factory_candidate_manifests m JOIN factory_steering_decisions d ON d.request_id=m.request_id
+              ? yield* ambientSql.value<{ head_sha: string; feature: number }>`
+            SELECT m.head_sha, EXISTS(SELECT 1 FROM factory_feature_runs f WHERE f.active_run_id=${corr.outerRunId}
+              AND f.project_id=${projectId} AND f.request_id=m.request_id AND f.retired=0) AS feature
+            FROM factory_candidate_manifests m JOIN factory_steering_decisions d ON d.request_id=m.request_id
             WHERE m.candidate_id=${correction.candidateId} AND m.correlation_id=${correlationId} AND m.base_sha=${corr.baseSha}
-            AND d.action='superseded' AND d.decide_json->>'action'='send_back' AND d.decide_json->>'$.correction.candidateId'=m.candidate_id
+            AND d.action='superseded' AND d.decide_json->>'rationale'=${correction.note} AND d.decide_json->>'action'='send_back' AND d.decide_json->>'$.correction.candidateId'=m.candidate_id
           `.pipe(
                   Effect.tapError((cause) =>
                     Effect.logWarning("Could not read the correction receipt", { cause }),
@@ -1826,7 +1834,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               reason: "store",
               message: "The reviewed commit changed. Refresh the review.",
             });
-          reviewedHead = source[0].head_sha;
+          if (!source[0].feature) reviewedHead = source[0].head_sha;
         }
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);

@@ -148,6 +148,8 @@ const decodeSendBack = Schema.decodeOption(
   Schema.fromJsonString(
     Schema.Struct({
       action: Schema.Literal("send_back"),
+      actor: SteeringDecide.fields.actor,
+      commandId: SteeringDecide.fields.commandId,
       decisionId: SteeringDecisionId,
       rationale: Schema.String.check(Schema.isMaxLength(1000)),
     }),
@@ -509,6 +511,7 @@ const make = Effect.gen(function* () {
       row.action === "superseded" && row.decide_json
         ? Option.getOrNull(decodeSendBack(row.decide_json))
         : null;
+    const settledBy = correction?.decisionId === card.decisionId ? correction : decide;
     const isApprovalValid =
       row.state === "closed" &&
       row.action === "approve" &&
@@ -540,8 +543,8 @@ const make = Effect.gen(function* () {
       action: row.action,
       openedAtMs: epochMillis(row.opened_at),
       decidedAt: row.decided_at === null ? null : epochMillis(row.decided_at),
-      decidedBy: decide === null ? null : decide.actor,
-      commandId: decide === null ? null : decide.commandId,
+      decidedBy: settledBy?.actor ?? null,
+      commandId: settledBy?.commandId ?? null,
       approvalValid: isApprovalValid,
       ...(correction?.decisionId === card.decisionId ? { sentBackNote: correction.rationale } : {}),
     } satisfies DecisionRecordView;

@@ -111,11 +111,11 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
     [expandedId],
   );
 
-  const [ticketById, setTicketById] = useState<Record<string, string>>({});
+  const [ticketById, setTicketById] = useState<Record<string, string | undefined>>({});
   useImperativeHandle(props.fillCorrection, () => (decision, note, ticket) => {
     const key = draftKey(decision);
     setRationaleById((prev) => ({ ...prev, [key]: note.slice(0, 1000) }));
-    if (ticket) setTicketById((prev) => ({ ...prev, [key]: ticket }));
+    setTicketById((prev) => ({ ...prev, [key]: ticket }));
     requested.current = decision.decisionId;
     setDrawerOpen(true);
     setExpandedId(decision.decisionId);
@@ -136,6 +136,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const handleDecide = async (
     decision: DecisionRecordView,
     action: DecisionActionDraft["action"],
+    ticketId?: string,
   ) => {
     if (!onDecide || busyDecisionId !== null || !isPending(decision)) return;
     const key = draftKey(decision);
@@ -144,7 +145,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
-    if (!rationale) return;
+    if (!rationale || (action === "send_back" && decision.sendBack?.tickets.length && !ticketId))
+      return;
     submitted.current = action === "approve" ? key : null;
     setFailure(null);
     setBusyDecisionId(decision.decisionId);
@@ -156,9 +158,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
           ? {
               correction: {
                 candidateId: decision.sendBack.candidateId,
-                ...(decision.sendBack.tickets.length
-                  ? { ticketId: ticketById[key] ?? decision.sendBack.tickets[0]!.id }
-                  : {}),
+                ...(ticketId ? { ticketId } : {}),
               },
             }
           : {}),
@@ -230,7 +230,10 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
               (props.canDecide?.(decision, "reject") ?? true) &&
               onDecide !== undefined;
             const fix = canReject ? decision.sendBack : undefined;
-            const ticket = fix?.tickets.find((t) => t.id === ticketById[key]) ?? fix?.tickets[0];
+            const ticket =
+              fix?.tickets.length === 1
+                ? fix.tickets[0]
+                : fix?.tickets.find((t) => t.id === ticketById[key]);
             const isBusy = busyDecisionId === decision.decisionId;
 
             return (
@@ -375,14 +378,14 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               <p className="font-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</p>
                             )}
                             <p>{gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`}</p>
-                            {ticket && (
+                            {fix.tickets.length > 0 && (
                               <fieldset className="space-y-1">
                                 <legend>{gt`Which ticket needs a fix?`}</legend>
                                 {fix.tickets.map((t) => (
                                   <label key={t.id} className="flex items-start gap-2">
                                     <input
                                       type="radio"
-                                      checked={ticket.id === t.id}
+                                      checked={ticket?.id === t.id}
                                       disabled={isBusy}
                                       onChange={() =>
                                         setTicketById((prev) => ({ ...prev, [key]: t.id }))
@@ -391,7 +394,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                     {t.title}
                                   </label>
                                 ))}
-                                {ticket.rebuilds > 1 && (
+                                {ticket && ticket.rebuilds > 1 && (
                                   <p>{gt`This also rebuilds dependent tickets. Total tickets to rebuild: ${{ count: ticket.rebuilds }}.`}</p>
                                 )}
                               </fieldset>
@@ -487,10 +490,11 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               disabled={
                                 busyDecisionId !== null ||
                                 !!fix.blocked ||
+                                (fix.tickets.length > 0 && !ticket) ||
                                 !rationaleById[key]?.trim() ||
                                 rationaleById[key]!.length > 1000
                               }
-                              onClick={() => void handleDecide(decision, "send_back")}
+                              onClick={() => void handleDecide(decision, "send_back", ticket?.id)}
                             >{gt`Send back with a note`}</Button>
                           )}
                           {canReject ? (

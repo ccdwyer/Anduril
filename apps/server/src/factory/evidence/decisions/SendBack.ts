@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { buildsDecision } from "../../execution/BuildsSwitch.ts";
 import { featureCapHold } from "../../features/FeatureBudget.ts";
-import { requestRebuild } from "../../features/FeatureRecovery.ts";
+import { rebuildOptions, requestRebuild } from "../../features/FeatureRecovery.ts";
 import type { BudgetEnforcementPort } from "../../org/budgets/BudgetEnforcementPort.ts";
 import { readInstalledControlMode } from "../../steering/FactoryDrainControl.ts";
 
@@ -68,6 +68,16 @@ export const reviewTarget = Effect.fn("SendBack.reviewTarget")(function* (
     AND (f.feature_id IS NULL OR (f.ready_head=m.head_sha AND f.active_run_id=s.run_id))
     AND NOT EXISTS(SELECT 1 FROM factory_candidate_manifests newer WHERE newer.correlation_id=c.correlation_id AND newer.candidate_id<>m.candidate_id AND newer.created_at_ms>=m.created_at_ms)`;
   if (!row) return;
+  const choices = row.feature
+    ? yield* rebuildOptions(
+        sql,
+        projectId,
+        row.work,
+        { id: row.feature, generation: row.generation },
+        yield* Clock.currentTimeMillis,
+      )
+    : [];
+  if (row.feature && !choices.length) return;
   const tickets = row.feature
     ? yield* sql<{ id: string; title: string; rebuilds: number }>`
     SELECT t.value->>'id' AS id,t.value->>'title' AS title,COALESCE(json_array_length(t.value,'$.rebuilds'),1) AS rebuilds
@@ -90,7 +100,7 @@ export const reviewTarget = Effect.fn("SendBack.reviewTarget")(function* (
     view: {
       candidateId: row.candidate,
       blocked,
-      tickets,
+      tickets: tickets.filter((t) => choices.some((choice) => choice.ticket === t.id)),
       version: row.version,
       previousNote: row.previousNote,
     },
@@ -111,7 +121,7 @@ export const sendBack = Effect.fn("SendBack.submit")(function* (
   if (!note || input.rationale.length > 1000 || !input.correction)
     return yield* fail("Describe the change in 1 to 1,000 characters.");
   const correction = input.correction;
-  const receipt = encode({ ...input, actor });
+  const receipt = encode({ ...input, rationale: note, actor });
   return yield* sql
     .withTransaction(
       Effect.gen(function* () {
@@ -149,7 +159,10 @@ export const sendBack = Effect.fn("SendBack.submit")(function* (
           );
         } else {
           if (correction.ticketId) return yield* fail(stale);
-          const key = row.key.replace(/#send-back-\d+$/, "") + "#send-back-" + (row.version + 1);
+          const key =
+            row.key.replace(/(?:#(?:send-back|restart)-\d+)+$/, "") +
+            "#send-back-" +
+            (row.version + 1);
           yield* sql`UPDATE factory_interpreter_runs SET status='cancelled',updated_at_ms=${now} WHERE run_id=${row.run} AND status='waiting_approval'`;
           yield* sql`UPDATE factory_workflow_starter_runs SET status='cancelled',ended_at_ms=${now} WHERE run_id=${row.starter}`;
           yield* sql`UPDATE factory_execution_correlations SET status='superseded',updated_at_ms=${now} WHERE outer_run_id=${row.starter}`;

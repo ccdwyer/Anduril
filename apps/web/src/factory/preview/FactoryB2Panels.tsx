@@ -233,11 +233,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
   const candidate = candidates.error ? null : candidates.data?.manifest;
   const [sentCandidate, setSentCandidate] = useState<string | null>(null);
+  const sentBack =
+    candidate &&
+    (candidate.candidateId === sentCandidate ||
+      decisionsQuery.data?.decisions.some(
+        (d) =>
+          d.requestId === requestId &&
+          d.project === projectId &&
+          d.sentBackNote &&
+          d.build === candidate.buildId &&
+          d.headRevision === candidate.headSha,
+      ));
   const awaitingReplacement =
     currentReview &&
     matchesRequest &&
-    ((sentCandidate !== null &&
-      candidate?.candidateId === sentCandidate &&
+    ((sentBack &&
       ["waiting_approval", "superseded", "cancelled", "running"].includes(correlation.status)) ||
       (candidate &&
         candidate.runId !== correlation.interpretedRunId &&
@@ -431,6 +441,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     );
   const proofAction = gt`Ask the project owner to check access to this build’s proof or run verification again.`;
   const currentCandidate =
+    !sentBack &&
     matchesRequest &&
     correlation.interpretedRunId === effectiveRunId &&
     !["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(

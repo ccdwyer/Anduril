@@ -897,6 +897,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     | "reviewedTickets"
     | "featureStarted"
     | "paidCheckpoint"
+    | "failedCorrection"
     | "featureHoldReleased"
     | "featureRetired"
     | "featureBlocked"
@@ -917,6 +918,9 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   );
   const status = db.prepare(
     {
+      failedCorrection: `SELECT 1 FROM factory_intake_outbox o
+        JOIN factory_workflow_starter_runs s ON s.run_id=o.dispatched_run_id
+        WHERE o.work_item_id=? AND o.status='dispatched' AND s.status='failed'`,
       pinnedChat: "SELECT 1 FROM factory_interpreter_runs WHERE project_id=? AND status='running'",
       reviewHold: "SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?",
       checkRetried: `SELECT 1 FROM factory_feature_runs f WHERE f.request_id=?
@@ -6082,7 +6086,7 @@ const deliveredReview = Effect.fn("PublicPath.deliveredReview")(function* (
   assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
 });
 
-it.live.each(["reject", "send_back"] as const)(
+it.live.each(["reject", "send_back", "restart between corrections"] as const)(
   "sends a review back once or stops it permanently and requires fresh approval for delivery (%s)",
   (action, { task }) =>
     Effect.gen(function* () {
@@ -6161,10 +6165,14 @@ it.live.each(["reject", "send_back"] as const)(
       );
       yield* Effect.flip(admin["factory.decisions.decide"](fix));
       yield* cap(10);
+      if (action === "restart between corrections")
+        NodeFS.writeFileSync(NodePath.join(server.home, "stall-turn.no-commit"), "");
       const sent = yield* admin["factory.decisions.decide"](fix);
       assert.isFalse(sent.duplicate);
       // The phone still decodes the original decision fields and action literals.
       assert.strictEqual(sent.decision.sentBackNote, fix.rationale);
+      assert.strictEqual(sent.decision.commandId, fix.commandId);
+      assert.strictEqual(sent.decision.decidedBy, owner);
       const {
         sendBack: _sendBack,
         sentBackNote: _sentBackNote,
@@ -6188,6 +6196,12 @@ it.live.each(["reject", "send_back"] as const)(
         }),
       );
       yield* Effect.flip(admin["factory.execution.addLocal"](first.deliver));
+      const workItemId = accepted.workItem.workItemId;
+      if (action === "restart between corrections") {
+        yield* waitForCommit(server.home, "failedCorrection", workItemId);
+        const retry = yield* admin["factory.intake.restartWorkItem"]({ projectId, workItemId });
+        assert.strictEqual(retry.restarted, "run");
+      }
       const second = yield* review;
       assert.notStrictEqual(second.manifest.headSha, first.manifest.headSha);
       assert.strictEqual(second.manifest.baseSha, server.baseSha);
@@ -6203,6 +6217,32 @@ it.live.each(["reject", "send_back"] as const)(
       assert.include(reviewedDiff, "Weekly shopping");
       assert.strictEqual(second.gate.sendBack?.version, 2);
       assert.strictEqual(second.gate.sendBack?.previousNote, fix.rationale);
+      if (action === "restart between corrections") {
+        const restarted = yield* admin["factory.intake.listWorkItems"]({ projectId });
+        assert.strictEqual(
+          restarted.workItems.find((w) => w.workItemId === workItemId)?.idempotencyKey,
+          accepted.workItem.idempotencyKey + "#send-back-2#restart-1",
+        );
+        yield* admin["factory.decisions.decide"]({
+          ...second.command,
+          commandId: CommandId.make("fix-2"),
+          action: "send_back",
+          rationale: "Add a footer.",
+        });
+        const third = yield* review;
+        assert.strictEqual(third.gate.sendBack?.version, 3);
+        assert.strictEqual(third.manifest.baseSha, server.baseSha);
+        const diff = server.git("diff", server.baseSha, third.manifest.headSha, "--", "index.html");
+        assert.include(diff, "Secure checkout");
+        assert.include(diff, "Weekly shopping");
+        assert.include(diff, "<footer>Shopping list</footer>");
+        const final = yield* admin["factory.intake.listWorkItems"]({ projectId });
+        assert.strictEqual(
+          final.workItems.find((w) => w.workItemId === workItemId)?.idempotencyKey,
+          accepted.workItem.idempotencyKey + "#send-back-3",
+        );
+        return;
+      }
       yield* admin["factory.decisions.decide"]({
         ...second.command,
         commandId: CommandId.make("approve-2"),
