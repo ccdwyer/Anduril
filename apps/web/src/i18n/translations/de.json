@@ -27991,7 +27991,7 @@
   "1bc047b4d4309bfa": "Bitte einen Projektinhaber, die aktualisierten Einstellungen für die Browserprüfung zu prüfen und zu speichern.",
   "5a87ea0176c7c50d": "Bitte einen Projektinhaber, in der Browserprüfung einen unterstützten Build-Befehl und eine HTTP- oder HTTPS-Vorschau-URL festzulegen.",
   "2b0caebdd2af36f3": "Bitte einen Projektinhaber, die Browserprüfung für dieses Projekt einzurichten.",
-  "6136fd6ae592bb7c": "Build wird gemäß deinem Hinweis aktualisiert",
+  "2d8a76196f6e5ef1": "Build wird anhand des Review-Kommentars aktualisiert",
   "d5f6734ba7387218": [["spent"], " ausgegeben von ", ["limit"]],
   "2565ca9b02c2ef2e": "Ausgaben und Limit nicht verfügbar.",
   "729bdff2488e6046": "Factory geöffnet",

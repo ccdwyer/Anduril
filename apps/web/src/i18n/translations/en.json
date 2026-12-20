@@ -27501,7 +27501,7 @@
   "1bc047b4d4309bfa": "Ask a project owner to review and save the updated browser check settings.",
   "5a87ea0176c7c50d": "Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in the browser check.",
   "2b0caebdd2af36f3": "Ask a project owner to configure the browser check for this project.",
-  "6136fd6ae592bb7c": "Updating the build after your note",
+  "2d8a76196f6e5ef1": "Updating the build after the review note",
   "d5f6734ba7387218": [["spent"], " spent of ", ["limit"]],
   "2565ca9b02c2ef2e": "Spending and limit unavailable.",
   "729bdff2488e6046": "Factory open",

@@ -6,7 +6,7 @@ export function requestProgressText(progress: RequestProgress | undefined, gt: T
     case "resuming":
       return gt`Picking up where it left off, up to 5 minutes.`;
     case "revising":
-      return gt`Updating the build after your note`;
+      return gt`Updating the build after the review note`;
     case "added":
       return gt`Added to your project`;
     case "undone":

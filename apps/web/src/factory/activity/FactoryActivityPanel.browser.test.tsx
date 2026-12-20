@@ -211,7 +211,7 @@ describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
     ["undone", "Undone in your project"],
     ["pullRequest", "Pull request open"],
     ["merged", "Merged"],
-    ["revising", "Updating the build after your note"],
+    ["revising", "Updating the build after the review note"],
   ] as const)(
     "replaces a stale decision prompt when the request is %s",
     async (progress, label) => {

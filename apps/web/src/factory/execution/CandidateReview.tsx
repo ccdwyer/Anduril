@@ -307,7 +307,7 @@ export function CandidateReview({
             ) : progress === "rebuild" ? (
               gt`Build failed. Rebuild this ticket.`
             ) : progress === "revising" ? (
-              gt`Updating the build after your note`
+              gt`Updating the build after the review note`
             ) : progress === "blocked" ? (
               gt`See the request for its outcome.`
             ) : building ? (
