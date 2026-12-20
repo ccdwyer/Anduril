@@ -9,6 +9,7 @@ import {
   type EnvironmentId,
   type FactoryExecutionCheckPrInput,
   type FactoryExecutionDeliverMergedPrInput,
+  type FactoryExecutionLocalInput,
   type FactoryExecutionOpenPrInput,
   type RetryProjectCheck,
   type FactoryExecutionRerunCandidateVerificationInput,
@@ -107,7 +108,7 @@ export const verifyFactoryHead = (
 export const addFactoryLocal = (
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  input: FactoryExecutionOpenPrInput,
+  input: FactoryExecutionLocalInput,
 ) =>
   runAtomCommand(
     registry,

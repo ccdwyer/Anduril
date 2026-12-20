@@ -1,4 +1,5 @@
-import type { Ref } from "react";
+import type { FactoryExecutionGetCorrelationResult } from "@t3tools/contracts";
+import { useState, type Ref } from "react";
 import { useGT } from "gt-react";
 import { Button } from "../../components/ui/button";
 
@@ -41,5 +42,58 @@ export function LocalDeliveryAction({
         onClick={onAdd}
       >{gt`Add to my project`}</Button>
     </div>
+  );
+}
+
+export function LocalUndoAction({
+  undo,
+  busy,
+  onUndo,
+}: {
+  undo: NonNullable<FactoryExecutionGetCorrelationResult["localUndo"]>;
+  busy: boolean;
+  onUndo: () => void;
+}) {
+  const gt = useGT();
+  const [confirming, setConfirming] = useState(false);
+  if (undo.issue) return <p role="alert">{undo.issue}</p>;
+  if (undo.completed || !undo.paths.length) return null;
+  return confirming ? (
+    <div className="space-y-2 wrap-anywhere">
+      <p className="font-medium">
+        {gt`Undo this change?`} <bdi>{undo.title}</bdi>
+      </p>
+      <p>{gt`This adds a new commit that undoes the whole change, including every ticket in the feature. Later work in other files stays in place.`}</p>
+      <ul className="max-h-48 overflow-auto">
+        {undo.paths.map((path) => (
+          <li key={path}>
+            <bdi className="whitespace-pre-wrap font-mono">{path}</bdi>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="compact"
+          variant="outline"
+          disabled={busy}
+          onClick={() => setConfirming(false)}
+        >{gt`Cancel`}</Button>
+        <Button
+          size="compact"
+          disabled={busy}
+          onClick={() => {
+            setConfirming(false);
+            onUndo();
+          }}
+        >{gt`Confirm undo`}</Button>
+      </div>
+    </div>
+  ) : (
+    <Button
+      size="compact"
+      variant="outline"
+      disabled={busy}
+      onClick={() => setConfirming(true)}
+    >{gt`Undo this change`}</Button>
   );
 }

@@ -476,6 +476,7 @@ export function runProgress(
             : gt`Approved`
         : gt`Workflow completed`;
     case "merged":
+      if (ticket.operation?.deliveryUndone) return gt`Undone in your project`;
       return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
     case "prPendingReview":
       return "GitHub · " + gt`Awaiting review`;

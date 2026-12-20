@@ -275,6 +275,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowVersion: number | null;
       featureJson: string | null;
       waitingForTickets: number | null;
+      undone: number | null;
       workerPaused: number | null;
       kindEditable: number | null;
       stepsLeftAfterPr: "review" | "merged" | null;
@@ -390,6 +391,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       CASE WHEN NULLIF(c.base_branch,'') IS NOT NULL THEN
         CASE WHEN NULLIF(c.repo,'') IS NULL THEN 'local' ELSE 'github' END END AS deliveryTarget,
       CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN 'local' END AS deliveryKind,
+      CASE WHEN c.status='merged' AND json_valid(c.local_delivery)
+        THEN json_extract(c.local_delivery,'$.undo.completed') END AS undone,
       m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
       CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha
         THEN 1 ELSE 0 END AS prCorrections,
@@ -478,6 +481,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     rows,
     Effect.fnUntraced(function* ({
       budgetRetryRun,
+      undone,
       featureJson,
       waitingForTickets,
       refused,
@@ -485,6 +489,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowVersion,
       ...op
     }) {
+      if (undone === 1) op.deliveryUndone = true;
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
       // The starter reserves an interpreter id before the feature has a run to inspect.

@@ -21,6 +21,8 @@ import {
   type FactoryExecutionGetCandidateManifestResult,
   type FactoryExecutionGetRunTraceResult,
   FactoryIntakeError,
+  FactoryIntakeListWorkItemsResult,
+  FactoryWorkItemOperation,
   FACTORY_PRODUCTS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
   FactoryRequestId,
@@ -6196,6 +6198,9 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
         }),
       );
       yield* Effect.flip(admin["factory.execution.addLocal"](first.deliver));
+      yield* Effect.flip(
+        admin["factory.execution.addLocal"]({ ...first.deliver, undoPaths: ["index.html"] }),
+      );
       const workItemId = accepted.workItem.workItemId;
       if (action === "restart between corrections") {
         yield* waitForCommit(server.home, "failedCorrection", workItemId);
@@ -6259,6 +6264,13 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
       const page = NodeFS.readFileSync(NodePath.join(server.repoPath, "index.html"), "utf8");
       assert.include(page, "Secure checkout");
       assert.include(page, "Weekly shopping");
+      yield* admin["factory.execution.addLocal"]({ ...second.deliver, undoPaths: ["index.html"] });
+      assert.isTrue(
+        (yield* admin["factory.execution.getCorrelation"]({ requestId })).localUndo?.completed,
+      );
+      yield* Effect.flip(
+        admin["factory.decisions.decide"]({ ...late, commandId: CommandId.make("after-undo") }),
+      );
       const { client } = yield* connect(yield* server.restart(), owner);
       assert.isTrue((yield* client["factory.decisions.decide"](fix)).duplicate);
       assert.lengthOf(server.providerReceipts(), 2);
@@ -6283,6 +6295,9 @@ it.live("adds the approved local build to the project folder without a remote", 
     assert.strictEqual(correlation.mergeCommitSha, manifest.headSha);
     assert.isTrue(correlation.localDelivery);
     yield* deliveredReview(admin, manifest);
+    const undo = { ...request, undoPaths: ["index.html"] };
+    yield* Effect.flip(pm["factory.execution.addLocal"](undo));
+    yield* Effect.flip(admin["factory.execution.addLocal"]({ ...undo, undoPaths: ["other"] }));
     yield* Effect.flip(admin["factory.execution.openPr"](input));
     const { client } = yield* connect(yield* server.restart(), owner);
     yield* deliveredReview(client, manifest);
@@ -6315,6 +6330,41 @@ it.live("adds the approved local build to the project folder without a remote", 
       await page.goto(new URL("file://" + server.repoPath + "/index.html").href);
       assert.include(await page.locator("body").innerText(), "Secure checkout");
     });
+    const read = client["factory.execution.getCorrelation"]({ requestId });
+    assert.deepStrictEqual((yield* read).localUndo?.paths, undo.undoPaths);
+    yield* client["factory.execution.addLocal"](undo);
+    yield* client["factory.execution.addLocal"](undo);
+    assert.isTrue((yield* read).localUndo?.completed);
+    const git = (ref: string) =>
+      NodeChildProcess.execFileSync("git", ["rev-parse", ref], {
+        cwd: server.repoPath,
+        encoding: "utf8",
+      }).trim();
+    assert.strictEqual(git("main^"), manifest.headSha);
+    assert.strictEqual(git("main^{tree}"), git(server.baseSha + "^{tree}"));
+    const board = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    const operation = board.operations?.find((o) => o.requestId === requestId);
+    assert.isTrue(operation?.deliveryUndone);
+    const { deliveryUndone: _flag, ...oldFields } = FactoryWorkItemOperation.fields;
+    const oldList = Schema.Struct({
+      ...FactoryIntakeListWorkItemsResult.fields,
+      operations: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            ...oldFields,
+            deliveryKind: Schema.optional(Schema.NullOr(Schema.Literal("local"))),
+          }),
+        ),
+      ),
+    });
+    const old = yield* Schema.decodeEffect(oldList)(board);
+    assert.strictEqual(
+      old.operations?.find((o) => o.requestId === requestId)?.deliveryKind,
+      "local",
+    );
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 

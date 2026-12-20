@@ -410,8 +410,17 @@ describe("WorktreeSessionCoordinator", () => {
     }).pipe(Effect.provide(makeTestLayer())),
   );
 
-  it.effect.each(["behind", "diverged", "ahead", "unreachable", "unreadable history"] as const)(
-    "builds the next request on the base branch as the remote has it (%s)",
+  const baseScenarios = [
+    "behind",
+    "diverged",
+    "ahead",
+    "local ahead",
+    "local diverged",
+    "unreachable",
+    "unreadable history",
+  ] as const;
+  it.effect.each(baseScenarios)(
+    "builds the next request on the right branch version (%s)",
     (scenario) =>
       Effect.gen(function* () {
         const { tempDir, repoDir, worktreeRoot } = yield* Effect.acquireRelease(
@@ -428,7 +437,12 @@ describe("WorktreeSessionCoordinator", () => {
         const coordinator = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
         const prepare = (correlationId: string) =>
           ledger
-            .createCorrelation({ correlationId, projectId: "proj", requestId: correlationId })
+            .createCorrelation({
+              correlationId,
+              projectId: "proj",
+              requestId: correlationId,
+              ...(scenario.startsWith("local") ? {} : { repo: "owner/shop" }),
+            })
             .pipe(
               Effect.andThen(
                 coordinator.prepareSession({
@@ -450,9 +464,10 @@ describe("WorktreeSessionCoordinator", () => {
         runGitSync(host, ["commit", "-m", "Merge first request"]);
         runGitSync(host, ["push", "origin", "main"]);
         const merged = runGitSync(host, ["rev-parse", "HEAD"]);
-        if (scenario === "diverged" || scenario === "ahead") {
-          if (scenario === "ahead") runGitSync(repoDir, ["fetch", "origin"]);
-          if (scenario === "ahead") runGitSync(repoDir, ["merge", "--ff-only", "origin/main"]);
+        if (scenario.endsWith("diverged") || scenario.endsWith("ahead")) {
+          if (scenario.endsWith("ahead")) runGitSync(repoDir, ["fetch", "origin"]);
+          if (scenario.endsWith("ahead"))
+            runGitSync(repoDir, ["merge", "--ff-only", "origin/main"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "local.txt"), "unpushed\n");
           runGitSync(repoDir, ["add", "."]);
           runGitSync(repoDir, ["commit", "-m", "Local only"]);
@@ -471,6 +486,18 @@ describe("WorktreeSessionCoordinator", () => {
           );
         }
         const localMain = runGitSync(repoDir, ["rev-parse", "main"]);
+        if (scenario.startsWith("local ")) {
+          const setup = yield* Effect.result(
+            WorktreeSessionCoordinator.checkProjectBase(repoDir, "main", true),
+          );
+          if (scenario === "local diverged") {
+            assert.strictEqual(
+              setup._tag === "Failure" && setup.failure.reason,
+              "ancestry_violation",
+            );
+            assert.strictEqual(runGitSync(repoDir, ["rev-parse", "origin/main"]), initial);
+          } else assert.strictEqual(setup._tag === "Success" && setup.success, localMain);
+        }
         const checkout = runGitSync(repoDir, ["symbolic-ref", "HEAD"]);
         const second = yield* Effect.exit(prepare("second"));
         // The owner's checkout and branches stay where they were.
@@ -478,6 +505,16 @@ describe("WorktreeSessionCoordinator", () => {
         assert.strictEqual(runGitSync(repoDir, ["symbolic-ref", "HEAD"]), checkout);
         assert.strictEqual(runGitSync(repoDir, ["status", "--porcelain"]), "");
         const record = Option.getOrThrow(yield* ledger.getCorrelationById("second"));
+        if (scenario === "local ahead") {
+          const session = Option.getOrThrow(Exit.getSuccess(second));
+          assert.strictEqual(record.baseSha, localMain);
+          assert.strictEqual(
+            session.preRunTreeSha,
+            runGitSync(repoDir, ["rev-parse", "main^{tree}"]),
+          );
+          assert.strictEqual(runGitSync(session.workspacePath, ["rev-parse", "HEAD"]), localMain);
+          return;
+        }
         if (scenario === "behind") {
           assert.isTrue(Exit.isSuccess(second));
           assert.strictEqual(record.baseSha, merged);
@@ -509,8 +546,8 @@ describe("WorktreeSessionCoordinator", () => {
             : scenario === "unreadable history"
               ? "Could not compare main with origin"
               : scenario === "ahead"
-                ? "has commits that are not on origin"
-                : "has diverged from origin",
+                ? "share the local commits"
+                : "both have new commits",
         );
       }).pipe(Effect.provide(makeTestLayer()), Effect.scoped),
   );

@@ -327,6 +327,7 @@ import {
 } from "./factoryLiveViewing.ts";
 import {
   FACTORY_EXECUTION_WS_METHODS,
+  FactoryExecutionLocalInput,
   FactoryExecutionOpenPrInput,
   FactoryExecutionCheckPrInput,
   FactoryExecutionDeliverMergedPrInput,
@@ -3977,7 +3978,7 @@ const WsFactoryExecutionGetCandidateManifestRpc = Rpc.make(
   },
 );
 const WsFactoryExecutionAddLocalRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.addLocal, {
-  payload: FactoryExecutionOpenPrInput,
+  payload: FactoryExecutionLocalInput,
   success: FactoryExecutionGetCorrelationResult,
   error: factoryExecutionError,
 });

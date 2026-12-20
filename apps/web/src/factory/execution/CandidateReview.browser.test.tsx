@@ -302,6 +302,10 @@ vi.mock(import("../../state/query"), async (original) => ({
                   mergeCommitSha: state.merged,
                   mergeMethod: state.merged && !state.missingMethod ? "squash" : null,
                 },
+                localUndo:
+                  state.merged && !state.repo
+                    ? { title: "Shop update", paths: ["shop.html", "shop.css"], completed: false }
+                    : undefined,
                 revert: state.savedRevert,
               }
             : query === "manifest"
@@ -657,6 +661,35 @@ describe("Candidate review from chat", () => {
         baseBranch: "main",
       }),
     );
+  });
+  it("confirms the entire local change and files before undo", async () => {
+    reset();
+    state.repo = "";
+    state.merged = "abc";
+    state.missingMethod = true;
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const undo = screen.getByRole("button", { name: "Undo this change" });
+    await userEvent.click(undo);
+    for (const text of ["Shop update", "shop.html", "shop.css", "every ticket"])
+      expect(screen.container.textContent).toContain(text);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(state.addLocal).not.toHaveBeenCalled();
+    await userEvent.click(undo);
+    const message = "A later change touched these files. Ask the owner to combine the edits.";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm undo" }));
+    expect(state.addLocal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ undoPaths: ["shop.html", "shop.css"], expectedHeadSha: "abc" }),
+    );
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await expect.element(undo).toBeEnabled();
   });
   it("shows which local files to move and lets the owner retry", async () => {
     reset();

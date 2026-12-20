@@ -361,6 +361,14 @@ export type FactoryExecutionGetCorrelationInput = typeof FactoryExecutionGetCorr
 
 export const FactoryExecutionGetCorrelationResult = Schema.Struct({
   correlation: FactoryExecutionCorrelationView,
+  localUndo: Schema.optional(
+    Schema.Struct({
+      title: Schema.String,
+      paths: Schema.Array(Schema.String),
+      issue: Schema.optional(Schema.String),
+      completed: Schema.Boolean,
+    }),
+  ),
   /** The latest rollback of this merged delivery, so its state survives a reload. */
   revert: Schema.optional(Schema.NullOr(FactoryExecutionRevertOperationView)),
 });
@@ -517,6 +525,12 @@ export const FactoryExecutionOpenPrInput = Schema.Struct({
   disallowExceptions: Schema.optional(Schema.Boolean),
 });
 export type FactoryExecutionOpenPrInput = typeof FactoryExecutionOpenPrInput.Type;
+
+export const FactoryExecutionLocalInput = Schema.Struct({
+  ...FactoryExecutionOpenPrInput.fields,
+  undoPaths: Schema.optional(Schema.Array(Schema.String)),
+});
+export type FactoryExecutionLocalInput = typeof FactoryExecutionLocalInput.Type;
 
 export const FactoryExecutionCheckPrInput = Schema.Struct({
   ...FactoryExecutionOpenPrInput.fields,
