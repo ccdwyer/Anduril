@@ -3,6 +3,76 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+// The detached leader owns its group even if the worker is killed. Only the worker
+// holds the other end of the IPC channel. The tool inherits just stdin/out/err.
+if (
+  process.send &&
+  process.argv[2] === "--supervise" &&
+  process.argv[1] === NodeURL.fileURLToPath(import.meta.url)
+) {
+  const stop = () => process.kill(-process.pid, "SIGKILL");
+  process.once("disconnect", stop);
+  process.once("SIGTERM", stop);
+  process.once("message", ({ file, args }) => {
+    const tool = NodeChildProcess.spawn(file, args, { stdio: "inherit" });
+    tool.once("error", stop);
+    tool.once("exit", (code) => process.send(code, stop));
+  });
+}
+
+export async function supervisedTool({ file, args, cwd, env, signal, input, limit, guard }) {
+  signal.throwIfAborted();
+  const leader = NodeChildProcess.fork(guard?.module ?? new URL(import.meta.url), ["--supervise"], {
+    cwd,
+    env,
+    detached: true,
+    execArgv: [],
+    stdio: [input ? "pipe" : "ignore", "pipe", "pipe", "ipc"],
+  });
+  let code = null;
+  let stopped = false;
+  let total = 0;
+  const chunks = [];
+  const stop = () => {
+    stopped = true;
+    if (leader.connected && !leader.killed) leader.kill();
+  };
+  const closed = new Promise((resolve) => leader.once("close", resolve));
+  leader.once("error", stop);
+  leader.once("message", (value) => {
+    code = value;
+  });
+  signal.addEventListener("abort", stop, { once: true });
+  for (const stream of [leader.stdout, leader.stderr]) {
+    stream.on("error", stop);
+    stream.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > limit) stop();
+      else if (stream === leader.stdout) chunks.push(chunk);
+    });
+  }
+  try {
+    if (!leader.pid) throw new Error("Could not start tool supervisor");
+    guard?.record(leader.pid);
+    leader.send({ file, args }, (error) => {
+      if (error) stop();
+    });
+    if (input) {
+      leader.stdin.on("error", stop);
+      leader.stdin.end(input);
+    }
+    await closed;
+    signal.throwIfAborted();
+    if (stopped || !Number.isInteger(code)) throw new Error("Tool interrupted");
+    return { code, stdout: Buffer.concat(chunks) };
+  } finally {
+    stop();
+    await closed;
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 const hash = (text) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const failed = (exitCode = null) => ({ ok: false, exitCode, outputSha256: hash("") });
@@ -69,6 +139,7 @@ export async function runCodexReview({
   env,
   signal,
   builder = false,
+  guard,
 }) {
   try {
     if (
@@ -125,49 +196,18 @@ export async function runCodexReview({
     ];
     // No inherited provider, worker or coordinator credentials. The CLI uses only
     // the local account's dedicated CODEX_HOME for authentication.
-    const child = NodeChildProcess.spawn(executable, args, {
+    const { code, stdout } = await supervisedTool({
+      file: executable,
+      args,
       cwd: repo,
       env: { ...env, CODEX_HOME: codexHome },
-      detached: true,
-      stdio: "pipe",
+      signal,
+      input: prompt,
+      limit: 4 * 1024 * 1024,
+      guard,
     });
-    const chunks = [];
-    let total = 0;
-    let stopped = false;
-    const killGroup = () => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch (error) {
-        if (error.code !== "ESRCH") child.kill("SIGKILL");
-      }
-    };
-    const stop = () => {
-      stopped = true;
-      killGroup();
-    };
-    const code = await new Promise((resolve) => {
-      signal.addEventListener("abort", stop, { once: true });
-      child.once("error", stop);
-      child.once("exit", killGroup);
-      child.once("close", (code) => {
-        signal.removeEventListener("abort", stop);
-        resolve(code);
-      });
-      child.stdin.on("error", stop);
-      for (const stream of [child.stdout, child.stderr]) {
-        stream.on("error", stop);
-        stream.on("data", (chunk) => {
-          total += chunk.length;
-          if (total > 4 * 1024 * 1024) stop();
-          else if (stream === child.stdout) chunks.push(chunk);
-        });
-      }
-      child.stdin.end(prompt);
-    });
-    if (stopped || signal.aborted) return failed();
     if (code !== 0) return failed(code);
-    return receipt(Buffer.concat(chunks));
+    return receipt(stdout);
   } catch {
     return failed();
   }

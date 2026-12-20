@@ -13,7 +13,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeURL from "node:url";
 
 import { prepareBuilder } from "./builder.mjs";
-import { runCodexReview } from "./codex-review.mjs";
+import { runCodexReview, supervisedTool } from "./codex-review.mjs";
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node CLI has no Effect runtime.
 const platform = process.platform;
@@ -190,9 +190,19 @@ export async function configuration(env, projectId, signal) {
   };
 }
 
-class Revoked extends Error {}
+class Revoked extends Error {
+  constructor() {
+    super("Worker removed. Access revoked.");
+  }
+}
 class Unavailable extends Error {}
-class TransientDeliveryError extends Unavailable {}
+class TransientDeliveryError extends Unavailable {
+  constructor(retryAfterMs = 0) {
+    super();
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+class LeaseExpired extends Unavailable {}
 class SnapshotUnavailable extends Unavailable {}
 const snapshotAdvice = {
   snapshot_integrity: "The project snapshot failed its integrity check.",
@@ -210,7 +220,6 @@ class SnapshotRejected extends SnapshotUnavailable {
     this.reason = reason;
   }
 }
-class ResultUndelivered extends Unavailable {}
 const maxPackBytes = 16 * 1024 * 1024;
 // 16x the transfer cap: room for ordinary source compression at the 16 MiB limit,
 // far below what a deflate bomb of that size expands to (about 1000x).
@@ -250,10 +259,18 @@ async function post(config, operation, body, signal, headers = {}) {
     if (response.status === 401 && response.headers.get("x-factory-worker-wipe") === "requested")
       throw new Revoked();
     if (response.status === 401) throw new Rejected();
-    if ([502, 503, 504].includes(response.status) && !response.headers.has("retry-after"))
-      throw new TransientDeliveryError();
+    if ([502, 503, 504].includes(response.status)) {
+      const after = response.headers.get("retry-after");
+      if (after === null) throw new TransientDeliveryError();
+      // Startup asks for one second. Respect longer throttles outside our normal retry window.
+      if (/^\d+$/.test(after) && Number(after) <= 3)
+        throw new TransientDeliveryError(Number(after) * 1000);
+      throw new Unavailable("The coordinator asked the worker to wait. Delivery stopped.");
+    }
     if (response.status === 409 || response.status === 429 || response.status >= 500)
-      throw new Unavailable();
+      throw new Unavailable(
+        "The coordinator refused " + operation + " (HTTP " + response.status + ").",
+      );
     throw new Error("Coordinator denied worker operation");
   }
   const chunks = [];
@@ -288,20 +305,29 @@ async function post(config, operation, body, signal, headers = {}) {
 // would expire, so the coordinator records each outcome at most once.
 async function deliver(config, operation, body, signal, remaining = () => Infinity) {
   requireValid(["finish", "snapshot", "renew", "abandon"].includes(operation));
+  let reportedDelay = false;
   const patient = remaining() !== Infinity;
   const delays = patient ? [250, 750, 1500, 3000] : [250, 750];
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
-    if (remaining() <= 0) throw new Unavailable();
+    if (remaining() <= 0) throw new LeaseExpired();
     try {
-      return await post(config, operation, body, signal);
+      const sentAt = performance.now();
+      const reply = await post(config, operation, body, signal);
+      return operation === "renew" ? { reply, sentAt } : reply;
     } catch (error) {
-      const delay = patient ? delays[Math.min(attempt, delays.length - 1)] : delays[attempt];
-      if (!(error instanceof TransientDeliveryError) || delay === undefined || remaining() <= delay)
-        throw error;
-      await NodeTimersPromises.setTimeout(delay, undefined, { signal }).catch(() => {
-        throw new Unavailable();
-      });
+      const backoff = patient ? delays[Math.min(attempt, delays.length - 1)] : delays[attempt];
+      if (!(error instanceof TransientDeliveryError) || backoff === undefined) throw error;
+      const delay = Math.max(backoff, error.retryAfterMs);
+      const left = remaining();
+      if (!reportedDelay && error.retryAfterMs > 0) {
+        reportedDelay = true;
+        console.error(
+          "The coordinator is temporarily unavailable. The worker will keep trying until the lease expires.",
+        );
+      }
+      await NodeTimersPromises.setTimeout(Math.min(delay, left), undefined, { signal });
+      if (left <= delay) throw new LeaseExpired();
     }
   }
 }
@@ -668,10 +694,12 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       ? await prepareBuilder(repo, scratch, env, job.revision, deadline, gitPath)
       : null;
     if (!builder) await readOnlyTree(repo, repo, deadline);
+    if (remaining?.() <= 0) throw new LeaseExpired();
     if (action.codexHome) {
       await requirePrivateHome(action.codexHome);
       const receipt = await runCodexReview({
         builder,
+        guard: config.guard,
         executable: check,
         model: action.model,
         codexHome: action.codexHome,
@@ -683,7 +711,17 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       if (!receipt.ok || !collect) return receipt;
       return { ...receipt, review: { ...receipt.review, patch: await collect() } };
     }
-    return await execute(check, [], repo, env, deadline);
+    if (windows) return await execute(check, [], repo, env, deadline);
+    const { code, stdout } = await supervisedTool({
+      file: check,
+      args: [],
+      cwd: repo,
+      env,
+      signal: deadline,
+      limit: 65536,
+      guard: config.guard,
+    });
+    return { ok: code === 0, exitCode: code, outputSha256: hash(stdout) };
   } catch (error) {
     if (error instanceof Revoked || error instanceof SnapshotUnavailable) throw error;
     return { ok: false, exitCode: null, outputSha256: hash("") };
@@ -707,7 +745,7 @@ export async function once(config, signal, onCheckIn) {
   let expiryTimer;
   function extend(message, sentAt) {
     requireValid(Number.isSafeInteger(message.leaseUntilMs));
-    if (remaining() <= 0) throw new Unavailable();
+    if (remaining() <= 0) throw new LeaseExpired();
     // Charge the whole round trip against the database lease, independent of host clock skew.
     if (message.leaseDurationMs === undefined) {
       remaining = () => message.leaseUntilMs - Date.now();
@@ -719,16 +757,15 @@ export async function once(config, signal, onCheckIn) {
       remaining = () => deadline - performance.now();
     }
     const delay = remaining();
-    if (delay <= 0) throw new Unavailable();
+    if (delay <= 0) throw new LeaseExpired();
     clearTimeout(expiryTimer);
-    expiryTimer = setTimeout(() => lost.abort(new Unavailable()), Math.min(delay, 30000));
+    expiryTimer = setTimeout(() => lost.abort(new LeaseExpired()), Math.min(delay, 30000));
   }
   const done = new AbortController();
   try {
     extend(claim, started);
     const renew = async () => {
-      const sentAt = performance.now();
-      const renewal = await deliver(config, "renew", owner, life, remaining);
+      const { reply: renewal, sentAt } = await deliver(config, "renew", owner, life, remaining);
       life.throwIfAborted();
       extend(renewal, sentAt);
     };
@@ -770,23 +807,18 @@ export async function once(config, signal, onCheckIn) {
       console.error(rejected.message);
       return true;
     }
-    const result = await deliver(config, "finish", { ...owner, receipt }, life, remaining).catch(
-      (error) => {
-        if (
-          error instanceof TransientDeliveryError ||
-          remaining() <= 0 ||
-          (lost.signal.aborted && !signal.aborted)
-        )
-          throw new ResultUndelivered(
-            "The result of job " +
-              job.jobId +
-              " could not be delivered before its lease expired. The coordinator records the job as indeterminate. It will not run again.",
-          );
-        throw error;
-      },
-    );
+    const result = await deliver(config, "finish", { ...owner, receipt }, life, remaining);
     requireValid(result.accepted === true);
     return true;
+  } catch (error) {
+    const cause = lost.signal.reason ?? error;
+    if (cause instanceof LeaseExpired)
+      throw new Unavailable(
+        "The result of job " +
+          job.jobId +
+          " could not be delivered before its lease expired. Check the job status on the coordinator.",
+      );
+    throw cause;
   } finally {
     clearTimeout(expiryTimer);
   }
@@ -1497,6 +1529,13 @@ async function removeUnusedPrograms(directory) {
   for (const name of ["bin", "versions"]) await removeOwnedTree(NodePath.join(directory, name));
 }
 
+async function workerDirectory() {
+  const directory = NodePath.join(await NodeFSP.realpath(NodeOS.homedir()), ".anduril-workers");
+  await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
+  await privatePath(directory, true);
+  return directory;
+}
+
 async function workerProfile(args, env, signal, options = {}) {
   if (!args.length) return configuration(env);
   const [mode] = args;
@@ -1510,9 +1549,7 @@ async function workerProfile(args, env, signal, options = {}) {
           typeof value === "string" &&
           (args.length === 2 || (mode === "--setup" && args.length === 1)),
   );
-  const directory = NodePath.join(await NodeFSP.realpath(NodeOS.homedir()), ".anduril-workers");
-  await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
-  await privatePath(directory, true);
+  const directory = await workerDirectory();
   if (mode === "--list") {
     let found = false;
     for (const name of await NodeFSP.readdir(directory)) {
@@ -1801,6 +1838,43 @@ export async function checkRouteSettings(config, signal) {
   }
 }
 
+// Publish the group before authorizing launch. A replacement only probes for
+// existence, never sends a destructive signal to a potentially recycled ID.
+async function groupGuard(config) {
+  const directory = await workerDirectory();
+  const prefix = ".anduril-group-" + hash(config.base).slice(0, 24) + "-";
+  return {
+    module: NodePath.join(NodePath.dirname(workerScript), "codex-review.mjs"),
+    record(pid) {
+      NodeFS.writeFileSync(NodePath.join(directory, prefix + pid), "", { flag: "wx", mode: 0o600 });
+    },
+    async drain(signal) {
+      for (const name of await NodeFSP.readdir(directory)) {
+        if (!name.startsWith(prefix)) continue;
+        const pid = Number(name.slice(prefix.length));
+        requireValid(Number.isSafeInteger(pid) && pid > 1);
+        let warned = false;
+        for (;;) {
+          signal.throwIfAborted();
+          try {
+            process.kill(-pid, 0);
+          } catch (error) {
+            if (error.code !== "ESRCH") throw error;
+            await NodeFSP.rm(NodePath.join(directory, name), { force: true });
+            break;
+          }
+          if (!warned)
+            console.error(
+              "Waiting for the previous worker’s processes to stop before requesting work.",
+            );
+          warned = true;
+          await NodeTimersPromises.setTimeout(100, undefined, { signal });
+        }
+      }
+    },
+  };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const single = args.at(-1) === "--once";
@@ -1822,6 +1896,7 @@ async function main() {
   for (const event of ["SIGINT", "SIGTERM"]) process.once(event, () => controller.abort());
   const config = await workerProfile(args, process.env, controller.signal, options);
   if (!config) return;
+  if (!windows) config.guard = await groupGuard(config);
   let confirmed = false;
   const onCheckIn = () => {
     if (confirmed || !config.profile) return;
@@ -1840,6 +1915,7 @@ async function main() {
     let retry = 1000;
     do {
       try {
+        await config.guard?.drain(controller.signal);
         const claimed = await once(config, controller.signal, onCheckIn);
         retry = 1000;
         if (!single && !claimed)
@@ -1848,9 +1924,7 @@ async function main() {
         if (single || !(error instanceof Unavailable)) throw error;
         confirmed = false;
         console.error(
-          error instanceof ResultUndelivered
-            ? error.message
-            : "Factory coordinator unavailable or lease lost. Retrying pull.",
+          error.message || "Factory coordinator unavailable or lease lost. Retrying pull.",
         );
         await NodeTimersPromises.setTimeout(retry, undefined, { signal: controller.signal });
         retry = Math.min(30000, retry * 2);
@@ -1860,13 +1934,15 @@ async function main() {
   } catch (error) {
     if (error instanceof Revoked) return retireWorker(config);
     if (!controller.signal.aborted) throw error;
+  } finally {
+    if (!controller.signal.aborted) await config.guard?.drain(controller.signal);
   }
 }
 
 if (import.meta.main ?? process.argv[1] === NodeURL.fileURLToPath(import.meta.url))
   main().catch((error) => {
     console.error(
-      error instanceof SetupFailure
+      error instanceof SetupFailure || (error instanceof Unavailable && error.message)
         ? error.message
         : "Factory worker stopped. Check the local manifest, connection and lease status.",
     );

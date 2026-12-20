@@ -124,6 +124,7 @@ async function coordinator(t, fixture, renew, finish) {
           review: fixture.review,
           leaseToken: "lease",
           leaseUntilMs: 100000 + 30000,
+          leaseDurationMs: fixture.leaseDurationMs,
         }),
       );
     else if (operation === "renew") renew(res, present);
@@ -140,6 +141,7 @@ async function coordinator(t, fixture, renew, finish) {
         res.writeHead(404).end(JSON.stringify({ error: "snapshot_missing" }));
       else res.writeHead(fault === "always" ? 503 : 502).end();
     } else if (operation === "snapshot") res.end(JSON.stringify({ pack: fixture.pack }));
+    else if (operation === "abandon" && fixture.abandon) fixture.abandon(res);
     else if (operation === "abandon") res.end(JSON.stringify({ accepted: true }));
     else if (finish) finish(res);
     else res.end(JSON.stringify({ accepted: true }));
@@ -988,6 +990,84 @@ it("keeps the setup code and says what is missing when the server has no check f
   expect(setups).toEqual(["checks", "checks", "checks"]);
 });
 
+it.runIf(NodePath.sep === "/").for(["check", "review.codex"])(
+  "stops %s and its descendant when the worker is killed",
+  async (actionId, t) => {
+    const f = await fixture(t, "exit 0");
+    const home = NodePath.dirname(f.repository);
+    const script = `#!/bin/sh
+sleep 20 &
+echo "$$ $!" > "${home}/pids"
+pwd > "${f.marker}"
+wait
+`;
+    await NodeFSP.writeFile(f.executable, script);
+    const action = { ...f.action, actionId, contentSha256: hash(script) };
+    f.job = { ...f.job, ...action };
+    const entry = { ...action, repository: f.repository, executable: f.executable };
+    if (actionId === "review.codex") {
+      entry.codexHome = NodePath.join(home, "auth");
+      await NodeFSP.mkdir(entry.codexHome, { mode: 0o700 });
+      entry.model = "fixture";
+      f.review = { model: entry.model, prompt: "Review" };
+    }
+    await NodeFSP.writeFile(f.env.FACTORY_WORKER_MANIFEST, JSON.stringify({ actions: [entry] }));
+    f.leaseDurationMs = 30000;
+    const ready = Promise.withResolvers();
+    const { config, calls } = await coordinator(t, f, (res, present) => {
+      res.end(JSON.stringify({ leaseUntilMs: 103000, leaseDurationMs: 3000 }));
+      if (present) ready.resolve();
+    });
+    const start = () => {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [NodePath.join(import.meta.dirname, "worker.mjs"), "--once"],
+        {
+          env: {
+            ...f.env,
+            PATH: process.env.PATH,
+            HOME: home,
+            TMPDIR: home,
+            FACTORY_COORDINATOR_URL: new URL(config.base).origin,
+          },
+        },
+      );
+      const exit = new Promise((resolve) => child.once("exit", resolve));
+      return { child, exit };
+    };
+    const worker = start();
+    let replacement;
+    try {
+      await Promise.race([ready.promise, worker.exit]);
+      const pids = (await NodeFSP.readFile(NodePath.join(home, "pids"), "utf8"))
+        .trim()
+        .split(" ")
+        .map(Number);
+      f.draining = true;
+      replacement = start();
+      const notice = await Promise.race([
+        replacement.exit,
+        new Promise((resolve) =>
+          replacement.child.stderr.once("data", (b) => resolve(b.toString())),
+        ),
+      ]);
+      expect(notice).toMatch(/Waiting for the previous/);
+      expect(calls.filter((c) => c.operation === "pull")).toHaveLength(1);
+      worker.child.kill("SIGKILL");
+      expect(await replacement.exit).toBe(0);
+      expect(calls.filter((c) => c.operation === "pull")).toHaveLength(2);
+      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      expect(calls.some((c) => c.operation === "finish")).toBe(false);
+    } finally {
+      worker.child.kill("SIGKILL");
+      replacement?.child.kill("SIGKILL");
+      await Promise.all([worker.exit, replacement?.exit]);
+      // SIGKILL bypasses the worker's restore of the read-only checkout.
+      NodeChildProcess.execFileSync("chmod", ["-R", "u+w", home]);
+    }
+  },
+);
+
 it("reports removal of a worker configured from its service environment", async (t) => {
   const { env } = await fixture(t, "exit 0");
   const calls = [];
@@ -1285,6 +1365,69 @@ describe.skipIf(NodePath.sep !== "/")("POSIX trusted worker", () => {
     }
     expect(calls.at(-1).body.receipt.ok).toBe(true);
   });
+  it.for(["renew", "finish", "abandon"])(
+    "honors startup Retry-After during %s without replaying work",
+    async (operation, t) => {
+      const f = await fixture(t, "printf success");
+      if (operation === "abandon") {
+        await NodeFSP.writeFile(
+          f.env.FACTORY_WORKER_MANIFEST,
+          JSON.stringify({
+            actions: [
+              {
+                ...f.action,
+                executable: f.executable,
+                repository: f.repository,
+                syncFrom: "coordinator",
+              },
+            ],
+          }),
+        );
+        f.snapshotFaults = ["missing"];
+      }
+      let retried = false;
+      const reply = (name) => (res) => {
+        if (name === operation && !retried) {
+          retried = true;
+          res.writeHead(503, { "Retry-After": "1" }).end();
+        } else
+          res.end(JSON.stringify(name === "renew" ? { leaseUntilMs: 130000 } : { accepted: true }));
+      };
+      f.abandon = reply("abandon");
+      const { config, calls } = await coordinator(t, f, reply("renew"), reply("finish"));
+      expect(await once(config, signal())).toBe(true);
+      const attempts = calls.filter((c) => c.operation === operation);
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1].body).toEqual(attempts[0].body);
+      expect(await NodeFSP.readFile(f.marker + ".runs", "utf8").catch(() => "")).toBe(
+        operation === "abandon" ? "" : "x",
+      );
+    },
+  );
+  it("does not retry sooner when startup asks for more time than remains", async (t) => {
+    const f = await fixture(t, "exit 0");
+    f.leaseDurationMs = 900;
+    const { config, calls } = await coordinator(t, f, (res) =>
+      res.writeHead(503, { "Retry-After": "1" }).end(),
+    );
+    await expect(once(config, signal())).rejects.toThrow(/lease expired/);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew"]);
+  });
+  it.for([401, 409])(
+    "reports renewal refusal %i during work without claiming expiry",
+    async (status, t) => {
+      const f = await fixture(t, "sleep 20");
+      const { config, calls } = await coordinator(t, f, (res, present) => {
+        if (present)
+          res
+            .writeHead(status, status === 401 ? { "x-factory-worker-wipe": "requested" } : {})
+            .end();
+        else res.end(JSON.stringify({ leaseUntilMs: 101500 }));
+      });
+      await expect(once(config, signal())).rejects.toThrow(status === 401 ? /removed/ : /refused/);
+      expect(calls.at(-1)).toMatchObject({ operation: "renew", present: true });
+    },
+  );
   it.for(["expired", "throttled", "denied", "late success"])(
     "does not launch after a %s renewal",
     async (mode, t) => {
