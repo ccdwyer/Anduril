@@ -9,12 +9,15 @@ import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
+import { ReviewRoute } from "./AgentRoutes.ts";
+import { hasChoices } from "./BuilderChoice.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
 import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
+const encodeRoute = Schema.encodeEffect(Schema.fromJsonString(ReviewRoute));
 const { projectId, actionId, version, contentSha256 } = ActionPin.fields;
 const pin = Schema.Struct({
   projectId,
@@ -170,6 +173,37 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         if (occupied.length) return denied();
         const allowed = new Set<string>(projects);
         if (input.operation === "pull") {
+          if (request.headers["x-factory-builder"] === "retry") return idle();
+          if (yield* hasChoices(sql)) {
+            const [action] = input.body.actions;
+            const proof = request.headers["x-factory-builder"];
+            const capability =
+              worker.capabilities.find((c) => !c.startsWith("os.")) ?? worker.capabilities[0];
+            if (
+              input.body.actions.length === 1 &&
+              projects.length === 1 &&
+              action &&
+              action.projectId === projects[0] &&
+              action.actionId === "build.codex" &&
+              action.version === 1 &&
+              action.model &&
+              capability &&
+              (proof === "snapshot" || proof === "local" || proof === "login")
+            ) {
+              const route = yield* encodeRoute({
+                projectId: action.projectId,
+                workerId,
+                model: action.model,
+                contentSha256: action.contentSha256,
+                capability,
+                syncFromCoordinator: proof === "snapshot",
+              });
+              yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms)
+                VALUES(${workerId},${route},${proof === "login" ? 0 : 1},${yield* Clock.currentTimeMillis})
+                ON CONFLICT(worker_id) DO UPDATE SET route=excluded.route,signed_in=excluded.signed_in,reported_at_ms=excluded.reported_at_ms,renewed_at_ms=NULL`;
+            } else yield* sql`DELETE FROM factory_builder_reports WHERE worker_id=${workerId}`;
+          }
+          if (request.headers["x-factory-builder"] === "setup") return idle();
           // A denial stops the worker process. Keep authenticated workers
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
@@ -222,7 +256,19 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           return null;
         }
         if (input.operation === "renew") {
-          return response(200, yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored));
+          const renewal = yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored);
+          if (view.job.actionId === "build.codex")
+            yield* Effect.gen(function* () {
+              if (!(yield* hasChoices(sql))) return;
+              yield* sql`UPDATE factory_builder_reports SET renewed_at_ms=${yield* Clock.currentTimeMillis}
+              WHERE worker_id=${workerId} AND json_extract(route,'$.projectId')=${view.job.projectId}
+              AND json_extract(route,'$.contentSha256')=${view.job.contentSha256}`;
+            }).pipe(
+              Effect.catch(() =>
+                Effect.logWarning("Could not record builder contact after lease renewal."),
+              ),
+            );
+          return response(200, renewal);
         }
         if (input.operation === "abandon") {
           const { reason } = input.body;

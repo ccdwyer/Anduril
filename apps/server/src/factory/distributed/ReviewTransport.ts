@@ -19,16 +19,8 @@ import * as Jobs from "./JobStore.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec, ReviewInput, type JobView } from "./Protocol.ts";
 
-const { projectId, capability, contentSha256 } = JobSpec.fields;
-export const ReviewRoute = Schema.Struct({
-  projectId,
-  workerId: ReviewInput.fields.workerId,
-  model: ReviewInput.fields.model,
-  capability,
-  contentSha256,
-  syncFromCoordinator: Schema.optionalKey(Schema.Boolean),
-});
-export type ReviewRoute = typeof ReviewRoute.Type;
+import type { ReviewRoute } from "./AgentRoutes.ts";
+export type { ReviewRoute } from "./AgentRoutes.ts";
 
 type Transport = AgentTurnTransportPort["Service"];
 const jobFor = (dispatchId: string, builder: boolean) =>
@@ -167,6 +159,9 @@ export function makeReviewTransport(
   builders: readonly ReviewRoute[] = [],
   /** The server state database with the worker registry. The queue may be another database. */
   stateSql?: SqlClient.SqlClient,
+  resolveBuilder?: (
+    projectId: string,
+  ) => Effect.Effect<ReviewRoute | null, AgentTurnTransportError>,
 ): Transport {
   const db = Effect.provideService(SqlClient.SqlClient, sql);
   // A job's input is cleared once it ends, so its worker comes from the current route.
@@ -195,6 +190,8 @@ export function makeReviewTransport(
   );
   // A failed reservation drops the opaque key and its pack. Never reuse a pack
   // across independent calls, even for the same run or dispatch ID.
+  // Freeze even a local decision across budget reservation and launch.
+  const destinations = new WeakMap<object, ReviewRoute | null>();
   const prepared = new WeakMap<object, { revision: string; snapshot: Uint8Array | undefined }>();
   // Validate before budget reservation and recheck the checkout at dispatch.
   // The metering ledger routes previously reserved attempts to readback, never here.
@@ -202,7 +199,15 @@ export function makeReviewTransport(
     request: AgentTurnDispatchRequest,
   ) {
     const builder = request.role === "builder";
-    const pins = builder ? builders : request.role === "reviewer" ? routes : [];
+    const key = request.preparationKey;
+    const saved =
+      builder && resolveBuilder
+        ? key && destinations.has(key)
+          ? destinations.get(key)
+          : yield* resolveBuilder(request.projectId)
+        : null;
+    if (builder && key) destinations.set(key, saved ?? null);
+    const pins = builder ? (saved ? [saved] : builders) : request.role === "reviewer" ? routes : [];
     const matching = pins.filter((route) => route.projectId === request.projectId);
     const route = matching[0];
     if (!route) {
@@ -354,7 +359,10 @@ export function makeReviewTransport(
       const identity = ids(jobId);
       if (request.onAccepted) yield* request.onAccepted(identity.threadId, identity.turnId);
       while (true) {
-        const outcome = yield* observed(view, pinned(view)).pipe(db);
+        const outcome = yield* observed(
+          view,
+          stateSql && { stateSql, workerId: input.workerId },
+        ).pipe(db);
         if (outcome) return outcome;
         yield* Effect.sleep(500);
         const latest = yield* Jobs.status(jobId).pipe(db, Effect.mapError(unavailable));

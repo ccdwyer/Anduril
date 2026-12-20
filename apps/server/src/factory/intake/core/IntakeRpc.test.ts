@@ -629,10 +629,18 @@ describe("C2-3 IntakeRpc", () => {
           PM_ALICE_SESSION,
         );
         const polledItem = aliceList.workItems.find((item) => item.source !== "manual")!;
+        yield* runFleetMigrations();
+        yield* sql`INSERT INTO factory_builder_choices VALUES(${PROJECT_ALPHA},'removed','Workshop','{}')`;
+        assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.waitingForBuilder, {
+          name: "Workshop",
+          reason: "removed",
+        });
         activeProjects.set(PROJECT_ALPHA, polledItem.workItemId);
         assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, {
           building: polledItem.redactedSummary,
         });
+        assert.isUndefined((yield* loadBoard).operations?.[0]?.waitingForBuilder);
+        yield* sql`DELETE FROM factory_builder_choices`;
         activeProjects.set(PROJECT_ALPHA, manualAlpha.workItem.workItemId);
         const other = yield* rpc.listWorkItems(
           { projectId: PROJECT_ALPHA, includeOperations: true },
@@ -652,7 +660,6 @@ describe("C2-3 IntakeRpc", () => {
         activeProjects.clear();
         const pending = yield* loadBoard;
         assert.isUndefined(pending.operations?.[0]?.queueWait);
-        yield* runFleetMigrations();
         yield* runSchedulerMigrations();
         const registry = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
         const local = LOCAL_COORDINATOR_WORKER_ID;

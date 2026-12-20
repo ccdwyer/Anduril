@@ -37,6 +37,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import { waitingBuilders } from "../../distributed/BuilderChoice.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -389,6 +390,11 @@ const make = Effect.gen(function* () {
               "superseded",
             ].includes(status ?? ""),
           );
+        const waiting = yield* waitingBuilders(sql.value).pipe(
+          Effect.orElseSucceed(
+            () => new Map<string, NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>>(),
+          ),
+        );
         const held = yield* readBuildHolds(sql.value, {
           includeDispatched: true,
           visibleIds: history
@@ -517,7 +523,9 @@ const make = Effect.gen(function* () {
               !held.has(op.workItemId)
             ) {
               const title = building.get(op.projectId);
+              const builder = waiting.get(op.projectId);
               if (title) op.queueWait = { building: title };
+              else if (builder) op.waitingForBuilder = builder;
               else if (!active.has(op.projectId) && running.size >= MAX_PARALLEL_BUILDS)
                 op.queueWait = { running: running.size };
               else if (

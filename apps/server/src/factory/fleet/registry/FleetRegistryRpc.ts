@@ -3,6 +3,8 @@ import {
   type FactoryFleetRegisterCheckResult,
   type FactoryFleetRemoveCheckInput,
   type FactoryFleetRemoveCheckResult,
+  type FactoryFleetSetBuilderInput,
+  type FactoryFleetSetBuilderResult,
   type FactoryFleetSetCheckRouteInput,
   type FactoryFleetSetCheckRouteResult,
   type FactoryFleetListCheckScriptsInput,
@@ -33,6 +35,7 @@ import {
   type SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { builderOptions, chooseBuilder } from "../../distributed/BuilderChoice.ts";
 import { getWorkerRegistryAdmin } from "./WorkerRegistry.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -111,6 +114,10 @@ export class FleetRegistryRpc extends Context.Service<
       input: FactoryFleetRemoveCheckInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetRemoveCheckResult, FactoryFleetError>;
+    readonly setBuilder: (
+      input: FactoryFleetSetBuilderInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetSetBuilderResult, FactoryFleetError>;
     readonly setCheckRoute: (
       input: FactoryFleetSetCheckRouteInput,
       session: C1RpcSession,
@@ -349,7 +356,16 @@ const make = Effect.gen(function* () {
       const binding = yield* resolveServerProjectWorkspaceBinding(input.projectId, sql).pipe(
         Effect.orElseSucceed(() => null),
       );
+      const builder = !callerPrincipal?.globalOperator
+        ? undefined
+        : yield* builderOptions(
+            sql.value,
+            input.projectId,
+            workers,
+            !!binding?.repoPath && !binding.requiresConfirmation,
+          ).pipe(Effect.orElseSucceed(() => undefined));
       return {
+        ...(builder ? { builder: builder.builder } : {}),
         ...guidance,
         repositoryConfirmed: !!binding?.repoPath && !binding.requiresConfirmation,
         ...(input.useCoordinatorCheckout
@@ -382,6 +398,7 @@ const make = Effect.gen(function* () {
       const queued = Option.isNone(queue)
         ? []
         : yield* JobStore.queued(projectId).pipe(
+            Effect.timeout("2 seconds"),
             Effect.provideService(SqlClient.SqlClient, queue.value),
             Effect.orElseSucceed(() => []),
           );
@@ -898,6 +915,32 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const setBuilder: FleetRegistryRpc["Service"]["setBuilder"] = Effect.fn(
+    "FleetRegistryRpc.setBuilder",
+  )(function* (input, session) {
+    yield* requireServerOwner(session);
+    const sql = yield* resolveSql();
+    if (Option.isNone(sql))
+      return yield* new FactoryFleetError({
+        reason: "store",
+        message: "Worker settings are unavailable.",
+      });
+    const workers = yield* registry
+      .listWorkers({ projectId: input.projectId })
+      .pipe(Effect.mapError(mapRegistryError));
+    yield* chooseBuilder(sql.value, input.projectId, input.workerId, workers).pipe(
+      Effect.mapError((error) =>
+        isFleetError(error)
+          ? error
+          : new FactoryFleetError({
+              reason: "store",
+              message: "Could not save the build location.",
+            }),
+      ),
+    );
+    return { workerId: input.workerId };
+  });
+
   const setCheckRoute: FleetRegistryRpc["Service"]["setCheckRoute"] = Effect.fn(
     "FleetRegistryRpc.setCheckRoute",
   )(function* (input, session) {
@@ -962,6 +1005,7 @@ const make = Effect.gen(function* () {
     listLeases,
     registerCheck: mutation(registerCheck),
     removeCheck: mutation(removeCheck),
+    setBuilder: mutation(setBuilder),
     setCheckRoute: mutation(setCheckRoute),
     listCheckScripts: Effect.fn("FleetRegistryRpc.listCheckScripts")(function* (input, session) {
       yield* requireServerOwner(session);

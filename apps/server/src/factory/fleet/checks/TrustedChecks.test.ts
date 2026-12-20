@@ -15,6 +15,8 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as TestClock from "effect/testing/TestClock";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -36,6 +38,7 @@ import { checkSetup } from "../../distributed/RemoteCheck.ts";
 import { handleWorkerJob } from "../../distributed/WorkerHttp.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
 import * as CheckRoutes from "./CheckRoutes.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runFleetMigrations } from "../registry/FleetMigrations.ts";
 import * as FleetRegistryRpc from "../registry/FleetRegistryRpc.ts";
 import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
@@ -100,6 +103,7 @@ it.effect(
     };
     return Effect.gen(function* () {
       yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
       yield* runRolesMigrations();
       yield* runAuthoringMigrations();
       yield* runSchedulerMigrations();
@@ -141,8 +145,14 @@ it.effect(
         operator,
         { subject: MCP_CLIENT_SUBJECT, scopes: [AuthOrchestrationOperateScope] },
         { ...admin, scopes: [] },
-      ])
+      ]) {
         assert.isTrue(yield* Effect.isFailure(register(caller)));
+        assert.equal(
+          (yield* Effect.flip(rpc.setBuilder({ projectId, workerId: null }, caller))).reason,
+          "not_permitted",
+        );
+      }
+      assert.isUndefined((yield* rpc.listWorkers({ projectId }, admin)).builder);
       // Registration and discovery use installed Git even with no shell tools on PATH.
       vi.stubEnv("PATH", repo.root);
       const wrong = yield* Effect.flip(register(admin, { contentSha256: "a".repeat(64) }));
@@ -195,7 +205,7 @@ it.effect(
         interactiveSlotsTotal: 0,
         headlessSlotsTotal: 1,
       });
-      const call = (operation: "manifest" | "script" | "pull", body: unknown) =>
+      const call = (operation: "manifest" | "script" | "pull", body: unknown, proof?: string) =>
         handleWorkerJob(
           HttpServerRequest.fromWeb(
             new Request("http://localhost/jobs/" + operation, {
@@ -203,6 +213,7 @@ it.effect(
               headers: {
                 "content-type": "application/json",
                 authorization: "Bearer " + enrollmentToken,
+                ...(proof ? { "x-factory-builder": proof } : {}),
               },
               body: JSON.stringify(body),
             }),
@@ -224,6 +235,57 @@ it.effect(
         version: 1,
         contentSha256: repo.contentSha256,
       };
+      const select = rpc.setBuilder({ projectId, workerId }, admin);
+      const options = rpc.listWorkers({ projectId }, admin).pipe(Effect.map((r) => r.builder));
+      const offer = { actions: [{ ...pin, actionId: "build.codex", model: "test-model" }] };
+      yield* call("pull", offer, "login");
+      assert.equal((yield* options)?.choices[0]?.status, "login");
+      assert.isTrue(yield* Effect.isFailure(select));
+      yield* call("pull", offer, "snapshot");
+      assert.deepStrictEqual(yield* select, { workerId });
+      assert.equal((yield* options)?.selected?.workerId, workerId);
+      assert.isUndefined((yield* rpc.listWorkers({ projectId }, owner)).builder);
+      const queueDown = vi.spyOn(JobStore, "queued").mockReturnValueOnce(Effect.never);
+      try {
+        const result = yield* options.pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* Fiber.join(result))?.selected?.workerId, workerId);
+      } finally {
+        queueDown.mockRestore();
+      }
+
+      yield* call("pull", offer, "local");
+      assert.isTrue((yield* options)?.selected?.needsConfirmation);
+      yield* call("pull", offer, "snapshot");
+      assert.isUndefined((yield* options)?.selected?.needsConfirmation);
+      for (const variable of [
+        "T3CODE_FACTORY_REMOTE_BUILDERS",
+        "T3CODE_FACTORY_MEMBER_PROVIDERS",
+        "T3CODE_FACTORY_REMOTE_REVIEWS",
+      ]) {
+        const setting = Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+            T3CODE_FACTORY_DEFAULT_MODEL: "test-model",
+            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
+            [variable]: variable.endsWith("REVIEWS")
+              ? JSON.stringify([
+                  {
+                    projectId,
+                    workerId,
+                    model: "test-model",
+                    contentSha256: pin.contentSha256,
+                    capability: "node.build",
+                  },
+                ])
+              : "[]",
+          }),
+        );
+        assert.isTrue(yield* Effect.isFailure(select.pipe(setting)));
+        if (variable.endsWith("BUILDERS")) assert.isTrue((yield* options.pipe(setting))?.fixed);
+      }
+      yield* rpc.setBuilder({ projectId, workerId: null }, admin);
       const job = (jobId: string, project = projectId) =>
         JobStore.enqueue({
           ...pin,
@@ -333,6 +395,8 @@ it.effect(
         ConfigProvider.fromUnknown({
           T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
+          T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+          T3CODE_FACTORY_DEFAULT_MODEL: "test-model",
           T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([route]),
         }),
       ),

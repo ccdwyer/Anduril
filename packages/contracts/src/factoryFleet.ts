@@ -191,6 +191,7 @@ export const FACTORY_FLEET_WS_METHODS = {
   getRequestPlacement: "factory.fleet.getRequestPlacement",
   registerCheck: "factory.fleet.registerCheck",
   removeCheck: "factory.fleet.removeCheck",
+  setBuilder: "factory.fleet.setBuilder",
   setCheckRoute: "factory.fleet.setCheckRoute",
   listCheckScripts: "factory.fleet.listCheckScripts",
   reissueWorkerSetup: "factory.fleet.reissueWorkerSetup",
@@ -255,7 +256,45 @@ export const FactoryTestQuarantineStatus = Schema.Struct({
 });
 export type FactoryTestQuarantineStatus = typeof FactoryTestQuarantineStatus.Type;
 
+export const FactoryFleetSetBuilderInput = Schema.Struct({
+  projectId: ProjectId,
+  workerId: Schema.NullOr(WorkerId),
+});
+export type FactoryFleetSetBuilderInput = typeof FactoryFleetSetBuilderInput.Type;
+export const FactoryFleetSetBuilderResult = Schema.Struct({ workerId: Schema.NullOr(WorkerId) });
+export type FactoryFleetSetBuilderResult = typeof FactoryFleetSetBuilderResult.Type;
+
 export const FactoryFleetListWorkersResult = Schema.Struct({
+  builder: Schema.optionalKey(
+    Schema.Struct({
+      fixed: Schema.Boolean,
+      setupModel: Schema.optionalKey(Schema.String),
+      selected: Schema.NullOr(
+        Schema.Struct({
+          workerId: WorkerId,
+          name: Schema.String,
+          needsConfirmation: Schema.optionalKey(Schema.Literal(true)),
+        }),
+      ),
+      choices: Schema.Array(
+        Schema.Struct({
+          workerId: WorkerId,
+          status: Schema.Literals([
+            "ready",
+            "offline",
+            "setup",
+            "login",
+            "reviewer",
+            "membership",
+            "project",
+            "model",
+            "paused",
+            "trust",
+          ]),
+        }),
+      ),
+    }),
+  ),
   workerPairCommand: Schema.optionalKey(Schema.String),
   workerAddress: Schema.optionalKey(WorkerAddress),
   localWorkerScript: Schema.optionalKey(Schema.String),

@@ -18,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as TestClock from "effect/testing/TestClock";
+import { builderOptions, chooseBuilder, waitingBuilders, savedBuilder } from "./BuilderChoice.ts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -568,6 +570,72 @@ it.effect("checks enrollment again after the body arrives", () =>
     assert.strictEqual(result.headers["x-factory-worker-wipe"], "requested");
     assert.strictEqual((yield* JobStore.status(job.jobId))?.state, "queued");
   }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "counts only accepted lease renewals as contact while a builder is busy for over a minute",
+  () =>
+    Effect.gen(function* () {
+      const { registry, token } = yield* init;
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const model = "demo";
+      const action = { ...pin, actionId: "build.codex", model };
+      const offer = call(token, "pull", { actions: [action] }, workerId, {
+        "x-factory-builder": "snapshot",
+      });
+      assert.equal((yield* offer).status, 204);
+      const workers = yield* registry.listWorkers({ projectId });
+      yield* chooseBuilder(sql, projectId, workerId, workers);
+      yield* JobStore.enqueueReview(
+        { ...job, jobId: "long", stepId: "long", actionId: action.actionId, timeoutMs: 180000 },
+        { model, prompt: "Build", workerId },
+      );
+      const response = yield* offer;
+      const { leaseToken } = yield* decodeClaim(
+        yield* Effect.promise(() => HttpServerResponse.toWeb(response).json()),
+      );
+      for (let n = 0; n < 4; n++) {
+        yield* TestClock.adjust("20 seconds");
+        assert.equal((yield* call(token, "renew", { jobId: "long", leaseToken })).status, 200);
+      }
+      assert.equal((yield* waitingBuilders(sql)).size, 0);
+      assert.equal(
+        (yield* builderOptions(sql, projectId, workers, true))?.builder.choices[0]?.status,
+        "ready",
+      );
+      assert.deepEqual(yield* sql`SELECT signed_in,reported_at_ms FROM factory_builder_reports`, [
+        { signed_in: 1, reported_at_ms: 0 },
+      ]);
+      yield* sql`CREATE TRIGGER fail_contact BEFORE UPDATE OF renewed_at_ms ON factory_builder_reports BEGIN SELECT RAISE(ABORT,'contact unavailable'); END`;
+      yield* TestClock.adjust("10 seconds");
+      const renewal = yield* call(token, "renew", { jobId: "long", leaseToken });
+      assert.equal(renewal.status, 200);
+      assert.deepEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(renewal).json()), {
+        leaseUntilMs: 120000,
+        leaseDurationMs: 30000,
+      });
+      yield* TestClock.adjust("61 seconds");
+      assert.equal((yield* call(token, "renew", { jobId: "long", leaseToken })).status, 409);
+      assert.deepEqual((yield* waitingBuilders(sql)).get(projectId), {
+        name: "linux",
+        reason: "away",
+      });
+      assert.equal((yield* savedBuilder(sql, projectId, []))?.workerId, workerId);
+      yield* registry.revoke(workerId, "removed");
+      assert.include((yield* Effect.flip(savedBuilder(sql, projectId, []))).message, "linux");
+    }).pipe(
+      Effect.provide(services),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: "/repo" }),
+          T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+          T3CODE_FACTORY_DEFAULT_MODEL: "demo",
+        }),
+      ),
+    ),
 );
 
 it.effect("withholds review prompts from a worker with multiple project grants", () =>

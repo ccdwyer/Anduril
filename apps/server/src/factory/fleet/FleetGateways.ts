@@ -23,6 +23,8 @@ import {
   type FactoryFleetRegisterCheckResult,
   type FactoryFleetRemoveCheckInput,
   type FactoryFleetRemoveCheckResult,
+  type FactoryFleetSetBuilderInput,
+  type FactoryFleetSetBuilderResult,
   type FactoryFleetSetCheckRouteInput,
   type FactoryFleetSetCheckRouteResult,
   type FactoryFleetListCheckScriptsInput,
@@ -98,6 +100,10 @@ export class C1RpcGateway extends Context.Service<
       input: FactoryFleetRemoveCheckInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetRemoveCheckResult, FactoryFleetError>;
+    readonly setBuilder: (
+      input: FactoryFleetSetBuilderInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetSetBuilderResult, FactoryFleetError>;
     readonly setCheckRoute: (
       input: FactoryFleetSetCheckRouteInput,
       session: C1RpcSession,

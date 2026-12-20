@@ -28,6 +28,8 @@ import { distributedEventsMigration } from "./EventsMigration.ts";
 import { distributedMigration } from "./Migration.ts";
 import { distributedReasonMigration } from "./ReasonMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
+import { routeReviews } from "./ReviewRouting.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { makeReviewTransport } from "./ReviewTransport.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 
@@ -107,6 +109,49 @@ const fixture = Effect.gen(function* () {
   const transport = makeReviewTransport(local, sql, [route]);
   return { transport, request, revision, sql, workspacePath, git };
 });
+
+it.effect(
+  "holds the builder choice across reservation, even when changing back to this server",
+  () =>
+    Effect.gen(function* () {
+      const { request, sql } = yield* fixture;
+      let selected: typeof route | null = route;
+      const transport = makeReviewTransport(
+        {
+          ...local,
+          dispatchTurn: () =>
+            Effect.succeed({
+              threadId: "local",
+              turnId: "local",
+              text: "built",
+              status: "completed",
+            }),
+        },
+        sql,
+        [],
+        [],
+        sql,
+        () => Effect.succeed(selected),
+      );
+      const build = { ...request, role: "builder", preparationKey: {} };
+      yield* transport.preflight!(build);
+      selected = null;
+      const clock = yield* Clock.Clock;
+      const waiter = yield* transport
+        .dispatchTurn(build)
+        .pipe(
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.interrupt }),
+          Effect.forkChild,
+        );
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)));
+      assert.equal((yield* Jobs.queued(route.projectId))[0]?.workerId, route.workerId);
+      const next = { ...build, dispatchId: "another", preparationKey: {} };
+      yield* transport.preflight!(next);
+      selected = route;
+      assert.equal((yield* transport.dispatchTurn(next)).threadId, "local");
+      assert.lengthOf(yield* Jobs.list(route.projectId), 1);
+    }).pipe(config, Effect.scoped, Effect.provide(db)),
+);
 
 it.effect("waits before polling a review when the coordinator clock is ahead of the queue", () =>
   Effect.gen(function* () {
@@ -482,6 +527,77 @@ it.live(
       yield* Effect.flip(recovered.dispatchTurn({ ...build, threadId: identity.threadId }));
       assert.deepEqual(yield* Effect.promise(() => NodeFSP.readdir(workspacePath)), [".git"]);
     }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live(
+  "queues an admitted repair for a sleeping builder exactly once and refuses a changed pin or lost trust by name",
+  () =>
+    Effect.gen(function* () {
+      const { sql, request, workspacePath } = yield* fixture;
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* sql`INSERT INTO factory_fleet_workers (worker_id,host_name,os,labels_json,allowed_project_ids_json,capabilities_json,
+    interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms,health_note)
+    VALUES ('worker','Workshop','linux','{"dispatch":"distributed"}','["demo"]','["node.build"]',0,1,'active','one_worker_per_project',0,'health:sleep')`;
+      const pin = JSON.stringify(route);
+      yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms) VALUES('worker',${pin},1,0)`;
+      yield* sql`INSERT INTO factory_builder_choices VALUES('demo','worker','Workshop',${pin})`;
+      const trusted = Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ demo: workspacePath }),
+        }),
+      );
+      const transport = yield* routeReviews(local, sql, sql).pipe(trusted);
+      const repair = {
+        ...request,
+        dispatchId: "repair",
+        attemptId: "repair-1",
+        role: "builder",
+        prompt: "Fix the failed check",
+      };
+      assert.include(
+        (yield* Effect.flip(transport.preflight!(repair)).pipe(config)).message,
+        "Workshop",
+      );
+      yield* sql`UPDATE factory_builder_reports SET route=json_set(route,'$.model','other')`;
+      assert.include(
+        (yield* Effect.flip(transport.preflight!(repair)).pipe(trusted)).message,
+        "Workshop",
+      );
+      yield* sql`UPDATE factory_builder_reports SET route=${pin}`;
+      const build = { ...repair, preparationKey: {} };
+      yield* transport.preflight!(build).pipe(trusted);
+      const accepted = yield* Deferred.make<void>();
+      const dispatch = yield* transport
+        .dispatchTurn({
+          ...build,
+          onAccepted: () => Deferred.succeed(accepted, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(trusted, Effect.forkChild);
+      yield* Deferred.await(accepted).pipe(Effect.timeout("3 seconds"));
+      assert.equal((yield* Jobs.queued(route.projectId))[0]?.workerId, route.workerId);
+      yield* sql`UPDATE factory_fleet_workers SET health_note=NULL`;
+      const back = {
+        ...offer,
+        actions: offer.actions.map((action) => ({ ...action, actionId: "build.codex" })),
+      };
+      const claim = yield* Jobs.claim(back);
+      assert.isNotNull(claim);
+      assert.isNull(yield* Jobs.claim(back));
+      yield* Jobs.finish(route.workerId, claim.job.jobId, claim.leaseToken, {
+        ok: true,
+        exitCode: 0,
+        outputSha256: NodeCrypto.createHash("sha256").update("Fixed").digest("hex"),
+        review: {
+          text: "Fixed",
+          patch: "diff",
+          usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+        },
+      });
+      assert.equal((yield* Fiber.join(dispatch)).status, "completed");
+      assert.lengthOf(yield* Jobs.list(route.projectId), 1);
+    }).pipe(Effect.scoped, Effect.provide(db)),
 );
 
 it.live("refuses a clean checkout that advances after builder preflight", () =>

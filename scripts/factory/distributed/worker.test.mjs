@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   checkRouteSettings,
+  closeBuilderCheck,
   configuration,
   groupGuard,
   once,
@@ -57,6 +58,11 @@ async function fixture(t, script) {
   commit("file");
   const bytes = `#!/bin/sh
 set -eu
+if [ "$*" = "login status" ]; then
+  echo "$0" >> "${marker}.checks"
+  if [ -f "${marker}.slow" ]; then sleep 10; fi
+  exit 0
+fi
 pwd > "${marker}"
 printf x >> "${marker}.runs"
 ${script}
@@ -110,7 +116,13 @@ async function coordinator(t, fixture, renew, finish) {
         () => true,
         () => false,
       ));
-    calls.push({ operation, body: JSON.parse(data), auth: req.headers.authorization, present });
+    calls.push({
+      builder: req.headers["x-factory-builder"],
+      operation,
+      body: JSON.parse(data),
+      auth: req.headers.authorization,
+      present,
+    });
     // An outage starts with the snapshot transfer and ends after the given number of renewals fail.
     if (operation === "snapshot" && fixture.renewOutage) fixture.outage ??= true;
     if (fixture.outage && ["renew", "snapshot"].includes(operation)) {
@@ -160,8 +172,98 @@ async function coordinator(t, fixture, renew, finish) {
     ...fixture.env,
     FACTORY_COORDINATOR_URL: "http://127.0.0.1:" + server.address().port,
   });
+  t.onTestFinished(() => closeBuilderCheck(config));
   return { calls, config };
 }
+
+it.skipIf(NodePath.sep !== "/")(
+  "sets up a dedicated builder and proves sign-in without a turn or copying the account",
+  async (t) => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-setup-"));
+    t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
+    const fake = `#!/bin/sh
+set -eu
+test -z "\${FACTORY_WORKER_TOKEN-}\${OPENAI_API_KEY-}"
+test "$CODEX_HOME" != "$HOME/.codex"
+case "$*" in
+ "login status") test -f "$CODEX_HOME/signed-in";;
+ "login --device-auth") echo ok >> "$CODEX_HOME/signed-in";;
+ *) exit 22;;
+esac
+`;
+    await NodeFSP.writeFile(NodePath.join(home, "codex"), fake, { mode: 0o700 });
+    const reports = [];
+    const api = NodeHttp.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (req.url.endsWith("/setup")) res.end(JSON.stringify({ token: "fwt1.fixture.credential" }));
+      else {
+        reports.push([req.headers["x-factory-builder"], JSON.parse(body)]);
+        res.writeHead(204).end();
+      }
+    });
+    await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
+    t.onTestFinished(() => new Promise((resolve) => api.close(resolve)));
+    const setup = Buffer.from(
+      JSON.stringify({
+        origin: "http://127.0.0.1:" + api.address().port,
+        workerId: "builder",
+        projectId: "demo",
+        code: "fws1_" + "z".repeat(43),
+      }),
+    ).toString("base64url");
+    const run = (...args) =>
+      new Promise((resolve, reject) =>
+        NodeChildProcess.execFile(
+          process.execPath,
+          [NodePath.join(import.meta.dirname, "worker.mjs"), ...args, "--on-coordinator", "--once"],
+          {
+            env: { HOME: home, PATH: home + ":/usr/bin:/bin", OPENAI_API_KEY: "disposable" },
+            timeout: 10000,
+          },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        ),
+      );
+    const output = await run("--setup", setup, "--builder", "demo-model");
+    expect(reports).toEqual([
+      [
+        "snapshot",
+        {
+          actions: [
+            {
+              actionId: "build.codex",
+              version: 1,
+              projectId: "demo",
+              contentSha256: hash(fake),
+              model: "demo-model",
+            },
+          ],
+        },
+      ],
+    ]);
+    const profile = output.match(/--start ([a-f0-9]+)/)[1];
+    const auth = NodePath.join(home, ".anduril-workers", profile + ".json.codex");
+    expect((await NodeFSP.stat(auth)).mode & 0o077).toBe(0);
+    const profilePath = NodePath.join(home, ".anduril-workers", profile + ".json");
+    const settings = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
+    const running = await configuration(settings);
+    const updated = fake + "# update\n";
+    await NodeFSP.writeFile(NodePath.join(home, "codex"), updated);
+    await once(running, signal());
+    expect(reports.at(-1)[0]).toBe("setup");
+    await run("--setup", setup, "--builder", "demo-model");
+    expect(reports.at(-1)[0]).toBe("snapshot");
+    expect(reports.at(-1)[1].actions[0].contentSha256).toBe(hash(updated));
+    expect(await NodeFSP.readFile(NodePath.join(auth, "signed-in"), "utf8")).toBe("ok\n");
+    await NodeFSP.unlink(NodePath.join(auth, "signed-in"));
+    await run("--start", profile);
+    expect(reports.at(-1)[0]).toBe("login");
+    const missing = await configuration(settings);
+    await NodeFSP.rmdir(auth);
+    await once(missing, signal());
+    expect(reports.at(-1)[0]).toBe("setup");
+  },
+);
 
 it("runs the pasted setup command once and restarts from a private local profile", async (t) => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-setup-"));
@@ -1827,6 +1929,61 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
       review: { model, prompt: "Implement" },
     };
   }
+  it("reuses one verified executable across idle polls and checks changed files immediately", async (t) => {
+    const f = await builder(t, "exit 1");
+    f.draining = true;
+    const { calls, config } = await coordinator(t, f);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    t.onTestFinished(() => clock.mockRestore());
+    const checks = async () =>
+      (await NodeFSP.readFile(f.marker + ".checks", "utf8")).trim().split("\n");
+    for (let n = 0; n < 60; n++) {
+      clock.mockReturnValue(n * 15000);
+      await once(config, signal());
+    }
+    const [file] = await checks();
+    expect(await checks()).toEqual([file]);
+    const staged = await NodeFSP.stat(file, { bigint: true });
+    clock.mockReturnValue(900000);
+    await once(config, signal());
+    expect(await checks()).toEqual([file, file]);
+    expect((await NodeFSP.stat(file, { bigint: true })).ctimeNs).toBe(staged.ctimeNs);
+    await NodeFSP.writeFile(NodePath.join(f.entry.codexHome, "auth.json"), "{}");
+    await once(config, signal());
+    expect(await checks()).toHaveLength(3);
+    await NodeFSP.utimes(f.executable, 1, 1);
+    await once(config, signal());
+    expect(await checks()).toHaveLength(4);
+    await NodeFSP.appendFile(f.executable, "# changed");
+    await once(config, signal());
+    expect(calls.at(-1).builder).toBe("setup");
+    expect(await checks()).toHaveLength(4);
+  });
+  it("retains sign-in on a timed out poll and executes the admitted repair once", async (t) => {
+    const f = await builder(t, "echo repaired > file");
+    f.draining = true;
+    const { calls, config } = await coordinator(t, f, (res) =>
+      res.end(JSON.stringify({ leaseUntilMs: 130000 })),
+    );
+    await once(config, signal());
+    await NodeFSP.writeFile(f.marker + ".slow", "");
+    await NodeFSP.writeFile(NodePath.join(f.entry.codexHome, "auth.json"), "{}");
+    const timeout = AbortSignal.timeout;
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => timeout(1000));
+    t.onTestFinished(() => deadline.mockRestore());
+    f.draining = false;
+    await once(config, signal());
+    expect(deadline).toHaveBeenNthCalledWith(1, 5000);
+    expect(calls.filter((c) => c.operation === "pull").map((c) => c.builder)).toEqual([
+      "local",
+      "local",
+    ]);
+    expect(calls.at(-1).body.receipt.ok).toBe(true);
+    expect(await NodeFSP.readFile(f.marker + ".runs", "utf8")).toBe("x");
+    expect((await NodeFSP.readFile(f.marker + ".checks", "utf8")).trim().split("\n")).toHaveLength(
+      2,
+    );
+  });
   it("fetches a worker-pinned mirror into a disposable writable tree and returns only its patch", async (t) => {
     const f = await builder(t, "echo changed > file; echo added > new.txt");
     const result = await runCheck(f.config, f.job, signal(), f.review);

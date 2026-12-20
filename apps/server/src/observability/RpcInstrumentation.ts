@@ -367,6 +367,7 @@ const RPC_AGGREGATES = {
   [FACTORY_FLEET_WS_METHODS.registerCheck]: "factory",
   [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: "factory",
   [FACTORY_FLEET_WS_METHODS.removeCheck]: "factory",
+  [FACTORY_FLEET_WS_METHODS.setBuilder]: "factory",
   [FACTORY_FLEET_WS_METHODS.setCheckRoute]: "factory",
   [FACTORY_FLEET_WS_METHODS.listCheckScripts]: "factory",
   [FACTORY_FLEET_WS_METHODS.listLeases]: "factory",

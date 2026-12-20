@@ -1,46 +1,15 @@
-import * as ConfigProvider from "effect/ConfigProvider";
+import { savedBuilder } from "./BuilderChoice.ts";
+import { builderSetting, reviewRoutes } from "./AgentRoutes.ts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
   AgentTurnTransportError,
   type AgentTurnTransportPort,
   type AgentTurnDispatchRequest,
 } from "../execution/ProviderMeteredDispatcher.ts";
-import { makeReviewTransport, ReviewRoute } from "./ReviewTransport.ts";
+import { makeReviewTransport } from "./ReviewTransport.ts";
 
-const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ReviewRoute)), {
-  onExcessProperty: "error",
-});
-const readRoutes = Effect.fn("Factory.readRoutes")(
-  function* (name: "REVIEWS" | "BUILDERS") {
-    const provider = yield* ConfigProvider.ConfigProvider;
-    const key = "T3CODE_FACTORY_REMOTE_" + name;
-    const raw = yield* provider.load([key]);
-    if (raw === undefined) {
-      const root = yield* provider.load([]);
-      const parent = yield* provider.load(["T3CODE", "FACTORY", "REMOTE"]);
-      if (
-        (root?._tag === "Record" && root.keys.has(key)) ||
-        (parent?._tag === "Record" && parent.keys.has(name))
-      )
-        return null;
-      return [];
-    }
-    if (raw._tag !== "Value") return null;
-    const routes = yield* decode(raw.value);
-    if (
-      new Set(routes.map((r) => r.projectId)).size !== routes.length ||
-      new Set(routes.map((r) => r.workerId)).size !== routes.length
-    )
-      return null;
-    return routes;
-  },
-  Effect.orElseSucceed(() => null),
-);
-
-export const reviewRoutes = readRoutes("REVIEWS");
-export const builderRoutes = readRoutes("BUILDERS");
+export { reviewRoutes } from "./AgentRoutes.ts";
 
 type Transport = AgentTurnTransportPort["Service"];
 export const routeReviews = Effect.fn("Factory.routeReviews")(function* (
@@ -49,11 +18,37 @@ export const routeReviews = Effect.fn("Factory.routeReviews")(function* (
   stateSql?: SqlClient.SqlClient,
 ) {
   const reviews = yield* reviewRoutes;
-  const builders = yield* builderRoutes;
+  const configured = yield* builderSetting;
+  const builders = configured === undefined ? [] : configured;
   const reviewerIds = new Set(reviews?.map((r) => r.workerId));
   const conflict = builders?.some((r) => reviewerIds.has(r.workerId)) ?? false;
   const routed: Transport = sql
-    ? makeReviewTransport(local, sql, reviews ?? [], builders ?? [], stateSql)
+    ? makeReviewTransport(
+        local,
+        sql,
+        reviews ?? [],
+        builders ?? [],
+        stateSql,
+        configured === undefined && stateSql
+          ? (projectId) =>
+              savedBuilder(stateSql, projectId, reviews).pipe(
+                Effect.tapError((error) =>
+                  Effect.logWarning("Could not resolve the selected builder", error._tag),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new AgentTurnTransportError({
+                      reason: "invalid_input",
+                      rejectedBeforeLaunch: "provider_failed",
+                      message:
+                        error._tag === "FactoryFleetError"
+                          ? error.message
+                          : "Check the selected computer in Connections → Workers before building.",
+                    }),
+                ),
+              )
+          : undefined,
+      )
     : local;
   if (reviews && builders && sql && !conflict) return routed;
   const reject = (request: AgentTurnDispatchRequest) => {
