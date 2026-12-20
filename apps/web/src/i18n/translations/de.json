@@ -11786,42 +11786,6 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " Tokens"
-  ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
@@ -28113,5 +28077,41 @@
   "f6b507725aa75e9f": "Öffne „Build prüfen“. Wähle neben der fehlgeschlagenen Prüfung „Korrektur anfordern“ und dann unter „Entscheidungen“ „Mit Anmerkung zurücksenden“.",
   "9a846ab3fcde34c3": "Noch nicht geprüft",
   "fb07fdb9bde3d245": "Früheres Ergebnis",
-  "0aad0f0a003a51b2": "Die Prüfeinstellungen haben sich seit diesem Ergebnis geändert. Prüfe den Build vor der Freigabe erneut."
+  "0aad0f0a003a51b2": "Die Prüfeinstellungen haben sich seit diesem Ergebnis geändert. Prüfe den Build vor der Freigabe erneut.",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
+  "9934be8a15d616f3": [["amount"], " (teilweise)"],
+  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " Tokens)"
+  ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
+  "ddadb39f4b251309": [["count"], "+ Dateien"],
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
 }
