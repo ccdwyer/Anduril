@@ -2094,6 +2094,7 @@ it.live.each(["signout", "price", "off"] as const)(
       const flag = NodePath.join(server.home, loss === "off" ? "pause" : "signout");
       const db = new NodeSqlite.DatabaseSync(
         NodePath.join(server.home, "userdata", "statev2.sqlite"),
+        { timeout: 5000 },
       );
       try {
         const price =
