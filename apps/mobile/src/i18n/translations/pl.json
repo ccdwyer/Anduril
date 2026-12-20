@@ -15880,6 +15880,18 @@
   "d6ede84fe50a80b8": "Sprawdź kompilację",
   "c3b74ba91e0e8485": "Status niedostępny",
   "c13666e0c9dc13b6": "Ten element już nie czeka na Twoją odpowiedź.",
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prośba wymaga Twojej uwagi"],
+        "few": [["count"], " prośby wymagają Twojej uwagi"],
+        "many": [["count"], " próśb wymaga Twojej uwagi"],
+        "other": [["count"], " próśb wymaga Twojej uwagi"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "Oczekuje na przekazanie",
   "4b01ea58ff8e0431": "Odłożone, dopóki ktoś tego nie wznowi.",
   "af5b5ebf88ac87e3": ["Odłożone do ", ["time"], ". Wtedy uruchomi się samo."],

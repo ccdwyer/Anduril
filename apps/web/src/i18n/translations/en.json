@@ -4388,6 +4388,16 @@
   "cad708379ab5b015": "A verifier check failed",
   "9a121d0873edd41f": ["Failed in ", ["failing"], ", passed in ", ["passing"]],
   "e45955b278eea3aa": ["The server refused this decision: ", ["reason"]],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " request needs you"],
+        "other": [["count"], " requests need you"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "It changes the plan",
   "e26237b42e8239d3": "It doesn't change the plan",
   "de5dd95927ea9cdb": "Send again",

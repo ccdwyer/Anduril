@@ -14604,6 +14604,16 @@
   "d6ede84fe50a80b8": "Granska bygget",
   "c3b74ba91e0e8485": "Status ej tillgänglig",
   "c13666e0c9dc13b6": "Det här ärendet väntar inte längre på dig.",
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " förfrågan behöver din uppmärksamhet"],
+        "other": [["count"], " förfrågningar behöver din uppmärksamhet"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "Väntar på utskick",
   "4b01ea58ff8e0431": "Uppskjutet tills någon återupptar det.",
   "af5b5ebf88ac87e3": ["Uppskjutet till ", ["time"], ". Då startar det av sig självt."],

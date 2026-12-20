@@ -4517,6 +4517,16 @@
   "cad708379ab5b015": "Eine Verifier-Prüfung ist fehlgeschlagen",
   "9a121d0873edd41f": ["Fehlgeschlagen in ", ["failing"], ", bestanden in ", ["passing"]],
   "e45955b278eea3aa": ["Der Server hat diese Entscheidung abgelehnt: ", ["reason"]],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anfrage erfordert deine Aufmerksamkeit"],
+        "other": [["count"], " Anfragen erfordern deine Aufmerksamkeit"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "Es ändert den Plan",
   "e26237b42e8239d3": "Es ändert den Plan nicht",
   "de5dd95927ea9cdb": "Erneut senden",

@@ -1,3 +1,4 @@
+import { InboxNavigationCount } from "../inbox/InboxBadge";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { AlertChannelNotice } from "./AlertChannelNotice";
 import { FactoryIdentity } from "./FactoryIdentity";
@@ -350,7 +351,14 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                   )}
                 >
                   <Icon className="size-3.5" />
-                  {label}
+                  <span>{label}</span>
+                  {id === "board" && ready && access.data && (
+                    <InboxNavigationCount
+                      environmentId={environmentId}
+                      principal={access.data.principal}
+                      workspace
+                    />
+                  )}
                 </Link>
               ),
           )}
@@ -527,11 +535,11 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                   linked={!!requested || !!hash}
                   renderNotices={(empty, quiet) => (
                     <>
-                      {actorId && (
+                      {access.data && (
                         <NeedsYouInbox
                           hideEmpty={quiet}
                           environmentId={environmentId}
-                          actorId={actorId}
+                          principal={access.data.principal}
                           projectNames={
                             new Map(
                               projects

@@ -14521,6 +14521,16 @@
   "d6ede84fe50a80b8": "Review build",
   "c3b74ba91e0e8485": "Status unavailable",
   "c13666e0c9dc13b6": "This item is no longer waiting for you.",
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " request needs you"],
+        "other": [["count"], " requests need you"]
+      }
+    ]
+  ],
   "8a1b4ff65170ebf0": "Awaiting dispatch",
   "4b01ea58ff8e0431": "Deferred until someone resumes it.",
   "af5b5ebf88ac87e3": ["Deferred until ", ["time"], ". It starts by itself then."],

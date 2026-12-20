@@ -1,3 +1,4 @@
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -29,14 +30,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentProjects } from "../../state/projects";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
-import {
-  displayableProof,
-  inboxAccess,
-  listStatus,
-  personalWait,
-  serverState,
-  type Review,
-} from "./inboxModel";
+import { displayableProof, inboxAccess, listStatus, serverState, type Review } from "./inboxModel";
 
 export const identity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "factory:identity",
@@ -80,7 +74,6 @@ const access = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-// Home only needs the identity check. The 201-item query lives with the inbox screens.
 export const inboxAccessAtom = Atom.make(
   (get) =>
     new Map(

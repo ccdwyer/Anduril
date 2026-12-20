@@ -1,3 +1,4 @@
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   CommandId,
   SteeringDecisionId,
@@ -21,9 +22,9 @@ import {
   resumeReview,
   matchesReceipt,
   knownServers,
+  homeInboxCount,
   receiptStatus,
   inboxAccess,
-  personalWait,
   reviewActions,
   serverState,
   type Review,
@@ -397,6 +398,16 @@ describe("phone inbox", () => {
         async () => updated,
       ),
     ).toEqual({ status: "changed", review: updated, clearNote: false });
+  });
+  it("counts personal rows across servers only when every read succeeded", () => {
+    const { row } = review();
+    const rows = [row, row];
+    const online = { answer: { rows: [row] } };
+    expect(homeInboxCount({ servers: [online, online], rows })).toBe(2);
+    for (const answer of ["offline", "loading", "unknown"]) {
+      expect(homeInboxCount({ servers: [online, { answer }], rows: [row] })).toBe(0);
+    }
+    expect(homeInboxCount({ servers: [online], rows: [] })).toBe(0);
   });
   it("shows an offline server on Home only after Factory access and forgets revoked access", () => {
     const states = new Map<string, string | Review["principal"]>([

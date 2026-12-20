@@ -18,7 +18,8 @@ import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import * as SecureStore from "expo-secure-store";
-import { knownServers } from "./inboxModel";
+import { inboxCount } from "@t3tools/shared/factoryInboxCount";
+import { homeInboxCount, knownServers } from "./inboxModel";
 import { inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
 import { useOpenedItem } from "./useOpenedItem";
 import { FactoryReview } from "./FactoryReview";
@@ -81,10 +82,12 @@ export function FactoryInboxEntry() {
       .then(() => setSaved(known))
       .catch(() => {});
   }, [known, saved]);
+  const count = inboxCount(useAtomValue(inboxAtom, homeInboxCount), gt);
   const visible = known.length > 0;
   return visible ? (
     <ListActionRow
       label={gt`Needs you`}
+      {...(count && { detail: count.text, accessibilityLabel: count.label })}
       description={gt`Factory`}
       onPress={() => navigation.dispatch(StackActions.push("FactoryInbox"))}
     />

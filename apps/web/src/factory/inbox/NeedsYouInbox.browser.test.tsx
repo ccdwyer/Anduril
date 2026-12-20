@@ -20,7 +20,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { InboxNavigationCount } from "./InboxBadge";
+import { factoryInboxTitleAtom } from "./inboxTitle";
+import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import {
   ENVIRONMENT_ID,
   answerRpc,
@@ -41,6 +43,13 @@ vi.mock(
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
+
+const principal = (actor: string) => ({
+  actorId: SteeringAuthorId.make(actor),
+  displayName: TrimmedNonEmptyString.make(actor),
+  rolesByProject: {},
+  globalOperator: false,
+});
 
 const t0 = 1_765_540_800_000;
 
@@ -111,7 +120,7 @@ const waiting = (id: string, projectId: ProjectId, sinceMs: number, owner: strin
 };
 
 // M5-1 acceptance: one resolution clears the request on every open inbox at the server's next
-// commit, not at the 10-second poll. Mobile has no Factory inbox yet (M6-2).
+// commit, not at the 10-second poll.
 it("puts the oldest blocked request first and clears it on every client after one commit", async () => {
   using _environment = installFakeEnvironment([]);
   const newer = waiting("a-newer", ProjectId.make("alpha"), t0 + 5 * 60_000, "amy");
@@ -120,11 +129,13 @@ it("puts the oldest blocked request first and clears it on every client after on
   newer.operation = { ...newer.operation, needsYou: asleep };
   const oldest = waiting("b-oldest", ProjectId.make("beta"), t0, "ben");
   let resolved = false;
+  let unavailable = false;
   const listed: string[] = [];
   using _list = answerRpc(
     FACTORY_INTAKE_WS_METHODS.listWorkItems,
     (input: { readonly inboxActorId?: string }) => {
       listed.push(input.inboxActorId ?? "project");
+      if (unavailable) return Effect.fail({ _tag: "Unavailable" } as const);
       const open = resolved ? [newer] : [newer, oldest];
       return Effect.succeed({
         workItems: open.map((row) => row.item),
@@ -142,10 +153,17 @@ it("puts the oldest blocked request first and clears it on every client after on
   using _timers = fakeTimers();
   await using screen = await render(
     <AppAtomRegistryProvider>
+      <nav>
+        <InboxNavigationCount
+          environmentId={ENVIRONMENT_ID}
+          principal={principal("ben")}
+          workspace
+        />
+      </nav>
       {["amy", "ben"].map((actor) => (
         <NeedsYouInbox
           key={actor}
-          actorId={SteeringAuthorId.make(actor)}
+          principal={principal(actor)}
           environmentId={ENVIRONMENT_ID}
           onInspect={vi.fn()}
           onOpenChat={vi.fn()}
@@ -168,6 +186,12 @@ it("puts the oldest blocked request first and clears it on every client after on
   expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).not.toContain("Held");
   expect(text(inboxes.first().getByTestId("needs-you-a-newer"))).toContain("Held · Quiet hours");
   expect(text(inboxes.first())).toContain("1 Due soon · 1 Held");
+  expect(text(inboxes.last())).toContain("1 request needs you");
+
+  const navigation = screen.getByRole("navigation");
+  expect(text(navigation)).toContain("1 request needs you");
+  expect(appAtomRegistry.get(factoryInboxTitleAtom)).toBe("1 request needs you");
+  expect(listed.filter((actor) => actor === "ben")).toHaveLength(1);
 
   resolved = true;
   const before = listed.length;
@@ -178,14 +202,25 @@ it("puts the oldest blocked request first and clears it on every client after on
     expect(rowIds(inboxes.first())).toEqual(["needs-you-a-newer"]);
     expect(rowIds(inboxes.last())).toEqual(["needs-you-a-newer"]);
   });
+  expect(text(inboxes.last())).not.toContain("request needs you");
+  expect(text(inboxes.first())).toContain("1 request needs you");
+  expect(text(navigation)).toBe("");
+  expect(appAtomRegistry.get(factoryInboxTitleAtom)).toBeNull();
   expect(listed.length).toBeGreaterThanOrEqual(before + 2);
+
+  unavailable = true;
+  await act(() => {
+    for (const queue of subscribers) Queue.offerUnsafe(queue, { serverNow: t0 + 14 * 60_000 });
+  });
+  await expect.element(inboxes.first().getByText("Status unavailable")).toBeVisible();
+  expect(text(inboxes.first())).not.toContain("request needs you");
 });
 
 it("says when more requests are waiting than one page lists, and only then", async () => {
   using _environment = installFakeEnvironment([]);
   // Waiting requests are listed first, so only more than a page of waits can leave one out.
   const allWaiting = Array.from({ length: 201 }, (_, index) =>
-    waiting(`w-${index}`, ProjectId.make("alpha"), t0 + index, "amy"),
+    waiting(`w-${index}`, ProjectId.make("alpha"), t0 + index, "cat"),
   );
   const oneWaiting = Array.from({ length: 201 }, (_, index) => {
     const row = waiting(`q-${index}`, ProjectId.make("alpha"), t0 + index, "amy");
@@ -208,7 +243,7 @@ it("says when more requests are waiting than one page lists, and only then", asy
       {["cat", "dan"].map((actor) => (
         <NeedsYouInbox
           key={actor}
-          actorId={SteeringAuthorId.make(actor)}
+          principal={principal(actor)}
           environmentId={ENVIRONMENT_ID}
           onInspect={vi.fn()}
           onOpenChat={vi.fn()}
@@ -217,6 +252,8 @@ it("says when more requests are waiting than one page lists, and only then", asy
     </AppAtomRegistryProvider>,
   );
   const inboxes = screen.getByTestId("needs-you-inbox");
+  await expect.element(inboxes.first().getByText("99+")).toBeVisible();
+  expect(inboxes.first().element().textContent).toContain("201 requests need you");
   const note = "More than 200 requests are waiting. Some are not listed.";
   await expect.element(inboxes.first().getByText(note)).toBeVisible();
   await expect.element(inboxes.last().getByTestId("needs-you-q-0")).toBeVisible();
@@ -334,7 +371,7 @@ it("names a blocked build in the board's words, and is empty only when every req
         <NeedsYouInbox
           key={actor}
           hideEmpty={actor !== "fay"}
-          actorId={SteeringAuthorId.make(actor)}
+          principal={principal(actor)}
           environmentId={ENVIRONMENT_ID}
           onInspect={vi.fn()}
           onOpenChat={vi.fn()}

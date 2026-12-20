@@ -4516,6 +4516,16 @@
   "cad708379ab5b015": "Falló una comprobación del verificador",
   "9a121d0873edd41f": ["Falló en ", ["failing"], ", pasó en ", ["passing"]],
   "e45955b278eea3aa": ["El servidor rechazó esta decisión: ", ["reason"]],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitud necesita tu atención"],
+        "other": [["count"], " solicitudes necesitan tu atención"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "Cambia el plan",
   "e26237b42e8239d3": "No cambia el plan",
   "de5dd95927ea9cdb": "Enviar de nuevo",

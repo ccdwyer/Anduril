@@ -4524,6 +4524,16 @@
   "cad708379ab5b015": "Une vérification a échoué",
   "9a121d0873edd41f": ["Échec dans ", ["failing"], ", réussite dans ", ["passing"]],
   "e45955b278eea3aa": ["Le serveur a refusé cette décision : ", ["reason"]],
+  "e974fdde05aa2454": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande nécessite votre attention"],
+        "other": [["count"], " demandes nécessitent votre attention"]
+      }
+    ]
+  ],
   "4bca5f2ac70d97cf": "Cela change le plan",
   "e26237b42e8239d3": "Cela ne change pas le plan",
   "de5dd95927ea9cdb": "Renvoyer",
