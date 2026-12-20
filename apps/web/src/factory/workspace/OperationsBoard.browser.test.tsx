@@ -2082,6 +2082,9 @@ describe("Factory operations board", () => {
     await expect.element(card).toBeVisible();
     const { left, right } = card.element().getBoundingClientRect();
     expect([left >= 0, right <= 390]).toEqual([true, true]);
+    expect(screen.getByTestId("board-lane-queued").query()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
     await expect.element(screen.getByTestId("board-lane-queued")).not.toBeVisible();
   });
 
@@ -2133,6 +2136,13 @@ describe("Factory operations board", () => {
         onOpenChat={vi.fn()}
       />,
     );
+    const tools = screen.getByRole("button", { name: "Board tools" });
+    await expect.element(tools).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Console" }).query()).toBeNull();
+    await userEvent.click(tools);
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
+    await expect.element(screen.getByLabelText("Filter by severity")).toBeVisible();
+    await expect.element(screen.getByLabelText("Filter by source")).toBeVisible();
     const views = ["Board", "Workflow steps", "List", "Console"].map((name) =>
       screen.getByRole("button", { name, exact: true }).element(),
     );
@@ -2169,7 +2179,8 @@ describe("Factory operations board", () => {
     expect(document.activeElement).toBe(toggle.element());
     await expect.element(screen.getByRole("button", { name: "Refresh board" })).toBeVisible();
     await userEvent.keyboard("{Tab}");
-    expect(toggle.query()).toBeNull();
+    expect(document.activeElement).not.toBe(toggle.element());
+    await expect.element(toggle).toBeVisible();
   });
   it.each(["focus", "draft"])(
     "reveals the first teammate request without losing %s",
@@ -2212,7 +2223,6 @@ describe("Factory operations board", () => {
       const focused = document.activeElement;
       state.empty = false;
       await screen.rerender(board());
-      expect(toggle.query()).toBeNull();
       expect(screen.getByTestId("board-item-checkout").query()).not.toBeNull();
       expect(document.activeElement).toBe(focused);
       if (scenario === "draft") {
@@ -2221,6 +2231,7 @@ describe("Factory operations board", () => {
           .toHaveValue("feature/in-progress");
         await userEvent.keyboard("{Escape}");
       } else expect(document.activeElement).toBe(field);
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     },
   );
 
@@ -2243,16 +2254,16 @@ describe("Factory operations board", () => {
     );
     await using screen = await render(board(true));
     const toggle = screen.getByRole("button", { name: "Board tools" });
-    expect(toggle.query()).toBeNull();
+    await expect.element(toggle).toBeVisible();
     state.error = "Board unavailable";
     await screen.rerender(board());
-    expect(toggle.query()).toBeNull();
+    await expect.element(toggle).toBeVisible();
     await expect.element(screen.getByText("Board unavailable")).toBeVisible();
     state.error = null;
     await screen.rerender(board());
     await userEvent.click(toggle);
     await userEvent.fill(screen.container.querySelector<HTMLInputElement>("input")!, "teammate");
-    expect(toggle.query()).toBeNull();
+    await expect.element(toggle).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
   });
 
@@ -2437,6 +2448,8 @@ describe("Factory operations board", () => {
     const digest = screen.getByRole("button", { name: /other-project · Outside this project/ });
     expect.soft(digest.element().textContent).toContain("Morgan");
     expect.soft(digest.element().textContent).not.toContain("Original PM");
+    await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
     await userEvent.click(screen.getByRole("button", { name: "Console" }));
     const detail = screen.getByRole("article").element();
     expect.soft(detail.textContent).toContain("Assigned to · Morgan");
@@ -2503,6 +2516,8 @@ describe("Factory operations board", () => {
       .element(screen.getByTestId("board-lane-queued").getByText("Repair avatar upload"))
       .toBeVisible();
     expect(screen.container.textContent).not.toContain("Outside this project");
+    await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
     await userEvent.click(screen.getByRole("button", { name: "Workflow steps" }));
     await expect
       .element(
@@ -2561,6 +2576,8 @@ describe("Factory operations board", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await userEvent.click(screen.getByText("Board digest"));
+    await userEvent.click(screen.getByRole("button", { name: "Board tools" }));
+    onTestFinished(() => window.localStorage.removeItem("factory.board.tools"));
     await userEvent.click(screen.getByRole("button", { name: "Console" }));
     await userEvent.click(screen.getByRole("option", { name: /Change invoice/ }));
     await userEvent.keyboard("{ArrowDown}");

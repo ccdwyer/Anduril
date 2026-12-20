@@ -533,11 +533,11 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                 {ownerCheck}
                 <OperationsBoard
                   linked={!!requested || !!hash}
-                  renderNotices={(empty, quiet) => (
+                  notices={
                     <>
                       {access.data && (
                         <NeedsYouInbox
-                          hideEmpty={quiet}
+                          hideEmpty
                           environmentId={environmentId}
                           principal={access.data.principal}
                           projectNames={
@@ -551,13 +551,9 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                           onOpenChat={openChat}
                         />
                       )}
-                      <AlertChannelNotice
-                        emptyProject={empty}
-                        environmentId={environmentId}
-                        projectId={projectId}
-                      />
+                      <AlertChannelNotice environmentId={environmentId} projectId={projectId} />
                     </>
-                  )}
+                  }
                   environmentId={environmentId}
                   projectId={projectId}
                   actorId={actorId}

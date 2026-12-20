@@ -215,6 +215,7 @@ it("puts the oldest blocked request first and clears it on every client after on
   const asleep = { ...newer.operation.needsYou, heldUntilMs: t0 + 8 * 3_600_000 };
   newer.operation = { ...newer.operation, needsYou: asleep };
   const oldest = waiting("b-oldest", ProjectId.make("beta"), t0, "ben");
+  oldest.operation.needsYou = { ...oldest.operation.needsYou, kind: "approval" };
   let resolved = false;
   let unavailable = false;
   const listed: string[] = [];
@@ -272,6 +273,7 @@ it("puts the oldest blocked request first and clears it on every client after on
   expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).toContain("Due soon");
   expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).not.toContain("Held");
   expect(text(inboxes.first().getByTestId("needs-you-a-newer"))).toContain("Held · Quiet hours");
+  expect(text(inboxes.first())).toContain("Open chat to review the build and approve it.");
   expect(text(inboxes.first())).toContain("1 Due soon · 1 Held");
   expect(text(inboxes.last())).toContain("1 request needs you");
 
@@ -290,6 +292,7 @@ it("puts the oldest blocked request first and clears it on every client after on
     expect(rowIds(inboxes.last())).toEqual(["needs-you-a-newer"]);
   });
   expect(text(inboxes.last())).not.toContain("request needs you");
+  expect(text(inboxes.first())).not.toContain("Open chat to review the build and approve it.");
   expect(text(inboxes.first())).toContain("1 request needs you");
   expect(text(navigation)).toBe("");
   expect(appAtomRegistry.get(factoryInboxTitleAtom)).toBeNull();

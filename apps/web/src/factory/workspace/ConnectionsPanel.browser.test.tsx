@@ -165,11 +165,10 @@ describe("Workflow connections", () => {
       Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 1 } })),
     );
   }
-  it("suggests a destination until the first request and always warns about missed alerts", async () => {
+  it("offers optional setup once and always warns about missed alerts", async () => {
     reset();
-    const notice = (emptyProject = true) => (
+    const notice = () => (
       <AlertChannelNotice
-        emptyProject={emptyProject}
         environmentId={EnvironmentId.make("env")}
         projectId={ProjectId.make("alpha")}
       />
@@ -180,16 +179,19 @@ describe("Workflow connections", () => {
     await expect
       .element(screen.getByRole("link", { name: "Choose where alerts go" }))
       .toBeVisible();
-    await screen.rerender(notice(false));
-    await expect.element(warning).toBeVisible();
     state.alertChannel.hasApprovedBuild = true;
     await screen.rerender(notice());
-    await expect.element(warning).toBeVisible();
+    await expect.element(screen.getByText("Optional")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await screen.rerender(<div />);
+    await screen.rerender(notice());
+    expect(screen.container.textContent).toBe("");
     state.alertChannel.hasApprovedBuild = false;
     state.alertChannel.undeliveredAlerts = 1;
     await screen.rerender(notice());
     await expect.element(warning).toBeVisible();
     state.alertChannel.undeliveredAlerts = 0;
+    window.localStorage.removeItem("factory.alertSetup.env.alpha");
   });
   it("opens Workers from Connections with no request or extra click and honors fleet policy", async () => {
     reset();
