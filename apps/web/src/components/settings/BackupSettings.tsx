@@ -84,6 +84,12 @@ export function BackupSettings({ environmentId }: { environmentId: EnvironmentId
         }
         description={gt`Backups contain private chats, code snippets and secrets. Save your project repositories separately. If you lose this computer, you lose its backups too. Copy the file from the server to a private external drive.`}
       >
+        <a
+          className="text-info text-sm underline"
+          target="_blank"
+          rel="noreferrer"
+          href="https://github.com/ccdwyer/Anduril/blob/main/docs/user/restore.md"
+        >{gt`How to restore`}</a>
         {status.notice ? (
           <p role="status" className="text-sm">
             {status.notice}

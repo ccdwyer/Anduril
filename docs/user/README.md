@@ -43,6 +43,7 @@ Anduril runs coding agents on your computer or server. You can use the browser o
 ### Getting started
 
 - [Get started with Anduril](./install.md) — Invitations, source builds and provider setup.
+- [Restore Anduril on another computer](./restore.md) — Save your factory and reconnect your projects.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on pricing, subscriptions, privacy, limits, and troubleshooting.
 - [Threads from older T3 Code versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.

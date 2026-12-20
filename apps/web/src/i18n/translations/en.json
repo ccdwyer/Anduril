@@ -17885,6 +17885,7 @@
   "0eee8b2aadbac75a": "No backup yet",
   "0f7f51d160ffa6e0": "Back up now",
   "6969b189a3f8f23e": "Backups contain private chats, code snippets and secrets. Save your project repositories separately. If you lose this computer, you lose its backups too. Copy the file from the server to a private external drive.",
+  "484a414ee48d60de": "How to restore",
   "7293c6458953c2c9": "Some backups were not found. Check the backup folder on the server.",
   "94fad6b6060e0b79": "Some project code is only on this computer. Copy those projects to another drive too.",
   "240bf316e100edfc": "The separate job queue is outside this backup. Keep a copy of it too.",
