@@ -245,7 +245,8 @@ function SecondReviewSetup({
     selected === current?.model
       ? current?.effort
       : (efforts?.find((e) => e.isDefault)?.id ?? efforts?.[0]?.id);
-  const changed = on !== !!current || (on && selected !== current?.model);
+  const upgrade = on && current?.legacy && selected === current.model;
+  const changed = upgrade || on !== !!current || (on && selected !== current?.model);
   if (setup.secondReview === "custom")
     return (
       <span>
@@ -289,7 +290,11 @@ function SecondReviewSetup({
         />
         {gt`Ask another model to review each build`}
       </label>
-      <span className="text-muted-foreground">{gt`For new requests, this adds a second paid turn to every build. A feature gets one paid review per ticket build.`}</span>
+      <span className="text-muted-foreground">
+        {upgrade
+          ? gt`Update new requests to wait for each ticket to pass its check before paying for a review.`
+          : gt`For new requests, each ticket gets a paid review only after its check passes. Builds without a ticket check get a paid review right away.`}
+      </span>
       {on && (
         <>
           <span>{gt`Only Claude can currently review changes with all tools turned off.`}</span>
@@ -339,7 +344,9 @@ function SecondReviewSetup({
           variant="outline"
           disabled={!writable || busy || (on && (!target || !effort))}
           onClick={save}
-        >{gt`Save`}</Button>
+        >
+          {upgrade ? gt`Review after ticket checks` : gt`Save`}
+        </Button>
       )}
       {error && <span role="alert">{error}</span>}
     </div>

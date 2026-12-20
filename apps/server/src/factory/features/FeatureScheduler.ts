@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic child keys and ticket digests.
 import * as NodeCrypto from "node:crypto";
 
+import { WAIT_FOR_TICKET } from "../execution/ReviewOutcome.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts";
 import type { VerdictRecord, FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -1127,7 +1128,7 @@ const make = Effect.gen(function* () {
               AND (w.status!='active' OR w.headless_slots_total<=(
                 SELECT COUNT(*) FROM (
                   SELECT request_id FROM factory_fleet_leases WHERE active=1 AND worker_id=w.worker_id AND pool_kind='headless' AND expires_at_ms>${nowMs}
-                  UNION SELECT request_id FROM factory_feature_children WHERE start_attempted=1 AND status='planned'
+                  UNION SELECT request_id FROM factory_feature_children WHERE start_attempted=1 AND status='planned' AND coalesce(last_error,'') NOT LIKE ${"%" + WAIT_FOR_TICKET}
                 )
               ))`;
             if (full) {

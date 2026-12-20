@@ -1,3 +1,4 @@
+import { CHECK_NOT_PASSED, WAIT_FOR_TICKET } from "../execution/ReviewOutcome.ts";
 import {
   CriterionId,
   type FactoryFeatureProgress,
@@ -211,6 +212,12 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       WHERE p.project_id=${projectId} AND p.workflow_id=${parent.workflowId} AND d.canonical_sha256 IS NOT ${parent.workflowDigest}`
       : [];
   const steps: IntegrationStepInput[] = [];
+  const skipped = yield* sql<{
+    child_key: string;
+  }>`SELECT t.child_key FROM factory_feature_children t
+    JOIN factory_execution_correlations c ON c.outer_run_id=t.run_id AND c.project_id=t.project_id AND c.request_id=t.request_id
+    JOIN factory_second_reviews r ON r.run_id=c.interpreted_run_id
+    WHERE t.feature_id=${featureId} AND r.status='skipped' AND r.text=${CHECK_NOT_PASSED}`;
   const progress: Array<FactoryFeatureProgress["tickets"][number]> = [];
   let problem: Notice | null = null;
   for (const ticket of tickets) {
@@ -239,6 +246,9 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       title: ticket.title,
       revision: child.revision,
       requestId: child.requestId,
+      ...(skipped.some((r) => r.child_key === child.childKey)
+        ? { reviewSkipped: true as const }
+        : {}),
       ...(proof?.candidateId ? { candidateId: proof.candidateId } : {}),
       checks: checksFor(ticket.id).map((c) => {
         const verdict = proof?.verdicts?.find(
@@ -275,9 +285,11 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
                     ? ticket.sharedWith.includes(wait.ticketId)
                       ? "shared"
                       : "waiting"
-                    : child.status === "ready" || child.lastError
-                      ? "unknown"
-                      : "building",
+                    : child.lastError?.endsWith(WAIT_FOR_TICKET)
+                      ? "building"
+                      : child.status === "ready" || child.lastError
+                        ? "unknown"
+                        : "building",
     });
   }
   const json = encode(progress);

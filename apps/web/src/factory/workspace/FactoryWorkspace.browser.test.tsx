@@ -174,6 +174,7 @@ const state = vi.hoisted(() => ({
   rosterFailure: null as FactoryRolesError | null,
   defaultModel: undefined as object | undefined,
   remoteBuilder: false,
+  secondReview: undefined as object | undefined,
   modelChoices: undefined as object[] | undefined,
 }));
 const savedPreset = {
@@ -257,6 +258,7 @@ function setup(role = "owner") {
   state.rosterFailure = null;
   state.defaultModel = undefined;
   state.remoteBuilder = false;
+  state.secondReview = undefined;
   state.modelChoices = undefined;
 }
 vi.mock(import("../authoring/IntakeStarter"), async (original) => {
@@ -459,6 +461,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         projectId: "alpha",
                         ...(state.defaultModel ? { defaultModel: state.defaultModel } : {}),
                         remoteBuilder: state.remoteBuilder,
+                        ...(state.secondReview ? { secondReview: state.secondReview } : {}),
                         ...(state.modelChoices ? { modelChoices: state.modelChoices } : {}),
                         execution: state.execution,
                         ...(state.executionPinned ? { executionPinned: true } : {}),
@@ -1649,6 +1652,30 @@ it.each([
   },
 );
 
+it("offers an explicit upgrade for an existing second review", async () => {
+  setup();
+  state.workflowVersion = 1;
+  state.provider = "configured";
+  state.secondReview = { model: "claude-sonnet-4-6", effort: "high", legacy: true };
+  state.modelChoices = [
+    {
+      providerFamily: "claude",
+      model: "claude-sonnet-4-6",
+      label: "Claude Sonnet",
+      priced: true,
+      canReview: true,
+      efforts: [{ id: "high", label: "High" }],
+    },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await expect
+    .element(screen.getByLabelText("Ask another model to review each build"))
+    .toBeChecked();
+  await expect
+    .element(screen.getByRole("button", { name: "Review after ticket checks" }))
+    .toBeEnabled();
+});
+
 it("offers the isolated second review only with a priced Claude model", async () => {
   setup();
   state.workflowVersion = 1;
@@ -1722,6 +1749,7 @@ it("offers the isolated second review only with a priced Claude model", async ()
     reviewedDryRunId: "review-run",
   });
   expect(reviewRpc.save.mock.calls.at(-1)?.[2].definition.nodes[1].extensions).toEqual({
+    afterTicketCheck: true,
     providerFamily: "claude",
     model: "claude-sonnet-4-6",
     options: [{ id: "effort", value: "high" }],

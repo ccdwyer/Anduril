@@ -580,6 +580,10 @@ export function reviewMessage(
     case "missing":
       return gt`No second review was recorded for this change.`;
     case "skipped":
+      if (
+        review.text === "No second review was started because the ticket check had not passed yet."
+      )
+        return gt`No second review was started because the ticket check had not passed yet.`;
       return gt`This change is too large for the second review`;
     case "unknown":
       return gt`The second review may have been charged. Its cost is still being checked.`;
