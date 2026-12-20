@@ -74,6 +74,9 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
     { turn: "repair", outcome: "completed" },
     { turn: "current process", outcome: "interrupted" },
     { turn: "reservation", outcome: "failed" },
+    { turn: "fresh claim", outcome: "completed" },
+    { turn: "expired claim", outcome: "completed" },
+    { turn: "expired reservation", outcome: "completed" },
   ])(
     "shares slots through two crashes and collects the $turn turn first ($outcome)",
     ({ turn, outcome }) => {
@@ -227,7 +230,10 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         );
         assert.strictEqual((yield* drain(60_206)).claimedCount, 0);
         yield* sql`UPDATE orchestration_v2_projection_runs SET status=${outcome},completed_at='1970-01-01T00:01:00.206Z' WHERE run_id='a2'`;
-        if (outcome === "completed") {
+        if (turn === "expired reservation") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',turn_id=NULL WHERE dispatch_id='a'`;
+          yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_object('userMessageId',${message}) WHERE run_id='a'`;
+        } else if (outcome === "completed") {
           yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=60207 WHERE turn_id='a'`;
         }
         const finished = yield* occupancy;
@@ -253,6 +259,31 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
           }),
           "collection can advance the workflow and needs a free slot",
         );
+        if (turn === "fresh claim" || turn === "expired claim" || turn === "expired reservation") {
+          for (const id of ["e", "f", "g"]) yield* enqueue(id, 60_207);
+          const now = turn === "fresh claim" ? 60_208 : 120_208;
+          const oneFree = (nowMs: number) =>
+            store.claimPendingOutbox({
+              nowMs,
+              limit: 1,
+              orphanedBeforeMs: 100,
+              activeProjects: local,
+            });
+          const [older] = yield* oneFree(now);
+          assert.strictEqual(older?.workItemId, projects.get(a), "collect before any new project");
+          yield* store.markOutboxFailed!({
+            outboxId: older!.outboxId,
+            expectedClaimedAtMs: now,
+            nowMs: now + 1,
+            message: "Still unconfirmed.",
+          });
+          assert.include(
+            ["e", "f", "g"],
+            (yield* oneFree(now + 60_001))[0]?.projectId,
+            "an unconfirmed read cannot jump the queue again",
+          );
+          return;
+        }
         if (outcome === "failed") {
           const [older] = yield* claim(60_208);
           assert.strictEqual(older?.createdAtMs, 1);

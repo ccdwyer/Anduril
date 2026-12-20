@@ -616,12 +616,15 @@ export const readBuildOccupancy = Effect.fn("IntakeStore.readBuildOccupancy")(
       } else if (
         state?.ended != null &&
         row.claimed < state.ended &&
-        state.ended <= (nowMs ?? Infinity) &&
-        row.claimed > cutoffMs
+        state.ended <= (nowMs ?? Infinity)
       ) {
         // The builder is free, but the first claim after the turn ended must collect its
         // result before a younger request. An unsuccessful read consumes this priority.
-        if (row.turnId != null && !projects.has(row.project)) collectable.push(row.item);
+        const stale = row.claimed <= cutoffMs;
+        // A message-only reservation still needs the normal lost-acceptance lookup.
+        // Give it priority at expiry without accelerating a possible launch.
+        if ((row.turnId != null || stale) && !projects.has(row.project)) collectable.push(row.item);
+        if (stale) continue;
       } else if (!row.unstarted || row.turnId != null || (dispatchId !== null && !row.outstanding))
         continue;
       // A crash before launch preserves FIFO only until the original claim is eligible again.
@@ -1411,7 +1414,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               AND NOT ${deferred}
               AND (SELECT action FROM factory_intake_settlements
                 WHERE outbox_id=factory_intake_outbox.outbox_id ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
-            ORDER BY last_claim ASC, created_at_ms ASC, outbox_id ASC
+            ORDER BY CASE WHEN ${collect} THEN 0 ELSE 1 END, last_claim ASC, created_at_ms ASC, outbox_id ASC
             LIMIT ${limit}
           `;
           if (candidates.length === 0) return [];
