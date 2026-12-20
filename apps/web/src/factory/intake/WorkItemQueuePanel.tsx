@@ -17,6 +17,7 @@ import { formatFullTimestamp } from "~/timestampFormat";
 import { Button } from "~/components/ui/button";
 import { mobileVerifierFix } from "./MobileVerifierNotice";
 import { type ServerHealth, waitingForDispatch } from "./serverHealth";
+import { featureProgress } from "../workspace/FeatureTickets";
 import { budgetStarterId, projectTickets, type Ticket } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
@@ -280,6 +281,9 @@ export function runProgress(
   name?: (actorId: string) => string | null | undefined,
 ) {
   switch (ticket?.reason) {
+    case "tickets":
+    case "ticketBlocked":
+      return ticket.operation?.feature ? featureProgress(ticket.operation.feature, gt) : null;
     case "running":
       // Step ids are workflow-authored; only the bundled ones have a worded state.
       switch (ticket.operation?.currentNode) {
@@ -364,6 +368,8 @@ export function approvalGuidance(operation: Ticket["operation"] | undefined, gt:
 
 export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, noProvider = false) {
   switch (ticket?.reason) {
+    case "ticketBlocked":
+      return runProgress(ticket, gt);
     case "unknown":
       return ticket.item.workflowRunId || ticket.operation?.runId
         ? gt`Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.`

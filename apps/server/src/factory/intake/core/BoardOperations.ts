@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
+import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { featureParentRecovery } from "../../features/FeatureRecovery.ts";
 import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
@@ -273,6 +274,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       workflowDigest: string | null;
       workflowVersion: number | null;
       featureJson: string | null;
+      waitingForTickets: number | null;
       workerPaused: number | null;
       kindEditable: number | null;
       stepsLeftAfterPr: "review" | "merged" | null;
@@ -284,6 +286,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   >`
     SELECT
+      (r.run_id IS NULL AND s.status='pending' AND COALESCE(o.last_error,s.error_message)=${FEATURE_WAIT}) AS waitingForTickets,
       ${progress} AS featureJson, c.workflow_digest AS workflowDigest,c.workflow_version AS workflowVersion,
       CASE WHEN w.source='manual' AND w.workflow_run_id IS NULL AND c.status='running'
         AND c.pending_delivery IS NULL AND c.pr_number IS NULL
@@ -476,6 +479,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     Effect.fnUntraced(function* ({
       budgetRetryRun,
       featureJson,
+      waitingForTickets,
       refused,
       workflowDigest,
       workflowVersion,
@@ -483,6 +487,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }) {
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
+      // The starter reserves an interpreter id before the feature has a run to inspect.
+      if (op.feature && waitingForTickets && op.intake === "retry_pending") {
+        op.intake = "claimed";
+        op.startError = null;
+        op.runId = null;
+      }
       const parent =
         op.feature && op.intake === "failed" && !op.dispatchHold && !op.budgetHold
           ? yield* featureParentRecovery(sql, op.projectId, op.workItemId, resolveWorkflow)

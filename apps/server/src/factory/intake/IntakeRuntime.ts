@@ -1,3 +1,4 @@
+import { FEATURE_WAIT } from "../features/FeatureAdmission.ts";
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
 import type { IntakeSdkPluginManifest } from "@t3tools/factory-intake-sdk";
@@ -444,7 +445,10 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
               outboxWorker.drainOnce({ orphanedBeforeMs: bootTime }).pipe(
                 Effect.tap(({ failures }) =>
                   Effect.forEach(
-                    failures,
+                    failures.filter(
+                      (failure) =>
+                        failure.stage !== "start_workflow" || failure.message !== FEATURE_WAIT,
+                    ),
                     ({ outboxId, stage, message }) =>
                       Effect.logWarning("factory.c2.outbox-dispatch-failed", {
                         outboxId,

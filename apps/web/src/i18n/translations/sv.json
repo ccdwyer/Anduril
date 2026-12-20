@@ -27562,6 +27562,7 @@
   "b495cf90e046d103": ["Underlaget för ", ["ticket"], " är inaktuellt. Bygg om ärendet."],
   "18b2873d07543e4e": "Det kombinerade bygget klarade inte verifieringen. Bygg om det berörda ärendet.",
   "6ee2bd095317da19": "Kontrollerar det kombinerade bygget.",
+  "d545428b934d2c5a": "Bygger ärenden",
   "c995dbba7b67490a": "Det kombinerade bygget har ändrats. Be en ägare att kontrollera projektets gren.",
   "6a54a7d0c8388dbc": ["Väntar på att ", ["step"], " ska bli klar med ändringarna i samma filer."],
   "98a57ad0ab1a7f35": "Starten har inte bekräftats. Uppdatera tavlan innan du försöker igen.",
