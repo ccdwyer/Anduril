@@ -31,12 +31,53 @@ const gitProblem = "Install Git outside the project to run this check.";
 export const metadataProblem = "Check the Git worktree metadata and try again.";
 const maxWorktrees = 1024;
 
-function pointer(path: string) {
+function pointer(path: string, allowEmpty = false) {
   const info = NodeFS.lstatSync(path);
   if (!info.isFile() || info.size > 8192) throw new Error(metadataProblem);
-  const value = NodeFS.readFileSync(path, "utf8").trimEnd();
-  if (!value.trim() || /[\r\n\0]/.test(value)) throw new Error(metadataProblem);
+  const bytes = NodeFS.readFileSync(path);
+  if (bytes.length > 8192) throw new Error(metadataProblem);
+  const value = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimEnd();
+  if ((!allowEmpty && !value.trim()) || /[\r\n\0]/.test(value)) throw new Error(metadataProblem);
   return value;
+}
+
+// Git creates the entry before writing gitdir and removes worktrees/ with its last entry.
+function ifPresent<A>(read: () => A) {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
+function linkedWorktrees(common: string) {
+  const linked = NodePath.join(common, "worktrees");
+  const info = NodeFS.lstatSync(linked, { throwIfNoEntry: false });
+  if (!info) return [];
+  if (!info.isDirectory()) throw new Error(metadataProblem);
+  const folder = ifPresent(() => NodeFS.opendirSync(linked));
+  if (!folder) return [];
+  const roots: string[] = [];
+  try {
+    for (;;) {
+      const entry = ifPresent(() => folder.readSync());
+      if (!entry) return roots;
+      if (!entry.isDirectory()) continue;
+      const path = NodePath.join(linked, entry.name);
+      const target = ifPresent(() => pointer(NodePath.join(path, "gitdir"), true));
+      if (!target) continue;
+      if (roots.length >= maxWorktrees) throw new Error(metadataProblem);
+      const resolved = NodePath.resolve(path, target);
+      roots.push(
+        target.endsWith("/.git") || target.endsWith(NodePath.sep + ".git")
+          ? NodePath.dirname(resolved)
+          : resolved,
+      );
+    }
+  } finally {
+    folder.closeSync();
+  }
 }
 
 // Read worktree pointers without invoking the Git executable we are still selecting.
@@ -50,7 +91,10 @@ function repositoryRoots(root: string) {
         continue;
       }
       let admin = dot;
-      if (!info.isDirectory()) {
+      if (info.isSymbolicLink()) {
+        admin = NodeFS.realpathSync.native(dot);
+        if (!NodeFS.statSync(admin).isDirectory()) throw new Error(metadataProblem);
+      } else if (!info.isDirectory()) {
         const gitdir = pointer(dot).match(/^gitdir: (.+)$/)?.[1];
         if (!gitdir?.trim()) throw new Error(metadataProblem);
         admin = NodePath.resolve(dir, gitdir);
@@ -62,24 +106,7 @@ function repositoryRoots(root: string) {
       if (!NodeFS.statSync(common).isDirectory()) throw new Error(metadataProblem);
       const roots = [dir, admin, common];
       if (NodePath.basename(common) === ".git") roots.push(NodePath.dirname(common));
-      const linked = NodePath.join(common, "worktrees");
-      const entries = NodeFS.lstatSync(linked, { throwIfNoEntry: false });
-      if (!entries) return roots;
-      if (!entries.isDirectory()) throw new Error(metadataProblem);
-      const folder = NodeFS.opendirSync(linked);
-      try {
-        for (let count = 0; ; count++) {
-          const entry = folder.readSync();
-          if (!entry) return roots;
-          if (!entry.isDirectory() || count >= maxWorktrees) throw new Error(metadataProblem);
-          const path = NodePath.join(linked, entry.name);
-          const target = pointer(NodePath.join(path, "gitdir"));
-          if (NodePath.basename(target) !== ".git") throw new Error(metadataProblem);
-          roots.push(NodePath.dirname(NodePath.resolve(path, target)));
-        }
-      } finally {
-        folder.closeSync();
-      }
+      return [...roots, ...linkedWorktrees(common)];
     }
   } catch {
     throw new Error(metadataProblem);

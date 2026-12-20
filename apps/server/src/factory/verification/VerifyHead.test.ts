@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { assert, it } from "@effect/vitest";
 import { type CriterionSpec, FactoryIntentRevision } from "@t3tools/contracts";
@@ -176,10 +177,34 @@ it("refuses malformed worktree metadata without trusting a partial list", () => 
     NodeFS.mkdirSync(linked);
     const entry = NodePath.join(linked, "entry");
     NodeFS.mkdirSync(entry);
-    assert.throws(() => resolveGit([repo]), message);
-    NodeFS.writeFileSync(NodePath.join(entry, "gitdir"), "malformed");
-    assert.throws(() => resolveGit([repo]), message);
-    NodeFS.writeFileSync(NodePath.join(entry, "gitdir"), NodePath.join(root, "linked", ".git"));
+    const pointer = NodePath.join(entry, "gitdir");
+    NodeFS.writeFileSync(NodePath.join(linked, ".DS_Store"), "stray");
+    assert.doesNotThrow(() => resolveGit([repo]));
+    NodeFS.writeFileSync(pointer, "");
+    assert.doesNotThrow(() => resolveGit([repo]));
+    for (const invalid of ["x".repeat(8193), "a\0b", "a\nb"]) {
+      NodeFS.writeFileSync(pointer, invalid);
+      assert.throws(() => resolveGit([repo]), message);
+    }
+    const other = NodePath.join(root, "other");
+    NodeFS.mkdirSync(other);
+    NodeFS.writeFileSync(pointer, other);
+    assert.isFalse(outsideProject(other, [repo]));
+    assert.isTrue(outsideProject(root, [repo]));
+    const alias = NodePath.join(root, "alias");
+    NodeFS.mkdirSync(alias);
+    const dot = NodePath.join(alias, ".git");
+    NodeFS.symlinkSync(NodePath.join(repo, ".git"), dot);
+    assert.isFalse(outsideProject(repo, [alias]));
+    assert.isFalse(outsideProject(other, [alias]));
+    NodeFS.unlinkSync(dot);
+    NodeFS.symlinkSync("missing", dot);
+    assert.throws(() => resolveGit([alias]), message);
+    NodeFS.unlinkSync(dot);
+    NodeFS.writeFileSync(dot, "malformed");
+    assert.throws(() => resolveGit([alias]), message);
+    NodeFS.mkdirSync(NodePath.join(linked, "incomplete"));
+    NodeFS.writeFileSync(pointer, "");
     for (let index = 0; index < 1024; index++) {
       const dir = NodePath.join(linked, String(index));
       NodeFS.mkdirSync(dir);
@@ -188,9 +213,40 @@ it("refuses malformed worktree metadata without trusting a partial list", () => 
         NodePath.join(root, String(index), ".git"),
       );
     }
+    assert.doesNotThrow(() => resolveGit([repo]));
+    NodeFS.writeFileSync(pointer, NodePath.join(other, ".git"));
     assert.throws(() => resolveGit([repo]), message);
     NodeFS.symlinkSync(".git", NodePath.join(root, ".git"));
     assert.throws(() => resolveGit([root]), message);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps Git available while worktrees are added and removed", async () => {
+  const { root, repo } = makeRepos();
+  const run = NodeUtil.promisify(NodeChildProcess.execFile);
+  const expected = resolveGit([repo]);
+  const linked = NodePath.join(root, "temporary");
+  let refusals = 0;
+  try {
+    for (let round = 0; round < 8; round++) {
+      for (const args of [
+        ["add", "-q", "--detach", linked],
+        ["remove", linked],
+      ]) {
+        const operation = run(expected, ["worktree", ...args], { cwd: repo });
+        for (let lookup = 0; lookup < 64; lookup++) {
+          try {
+            if (resolveGit([repo]) !== expected) refusals++;
+          } catch {
+            refusals++;
+          }
+        }
+        await operation;
+      }
+    }
+    assert.strictEqual(refusals, 0);
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
