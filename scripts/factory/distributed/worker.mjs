@@ -127,7 +127,7 @@ function connection(env) {
   };
 }
 
-export async function configuration(env, projectId, signal) {
+export async function configuration(env, projectId, signal, managedBuilder = false) {
   const coordinator = connection(env);
   const manifest = env.FACTORY_WORKER_MANIFEST;
   requireValid(NodePath.isAbsolute(manifest));
@@ -151,20 +151,24 @@ export async function configuration(env, projectId, signal) {
         NodePath.isAbsolute(action.executable),
     );
     const repository = await NodeFSP.realpath(action.repository);
-    const executable = await NodeFSP.realpath(action.executable).catch((cause) => {
-      throw new SetupFailure(
-        "The approved executable is missing. Check its path in the worker manifest.",
-        { cause },
-      );
-    });
+    // Managed builders check the pin on pull so an update during a restart can still be reported.
+    const managed = action.actionId === builderAction && managedBuilder;
+    const executable = managed
+      ? action.executable
+      : await NodeFSP.realpath(action.executable).catch((cause) => {
+          throw new SetupFailure(
+            "The approved executable is missing. Check its path in the worker manifest.",
+            { cause },
+          );
+        });
     requireValid((await NodeFSP.stat(repository)).isDirectory() && outside(repository, executable));
     const source = await sourceFor(action.syncFrom, repository);
     if (source.directory) requireValid(outside(source.directory, executable));
     const entry = { repository, executable, source, contentSha256: action.contentSha256 };
     if (isAgent(action)) {
       requireValid(NodePath.isAbsolute(action.codexHome));
-      const codexHome = await NodeFSP.realpath(action.codexHome);
-      await requirePrivateHome(codexHome);
+      const codexHome = managed ? action.codexHome : await NodeFSP.realpath(action.codexHome);
+      if (!managed) await requirePrivateHome(codexHome);
       for (const dir of [repository, source.directory]) {
         if (dir) requireValid(outside(dir, codexHome) && outside(codexHome, dir));
       }
@@ -174,7 +178,7 @@ export async function configuration(env, projectId, signal) {
       installed.set(name, entry);
     }
   }
-  if (projectId !== undefined) {
+  if (projectId !== undefined && !(managedBuilder && actions[0]?.actionId === builderAction)) {
     for (const action of installed.values()) {
       await stageExecutable(action, null, signal).catch(() => {
         throw new SetupFailure(
@@ -769,11 +773,16 @@ async function builderHeaders(config, signal) {
   loginChecks.set(config, cache);
   const now = performance.now();
   try {
+    const rejected = cache.rejected;
+    cache.rejected = undefined;
     const source = await statOf(action.executable).catch(requiredPath);
     if (!source.isFile() || source.size > 512n * 1024n * 1024n || !(source.mode & 0o111n))
       throw new InvalidPin();
     const binary = identity(source);
-    if (cache.rejected === binary) return { "x-factory-builder": "setup" };
+    if (rejected === binary) {
+      cache.rejected = binary;
+      return { "x-factory-builder": "setup" };
+    }
     const auth = await authIdentity(action.codexHome);
     if (cache.retryBinary === binary && now < cache.until)
       return { "x-factory-builder": cache.status };
@@ -830,6 +839,11 @@ async function builderHeaders(config, signal) {
 
 export async function once(config, signal, onCheckIn) {
   const headers = await builderHeaders(config, signal);
+  if (config.repairProfile && ["login", "setup"].includes(headers["x-factory-builder"])) {
+    headers["x-factory-builder-profile"] = config.repairProfile;
+    if (headers["x-factory-builder"] === "setup" && loginChecks.get(config)?.rejected)
+      headers["x-factory-builder-updated"] = "1";
+  }
   const started = performance.now();
   const claim = await post(config, "pull", { actions: config.actions }, signal, headers);
   onCheckIn?.();
@@ -1187,6 +1201,7 @@ async function retireWorker(config) {
   const file = config.profile;
   const removals = [
     NodeFSP.rm(file, { force: true }).then(() => verifyAbsent(file)),
+    NodeFSP.rm(file + ".repair", { force: true }),
     wipeAbandonedCheckouts(config),
   ];
   if (config.generated) {
@@ -1241,11 +1256,13 @@ async function startProfile(settings, file, signal, { retry = false } = {}) {
       { ...settings, FACTORY_WORKER_MANIFEST: manifest },
       settings.projectId,
       signal,
+      !!settings.builderModel,
     );
     return {
       ...config,
       profile: file,
       generated: generated || !!settings.builderModel,
+      repairProfile: settings.builderModel ? NodePath.basename(file, ".json") : undefined,
       scratchDirectory,
       hostName: settings.hostName,
     };
@@ -1561,9 +1578,13 @@ const scratchFor = async (profile) =>
   NodePath.join(await NodeFSP.realpath(NodeOS.tmpdir()), "factory-worker-" + profile);
 
 // Saves a private profile in one step, so an interrupted write never leaves half a file.
-async function savePrivate(file, settings) {
+function savePrivate(file, settings) {
+  return writePrivate(file, JSON.stringify(settings));
+}
+
+async function writePrivate(file, contents) {
   const temporary = file + "." + NodeCrypto.randomBytes(6).toString("hex") + ".tmp";
-  await NodeFSP.writeFile(temporary, JSON.stringify(settings), { mode: 0o600, flag: "wx" })
+  await NodeFSP.writeFile(temporary, contents, { mode: 0o600, flag: "wx" })
     .then(() => NodeFSP.rename(temporary, file))
     .catch(async (error) => {
       await NodeFSP.rm(temporary, { force: true });
@@ -1659,8 +1680,20 @@ async function installBuilder(file, projectId, model, signal) {
     executable = await NodeFSP.realpath(NodePath.join(dir, "codex")).catch(() => undefined);
     if (executable) break;
   }
-  if (!executable || /\.[cm]?js$/.test(executable))
-    throw new SetupFailure("Install the native Codex command and run this command again.");
+  if (
+    !executable ||
+    /\.[cm]?js$/.test(executable) ||
+    !(await NodeFSP.stat(executable)).isFile() ||
+    !(await NodeFSP.access(executable, NodeFSP.constants.X_OK).then(
+      () => true,
+      () => false,
+    ))
+  )
+    throw new SetupFailure(
+      "Install the native Codex CLI for macOS or Linux. The npm launcher is a script and cannot run on its own here.\n" +
+        "Run: curl -fsSL https://chatgpt.com/codex/install.sh | sh\n" +
+        "Open a new terminal. If npm still supplies codex, put the installer's bin directory first on PATH. Then run the worker command again. See https://developers.openai.com/codex/cli/",
+    );
   for (const dir of [target, repository, codexHome]) {
     await NodeFSP.mkdir(dir, { recursive: true, mode: 0o700 });
     await privatePath(dir, true);
@@ -1716,7 +1749,7 @@ async function workerProfile(args, env, signal, options = {}) {
   requireValid(
     mode === "--list"
       ? args.length === 1
-      : ["--setup", "--start", "--uninstall"].includes(mode) &&
+      : ["--setup", "--start", "--repair-builder", "--uninstall"].includes(mode) &&
           typeof value === "string" &&
           (args.length === 2 || (mode === "--setup" && args.length === 1)),
   );
@@ -1761,6 +1794,7 @@ async function workerProfile(args, env, signal, options = {}) {
     await removeOwnedTree(file + ".actions.previous");
     if (scratch) await removeOwnedTree(scratch);
     await NodeFSP.rm(file, { force: true });
+    await NodeFSP.rm(file + ".repair", { force: true });
     await NodeFSP.rm(NodePath.join(directory, value + ".log"), { force: true });
     await removeUnusedPrograms(directory);
     console.log(
@@ -1768,7 +1802,7 @@ async function workerProfile(args, env, signal, options = {}) {
     );
     return null;
   }
-  if (mode === "--start") {
+  if (mode === "--start" || mode === "--repair-builder") {
     requireValid(/^[a-f0-9]{24}$/.test(value));
     await requireGit();
     const file = NodePath.join(directory, value + ".json");
@@ -1780,6 +1814,10 @@ async function workerProfile(args, env, signal, options = {}) {
       },
     );
     if (missing) {
+      if (mode === "--repair-builder")
+        throw new SetupFailure(
+          "Run this on the original computer under the account that set up the builder.",
+        );
       const message =
         "No saved worker profile for this account matches the restart command. If the worker was removed, add it again in Connections → Workers. To find saved workers, run this under the original account:\n" +
         localWorkerCommand();
@@ -1814,6 +1852,21 @@ async function workerProfile(args, env, signal, options = {}) {
             " --on-coordinator",
         ),
       );
+    if (mode === "--repair-builder") {
+      const model = settings.builderModel;
+      requireValid(
+        validText(model) &&
+          settings.FACTORY_WORKER_MANIFEST === NodePath.join(file + ".actions", "actions.json") &&
+          hash(
+            JSON.stringify([settings.FACTORY_COORDINATOR_URL, settings.FACTORY_WORKER_ID]),
+          ).slice(0, 24) === value,
+      );
+      await installBuilder(file, settings.projectId, model, signal);
+      return finishSetup(await startProfile(settings, file, signal), {
+        ...options,
+        builder: model,
+      });
+    }
     if (
       !settings.FACTORY_WORKER_MANIFEST &&
       env.FACTORY_WORKER_MANIFEST &&
@@ -1966,7 +2019,7 @@ async function workerProfile(args, env, signal, options = {}) {
   return finishSetup(await startProfile(settings, file, signal), options);
 }
 
-async function finishSetup(config, { foreground, builder, signal }) {
+async function finishSetup(config, { foreground, builder, signal, single }) {
   if (!config) return null;
   if (builder) {
     try {
@@ -1977,6 +2030,12 @@ async function finishSetup(config, { foreground, builder, signal }) {
   }
   await adoptRelease(NodePath.dirname(config.profile));
   const profile = NodePath.basename(config.profile, ".json");
+  if (builder) {
+    const command =
+      localWorkerCommand(profile, "--repair-builder") +
+      (single ? " --once" : foreground ? " --foreground" : "");
+    await writePrivate(config.profile + ".repair", "exec " + command + "\n");
+  }
   if (!foreground && (await installService(profile))) return null;
   console.log("Restart with " + localWorkerCommand(profile));
   return config;
@@ -2110,7 +2169,7 @@ async function main() {
   const args = process.argv.slice(2);
   const single = args.at(-1) === "--once";
   if (single) args.pop();
-  const options = { foreground: single, onCoordinator: undefined };
+  const options = { single, foreground: single, onCoordinator: undefined };
   for (let i = args.length - 1; i >= 0; i--) {
     if (args[i] === "--foreground") options.foreground = true;
     else if (args[i] === "--on-coordinator") options.onCoordinator = true;

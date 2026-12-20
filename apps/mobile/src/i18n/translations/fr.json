@@ -14911,10 +14911,10 @@
     ["computer"],
     ". Vérifiez la configuration et confirmez l’ordinateur dans Connexions → Workers."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "En attente de ",
     ["computer"],
-    ". Rétablissez son modèle Codex avec l’effort par défaut sur le tableau ou choisissez un autre ordinateur dans Connexions → Workers."
+    ". Ce projet utilise désormais un autre modèle. Revenez au précédent sur le tableau ou choisissez un autre ordinateur dans Connexions → Workers."
   ],
   "8c7c6ef7f891dfd1": [
     ["computer"],

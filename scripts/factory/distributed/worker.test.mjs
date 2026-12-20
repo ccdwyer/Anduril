@@ -224,6 +224,15 @@ esac
           (error, stdout) => (error ? reject(error) : resolve(stdout)),
         ),
       );
+    const binary = NodePath.join(home, "codex");
+    await NodeFSP.rename(binary, binary + ".js");
+    await expect(run("--setup", setup, "--builder", "demo-model")).rejects.toThrow(
+      "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    );
+    await NodeFSP.symlink("codex.js", binary);
+    await expect(run("--setup", setup, "--builder", "demo-model")).rejects.toThrow("npm launcher");
+    await NodeFSP.unlink(binary);
+    await NodeFSP.rename(binary + ".js", binary);
     const output = await run("--setup", setup, "--builder", "demo-model");
     expect(reports).toEqual([
       [

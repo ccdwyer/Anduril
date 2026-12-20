@@ -157,7 +157,7 @@ describe("phone inbox", () => {
     const gt = await getGT();
     for (const [reason, hint] of [
       ["away", "reconnect"],
-      ["model", "default effort"],
+      ["model", "different model"],
       ["removed", "was removed"],
       ["setup", "confirm"],
     ] as const) {

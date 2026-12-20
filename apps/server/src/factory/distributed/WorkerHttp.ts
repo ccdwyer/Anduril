@@ -17,7 +17,16 @@ import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSw
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
-const encodeRoute = Schema.encodeEffect(Schema.fromJsonString(ReviewRoute));
+const encodeRoute = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...ReviewRoute.fields,
+      repairProfile: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{24}$/))),
+      needsSetup: Schema.optionalKey(Schema.Literal(true)),
+      updated: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
+);
 const { projectId, actionId, version, contentSha256 } = ActionPin.fields;
 const pin = Schema.Struct({
   projectId,
@@ -177,6 +186,8 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           if (yield* hasChoices(sql)) {
             const [action] = input.body.actions;
             const proof = request.headers["x-factory-builder"];
+            const profile = request.headers["x-factory-builder-profile"];
+            const repairProfile = profile && /^[a-f0-9]{24}$/.test(profile) ? profile : undefined;
             const capability =
               worker.capabilities.find((c) => !c.startsWith("os.")) ?? worker.capabilities[0];
             if (
@@ -188,7 +199,7 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
               action.version === 1 &&
               action.model &&
               capability &&
-              (proof === "snapshot" || proof === "local" || proof === "login")
+              (proof === "snapshot" || proof === "local" || proof === "login" || proof === "setup")
             ) {
               const route = yield* encodeRoute({
                 projectId: action.projectId,
@@ -197,13 +208,28 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
                 contentSha256: action.contentSha256,
                 capability,
                 syncFromCoordinator: proof === "snapshot",
+                ...(proof === "setup"
+                  ? {
+                      needsSetup: true as const,
+                      ...(request.headers["x-factory-builder-updated"] === "1"
+                        ? { updated: true as const }
+                        : {}),
+                    }
+                  : {}),
+                ...(repairProfile && (proof === "setup" || proof === "login")
+                  ? { repairProfile }
+                  : {}),
               });
               yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms)
-                VALUES(${workerId},${route},${proof === "login" ? 0 : 1},${yield* Clock.currentTimeMillis})
+                VALUES(${workerId},${route},${proof === "login" || proof === "setup" ? 0 : 1},${yield* Clock.currentTimeMillis})
                 ON CONFLICT(worker_id) DO UPDATE SET route=excluded.route,signed_in=excluded.signed_in,reported_at_ms=excluded.reported_at_ms,renewed_at_ms=NULL`;
             } else yield* sql`DELETE FROM factory_builder_reports WHERE worker_id=${workerId}`;
           }
-          if (request.headers["x-factory-builder"] === "setup") return idle();
+          if (
+            request.headers["x-factory-builder"] === "setup" ||
+            request.headers["x-factory-builder"] === "login"
+          )
+            return idle();
           // A denial stops the worker process. Keep authenticated workers
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))

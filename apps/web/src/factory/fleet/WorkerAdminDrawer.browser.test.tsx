@@ -574,6 +574,44 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     }
   });
 
+  it("offers a local repair only for an existing builder and keeps its enrollment private", async () => {
+    using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const view = (status: "setup" | "login", repairProfile?: string) => (
+      <WorkerAdminDrawer
+        canManageFleet
+        defaultOpen
+        workers={[sampleWorker]}
+        projectId={ProjectId.make("demo")}
+        onChooseBuilder={vi.fn()}
+        builder={{
+          fixed: false,
+          selected: null,
+          setupModel: "demo-model",
+          choices: [
+            {
+              workerId: sampleWorker.workerId,
+              status,
+              ...(repairProfile ? { repairProfile, updated: true as const } : {}),
+            },
+          ],
+        }}
+      />
+    );
+    await using screen = await render(view("setup"));
+    expect(screen.container.textContent).toContain("only runs checks");
+    expect(screen.getByText("Copy repair command").query()).toBeNull();
+    for (const status of ["setup", "login"] as const) {
+      await screen.rerender(view(status, "a".repeat(24)));
+      expect(screen.container.textContent).toContain(
+        status === "login" ? "is signed out" : "was updated",
+      );
+      expect(screen.container.textContent).not.toContain(".anduril-workers");
+      if (status === "setup") await userEvent.click(screen.getByText("Copy repair command"));
+    }
+    expect(copy).toHaveBeenCalledWith(
+      'sh "$HOME/.anduril-workers/' + "a".repeat(24) + '.json.repair"',
+    );
+  });
   it("copies a single builder command for a separate enrollment without exposing the secret", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     const projectId = ProjectId.make("demo");
@@ -594,7 +632,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         canManageFleet
         defaultOpen
         projectId={projectId}
-        workers={[sampleWorker]}
+        workers={[]}
         coordinatorUrl="https://factory.example.org"
         onEnrollWorker={onEnrollWorker}
         onChooseBuilder={vi.fn()}
@@ -602,11 +640,14 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
           fixed: false,
           selected: null,
           setupModel: "demo-model",
-          choices: [{ workerId: sampleWorker.workerId, status: "setup" }],
+          choices: [],
         }}
       />,
     );
+    expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
     await userEvent.click(screen.getByText("Set up a builder"));
+    expect(screen.container.textContent).not.toContain("Replace unused command");
+    expect(screen.container.textContent).toContain("You sign in to Codex once on that computer.");
     await userEvent.click(screen.getByRole("button", { name: "Add builder and copy command" }));
     expect(onEnrollWorker).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -674,12 +715,13 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       <WorkerAdminDrawer
         {...props}
         onChooseBuilder={vi.fn()}
+        builder={{ fixed: false, selected: null, choices: [], setupModel: "demo-model" }}
         checkSetup={{ reason: "no_routes" }}
       />,
     );
     expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Set up a builder" }));
-    expect(screen.container.textContent).toContain("Replace unused command with builder setup");
+    expect(screen.getByText("Set up a builder").element()).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Replace unused command");
     const missing = () => screen.getByTestId("worker-check-setup").element().textContent ?? "";
     expect(missing()).toContain("No remote check is set up for this project.");
     expect(missing()).toContain(

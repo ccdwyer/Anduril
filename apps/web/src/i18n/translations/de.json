@@ -13908,10 +13908,10 @@
     ["computer"],
     ". Einrichtung unter Verbindungen → Worker prüfen und den Computer bestätigen."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Warten auf ",
     ["computer"],
-    ". Auf dem Board das passende Codex-Modell mit Standardaufwand wiederherstellen oder unter Verbindungen → Worker einen anderen Computer wählen."
+    ". Dieses Projekt nutzt jetzt ein anderes Modell. Wechsle auf dem Board zurück oder wähle unter Verbindungen → Worker einen anderen Computer."
   ],
   "8c7c6ef7f891dfd1": [
     ["computer"],
@@ -23234,7 +23234,6 @@
   "812e5852a751af92": "Nur Operatoren und Projekteigentümer können Worker hinzufügen, beschriften, pausieren und entfernen.",
   "12111090bda243bf": "Bereite Worker können zugewiesene Prüfungen ausführen. Builds laufen auf dem Server, bis ein Administrator einen bestimmten Worker für dieses Projekt einrichtet.",
   "9ea508a9644eaa79": "Builder einrichten",
-  "c2b4fa686a1e3b53": "Füge unten einen Worker hinzu. Wähle vor dem Ausführen oben „Ungenutzten Befehl durch Build-Einrichtung ersetzen“.",
   "525d89f6012d322a": "Worker-Einstellungen",
   "27ec2bcbda055c8d": [
     "Nur für Projekt ",
@@ -23298,7 +23297,7 @@
   "6d973999ba4d4b81": "Worker hinzufügen und Befehl kopieren",
   "d23f77e7db78ec75": "Einrichtungsbefehl kopieren",
   "206e6f8357853972": "Wähle den Befehl aus und kopiere ihn manuell.",
-  "35029affd1124ff9": "Den Befehl auf dem anderen Computer ins Terminal einfügen. Dort bei Codex anmelden und oben den Computer auswählen. Den Befehl für Codex-Updates aufheben.",
+  "8dc0c35ce7b2eb88": "Füge den Befehl auf dem anderen Computer im Terminal ein. Melde dich dort bei Codex an und wähle oben den Computer aus.",
   "6cd12e70bd03d128": "Füge diesen Befehl in ein Terminal auf dem Worker-Computer ein. Er richtet den Worker ein und lässt ihn im Hintergrund laufen, auch nach einem Neustart.",
   "f90a6f7c0636c5b1": "Diese Seite ist auf dem Computer des Servers geöffnet, daher startet dieser Befehl den Worker hier, neben dem Server. Um einen anderen Computer hinzuzufügen, öffne diese Seite über die Netzwerkadresse des Servers und füge den Worker dort hinzu.",
   "da5591bbdc0f6d92": "Diese Seite ist auf dem Computer des Servers geöffnet. Der Befehl funktioniert daher nur hier und hält an, bevor ein Worker neben dem Server läuft. Um einen anderen Computer hinzuzufügen, öffne diese Seite über die Netzwerkadresse des Servers. Um den Worker trotzdem hier auszuführen, aktiviere „Diesen Worker auf dem Computer des Servers ausführen“ und füge ihn erneut hinzu.",
@@ -23317,14 +23316,15 @@
   "32706dbfaba6c67e": "Worker entfernen",
   "d2ad4911f28c2153": "Der Zugriff endet sofort in allen Projekten. Seine laufenden Jobs enden sofort ohne Ergebnis, und Agent-Schritte in der Warteschlange, die nur er ausführen konnte, werden abgebrochen. Ein laufender Worker löscht seine temporäre Arbeitskopie und seine gespeicherten Zugangsdaten. Läuft er nicht, bleiben seine Zugangsdaten in ~/.anduril-workers auf diesem Rechner, bis du seinen gespeicherten Neustartbefehl einmal ausführst oder die Datei löschst. Das Quell-Repository bleibt auf der Festplatte erhalten.",
   "e2acb3767a54320f": "Computer aufwecken und Worker wieder verbinden.",
-  "2581b3335f998026": "Den Einrichtungsbefehl erneut ausführen und auf diesem Computer bei Codex anmelden.",
-  "e0f9f5c5944b0f16": "Einrichtungsbefehl hier ausführen. Für Builds einen eigenen Worker neben dem Prüfworker hinzufügen.",
+  "f2439980a98af7e1": "Melde dich auf diesem Computer bei Codex an.",
+  "2f6512366f9fc064": "Dieser Computer führt nur Prüfungen aus. Füge ihn auch für Builds hinzu.",
   "40e2e92fc74d400f": "Für Builds und Reviews unterschiedliche Worker verwenden.",
   "55acf9fdfd87fbf2": "Dieses Projekt verwendet persönliche Konten. Auf diesem Server bauen.",
   "482f8682a2f768a5": "Einen eigenen macOS- oder Linux-Worker für dieses Projekt hinzufügen.",
   "dc476379ffe1b465": "Worker unten fortsetzen.",
   "762491f44dd46bc4": "Projekt-Repository auf dem Board bestätigen.",
-  "7fb3ad0044ff28ec": "Auf dem Board das passende Codex-Modell mit Standardaufwand auswählen.",
+  "e8dc66a50f965334": "Wähle auf dem Board das passende Codex-Modell.",
+  "c08417b1c9741e80": "Der Computer erhält die Projektdateien. Du meldest dich dort einmal bei Codex an.",
   "64ac3bd203d46f97": "Wo sollen Builds laufen?",
   "696fd68faa5169e0": "Der Serveradministrator hat den Build-Ort festgelegt.",
   "319b44a1178df402": "Wartende Builds verwenden beim Start die aktuelle Auswahl. Bereits gesendete Arbeit bleibt am bisherigen Ort.",
@@ -23338,8 +23338,13 @@
   "5318ad2cb51356c2": "Stattdessen auf diesem Server bauen",
   "f1caf9148de64369": [["computer"], " bestätigen"],
   "63ca171f6ed41eac": "Noch keine Builds möglich",
+  "c8dcbd3677ffeadf": [["computer"], " ist abgemeldet."],
+  "534e95d45074f248": ["Codex auf ", ["computer"], " wurde aktualisiert."],
+  "a8373727cf89d96d": ["Codex auf ", ["computer"], " muss eingerichtet werden."],
+  "85d4a61d41eb287b": "Die Einrichtung ist noch nicht abgeschlossen.",
+  "a4ecdd7ba4768a31": ["Füge diesen Befehl auf ", ["computer"], " im Terminal ein."],
+  "19868558554c7521": "Reparaturbefehl kopieren",
   "c1e3e6295b95c9ba": "Ungenutzten Befehl durch Build-Einrichtung ersetzen",
-  "9bc2ebff9b4fb25b": "Einen eigenen Worker mit nativem Codex verwenden. Der Computer erhält die Projektdateien. Dort mit einem separaten Konto anmelden.",
   "b1432771612bf0cb": "Zuerst unten den anderen Computer verbinden.",
   "3603a3df4e5d14e1": "Build-Worker hinzufügen und Befehl kopieren",
   "4c4c727f8bad2288": "Suche nach unbeantworteten Fragen…",

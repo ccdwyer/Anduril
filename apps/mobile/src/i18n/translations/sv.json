@@ -14708,10 +14708,10 @@
     ["computer"],
     ". Kontrollera inställningarna och bekräfta datorn under Anslutningar → Arbetare."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Väntar på ",
     ["computer"],
-    ". Återställ rätt Codex-modell med standardnivå på tavlan eller välj en annan dator under Anslutningar → Arbetare."
+    ". Projektet använder nu en annan modell. Byt tillbaka på tavlan eller välj en annan dator under Anslutningar → Arbetare."
   ],
   "8c7c6ef7f891dfd1": [
     ["computer"],

@@ -136,14 +136,17 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
   const added = workers.filter(
     (w) => w.workerId !== LOCAL_COORDINATOR_WORKER_ID && w.status !== "revoked",
   );
-  if (!added.length && !selected && !fixed) return undefined;
   const now = yield* Clock.currentTimeMillis;
   const reports = yield* sql<{
     worker_id: WorkerId;
     route: string;
+    repair_profile: string | null;
+    needs_setup: number | null;
+    updated: number | null;
     signed_in: number;
     contact_at_ms: number;
-  }>`SELECT worker_id,route,signed_in,COALESCE(renewed_at_ms,reported_at_ms) AS contact_at_ms FROM factory_builder_reports WHERE json_extract(route,'$.projectId')=${project}`;
+  }>`SELECT worker_id,route,signed_in,json_extract(route,'$.repairProfile') AS repair_profile,
+    json_extract(route,'$.needsSetup') AS needs_setup,json_extract(route,'$.updated') AS updated,COALESCE(renewed_at_ms,reported_at_ms) AS contact_at_ms FROM factory_builder_reports WHERE json_extract(route,'$.projectId')=${project}`;
   const reviews = yield* reviewRoutes;
   const personal = (yield* memberProviderPins) !== undefined;
   const model = yield* projectModel(sql, project);
@@ -166,7 +169,8 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
       )
         return "project";
       if (w.status !== "active" || w.blockedPools?.includes("headless")) return "paused";
-      if (!report || !route || !w.capabilities.includes(route.capability)) return "setup";
+      if (!report || report.needs_setup || !route || !w.capabilities.includes(route.capability))
+        return "setup";
       if (now - report.contact_at_ms > FLEET_CHECK_IN_TIMEOUT_MS || report.contact_at_ms > now)
         return "offline";
       if (!report.signed_in) return "login";
@@ -175,7 +179,14 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
     }
     const status = eligibility();
     if (status === "ready" && report) pins.set(workerId, report.route);
-    options.push({ workerId, status });
+    options.push({
+      workerId,
+      status,
+      ...((status === "setup" || status === "login") && report?.repair_profile
+        ? { repairProfile: report.repair_profile }
+        : {}),
+      ...(status === "setup" && report?.updated ? { updated: true as const } : {}),
+    });
   }
   const pinned = configured && workers.find((w) => w.workerId === configured.workerId);
   const setupModel = !fixed && trusted && !personal ? model : undefined;

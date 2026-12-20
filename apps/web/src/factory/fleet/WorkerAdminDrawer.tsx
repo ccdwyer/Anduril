@@ -1,4 +1,5 @@
 import {
+  builderRepairCommand,
   LOCAL_COORDINATOR_WORKER_ID,
   FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryFleetError,
@@ -241,7 +242,6 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
           (a, b) => Number(isHistory(a)) - Number(isHistory(b)) || b.enrolledAtMs - a.enrolledAtMs,
         )
       : props.workers;
-  const [showBuilderHelp, setShowBuilderHelp] = useState(false);
   const [hostName, setHostName] = useState("");
   const url = props.coordinatorUrl ? URL.parse(props.coordinatorUrl) : null;
   const loopback = isLocalCoordinator(url);
@@ -868,24 +868,12 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 {!builder && props.projectId && (
                   <p className="text-muted-foreground">
                     {gt`Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.`}{" "}
-                    {props.onChooseBuilder ? (
-                      <button
-                        type="button"
-                        className="text-info underline"
-                        aria-expanded={showBuilderHelp}
-                        onClick={() => setShowBuilderHelp(!showBuilderHelp)}
-                      >{gt`Set up a builder`}</button>
-                    ) : (
-                      <a
-                        className="text-info underline"
-                        target="_blank"
-                        rel="noreferrer"
-                        href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
-                      >{gt`Set up a builder`}</a>
-                    )}
-                    {props.onChooseBuilder && showBuilderHelp && (
-                      <span className="mt-2 block">{gt`Add a worker below. Before running its command, choose “Replace unused command with builder setup” above.`}</span>
-                    )}
+                    <a
+                      className="text-info underline"
+                      target="_blank"
+                      rel="noreferrer"
+                      href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
+                    >{gt`Set up a builder`}</a>
                   </p>
                 )}
                 <details>
@@ -1229,7 +1217,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     )}
                     <p>
                       {issuedEnrollment.builder
-                        ? gt`Paste the command in a terminal on the other computer. Follow the Codex sign-in instructions there, then choose the computer above. Keep the command for Codex updates.`
+                        ? gt`Paste the command in a terminal on the other computer. Sign in to Codex there, then choose the computer above.`
                         : issuedEnrollment.runsOn === "installer"
                           ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
                           : issuedEnrollment.runsOn === "this-server"
@@ -1566,9 +1554,9 @@ function BuilderPicker({
       case "offline":
         return gt`Wake this computer and reconnect the worker.`;
       case "login":
-        return gt`Run the builder setup command again and sign in to Codex on this computer.`;
+        return gt`Sign in to Codex on this computer.`;
       case "setup":
-        return gt`Run the builder setup command on this computer. For a checks worker, add a separate builder.`;
+        return gt`This computer only runs checks. Add it as a builder too.`;
       case "reviewer":
         return gt`Keep reviews separate. Add a different worker for builds.`;
       case "membership":
@@ -1580,9 +1568,36 @@ function BuilderPicker({
       case "trust":
         return gt`Confirm the project repository on the Board.`;
       case "model":
-        return gt`Choose the matching Codex model with default effort on the Board.`;
+        return gt`Choose the matching Codex model on the Board.`;
     }
   };
+  const setup =
+    setupModel || choices.length === 0 ? (
+      <details className="space-y-2">
+        <summary className="cursor-pointer text-info">{gt`Set up a builder`}</summary>
+        <p>{gt`The computer receives the project files. You sign in to Codex once on that computer.`}</p>
+        {!setupModel ? (
+          <p>{reason("model")}</p>
+        ) : !addressReady ? (
+          <p>{gt`Connect the other computer below first.`}</p>
+        ) : !canEnroll ? (
+          <p>{reason("project")}</p>
+        ) : (
+          <Button
+            type="button"
+            size="sm-multiline"
+            variant="outline"
+            disabled={disabled}
+            onClick={(event) => void enroll(event.currentTarget)}
+          >{gt`Add builder and copy command`}</Button>
+        )}
+      </details>
+    ) : (
+      !choices.some(
+        (c) => c.status === "membership" || c.status === "trust" || c.status === "model",
+      ) && <p>{reason("model")}</p>
+    );
+  if (!fixed && !selected && choices.length === 0) return setup;
   return (
     <section
       aria-label={gt`Where should builds run?`}
@@ -1639,16 +1654,38 @@ function BuilderPicker({
               );
             })}
           </div>
-          {choices.map(({ workerId, status }) => {
+          {choices.map(({ workerId, status, repairProfile, updated }) => {
             const worker = workers.find((w) => w.workerId === workerId);
             if (!worker || status === "ready") return null;
+            const command = repairProfile && builderRepairCommand(repairProfile);
+            const computer = nameOf(worker);
             const unused = worker.setup && !worker.setup.used && worker.lastCheckInAtMs === null;
             return (
               <div key={workerId} className="space-y-1 border-t border-border pt-2">
                 <p>
                   <strong>{nameOf(worker)}</strong> · {gt`Can’t build yet`}
                 </p>
-                <p className="text-muted-foreground">{reason(status)}</p>
+                <p className="text-muted-foreground">
+                  {command
+                    ? status === "login"
+                      ? gt`${{ computer }} is signed out.`
+                      : updated
+                        ? gt`Codex on ${{ computer }} was updated.`
+                        : gt`Codex on ${{ computer }} needs setup.`
+                    : unused && status === "setup"
+                      ? gt`Setup hasn’t finished yet.`
+                      : reason(status)}
+                </p>
+                {command && (
+                  <>
+                    <p>{gt`Paste this command in a terminal on ${{ computer }}.`}</p>
+                    <WorkerCopy
+                      text={command}
+                      subject={computer}
+                      commandLabel={gt`Copy repair command`}
+                    />
+                  </>
+                )}
                 {unused && status === "setup" && setupModel && reissue && (
                   <Button
                     type="button"
@@ -1661,29 +1698,7 @@ function BuilderPicker({
               </div>
             );
           })}
-          {setupModel ? (
-            <details className="space-y-2">
-              <summary className="cursor-pointer text-info">{gt`Set up a builder`}</summary>
-              <p>{gt`Use a separate worker with native Codex installed. The computer receives the project files. Sign in there with a separate account.`}</p>
-              {!addressReady ? (
-                <p>{gt`Connect the other computer below first.`}</p>
-              ) : !canEnroll ? (
-                <p>{reason("project")}</p>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm-multiline"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={(event) => void enroll(event.currentTarget)}
-                >{gt`Add builder and copy command`}</Button>
-              )}
-            </details>
-          ) : (
-            !choices.some(
-              (c) => c.status === "membership" || c.status === "trust" || c.status === "model",
-            ) && <p>{reason("model")}</p>
-          )}
+          {setup}
         </>
       )}
     </section>

@@ -15988,10 +15988,10 @@
     ["computer"],
     ". Sprawdź konfigurację i potwierdź komputer w Połączenia → Pracownicy."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Czekamy na ",
     ["computer"],
-    ". Przywróć na tablicy odpowiedni model Codex z domyślnym wysiłkiem lub wybierz inny komputer w Połączenia → Pracownicy."
+    ". Projekt używa teraz innego modelu. Przywróć poprzedni na tablicy lub wybierz inny komputer w sekcji Połączenia → Workery."
   ],
   "8c7c6ef7f891dfd1": [
     "Usunięto ",

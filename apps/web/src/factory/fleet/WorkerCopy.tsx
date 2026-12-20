@@ -9,9 +9,17 @@ export function focusManualCopy(field: HTMLTextAreaElement | null) {
   field?.focus({ preventScroll: true });
 }
 
-export function WorkerCopy({ text, subject }: { text: string; subject?: string }) {
+export function WorkerCopy({
+  text,
+  subject,
+  commandLabel,
+}: {
+  text: string;
+  subject?: string;
+  commandLabel?: string;
+}) {
   const gt = useGT();
-  const label = gt`Copy command`;
+  const label = commandLabel ?? gt`Copy command`;
   const suffix = subject ? " · " + subject : "";
   const testId = "worker-list-command";
   const [failed, setFailed] = useState(false);
@@ -32,7 +40,7 @@ export function WorkerCopy({ text, subject }: { text: string; subject?: string }
           onFocus={(event) => event.currentTarget.select()}
           value={text}
         />
-      ) : (
+      ) : commandLabel ? null : (
         <code className="select-all break-all" data-testid={testId}>
           {Array.from(text.matchAll(/\S+|\s+/g), ({ 0: part, index }) =>
             /^--[a-z-]{1,30}$/.test(part) ? (

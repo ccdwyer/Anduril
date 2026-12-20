@@ -13863,10 +13863,10 @@
     ["computer"],
     ". Confira a configuração e confirme o computador em Conexões → Trabalhadores."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Aguardando ",
     ["computer"],
-    ". Restaure o modelo do Codex com esforço padrão no quadro ou escolha outro computador em Conexões → Trabalhadores."
+    ". Este projeto agora usa outro modelo. Volte ao anterior no quadro ou escolha outro computador em Conexões → Workers."
   ],
   "8c7c6ef7f891dfd1": [
     ["computer"],
@@ -23226,7 +23226,6 @@
   "812e5852a751af92": "Somente operadores e proprietários do projeto podem adicionar, rotular, pausar e remover workers.",
   "12111090bda243bf": "Máquinas prontas podem executar as verificações atribuídas. As compilações ocorrem no servidor até um administrador configurar uma máquina específica para este projeto.",
   "9ea508a9644eaa79": "Configurar máquina de compilação",
-  "c2b4fa686a1e3b53": "Adicione um trabalhador abaixo. Antes de executar o comando, escolha acima “Substituir comando não usado pela configuração de compilação”.",
   "525d89f6012d322a": "Configurações do worker",
   "27ec2bcbda055c8d": [
     "Apenas para o projeto ",
@@ -23290,7 +23289,7 @@
   "6d973999ba4d4b81": "Adicionar trabalhador e copiar comando",
   "d23f77e7db78ec75": "Copiar comando de configuração",
   "206e6f8357853972": "Selecione o comando e copie-o manualmente.",
-  "35029affd1124ff9": "Cole o comando em um terminal no outro computador. Siga as instruções de login do Codex e escolha o computador acima. Guarde o comando para atualizar o Codex.",
+  "8dc0c35ce7b2eb88": "Cole o comando no terminal do outro computador. Entre no Codex nele e escolha o computador acima.",
   "6cd12e70bd03d128": "Cole este comando em um terminal no computador do worker. Ele configura o worker e o mantém rodando em segundo plano, inclusive depois de reiniciar.",
   "f90a6f7c0636c5b1": "Esta página está aberta no próprio computador do servidor, então este comando executa o worker aqui, ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor e adicione o worker lá.",
   "da5591bbdc0f6d92": "Esta página está aberta no próprio computador do servidor, então este comando só funciona aqui e para antes de executar um worker ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor. Para executar o worker aqui mesmo assim, marque “Executar este worker no próprio computador do servidor” e adicione-o de novo.",
@@ -23309,14 +23308,15 @@
   "32706dbfaba6c67e": "Remover worker",
   "d2ad4911f28c2153": "O acesso termina imediatamente em todos os projetos. Os jobs em execução dele terminam imediatamente sem resultado, e as etapas de agente na fila que só ele podia executar são canceladas. Um worker em execução exclui a cópia temporária e a credencial salva. Se ele não estiver em execução, a credencial dele fica em ~/.anduril-workers nessa máquina até você executar uma vez o comando de reinicialização salvo dele ou excluir o arquivo. O repositório de origem permanece no disco.",
   "e2acb3767a54320f": "Ative o computador e reconecte o trabalhador.",
-  "2581b3335f998026": "Execute o comando de configuração novamente e entre no Codex neste computador.",
-  "e0f9f5c5944b0f16": "Execute o comando de configuração aqui. Adicione um trabalhador de compilação separado do de verificações.",
+  "f2439980a98af7e1": "Entre no Codex neste computador.",
+  "2f6512366f9fc064": "Este computador só faz verificações. Adicione-o também para compilações.",
   "40e2e92fc74d400f": "Separe as revisões. Adicione outro trabalhador para compilar.",
   "55acf9fdfd87fbf2": "Este projeto usa contas pessoais. Compile neste servidor.",
   "482f8682a2f768a5": "Adicione um trabalhador macOS ou Linux exclusivo para este projeto.",
   "dc476379ffe1b465": "Retome este trabalhador abaixo.",
   "762491f44dd46bc4": "Confirme o repositório do projeto no quadro.",
-  "7fb3ad0044ff28ec": "Escolha o modelo do Codex correspondente com esforço padrão no quadro.",
+  "e8dc66a50f965334": "Escolha o modelo do Codex correspondente no quadro.",
+  "c08417b1c9741e80": "O computador recebe os arquivos do projeto. Entre no Codex uma vez nesse computador.",
   "64ac3bd203d46f97": "Onde executar as compilações?",
   "696fd68faa5169e0": "O administrador do servidor fixou o local das compilações.",
   "319b44a1178df402": "As compilações na fila usam sua escolha ao iniciar. O trabalho já enviado permanece onde está.",
@@ -23333,8 +23333,13 @@
   "5318ad2cb51356c2": "Compilar neste servidor em vez disso",
   "f1caf9148de64369": ["Confirmar ", ["computer"]],
   "63ca171f6ed41eac": "Ainda não pode compilar",
+  "c8dcbd3677ffeadf": ["A sessão em ", ["computer"], " foi encerrada."],
+  "534e95d45074f248": ["O Codex foi atualizado em ", ["computer"], "."],
+  "a8373727cf89d96d": ["É preciso configurar o Codex em ", ["computer"], "."],
+  "85d4a61d41eb287b": "A configuração ainda não terminou.",
+  "a4ecdd7ba4768a31": ["Cole este comando no terminal de ", ["computer"], "."],
+  "19868558554c7521": "Copiar comando de reparo",
   "c1e3e6295b95c9ba": "Substituir comando não usado pela configuração de compilação",
-  "9bc2ebff9b4fb25b": "Use um trabalhador separado com o Codex nativo instalado. O computador receberá os arquivos do projeto. Entre com uma conta separada.",
   "b1432771612bf0cb": "Primeiro conecte o outro computador abaixo.",
   "3603a3df4e5d14e1": "Adicionar trabalhador de compilação e copiar comando",
   "4c4c727f8bad2288": "Verificando se há perguntas sem resposta…",

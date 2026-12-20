@@ -14894,10 +14894,10 @@
     ["computer"],
     ". Einrichtung unter Verbindungen → Worker prüfen und den Computer bestätigen."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Warten auf ",
     ["computer"],
-    ". Auf dem Board das passende Codex-Modell mit Standardaufwand wiederherstellen oder unter Verbindungen → Worker einen anderen Computer wählen."
+    ". Dieses Projekt nutzt jetzt ein anderes Modell. Wechsle auf dem Board zurück oder wähle unter Verbindungen → Worker einen anderen Computer."
   ],
   "8c7c6ef7f891dfd1": [
     ["computer"],

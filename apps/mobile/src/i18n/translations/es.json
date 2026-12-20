@@ -14873,10 +14873,10 @@
     ["computer"],
     ". Revisa la configuración y confirma el equipo en Conexiones → Trabajadores."
   ],
-  "8e2f4c9c539edadb": [
+  "bf0f89baaaab7488": [
     "Esperando a ",
     ["computer"],
-    ". Restaura su modelo de Codex con el esfuerzo predeterminado en el tablero o elige otro equipo en Conexiones → Trabajadores."
+    ". Este proyecto ahora usa otro modelo. Vuelve al anterior en el tablero o elige otro equipo en Conexiones → Workers."
   ],
   "8c7c6ef7f891dfd1": [
     "Se eliminó ",

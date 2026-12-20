@@ -425,7 +425,7 @@ it("says what holds a waiting build instead of pointing at the intake worker", a
   for (const [reason, action] of [
     ["away", "reconnect"],
     ["setup", "confirm"],
-    ["model", "default effort"],
+    ["model", "different model"],
     ["removed", "was removed"],
   ]) {
     state.operations = [{ ...pending, waitingForBuilder: { name: "Workshop", reason } }];

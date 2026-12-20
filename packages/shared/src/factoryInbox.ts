@@ -520,7 +520,7 @@ export function buildNoticeText(
         case "setup":
           return gt`Waiting for ${{ computer }}. Check setup and confirm the computer in Connections → Workers.`;
         case "model":
-          return gt`Waiting for ${{ computer }}. Restore its Codex model with default effort on the Board or choose another computer in Connections → Workers.`;
+          return gt`Waiting for ${{ computer }}. This project now uses a different model. Change it back on the Board, or choose another computer in Connections → Workers.`;
         case "removed":
           return gt`${{ computer }} was removed. Builds wait until you choose a computer in Connections → Workers.`;
       }

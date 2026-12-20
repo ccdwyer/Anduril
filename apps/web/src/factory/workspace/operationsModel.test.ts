@@ -201,7 +201,7 @@ describe("Factory ticket classification", () => {
     for (const [reason, hint] of [
       ["away", "reconnect"],
       ["setup", "confirm"],
-      ["model", "default effort"],
+      ["model", "different model"],
       ["removed", "was removed"],
     ] as const) {
       const text = statusText(
