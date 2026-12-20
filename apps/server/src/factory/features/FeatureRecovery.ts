@@ -5,6 +5,8 @@ import { readManualApproval } from "../intake/manual/ManualPmPushPlugin.ts";
 import {
   WorkflowDefId,
   type ProjectId,
+  type FactoryAttemptId,
+  type FactoryFeatureProgress,
   FactoryIntakeError,
   type FactoryIntakeRestartWorkItemInput,
 } from "@t3tools/contracts";
@@ -165,4 +167,76 @@ export const requestRebuild = Effect.fn("FeatureRecovery.requestRebuild")(functi
     yield* sql`UPDATE factory_intake_outbox SET status='pending',attempts=0,claimed_at_ms=NULL,dispatched_run_id=NULL,last_error=NULL,idempotency_key=${key},updated_at_ms=${now} WHERE work_item_id=${workItemId} AND idempotency_key=${row.key}`;
     yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL,idempotency_key=${key},updated_at_ms=${now} WHERE work_item_id=${workItemId} AND idempotency_key=${row.key}`;
   }
+});
+
+// While another pass owns the scheduler lease its snapshot has no waiting map,
+// and the starter need not have returned the child's run id yet. Read live evidence
+// without changing the scheduler's start receipt or granting permission to retry.
+export const liveFeatureProgress = Effect.fn("FeatureRecovery.liveFeatureProgress")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  parent: string,
+  feature: FactoryFeatureProgress,
+) {
+  if (!feature.tickets.some((t) => t.state === "unknown" || t.state === "building")) return feature;
+  const rows = yield* sql<{
+    ticket: string;
+    revision: number;
+    request: string;
+    attempt: FactoryAttemptId | null;
+    dependency: string | null;
+    stopped: number;
+  }>`
+    WITH RECURSIVE children AS (
+      SELECT * FROM factory_feature_children WHERE feature_id=${feature.id}
+        AND project_id=${projectId} AND parent_request_id=${parent}
+        AND status IN ('planned','dispatched')
+    ), chain(child,thread,run,dispatch,continued) AS (
+      SELECT t.child_key,d.thread_id,d.turn_id,d.status,0 FROM children t
+      JOIN factory_workflow_starter_runs s ON s.idempotency_key=t.child_key
+        AND s.project_id=t.project_id AND s.workflow_name=t.workflow_name
+      JOIN factory_execution_correlations c ON c.outer_run_id=s.run_id
+        AND c.project_id=t.project_id AND c.request_id=t.request_id AND c.status='running'
+      JOIN factory_dispatch_outbox d ON d.correlation_id=c.correlation_id
+        AND d.project_id=c.project_id AND d.request_id=c.request_id
+      WHERE t.start_attempted=1 AND d.status IN ('dispatched','interrupted') AND d.input_digest IS NOT NULL
+        AND d.turn_id IS NOT NULL AND (t.run_id IS NULL OR t.run_id=s.run_id)
+        AND (d.status='dispatched' OR NOT EXISTS (SELECT 1 FROM factory_dispatch_outbox newer
+          WHERE newer.correlation_id=d.correlation_id AND newer.created_at_ms>d.created_at_ms))
+      UNION
+      SELECT chain.child,chain.thread,r.run_id,chain.dispatch,1 FROM chain
+      JOIN orchestration_v2_projection_runs r ON r.thread_id=chain.thread
+        AND r.payload_json->>'restartContinuationOfRunId'=chain.run
+        AND r.payload_json->>'userMessageId'='message:restart-continuation:' || chain.run
+    )
+    SELECT t.ticket_id AS ticket,t.revision,t.request_id AS request,CASE WHEN a.active=1 THEN a.attempt_id END AS attempt,NULL AS dependency,
+      chain.dispatch='interrupted' AS stopped
+    FROM chain JOIN children t ON t.child_key=chain.child
+    JOIN orchestration_v2_projection_runs r ON r.run_id=chain.run AND r.thread_id=chain.thread
+    JOIN factory_attempts a ON a.request_id=t.request_id AND a.run_id=r.run_id
+    WHERE chain.continued=1 AND (
+      (chain.dispatch='dispatched' AND r.status='running' AND a.active=1) OR
+      (chain.dispatch='interrupted' AND r.status='interrupted' AND a.active=0))
+    UNION ALL
+    SELECT t.ticket_id,t.revision,t.request_id,NULL,dep.value,0 FROM children t,json_each(t.depends_on_json) dep
+    WHERE t.status='planned' AND t.start_attempted=0 AND t.last_error IS NULL
+  `;
+  const tickets = feature.tickets.map((ticket) => {
+    if (ticket.state !== "unknown" && ticket.state !== "building") return ticket;
+    const matches = rows.filter(
+      (r) =>
+        r.ticket === ticket.id && r.revision === ticket.revision && r.request === ticket.requestId,
+    );
+    const attempt = matches.find((r) => r.attempt)?.attempt;
+    if (attempt) return { ...ticket, state: "building" as const, restartAttemptId: attempt };
+    if (matches.some((r) => r.stopped))
+      return { ...ticket, state: "failed" as const, restartStopped: true as const, rebuilds: [] };
+    const waitingFor = matches.flatMap(({ dependency }) =>
+      dependency && feature.tickets.some((t) => t.id === dependency && t.state !== "verified")
+        ? [dependency]
+        : [],
+    );
+    return waitingFor.length ? { ...ticket, state: "waiting" as const, waitingFor } : ticket;
+  });
+  return { ...feature, tickets };
 });

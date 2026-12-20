@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
-import { featureParentRecovery } from "../../features/FeatureRecovery.ts";
+import { featureParentRecovery, liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import {
   deliveredOrOpenForRequest,
   stepsLeftAfterPr,
@@ -125,7 +125,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     SELECT name FROM sqlite_schema WHERE type='table'
       AND name IN ('factory_requests','factory_collab_shared','factory_project_memberships',
         'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
-        'factory_feature_runs','factory_restore_recovery_state','factory_fleet_leases')
+        'factory_feature_runs','orchestration_v2_projection_runs','factory_restore_recovery_state','factory_fleet_leases')
   `.pipe(Effect.mapError(storeError));
   const previousLease = tables.some((row) => row.name === "factory_fleet_leases")
     ? sql`EXISTS (SELECT 1 FROM factory_fleet_leases l WHERE l.request_id=c.request_id
@@ -606,6 +606,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         op.intake = "claimed";
         op.startError = null;
         if (!op.run || op.run === "pending") op.runId = null;
+      }
+      if (
+        op.feature &&
+        op.requestId &&
+        op.intake === "claimed" &&
+        tables.some((t) => t.name === "orchestration_v2_projection_runs")
+      ) {
+        op.feature = yield* liveFeatureProgress(sql, op.projectId, op.requestId, op.feature).pipe(
+          Effect.mapError(storeError),
+        );
+        if (op.feature.tickets.some((t) => t.restartAttemptId)) op.resuming = true;
       }
       const parent =
         op.feature && op.intake === "failed" && !op.dispatchHold && !op.budgetHold

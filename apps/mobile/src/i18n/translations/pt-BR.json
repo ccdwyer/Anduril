@@ -14834,6 +14834,7 @@
   "216b24e83cc77bef": "Pausado neste servidor",
   "7fda674c9a1e2b1f": "Um proprietário ou operador do projeto pode escolher Retomar em Conexões → Workers → Este servidor. Os builds na fila então começam sozinhos. Você não precisa enviar de novo.",
   "6a54a7d0c8388dbc": ["Aguardando ", ["step"], " terminar de editar os mesmos arquivos."],
+  "e38f1607583f8d42": "A compilação foi retomada após a interrupção. Pode haver cobranças.",
   "ee193f262887e88d": "Peça ao proprietário do projeto para revisar os gastos da solicitação e o limite de orçamento antes de retomar.",
   "98a57ad0ab1a7f35": "Início não confirmado. Atualize o quadro antes de tentar novamente.",
   "b495cf90e046d103": [

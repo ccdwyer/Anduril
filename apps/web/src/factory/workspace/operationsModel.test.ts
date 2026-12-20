@@ -388,3 +388,29 @@ describe("Factory ticket classification", () => {
     expect(sourceLink("https://example.org/item")?.host).toBe("example.org");
   });
 });
+
+it("names the restarted ticket and warns about charges on the board and in the inbox", async () => {
+  const gt = await getGT();
+  const resumed = ticket({
+    intake: "claimed",
+    runId: null,
+    run: "pending",
+    verification: null,
+    pendingApprovals: 0,
+    resuming: true,
+    feature: {
+      id: "feature",
+      generation: 1,
+      notice: null,
+      tickets: [
+        { id: "A", title: "Checkout", state: "building", restartAttemptId: "attempt" },
+        { id: "B", title: "Total", state: "waiting", waitingFor: ["A"] },
+      ],
+    },
+  });
+  expect(resumed.lane).toBe("active");
+  expect(statusText(resumed, gt)).toBe(
+    "Checkout · Building again after the interruption. This may incur charges.",
+  );
+  expect(runProgress(resumed, gt)).toBe(statusText(resumed, gt));
+});
