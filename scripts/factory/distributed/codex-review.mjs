@@ -35,10 +35,23 @@ export async function supervisedTool({ file, args, cwd, env, signal, input, limi
   let stopped = false;
   let total = 0;
   const chunks = [];
+  // A tool can stop or kill its supervisor while retaining the pipes. Reap
+  // the group we just started on exit, before waiting for those pipes to close.
+  let reaped = false;
+  const killGroup = () => {
+    if (reaped || !leader.pid) return;
+    reaped = true;
+    try {
+      process.kill(-leader.pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") leader.kill("SIGKILL");
+    }
+  };
   const stop = () => {
     stopped = true;
-    if (leader.connected && !leader.killed) leader.kill();
+    killGroup();
   };
+  leader.once("exit", killGroup);
   const closed = new Promise((resolve) => leader.once("close", resolve));
   leader.once("error", stop);
   leader.once("message", (value) => {
@@ -68,7 +81,7 @@ export async function supervisedTool({ file, args, cwd, env, signal, input, limi
     if (stopped || !Number.isInteger(code)) throw new Error("Tool interrupted");
     return { code, stdout: Buffer.concat(chunks) };
   } finally {
-    stop();
+    killGroup();
     await closed;
     signal.removeEventListener("abort", stop);
   }

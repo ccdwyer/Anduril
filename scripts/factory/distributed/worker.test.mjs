@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   checkRouteSettings,
   configuration,
+  groupGuard,
   once,
   refuseRoot,
   requireGit,
@@ -134,7 +135,8 @@ async function coordinator(t, fixture, renew, finish) {
     } else if (operation === "snapshot" && fixture.snapshotFaults?.length) {
       const fault = fixture.snapshotFaults[0];
       if (fault !== "always") fixture.snapshotFaults.shift();
-      if (fault === "reset") {
+      if (fault === "startup") res.writeHead(503, { "Retry-After": "3" }).end();
+      else if (fault === "reset") {
         res.write(JSON.stringify({ pack: fixture.pack }).slice(0, 64));
         res.destroy();
       } else if (fault === "missing")
@@ -990,6 +992,64 @@ it("keeps the setup code and says what is missing when the server has no check f
   expect(setups).toEqual(["checks", "checks", "checks"]);
 });
 
+it.runIf(NodePath.sep === "/")(
+  "ignores stale or damaged group markers without signalling unrelated processes",
+  async (t) => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-markers-"));
+    vi.stubEnv("HOME", home);
+    t.onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await NodeFSP.rm(home, { force: true, recursive: true });
+    });
+    const directory = NodePath.join(home, ".anduril-workers");
+    const guard = await groupGuard({ base: "fixture" });
+    const unrelated = NodeChildProcess.spawn("/bin/sleep", ["30"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    const exit = new Promise((resolve) => unrelated.once("exit", resolve));
+    try {
+      guard.record(unrelated.pid);
+      const [name] = await NodeFSP.readdir(directory);
+      const [prefix, pid, boot, start] = name
+        .match(/^(.*-)(\d+)-([a-f0-9]+)-([a-f0-9]+)$/)
+        .slice(1);
+      await NodeFSP.unlink(NodePath.join(directory, name));
+      const other = "f".repeat(24);
+      for (const marker of [
+        pid + "-" + other + "-" + start,
+        pid + "-" + boot + "-" + other,
+        "malformed",
+        pid,
+      ]) {
+        await NodeFSP.writeFile(NodePath.join(directory, prefix + marker), "bad", { mode: 0 });
+      }
+      await guard.drain(AbortSignal.timeout(3000));
+      expect(await NodeFSP.readdir(directory)).toEqual([]);
+      expect(unrelated.exitCode).toBeNull();
+      expect(unrelated.signalCode).toBeNull();
+      const probe = vi.spyOn(process, "kill").mockImplementation((id, signal) => {
+        expect([id, signal]).toEqual([-Number(pid), 0]);
+        throw Object.assign(new Error("other user"), { code: "EPERM" });
+      });
+      try {
+        await NodeFSP.writeFile(
+          NodePath.join(directory, prefix + pid + "-" + boot + "-" + other),
+          "",
+        );
+        await guard.drain(AbortSignal.timeout(3000));
+        expect(probe).toHaveBeenCalledOnce();
+        expect(await NodeFSP.readdir(directory)).toEqual([]);
+      } finally {
+        probe.mockRestore();
+      }
+    } finally {
+      unrelated.kill();
+      await exit;
+    }
+  },
+);
+
 it.runIf(NodePath.sep === "/").for(["check", "review.codex"])(
   "stops %s and its descendant when the worker is killed",
   async (actionId, t) => {
@@ -1410,7 +1470,9 @@ describe.skipIf(NodePath.sep !== "/")("POSIX trusted worker", () => {
     const { config, calls } = await coordinator(t, f, (res) =>
       res.writeHead(503, { "Retry-After": "1" }).end(),
     );
-    await expect(once(config, signal())).rejects.toThrow(/lease expired/);
+    await expect(once(config, signal())).rejects.toThrow(
+      /lease for job job ended before the worker could confirm a result/,
+    );
     expect(calls.map((c) => c.operation)).toEqual(["pull", "renew"]);
   });
   it.for([401, 409])(
@@ -1506,7 +1568,7 @@ describe.skipIf(NodePath.sep !== "/")("POSIX trusted worker", () => {
     );
     expect(await NodeFSP.readFile(f.marker + ".runs", "utf8")).toBe("x");
   });
-  it("says the result was not delivered when the lease lapses during a finish outage", async (t) => {
+  it("reports an unconfirmed result when the lease lapses during a finish outage", async (t) => {
     const f = await fixture(t, "printf success");
     const { calls, config } = await coordinator(
       t,
@@ -1514,7 +1576,9 @@ describe.skipIf(NodePath.sep !== "/")("POSIX trusted worker", () => {
       (res) => res.end(JSON.stringify({ leaseUntilMs: 102000, leaseDurationMs: 2000 })),
       (res) => res.destroy(),
     );
-    await expect(once(config, signal())).rejects.toThrow(/before its lease expired/);
+    await expect(once(config, signal())).rejects.toThrow(
+      /lease for job job ended before the worker could confirm a result/,
+    );
     expect(calls.filter((c) => c.operation === "finish").length).toBeGreaterThanOrEqual(3);
     expect(await NodeFSP.readFile(f.marker + ".runs", "utf8")).toBe("x");
   });
@@ -1921,6 +1985,21 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     await pinnedSnapshot(f);
     f.snapshotFaults = ["missing"];
     await expectAbandoned(t, f, "snapshot_missing");
+  });
+  it("keeps a snapshot retry when the heartbeat renews during Retry-After", async (t) => {
+    const f = await builder(t, "echo changed > file", "coordinator");
+    await pinnedSnapshot(f);
+    f.snapshotFaults = ["startup"];
+    const { config, calls } = await coordinator(t, f, (res) =>
+      res.end(JSON.stringify({ leaseUntilMs: 102500, leaseDurationMs: 2500 })),
+    );
+    expect(await once(config, signal())).toBe(true);
+    const operations = calls.map((c) => c.operation);
+    expect(operations.filter((op) => op === "snapshot")).toHaveLength(2);
+    expect(
+      operations.slice(operations.indexOf("snapshot") + 1, operations.lastIndexOf("snapshot")),
+    ).toContain("renew");
+    expect(calls.at(-1)).toMatchObject({ operation: "finish", body: { receipt: { ok: true } } });
   });
   it("keeps fetching an interrupted snapshot while the lease holds instead of failing the check", async (t) => {
     const f = await builder(t, "echo changed > file", "coordinator");

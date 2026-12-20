@@ -319,15 +319,17 @@ async function deliver(config, operation, body, signal, remaining = () => Infini
       const backoff = patient ? delays[Math.min(attempt, delays.length - 1)] : delays[attempt];
       if (!(error instanceof TransientDeliveryError) || backoff === undefined) throw error;
       const delay = Math.max(backoff, error.retryAfterMs);
-      const left = remaining();
+      // Only snapshot transfers have a concurrent heartbeat. Its expiry signal
+      // follows renewals, so keep the full server delay across a lease change.
+      const wait = operation === "snapshot" ? delay : Math.min(delay, remaining());
       if (!reportedDelay && error.retryAfterMs > 0) {
         reportedDelay = true;
         console.error(
           "The coordinator is temporarily unavailable. The worker will keep trying until the lease expires.",
         );
       }
-      await NodeTimersPromises.setTimeout(Math.min(delay, left), undefined, { signal });
-      if (left <= delay) throw new LeaseExpired();
+      await NodeTimersPromises.setTimeout(wait, undefined, { signal });
+      if (wait < delay || remaining() <= 0) throw new LeaseExpired();
     }
   }
 }
@@ -814,9 +816,9 @@ export async function once(config, signal, onCheckIn) {
     const cause = lost.signal.reason ?? error;
     if (cause instanceof LeaseExpired)
       throw new Unavailable(
-        "The result of job " +
+        "The lease for job " +
           job.jobId +
-          " could not be delivered before its lease expired. Check the job status on the coordinator.",
+          " ended before the worker could confirm a result. Check the job on the coordinator.",
       );
     throw cause;
   } finally {
@@ -1838,38 +1840,87 @@ export async function checkRouteSettings(config, signal) {
   }
 }
 
-// Publish the group before authorizing launch. A replacement only probes for
-// existence, never sends a destructive signal to a potentially recycled ID.
-async function groupGuard(config) {
+function bootIdentity() {
+  const id =
+    platform === "linux"
+      ? NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8")
+      : NodeChildProcess.execFileSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], {
+          encoding: "utf8",
+          timeout: 2000,
+          env: { LC_ALL: "C" },
+        });
+  requireValid(id.trim().length > 0);
+  return hash(id.trim()).slice(0, 24);
+}
+
+function leaderIdentity(pid) {
+  if (platform === "linux") {
+    // The command field can itself contain spaces and closing parentheses.
+    const stat = NodeFS.readFileSync("/proc/" + pid + "/stat", "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    requireValid(/^\d+$/.test(start));
+    return hash(start).slice(0, 24);
+  }
+  const start = NodeChildProcess.execFileSync(
+    "/bin/ps",
+    ["-p", String(pid), "-o", "uid=,lstart="],
+    {
+      encoding: "utf8",
+      timeout: 2000,
+      env: { LC_ALL: "C", TZ: "UTC" },
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  ).trim();
+  requireValid(start.length > 0);
+  return hash(start).slice(0, 24);
+}
+
+function groupMayRemain(pid, identity) {
+  try {
+    process.kill(-pid, 0);
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    // macOS can report EPERM briefly even for our own exiting group.
+    if (error.code !== "EPERM") throw error;
+  }
+  try {
+    return leaderIdentity(pid) === identity;
+  } catch {
+    // A group can outlive its leader. In the same boot, wait for the last member.
+    return true;
+  }
+}
+
+// Publish the identity atomically in the filename before authorizing launch.
+// A replacement only probes the group. It never signals a saved ID.
+export async function groupGuard(config) {
   const directory = await workerDirectory();
   const prefix = ".anduril-group-" + hash(config.base).slice(0, 24) + "-";
+  const boot = bootIdentity();
   return {
     module: NodePath.join(NodePath.dirname(workerScript), "codex-review.mjs"),
     record(pid) {
-      NodeFS.writeFileSync(NodePath.join(directory, prefix + pid), "", { flag: "wx", mode: 0o600 });
+      const name = prefix + pid + "-" + boot + "-" + leaderIdentity(pid);
+      NodeFS.writeFileSync(NodePath.join(directory, name), "", { flag: "wx", mode: 0o600 });
     },
     async drain(signal) {
       for (const name of await NodeFSP.readdir(directory)) {
         if (!name.startsWith(prefix)) continue;
-        const pid = Number(name.slice(prefix.length));
-        requireValid(Number.isSafeInteger(pid) && pid > 1);
-        let warned = false;
-        for (;;) {
-          signal.throwIfAborted();
-          try {
-            process.kill(-pid, 0);
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-            await NodeFSP.rm(NodePath.join(directory, name), { force: true });
-            break;
+        const match = /^(\d{1,10})-([a-f0-9]{24})-([a-f0-9]{24})$/.exec(name.slice(prefix.length));
+        const pid = Number(match?.[1]);
+        if (pid > 1 && pid <= 2147483647 && match[2] === boot) {
+          let warned = false;
+          while (groupMayRemain(pid, match[3])) {
+            signal.throwIfAborted();
+            if (!warned)
+              console.error(
+                "Waiting for the previous worker’s processes to stop before requesting work.",
+              );
+            warned = true;
+            await NodeTimersPromises.setTimeout(100, undefined, { signal });
           }
-          if (!warned)
-            console.error(
-              "Waiting for the previous worker’s processes to stop before requesting work.",
-            );
-          warned = true;
-          await NodeTimersPromises.setTimeout(100, undefined, { signal });
         }
+        await NodeFSP.unlink(NodePath.join(directory, name)).catch(() => {});
       }
     },
   };
@@ -1934,8 +1985,6 @@ async function main() {
   } catch (error) {
     if (error instanceof Revoked) return retireWorker(config);
     if (!controller.signal.aborted) throw error;
-  } finally {
-    if (!controller.signal.aborted) await config.guard?.drain(controller.signal);
   }
 }
 
