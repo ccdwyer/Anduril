@@ -42,6 +42,7 @@ import {
   SheetTitle,
 } from "../../components/ui/sheet";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
 import { BugKindChoice, bugTicketLabel } from "../intake/BugKindChoice";
@@ -58,6 +59,7 @@ import {
   deliveryStop,
   needsVerifyAgain,
   reverifyGuidance,
+  reopenGuidance,
   runProgress,
   failedRunNextStep,
   startFailureNextStep,
@@ -290,7 +292,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
     case "briefChanged":
       return gt`The brief changed. Review it before starting a new submission.`;
     case "settled":
-      return gt`A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.`;
+      return reopenGuidance(ticket.operation, gt);
     case "unknown":
       return gt`Refresh the board. If status stays unavailable, give the ticket ID to a project operator.`;
     case "approval":
@@ -813,11 +815,17 @@ function ProjectBoard({
   }
   const [selected, setSelected] = useState<string | null>(null);
   const [limit, setLimit] = useState(200);
+  const history = inbox && focus !== "attention";
+  const historySearch = useDebouncedValue(history ? search.trim() : "", 250);
   const query = useEnvironmentQuery(
     boardQuery({
       environmentId,
       input: {
-        ...(inbox && actorId ? { inboxActorId: actorId } : { projectId }),
+        ...(inbox && actorId
+          ? history
+            ? { historyActorId: actorId, ...(historySearch ? { historySearch } : {}) }
+            : { inboxActorId: actorId }
+          : { projectId }),
         includeOperations: true,
         limit: PositiveInt.make(limit + 1),
       },
@@ -1207,6 +1215,9 @@ function ProjectBoard({
           >
             <span role="status">{gt`Showing ${{ shown: visible.length }} of ${{ loaded: page.length }} loaded tickets`}</span>
             {inbox && <span>{gt`Oldest first`}</span>}
+            {tickets.length > limit && (
+              <span>{gt`Counts and spend cover loaded tickets only.`}</span>
+            )}
             {spend !== null ? (
               <span>
                 {spend.incomplete
@@ -1277,7 +1288,7 @@ function ProjectBoard({
               {page.length === 0 ? (
                 <>
                   <p className="font-medium">
-                    {inbox
+                    {inbox && !history
                       ? gt`No open tickets in projects you can read.`
                       : quiet
                         ? gt`No requests yet`

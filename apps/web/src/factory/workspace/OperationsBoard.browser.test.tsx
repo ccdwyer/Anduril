@@ -45,6 +45,7 @@ const state = vi.hoisted(() => ({
     requester?: string;
     controlHold?: "drain" | "freeze";
     workerPaused?: true;
+    reopenQueuesBuild?: boolean;
     stepsLeftAfterPr?: "review" | "merged";
     deferral?: { untilMs: number | null };
     settlementRevision: number | null;
@@ -1177,10 +1178,15 @@ describe("Factory operations board", () => {
       state.queued = { intake: "settled", settlementRevision: null };
       await screen.rerender(view());
       expect(ticket.getByRole("button", { name: /Settle build|Reopen build/ }).query()).toBeNull();
-      state.queued = { intake: "settled", settlementRevision: 3 };
+      state.queued = { intake: "settled", settlementRevision: 3, reopenQueuesBuild: true };
       await screen.rerender(view());
       await expect.element(ticket.getByRole("button", { name: "Reopen build" })).toBeEnabled();
       expect(ticket.element().textContent).not.toContain("Settling stops this build");
+      expect(ticket.element().textContent).toContain("may incur charges");
+      state.queued = { intake: "settled", settlementRevision: 3, reopenQueuesBuild: false };
+      await screen.rerender(view());
+      expect(ticket.element().textContent).toContain("without starting another build");
+      expect(ticket.element().textContent).not.toContain("may incur charges");
       // Settled past its pull request: reopen says it will not run the later steps, in words
       // true for an open pull request and for a merged one.
       state.queued = { intake: "settled", settlementRevision: 3, stepsLeftAfterPr: "review" };
@@ -2157,6 +2163,8 @@ describe("Factory operations board", () => {
       .element(screen.getByText("No open tickets in projects you can read."))
       .toBeVisible();
     expect(screen.container.textContent).not.toContain("No tickets yet");
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    await expect.element(screen.getByText("No tickets yet")).toBeVisible();
   });
 
   it("finds the oldest blocked ticket across projects, opens its own run and resets on account change", async () => {
@@ -2191,6 +2199,11 @@ describe("Factory operations board", () => {
       environmentId: env,
       input: { inboxActorId: "operator", includeOperations: true, limit: 201 },
     });
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    expect(state.query).toHaveBeenLastCalledWith({
+      environmentId: env,
+      input: { historyActorId: "operator", includeOperations: true, limit: 201 },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Blocked 2" }));
     const rows = screen.container.querySelectorAll('[data-testid^="board-item-"]');
     expect(rows[0]?.textContent).toContain("other-project");
@@ -2202,6 +2215,17 @@ describe("Factory operations board", () => {
     expect(rows[0]?.textContent).toContain("2d ago");
     expect(rows[1]?.textContent).toContain("35m ago");
     await userEvent.fill(screen.getByRole("searchbox"), "Morgan");
+    await vi.waitFor(() =>
+      expect(state.query).toHaveBeenCalledWith({
+        environmentId: env,
+        input: {
+          historyActorId: "operator",
+          historySearch: "Morgan",
+          includeOperations: true,
+          limit: 201,
+        },
+      }),
+    );
     await expect.element(screen.getByTestId("board-item-blocked")).not.toBeInTheDocument();
     await userEvent.click(screen.getByTestId("board-item-private"));
     await expect.element(page.getByTestId("board-ticket").getByText("Morgan Lee")).toBeVisible();

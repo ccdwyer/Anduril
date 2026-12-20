@@ -387,8 +387,8 @@ function WebVerifierSetup({
         )}
       </div>
     );
-  if (setup.browserReady === false || setup.webToolProblem)
-    return (
+  const problem =
+    setup.browserReady === false || setup.webToolProblem ? (
       <div className="space-y-1">
         {setup.webToolProblem ? (
           <WebToolProblem tool={setup.webToolProblem} />
@@ -405,30 +405,36 @@ function WebVerifierSetup({
           gt`Ask the project owner to install the browser in Computer setup.`
         )}
       </div>
-    );
-  if (setup.webBuild !== "missing") {
+    ) : null;
+  if (owner && setup.webBindingUpdatedAtMs !== undefined) {
+    if (setup.webBuild === "configured")
+      return (
+        <>
+          {problem}
+          <WebVerifierSettings environmentId={environmentId} setup={setup} refresh={refresh} />
+        </>
+      );
     if (
-      owner &&
-      setup.webBindingUpdatedAtMs !== undefined &&
-      (setup.webBuild === "disabled" || setup.webBuild === "review" || setup.webBuild === "invalid")
+      setup.webBuild === "disabled" ||
+      setup.webBuild === "review" ||
+      setup.webBuild === "invalid"
     )
       return (
-        <WebVerifierRepair
-          key={setup.webBindingUpdatedAtMs}
-          environmentId={environmentId}
-          setup={setup}
-          refresh={refresh}
-        />
+        <>
+          {problem}
+          <WebVerifierRepair
+            key={setup.webBindingUpdatedAtMs}
+            environmentId={environmentId}
+            setup={setup}
+            refresh={refresh}
+          />
+        </>
       );
+  }
+  if (problem) return problem;
+  if (setup.webBuild !== "missing") {
     if (setup.webBuild === "configured")
-      return owner && setup.webBindingUpdatedAtMs !== undefined ? (
-        <WebVerifierSettings
-          key={setup.webBindingUpdatedAtMs}
-          environmentId={environmentId}
-          setup={setup}
-          refresh={refresh}
-        />
-      ) : (
+      return (
         <>
           {gt`Configured`} {gt`Only a project owner can change the browser check settings.`}
         </>
@@ -761,6 +767,18 @@ function ProjectSetup({
             ) : (
               configured
             )}
+            {owner &&
+              canSaveConnection &&
+              serverHold &&
+              setup.mobileVerifierBindings?.includes(platform) && (
+                <MobileVerifierSettings
+                  environmentId={environmentId}
+                  projectId={setup.projectId}
+                  platform={platform}
+                  hold={hold}
+                  refresh={refresh}
+                />
+              )}
             {hold === "server" && !command && (
               <code>
                 {(setup.webVerifierDisabledBy === "all" ||

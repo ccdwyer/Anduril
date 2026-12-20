@@ -24,6 +24,10 @@ interface Item {
   readonly briefChanged: number;
 }
 
+export const deliveredOrOpenForRequest = (sql: SqlClient.SqlClient) =>
+  sql`(SELECT c.pr_number IS NOT NULL OR (c.status='merged' AND c.local_delivery IS NOT NULL) FROM factory_execution_correlations c
+        WHERE c.project_id=w.project_id AND c.request_id=w.request_id)`;
+
 /** The deferral a settle ended, kept on the settle's own record. */
 const EndedDeferral = Schema.Struct({
   untilMs: Schema.NullOr(Schema.Number),
@@ -94,10 +98,7 @@ export const changeQueuedBuild = Effect.fn("QueuedBuildSettlement.change")(funct
   if (cmd.action === "reopen" && !(yield* isProjectRoot(sql, r, p))) return 409;
   const [correlations] = yield* sql`SELECT 1 FROM sqlite_schema
     WHERE type='table' AND name='factory_execution_correlations'`;
-  const deliveredOrOpen = correlations
-    ? sql`(SELECT c.pr_number IS NOT NULL OR (c.status='merged' AND c.local_delivery IS NOT NULL) FROM factory_execution_correlations c
-        WHERE c.project_id=w.project_id AND c.request_id=w.request_id)`
-    : sql`NULL`;
+  const deliveredOrOpen = correlations ? deliveredOrOpenForRequest(sql) : sql`NULL`;
   const [item] = yield* sql<Item>`
     SELECT o.outbox_id AS "outboxId", o.status, o.attempts, o.dispatched_run_id AS "dispatchedRunId",
       o.idempotency_key AS key, w.workflow_run_id AS "workflowRunId",

@@ -261,21 +261,29 @@ const make = Effect.gen(function* () {
           : yield* requireProjectAccess(session, input.projectId, "read_request");
 
       const inbox = input.inboxActorId !== undefined;
+      const history = input.historyActorId !== undefined;
       if (
         (input.controlsFor !== undefined &&
           (!input.includeOperations ||
             !input.projectId ||
             input.controlsFor !== principal?.actorId)) ||
+        (history &&
+          (inbox ||
+            !input.includeOperations ||
+            input.projectId ||
+            input.historyActorId !== principal?.actorId)) ||
+        (input.historySearch !== undefined && !history) ||
         (inbox &&
           (!input.includeOperations ||
             input.projectId ||
             input.inboxActorId !== principal?.actorId)) ||
         (input.includeOperations &&
-          ((!input.projectId && !inbox) || !principal || Option.isNone(sql)))
+          ((!input.projectId && !inbox && !history) || !principal || Option.isNone(sql)))
       ) {
         return yield* new FactoryIntakeError({
           reason: "not_permitted",
-          message: "An authenticated project or inbox scope is required to view operations.",
+          message:
+            "An authenticated project, history or inbox scope is required to view operations.",
         });
       }
 
@@ -289,12 +297,17 @@ const make = Effect.gen(function* () {
         .listWorkItems({
           oldestFirst: inbox,
           openOnly: inbox,
+          ...(input.historySearch ? { historySearch: input.historySearch } : {}),
           ...(firstRequestIds.length ? { firstRequestIds } : {}),
           ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
           ...(input.source === undefined ? {} : { source: input.source }),
           ...(input.severity === undefined ? {} : { severity: input.severity }),
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(history
+            ? { limit: input.limit ?? 201 }
+            : input.limit === undefined
+              ? {}
+              : { limit: input.limit }),
         })
         .pipe(Effect.mapError(mapStoreError));
 

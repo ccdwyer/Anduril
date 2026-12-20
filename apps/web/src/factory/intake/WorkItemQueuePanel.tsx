@@ -153,6 +153,14 @@ export function chatProgress(
     : runProgress(ticket, gt, name);
 }
 
+export function reopenGuidance(operation: Ticket["operation"], gt: Translate) {
+  if (operation?.reopenQueuesBuild === false)
+    return gt`A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.`;
+  if (operation?.reopenQueuesBuild === true)
+    return gt`A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.`;
+  return gt`A project owner can reopen this build. Check whether it will run again before reopening.`;
+}
+
 export function reverifyGuidance(operation: Ticket["operation"] | undefined, gt: Translate) {
   switch (operation?.reverify) {
     case "proof_lost":
@@ -387,8 +395,7 @@ export function admissionGuidance(
     case "settled":
       return (
         <>
-          {gt`Build settled`} ·{" "}
-          {gt`A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.`}
+          {gt`Build settled`} · {reopenGuidance(operation, gt)}
         </>
       );
     case "quarantined":

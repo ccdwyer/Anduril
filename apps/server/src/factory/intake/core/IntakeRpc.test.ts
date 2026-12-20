@@ -581,6 +581,17 @@ describe("C2-3 IntakeRpc", () => {
         assert.isTrue(restricted.workItems.every((item) => item.projectId === PROJECT_ALPHA));
         assert.strictEqual(restricted.operations?.length, 2);
         assert.isTrue(restricted.operations?.every((op) => op.projectId === PROJECT_ALPHA));
+        const history = { includeOperations: true, historyActorId: inbox.inboxActorId, limit: 2 };
+        const readable = yield* rpc
+          .listWorkItems(history, OPERATOR_SESSION)
+          .pipe(withoutRead(PROJECT_BETA));
+        assert.lengthOf(readable.workItems, 2);
+        assert.isTrue(readable.workItems.every((item) => item.projectId === PROJECT_ALPHA));
+        assert.isTrue(readable.operations?.every((op) => op.projectId === PROJECT_ALPHA));
+        assert.strictEqual(
+          (yield* Effect.flip(rpc.listWorkItems(history, PM_ALICE_SESSION))).reason,
+          "not_permitted",
+        );
         const staleAccount = yield* Effect.flip(rpc.listWorkItems(inbox, PM_ALICE_SESSION));
         assert.strictEqual(staleAccount.reason, "not_permitted");
         const loadBoard = rpc.listWorkItems(
@@ -1374,6 +1385,23 @@ describe("C2-3 IntakeRpc", () => {
         assert.deepStrictEqual(
           inbox.workItems.map((workItem) => workItem.workItemId),
           ["open-old", "fix", "blocked-new"],
+        );
+        yield* sql`UPDATE factory_work_items SET redacted_summary='Secure checkout' WHERE work_item_id='done-0'`;
+        yield* sql`UPDATE factory_execution_correlations SET merge_commit_sha=${"a".repeat(40)}, local_delivery='{}' WHERE request_id='req-done-0'`;
+        const history = yield* rpc.listWorkItems(
+          {
+            includeOperations: true,
+            historyActorId: operator,
+            historySearch: "checkout secure",
+            limit: 2,
+          },
+          OPERATOR_SESSION,
+        );
+        assert.lengthOf(history.workItems, 2);
+        assert.strictEqual(history.workItems[0]?.workItemId, "done-0");
+        assert.strictEqual(
+          history.operations?.find((op) => op.workItemId === "done-0")?.execution,
+          "merged",
         );
         const alpha = yield* rpc.listWorkItems(
           { projectId: PROJECT_ALPHA, includeOperations: true, limit: 2 },

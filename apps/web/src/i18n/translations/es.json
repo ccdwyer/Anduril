@@ -3757,6 +3757,7 @@
   "3826bde055ecd51f": "El resumen ha cambiado. Revísalo antes de iniciar un nuevo envío.",
   "5f7c4c2352f9b670": "Compilación apartada",
   "f0df283b3848aba9": "Un propietario del proyecto puede reabrir esta compilación. La solicitud original volverá a la cola y podría generar cargos.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Actividad en pausa",
   "032a58d043aba735": ["No se pudo iniciar la compilación. Intentos: ", ["attempts"], "."],
   "23feec0d9749d4a8": "No se pudo iniciar la compilación. Factory lo reintenta automáticamente.",
@@ -3782,6 +3783,7 @@
   "43f267236c5bded1": "Pide a un operador del proyecto que concilie el turno anterior. La misma ejecución se reanudará automáticamente.",
   "fb93218c3bbaa475": "Pide a un propietario del proyecto que confirme quién solicitó este trabajo antes de volver a intentarlo.",
   "bf02246c1bf8752e": "Pide a un propietario u operador del proyecto que suba el límite por encima del consumo registrado. La misma ejecución se reanudará automáticamente.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Administrador del servidor",
   "bf563e97db69ce1b": [
     "Pide al administrador del servidor que active el verificador de ",
@@ -14865,6 +14867,7 @@
   "cc61c0e08d01bcfe": "Todos",
   "edbf20fd9c940163": "Borrar filtros",
   "0079bacd5785089e": ["Mostrando ", ["shown"], " de ", ["loaded"], " tickets cargados"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["Gasto registrado de al menos ", ["amount"]],
   "061df2e5ff2c7894": [["amount"], " de gasto informado"],
   "5e1888ce5adbbb13": " (incluye estimaciones)",
@@ -15135,6 +15138,7 @@
   "391ef7ebc9d0e00b": "URL de vista previa web",
   "21bb171cc8206042": "Aprobar y activar",
   "31a7288f7a649b43": "Las compilaciones ya verificadas pero aún no aprobadas tendrán que usar Verificar de nuevo. Las compilaciones aprobadas no se ven afectadas.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Cambiar los ajustes de la comprobación en el navegador",
   "964c27130714a806": "Desactivar la comprobación en el navegador",
   "29360aaddfc9e6e0": "Directorio de salida de la compilación",
@@ -28047,5 +28051,6 @@
   "7d5f3147ea86bbcf": "Los resultados aparecerán aquí automáticamente.",
   "f6b507725aa75e9f": "Abre Revisar compilación. Elige «Pedir una corrección» junto a la comprobación fallida y luego «Devolver con una nota» en Decisiones.",
   "9a846ab3fcde34c3": "Aún sin comprobar",
-  "fb07fdb9bde3d245": "Resultado anterior"
+  "fb07fdb9bde3d245": "Resultado anterior",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

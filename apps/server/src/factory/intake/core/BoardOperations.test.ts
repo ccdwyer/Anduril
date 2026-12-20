@@ -861,6 +861,7 @@ it.effect("counts only the current verified release card and removes its owner o
     yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='queued'`;
     assert.deepStrictEqual(yield* started, ["settled", 3]);
 
+    assert.isTrue((yield* owner)[0]?.reopenQueuesBuild);
     // Settled after its PR opened, its workflow unfinished: reopen will not run the rest.
     assert.notProperty((yield* owner)[0], "stepsLeftAfterPr");
     yield* sql`INSERT INTO factory_interpreter_runs
@@ -874,6 +875,7 @@ it.effect("counts only the current verified release card and removes its owner o
        created_at_ms,updated_at_ms)
       VALUES ('corr-past-pr','alpha','queued','started','interp-past-pr','pr_opened',7,1,1)`;
     for (const view of [owner, member]) {
+      assert.isFalse((yield* view)[0]?.reopenQueuesBuild);
       assert.propertyVal((yield* view)[0], "stepsLeftAfterPr", "review");
     }
     yield* sql`UPDATE factory_execution_correlations SET status='merged'
@@ -886,6 +888,8 @@ it.effect("counts only the current verified release card and removes its owner o
     );
     yield* sql`UPDATE factory_interpreter_runs SET status='completed' WHERE run_id='interp-past-pr'`;
     assert.notProperty((yield* owner)[0], "stepsLeftAfterPr");
+    yield* sql`UPDATE factory_execution_correlations SET pr_number=NULL, local_delivery='{}' WHERE correlation_id='corr-past-pr'`;
+    assert.isFalse((yield* owner)[0]?.reopenQueuesBuild);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 

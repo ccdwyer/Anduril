@@ -1479,6 +1479,25 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.candidate = candidate;
     await screen.rerender(panel());
     await expect.element(screen.getByText(opinion)).toBeVisible();
+    fixture.candidate = {
+      ...candidate,
+      verification: { status: "verified", reverify: "settings_changed" },
+    };
+    fixture.artifacts = { artifacts: [capture], currentArtifactIds: ["capture"] };
+    await screen.rerender(panel());
+    const earlier = screen.getByTestId("verdict-acceptance-banner").element();
+    expect(earlier.textContent).toContain("Earlier result");
+    expect(earlier.textContent).toContain("settings changed");
+    expect(earlier.textContent).not.toContain("Run accepted");
+    expect(
+      screen.getByTestId("verdict-summary-table").element().querySelector(".text-success"),
+    ).toBeNull();
+    expect(screen.getByTestId("verification-artifact-viewer").element().textContent).toContain(
+      "0 current",
+    );
+    expect(approve.query()).toBeNull();
+    fixture.candidate = candidate;
+    fixture.artifacts = { artifacts: [capture] };
     const compare = (state: string, feature = false) => {
       fixture.board = {
         operations: [

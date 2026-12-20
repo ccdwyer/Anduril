@@ -56,7 +56,7 @@ interface CandidateReviewProps {
   requestId: FactoryRequestId;
   drawer: DecisionRecordDrawerProps;
   visibleDecisions?: DecisionRecordDrawerProps["decisions"];
-  evidence: ReactNode;
+  evidence: (approved: boolean) => ReactNode;
   tryBuild?: ReactNode;
   readOnly: boolean;
   building: boolean;
@@ -89,7 +89,7 @@ export function CandidateReview({
   requestId,
   drawer,
   visibleDecisions: visible,
-  evidence,
+  evidence: renderEvidence,
   tryBuild,
   building,
   readOnly,
@@ -319,7 +319,7 @@ export function CandidateReview({
               (runs.error ?? gt`Waiting for a build for this request.`)
             ))}
         </div>
-        {evidence}
+        {renderEvidence(false)}
         {renderDrawer()}
       </>
     );
@@ -1373,6 +1373,7 @@ export function CandidateReview({
     );
   };
   const next = approval && deliveryStep();
+  const evidence = renderEvidence(!!approval);
   return (
     <>
       {judgment && evidence}

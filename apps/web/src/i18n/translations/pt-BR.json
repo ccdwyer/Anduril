@@ -3756,6 +3756,7 @@
   "3826bde055ecd51f": "O resumo mudou. Revise-o antes de iniciar um novo envio.",
   "5f7c4c2352f9b670": "Compilação suspensa",
   "f0df283b3848aba9": "Um proprietário do projeto pode reabrir esta compilação. A solicitação original voltará à fila e poderá gerar cobranças.",
+  "65ac280d1878bb2e": "A project owner can reopen this build. Check whether it will run again before reopening.",
   "f1cf76747ec54fcd": "Atividade pausada",
   "032a58d043aba735": ["Não foi possível iniciar o build. Tentativas: ", ["attempts"], "."],
   "23feec0d9749d4a8": "Não foi possível iniciar o build. O Factory tenta novamente de forma automática.",
@@ -3781,6 +3782,7 @@
   "43f267236c5bded1": "Peça a um operador do projeto para conciliar o turno anterior. A mesma execução será retomada automaticamente.",
   "fb93218c3bbaa475": "Antes de tentar novamente, peça a um proprietário do projeto para confirmar quem solicitou este trabalho.",
   "bf02246c1bf8752e": "Peça ao proprietário ou operador do projeto que aumente o limite para além do uso registrado. A mesma execução será retomada automaticamente.",
+  "7e1ae14f3dd35790": "A project owner can reopen this build. It returns to the Board without starting another build. Existing changes and pull requests stay as they are.",
   "3f53feec19e40c16": "Administrador do servidor",
   "bf563e97db69ce1b": [
     "Peça ao administrador do servidor para ativar o verificador de ",
@@ -14899,6 +14901,7 @@
   "cc61c0e08d01bcfe": "Todos",
   "edbf20fd9c940163": "Limpar filtros",
   "0079bacd5785089e": ["Mostrando ", ["shown"], " de ", ["loaded"], " tickets carregados"],
+  "3bf3100f8bda2b82": "Counts and spend cover loaded tickets only.",
   "fe0480ef43d92cfd": ["Gasto informado de pelo menos ", ["amount"]],
   "061df2e5ff2c7894": [["amount"], " em gastos informados"],
   "5e1888ce5adbbb13": " (inclui estimativas)",
@@ -15169,6 +15172,7 @@
   "391ef7ebc9d0e00b": "URL de visualização web",
   "21bb171cc8206042": "Aprovar e ativar",
   "31a7288f7a649b43": "Builds já verificados, mas ainda não aprovados, precisarão de Verificar novamente. Builds aprovados não são afetados.",
+  "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Alterar configurações da verificação no navegador",
   "964c27130714a806": "Desativar a verificação no navegador",
   "29360aaddfc9e6e0": "Diretório de saída do build",
@@ -28034,5 +28038,6 @@
   "7d5f3147ea86bbcf": "Os resultados das verificações aparecerão aqui automaticamente.",
   "f6b507725aa75e9f": "Abra Revisar build. Escolha “Pedir correção” ao lado da verificação que falhou e depois “Devolver com uma nota” em Decisões.",
   "9a846ab3fcde34c3": "Ainda não verificado",
-  "fb07fdb9bde3d245": "Resultado anterior"
+  "fb07fdb9bde3d245": "Resultado anterior",
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
 }

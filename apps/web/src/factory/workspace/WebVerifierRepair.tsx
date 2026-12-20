@@ -85,10 +85,10 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
     );
 
   const review = setup.webBuild === "review";
-  const repairCommand = issue === "command" || issue === "preset";
+  const repairCommand = issue === "command" || issue === "preset" || !!setup.webToolProblem;
   const repairUrl = issue === "url" || issue === "preset";
   const replacePreset: boolean = issue === "preset" && !isWebPreset(binding.config);
-  const buildCommand = command || setup.webBuildCommand || "";
+  const buildCommand = command || (setup.webToolProblem ? "" : setup.webBuildCommand) || "";
   const savedRecipe = recipes.find((recipe) => recipe === binding.config.buildCommand);
   const parsed = URL.parse(url);
   const ready =
@@ -150,7 +150,9 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
         <span>{gt`Invalid web preset. Saving replaces custom settings with the standard web preset without login.`}</span>
       ) : (
         <>
-          {repairCommand && <span>{gt`Unsupported build command. Select a replacement.`}</span>}
+          {repairCommand && !setup.webToolProblem && (
+            <span>{gt`Unsupported build command. Select a replacement.`}</span>
+          )}
           {repairUrl && <span>{gt`The preview URL must use HTTP or HTTPS.`}</span>}
         </>
       )}
