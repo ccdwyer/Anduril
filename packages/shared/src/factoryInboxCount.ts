@@ -3,10 +3,12 @@ import { part, plural, type GT } from "gt-i18n";
 import type { Row } from "./factoryInbox.ts";
 
 export function personalWait(
-  { owner, deciders, role }: Row["needsYou"],
+  wait: Row["needsYou"],
   principal: ProjectPrincipal,
   project: Row["item"]["projectId"],
 ) {
+  if (needsUpdate(wait) || needsUpdate(principal)) return true;
+  const { owner, deciders, role } = wait;
   if (deciders) return deciders.includes(principal.actorId) || principal.globalOperator;
   if (owner) return owner === principal.actorId;
   const roles = principal.rolesByProject[project] ?? [];
@@ -35,3 +37,15 @@ export function inboxCount(total: InboxTotal | null, gt: GT) {
     : gt`${plural({ count }, { one: part`${{ count }} request needs you`, other: part`${{ count }} requests need you` })}`;
   return { text: count > 99 ? "99+" : partial ? `${count}+` : String(count), label };
 }
+
+// Only phone response decoders add this marker. Keep it enumerable through atom equality and spreads.
+export function updateDetail(value: unknown) {
+  return value &&
+    typeof value === "object" &&
+    "factoryUpdateRequired" in value &&
+    typeof value.factoryUpdateRequired === "string"
+    ? value.factoryUpdateRequired
+    : undefined;
+}
+
+export const needsUpdate = (value: unknown) => updateDetail(value) !== undefined;

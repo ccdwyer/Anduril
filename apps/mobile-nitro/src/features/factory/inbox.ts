@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import type {
   FactoryIntakeListWorkItemsResult,
   FactoryRequestId,
@@ -7,6 +8,7 @@ import type {
 
 /** Where a request stands, as the phone words it: decisions, holds and progress. */
 export type RequestStatus =
+  | { readonly kind: "update" }
   | { readonly kind: "settled" }
   | { readonly kind: "decision"; readonly count: number }
   | { readonly kind: "paused"; readonly hold: "drain" | "freeze" | "worker" }
@@ -22,6 +24,7 @@ export type RequestStatus =
   | { readonly kind: "unknown" };
 
 export function requestStatus(op: FactoryWorkItemOperation | undefined): RequestStatus {
+  if (needsUpdate(op)) return { kind: "update" };
   if (op === undefined) return { kind: "unknown" };
   if (op.intake === "settled") return { kind: "settled" };
   if (op.pendingApprovals > 0) return { kind: "decision", count: op.pendingApprovals };
@@ -74,6 +77,7 @@ const groupOf = (status: RequestStatus): InboxGroup => {
   switch (status.kind) {
     case "decision":
       return "decision";
+    case "update":
     case "paused":
     case "held":
     case "budget":
@@ -113,7 +117,7 @@ export function inboxRows(result: FactoryIntakeListWorkItemsResult): ReadonlyArr
     .flatMap((item): ReadonlyArray<InboxRow> => {
       if (item.requestId === null) return [];
       const op = operations.get(item.workItemId);
-      const status = requestStatus(op);
+      const status: RequestStatus = needsUpdate(item) ? { kind: "update" } : requestStatus(op);
       const group = groupOf(status);
       const sinceMs =
         status.kind === "decision"

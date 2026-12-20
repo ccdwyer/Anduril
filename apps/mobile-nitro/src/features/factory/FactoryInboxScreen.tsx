@@ -22,6 +22,8 @@ import { type InboxGroup, type InboxRow, inboxRows, type RequestStatus } from ".
 /** The steering state of a request in plain words, for the inbox and the request header. */
 export function requestStatusText(status: RequestStatus, m: MessageResolver): string {
   switch (status.kind) {
+    case "update":
+      return m(msg("Update required"));
     case "settled":
       return m(msg("Settled"));
     case "decision":

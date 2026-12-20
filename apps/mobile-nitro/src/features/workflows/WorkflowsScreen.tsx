@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { useAtomValue } from "@effect/atom-react";
 import {
   defaultWorkflowListTab,
@@ -200,6 +201,7 @@ function FactoryInboxEntry(props: {
   if (whoami._tag !== "Success") return null;
   const { principal } = whoami.value;
   const member =
+    needsUpdate(principal) ||
     principal.globalOperator ||
     Object.values(principal.rolesByProject).some((roles) => roles.length > 0);
   if (!member) return null;

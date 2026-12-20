@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import type { FactoryMobileDeliveryStatus } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
@@ -52,6 +53,8 @@ export function presentDeliveryStatus(
   status: FactoryMobileDeliveryStatus,
   m: MessageResolver,
 ): DeliveryStatusView {
+  if (needsUpdate(status))
+    return { tone: "problem", headline: m(msg("Update required")), detail: status.reason };
   switch (status.state) {
     case "not_installed_yet":
       return {

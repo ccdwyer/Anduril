@@ -27,7 +27,7 @@ import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.t
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
-import { readBoardOperations } from "./BoardOperations.ts";
+import { readBoardOperations } from "./BoardOperations.testSupport.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as IntakeStore from "./IntakeStore.ts";
 

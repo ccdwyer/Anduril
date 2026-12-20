@@ -34,7 +34,15 @@ export const requestCollaborationReadBody = (scope: RequestCollaborationScope) =
   through: 0,
 });
 
-const decode = Schema.decodeUnknownEffect(CollaborationSnapshot);
+// The phone only reads names. New roles, activity kinds and presence states are irrelevant here.
+const member = CollaborationSnapshot.fields.members.value.fields;
+export const decodeMemberNames = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    members: Schema.Array(
+      Schema.Struct({ actorId: member.actorId, displayName: member.displayName }),
+    ),
+  }),
+);
 const encodeBody = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const post = Effect.fnUntraced(function* (environmentId: EnvironmentId, input: object) {
@@ -86,7 +94,7 @@ export const readRequestCollaboration = Effect.fn("factoryCollaboration.readRequ
       try: () => response.json(),
       catch: (cause) => new FactoryCollaborationError({ cause }),
     });
-    return yield* decode(json).pipe(
+    return yield* decodeMemberNames(json).pipe(
       Effect.mapError((cause) => new FactoryCollaborationError({ cause })),
     );
   },

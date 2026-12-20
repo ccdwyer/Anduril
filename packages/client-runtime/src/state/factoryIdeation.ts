@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import {
   decodeVisibleAnswer,
   FACTORY_IDEATION_WS_METHODS,
@@ -80,6 +81,7 @@ export function frozenSubmission(
   session: FactoryIdeationSessionView,
 ): FactoryIntakeSubmitManualPushInput | null {
   if (
+    needsUpdate(session) ||
     session.stage !== "ready_for_build" ||
     !session.frozenCriteriaSha256 ||
     !session.frozenCriteria?.length
@@ -191,6 +193,7 @@ export async function answerAndAccept(
   if (!sent.ok) return { _tag: "NotSent", error: sent.error };
   const check = decodeVisibleAnswer(input.answer.answerText);
   if (
+    needsUpdate(sent.value.session) ||
     !criterion ||
     !check ||
     input.answer.questionId !== visibleQuestion(input.session)?.questionId

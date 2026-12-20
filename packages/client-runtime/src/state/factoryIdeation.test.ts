@@ -143,6 +143,17 @@ function fakeServer(
 const answer = { questionId: "visible-web-1", answerText: "Welcome back" };
 
 describe("answer, accept and queue", () => {
+  it("never advances or queues an unfamiliar answer", async () => {
+    const { deps, calls } = fakeServer();
+    const future = { ...frozen, factoryUpdateRequired: "" };
+    await answerAndAccept(
+      { ...deps, submitAnswers: async () => ({ ok: true, value: { session: future } }) },
+      { projectId, requestId, session: session(), answer, mayQueue: true },
+    );
+    expect(calls.accepts).toEqual([]);
+    expect(calls.queues).toEqual([]);
+    expect(frozenSubmission(projectId, requestId, future)).toBeNull();
+  });
   it("lets the owner with submit access answer, freeze and queue in one step", async () => {
     const { deps, calls } = fakeServer();
     const outcome = await answerAndAccept(deps, {

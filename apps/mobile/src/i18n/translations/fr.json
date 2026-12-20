@@ -15010,5 +15010,7 @@
   "6b341a0578e58d5a": "Retour à la liste",
   "afb23493517ae028": "La seconde revue n’a pas démarré car le ticket n’avait pas encore réussi son contrôle.",
   "2d8a76196f6e5ef1": "Mise à jour du build suite au commentaire de revue",
-  "a03de85e71a1e1cd": "Reprise en cours. Cela peut prendre jusqu’à 5 minutes."
+  "a03de85e71a1e1cd": "Reprise en cours. Cela peut prendre jusqu’à 5 minutes.",
+  "29befc4ff0af9360": "Peut nécessiter votre attention",
+  "9fc02729315e8370": "Impossible de charger le statut de la demande"
 }

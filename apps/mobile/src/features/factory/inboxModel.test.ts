@@ -151,6 +151,54 @@ function correctionReview(
 }
 
 describe("phone inbox", () => {
+  it("counts unfamiliar waits without claiming the person definitely needs to act", () => {
+    const { row } = review();
+    const unknown = { ...row, needsYou: { ...row.needsYou, factoryUpdateRequired: "" } };
+    expect(homeInboxCount([{ rows: [row, unknown], more: false }])).toEqual({
+      count: 2,
+      partial: false,
+      uncertain: true,
+    });
+  });
+  it("withholds every action on incomplete evidence, authority or decision lists", async () => {
+    const valid = review();
+    expect(reviewActions(valid)?.approve).toBe(true);
+    for (const field of [
+      "principal",
+      "access",
+      "correlation",
+      "candidate",
+      "report",
+      "artifacts",
+      "previews",
+    ] as const) {
+      const changed = { ...valid, [field]: { ...valid[field], factoryUpdateRequired: "" } };
+      expect(reviewActions(changed), field).toBeNull();
+    }
+    expect(
+      reviewActions({
+        ...valid,
+        candidate: {
+          ...valid.candidate,
+          verification: { status: "stale", detail: "Check the current revision." },
+        },
+      }),
+    ).toBeNull();
+    const changed = { ...valid, incompleteDecisions: true };
+    expect(reviewActions(changed)).toBeNull();
+    const send = vi.fn();
+    expect(
+      await decisionAttempt()(
+        valid,
+        "reject",
+        "stop",
+        async () => changed,
+        () => CommandId.make("command"),
+        send,
+      ),
+    ).toBe("changed");
+    expect(send).not.toHaveBeenCalled();
+  });
   it("uses the entire refreshed row for the summary, warnings, builder note and spend", () => {
     const r = review();
     const row = {

@@ -1,3 +1,4 @@
+import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   acceptCurrentVersion,
@@ -42,6 +43,7 @@ export function IdeationCard(
     readonly workItems: ReadonlyArray<FactoryWorkItem>;
   },
 ) {
+  const m = useMessages();
   const sessionAtom = factoryIdeation.getSession({
     environmentId: props.environmentId,
     input: { requestId: props.requestId },
@@ -50,6 +52,7 @@ export function IdeationCard(
   const refresh = useAtomRefresh(sessionAtom);
   if (result._tag !== "Success") return null;
   const session = result.value.session;
+  if (needsUpdate(session)) return <Text>{m(msg("Update required"))}</Text>;
   const body = { ...props, session, refresh };
   return props.viewer?.actorId === session.ownerActorId ? (
     <OwnerIdeationCard {...body} viewer={props.viewer} />
@@ -67,6 +70,7 @@ interface BodyProps extends Scope {
 
 /** Only the brief's owner asks whether this computer lets them submit work. */
 function OwnerIdeationCard(props: BodyProps & { readonly viewer: ProjectPrincipal }) {
+  const m = useMessages();
   const roster = useAtomValue(
     factoryIdeation.listProjectMembers({
       environmentId: props.environmentId,
@@ -76,6 +80,8 @@ function OwnerIdeationCard(props: BodyProps & { readonly viewer: ProjectPrincipa
       },
     }),
   );
+  if (roster._tag === "Success" && needsUpdate(roster.value))
+    return <Text>{m(msg("Update required"))}</Text>;
   const submission = roster._tag === "Success" ? roster.value.submission : undefined;
   return (
     <IdeationCardBody

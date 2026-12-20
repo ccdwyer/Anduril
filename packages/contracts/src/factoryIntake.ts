@@ -7,7 +7,13 @@ import { FactoryVerifierHold } from "./factoryRoles.ts";
 import { WorkflowDefId } from "./factoryAuthoring.ts";
 import { Sha256Hex } from "./factoryEvidence.ts";
 import { FactoryNeedsYou } from "./factoryInbox.ts";
-import { FactoryCandidateReverifyReason } from "./factoryExecution.ts";
+import {
+  FactoryCandidateReverifyReason,
+  FactoryKnownRunStatus,
+  FactoryKnownExecutionStatus,
+  FactoryKnownVerificationStatus,
+  FactoryExecutionRevertStatus,
+} from "./factoryExecution.ts";
 
 /**
  * C2-1 / C2-2 / C2-3 / C2-6 / C2-8: Intake plugin work items, N11 idempotency keys,
@@ -221,6 +227,29 @@ export const FactoryFeatureProgress = Schema.Struct({
   notice: Schema.NullOr(FactoryFeatureNotice),
 });
 export type FactoryFeatureProgress = typeof FactoryFeatureProgress.Type;
+
+// Add new Board states here too. Only clients and tests narrow the open wire fields below.
+export const FactoryKnownBoardStates = Schema.Struct({
+  intake: Schema.NullOr(
+    Schema.Literals([
+      "brief_changed",
+      "settled",
+      "quarantined",
+      "retry_pending",
+      "pending",
+      "claimed",
+      "dispatched",
+      "failed",
+    ]),
+  ),
+  run: Schema.NullOr(FactoryKnownRunStatus),
+  execution: Schema.NullOr(FactoryKnownExecutionStatus),
+  verification: Schema.NullOr(FactoryKnownVerificationStatus),
+  rollback: Schema.NullOr(
+    Schema.Literals([...FactoryExecutionRevertStatus.literals, "remote_unknown_parked"]),
+  ),
+});
+
 export const FactoryWorkItemOperation = Schema.Struct({
   feature: Schema.optionalKey(FactoryFeatureProgress),
   comparisonCandidateId: Schema.optionalKey(Schema.String),

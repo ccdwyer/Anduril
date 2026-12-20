@@ -21,7 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Interpreter from "../../interpreter/FactoryWorkflowInterpreter.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
 import { WorkflowInterpreterPort } from "../../interpreter/WorkflowInterpreterPort.ts";
-import { readBoardOperations } from "../core/BoardOperations.ts";
+import { readBoardOperations } from "../core/BoardOperations.testSupport.ts";
 import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
