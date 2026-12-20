@@ -6,10 +6,57 @@ import type {
   SteeringDecisionId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { type ReactNode, type Ref, useImperativeHandle, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  type Ref,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
+
+function useDecisionDrafts() {
+  const [rationaleById, setRationaleById] = useState<Readonly<Record<string, string>>>({});
+  const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
+  return { rationaleById, setRationaleById, busyDecisionId, setBusyDecisionId };
+}
+
+const DraftContext = createContext<ReturnType<typeof useDecisionDrafts> | null>(null);
+
+// Closing a send-back decision remounts the review panel before the drawer sees the answer.
+export function DecisionDraftProvider({
+  children,
+  enabled,
+}: {
+  children: ReactNode;
+  enabled: boolean;
+}) {
+  const drafts = useDecisionDrafts();
+  return <DraftContext value={enabled ? drafts : null}>{children}</DraftContext>;
+}
+
+function UnsentNote({ note, dismiss }: { note: string; dismiss: () => void }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  return (
+    <div className="space-y-2 rounded-md border bg-muted p-3 text-sm">
+      <p role="status" className="font-medium">{gt`Someone answered while you were writing`}</p>
+      <p className="text-muted-foreground">{gt`Your note wasn’t sent.`}</p>
+      <p className="whitespace-pre-wrap">{note}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="compact" variant="outline" onClick={() => copyToClipboard(note, undefined)}>
+          {isCopied ? gt`Copied` : gt`Copy`}
+        </Button>
+        <Button size="compact" variant="ghost" onClick={dismiss}>{gt`Dismiss`}</Button>
+      </div>
+    </div>
+  );
+}
 
 const isPending = (d: DecisionRecordView) =>
   d.state === "open" && d.action === null && d.supersededBy === null;
@@ -91,9 +138,10 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const [expandedId, setExpandedId] = useState<SteeringDecisionId | null>(
     decisions.find(isPending)?.decisionId ?? decisions[0]?.decisionId ?? null,
   );
-  const [rationaleById, setRationaleById] = useState<Readonly<Record<string, string>>>({});
+  const localDrafts = useDecisionDrafts();
+  const { rationaleById, setRationaleById, busyDecisionId, setBusyDecisionId } =
+    useContext(DraftContext) ?? localDrafts;
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
-  const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
 
   const available = (decision: DecisionRecordView, action: DecisionActionDraft["action"]) => {
     const permission = action === "send_back" ? "reject" : action;
@@ -191,6 +239,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
       if (result) {
         submitted.current = null;
         setFailure({ key, message: result.error });
+      } else {
+        setRationaleById((prev) => ({ ...prev, [key]: "" }));
       }
     } catch {
       submitted.current = null;
@@ -241,6 +291,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
             const canReject = available(decision, "reject");
             const fix = canReject ? decision.sendBack : undefined;
             const ticket = reviewTicket(fix, ticketById[key]);
+            const draft = rationaleById[key] ?? "";
             const isBusy = busyDecisionId === decision.decisionId;
 
             return (
@@ -301,6 +352,12 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                     !decision.supersededBy ? (
                       <p className="text-warning-foreground">{gt`This approval no longer applies. Review the latest revision before continuing.`}</p>
                     ) : null}
+                    {!pending && decision.action && !isBusy && draft.trim() && (
+                      <UnsentNote
+                        note={draft}
+                        dismiss={() => setRationaleById((prev) => ({ ...prev, [key]: "" }))}
+                      />
+                    )}
                     {!pending && !decision.sentBackNote ? (
                       <>
                         <div className="rounded bg-background/80 p-2">
@@ -431,7 +488,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                             required
                             rows={2}
                             maxLength={fix ? 1000 : undefined}
-                            value={rationaleById[key] ?? ""}
+                            value={draft}
                             onChange={(event) =>
                               setRationaleById((prev) => ({
                                 ...prev,

@@ -144,6 +144,7 @@ export type FactoryPreviewListByRequestInput = typeof FactoryPreviewListByReques
 
 export const FactoryPreviewListByRequestResult = Schema.Struct({
   cards: Schema.Array(PreviewCard),
+  localViewer: Schema.optionalKey(Schema.Boolean),
 });
 export type FactoryPreviewListByRequestResult = typeof FactoryPreviewListByRequestResult.Type;
 

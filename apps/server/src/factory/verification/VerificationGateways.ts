@@ -110,6 +110,7 @@ export class B2RpcGateway extends Context.Service<
     readonly listPreviewsByRequest: (
       input: FactoryPreviewListByRequestInput,
       session: B2RpcSession,
+      localViewer?: boolean,
     ) => Effect.Effect<FactoryPreviewListByRequestResult, FactoryPreviewError>;
     readonly openBuild: (
       input: OpenVerifiedBuild,

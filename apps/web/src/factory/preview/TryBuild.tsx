@@ -4,6 +4,7 @@ import {
   projectCommand,
   projectScripts,
   FactoryRequestId,
+  FactoryRunId,
   TrimmedNonEmptyString,
   type CriterionSpec,
   type EnvironmentId,
@@ -19,6 +20,7 @@ import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
+import { factoryEvidenceEnvironment } from "../evidence/evidenceRpc";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { FeatureTickets } from "../workspace/FeatureTickets";
 import { factoryPreviewEnvironment, openFactoryBuild } from "./previewRpc";
@@ -39,16 +41,35 @@ function OpenBuild({
   environmentId,
   requestId,
   candidateId,
+  runId,
   platform = "web",
+  firstPlatform = true,
 }: {
   environmentId: EnvironmentId;
   requestId: string;
   candidateId: string;
+  runId?: string;
   platform?: CriterionSpec["platform"];
+  firstPlatform?: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
+  const previews = useEnvironmentQuery(
+    factoryPreviewEnvironment.listByRequest({
+      environmentId,
+      input: { requestId: FactoryRequestId.make(requestId) },
+    }),
+  );
+  const remote = !previews.error && previews.data?.localViewer === false;
+  const report = useEnvironmentQuery(
+    remote && firstPlatform && runId
+      ? factoryEvidenceEnvironment.getRunReport({
+          environmentId,
+          input: { requestId: FactoryRequestId.make(requestId), runId: FactoryRunId.make(runId) },
+        })
+      : null,
+  );
   const [status, setStatus] = useState<OpenBuildResult | "opening" | null>(null);
   const messages = {
     revealed: gt`Use the selected file within 15 minutes. Opening another app copy replaces it.`,
@@ -76,6 +97,68 @@ function OpenBuild({
       ...(status === "missing" ? { reproduce: true as const } : {}),
     }).catch(() => null);
     setStatus(result && AsyncResult.isSuccess(result) ? result.value : "unavailable");
+  }
+  const feedback = status && (
+    <p role="status">
+      {typeof status === "object" ? (
+        <>
+          {messages.remote}{" "}
+          <a
+            className="underline"
+            href={`http://localhost:${status.localhostPort}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            http://localhost:{status.localhostPort}
+          </a>
+        </>
+      ) : (
+        messages[status]
+      )}
+    </p>
+  );
+  if (remote) {
+    if (!firstPlatform) return null;
+    const proof =
+      !report.error &&
+      report.data?.acceptance.accepted &&
+      report.data.acceptance.runId === runId &&
+      report.data.acceptance.requestId === requestId
+        ? [
+            ...new Set(
+              report.data.verdicts.flatMap((v) =>
+                v.valid && v.invalidatedAtMs === null ? v.artifactIds : [],
+              ),
+            ),
+          ]
+        : [];
+    return (
+      <div className="space-y-1">
+        <p>{gt`This build only opens on the server computer. You can review the recorded proof on this device.`}</p>
+        <div className="flex flex-wrap gap-3">
+          {proof.map((id, index) => (
+            <a
+              key={id}
+              className="underline"
+              href={`/api/factory/evidence/${encodeURIComponent(id)}/content`}
+              target="_blank"
+              rel="noreferrer"
+            >{gt`View recorded proof ${{ number: index + 1 }}`}</a>
+          ))}
+        </div>
+        {allowed && (
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={status === "opening"}
+            onClick={() => void open()}
+          >
+            {gt`I’m at the server computer`}
+          </Button>
+        )}
+        {feedback}
+      </div>
+    );
   }
   if (!allowed) return <p>{messages.unavailable}</p>;
   return (
@@ -106,17 +189,7 @@ function OpenBuild({
           </li>
         </ol>
       )}
-      {status && (
-        <p role="status">
-          {typeof status === "object" ? (
-            <>
-              {messages.remote} <code>http://localhost:{status.localhostPort}</code>
-            </>
-          ) : (
-            messages[status]
-          )}
-        </p>
-      )}
+      {feedback}
     </div>
   );
 }
@@ -162,10 +235,12 @@ export function TryBuild({
       refresh={query.refresh}
       criteria={criteria}
     >
-      {[...new Set(criteria.map((c) => c.platform))].map((platform) => (
+      {[...new Set(criteria.map((c) => c.platform))].map((platform, index) => (
         <OpenBuild
           key={platform}
+          runId={candidate.runId}
           platform={platform}
+          firstPlatform={index === 0}
           environmentId={environmentId}
           requestId={requestId}
           candidateId={candidate.candidateId}

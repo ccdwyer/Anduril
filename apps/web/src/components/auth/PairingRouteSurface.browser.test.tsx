@@ -1,3 +1,4 @@
+import "../../index.css";
 import { page } from "vite-plus/test/browser";
 import { OwnerRecoverySurface } from "./OwnerRecoverySurface";
 import { AsyncResult } from "effect/reactivity";
@@ -96,6 +97,38 @@ it("uses the startup link when the server confirms the old session was revoked",
   }
 });
 
+it.each(["automatic", "replace", "same tab"])(
+  "retries the same link after a network error (%s)",
+  async (mode) => {
+    state.startup = mode === "replace";
+    state.urlCredential = mode === "same tab" ? null : "retry-link";
+    state.session.mockResolvedValue({ authenticated: true, permissions: ["orchestration:read"] });
+    state.submit
+      .mockReset()
+      .mockRejectedValueOnce(new Error("Network unavailable"))
+      .mockResolvedValue(undefined);
+    const authenticated = vi.fn();
+    try {
+      await using screen = await render(
+        <PairingRouteSurface auth={undefined} onAuthenticated={authenticated} />,
+      );
+      if (mode === "same tab") {
+        state.urlCredential = "retry-link";
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }
+      if (mode === "replace")
+        await screen.getByRole("button", { name: "Use this link instead" }).click();
+      await vi.waitFor(() => expect(state.submit).toHaveBeenCalledExactlyOnceWith("retry-link"));
+      await screen.getByRole("button", { name: "Continue" }).click();
+      expect(state.submit.mock.calls).toEqual([["retry-link"], ["retry-link"]]);
+      await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+    } finally {
+      state.startup = false;
+      state.urlCredential = null;
+    }
+  },
+);
+
 it("pairs with a new link opened in the same tab without a reload", async () => {
   state.urlCredential = "first-link";
   state.submit.mockReset().mockRejectedValueOnce(new Error("Invalid pairing token"));
@@ -121,9 +154,9 @@ it("pairs with a new link opened in the same tab without a reload", async () => 
   state.urlCredential = null;
 });
 
-it("tells someone with an expired link the one command that prints a new one", async () => {
+it("tells someone with an expired link how to get a fresh link without exposing their token", async () => {
   state.urlCredential = "expired-link";
-  state.submit.mockReset().mockRejectedValueOnce(new state.Rejected("not accepted"));
+  state.submit.mockReset().mockRejectedValueOnce(new state.Rejected("expired-link not accepted"));
   await using screen = await render(
     <PairingRouteSurface
       auth={{
@@ -135,12 +168,32 @@ it("tells someone with an expired link the one command that prints a new one", a
       onAuthenticated={() => undefined}
     />,
   );
+  await expect.element(screen.getByText(/ask the owner for a new link/)).toBeVisible();
+  expect(screen.container.innerHTML).not.toContain("expired-link");
+  expect(screen.container.textContent).toContain("If you run Anduril yourself");
+  await expect
+    .element(screen.getByText("anduril pair --first-owner", { exact: false }))
+    .not.toBeVisible();
+  await screen.getByText("On the server computer").click();
   await expect
     .element(screen.getByText("anduril pair --first-owner", { exact: false }))
     .toBeVisible();
   const commands = [...screen.container.querySelectorAll(".font-mono")].map((el) => el.textContent);
-  expect(commands).toEqual(["$anduril pair", "$anduril pair --first-owner"]);
-  await expect.element(screen.getByText(/ask the owner for a new link/)).toBeVisible();
+  expect(commands).toEqual([
+    "$anduril pair",
+    "$anduril pair --first-owner",
+    "$anduril pair --recover-owner",
+  ]);
+  await expect.element(screen.getByLabelText("Pairing token")).toHaveValue("");
+  const buttons = screen.getByRole("button", { name: "Copy command" }).all();
+  expect(buttons).toHaveLength(3);
+  screen.container.style.width = "390px";
+  for (const command of screen.container.querySelectorAll(".font-mono > span")) {
+    expect(command.scrollWidth).toBeLessThanOrEqual(command.clientWidth);
+  }
+  using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await buttons[2]!.click();
+  expect(copy).toHaveBeenCalledExactlyOnceWith("anduril pair --recover-owner");
   state.urlCredential = null;
 });
 
@@ -155,15 +208,26 @@ it("shows the same commands when the link was already refused while signing in",
         sessionCookieName: "session",
       }}
       onAuthenticated={() => undefined}
-      initialErrorMessage="This link or token was not accepted."
+      initialErrorMessage="This link or token was not accepted. expired-link"
       initialCredentialRejected
     />,
   );
+  await expect.element(screen.getByText(/ask the owner for a new link/)).toBeVisible();
+  expect(screen.container.innerHTML).not.toContain("expired-link");
+  expect(screen.container.textContent).toContain("If you run Anduril yourself");
+  await expect
+    .element(screen.getByText("anduril pair --first-owner", { exact: false }))
+    .not.toBeVisible();
+  await screen.getByText("On the server computer").click();
   await expect
     .element(screen.getByText("anduril pair --first-owner", { exact: false }))
     .toBeVisible();
   const commands = [...screen.container.querySelectorAll(".font-mono")].map((el) => el.textContent);
-  expect(commands).toEqual(["$anduril pair", "$anduril pair --first-owner"]);
+  expect(commands).toEqual([
+    "$anduril pair",
+    "$anduril pair --first-owner",
+    "$anduril pair --recover-owner",
+  ]);
   expect(state.submit).not.toHaveBeenCalled();
 });
 

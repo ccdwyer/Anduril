@@ -36,6 +36,7 @@ export class PreviewRpc extends Context.Service<
     readonly listByRequest: (
       input: FactoryPreviewListByRequestInput,
       session: B2RpcSession,
+      localViewer?: boolean,
     ) => Effect.Effect<FactoryPreviewListByRequestResult, FactoryPreviewError>;
     readonly publish: (
       input: PreviewPublishCommand,
@@ -139,7 +140,7 @@ const make = Effect.gen(function* () {
 
   const listByRequest: PreviewRpc["Service"]["listByRequest"] = Effect.fn(
     "PreviewRpc.listByRequest",
-  )(function* (input, session) {
+  )(function* (input, session, localViewer) {
     if (!canRead(session)) {
       return yield* new FactoryPreviewError({
         reason: "not_permitted",
@@ -159,10 +160,10 @@ const make = Effect.gen(function* () {
       yield* authorize;
       const cards = yield* publisher.listByRequest(input.requestId, principal.actorId);
       yield* authorize;
-      return { cards };
+      return { cards, ...(localViewer !== undefined && { localViewer }) };
     }
     const cards = yield* publisher.listByRequest(input.requestId);
-    return { cards };
+    return { cards, ...(localViewer !== undefined && { localViewer }) };
   });
 
   const publish: PreviewRpc["Service"]["publish"] = Effect.fn("PreviewRpc.publish")(

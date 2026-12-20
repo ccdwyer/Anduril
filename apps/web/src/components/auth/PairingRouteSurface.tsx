@@ -116,7 +116,7 @@ export function PairingRouteSurface({
   const [choice, setChoice] = useState<"checking" | "viewer" | "member" | "unknown" | null>(
     link.startup && autoPairToken ? "checking" : null,
   );
-  const [credential, setCredential] = useState(autoPairToken ?? "");
+  const [credential, setCredential] = useState("");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [credentialRejected, setCredentialRejected] = useState(initialCredentialRejected);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -137,6 +137,7 @@ export function PairingRouteSurface({
 
     setIsSubmitting(false);
     setCredentialRejected(rejected);
+    setCredential(rejected ? "" : nextCredential);
 
     if (submitError) {
       setErrorMessage(submitError);
@@ -188,7 +189,7 @@ export function PairingRouteSurface({
       const startup = isStartupPairing();
       activeLink.current = null;
       setChoice(startup ? "checking" : null);
-      setCredential(next);
+      setCredential("");
       setLink({ token: next, startup });
     };
     window.addEventListener("hashchange", takeLinkedToken);
@@ -226,14 +227,31 @@ export function PairingRouteSurface({
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={gt`Pair with this environment`}
-        description={describeAuthGate(auth?.bootstrapMethods ?? ["one-time-token"], messages)}
+        title={credentialRejected ? gt`Get a fresh link` : gt`Pair with this environment`}
+        description={
+          credentialRejected
+            ? gt`This link or token wasn’t accepted. To connect, ask the owner for a new link. If you run Anduril yourself, open “On the server computer” below.`
+            : describeAuthGate(auth?.bootstrapMethods ?? ["one-time-token"], messages)
+        }
       />
 
       {window.location.search === "?cleanup=incomplete" && (
         <Alert variant="error">
           <AlertDescription>{gt`You’re signed out, but some chats or drafts may still be saved in this browser. Clear this site’s data in your browser settings.`}</AlertDescription>
         </Alert>
+      )}
+
+      {credentialRejected && (
+        <details className="mt-4 space-y-3 text-sm">
+          <summary className="cursor-pointer font-medium">{gt`On the server computer`}</summary>
+          <p>{gt`Look for a fresh link in the terminal where Anduril started. To make one, run one of these commands in a second terminal. Use the same --base-dir if you set one.`}</p>
+          <p>{gt`Connect a new browser`}</p>
+          <CommandBlock command={`${APP_CLI_NAME} pair`} />
+          <p>{gt`Become the first owner if nobody has claimed access`}</p>
+          <CommandBlock command={`${APP_CLI_NAME} pair --first-owner`} />
+          <p>{gt`If you lost access as an owner, confirm your name and follow the recovery prompts. Keep this link private.`}</p>
+          <CommandBlock command={`${APP_CLI_NAME} pair --recover-owner`} />
+        </details>
       )}
 
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -256,35 +274,10 @@ export function PairingRouteSurface({
           />
         </div>
 
-        {errorMessage ? (
+        {errorMessage && !credentialRejected ? (
           <Alert variant="error">
             <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
-        ) : null}
-
-        {credentialRejected ? (
-          <div className="space-y-2 text-sm">
-            <p>
-              <T>
-                If nobody has paired yet, open the latest link in the terminal where you started
-                Anduril. If someone has already paired, ask the owner for a new link.
-              </T>
-            </p>
-            <p>
-              <T>
-                To get a new link, run this command on the computer where Anduril is running, then
-                open the link it prints.
-              </T>
-            </p>
-            <CommandBlock command={`${APP_CLI_NAME} pair`} />
-            <p>
-              <T>
-                If nobody owns Factory on this server yet, run this instead to become its first
-                owner:
-              </T>
-            </p>
-            <CommandBlock command={`${APP_CLI_NAME} pair --first-owner`} />
-          </div>
         ) : null}
 
         <div className="flex flex-wrap gap-2">
