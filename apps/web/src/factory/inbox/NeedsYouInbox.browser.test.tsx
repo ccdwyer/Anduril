@@ -178,7 +178,12 @@ it("refreshes the Board, chat and unfinished proof on the same tick, then leaves
   };
   const release = [
     registry.mount(createWorkItemsQuery("test-board")(target)),
-    registry.mount(factoryIntakeEnvironment.listWorkItems(target)),
+    registry.mount(
+      factoryIntakeEnvironment.listWorkItems({
+        environmentId: ENVIRONMENT_ID,
+        input: { ...target.input, requestId: FactoryRequestId.make("tick") },
+      }),
+    ),
     registry.mount(
       factoryExecutionEnvironment.getCandidateManifest({
         environmentId: ENVIRONMENT_ID,
