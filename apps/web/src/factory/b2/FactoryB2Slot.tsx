@@ -28,6 +28,8 @@ import type { PreviewRevisionContext } from "../preview/PreviewCardList";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
 
 export interface FactoryB2SlotProps {
+  readonly offline?: boolean | undefined;
+  readonly expectedRunId?: string | null | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -221,6 +223,8 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
       <FactoryB2Panels
         key={requestId}
         progress={props.progress ?? null}
+        offline={props.offline}
+        expectedRunId={props.expectedRunId}
         refreshProgress={props.refreshProgress}
         reviewOpen={reviewOpen}
         environmentId={environmentId}

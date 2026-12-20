@@ -1,3 +1,5 @@
+import { TechnicalDetails } from "../TechnicalDetails";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
@@ -63,6 +65,8 @@ const isExecutionError = Schema.is(FactoryExecutionError);
 const isSnapshotError = Schema.is(FactorySnapshotError);
 
 export interface FactoryB2PanelsProps {
+  readonly offline?: boolean | undefined;
+  readonly expectedRunId?: string | null | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -142,7 +146,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const matchesRequest =
     correlation?.requestId === requestId && correlation.projectId === projectId;
   const candidates = useEnvironmentQuery(
-    matchesRequest
+    matchesRequest && props.progress !== "stopped"
       ? factoryExecutionEnvironment.getCandidateManifest({
           environmentId,
           input: { correlationId: correlation.correlationId },
@@ -152,36 +156,39 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const candidate = candidates.error ? null : candidates.data?.manifest;
   const progress = props.progress ?? null;
   const [sentCandidate, setSentCandidate] = useState<string | null>(null);
+  const replaced = decisionsQuery.error
+    ? []
+    : (decisionsQuery.data?.decisions.filter(
+        (d) =>
+          d.project === projectId &&
+          d.requestId === requestId &&
+          d.sentBackNote &&
+          d.state === "closed",
+      ) ?? []);
   const sentBack =
     candidate &&
     (candidate.candidateId === sentCandidate ||
-      decisionsQuery.data?.decisions.some(
+      replaced.some(
         (d) =>
-          d.requestId === requestId &&
-          d.project === projectId &&
-          d.sentBackNote &&
+          d.decisionId === chatReleaseDecisionId(candidate.runId) &&
           d.build === candidate.buildId &&
           d.headRevision === candidate.headSha,
       ));
+  const wrongRun =
+    !!props.expectedRunId && matchesRequest && props.expectedRunId !== correlation.interpretedRunId;
   const awaitingReplacement =
     currentReview &&
-    matchesRequest &&
-    ((sentBack &&
-      ["waiting_approval", "superseded", "cancelled", "running"].includes(correlation.status)) ||
-      (candidate &&
-        candidate.runId !== correlation.interpretedRunId &&
-        ["waiting_approval", "running"].includes(correlation.status)));
-  const refreshReplacement = useEffectEvent(() => {
-    runs.refresh();
-    candidates.refresh();
-    decisionsQuery.refresh();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The same correlation returns the old terminal manifest until the next builder commits.
-  useEffect(() => {
-    if (!awaitingReplacement) return;
-    const timer = window.setInterval(refreshReplacement, 5000);
-    return () => window.clearInterval(timer);
-  }, [awaitingReplacement]);
+    progress !== "stopped" &&
+    ((progress === "revising" && replaced.length > 0) ||
+      wrongRun ||
+      (matchesRequest &&
+        ((sentBack &&
+          ["waiting_approval", "superseded", "cancelled", "running"].includes(
+            correlation.status,
+          )) ||
+          (((!candidate && replaced.length > 0) ||
+            (candidate && candidate.runId !== correlation.interpretedRunId)) &&
+            ["waiting_approval", "running"].includes(correlation.status)))));
   const building =
     (progress === null || progress === "building") &&
     matchesRequest &&
@@ -205,6 +212,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         }),
   );
 
+  const history = useEnvironmentQuery(
+    currentReview && replaced.length > 0
+      ? factoryEvidenceEnvironment.listArtifacts({ environmentId, input: { requestId } })
+      : null,
+  );
   const cards =
     previewsQuery.error || awaitingRun
       ? []
@@ -361,6 +373,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     );
   const proofAction = gt`Ask the project owner to check access to this build’s proof or run verification again.`;
   const currentCandidate =
+    !wrongRun &&
+    progress !== "stopped" &&
     !sentBack &&
     matchesRequest &&
     correlation.interpretedRunId === effectiveRunId &&
@@ -484,6 +498,79 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           decision.requestId === requestId &&
           (projectId === null || decision.project === projectId),
       ) ?? []);
+
+  const awaitingDecision =
+    currentReview &&
+    currentCandidate &&
+    job === "verified" &&
+    correlation.status === "waiting_approval" &&
+    !decisions.some(
+      (d) =>
+        d.decisionId.startsWith(`gate:${candidate.runId}:${d.stepId.slice(5)}:`) &&
+        d.headRevision === candidate.headSha &&
+        d.build === candidate.buildId,
+    );
+  const lookupError = currentReview
+    ? (runs.error ?? candidates.error ?? failedQueries[0]?.error)
+    : null;
+  const temporary =
+    !!lookupError &&
+    (/\b503\b|^(Candidate manifest|Execution correlation) not found\.?$/i.test(lookupError) ||
+      (lookupError === candidates.error &&
+        isExecutionError(candidates.failure) &&
+        candidates.failure.reason === "not_found"));
+  const missing =
+    currentReview &&
+    progress !== "stopped" &&
+    !props.offline &&
+    (temporary ||
+      (!lookupError &&
+        (awaitingDecision || awaitingReplacement || (!candidate && progress === "checking"))));
+  const activeReplacement =
+    awaitingReplacement &&
+    !lookupError &&
+    !wrongRun &&
+    matchesRequest &&
+    correlation.status === "running" &&
+    (progress === "revising" || progress === "building" || progress === "checking");
+  const lookupKey =
+    missing && !activeReplacement
+      ? JSON.stringify([requestId, correlation?.interpretedRunId])
+      : null;
+  // Six five-second reads cover a restart and multiple Board refreshes without masking a broken lookup.
+  const [grace, setGrace] = useState<{ key: string | null; until: number | null }>({
+    key: null,
+    until: null,
+  });
+  if (grace.key !== lookupKey)
+    setGrace(() => ({ key: lookupKey, until: lookupKey ? Date.now() + 30_000 : null }));
+  const expired = useDeadlinePassed(grace.until);
+  const waiting = missing && !expired;
+  const refreshQueries = () => {
+    runs.refresh();
+    if (matchesRequest) candidates.refresh();
+    if (history.error) history.refresh();
+    decisionsQuery.refresh();
+    props.refreshProgress?.();
+    if (effectiveRunId) {
+      artifactsQuery.refresh();
+      reportQuery.refresh();
+    }
+    for (const query of [actor, projectAccess, snapshotsQuery]) if (query.error) query.refresh();
+  };
+  const refreshReview = useEffectEvent(refreshQueries);
+  const offline = useRef(props.offline);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconnect can miss both the new correlation and its final verification event.
+  useEffect(() => {
+    if (offline.current && !props.offline && currentReview) refreshReview();
+    offline.current = props.offline;
+  }, [props.offline, currentReview]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A replacement can leave a final manifest cached until the next build is committed.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(refreshReview, 5000);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
 
   // Hide completely when no B2 data is present yet (keeps stock/B1 threads uncluttered).
   if (
@@ -703,9 +790,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     progress === "resuming" ||
     progress === "checking" ||
     (currentCandidate && (job === "pending" || job === "running"));
-  const visibleDecisions = checking
-    ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
-    : decisions;
+  const visibleDecisions =
+    checking || awaitingReplacement || progress === "stopped"
+      ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
+      : decisions;
   const drawer: DecisionRecordDrawerProps = {
     approvalNote: (decision) =>
       candidate &&
@@ -782,9 +870,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         !!verifiedReport &&
         decision.project === projectId &&
         decision.requestId === requestId &&
-        (!namedRelease ||
-          (effectiveRunId !== null &&
-            decision.decisionId === chatReleaseDecisionId(effectiveRunId))) &&
+        effectiveRunId !== null &&
+        decision.decisionId.startsWith(`gate:${effectiveRunId}:${decision.stepId.slice(5)}:`) &&
+        (!namedRelease || decision.decisionId === chatReleaseDecisionId(effectiveRunId)) &&
         acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
       );
     },
@@ -870,7 +958,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
   const evidence = (
     <>
-      {previewsQuery.error ? (
+      {previewsQuery.error && !waiting ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
           {gt`Preview access could not be confirmed. Links are hidden.`}
           <Button
@@ -883,9 +971,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         renderPreviews(otherCards)
       ) : null}
 
-      {failedQueries.length > 0 ? (
+      {failedQueries.length > 0 && !waiting && !runs.error && !candidates.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
-          {failedQueries[0]?.error}
+          {gt`Could not load the build details. Try again.`}
+          <TechnicalDetails>{failedQueries[0]?.error}</TechnicalDetails>
           <Button
             size="compact"
             variant="outline"
@@ -894,7 +983,37 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         </div>
       ) : null}
 
+      {replaced.map((decision, index) => {
+        const earlier = history.error
+          ? []
+          : history.data?.artifacts.filter(
+              (a) =>
+                a.requestId === requestId &&
+                decision.decisionId === chatReleaseDecisionId(a.runId) &&
+                a.binding.headRevision === decision.headRevision &&
+                a.binding.buildId === decision.build,
+            );
+        return (
+          <details key={decision.decisionId}>
+            <summary className="cursor-pointer text-muted-foreground">{gt`Version ${{ version: index + 1 }}, replaced`}</summary>
+            <p>{decision.sentBackNote}</p>
+            {earlier?.length ? (
+              <VerificationArtifactViewer
+                artifacts={earlier}
+                currentArtifactIds={new Set()}
+                unavailableArtifactIds={new Set(history.data?.unavailableArtifactIds)}
+                canAnnotate={() => false}
+              />
+            ) : null}
+          </details>
+        );
+      })}
       {shownReport !== null &&
+      !sentBack &&
+      !awaitingReplacement &&
+      !temporary &&
+      progress !== "stopped" &&
+      !(replaced.length && !currentCandidate) &&
       progress !== "startFailed" &&
       progress !== "rebuild" &&
       !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
@@ -920,7 +1039,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : null}
 
-      {artifacts.length > 0 ? (
+      {artifacts.length > 0 &&
+      !sentBack &&
+      !awaitingReplacement &&
+      !(replaced.length && !currentCandidate) ? (
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
@@ -967,7 +1089,35 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       aria-label={gt`Verification and preview panels`}
       className="mb-2 space-y-2"
     >
-      {props.reviewOpen && projectId ? (
+      {currentReview &&
+      (progress === "stopped" ||
+        awaitingReplacement ||
+        runs.error ||
+        candidates.error ||
+        (missing && expired && !failedQueries.length)) ? (
+        <>
+          {progress === "stopped" ? null : waiting || props.offline ? (
+            <p>{gt`Waiting for a build for this request.`}</p>
+          ) : (
+            <div role="alert">
+              {gt`Could not load the build details. Try again.`}
+              {lookupError && <TechnicalDetails>{lookupError}</TechnicalDetails>}
+              <Button
+                size="compact"
+                variant="outline"
+                onClick={() => {
+                  setGrace({ key: null, until: null });
+                  refreshQueries();
+                }}
+              >{gt`Refresh`}</Button>
+            </div>
+          )}
+          {evidence}
+          {!waiting && visibleDecisions.length > 0 && (
+            <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
+          )}
+        </>
+      ) : props.reviewOpen && projectId ? (
         <CandidateReview
           key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}

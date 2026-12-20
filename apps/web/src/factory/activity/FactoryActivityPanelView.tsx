@@ -44,6 +44,8 @@ function progressLabel(
       return gt`Queued`;
     case "building":
       return state === "idle" ? gt`Building` : null;
+    case "stopped":
+      return gt`Build stopped`;
     case "blocked":
       return state === "idle" || state === "needs_you" ? gt`Build stopped` : null;
     case "waiting":
@@ -418,6 +420,7 @@ function LastAction({
 }
 
 function RecentActions({ data }: { readonly data: FactoryActivityClientState }) {
+  const gt = useGT();
   const recent = data.projection.recentActions.slice(-RECENT_SHOWN).toReversed();
   if (recent.length === 0) return null;
   return (
@@ -427,7 +430,9 @@ function RecentActions({ data }: { readonly data: FactoryActivityClientState }) 
       </summary>
       <ol className="mt-1 space-y-0.5">
         {recent.map((entry) => (
-          <li key={entry.seq}>{entry.label}</li>
+          <li key={entry.seq}>
+            {entry.label === "Decision needed" ? gt`Review requested` : entry.label}
+          </li>
         ))}
       </ol>
     </details>

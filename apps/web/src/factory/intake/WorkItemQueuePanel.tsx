@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../TechnicalDetails";
 import { MANUAL_PM_PUSH_PLUGIN_NAME } from "@t3tools/contracts";
 import type {
   FactoryIntakeTriggerPollNowInput,
@@ -613,30 +614,32 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
                   {admissionGuidance(operation, gt, props.workers)}
                 </p>
               ) : null}
-              <div className="flex flex-wrap items-center gap-3 font-mono text-3xs text-muted-foreground">
-                <span>
-                  {gt`Ticket`} {item.workItemId}
-                </span>
-                <span>
-                  {gt`Incident:`} {item.incidentKey}
-                </span>
-                <span>{gt`Received ${{ time: timestamp(item.createdAtMs) }}`}</span>
-                {dispatchRun ? (
-                  <span data-testid={`work-item-run-${item.workItemId}`}>
-                    {gt`Dispatch run`} {dispatchRun}
-                  </span>
-                ) : null}
-                {operation?.runId ? (
+              <TechnicalDetails>
+                <div className="flex flex-wrap items-center gap-3 font-mono text-3xs text-muted-foreground">
                   <span>
-                    {gt`Workflow run`} {operation.runId}
+                    {gt`Ticket`} {item.workItemId}
                   </span>
-                ) : null}
-                {item.requestId !== null ? (
-                  <span data-testid={`work-item-request-${item.workItemId}`}>
-                    {gt`Request:`} {item.requestId}
+                  <span>
+                    {gt`Incident:`} {item.incidentKey}
                   </span>
-                ) : null}
-              </div>
+                  <span>{gt`Received ${{ time: timestamp(item.createdAtMs) }}`}</span>
+                  {dispatchRun ? (
+                    <span data-testid={`work-item-run-${item.workItemId}`}>
+                      {gt`Dispatch run`} {dispatchRun}
+                    </span>
+                  ) : null}
+                  {operation?.runId ? (
+                    <span>
+                      {gt`Workflow run`} {operation.runId}
+                    </span>
+                  ) : null}
+                  {item.requestId !== null ? (
+                    <span data-testid={`work-item-request-${item.workItemId}`}>
+                      {gt`Request:`} {item.requestId}
+                    </span>
+                  ) : null}
+                </div>
+              </TechnicalDetails>
             </li>
           ))}
         </ul>

@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { FactoryB2Slot } from "../b2/FactoryB2Slot";
 import { FactoryB2Panels } from "./FactoryB2Panels";
@@ -224,6 +224,44 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
 
     expect(screen.container.querySelector('[data-testid="factory-b2-panels"]')).toBeNull();
     expect(typeof publishFactoryPreview).toBe("function");
+  });
+
+  it("refreshes on reconnect and limits temporary lookup failures to thirty seconds", async () => {
+    using _clock = fakeTimers({ now: 10_000 });
+    const refreshProgress = vi.fn();
+    const panel = (offline: boolean) => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={FactoryRequestId.make("request:recover")}
+        projectId={ProjectId.make("project")}
+        activeThreadId={ThreadId.make("thread:recover")}
+        composerConnection={null}
+        reviewOpen
+        offline={offline}
+        refreshProgress={refreshProgress}
+      />
+    );
+    fixture.correlationError = "Server returned status 503";
+    try {
+      await using screen = await render(panel(true));
+      fixture.refresh.mockClear();
+      await screen.rerender(panel(false));
+      expect(refreshProgress).toHaveBeenCalledOnce();
+      expect(fixture.refresh).toHaveBeenCalledWith("correlation");
+      expect(screen.container.textContent).toContain("Waiting for a build");
+      expect(screen.container.textContent).not.toContain("503");
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.container.querySelector("details")?.textContent).toContain("503");
+      expect(screen.container.textContent).toContain("Could not load the build details");
+      fixture.refresh.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fixture.refresh).not.toHaveBeenCalled();
+      fixture.correlationError = "Permission denied";
+      await screen.rerender(panel(false));
+      expect(screen.container.querySelector("details")?.textContent).toContain("Permission denied");
+    } finally {
+      fixture.correlationError = null;
+    }
   });
 
   it("opens the current run's report before it has proof, even with a prior preview", async () => {
@@ -1109,18 +1147,66 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         },
       ],
     };
+    using _replacementClock = fakeTimers({ now: 10_000 });
     const interval = vi.spyOn(window, "setInterval");
+    const clear = vi.spyOn(window, "clearInterval");
     try {
       await screen.rerender(panel());
-      const poll = interval.mock.calls.find(([, ms]) => ms === 5000)?.[0];
+      await expect.element(screen.getByText("Version 1, replaced")).toBeVisible();
+      expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
+      fixture.candidate = null;
+      fixture.correlation = {
+        correlation: { ...identity, interpretedRunId: "next", status: "running" },
+      };
+      await screen.rerender(<FactoryB2Panels {...panel().props} progress="revising" />);
+      expect(approve.query()).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(35_000));
+      expect(screen.container.textContent).toContain("Waiting for a build");
+      expect(screen.container.textContent).not.toContain("Could not load the build details");
+      const timerIndex = interval.mock.calls.findIndex(([, ms]) => ms === 5000);
+      const poll = interval.mock.calls[timerIndex]?.[0];
+      const timer = interval.mock.results[timerIndex]?.value;
+      expect(clear).not.toHaveBeenCalledWith(timer);
       expect(typeof poll).toBe("function");
       fixture.refresh.mockClear();
       if (typeof poll === "function") poll();
       expect(fixture.refresh).toHaveBeenCalledWith("candidate");
       expect(fixture.refresh).toHaveBeenCalledWith("correlation");
       expect(fixture.refresh).toHaveBeenCalledWith("decisions");
+      const next = FactoryRunId.make("next");
+      const nextId = "gate:next:review:release";
+      const old = { ...initialDecisions.decisions[0], state: "closed", sentBackNote: "Try again" };
+      fixture.correlation = {
+        correlation: {
+          ...identity,
+          interpretedRunId: next,
+          intentRevision: 2,
+          status: "waiting_approval",
+        },
+      };
+      fixture.candidate = {
+        ...candidate,
+        manifest: { ...candidate.manifest, runId: next, candidateId: "next-candidate" },
+      };
+      const passed = report(true, "current");
+      fixture.report = {
+        ...passed,
+        acceptance: { ...passed.acceptance, runId: next },
+        verdicts: passed.verdicts.map((v) => ({ ...v, runId: next })),
+      };
+      fixture.artifacts = { artifacts: [{ ...capture, runId: next }] };
+      fixture.decisions = {
+        decisions: [old, { ...initialDecisions.decisions[0], decisionId: nextId, runId: next }],
+      };
+      await screen.rerender(panel(requestId, projectId, next));
+      await expect.element(screen.getByTestId(`decision-approve-button-${nextId}`)).toBeVisible();
+      expect(clear).toHaveBeenCalledWith(timer);
+      expect(approve.query()).toBeNull();
     } finally {
+      fixture.report = report(true, "current");
+      fixture.artifacts = { artifacts: [capture] };
       interval.mockRestore();
+      clear.mockRestore();
       fixture.correlation = initialCorrelation;
       fixture.decisions = initialDecisions;
     }

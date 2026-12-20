@@ -151,6 +151,20 @@ describe("Factory ticket classification", () => {
     expect(requestProgress(undone)).toBe("undone");
     expect(requestProgress(undone, receipt)).toBe("undone");
   });
+  it("only stops a building ticket for the same request and run", () => {
+    const op = ticket({ run: "running", verification: null, pendingApprovals: 0 }).operation;
+    const failed = {
+      projectId: "alpha",
+      requestId: "root",
+      interpretedRunId: "run",
+      status: "failed" as const,
+      mergeCommitSha: null,
+    };
+    expect(requestProgress(op, failed)).toBe("stopped");
+    expect(requestProgress(op, { ...failed, interpretedRunId: "older" })).toBe("building");
+    expect(requestProgress(op, { ...failed, requestId: "other" })).toBe("building");
+    expect(requestProgress(op, { ...failed, projectId: "other" })).toBe("building");
+  });
   it("ignores the closed run while the corrected request is queued", () => {
     const op = ticket({
       intake: "pending",

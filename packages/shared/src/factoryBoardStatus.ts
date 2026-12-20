@@ -185,12 +185,18 @@ export function requestProgress(
         !op.rollback &&
         op.execution !== "superseded"))
   ) {
+    if (
+      op?.runId &&
+      (run.status === "failed" || run.status === "timed_out" || run.status === "cancelled")
+    )
+      return "stopped";
     if (run.localDelivery && (localUndoCompleted || op?.deliveryUndone)) return "undone";
     if (run.status === "merged" && run.mergeCommitSha?.trim())
       return run.localDelivery ? "added" : "merged";
     if (run.status === "pr_opened" && (!op || op.execution === "running")) return "pullRequest";
   }
   const { lane, reason } = classifyOperation(op);
+  if (reason === "failed" || reason === "cancelled") return "stopped";
   if (reason === "retry" || reason === "intake") return "startFailed";
   if (reason === "ticketBlocked" && op?.feature?.canRebuild) {
     const ticket = featureBlocker(op.feature);

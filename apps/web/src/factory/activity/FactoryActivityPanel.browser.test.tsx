@@ -212,6 +212,7 @@ describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
     ["pullRequest", "Pull request open"],
     ["merged", "Merged"],
     ["revising", "Updating the build after the review note"],
+    ["stopped", "Build stopped"],
   ] as const)(
     "replaces a stale decision prompt when the request is %s",
     async (progress, label) => {
@@ -239,6 +240,7 @@ describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
         .toHaveTextContent("Needs you: Decision needed");
       await screen.rerender(<FactoryActivityPanelView data={data} now={T0} progress={progress} />);
       await expect.element(screen.getByTestId("factory-activity-state")).toHaveTextContent(label);
+      expect(screen.container.querySelector("details ol")?.textContent).toBe("Review requested");
       expect(screen.getByTestId("factory-activity-next-actor").query()).toBeNull();
       expect(screen.container.textContent).not.toContain("review the pending request");
     },

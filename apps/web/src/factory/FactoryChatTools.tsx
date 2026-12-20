@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, useGT } from "gt-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
@@ -97,6 +97,19 @@ export function FactoryChatTools(props: Props) {
   const decisions = useEnvironmentQuery(
     work ? factoryDecisionEnvironment.listForRequest(input) : null,
   );
+  const refreshConnection = useEffectEvent(() => {
+    board.refresh();
+    if (work) {
+      runs.refresh();
+      decisions.refresh();
+    }
+  });
+  const disconnected = useRef(props.offline);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A server restart can end a turn without sending the last activity event.
+  useEffect(() => {
+    if (disconnected.current && !props.offline) refreshConnection();
+    disconnected.current = props.offline;
+  }, [props.offline]);
   const pending = decisions.error
     ? []
     : (decisions.data?.decisions.filter(
@@ -130,15 +143,15 @@ export function FactoryChatTools(props: Props) {
   );
   const blocked = Object.values(projection?.blocked ?? {});
   const waiting = progress ? [] : Object.values(projection?.needsYou ?? {});
-  const limit = status === "budget_exceeded";
+  const sameRun = !operation || (!!operation.runId && operation.runId === run?.interpretedRunId);
+  const limit = sameRun && status === "budget_exceeded";
   const stopped =
     progress === "blocked" ||
     progress === "startFailed" ||
     progress === "rebuild" ||
     limit ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "timed_out" ||
+    progress === "stopped" ||
+    (sameRun && (status === "failed" || status === "cancelled" || status === "timed_out")) ||
     blocked.length > 0 ||
     !!snapshot?.stopHolds.some((h) => h.state !== "released") ||
     !!snapshot?.failedStops.length;
@@ -156,7 +169,7 @@ export function FactoryChatTools(props: Props) {
     progress === "building" ||
     (!progress && status === "running");
   const target = snapshot?.targets.find((t) => t.role === "child") ?? snapshot?.targets[0];
-  const show = (selector?: string) => {
+  const show = (selector?: string, focusReceipt = false) => {
     setDirect(true);
     requestAnimationFrame(() => {
       const root = panel.current;
@@ -177,9 +190,24 @@ export function FactoryChatTools(props: Props) {
       }
       if (element.tabIndex < 0 && !element.hasAttribute("tabindex")) element.tabIndex = -1;
       element.focus({ preventScroll: true });
-      element.scrollIntoView({ block: "nearest" });
+      if (focusReceipt) {
+        requestAnimationFrame(() => {
+          const receipt = root.querySelector<HTMLElement>('[data-testid="approved-work-receipt"]');
+          (receipt ?? element).scrollIntoView({ block: receipt ? "center" : "start" });
+        });
+      } else element.scrollIntoView({ block: "nearest" });
     });
   };
+  const retryLink =
+    operation?.restartable === "run" && writable ? (
+      <button
+        type="button"
+        className="mr-2 text-info underline"
+        onClick={() => show('[data-testid="factory-ideation-toggle"]', true)}
+      >
+        {gt`View retry options`}
+      </button>
+    ) : null;
   const summary = (step?: { id: string; label: string; responsible?: string | undefined }) => {
     const count =
       Number(stopped) + mine.length + Number(running && !stopped && !progress) + Number(!!step);
@@ -200,6 +228,10 @@ export function FactoryChatTools(props: Props) {
       gt`You are offline`
     ) : activity.error ? (
       gt`Live updates unavailable`
+    ) : progress === "stopped" ? (
+      <>
+        {gt`Build stopped`} · {retryLink ?? review}
+      </>
     ) : progressText ? (
       progressText
     ) : progress === "merged" ? (
@@ -326,6 +358,8 @@ export function FactoryChatTools(props: Props) {
           requestId={requestId}
           waitForBinding
         />
+        {progress === "stopped" &&
+          (retryLink ?? <p>{gt`Check the failed step and its evidence before retrying.`}</p>)}
         {progress === "rebuild" && operation && writable && (
           <details className="w-full">
             <summary
@@ -342,6 +376,8 @@ export function FactoryChatTools(props: Props) {
         )}
         <FactoryB2Slot
           progress={progress}
+          offline={props.offline}
+          expectedRunId={operation?.runId}
           refreshProgress={board.refresh}
           {...scope}
           activeThreadId={props.activeThreadId}
