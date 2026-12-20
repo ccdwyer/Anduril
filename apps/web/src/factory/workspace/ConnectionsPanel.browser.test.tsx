@@ -165,7 +165,7 @@ describe("Workflow connections", () => {
       Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 1 } })),
     );
   }
-  it("offers optional setup once and always warns about missed alerts", async () => {
+  it("keeps alert setup until dismissed and always warns about missed alerts", async () => {
     reset();
     const notice = () => (
       <AlertChannelNotice
@@ -179,6 +179,13 @@ describe("Workflow connections", () => {
     await expect
       .element(screen.getByRole("link", { name: "Choose where alerts go" }))
       .toBeVisible();
+    await userEvent.click(screen.getByRole("link", { name: "Choose where alerts go" }));
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.searchStr).toContain("section=connections"),
+    );
+    await screen.rerender(<div />);
+    screen.router?.history.back();
+    await vi.waitFor(() => expect(screen.router?.state.location.href).toBe("/"));
     state.alertChannel.hasApprovedBuild = true;
     await screen.rerender(notice());
     await expect.element(screen.getByText("Optional")).toBeVisible();

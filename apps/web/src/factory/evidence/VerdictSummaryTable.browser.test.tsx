@@ -348,7 +348,8 @@ describe("VerdictSummaryTable (B2-3)", () => {
             verdict: "pass",
             executed: true,
             expectedSummary: "Page renders",
-            observedSummary: "Rendered cleanly",
+            observedSummary:
+              "Rendered cleanly. Verified at https://example.test/ using a new check.",
             blockedCause: null,
             waiver: null,
             artifactIds: [ArtifactId.make("art:ok")],
@@ -363,6 +364,13 @@ describe("VerdictSummaryTable (B2-3)", () => {
       />,
     );
 
+    await expect
+      .element(
+        screen.getByText("Rendered cleanly. Verified at https://example.test/ using a new check.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
       "Run accepted",
     );

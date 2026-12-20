@@ -36,7 +36,6 @@ export function AlertChannelNotice({
         <Link
           {...factoryLocation(environmentId, projectId, "connections")}
           className="text-xs text-info underline"
-          onClick={() => dismiss(true)}
         >{gt`Choose where alerts go`}</Link>
         <Button size="xs" variant="ghost" onClick={() => dismiss(true)}>{gt`Dismiss`}</Button>
       </div>

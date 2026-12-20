@@ -42,7 +42,8 @@ export interface VerdictSummaryTableProps {
   readonly onGrantException?: (draft: GrantExceptionDraft) => void | Promise<void>;
 }
 
-// Web checks append diagnostics to the observation. Keep unfamiliar results intact.
+// The web verifier sends one string. Update these patterns when its wording changes
+// and leave unfamiliar observations intact.
 function visibleObservation(record: VerdictRecord) {
   const text = record.observedSummary;
   if (record.pluginName !== "factory.verifier.web") return text;
