@@ -23,6 +23,15 @@ export type BoardLane = (typeof boardLanes)[number];
 
 type Op = FactoryWorkItemOperation;
 
+export const restoredBuildReason =
+  "This build was made on the old computer. Build it again to add it here.";
+
+export function restoredApproval(op: Op | undefined | null) {
+  return (
+    op?.intake === "dispatched" && op.runError === restoredBuildReason && op.restartable === "run"
+  );
+}
+
 export function featureBlocker(feature: NonNullable<Op["feature"]>) {
   const notice = feature.notice;
   if (
@@ -52,6 +61,7 @@ export function classifyOperation(op: Op | null): {
   if (op.intake === "settled") return status("done", "settled");
   if (op.intake === "brief_changed") return status("done", "briefChanged");
   if (op.intake === "quarantined") return status("blocked", "quarantined");
+  if (restoredApproval(op)) return status("review", "waiting");
   if (op.execution === "superseded") return status("done", "superseded");
   if (op.execution === "remote_unknown_parked") return status("blocked", "remote");
   if (op.rollback === "verified_restored") return status("done", "restored");
@@ -299,12 +309,7 @@ export function reasonRole(op: Op | null, reason: FactoryBoardReason): Acting | 
       op?.dispatchHold === "review_started")
   )
     return role("project_owner");
-  if (
-    reason === "rollback" ||
-    reason === "reconcile" ||
-    (reason === "budget" && needsReconciliation(op))
-  )
-    return role("operator");
+  if (reason === "rollback" || reason === "reconcile") return role("operator");
   if (
     reason === "ticketBlocked" ||
     reason === "quarantined" ||

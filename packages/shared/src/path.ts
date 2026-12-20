@@ -278,3 +278,11 @@ export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): s
   const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
   return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
 }
+
+// A recovered project's missing root carries its checkout requirements until the owner moves it.
+export function restoredFolder(path: string | undefined) {
+  const match = path?.match(
+    /[\\/]unconnected[\\/][a-f0-9]+[\\/]([a-f0-9]{64}|local)[\\/]([a-f0-9]{40}|[a-f0-9]{64}|none)[\\/]([^\\/]+)$/,
+  );
+  return match ? { origin: match[1]!, base: match[2]!, folder: match[3]! } : undefined;
+}

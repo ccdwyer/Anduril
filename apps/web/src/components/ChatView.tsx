@@ -102,6 +102,7 @@ import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
+import { restoredFolder } from "@t3tools/shared/path";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Option from "effect/Option";
@@ -1454,7 +1455,8 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
-  const missingPath = missingWorkspacePath(serverRuntime?.lastError);
+  const recorded = restoredFolder(workspacePath);
+  const missingPath = recorded ? workspacePath : missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
     missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
   const workspaceRecovery = useEnvironmentQuery(
@@ -1476,7 +1478,7 @@ export default function ChatView(props: ChatViewProps) {
     workspaceRecovery.error === null &&
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
-          path: workspacePath,
+          path: recorded?.folder ?? workspacePath,
           canLeaveProject: activeThreadShell?.lineage.sideChat !== true,
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
           canMove:

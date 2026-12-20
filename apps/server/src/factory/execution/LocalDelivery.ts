@@ -288,6 +288,7 @@ export const recoverLocalDeliveries = Effect.fn("LocalDelivery.recover")(functio
 const receiptFor = Effect.fn("LocalDelivery.receiptFor")(function* (
   sql: SqlClient.SqlClient,
   c: ExecutionCorrelationRecord,
+  viewOnly = false,
 ) {
   const [row] = yield* sql<{
     local_delivery: string;
@@ -299,7 +300,8 @@ const receiptFor = Effect.fn("LocalDelivery.receiptFor")(function* (
     onExcessProperty: "error",
   });
   if (
-    receipt.repoPath !== c.repoPath ||
+    (receipt.repoPath !== c.repoPath &&
+      !(viewOnly && receipt.undo?.completed && receipt.repoPath === "" && c.repoPath === null)) ||
     receipt.baseBranch !== c.baseBranch ||
     receipt.revision !== c.intentRevision ||
     receipt.headSha !== c.mergeCommitSha ||
@@ -312,7 +314,7 @@ const receiptFor = Effect.fn("LocalDelivery.receiptFor")(function* (
 
 export const localUndoView = Effect.fn("LocalDelivery.undoView")(
   function* (sql: SqlClient.SqlClient, c: ExecutionCorrelationRecord) {
-    const { receipt } = yield* receiptFor(sql, c);
+    const { receipt } = yield* receiptFor(sql, c, true);
     if (receipt.undo?.completed) return { completed: true, title: "", paths: [] };
     const binding = yield* resolveServerProjectWorkspaceBinding(c.projectId, Option.some(sql));
     if (

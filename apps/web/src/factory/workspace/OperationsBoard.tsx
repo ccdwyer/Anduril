@@ -65,7 +65,7 @@ import {
   failedRunNextStep,
   startFailureNextStep,
 } from "../intake/WorkItemQueuePanel";
-import { reasonRole, requestRole } from "@t3tools/shared/factoryBoardStatus";
+import { reasonRole, requestRole, restoredApproval } from "@t3tools/shared/factoryBoardStatus";
 import { factorySteeringEnvironment } from "../steering/steeringRpc";
 import { FactoryControlStatus } from "./FactoryControlStatus";
 import {
@@ -149,11 +149,7 @@ const isPrDelivery = (op: Ticket["operation"]) =>
 type ActorName = (actorId: string | null | undefined, role?: string) => string | null | undefined;
 
 // Tickets carry account ids. The project roster names them the way Team does.
-function useActorNames(
-  environmentId: EnvironmentId,
-  projectId: ProjectId | null,
-  unknownAsRole = false,
-): ActorName {
+function useActorNames(environmentId: EnvironmentId, projectId: ProjectId | null): ActorName {
   const gt = useGT();
   const roster = useEnvironmentQuery(
     projectId
@@ -165,7 +161,7 @@ function useActorNames(
     const member = actorId
       ? members?.find((m) => m.projectId === projectId && m.actorId === actorId)
       : undefined;
-    return member ? memberName(member, gt) : actorId && unknownAsRole && role ? role : actorId;
+    return member ? memberName(member, gt) : actorId && role ? role : actorId ? gt`Account` : null;
   };
 }
 
@@ -250,7 +246,7 @@ function InboxOwner({
   className: string;
 }) {
   const gt = useGT();
-  const name = useActorNames(environmentId, ticket.item.projectId, true);
+  const name = useActorNames(environmentId, ticket.item.projectId);
   const owner = ticketOwner(ticket, gt, name);
   return owner ? <span className={className}>{owner}</span> : null;
 }
@@ -443,8 +439,9 @@ function TicketPanel({
     : op?.webVerifierHold
       ? "web"
       : null;
-  const guidance =
-    ticket.reason === "quarantined" && (!actorId || !request)
+  const guidance = restoredApproval(op)
+    ? op?.runError
+    : ticket.reason === "quarantined" && (!actorId || !request)
       ? gt`The activity record is unreadable. A project owner can rebuild it and apply queued updates.`
       : nextStep(ticket, gt);
   const finished =
@@ -461,8 +458,8 @@ function TicketPanel({
     [gt`Source`, item.source],
     [gt`Request`, request],
     [gt`Dispatch`, op?.intake],
-    [gt`Workflow status`, op?.run],
-    [gt`Delivery`, op?.execution],
+    [gt`Workflow status`, restoredApproval(op) ? null : op?.run],
+    [gt`Delivery`, op?.deliveryUndone ? gt`Undone` : restoredApproval(op) ? null : op?.execution],
     [gt`Priority`, item.severity],
     [gt`Occurrences`, item.occurrenceCount],
     [gt`Received`, new Date(item.createdAtMs).toLocaleString()],
@@ -476,7 +473,10 @@ function TicketPanel({
     [gt`Step`, op?.currentNode],
     [gt`Dispatch attempts`, op?.attempts],
     [gt`Build commit`, op?.head],
-    [gt`Verification`, verificationLabel(op, gt)],
+    [
+      gt`Verification`,
+      restoredApproval(op) || op?.deliveryUndone ? null : verificationLabel(op, gt),
+    ],
     [gt`Open decisions`, op?.pendingApprovals],
     [
       gt`Approval requested`,
@@ -496,7 +496,7 @@ function TicketPanel({
       op?.webVerifierHold ||
       op?.repositoryHold
         ? ticketOwner(ticket, gt, name)
-        : name(op?.approver),
+        : name(op?.approver, gt`Approver`),
     ],
     [
       gt`Pull request`,
@@ -963,6 +963,7 @@ function ProjectBoard({
             />
             {statusText(ticket, gt, knownName(name))}
           </span>
+          {restoredApproval(op) && <span>{gt`A new paid build is required.`}</span>}
           {(op?.pendingCharges ?? 0) > 0 && <span>{gt`Budget charge pending`}</span>}
           {prNumber ? (
             <span className="inline-flex items-center gap-1">

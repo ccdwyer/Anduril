@@ -1,3 +1,4 @@
+import { restoredApproval } from "@t3tools/shared/factoryBoardStatus";
 import { remoteOutcome } from "@t3tools/shared/factoryInbox";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -61,6 +62,8 @@ export function RestartBuild({
       case "not_found":
         return gt`This build no longer exists.`;
       case "invalid_input":
+        if (error.message === "Confirm the repository and turn on builds in Project setup first.")
+          return gt`Confirm the repository and turn on builds in Project setup first.`;
         return error.message.startsWith(PULL_REQUEST_REFUSAL)
           ? gt`This request already has a pull request; continue from the build review.`
           : gt`This build is no longer failed, so it was not started again. Someone may already have started it.`;
@@ -68,6 +71,7 @@ export function RestartBuild({
         return gt`Check the build's latest state before trying again.`;
     }
   }
+  const restored = restoredApproval(operation);
   const unknown = operation.buildNotice === "remote_unknown";
   if (unknown && (!operation.runId || restartable !== "run")) return null;
   const confirming = unknown && confirmedRun === operation.runId;
@@ -98,7 +102,9 @@ export function RestartBuild({
       )}
       {restartable === "run" && (!unknown || confirming) && (
         <p className="w-full text-xs">
-          {gt`Starts a new run of the same approved request. This may incur charges.`}
+          {restored
+            ? gt`A new paid build is required.`
+            : gt`Starts a new run of the same approved request. This may incur charges.`}
         </p>
       )}
       <Button
@@ -108,13 +114,15 @@ export function RestartBuild({
         disabled={pending}
         onClick={() => (unknown && !confirming ? setConfirmedRun(operation.runId) : void restart())}
       >
-        {unknown
-          ? confirming
-            ? gt`I checked. Start a new run`
-            : gt`Review restart`
-          : unchanged
-            ? gt`Retry unchanged (paid build)`
-            : gt`Try starting again`}
+        {restored
+          ? gt`Build again`
+          : unknown
+            ? confirming
+              ? gt`I checked. Start a new run`
+              : gt`Review restart`
+            : unchanged
+              ? gt`Retry unchanged (paid build)`
+              : gt`Try starting again`}
       </Button>
       {refused && (
         <p className="w-full text-xs" role="alert">

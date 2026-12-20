@@ -1,3 +1,4 @@
+import { restoredBuildReason } from "@t3tools/shared/factoryBoardStatus";
 import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import { missingMergeDetails, type RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
@@ -404,6 +405,13 @@ export function CandidateReview({
     approval && decisionGateRole(approval) === "owner" ? "owner" : "gate_approver",
   );
   const job = candidates.data?.verification;
+  if (job?.detail === restoredBuildReason && run.status !== "merged")
+    return (
+      <>
+        <p className="text-xs">{job.detail}</p>
+        {renderEvidence(false)}
+      </>
+    );
   const judgment = candidates.data?.projectJudgment;
   const projectPassed =
     job?.status === "project_checks_passed" &&

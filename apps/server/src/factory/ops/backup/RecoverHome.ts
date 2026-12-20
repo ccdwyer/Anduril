@@ -15,7 +15,15 @@ import { WORKER_SIGNING_KEY_FILENAME } from "../../fleet/registry/WorkerRegistry
 import { discoverReferencedBlobsAndPins } from "./BackupBundleCreator.ts";
 import { attachmentName } from "./BackupAttachments.ts";
 import { copyPrivate } from "./BackupFiles.ts";
-import { attempt, BackupError, checkHome, files, stage, vault } from "./PortableBackup.ts";
+import {
+  decodeConfig,
+  attempt,
+  BackupError,
+  checkHome,
+  files,
+  stage,
+  vault,
+} from "./PortableBackup.ts";
 import { pauseRestoredState } from "./RecoveryState.ts";
 import { fsyncFileSync } from "./RestoreVerifier.ts";
 import { storagePath } from "./StoragePath.ts";
@@ -210,6 +218,7 @@ export const recoverHome = Effect.fn("PortableBackup.recoverHome")(function* (ba
         now,
         NodePath.join(base, "unconnected") + NodePath.sep,
         NodeCrypto.randomBytes(24).toString("hex"),
+        decodeConfig(NodeFS.readFileSync(storagePath(dir, "config.json"), "utf8")),
       );
       if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok")
         throw stateError("database integrity check");

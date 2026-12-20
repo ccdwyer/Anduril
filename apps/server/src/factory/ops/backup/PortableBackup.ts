@@ -3,6 +3,7 @@ import {
   isExactServiceVersion,
   compareExactServiceVersions,
 } from "../../../cloud/serviceProtocol.ts";
+import { recordRepositories } from "./RepositoryIdentity.ts";
 import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { hasTable, newerLedger, supportedLedgers } from "./BackupCompatibility.ts";
 import { attachmentName, referencedAttachments } from "./BackupAttachments.ts";
@@ -115,7 +116,7 @@ function inspectDatabase(
   }
 }
 
-const decodeConfig = Schema.decodeUnknownSync(
+export const decodeConfig = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
 export const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) {
@@ -223,6 +224,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
     const parent = yield* attempt(() => privateFolder(base, dbPath), storageError);
     const tmp = yield* stage(parent);
     const dir = NodePath.join(tmp, "bundle");
+    const repositoryWarnings: ReturnType<typeof recordRepositories> = [];
     const config: Record<string, string> = { version: packageJson.version, format: "offline-1" };
     const saved = yield* attempt(() => {
       const names = [];
@@ -243,6 +245,11 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         sanitize(file);
         const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
         try {
+          if (
+            hasTable(db, "factory_plugin_project_bindings") &&
+            hasTable(db, "projection_projects")
+          )
+            repositoryWarnings.push(...recordRepositories(db, config));
           if (usesExternalQueue(db)) config.queue = "external";
           const names = referencedAttachments(db, state);
           if (names.size) NodeFS.mkdirSync(NodePath.join(dir, "attachments"), { mode: 0o700 });
@@ -303,6 +310,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         NodeFS.linkSync(file, output);
         return {
           file: output,
+          repositoryWarnings,
           externalQueue: config.queue === "external",
           missingAttachments: Object.keys(config).filter((key) => key.startsWith("missing:"))
             .length,

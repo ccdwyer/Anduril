@@ -1,3 +1,4 @@
+import { checkRepository } from "../factory/ops/backup/RepositoryIdentity.ts";
 import {
   CommandId,
   isListedThreadLineage,
@@ -62,6 +63,7 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly allowRestoredRepositoryMismatch?: boolean | undefined;
   readonly expectedMissingWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -699,8 +701,17 @@ export const make = Effect.gen(function* () {
               projectId: input.projectId,
               workspaceRoot: input.workspaceRoot,
             });
+      if (input.allowRestoredRepositoryMismatch && workspaceRoot === previousRoot)
+        return yield* new ProjectInvalidError({
+          projectId: input.projectId,
+          detail: "Choose a new project folder first.",
+        });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        const detail = yield* Effect.promise(() =>
+          checkRepository(previousRoot, workspaceRoot, input.allowRestoredRepositoryMismatch),
+        );
+        if (detail) return yield* new ProjectInvalidError({ projectId: input.projectId, detail });
       }
       const command = {
         type: "project.meta.update",
