@@ -321,7 +321,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
     options.intakeStore === undefined
       ? IntakeStore.layer
       : IntakeStore.layerWith(options.intakeStore)
-  ).pipe(Layer.provide(layerProjectRoles));
+  ).pipe(Layer.provide(Layer.merge(layerProjectRoles, forwardAmbientFactoryCoordinator)));
 
   // Register built-in adapters into the in-memory SDK registry infallibly, then mirror their
   // manifests into SQLite PluginHostPort (non-fatal if migrations have not run yet).
@@ -400,6 +400,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
         layerManualPmPush,
         layerIntakeOutboxWorker,
         layerIntakePoller,
+        forwardAmbientFactoryCoordinator,
         layerProjectRoles,
         forwardAmbientWorkflowBridge,
       ),

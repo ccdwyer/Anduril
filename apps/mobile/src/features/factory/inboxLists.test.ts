@@ -26,7 +26,7 @@ import * as Layer from "effect/Layer";
 import { createInboxLists } from "./inboxLists";
 
 it.effect(
-  "reads only on focused foreground Home, on changes and after a minute, keeping the open inbox at ten seconds",
+  "reads only on focused foreground Home, on changes and after a minute, with the same fallback in the open inbox",
   () =>
     Effect.gen(function* () {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -110,6 +110,8 @@ it.effect(
           expect(reads).toHaveBeenCalledTimes(3);
           const close = registry.mount(perServer(id));
           await advance(10_000);
+          expect(reads).toHaveBeenCalledTimes(4);
+          await advance(50_000);
           expect(reads).toHaveBeenCalledTimes(5);
           Queue.offerUnsafe(ticks, { serverNow: 2 });
           await advance(0);

@@ -1,3 +1,4 @@
+import { FactoryCoordinator } from "../../FactoryCoordinator.ts";
 import { buildsDecision } from "../../execution/BuildsSwitch.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { repositoryDigest } from "./RepositorySetup.ts";
@@ -135,6 +136,7 @@ const make = Effect.gen(function* () {
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const bridge = yield* Effect.serviceOption(WorkflowExecutionBridge);
   const constructedQueue = yield* Effect.serviceOption(QueueClient);
+  const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
@@ -824,6 +826,8 @@ const make = Effect.gen(function* () {
               ),
               createdAtMs: now,
             });
+            if (Option.isSome(coordinator))
+              yield* coordinator.value.notifyProjectChange(input.projectId);
             return { workItemId: input.workItemId, restarted: "run" as const };
           }
           const [row] = yield* db<{
@@ -953,6 +957,8 @@ const make = Effect.gen(function* () {
             ),
             createdAtMs: nowMs,
           });
+          if (Option.isSome(coordinator))
+            yield* coordinator.value.notifyProjectChange(input.projectId);
           return {
             workItemId: input.workItemId,
             restarted: moved || runFailed ? ("run" as const) : ("start" as const),
@@ -1031,6 +1037,8 @@ const make = Effect.gen(function* () {
             ),
             createdAtMs: nowMs,
           });
+          if (Option.isSome(coordinator))
+            yield* coordinator.value.notifyProjectChange(input.projectId);
           return { workItemId: input.workItemId, kind: input.kind };
         }),
       )

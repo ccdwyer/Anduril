@@ -524,6 +524,8 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
     expect(screen.container.textContent).toContain("No run linked (1)");
     dispatched = true;
     await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(screen.container.textContent).toContain("Waiting for dispatch");
+    await act(() => vi.advanceTimersByTimeAsync(49_000));
     expect(screen.container.textContent).not.toContain("Waiting for dispatch");
     expect(screen.container.textContent).not.toContain("No run linked");
     expect(screen.container.textContent).toContain("Workflow run run:interpreted-1");

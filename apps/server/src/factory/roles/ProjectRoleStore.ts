@@ -881,6 +881,7 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     const rows = yield* sql<RequestProjectRow>`
         SELECT request_id, project_id
         FROM factory_request_project_map
+        ${candidateRequestIds ? sql`WHERE request_id IN ${sql.in(candidateRequestIds)}` : sql``}
         ORDER BY bound_at_ms ASC, request_id ASC
       `.pipe(Effect.mapError(mapRoleStoreError("List request-project bindings")));
 

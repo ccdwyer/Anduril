@@ -11,6 +11,7 @@ import {
   type FactoryEventInput,
   type FactoryIntentRevision,
   type FactoryLeaseFence,
+  type ProjectId,
   type FactoryRequestId,
   type FactoryRunId,
   type FactoryStepId,
@@ -27,6 +28,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -240,6 +242,12 @@ export interface FactoryCoordinatorShape {
   }) => Stream.Stream<FactoryActivityStreamItem, FactoryCoordinatorError>;
   /** Status writes without an activity event still invalidate authorized inbox and Board reads. */
   readonly notifyStatusChange: (requestId: FactoryRequestId) => Effect.Effect<void>;
+  readonly notifyProjectChange: (projectId: ProjectId) => Effect.Effect<void>;
+  readonly openBoardChanges: Effect.Effect<
+    Stream.Stream<FactoryRequestId | { projectId: ProjectId }>,
+    never,
+    Scope.Scope
+  >;
   readonly subscribeCommits: Stream.Stream<FactoryRequestId>;
 }
 
@@ -364,6 +372,7 @@ const make = Effect.gen(function* () {
   // write in a caller's transaction is never delivered.
   const nudges = yield* PubSub.unbounded<FactoryRequestId>();
 
+  const projects = yield* PubSub.unbounded<{ projectId: ProjectId }>();
   const notifyStatusChange = (requestId: FactoryRequestId) =>
     sql.afterCommit(PubSub.publish(nudges, requestId).pipe(Effect.asVoid));
 
@@ -1115,6 +1124,15 @@ const make = Effect.gen(function* () {
     readEvents,
     subscribeActivity,
     notifyStatusChange,
+    notifyProjectChange: Effect.fn("FactoryCoordinator.notifyProjectChange")(
+      (projectId: ProjectId) =>
+        sql.afterCommit(PubSub.publish(projects, { projectId }).pipe(Effect.asVoid)),
+    ),
+    openBoardChanges: Effect.gen(function* () {
+      const requests = yield* PubSub.subscribe(nudges);
+      const intake = yield* PubSub.subscribe(projects);
+      return Stream.merge(Stream.fromSubscription(requests), Stream.fromSubscription(intake));
+    }),
     subscribeCommits: Stream.fromPubSub(nudges),
   });
 });

@@ -1,3 +1,4 @@
+import { FactoryCoordinator } from "../../FactoryCoordinator.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUID generation for work items, outbox rows, and webhook receipts.
 import * as NodeCrypto from "node:crypto";
 
@@ -897,7 +898,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
     WHERE o.idempotency_key=factory_work_items.idempotency_key
       AND o.project_id=factory_work_items.project_id AND o.work_item_id=factory_work_items.work_item_id
   ) END AS pm_actor_id`;
+  const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const notify = (projectId: ProjectId) =>
+    Option.isSome(coordinator) ? coordinator.value.notifyProjectChange(projectId) : Effect.void;
   const defaultWorkflowName = options.defaultWorkflowName ?? DEFAULT_WORKFLOW_NAME;
   const defaultWorkflowVersion = options.defaultWorkflowVersion ?? DEFAULT_WORKFLOW_VERSION;
   const staleClaimTimeoutMs = Math.max(
@@ -1304,6 +1308,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               receivedAtMs: nowMs,
             });
           }
+          if (workItems.length) yield* notify(input.projectId);
           return {
             workItems,
             createdCount,
@@ -1395,7 +1400,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
           const recoverable = hasStarter
             ? sql`(${paused} OR ${retryableRefusal(sql)} OR ${receipt})`
             : paused;
-          yield* sql`
+          const recovered = yield* sql<{ project_id: string }>`
             UPDATE factory_intake_outbox
             SET
               status = CASE WHEN ${recoverable} THEN 'claimed' ELSE 'failed' END,
@@ -1405,7 +1410,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               AND claimed_at_ms IS NOT NULL
               AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${collect})
               AND attempts >= ${maxOutboxAttempts}
+            RETURNING project_id
           `;
+          for (const project of new Set(recovered.map((row) => row.project_id)))
+            yield* notify(ProjectId.make(project));
 
           const available = quarantine
             ? sql`NOT EXISTS (SELECT 1 FROM factory_work_items w
@@ -1476,6 +1484,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               }),
             );
           }
+          for (const project of new Set(claimed.map((row) => row.projectId)))
+            yield* notify(project);
           return claimed;
         }),
       )
@@ -1588,6 +1598,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
       yield* bindIdempotent(FactoryRequestId.make(`workflow:${input.workflowRunId}`));
     }
 
+    yield* notify(dispatched.projectId);
     return dispatched;
   });
 
@@ -1669,6 +1680,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             });
           }
 
+          yield* notify(ProjectId.make(existing.project_id));
           return outboxOfRow({
             ...existing,
             attempts,
