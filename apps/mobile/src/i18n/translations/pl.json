@@ -16024,5 +16024,14 @@
   "47f0bf218cf95e60": "Wydatki zlecenia",
   "3b1d5331a61240cf": "Ten element się zmienił. Sprawdź go ponownie przed podjęciem decyzji.",
   "53a7d1982602d6d5": "Otwórz aplikację internetową, aby wypróbować kompilację lub ukończyć pozostałe kroki przeglądu.",
-  "43940245d18474c4": "Otwórz w przeglądarce"
+  "43940245d18474c4": "Otwórz w przeglądarce",
+  "47779fde57dd5606": "Ten test przechodził już przed kompilacją, więc nie pokazuje, co zmieniło to zgłoszenie.",
+  "42880b93c1c1ac1e": "Ten test przechodził już przed kompilacją, więc nie pokazuje, co zmieniła ta funkcja.",
+  "d0721e2d2bb93dce": "Ten test przechodził już przed kompilacją, więc nie pokazuje efektu tej zmiany.",
+  "2c7f1b71495914e3": "Porównywanie z wersją wyjściową…",
+  "f9dce245338a57b0": "Brak porównania. Nie udało się skompilować wersji wyjściowej.",
+  "4d84e31a57c645a1": "Brak porównania. Nie udało się otworzyć strony w wersji wyjściowej.",
+  "6ff643129afccf65": "Brak porównania. Porównanie trwało zbyt długo.",
+  "1fc67d6a58320450": "Brak porównania. Wersje na telefony nie są jeszcze porównywane.",
+  "520b82a638970d10": "Brak porównania. Nie udało się uruchomić testu w wersji wyjściowej."
 }

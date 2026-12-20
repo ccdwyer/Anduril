@@ -4,6 +4,8 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   reviewMessage,
   inboxTitle,
+  comparisonFor,
+  comparisonMessage,
   deliveryStop,
   checkReportedProof,
   requestCost,
@@ -166,11 +168,25 @@ function Decision({
     <>
       {actions && <Text className="font-t3-bold text-lg">{actions.decision.title}</Text>}
       {report?.criteria.map((c) => {
+        const op = review.row.operation;
+        const comparison = comparisonFor(
+          op?.verification === "verified" &&
+            (!op.comparisonCandidateId ||
+              op.comparisonCandidateId === candidate.manifest.candidateId)
+            ? op
+            : undefined,
+          c.criterionId,
+        );
         const verdict = report.verdicts.find((v) => v.criterionId === c.criterionId);
         return (
           <View key={c.criterionId} className="gap-2 rounded-2xl bg-grouped-card p-4">
             <Text className="font-t3-bold">{c.title}</Text>
             <Text>{c.expectationText}</Text>
+            {comparison && comparison.result.state !== "not_already_true" && (
+              <Text className="font-t3-medium text-warning-foreground">
+                {comparisonMessage(comparison, gt)}
+              </Text>
+            )}
             <Text className="font-t3-medium">
               {verdict ? statuses[verdict.verdict] : gt`Status unavailable`}
             </Text>

@@ -14894,5 +14894,14 @@
   "47f0bf218cf95e60": "Gastos da solicitação",
   "3b1d5331a61240cf": "Este item mudou. Revise-o novamente antes de decidir.",
   "53a7d1982602d6d5": "Abra o aplicativo web para testar a versão ou concluir as etapas de revisão restantes.",
-  "43940245d18474c4": "Abrir na web"
+  "43940245d18474c4": "Abrir na web",
+  "47779fde57dd5606": "Esta verificação já passava antes da compilação, então não mostra o que mudou com este chamado.",
+  "42880b93c1c1ac1e": "Esta verificação já passava antes da compilação, então não mostra o que mudou com este recurso.",
+  "d0721e2d2bb93dce": "Esta verificação já passava antes da compilação, então não mostra o efeito desta alteração.",
+  "2c7f1b71495914e3": "Comparando com a versão inicial…",
+  "f9dce245338a57b0": "Sem comparação. Não foi possível compilar a versão inicial.",
+  "4d84e31a57c645a1": "Sem comparação. Não foi possível abrir a página na versão inicial.",
+  "6ff643129afccf65": "Sem comparação. A comparação demorou demais.",
+  "1fc67d6a58320450": "Sem comparação. As versões para celular ainda não são comparadas.",
+  "520b82a638970d10": "Sem comparação. Não foi possível executar a verificação na versão inicial."
 }

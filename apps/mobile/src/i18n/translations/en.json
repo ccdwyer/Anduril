@@ -14655,5 +14655,14 @@
   "47f0bf218cf95e60": "Request spend",
   "3b1d5331a61240cf": "This item changed. Review it again before deciding.",
   "53a7d1982602d6d5": "Open the web app to try the build or finish a review that needs more steps.",
-  "43940245d18474c4": "Open on the web"
+  "43940245d18474c4": "Open on the web",
+  "47779fde57dd5606": "This check already passed before the build, so it can't show what this ticket changed.",
+  "42880b93c1c1ac1e": "This check already passed before the build, so it can't show what this feature changed.",
+  "d0721e2d2bb93dce": "This check already passed before the build, so it can't show what this change did.",
+  "2c7f1b71495914e3": "Comparing with the starting version…",
+  "f9dce245338a57b0": "Not compared. The starting version couldn’t be built.",
+  "4d84e31a57c645a1": "Not compared. The page couldn’t be opened in the starting version.",
+  "6ff643129afccf65": "Not compared. The comparison took too long.",
+  "1fc67d6a58320450": "Not compared. Phone builds aren’t compared yet.",
+  "520b82a638970d10": "Not compared. The check couldn’t run on the starting version."
 }

@@ -128,6 +128,7 @@ export function reviewActions(review: Review) {
     return null;
   const proof = report && checkReportedProof(report, artifacts.artifacts);
   const approved =
+    (!op.comparisonCandidateId || op.comparisonCandidateId === build.candidateId) &&
     !candidate.projectJudgment &&
     !candidate.verification?.bugfixProof &&
     !op.reverify &&

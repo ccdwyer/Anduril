@@ -14917,5 +14917,14 @@
   "47f0bf218cf95e60": "Gasto de la solicitud",
   "3b1d5331a61240cf": "Este elemento cambió. Revísalo de nuevo antes de decidir.",
   "53a7d1982602d6d5": "Abre la aplicación web para probar la compilación o completar los pasos de revisión pendientes.",
-  "43940245d18474c4": "Abrir en la web"
+  "43940245d18474c4": "Abrir en la web",
+  "47779fde57dd5606": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con este ticket.",
+  "42880b93c1c1ac1e": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con esta función.",
+  "d0721e2d2bb93dce": "Esta comprobación ya se superaba antes de la compilación, así que no muestra el efecto de este cambio.",
+  "2c7f1b71495914e3": "Comparando con la versión inicial…",
+  "f9dce245338a57b0": "Sin comparar. No se pudo compilar la versión inicial.",
+  "4d84e31a57c645a1": "Sin comparar. No se pudo abrir la página en la versión inicial.",
+  "6ff643129afccf65": "Sin comparar. La comparación tardó demasiado.",
+  "1fc67d6a58320450": "Sin comparar. Aún no se comparan las compilaciones para móviles.",
+  "520b82a638970d10": "Sin comparar. No se pudo ejecutar la comprobación en la versión inicial."
 }

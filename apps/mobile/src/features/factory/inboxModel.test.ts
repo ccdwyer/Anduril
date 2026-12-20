@@ -3,7 +3,7 @@ import {
   type FactoryDecisionsDecideInput,
   type FactoryIntakeListWorkItemsResult,
 } from "@t3tools/contracts";
-import { inboxRows } from "@t3tools/shared/factoryInbox";
+import { comparisonFor, inboxRows } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
   decisionAttempt,
@@ -143,6 +143,17 @@ describe("phone inbox", () => {
         row.item.projectId,
       ),
     ).toBe(false);
+  });
+  it("shows an already-passing check and refuses comparisons from a different build", () => {
+    const r = review();
+    const operation = {
+      ...r.row.operation!,
+      verification: "verified",
+      comparisonCandidateId: "older",
+      comparisons: [{ criterionId: "step", state: "already_true" as const }],
+    };
+    expect(comparisonFor(operation, "step")?.result.state).toBe("already_true");
+    expect(reviewActions({ ...r, row: { ...r.row, operation } })?.approve).toBe(false);
   });
   it("requires matching visible proof, project authority and all web prerequisites", () => {
     const r = review();

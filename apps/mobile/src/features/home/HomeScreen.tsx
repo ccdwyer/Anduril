@@ -964,6 +964,7 @@ export function HomeScreen(props: HomeScreenProps) {
               }}
             >
               <View className="w-full max-w-[430px]">
+                {!hasSearchQuery && !selectionMode ? <FactoryInboxEntry /> : null}
                 <CatalogRecovery>
                   <EmptyState
                     title={emptyState.title}
