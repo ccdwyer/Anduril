@@ -3569,10 +3569,10 @@ const layerFactoryWsRpc = (
             input,
           ),
         [FACTORY_INBOX_WS_METHODS.subscribeChanges]: () =>
-          subscribeInboxChanges(
-            factoryCoordinator.subscribeCommits,
-            factoryProjectRolesOpt,
-            currentSession,
+          Stream.unwrap(
+            Effect.map(factoryCoordinator.openBoardChanges, (commits) =>
+              subscribeInboxChanges(commits, factoryProjectRolesOpt, currentSession, true),
+            ),
           ),
         // B1 steering: the actor is always the authenticated session, never the payload.
         [FACTORY_STEERING_WS_METHODS.getComposerState]: (input) =>

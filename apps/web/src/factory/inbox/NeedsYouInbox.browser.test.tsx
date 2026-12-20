@@ -1,5 +1,6 @@
 import "../../index.css";
 import {
+  type FactoryInboxChange,
   FACTORY_INBOX_WS_METHODS,
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
@@ -206,8 +207,52 @@ it("refreshes the Board, chat and unfinished proof on the same tick, then leaves
   }
 });
 
-// M5-1 acceptance: one resolution clears the request on every open inbox at the server's next
-// commit, not at the 10-second poll.
+it("coalesces matching pushes while a request loads and catches up on resubscribe", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _timers = fakeTimers();
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const projectId = ProjectId.make("burst");
+  const requestId = FactoryRequestId.make("open");
+  let ticks: Queue.Queue<FactoryInboxChange, Cause.Done>;
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+      }),
+    ),
+  );
+  const blocked = Promise.withResolvers<void>();
+  const reads = vi.fn(() => Effect.succeed({ workItems: [], operations: [] }));
+  reads.mockImplementationOnce(() =>
+    Effect.promise(() => blocked.promise).pipe(Effect.as({ workItems: [], operations: [] })),
+  );
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  const query = createWorkItemsQuery("burst")({
+    environmentId: ENVIRONMENT_ID,
+    input: { projectId, requestId },
+  });
+  stack.defer(registry.mount(query));
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledOnce());
+  const push = (serverNow: number, id?: FactoryRequestId) =>
+    act(() => {
+      Queue.offerUnsafe(ticks, {
+        serverNow,
+        ...(id ? { changes: [{ projectId, requestId: id }] } : {}),
+      });
+    });
+  await push(1, requestId);
+  await push(2, requestId);
+  await push(3, requestId);
+  expect(reads).toHaveBeenCalledOnce();
+  blocked.resolve();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  await push(4, FactoryRequestId.make("other"));
+  expect(reads).toHaveBeenCalledTimes(2);
+  await push(5);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+});
+
 it("puts the oldest blocked request first and clears it on every client after one commit", async () => {
   using _environment = installFakeEnvironment([]);
   const newer = waiting("a-newer", ProjectId.make("alpha"), t0 + 5 * 60_000, "amy");

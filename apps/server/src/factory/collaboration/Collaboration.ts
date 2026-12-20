@@ -5,6 +5,7 @@ import {
   QueuedBuildChange,
   SteeringAuthorId,
 } from "@t3tools/contracts";
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -297,6 +298,8 @@ export const collaboration = Effect.fn("Factory.collaboration")(
           ) {
             status = 409;
           } else {
+            const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
+            if (Option.isSome(coordinator)) yield* coordinator.value.notifyStatusChange(r);
             revision++;
             deferral = deferring
               ? { reason, untilMs: cmd.untilMs ?? null, byActorId: actor, atMs: now }

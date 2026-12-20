@@ -1,15 +1,6 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import {
-  createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  FACTORY_INBOX_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS as intake,
-  PositiveInt,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { createFactoryWorkQueries } from "@t3tools/client-runtime/state/factory-work";
+import { type EnvironmentId, PositiveInt, type ProjectPrincipal } from "@t3tools/contracts";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -25,26 +16,9 @@ export function createInboxLists<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
   access: Atom.Atom<ReadonlyMap<EnvironmentId, ProjectPrincipal | string>>,
 ) {
-  const list = createEnvironmentRpcQueryAtomFamily(runtime, {
-    label: "factory:inbox",
-    tag: intake.listWorkItems,
-    refreshTrigger: ({ environmentId }) => changes({ environmentId, input: {} }),
-    refreshIntervalMs: 10000,
-    idleTtlMs: 0,
-  });
-  const changes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "factory:home-inbox-changes",
-    tag: FACTORY_INBOX_WS_METHODS.subscribeChanges,
-    idleTtlMs: 0,
-  });
-  // A role can expire without a request commit. The open inbox keeps its shorter refresh interval.
-  const homeList = createEnvironmentRpcQueryAtomFamily(runtime, {
-    label: "factory:home-inbox",
-    tag: intake.listWorkItems,
-    refreshTrigger: ({ environmentId }) => changes({ environmentId, input: {} }),
-    refreshIntervalMs: 60_000,
-    idleTtlMs: 0,
-  });
+  const { createWorkItemsQuery } = createFactoryWorkQueries(runtime, 0);
+  const list = createWorkItemsQuery("factory:inbox", { idleTtlMs: 0 });
+  const homeList = createWorkItemsQuery("factory:home-inbox", { idleTtlMs: 0 });
   const serverInbox = (read: typeof list) =>
     Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get) => {
@@ -72,6 +46,7 @@ export function createInboxLists<R, E>(
 
   const perServer = serverInbox(list);
   const homeServer = serverInbox(homeList);
+
   const inactive = Atom.make(null);
   const homeCount = Atom.make((get) => {
     const answers = [...get(access).keys()].map((id) => get(homeServer(id)));
