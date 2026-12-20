@@ -270,7 +270,11 @@ export function FeatureTickets({
         ))}
       </ul>
       {!report && notice && !operation.stoppedStartAction && (
-        <p className="wrap-anywhere">{featureGuidance(feature, gt)}</p>
+        <p className="wrap-anywhere">
+          {notice.code === "verification" && operation.verification === "blocked"
+            ? gt`Check the verifier setup. The build review shows whether this build can be verified again.`
+            : featureGuidance(feature, gt)}
+        </p>
       )}
       {failed && <p role="alert">{gt`Check the build's latest state before trying again.`}</p>}
     </section>

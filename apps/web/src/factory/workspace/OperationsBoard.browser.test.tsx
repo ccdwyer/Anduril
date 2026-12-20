@@ -652,6 +652,17 @@ describe("Factory operations board", () => {
       state.queued = { ...state.queued, feature: { ...feature, notice: { code: "builds_off" } } };
       await screen.rerender(view());
       expect(row.element().textContent).toContain("Ask an owner to turn builds on.");
+      state.queued = {
+        ...state.queued,
+        intake: "dispatched",
+        runId: "combined",
+        verification: "blocked",
+        feature: { ...feature, notice: { code: "verification" } },
+      };
+      await screen.rerender(view());
+      const detail = page.getByTestId("board-ticket").element().textContent;
+      expect(detail).toContain("Check the verifier setup");
+      expect(detail).not.toContain("Rebuild the affected ticket");
     } finally {
       state.queued = null;
     }

@@ -177,6 +177,19 @@ it("distinguishes working tickets, actionable stops and real parent errors in bo
     },
     true,
   );
+  const blockedCheck = {
+    ...waiting("verified", { code: "verification" }),
+    ...running,
+    intake: "dispatched",
+    verification: "blocked",
+  };
+  assert.deepStrictEqual(classifyOperation(blockedCheck), {
+    lane: "blocked",
+    reason: "verification",
+  });
+  assert.strictEqual(needsYouRow(blockedCheck, t0, policy)?.reason, "verification");
+  for (const state of ["failed", "budget", "proof", "unknown"] as const)
+    check({ ...blockedCheck, feature: waiting(state, { code: "verification" }).feature! }, true);
   check({ ...waiting("proof"), ...running, intake: "dispatched", verification: "verified" }, true);
   for (const [intake, reason] of [
     ["retry_pending", "retry"],
