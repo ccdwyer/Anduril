@@ -105,7 +105,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
       Effect.gen(function* () {
         const { root, writer, target, patch, hash, proof } = yield* fixture;
         writer.exec("BEGIN IMMEDIATE; UPDATE builds SET status='running'");
-        const archive = yield* backupHome(root);
+        const { file: archive } = yield* backupHome(root);
         assert.strictEqual(NodeFS.statSync(archive).mode & 0o777, 0o600);
         assert.strictEqual(NodeFS.statSync(NodePath.dirname(archive)).mode & 0o777, 0o700);
         yield* restoreHome(archive, target);
@@ -143,7 +143,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
     () =>
       Effect.gen(function* () {
         const { root, target, hash, patch } = yield* fixture;
-        const archive = yield* backupHome(root);
+        const { file: archive } = yield* backupHome(root);
         const bad = NodePath.join(root, "broken");
         NodeFS.writeFileSync(bad, NodeFS.readFileSync(archive).subarray(0, 100));
         yield* Effect.flip(restoreHome(bad, target));
@@ -195,7 +195,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
         const { root, target } = yield* fixture;
         assert.include((yield* Effect.flip(backupHome(target))).message, "No database found");
         NodeFS.mkdirSync(NodePath.join(root, ".git"));
-        const archive = yield* backupHome(root);
+        const { file: archive } = yield* backupHome(root);
         const folder = NodePath.dirname(archive);
         assert.strictEqual(NodeFS.readFileSync(NodePath.join(folder, ".gitignore"), "utf8"), "*\n");
         NodeFS.chmodSync(folder, 0o755);
@@ -203,7 +203,19 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
       }),
   );
 
-  it.effect("copies referenced chat images and refuses missing or damaged bytes", () =>
+  it.effect("distinguishes a missing archive or directory from damaged bytes", () =>
+    Effect.gen(function* () {
+      const { root, target } = yield* fixture;
+      for (const path of [root, NodePath.join(root, "missing.tar.gz")]) {
+        assert.strictEqual(
+          (yield* Effect.flip(restoreHome(path, target))).message,
+          `No backup file found at ${path}.`,
+        );
+      }
+    }),
+  );
+
+  it.effect("reports already missing chat images but refuses later loss or damage", () =>
     Effect.gen(function* () {
       const { root, state, writer, target } = yield* fixture;
       const name = "attachments/thread-a.png";
@@ -211,25 +223,33 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
       NodeFS.writeFileSync(NodePath.join(state, name), "picture");
       NodeFS.writeFileSync(NodePath.join(state, "attachments/unrelated.png"), "private");
       writer.exec(`CREATE TABLE orchestration_v2_projection_messages(payload_json TEXT);
- INSERT INTO orchestration_v2_projection_messages VALUES ('{"attachments":[{"id":"thread-a","type":"image"}]}');`);
-      const archive = yield* backupHome(root);
+ INSERT INTO orchestration_v2_projection_messages VALUES ('{"attachments":[{"id":"thread-a","type":"image"},{"id":"thread-b","type":"image"}]}');`);
+      const { file: archive, missingAttachments } = yield* backupHome(root);
+      assert.strictEqual(missingAttachments, 1);
       yield* restoreHome(archive, target);
       const held = NodePath.join(target, "userdata/statev2.sqlite");
       assert.deepEqual(NodeFS.readdirSync(NodePath.join(held, "attachments")), ["thread-a.png"]);
       assert.strictEqual(NodeFS.readFileSync(NodePath.join(held, name), "utf8"), "picture");
-      NodeFS.unlinkSync(NodePath.join(state, name));
-      yield* Effect.flip(backupHome(root));
+
       NodeFS.writeFileSync(NodePath.join(held, name), "corrupt");
       const bad = NodePath.join(root, "tampered");
-      Tar.create(
-        { file: bad, cwd: held, sync: true, gzip: true },
-        NodeFS.readdirSync(held, { recursive: true, encoding: "utf8" }).filter((f) =>
-          NodeFS.statSync(NodePath.join(held, f)).isFile(),
-        ),
-      );
+      const repack = () =>
+        Tar.create(
+          { file: bad, cwd: held, sync: true, gzip: true },
+          NodeFS.readdirSync(held, { recursive: true, encoding: "utf8" }).filter((f) =>
+            NodeFS.statSync(NodePath.join(held, f)).isFile(),
+          ),
+        );
+      repack();
       assert.include(
         (yield* Effect.flip(restoreHome(bad, NodePath.join(root, "new")))).message,
         "damaged",
+      );
+      NodeFS.unlinkSync(NodePath.join(held, name));
+      repack();
+      assert.include(
+        (yield* Effect.flip(restoreHome(bad, NodePath.join(root, "new")))).message,
+        "incomplete",
       );
     }),
   );
@@ -242,7 +262,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
         writer.exec(
           "DROP TABLE auth_connect_devices; UPDATE factory_execution_sql_migrations SET migration_id=1",
         );
-        const archive = yield* backupHome(root);
+        const { file: archive } = yield* backupHome(root);
         const tmp = NodePath.join(root, "edit");
         NodeFS.mkdirSync(tmp);
         Tar.extract({ file: archive, cwd: tmp, sync: true });

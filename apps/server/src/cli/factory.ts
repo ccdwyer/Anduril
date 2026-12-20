@@ -883,7 +883,7 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
       const { backupHome } = yield* Effect.promise(
         () => import("../factory/ops/backup/PortableBackup.ts"),
       );
-      const file = yield* backupHome(home).pipe(
+      const { file, missingAttachments } = yield* backupHome(home).pipe(
         Effect.mapError(
           (error) =>
             new ThreadUsageError({
@@ -899,6 +899,12 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
       yield* Console.log(
         `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.\nYou can restore it, but this version can't start a restored factory yet.`,
       );
+      if (missingAttachments)
+        yield* Console.log(
+          missingAttachments === 1
+            ? "1 chat attachment was already missing and is not in this backup."
+            : `${missingAttachments} chat attachments were already missing and are not in this backup.`,
+        );
     }).pipe(reportThreadErrors),
   ),
 );

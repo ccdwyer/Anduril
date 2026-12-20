@@ -99,7 +99,10 @@ function inspectDatabase(
       });
     for (const table of accessTables)
       if (hasTable(db, table) && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw invalid;
-    for (const name of referencedAttachments(db, dir)) if (!config[name]) throw incomplete;
+    for (const [id, names] of referencedAttachments(db, dir)) {
+      if (names.length === 0 && config["missing:" + id] !== "absent") throw incomplete;
+      for (const name of names) if (!config[name]) throw incomplete;
+    }
     if (!hasTable(db, "factory_org_credential_versions")) return [];
     return db
       .prepare(
@@ -242,8 +245,20 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         try {
           const names = referencedAttachments(db, state);
           if (names.size) NodeFS.mkdirSync(NodePath.join(dir, "attachments"), { mode: 0o700 });
-          for (const name of names) {
-            config[name] = copyPrivate(storagePath(state, name), storagePath(dir, name));
+          for (const [id, paths] of names) {
+            if (!paths.length) config["missing:" + id] = "absent";
+            for (const name of paths) {
+              try {
+                config[name] = copyPrivate(storagePath(state, name), storagePath(dir, name));
+              } catch (error) {
+                if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+                  throw error;
+                if (name === paths[0]) {
+                  config["missing:" + id] = "absent";
+                  break;
+                }
+              }
+            }
           }
         } finally {
           db.close();
@@ -285,7 +300,11 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         );
         const output = NodePath.join(parent, manifest.backupId + ".tar.gz");
         NodeFS.linkSync(file, output);
-        return output;
+        return {
+          file: output,
+          missingAttachments: Object.keys(config).filter((key) => key.startsWith("missing:"))
+            .length,
+        };
       },
       catch: () => storageError,
     });
@@ -298,6 +317,10 @@ export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (
   file: string,
   base: string,
 ) {
+  yield* attempt(() => {
+    if (!NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new BackupError({ message: `No backup file found at ${file}.` });
+  }, storageError);
   const target = NodePath.resolve(base);
   const occupied = new BackupError({
     message: "Choose a new or empty Anduril home. Existing data cannot be replaced.",

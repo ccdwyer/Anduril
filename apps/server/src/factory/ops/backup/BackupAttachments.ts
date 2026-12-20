@@ -14,15 +14,20 @@ export const attachmentName =
   /^attachments\/[a-z0-9_-]{1,128}\.[a-z0-9]{1,10}(?:-v\d+)?(?:\.txt)?$/i;
 
 export function referencedAttachments(db: NodeSqlite.DatabaseSync, state: string) {
-  const names = new Set<string>();
+  const names = new Map<string, string[]>();
   const attachmentsDir = NodePath.join(state, "attachments");
   function include(id: string) {
+    if (names.has(id)) return;
+    const present: string[] = [];
+    names.set(id, present);
+    if (!/^[a-z0-9_-]{1,128}$/i.test(id)) return;
     const path = resolveAttachmentPathById({ attachmentId: id, attachmentsDir });
-    if (!path) throw new Error("Missing attachment");
+    if (!path) return;
     for (const file of attachmentStoragePaths(path)) {
       const name = "attachments/" + NodePath.basename(file);
       if (!attachmentName.test(name)) throw new Error("Invalid attachment name");
-      if (NodeFS.existsSync(storagePath(state, name))) names.add(name);
+      if (NodeFS.existsSync(storagePath(state, name))) present.push(name);
+      else if (file === path) return;
     }
   }
   const read = (query: string) => {
