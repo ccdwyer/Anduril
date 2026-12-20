@@ -434,6 +434,7 @@ export const FactoryIntakeListWorkItemsResult = Schema.Struct({
       canSteer: Schema.Boolean,
     }),
   ),
+  queueUnavailable: Schema.optionalKey(Schema.Literal(true)),
   operations: Schema.optional(Schema.Array(FactoryWorkItemOperation)),
   workItems: Schema.Array(FactoryWorkItem),
 });

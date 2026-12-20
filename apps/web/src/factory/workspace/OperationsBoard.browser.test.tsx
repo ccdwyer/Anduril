@@ -23,6 +23,7 @@ import { StartFactoryRequest, StartFactoryRequestLink } from "../ideation/StartF
 import { OperationsBoard } from "./OperationsBoard";
 
 const state = vi.hoisted(() => ({
+  queueUnavailable: false,
   query: vi.fn(),
   create: vi.fn(),
   queue: "allowed",
@@ -248,6 +249,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     state.atom = atom;
     return {
       data: {
+        queueUnavailable: state.queueUnavailable,
         workItems: (state.empty
           ? []
           : items.filter((item) => !state.only || item.workItemId === state.only)
@@ -348,6 +350,20 @@ describe("Factory operations board", () => {
       expect(screen.getByText(/Wait until Factory resumes/).query()).toBeNull();
     },
   );
+  it("shows a remote queue outage and clears it on recovery", async () => {
+    state.queueUnavailable = true;
+    try {
+      await using screen = await render(emptyBoard("factory-new-request"));
+      const warning = screen.getByText(/The remote job queue is unavailable/);
+      await expect.element(warning).toBeVisible();
+      state.queueUnavailable = false;
+      await screen.rerender(emptyBoard("factory-new-request"));
+      expect(warning.query()).toBeNull();
+    } finally {
+      state.queueUnavailable = false;
+    }
+  });
+
   it("starts one chat from an empty project in one action without a provider message", async () => {
     state.create.mockReset().mockResolvedValue(AsyncResult.success({}));
     await using screen = await render(emptyBoard("factory-new-request"));

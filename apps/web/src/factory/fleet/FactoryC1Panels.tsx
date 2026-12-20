@@ -243,6 +243,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     checkpoints.length === 0 &&
     !unavailable &&
     !partial &&
+    !workersQuery.data?.health?.queueUnavailable &&
     !canManageFleet
   ) {
     return null;
@@ -430,6 +431,12 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           {refreshing ? gt`Refreshing…` : gt`Refresh fleet`}
         </Button>
       </div>
+      {!unavailable && workersQuery.data?.health?.queueUnavailable ? (
+        <p
+          role="alert"
+          className="text-destructive"
+        >{gt`The remote job queue is unavailable. Check the database connection before retrying any work.`}</p>
+      ) : null}
       {!unavailable &&
       !expired &&
       !placementExpired &&

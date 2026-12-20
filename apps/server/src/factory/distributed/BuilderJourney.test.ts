@@ -390,6 +390,17 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
         ).toBe(old);
         yield* choose;
         expect((yield* waitingBuilders(sql)).size).toBe(0);
+        expect(
+          yield* sql`SELECT c.worker_id, r.signed_in FROM factory_builder_choices c
+          JOIN factory_builder_reports r ON c.worker_id=r.worker_id AND c.route=r.route
+          WHERE c.project_id=${projectId}`,
+        ).toEqual([{ worker_id: workerId, signed_in: 1 }]);
+        if (postgres) {
+          expect(
+            yield* queue`SELECT table_name FROM information_schema.tables
+            WHERE table_schema=current_schema() AND table_name IN ('factory_builder_choices','factory_builder_reports')`,
+          ).toEqual([]);
+        }
       }
       const ledger = yield* Ledger.ExecutionLedgerStore;
       yield* ledger.createCorrelation({

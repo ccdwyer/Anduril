@@ -26781,6 +26781,7 @@
   "5a9a3dc36df7bc7a": ["Estado de la flota · ", ["_gt_1"]],
   "c2a29926d1114353": "Cargando flota…",
   "ac408e9489cee4c0": "Actualizar flota",
+  "ce76577eb9a5b8b5": "La cola de trabajos remotos no está disponible. Comprueba la conexión a la base de datos antes de volver a intentar un trabajo.",
   "e4e7d7cf8d91e015": "Para ver los comandos de reinicio guardados, ejecuta esto desde cualquier directorio de este equipo.",
   "704f1db4d5ccdab1": "Para encontrar los comandos de reinicio guardados, ejecuta esto en la copia local de Factory del worker.",
   "248b52566b70e9ba": "Configuración cancelada. No se emitió ninguna credencial para el trabajador.",

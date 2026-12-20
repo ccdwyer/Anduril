@@ -400,10 +400,12 @@ const make = Effect.gen(function* () {
         : yield* JobStore.queued(projectId).pipe(
             Effect.timeout("2 seconds"),
             Effect.provideService(SqlClient.SqlClient, queue.value),
-            Effect.orElseSucceed(() => []),
+            Effect.orElseSucceed(() =>
+              Option.isSome(sql) && queue.value === sql.value ? [] : null,
+            ),
           );
       const holds = new Map<string, { workerId: string; jobs: number; untilMs: number }>();
-      for (const job of queued) {
+      for (const job of queued ?? []) {
         // An agent step waits only for its own worker; a check waits for any worker that serves it.
         const worker = job.workerId
           ? workers.find((w) => w.workerId === job.workerId && w.status === "draining")
@@ -429,7 +431,11 @@ const make = Effect.gen(function* () {
           ? checks.reason === "no_routes"
             ? "none"
             : "unavailable"
-          : checks && !checks.pending && !checks.reregister && checks.capabilities.every(ready)
+          : queued !== null &&
+              checks &&
+              !checks.pending &&
+              !checks.reregister &&
+              checks.capabilities.every(ready)
             ? "ready"
             : "unavailable";
       const local = yield* registry.getWorker(LOCAL_COORDINATOR_WORKER_ID);
@@ -441,7 +447,14 @@ const make = Effect.gen(function* () {
             ? "draining"
             : "paused";
       const held = [...holds.values()];
-      return { health: { remoteChecks, thisServer, ...(held.length ? { held } : {}) } };
+      return {
+        health: {
+          remoteChecks,
+          thisServer,
+          ...(queued === null ? { queueUnavailable: true as const } : {}),
+          ...(held.length ? { held } : {}),
+        },
+      };
     }).pipe(Effect.orElseSucceed(() => ({})));
     const quarantine = Effect.gen(function* () {
       if (!input.projectId) return {};

@@ -1178,6 +1178,12 @@ function ProjectBoard({
           <RefreshCwIcon className={query.isPending ? "animate-spin" : ""} />
         </Button>
       </div>
+      {!query.error && query.data?.queueUnavailable ? (
+        <p
+          role="alert"
+          className="text-destructive"
+        >{gt`The remote job queue is unavailable. Check the database connection before retrying any work.`}</p>
+      ) : null}
       {query.error ? (
         <p role="alert" className="text-destructive">
           {query.error}

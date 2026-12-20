@@ -26846,6 +26846,7 @@
   "5a9a3dc36df7bc7a": ["État du parc · ", ["_gt_1"]],
   "c2a29926d1114353": "Chargement du parc…",
   "ac408e9489cee4c0": "Actualiser le parc",
+  "ce76577eb9a5b8b5": "La file des tâches à distance est indisponible. Vérifiez la connexion à la base de données avant de relancer une tâche.",
   "e4e7d7cf8d91e015": "Pour afficher les commandes de redémarrage enregistrées, exécutez ceci depuis n’importe quel répertoire de cette machine.",
   "704f1db4d5ccdab1": "Pour retrouver les commandes de redémarrage enregistrées, exécutez ceci dans la copie locale de Factory sur le worker.",
   "248b52566b70e9ba": "Configuration annulée. Aucun identifiant n’a été délivré au worker.",

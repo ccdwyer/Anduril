@@ -118,7 +118,18 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
 ) {
   const scoped =
     projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
-  if (!scoped.length) return [];
+  const queue = Option.getOrElse(
+    yield* Effect.serviceOption(QueueClient),
+    () => configuredQueue ?? sql,
+  );
+  const unavailable = () =>
+    queue === sql
+      ? Effect.succeed(false)
+      : queue`SELECT 1 FROM factory_distributed_jobs LIMIT 0`.pipe(
+          Effect.timeout("1 second"),
+          Effect.isFailure,
+        );
+  if (!scoped.length) return { operations: [], queueUnavailable: yield* unavailable() };
   const ids = encodeIds(scoped.map((item) => [item.workItemId, item.projectId]));
   const storeError = () =>
     new FactoryIntakeError({
@@ -579,15 +590,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   const runs = rows.flatMap((row) =>
     row.runId && row.requestId && row.correlationId ? [row.runId, row.correlationId] : [],
   );
+  let queueUnavailable = false;
   if (
     runs.length &&
     tables.some((t) => t.name === "factory_fleet_workers") &&
     tables.some((t) => t.name === "factory_distributed_jobs")
   ) {
-    const queue = Option.getOrElse(
-      yield* Effect.serviceOption(QueueClient),
-      () => configuredQueue ?? sql,
-    );
     // Renewals are at most five seconds apart. Allow two missed renewals plus transit time.
     const now = queue.onDialectOrElse({
       pg: () => queue`EXTRACT(EPOCH FROM clock_timestamp())*1000`,
@@ -619,6 +627,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           Effect.tap(() => Effect.sync(() => unavailableQueues.delete(queue))),
           Effect.catch(() =>
             Effect.gen(function* () {
+              queueUnavailable = true;
               if (!unavailableQueues.has(queue)) {
                 unavailableQueues.add(queue);
                 yield* Effect.logWarning(
@@ -678,6 +687,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         }
       }
     }
+  } else {
+    queueUnavailable = yield* unavailable();
   }
   const totals = new Map<
     string,
@@ -701,7 +712,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   }
   // Only recorded refusals need a live workflow or budget lookup.
-  return yield* Effect.forEach(
+  const operations = yield* Effect.forEach(
     rows,
     Effect.fnUntraced(function* ({
       correlationId: _correlationId,
@@ -897,4 +908,5 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     ),
     Effect.mapError(storeError),
   );
+  return { operations, queueUnavailable };
 });

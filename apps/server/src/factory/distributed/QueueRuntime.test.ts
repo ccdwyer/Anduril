@@ -6,6 +6,14 @@ import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ProjectId } from "@t3tools/contracts";
+import * as Layer from "effect/Layer";
+import * as Fleet from "../fleet/registry/FleetRegistryRpc.ts";
+import * as Registry from "../fleet/registry/WorkerRegistry.ts";
+import * as Leases from "../fleet/leases/LeaseStore.ts";
+import * as Roles from "../roles/ProjectRoleStore.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import { readBoardOperations } from "../intake/core/BoardOperations.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { ackSubscription, readSubscription } from "./Events.ts";
 import * as Jobs from "./JobStore.ts";
@@ -144,7 +152,7 @@ it.skipIf(!url)(
 // Opt in separately because this test requires CREATEDB on a disposable cluster.
 const admin = HostProcess.Environment.defaultValue().FACTORY_TEST_QUEUE_ADMIN_URL;
 it.skipIf(!admin)(
-  "boots and reopens the production queue layer on a dedicated database",
+  "keeps a running job across PostgreSQL coordinator restarts and reports a database outage on Board and Workers",
   async () => {
     if (!admin) return;
     const name = "queue_boot_" + SecureRandom.uuidV4Unsafe().replaceAll("-", "");
@@ -158,24 +166,85 @@ it.skipIf(!admin)(
       yield* Effect.gen(function* () {
         yield* runFactoryMigrations();
         const local = yield* SqlClient.SqlClient;
-        const boot = Effect.gen(function* () {
-          const queue = yield* QueueClient;
-          assert.notStrictEqual(queue, local);
-          const [row] = yield* queue<{ name: string }>`SELECT current_database() AS name`;
-          assert.strictEqual(row?.name, name);
-          assert.strictEqual(
-            yield* collectQueue.pipe(Effect.provideService(SqlClient.SqlClient, queue)),
-            0,
+        yield* runFleetMigrations();
+        const projectId = ProjectId.make("alpha");
+        const pin = { projectId, actionId: "check", version: 1, contentSha256: "a".repeat(64) };
+        const job = {
+          ...pin,
+          jobId: "in-flight",
+          stepId: "step",
+          requestId: "request",
+          runId: "run",
+          capability: "mac",
+          revision: "a".repeat(40),
+          timeoutMs: 60000,
+        };
+        const offer = {
+          workerId: "worker",
+          slots: 1,
+          actions: [{ ...pin, capabilities: ["mac"] }],
+        };
+        const boot = (token?: string) =>
+          Effect.gen(function* () {
+            const queue = yield* QueueClient;
+            assert.notStrictEqual(queue, local);
+            const [row] = yield* queue<{ name: string }>`SELECT current_database() AS name`;
+            assert.strictEqual(row?.name, name);
+            const remote = Effect.provideService(SqlClient.SqlClient, queue);
+            assert.strictEqual(yield* collectQueue.pipe(remote), 0);
+            if (!token) {
+              yield* Jobs.enqueue(job).pipe(remote);
+              const claim = yield* Jobs.claim(offer).pipe(remote);
+              assert.isNotNull(claim);
+              return claim.leaseToken;
+            }
+            assert.strictEqual((yield* Jobs.status(job.jobId).pipe(remote))?.state, "running");
+            assert.isNull(yield* Jobs.claim({ ...offer, workerId: "other" }).pipe(remote));
+            yield* Jobs.renew("worker", job.jobId, token).pipe(remote);
+            const receipt = { ok: true, exitCode: 0, outputSha256: "b".repeat(64) };
+            const done = yield* Jobs.finish("worker", job.jobId, token, receipt).pipe(remote);
+            assert.strictEqual(done.state, "passed");
+            assert.deepStrictEqual(
+              yield* Jobs.finish("worker", job.jobId, token, receipt).pipe(remote),
+              done,
+            );
+
+            const screens = Effect.gen(function* () {
+              const rpc = yield* Fleet.FleetRegistryRpc;
+              const board = yield* readBoardOperations(local, projectId, []);
+              const fleet = yield* rpc.listWorkers(
+                { projectId },
+                { subject: "reader", scopes: [] },
+              );
+              assert.isArray(fleet.workers);
+              assert.isDefined(fleet.health);
+              return [board.queueUnavailable, fleet.health.queueUnavailable ?? false];
+            }).pipe(
+              Effect.provide(
+                Fleet.layer.pipe(
+                  Layer.provide([
+                    Registry.layerWith({ signingSecret: "queue-test-only" }),
+                    Leases.layer,
+                    Roles.steeringIdentityLayer.pipe(Layer.provide(Roles.layer)),
+                  ]),
+                ),
+              ),
+            );
+            assert.deepStrictEqual(yield* screens, [false, false]);
+            // Only this test's fresh database. Refuse reconnects before closing its sessions.
+            yield* control`ALTER DATABASE ${control(name)} ALLOW_CONNECTIONS false`;
+            yield* control`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname=${name}`;
+            assert.deepStrictEqual(yield* screens, [true, true]);
+            return token;
+          }).pipe(
+            Effect.provide(layer),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY_QUEUE_POSTGRES_URL: target.href }),
+            ),
           );
-        }).pipe(
-          Effect.provide(layer),
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ T3CODE_FACTORY_QUEUE_POSTGRES_URL: target.href }),
-          ),
-        );
-        yield* boot;
-        yield* boot;
+        const token = yield* boot();
+        yield* boot(token);
         yield* Effect.flip(activateQueue(local));
       }).pipe(Effect.provide(Sqlite.layer({ filename: ":memory:" })));
     }).pipe(

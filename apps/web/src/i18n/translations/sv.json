@@ -26532,6 +26532,7 @@
   "5a9a3dc36df7bc7a": ["Maskinparkens status · ", ["_gt_1"]],
   "c2a29926d1114353": "Läser in maskinparken…",
   "ac408e9489cee4c0": "Uppdatera maskinparken",
+  "ce76577eb9a5b8b5": "Kön för fjärrjobb är inte tillgänglig. Kontrollera databasanslutningen innan du försöker igen.",
   "e4e7d7cf8d91e015": "Kör detta från valfri katalog på den här datorn för att visa sparade omstartskommandon.",
   "704f1db4d5ccdab1": "Kör detta i den utcheckade Factory-katalogen på arbetaren för att hitta sparade omstartskommandon.",
   "248b52566b70e9ba": "Konfigurationen avbröts. Inga inloggningsuppgifter utfärdades för arbetaren.",

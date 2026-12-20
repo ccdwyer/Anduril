@@ -3,6 +3,8 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import * as Deferred from "effect/Deferred";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -205,6 +207,75 @@ it.skipIf(!url)(
       assert.deepStrictEqual(remaining, ["beta"]);
       yield* Store.cancelQueuedBuilds(remaining);
       assert.strictEqual((yield* Store.status("beta"))?.state, "cancelled");
+
+      const peer = Context.get(
+        yield* Layer.build(
+          PgClient.layer({
+            url: Redacted.make(url),
+            maxConnections: 1,
+            startupParameters: { search_path: schema },
+          }),
+        ),
+        SqlClient.SqlClient,
+      );
+      const onPeer = Effect.provideService(SqlClient.SqlClient, peer);
+      assert.notDeepEqual(
+        yield* peer`SELECT pg_backend_pid()`,
+        yield* sql`SELECT pg_backend_pid()`,
+      );
+      const expiring = { ...job, jobId: "expiring", stepId: "expiring" };
+      yield* Store.enqueue(expiring);
+      const lease = yield* Store.claim(offer);
+      assert.isNotNull(lease);
+      yield* sql`UPDATE factory_distributed_jobs SET lease_until_ms=updated_at_ms+15000 WHERE job_id='expiring'`;
+      const renewed = yield* Store.renew("one", "expiring", lease.leaseToken).pipe(onPeer);
+      assert.isAbove(renewed.leaseDurationMs, 15000);
+      assert.strictEqual(
+        (yield* Store.activeClaimsByWorker(["one"], "alpha")).get("one")?.project?.nextExpiryAtMs,
+        renewed.leaseUntilMs,
+      );
+      yield* peer`UPDATE factory_distributed_jobs SET lease_until_ms=0 WHERE job_id='expiring'`;
+      assert.strictEqual(
+        (yield* Effect.flip(Store.renew("one", "expiring", lease.leaseToken))).reason,
+        "lease",
+      );
+      yield* Store.sweepExpired.pipe(onPeer);
+      assert.strictEqual((yield* Store.status("expiring"))?.state, "indeterminate");
+      assert.strictEqual(
+        (yield* Effect.flip(Store.finish("one", "expiring", lease.leaseToken, receipt))).reason,
+        "lease",
+      );
+      assert.isNull(yield* Store.claim(offer).pipe(onPeer));
+
+      // Disconnect the writing session after its row update but before the transaction commits.
+      yield* sql`CREATE FUNCTION disconnect_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          PERFORM pg_terminate_backend(pg_backend_pid());
+          RETURN NEW;
+        END;
+      $$`;
+      const interrupt = sql`CREATE TRIGGER lose_connection AFTER UPDATE OF state ON factory_distributed_jobs
+        FOR EACH ROW WHEN (NEW.job_id='lost' AND OLD.state<>NEW.state) EXECUTE FUNCTION disconnect_writer()`;
+      const restore = sql`DROP TRIGGER lose_connection ON factory_distributed_jobs`;
+      yield* Store.enqueue({ ...job, jobId: "lost", stepId: "lost" });
+      yield* interrupt;
+      assert.strictEqual((yield* Effect.flip(Store.claim(offer).pipe(onPeer))).reason, "storage");
+      yield* restore;
+      assert.strictEqual((yield* Store.status("lost"))?.state, "queued");
+      const retry = yield* Store.claim(offer);
+      assert.isNotNull(retry);
+      const complete = Store.finish("one", "lost", retry.leaseToken, receipt);
+      yield* interrupt;
+      assert.strictEqual((yield* Effect.flip(complete.pipe(onPeer))).reason, "storage");
+      yield* restore;
+      assert.strictEqual((yield* Store.status("lost"))?.state, "running");
+      assert.isNull(yield* Store.claim({ ...offer, workerId: "other" }));
+      const recorded = yield* complete;
+      assert.deepStrictEqual(yield* complete.pipe(onPeer), recorded);
+      assert.deepStrictEqual(
+        (yield* eventsSince("alpha", 0, 100)).filter((e) => e.jobId === "lost").map((e) => e.state),
+        ["queued", "running", "passed"],
+      );
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
   },
 );

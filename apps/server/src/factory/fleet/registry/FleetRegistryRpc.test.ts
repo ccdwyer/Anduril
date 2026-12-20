@@ -52,6 +52,7 @@ import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
 import { runFleetMigrations } from "./FleetMigrations.ts";
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
 import { distributedReasonMigration } from "../../distributed/ReasonMigration.ts";
@@ -620,6 +621,16 @@ it.effect(
         WHERE worker_id = ${worker.worker.workerId}`;
       const now = yield* Clock.currentTimeMillis;
       yield* checkedIn(now - 1_000);
+      assert.strictEqual((yield* health([pin]))?.remoteChecks, "ready");
+      const offline = yield* SqlClient.SqlClient.pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+      );
+      const duringOutage = yield* health([pin]).pipe(Effect.provideService(QueueClient, offline));
+      assert.deepStrictEqual(duringOutage, {
+        remoteChecks: "unavailable",
+        thisServer: "running",
+        queueUnavailable: true,
+      });
       assert.strictEqual((yield* health([pin]))?.remoteChecks, "ready");
       yield* checkedIn(now - 61_000);
       assert.strictEqual((yield* health([pin]))?.remoteChecks, "unavailable");

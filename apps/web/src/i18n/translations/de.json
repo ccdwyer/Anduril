@@ -26801,6 +26801,7 @@
   "5a9a3dc36df7bc7a": ["Flottenstand · ", ["_gt_1"]],
   "c2a29926d1114353": "Flotte wird geladen…",
   "ac408e9489cee4c0": "Flotte aktualisieren",
+  "ce76577eb9a5b8b5": "Die Warteschlange für Remoteaufträge ist nicht verfügbar. Prüfe die Datenbankverbindung, bevor du einen Auftrag erneut startest.",
   "e4e7d7cf8d91e015": "Um gespeicherte Neustartbefehle zu finden, führe diesen Befehl in einem beliebigen Verzeichnis auf diesem Rechner aus.",
   "704f1db4d5ccdab1": "Führe diesen Befehl im Factory-Checkout des Workers aus, um gespeicherte Neustartbefehle zu finden.",
   "248b52566b70e9ba": "Einrichtung abgebrochen. Es wurden keine Zugangsdaten für den Worker ausgestellt.",

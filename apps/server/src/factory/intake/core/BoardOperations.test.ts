@@ -36,6 +36,7 @@ import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.t
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
+import { readBoardOperations as snapshot } from "./BoardOperations.ts";
 import { readBoardOperations } from "./BoardOperations.testSupport.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as IntakeStore from "./IntakeStore.ts";
@@ -141,6 +142,8 @@ it.effect("counts only the current verified release card and removes its owner o
     const warnings: string[] = [];
     let query: Effect.Effect<readonly unknown[], SqlError> = sql`SELECT * FROM missing_queue_table`;
     const queue = new Proxy(sql, { apply: () => query });
+    const emptyBoard = snapshot(sql, projectId, []).pipe(Effect.provideService(QueueClient, queue));
+    assert.deepEqual(yield* emptyBoard, { operations: [], queueUnavailable: true });
     const withQueue = board.pipe(
       Effect.provideService(QueueClient, queue),
       Effect.provide(
@@ -151,6 +154,7 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.deepEqual(yield* withQueue, [current]);
     assert.lengthOf(warnings, 1);
     query = Effect.succeed([]);
+    assert.deepEqual(yield* emptyBoard, { operations: [], queueUnavailable: false });
     assert.deepEqual(yield* withQueue, [current]);
     query = Effect.interrupt;
     assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(withQueue)));

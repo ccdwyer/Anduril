@@ -367,7 +367,7 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        const history = yield* readBoardOperations(
+        const { operations: history, queueUnavailable } = yield* readBoardOperations(
           sql.value,
           input.projectId,
           workItems,
@@ -609,6 +609,7 @@ const make = Effect.gen(function* () {
           ),
         );
         return {
+          ...(queueUnavailable ? { queueUnavailable: true as const } : {}),
           ...(controls ? { controls } : {}),
           workItems: [...listed.workItems],
           operations: listed.operations.map((op) =>
