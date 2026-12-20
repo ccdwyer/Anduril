@@ -23,6 +23,7 @@ import {
   discoverReferencedBlobsAndPins,
 } from "./BackupBundleCreator.ts";
 
+import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { storagePath } from "./StoragePath.ts";
 
 export class RestoreVerificationError extends Schema.TaggedError<RestoreVerificationError>()(
@@ -101,21 +102,25 @@ const readVerified = (path: string, expected: string) => {
   return bytes;
 };
 
-const writeBlob = (root: string, relative: string, bytes: Uint8Array, sha: string) => {
+const writeBlob = (root: string, relative: string, source: string, sha: string) => {
   const dest = storagePath(root, relative);
   if (NodeFS.existsSync(dest)) {
-    readVerified(dest, sha);
+    if (sha256File(dest) !== sha) throw new Error("Existing proof does not match its digest.");
     return;
   }
   NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true, mode: 0o700 });
-  NodeFS.writeFileSync(dest, bytes, { flag: "wx", mode: 0o600, flush: true });
+  const temp = dest + ".restoring." + NodeCrypto.randomUUID();
+  try {
+    if (copyPrivate(source, temp) !== sha) throw new Error("Proof changed after verification.");
+    fsyncFileSync(temp);
+    NodeFS.linkSync(temp, dest);
+  } finally {
+    NodeFS.rmSync(temp, { force: true });
+  }
 };
 
 const isBackupId = Schema.is(BackupId);
 const decodeManifestJson = Schema.decodeUnknownSync(Schema.fromJsonString(BackupManifestSchema));
-
-const sha256File = (filePath: string): string =>
-  NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(filePath)).digest("hex");
 
 const fsyncFileSync = (filePath: string): void => {
   const fd = NodeFS.openSync(filePath, "r+");
@@ -693,11 +698,11 @@ const make = Effect.gen(function* () {
 
     for (const blob of verified.manifest.blobs) {
       const srcBlobPath = NodePath.join(input.bundleDir, "blobs", blob.sha256);
-      const bytes = yield* Effect.try({
-        try: () => readVerified(srcBlobPath, blob.sha256),
-        catch: ioError,
-      });
       if (Option.isSome(blobBackend)) {
+        const bytes = yield* Effect.try({
+          try: () => readVerified(srcBlobPath, blob.sha256),
+          catch: ioError,
+        });
         yield* blobBackend.value.putBlob(blob.sha256, bytes).pipe(
           Effect.mapError(
             (err) =>
@@ -714,11 +719,11 @@ const make = Effect.gen(function* () {
             writeBlob(
               input.targetBlobsDir,
               `${blob.sha256.slice(0, 2)}/${blob.sha256}`,
-              bytes,
+              srcBlobPath,
               blob.sha256,
             );
           if (input.targetEvidenceDir !== undefined && blob.source === "artifact")
-            writeBlob(input.targetEvidenceDir, blob.sha256, bytes, blob.sha256);
+            writeBlob(input.targetEvidenceDir, blob.sha256, srcBlobPath, blob.sha256);
           const framePaths = snapshotRelPaths.get(blob.sha256);
           const paths = framePaths?.length
             ? framePaths
@@ -729,7 +734,7 @@ const make = Effect.gen(function* () {
             for (const relative of paths) {
               if (![blob.sha256, `${blob.sha256}.png`].includes(NodePath.basename(relative)))
                 throw new Error("Snapshot filename must match the frame digest.");
-              writeBlob(input.targetSnapshotsDir, relative, bytes, blob.sha256);
+              writeBlob(input.targetSnapshotsDir, relative, srcBlobPath, blob.sha256);
             }
           }
         },

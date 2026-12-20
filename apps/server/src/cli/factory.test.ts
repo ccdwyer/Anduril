@@ -115,6 +115,7 @@ const runCli = (
   args: (baseDir: string) => ReadonlyArray<string>,
   call: McpToolSession["call"],
   options: {
+    readonly omitBaseDir?: boolean;
     readonly stdin?: string;
     readonly poll?: boolean;
     readonly env?: Record<string, string>;
@@ -146,8 +147,7 @@ const runCli = (
     const started = yield* Deferred.make<void>();
     const fiber = yield* Command.runWith(factoryCommand, { version: "0.0.0" })([
       ...args(baseDir),
-      "--base-dir",
-      baseDir,
+      ...(options.omitBaseDir ? [] : ["--base-dir", baseDir]),
     ]).pipe(
       Effect.provideService(ThreadToolSessionConnector, () =>
         Effect.succeed({
@@ -480,6 +480,21 @@ it.effect.each([
     assert.deepStrictEqual(calls, []);
     assert.include(errors.join("\n"), "cannot run inside an agent's shell");
   }),
+);
+
+it.effect.each([["backup"], ["restore", "--from", "archive", "--into", "fresh"]])(
+  "refuses owner-only recovery in an agent shell (%s)",
+  (args) =>
+    Effect.gen(function* () {
+      const { error, calls, errors } = yield* runCli(
+        () => args,
+        servingSetup(setupState(), "unused"),
+        { env: { CODEX_THREAD_ID: "agent" }, omitBaseDir: true },
+      );
+      assert.strictEqual(error?._tag, "ThreadUsageError");
+      assert.deepStrictEqual(calls, []);
+      assert.include(errors.join("\n"), "cannot run inside an agent's shell");
+    }),
 );
 
 const IOS_VARIABLE = "FACTORY_SECRET_PROJECT_SHOP_0A1B2C3D__";
