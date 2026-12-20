@@ -919,6 +919,7 @@ export const makeInProcessWorkflowStarterLayer = (
                   sessionId: payloadObj.specId,
                   actorId: pmActorId,
                   selected: payloadObj.selectedWorkflowSha !== undefined,
+                  localDelivery: !binding?.repo,
                   published,
                   repoPath: binding?.repoPath,
                   baseBranch: binding?.baseBranch,

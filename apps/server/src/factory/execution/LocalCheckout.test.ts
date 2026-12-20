@@ -11,8 +11,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
+import { resolveProjectBase } from "./WorktreeSessionCoordinator.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
-import { applyLocalCheckout, localCheckoutFolder, prepareLocalCheckout } from "./LocalCheckout.ts";
+import {
+  createLocalUndo,
+  localUndoPaths,
+  applyLocalCheckout,
+  localCheckoutFolder,
+  prepareLocalCheckout,
+} from "./LocalCheckout.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -348,6 +355,25 @@ it.effect(
         merge_commit_sha: target.headSha,
       });
       expect(git("rev-parse", "main")).toBe(target.headSha);
+      const undo = yield* Effect.promise(async () =>
+        createLocalUndo(target, await localUndoPaths(target)),
+      );
+      const pending = JSON.stringify({
+        ...JSON.parse(raw),
+        undo: { baseSha: undo.baseSha, headSha: undo.headSha, completed: false },
+      });
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending}`;
+      yield* recoverLocalDeliveries();
+      expect((yield* read)[0]?.local_delivery).toBe(raw);
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending}`;
+      git("read-tree", "-m", "-u", undo.baseSha, undo.headSha);
+      yield* recoverLocalDeliveries();
+      expect(git("rev-parse", "HEAD")).toBe(undo.headSha);
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending}`;
+      yield* recoverLocalDeliveries();
+      yield* recoverLocalDeliveries();
+      expect((yield* read)[0]?.local_delivery).toContain('"completed":true');
+      expect(git("rev-parse", "HEAD")).toBe(undo.headSha);
     }).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, provider),
       Effect.provide([
@@ -438,3 +464,98 @@ it("explains how to update older Git installations", async () => {
     /2.40.*Mac.*Software Update.*Linux.*package manager/,
   );
 });
+
+it("undoes a whole delivery over later unrelated work without changing the user's index", async () => {
+  const { git, file, write, target } = fixture();
+  git("switch", "-q", "candidate");
+  git("mv", "app", "renamed");
+  git("rm", "-q", ".gitignore");
+  NodeFS.chmodSync(file("added"), 0o755);
+  NodeFS.symlinkSync("renamed", file("link"));
+  git("add", "-A");
+  git("commit", "-qm", "finish feature");
+  target.headSha = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  await applyLocalCheckout(target);
+  write("later");
+  git("add", "later");
+  git("commit", "-qm", "later delivery");
+  const tip = git("rev-parse", "HEAD");
+  write("other", "staged");
+  git("add", "other");
+  write("other", "unsaved");
+  const undo = await createLocalUndo(target, await localUndoPaths(target));
+  await applyLocalCheckout(undo);
+  expect(git("rev-parse", "HEAD^")).toBe(tip);
+  expect(git("diff", "--name-only", target.baseSha, "HEAD")).toBe("later");
+  expect(git("show", ":other")).toBe("staged");
+  expect(NodeFS.readFileSync(file("other"), "utf8")).toBe("unsaved");
+  expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("old");
+  expect(NodeFS.existsSync(file(".gitignore"))).toBe(true);
+  expect(NodeFS.lstatSync(file("link"), { throwIfNoEntry: false })).toBeUndefined();
+  expect(await applyLocalCheckout(undo, true)).toBe("landed");
+  expect(git("rev-parse", "HEAD")).toBe(undo.headSha);
+});
+it("restores an executable bit and a rename without content changes", async () => {
+  const { git, file, target } = fixture();
+  git("switch", "-q", "candidate");
+  git("mv", ".gitignore", "renamed-ignore");
+  NodeFS.chmodSync(file("other"), 0o755);
+  git("add", "-A");
+  git("commit", "-qm", "change mode and rename");
+  target.headSha = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  await applyLocalCheckout(target);
+  expect(NodeFS.statSync(file("other")).mode & 0o111).toBeTruthy();
+  await applyLocalCheckout(await createLocalUndo(target, await localUndoPaths(target)));
+  expect(NodeFS.statSync(file("other")).mode & 0o111).toBe(0);
+  expect(NodeFS.existsSync(file(".gitignore"))).toBe(true);
+  expect(NodeFS.existsSync(file("renamed-ignore"))).toBe(false);
+  expect(git("rev-parse", "HEAD^{tree}")).toBe(git("rev-parse", target.baseSha + "^{tree}"));
+});
+
+it.each(["staged", "edited", "committed", "missing"])(
+  "refuses undo with %s work on a delivered file",
+  async (kind) => {
+    const { git, write, file, target } = fixture();
+    if (kind === "missing") {
+      await expect(localUndoPaths(target)).rejects.toThrow(/history/);
+      return;
+    }
+    await applyLocalCheckout(target);
+    const paths = await localUndoPaths(target);
+    write("app", "later");
+    if (kind !== "edited") git("add", "app");
+    if (kind === "committed") git("commit", "-qm", "later");
+    const tip = git("rev-parse", "HEAD");
+    await expect(createLocalUndo(target, paths).then((u) => applyLocalCheckout(u))).rejects.toThrow(
+      /later|Save/,
+    );
+    expect(git("rev-parse", "HEAD")).toBe(tip);
+    expect(NodeFS.readFileSync(file("app"), "utf8")).toBe("later");
+  },
+);
+it.effect("refuses a waiting candidate based on the delivery after undo", () =>
+  Effect.gen(function* () {
+    const { git, write, target } = fixture();
+    const origin = NodePath.join(NodePath.dirname(target.repoPath), "origin.git");
+    git("clone", "--bare", "-q", ".", origin);
+    git("remote", "add", "origin", origin);
+    yield* Effect.promise(() => applyLocalCheckout(target));
+    git("switch", "-qc", "waiting");
+    write("waiting");
+    git("add", ".");
+    git("commit", "-qm", "waiting");
+    const waiting = { ...target, baseSha: target.headSha, headSha: git("rev-parse", "HEAD") };
+    git("switch", "-q", "main");
+    const undo = yield* Effect.promise(async () =>
+      createLocalUndo(target, await localUndoPaths(target)),
+    );
+    yield* Effect.promise(() => applyLocalCheckout(undo));
+    yield* Effect.promise(async () => {
+      await expect(applyLocalCheckout(waiting)).rejects.toThrow(/branch changed/);
+    });
+    expect(yield* resolveProjectBase(target.repoPath, "main", true)).toBe(undo.headSha);
+    expect(git("rev-parse", "HEAD")).toBe(undo.headSha);
+  }),
+);

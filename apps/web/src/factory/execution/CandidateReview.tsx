@@ -35,7 +35,7 @@ import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
 import { ProjectCheckResults } from "./ProjectCheckResults";
 import { BugfixProofPanel } from "./BugfixProofPanel";
-import { LocalDeliveryAction } from "./LocalDeliveryAction";
+import { LocalDeliveryAction, LocalUndoAction } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
 import {
   addFactoryLocal,
@@ -718,12 +718,26 @@ export function CandidateReview({
         setActivity(null);
       });
   };
-  const addLocal = async () => {
-    if (!ready || !localReady || busy || !approval || !run.baseBranch) return;
+  const undo = runs.data?.localUndo;
+  const deliveredLabel = undo?.completed
+    ? gt`Undone in your project`
+    : run.localDelivery
+      ? gt`Added to your project`
+      : gt`Merged`;
+  const addLocal = async (undoPaths?: readonly string[]) => {
+    if (
+      (undoPaths ? !run.localDelivery : !ready) ||
+      !localReady ||
+      busy ||
+      !approval ||
+      !run.baseBranch
+    )
+      return;
     setActivity("busy");
     setDeliveryError(null);
     try {
       const result = await addFactoryLocal(registry, environmentId, {
+        ...(undoPaths ? { undoPaths } : {}),
         correlationId: run.correlationId,
         baseBranch: run.baseBranch,
         title: approval.title,
@@ -742,7 +756,9 @@ export function CandidateReview({
     } catch {
       setDeliveryError({
         candidateId: candidate.candidateId,
-        message: gt`Refresh the project to check whether the build was added.`,
+        message: undoPaths
+          ? gt`Refresh the project to check whether the change was undone.`
+          : gt`Refresh the project to check whether the build was added.`,
         held: false,
       });
     }
@@ -1119,7 +1135,15 @@ export function CandidateReview({
           {holdOwner}
         </p>
       ) : merged ? (
-        <p role="status">{run.localDelivery ? gt`Added to your project` : gt`Merged`}</p>
+        <p role="status">{deliveredLabel}</p>
+      ) : null}
+      {merged && localReady && run.localDelivery && undo ? (
+        <LocalUndoAction
+          key={candidate.candidateId}
+          undo={undo}
+          busy={busy}
+          onUndo={() => void addLocal(undo.paths)}
+        />
       ) : null}
       {merged && !conflictingPr && canRevert && run.repo && run.baseBranch ? (
         <RevertDelivery
@@ -1172,7 +1196,7 @@ export function CandidateReview({
                 folder={candidates.data?.checkoutFolder}
                 count={candidate.changedPaths.length}
                 busy={busy}
-                onAdd={addLocal}
+                onAdd={() => void addLocal()}
               />
             </>
           ) : hold ? (
@@ -1266,7 +1290,7 @@ export function CandidateReview({
   );
 
   const deliveryStep = () => {
-    if (merged && !conflictingPr) return run.localDelivery ? gt`Added to your project` : gt`Merged`;
+    if (merged && !conflictingPr) return deliveredLabel;
     if (!ready) return null;
     if (hold) return hold;
     if (localReady)

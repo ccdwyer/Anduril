@@ -347,6 +347,14 @@ NodeTest.test(
         );
         git("diff", "--exit-code", "HEAD");
         NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
+        enter("Undo the local change from the phone without rewriting history");
+        await review.getByRole("button", { name: "Undo this change" }).click();
+        await review.getByText("index.html", { exact: true }).last().waitFor();
+        await review.getByRole("button", { name: "Confirm undo" }).click();
+        await review.getByText("Undone in your project", { exact: true }).waitFor();
+        NodeAssert.equal(git("rev-parse", "main^"), approvedHead);
+        NodeAssert.equal(git("rev-parse", "main^{tree}"), git("rev-parse", base + "^{tree}"));
+        git("diff", "--exit-code", "HEAD");
         enter("Turn off web checks and keep the owner and project settings");
         const disabled = await changeChecks(page);
         NodeAssert.equal(disabled.status(), 200);

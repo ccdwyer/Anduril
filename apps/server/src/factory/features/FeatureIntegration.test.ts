@@ -612,7 +612,7 @@ it.effect(
       const definition = createIntakeWorkflow(ProjectId.make("p"));
       const store = makeFakeWorkflowDefinitionStore();
       const published = store.seedPublished(definition);
-      const attempt = (nodes: typeof definition.nodes, graph = definition) =>
+      const attempt = (nodes: typeof definition.nodes, graph = definition, localDelivery = true) =>
         admitFeature(sql, {
           featureId: "f",
           key: "k",
@@ -621,6 +621,7 @@ it.effect(
           sessionId: "s",
           actorId: "owner",
           selected: true,
+          localDelivery,
           repoPath: dir,
           baseBranch: "main",
           published: { ...published, definition: { ...graph, nodes } },
@@ -649,10 +650,20 @@ it.effect(
         model: "claude-opus-4-6",
         effort: "high",
       });
+      git(dir, "clone", "-q", "--bare", dir, "origin.git");
+      git(dir, "remote", "add", "origin", NodePath.join(dir, "origin.git"));
+      git(dir, "commit", "--allow-empty", "-m", "local change");
+      assert.include(
+        (yield* Effect.flip(attempt(reviewed.nodes, reviewed, false))).message,
+        "share the local commits",
+      );
+      assert.isEmpty(yield* sql`SELECT * FROM factory_feature_runs`);
       assert.strictEqual(
         (yield* Effect.flip(attempt(reviewed.nodes, reviewed))).message,
         FEATURE_WAIT,
       );
+      const [pinned] = yield* sql`SELECT base_sha FROM factory_feature_runs WHERE feature_id='f'`;
+      assert.strictEqual(pinned?.base_sha, git(dir, "rev-parse", "main"));
       assert.strictEqual((yield* Effect.flip(attempt(reviewed.nodes))).reason, "invalid_input");
       assert.strictEqual((yield* Effect.flip(attempt(definition.nodes))).message, FEATURE_WAIT);
       assert.lengthOf(

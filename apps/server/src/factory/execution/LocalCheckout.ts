@@ -20,8 +20,10 @@ export class CheckoutRefusal extends Schema.TaggedError<CheckoutRefusal>()("Chec
 export const isCheckoutRefusal = Schema.is(CheckoutRefusal);
 const refusal = (message: string, uncertain = false) => new CheckoutRefusal({ message, uncertain });
 const unsafe = "Could not safely update this project. Check the project folder and try again.";
-const moved =
-  "The project branch changed. Request a fresh build on the updated branch. This starts another paid build.";
+const moved = (undo: boolean) =>
+  undo
+    ? "The project branch changed. Refresh the project and review the files again before undoing this change."
+    : "The project branch changed. Request a fresh build on the updated branch. This starts another paid build.";
 const split = (s: string) => s.split("\0").filter(Boolean);
 const env = {
   get PATH() {
@@ -259,11 +261,18 @@ async function advance(
   ref: string,
   old: string,
   head: string,
+  undo: boolean,
   write: () => Promise<boolean | void>,
 ) {
   const child = NodeChildProcess.spawn(
     "git",
-    [...flags, "update-ref", "-m", "Add approved build to project", "--stdin"],
+    [
+      ...flags,
+      "update-ref",
+      "-m",
+      undo ? "Undo approved build in project" : "Add approved build to project",
+      "--stdin",
+    ],
     {
       cwd,
       env,
@@ -281,7 +290,7 @@ async function advance(
       "start\noption no-deref\nupdate " + ref + " " + head + " " + old + "\nprepare\n",
     );
     if ((await lines.next()).value !== "start: ok" || (await lines.next()).value !== "prepare: ok")
-      throw refusal(moved);
+      throw refusal(moved(undo));
     if ((await write()) === false) return;
     child.stdin.end("commit\n");
     if (!(await closed)) throw refusal(unsafe, true);
@@ -308,7 +317,7 @@ export async function localCheckoutFolder(repoPath: string, baseBranch: string) 
   return dir ? NodePath.basename(dir) : null;
 }
 
-export async function prepareLocalCheckout(target: LocalTarget) {
+export async function prepareLocalCheckout(target: LocalTarget, undo = false) {
   const { repoPath, baseBranch, baseSha, headSha } = target;
   const root = await NodeFSP.realpath(repoPath);
   if ((await NodeFSP.lstat(repoPath)).isSymbolicLink()) throw refusal(unsafe);
@@ -342,7 +351,7 @@ export async function prepareLocalCheckout(target: LocalTarget) {
       try {
         await git(root, ["merge-base", "--is-ancestor", headSha, current]);
       } catch (error) {
-        if (missing(error)) throw refusal(moved);
+        if (missing(error)) throw refusal(moved(undo));
         throw error;
       }
     }
@@ -456,7 +465,7 @@ export async function prepareLocalCheckout(target: LocalTarget) {
   return async (recover: boolean) => {
     if (await landed()) return "landed" as const;
     let cancelled = false;
-    await advance(root, ref, baseSha, headSha, async () => {
+    await advance(root, ref, baseSha, headSha, undo, async () => {
       const { dirty, settings } = await check(recover);
       if (recover && !dirty.length) {
         cancelled = true;
@@ -500,4 +509,108 @@ export async function prepareLocalCheckout(target: LocalTarget) {
 
 export async function applyLocalCheckout(target: LocalTarget, recover = false) {
   return (await prepareLocalCheckout(target))(recover);
+}
+
+const missingDelivery =
+  "The original change is no longer in this branch’s history. Ask the project owner to check the branch before making more changes.";
+const laterEdits =
+  "A later change touched these files. Ask the project owner to undo that change first or combine the edits by hand.";
+const rawDiff = [
+  "diff",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+  "--raw",
+  "--no-abbrev",
+  "-z",
+];
+
+async function undoBase({ repoPath, baseBranch, headSha, baseSha }: LocalTarget) {
+  const ref = "refs/heads/" + baseBranch;
+  await git(repoPath, ["check-ref-format", ref]);
+  if (![headSha, baseSha].every((sha) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)))
+    throw refusal(unsafe);
+  try {
+    const tip = (await git(repoPath, ["rev-parse", "--verify", ref])).trim();
+    await git(repoPath, ["merge-base", "--is-ancestor", baseSha, headSha]);
+    await git(repoPath, ["merge-base", "--is-ancestor", headSha, tip]);
+    return tip;
+  } catch {
+    throw refusal(missingDelivery);
+  }
+}
+
+async function undoDetails(target: LocalTarget) {
+  const tip = await undoBase(target);
+  const paths = split(
+    await git(target.repoPath, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "-z",
+      target.baseSha,
+      target.headSha,
+    ]),
+  );
+  if (!paths.length || paths.some((p) => p.includes("\ufffd"))) throw refusal(unsafe);
+  return { paths, tip };
+}
+
+export async function localUndoPaths(target: LocalTarget) {
+  return (await undoDetails(target)).paths;
+}
+
+export async function createLocalUndo(target: LocalTarget, confirmed: readonly string[]) {
+  const { repoPath, headSha, baseSha } = target;
+  const { paths, tip } = await undoDetails(target);
+  if (paths.length !== confirmed.length || paths.some((p, i) => p !== confirmed[i]))
+    throw refusal("The list of files changed. Refresh and review the change again.");
+  await inspectConfig(repoPath);
+  if (
+    tip !== headSha &&
+    (
+      await git(repoPath, [
+        "log",
+        "--full-history",
+        "-1",
+        "--format=%H",
+        headSha + ".." + tip,
+        "--",
+        ...paths,
+      ])
+    ).trim()
+  )
+    throw refusal(laterEdits);
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "local-undo-"));
+  try {
+    const index = { GIT_INDEX_FILE: NodePath.join(dir, "index") };
+    await git(repoPath, ["read-tree", tip], index);
+    await git(repoPath, ["restore", "--staged", "--source=" + baseSha, "--", ...paths], index);
+    const tree = (await git(repoPath, ["write-tree"], index)).trim();
+    // Compare object IDs and modes, including both sides of renames and symlinks.
+    if (
+      (await git(repoPath, [...rawDiff, tip, tree])) !==
+      (await git(repoPath, [...rawDiff, headSha, baseSha]))
+    )
+      throw refusal(laterEdits);
+    const commit = (
+      await git(repoPath, [
+        "-c",
+        "user.name=Factory",
+        "-c",
+        "user.email=factory",
+        "commit-tree",
+        tree,
+        "-p",
+        tip,
+        "-m",
+        "Undo local change " + headSha,
+      ])
+    ).trim();
+    return { ...target, baseSha: tip, headSha: commit };
+  } finally {
+    await NodeFSP.rm(dir, { recursive: true, force: true });
+  }
 }

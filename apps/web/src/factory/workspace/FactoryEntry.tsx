@@ -657,11 +657,13 @@ function ProjectSetup({
       : gt`Project owner`;
   const configured = gt`Configured`;
   const repositoryFix =
-    setup.repositoryIssue === "origin"
-      ? gt`Use a single origin push URL matching the repository.`
-      : setup.repositoryIssue === "branch"
-        ? gt`Choose a local base branch with a commit.`
-        : undefined;
+    setup.repositoryIssue === "history"
+      ? gt`Ask the project owner to combine any changes and bring this computer and the shared branch up to date with each other. Then check again.`
+      : setup.repositoryIssue === "origin"
+        ? gt`Use a single origin push URL matching the repository.`
+        : setup.repositoryIssue === "branch"
+          ? gt`Choose a local base branch with a commit.`
+          : undefined;
   const repositoryLink = (
     <Link
       {...factoryLocation(environmentId, setup.projectId)}
@@ -788,7 +790,7 @@ function ProjectSetup({
       responsible: setup.repositoryManaged ? administrator : undefined,
       detail: owner ? (
         <>
-          {setup.repositoryManaged && repositoryFix}
+          {(setup.repositoryManaged || setup.repositoryIssue === "history") && repositoryFix}
           <RepositorySetup
             environmentId={environmentId}
             projectId={setup.projectId}

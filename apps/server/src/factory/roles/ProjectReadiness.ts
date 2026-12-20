@@ -51,6 +51,7 @@ import {
   readAdminProjectRepository,
   resolveServerProjectWorkspaceBinding,
 } from "../execution/ProjectWorkspaceBinding.ts";
+import { checkProjectBase } from "../execution/WorktreeSessionCoordinator.ts";
 import type { validateRepository } from "../intake/core/RepositorySetup.ts";
 import {
   parseWebBuildCommand,
@@ -386,9 +387,15 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const repositoryIssue =
     fs && binding && !binding.requiresConfirmation && repo && base
       ? yield* checkRepository({ ...binding, repo: binding.repo ?? "" }).pipe(
+          Effect.flatMap(() => checkProjectBase(repo, base, !binding.repo)),
           Effect.match({
             onSuccess: () => undefined,
-            onFailure: (error) => error.repositoryIssue ?? ("checkout" as const),
+            onFailure: (error) =>
+              error._tag === "WorktreeSessionError"
+                ? error.reason === "ancestry_violation"
+                  ? ("history" as const)
+                  : ("checkout" as const)
+                : (error.repositoryIssue ?? ("checkout" as const)),
           }),
           Effect.timeout("3 seconds"),
           Effect.orElseSucceed(() => "checkout" as const),
@@ -545,7 +552,11 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       !!base &&
       !base.includes("\0") &&
       (!repositoryIssue || repositoryIssue === "worktree"),
-    ...(repositoryIssue === "branch" || repositoryIssue === "origin" ? { repositoryIssue } : {}),
+    ...(repositoryIssue === "history" ||
+    repositoryIssue === "branch" ||
+    repositoryIssue === "origin"
+      ? { repositoryIssue }
+      : {}),
     worktree:
       !binding?.requiresConfirmation &&
       repositoryIssue !== "worktree" &&

@@ -732,7 +732,7 @@ it.effect("returns the current owner and permissions when ownership changes duri
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
-it.effect.each(["origin", "branch"] as const)(
+it.effect.each(["origin", "branch", "history"] as const)(
   "stops counting a confirmed repository after the %s no longer matches intake",
   (change) =>
     Effect.gen(function* () {
@@ -766,6 +766,12 @@ it.effect.each(["origin", "branch"] as const)(
         ),
       );
       assert.deepStrictEqual(yield* check, [true, true, true, undefined]);
+      if (change === "history") {
+        git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+        git("commit", "--allow-empty", "-m", "not shared");
+        assert.deepStrictEqual(yield* check, [true, false, true, "history"]);
+        return;
+      }
       if (change === "origin") git("remote", "remove", "origin");
       else {
         git("branch", "-m", "renamed");

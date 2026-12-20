@@ -230,7 +230,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       repository: Schema.Boolean,
       repositoryManaged: Schema.optionalKey(Schema.Boolean),
       localRepository: Schema.optionalKey(Schema.Boolean),
-      repositoryIssue: Schema.optionalKey(Schema.Literals(["branch", "origin"])),
+      repositoryIssue: Schema.optionalKey(Schema.Literals(["branch", "origin", "history"])),
       worktree: Schema.Boolean,
       isolationProblem: Schema.optionalKey(Schema.String),
       webVerifier: Schema.Boolean,

@@ -260,7 +260,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   runError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   run: Schema.NullOr(Schema.String),
   deliveryTarget: Schema.optionalKey(Schema.NullOr(Schema.Literals(["local", "github"]))),
-  deliveryKind: Schema.optional(Schema.NullOr(Schema.Literal("local"))),
+  deliveryKind: Schema.optional(Schema.NullOr(Schema.Literals(["local", "undone"]))),
   execution: Schema.NullOr(Schema.String),
   verification: Schema.NullOr(Schema.String),
   /** Why a verified build must be verified again, from the review's read-time checks. */

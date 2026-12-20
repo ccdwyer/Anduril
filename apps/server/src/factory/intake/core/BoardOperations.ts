@@ -389,7 +389,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       ${assignee} AS assignee, c.pm_actor_id AS requester, m.head_sha AS head,
       CASE WHEN NULLIF(c.base_branch,'') IS NOT NULL THEN
         CASE WHEN NULLIF(c.repo,'') IS NULL THEN 'local' ELSE 'github' END END AS deliveryTarget,
-      CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN 'local' END AS deliveryKind,
+      CASE WHEN c.status='merged' AND c.local_delivery IS NOT NULL THEN CASE WHEN json_valid(c.local_delivery) AND json_extract(c.local_delivery,'$.undo.completed')=1 THEN 'undone' ELSE 'local' END END AS deliveryKind,
       m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
       CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha
         THEN 1 ELSE 0 END AS prCorrections,

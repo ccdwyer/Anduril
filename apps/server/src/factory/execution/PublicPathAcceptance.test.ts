@@ -6095,6 +6095,9 @@ it.live("adds the approved local build to the project folder without a remote", 
     assert.strictEqual(correlation.mergeCommitSha, manifest.headSha);
     assert.isTrue(correlation.localDelivery);
     yield* deliveredReview(admin, manifest);
+    const undo = { ...request, undoPaths: ["index.html"] };
+    yield* Effect.flip(pm["factory.execution.addLocal"](undo));
+    yield* Effect.flip(admin["factory.execution.addLocal"]({ ...undo, undoPaths: ["other"] }));
     yield* Effect.flip(admin["factory.execution.openPr"](input));
     const { client } = yield* connect(yield* server.restart(), owner);
     yield* deliveredReview(client, manifest);
@@ -6127,6 +6130,26 @@ it.live("adds the approved local build to the project folder without a remote", 
       await page.goto(new URL("file://" + server.repoPath + "/index.html").href);
       assert.include(await page.locator("body").innerText(), "Secure checkout");
     });
+    const read = client["factory.execution.getCorrelation"]({ requestId });
+    assert.deepStrictEqual((yield* read).localUndo?.paths, undo.undoPaths);
+    yield* client["factory.execution.addLocal"](undo);
+    yield* client["factory.execution.addLocal"](undo);
+    assert.isTrue((yield* read).localUndo?.completed);
+    const git = (ref: string) =>
+      NodeChildProcess.execFileSync("git", ["rev-parse", ref], {
+        cwd: server.repoPath,
+        encoding: "utf8",
+      }).trim();
+    assert.strictEqual(git("main^"), manifest.headSha);
+    assert.strictEqual(git("main^{tree}"), git(server.baseSha + "^{tree}"));
+    const board = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(
+      board.operations?.find((o) => o.requestId === requestId)?.deliveryKind,
+      "undone",
+    );
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
