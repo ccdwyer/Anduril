@@ -9891,6 +9891,10 @@
   "f438fadd0a448d3c": ["Dölj terminal (", ["shortcut"], ")"],
   "e78f574e0e98f656": "Dölj terminal",
   "9b1326a11cfe3308": "Inga terminalsessioner för den här tråden än.",
+  "2628e81bd2538f05": [
+    ["app"],
+    " har uppdaterats. Spara ditt arbete innan du läser in sidan igen."
+  ],
   "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
   "98afc858aabb8604": "Körs när en tråds worktree tas bort",
   "7e8476e7306acabe": "Låta det här projektet köra sina worktree-kommandon?",
