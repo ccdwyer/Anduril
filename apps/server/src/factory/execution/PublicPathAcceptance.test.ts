@@ -20,6 +20,8 @@ import {
   type FactoryExecutionGetCandidateManifestResult,
   type FactoryExecutionGetRunTraceResult,
   FactoryIntakeError,
+  FactoryIntakeListWorkItemsResult,
+  FactoryWorkItemOperation,
   FACTORY_PRODUCTS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
   FactoryRequestId,
@@ -6146,9 +6148,24 @@ it.live("adds the approved local build to the project folder without a remote", 
       projectId,
       includeOperations: true,
     });
+    const operation = board.operations?.find((o) => o.requestId === requestId);
+    assert.isTrue(operation?.deliveryUndone);
+    const { deliveryUndone: _flag, ...oldFields } = FactoryWorkItemOperation.fields;
+    const oldList = Schema.Struct({
+      ...FactoryIntakeListWorkItemsResult.fields,
+      operations: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            ...oldFields,
+            deliveryKind: Schema.optional(Schema.NullOr(Schema.Literal("local"))),
+          }),
+        ),
+      ),
+    });
+    const old = yield* Schema.decodeEffect(oldList)(board);
     assert.strictEqual(
-      board.operations?.find((o) => o.requestId === requestId)?.deliveryKind,
-      "undone",
+      old.operations?.find((o) => o.requestId === requestId)?.deliveryKind,
+      "local",
     );
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

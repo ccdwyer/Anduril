@@ -8,7 +8,6 @@ import {
   type CriterionId,
   waiverCommandId,
   type EnvironmentId,
-  type FactoryEvidenceGetRunReportResult,
   type FactoryRequestId,
   FactoryRunId,
   FactoryExecutionError,
@@ -21,6 +20,7 @@ import {
   TrimmedNonEmptyString,
   type VerificationArtifact,
 } from "@t3tools/contracts";
+import { checkReportedProof, matchesAcceptedChecks } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
@@ -59,91 +59,6 @@ import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc
 
 const isExecutionError = Schema.is(FactoryExecutionError);
 const isSnapshotError = Schema.is(FactorySnapshotError);
-
-function checkReportedProof(
-  report: FactoryEvidenceGetRunReportResult,
-  artifacts: ReadonlyArray<VerificationArtifact> | undefined,
-) {
-  // The artifact list can return a newer invalidation than the server-checked report.
-  const proofById =
-    artifacts && new Map(artifacts.map((artifact) => [artifact.artifactId, artifact]));
-  let changed = false;
-  const verdicts = report.verdicts.map((record) => {
-    if (record.verdict === "blocked") return record;
-    let blockedCause = record.blockedCause;
-    if (!record.valid || record.invalidatedAtMs !== null) blockedCause = "invalidated";
-    else if (!record.executed && record.verdict !== "exception") blockedCause = "no_check_executed";
-    else if (
-      (!record.artifactIds.length && record.verdict !== "exception") ||
-      (proofById &&
-        record.artifactIds.some((id) => {
-          const proof = proofById.get(id);
-          return (
-            !proof?.valid ||
-            proof.invalidatedAtMs !== null ||
-            proof.requestId !== record.requestId ||
-            proof.runId !== record.runId ||
-            proof.binding.intentRevision !== record.intentRevision ||
-            proof.binding.attemptId !== record.attemptId ||
-            proof.binding.criterionId !== record.criterionId ||
-            proof.binding.headRevision !== record.headRevision ||
-            proof.binding.buildId !== record.buildId
-          );
-        }))
-    )
-      blockedCause = "missing_artifact";
-    if (!blockedCause) return record;
-    changed = true;
-    return { ...record, verdict: "blocked" as const, blockedCause, observedSummary: "" };
-  });
-  if (!changed) return report;
-  const accounting = {
-    ...report.accounting,
-    passed: verdicts.filter((record) => record.verdict === "pass").length,
-    failed: verdicts.filter((record) => record.verdict === "fail").length,
-    excepted: verdicts.filter((record) => record.verdict === "exception").length,
-    executed: verdicts.filter(
-      (record) => record.valid && record.invalidatedAtMs === null && record.executed,
-    ).length,
-    blocked: Math.max(
-      report.accounting.blocked,
-      verdicts.filter((record) => record.verdict === "blocked").length,
-    ),
-  };
-  return { ...report, verdicts, accounting };
-}
-
-function matchesAcceptedChecks({
-  criteria,
-  verdicts,
-  acceptance,
-  accounting,
-}: FactoryEvidenceGetRunReportResult) {
-  const reviewed = new Set(verdicts.map((record) => record.criterionId));
-  const passed = verdicts.filter((record) => record.verdict === "pass").length;
-  const executed = verdicts.filter((record) => record.executed).length;
-  return (
-    acceptance.blockingReasons.length === 0 &&
-    reviewed.size > 0 &&
-    reviewed.size === verdicts.length &&
-    reviewed.size === criteria.length &&
-    criteria.every(
-      (criterion) =>
-        criterion.requestId === acceptance.requestId &&
-        criterion.intentRevision === acceptance.intentRevision &&
-        reviewed.delete(criterion.criterionId),
-    ) &&
-    [accounting, acceptance.accounting ?? accounting].every(
-      (counts) =>
-        counts.total === verdicts.length &&
-        counts.failed === 0 &&
-        counts.blocked === 0 &&
-        counts.executed === executed &&
-        counts.passed === passed &&
-        counts.excepted === verdicts.length - passed,
-    )
-  );
-}
 
 export interface FactoryB2PanelsProps {
   readonly environmentId: EnvironmentId;

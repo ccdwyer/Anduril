@@ -593,7 +593,9 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.strictEqual((yield* board)[0]?.execution, "merged");
     assert.strictEqual((yield* board)[0]?.deliveryKind, "local");
     yield* sql`UPDATE factory_execution_correlations SET local_delivery='{"undo":{"completed":true}}'`;
-    assert.strictEqual((yield* board)[0]?.deliveryKind, "undone");
+    const [undone] = yield* board;
+    assert.strictEqual(undone?.deliveryKind, "local");
+    assert.isTrue(undone?.deliveryUndone);
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=NULL`;
     yield* sql`UPDATE factory_execution_correlations SET merge_method='merge',merge_commit_sha=NULL`;
     assert.strictEqual((yield* board)[0]?.execution, "remote_unknown_parked");

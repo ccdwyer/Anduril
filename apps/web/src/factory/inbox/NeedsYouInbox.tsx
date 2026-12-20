@@ -8,8 +8,16 @@ import type {
   ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
-import { FactoryNeedsYou as NeedsYouSchema, PositiveInt } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import { PositiveInt } from "@t3tools/contracts";
+import {
+  slaLabel,
+  waited,
+  inboxTitle,
+  inboxQueue,
+  inboxRows,
+  PAGE,
+  type Row,
+} from "@t3tools/shared/factoryInbox";
 import { useGT } from "gt-react";
 
 import { Badge } from "../../components/ui/badge";
@@ -17,16 +25,11 @@ import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
-import { deliveryStop, runProgress } from "../intake/WorkItemQueuePanel";
 import { memberName } from "../org/memberName";
-import { statusText } from "../workspace/OperationsBoard";
-import { projectTickets, requestCost, type Ticket } from "../workspace/operationsModel";
+import { requestCost } from "../workspace/operationsModel";
 import { factoryInboxEnvironment } from "./inboxRpc";
 
 type Translate = ReturnType<typeof useGT>;
-const PAGE = 200;
-type Row = Ticket & { readonly needsYou: FactoryNeedsYou };
-
 export interface NeedsYouInboxProps {
   hideEmpty?: boolean;
   environmentId: EnvironmentId;
@@ -36,57 +39,12 @@ export interface NeedsYouInboxProps {
   onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
 }
 
-// Intake adds `needsYou` to the operation; until then, or from an older server, there is none.
-const isNeedsYou = Schema.is(NeedsYouSchema);
-const needsYouOf = (op: Ticket["operation"]) => {
-  const value: unknown = op ? (op as { readonly needsYou?: unknown }).needsYou : undefined;
-  return isNeedsYou(value) ? value : null;
-};
-
-// Rows with a recorded start first, oldest first; the server orders them the same way.
-const bySince = (a: Row, b: Row) =>
-  (a.needsYou.sinceMs ?? Infinity) - (b.needsYou.sinceMs ?? Infinity) || 0;
-
 const slaVariant = {
   overdue: "error",
   due_soon: "warning",
   on_track: "secondary",
   unknown: "outline",
 } as const;
-
-function slaLabel(state: FactorySlaState, gt: Translate) {
-  switch (state) {
-    case "overdue":
-      return gt`Overdue`;
-    case "due_soon":
-      return gt`Due soon`;
-    case "on_track":
-      return gt`On track`;
-    case "unknown":
-      return gt`Unknown`;
-  }
-}
-
-function kindLabel(row: Row, gt: Translate) {
-  switch (row.needsYou.kind) {
-    case "hold":
-      return gt`Hold`;
-    case "blocked":
-      return gt`Blocked command`;
-    case "stop":
-      return gt`Work restarted after Stop`;
-    case "approval":
-      return gt`Approval requested`;
-    case "reconcile":
-      return deliveryStop({ ...row, reason: "reconcile" }, gt)?.label ?? gt`Reconcile`;
-    case "budget":
-      return gt`Budget hold`;
-    case "status":
-      return statusText(row, gt);
-    case "charge":
-      return gt`Budget charge pending`;
-  }
-}
 
 function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
   switch (role) {
@@ -107,16 +65,6 @@ function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
     case undefined:
       return gt`Unassigned`;
   }
-}
-
-function waited(ageMs: number | null, gt: Translate) {
-  if (ageMs === null) return null;
-  const minutes = Math.floor(ageMs / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return gt`${{ days }}d ago`;
-  if (hours > 0) return gt`${{ hours }}h ago`;
-  return minutes > 0 ? gt`${{ minutes }}m ago` : gt`Just now`;
 }
 
 function gateRoleLabel(role: FactoryProjectRole, gt: Translate) {
@@ -182,12 +130,7 @@ export function NeedsYouInbox({
       input: { inboxActorId: actorId, includeOperations: true, limit: PositiveInt.make(PAGE + 1) },
     }),
   );
-  const rows = (query.data && !query.error ? projectTickets(query.data, undefined) : [])
-    .flatMap((ticket): Row[] => {
-      const needsYou = needsYouOf(ticket.operation);
-      return needsYou ? [{ ...ticket, needsYou }] : [];
-    })
-    .toSorted(bySince);
+  const rows = query.data && !query.error ? inboxRows(query.data) : [];
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
   const count = (state: FactorySlaState) =>
@@ -233,11 +176,8 @@ export function NeedsYouInbox({
           {rows.map((row) => {
             const { item, operation: op, needsYou } = row;
             const requestId = op?.requestId ?? item.requestId;
-            const title = kindLabel(row, gt);
-            const queue =
-              row.reason === "unknown"
-                ? gt`Status unavailable`
-                : (runProgress(row, gt) ?? deliveryStop(row, gt)?.label);
+            const title = inboxTitle(row, gt);
+            const queue = inboxQueue(row, gt);
             return (
               <li
                 key={item.workItemId}

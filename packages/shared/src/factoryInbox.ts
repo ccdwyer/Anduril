@@ -1,0 +1,650 @@
+import {
+  FactoryNeedsYou,
+  type FactoryEvidenceGetRunReportResult,
+  type VerificationArtifact,
+  type FactoryExecutionGetCandidateManifestResult,
+  type FactorySlaState,
+  type FactoryCheckComparison,
+  type FactoryFeatureProgress,
+  type FactoryIntakeListWorkItemsResult,
+  type FactoryWorkItem,
+  type FactoryWorkItemOperation,
+  type ProjectId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import { type GT as Translate } from "gt-i18n";
+import {
+  type BoardLane,
+  featureBlocker,
+  classifyOperation as classify,
+  ticketOperation,
+} from "./factoryBoardStatus.ts";
+
+// Match the ledger precision so positive charges remain visible.
+export const requestCost = new Intl.NumberFormat(undefined, {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+export type Ticket = {
+  item: FactoryWorkItem;
+  operation: FactoryWorkItemOperation | null;
+  lane: BoardLane;
+  reason: ReturnType<typeof classify>["reason"];
+};
+
+export function projectTickets(
+  data: FactoryIntakeListWorkItemsResult,
+  projectId: ProjectId | undefined,
+): Ticket[] {
+  const ops = new Map<string, FactoryWorkItemOperation | null>();
+  for (const row of data.operations ?? []) {
+    if (projectId !== undefined && row.projectId !== projectId) continue;
+    ops.set(row.workItemId, ops.has(row.workItemId) ? null : row);
+  }
+  const tickets: Ticket[] = [];
+  const seen = new Set<string>();
+  for (const item of data.workItems) {
+    if ((projectId !== undefined && item.projectId !== projectId) || seen.has(item.workItemId))
+      continue;
+    seen.add(item.workItemId);
+    const operation = ticketOperation(item, ops.get(item.workItemId) ?? null);
+    tickets.push({ item, operation, ...classify(operation) });
+  }
+  return tickets;
+}
+
+export const PAGE = 200;
+export type Row = Ticket & { readonly needsYou: FactoryNeedsYou };
+
+// Intake adds `needsYou` to the operation; until then, or from an older server, there is none.
+const isNeedsYou = Schema.is(FactoryNeedsYou);
+const needsYouOf = (op: Ticket["operation"]) => {
+  const value: unknown = op ? (op as { readonly needsYou?: unknown }).needsYou : undefined;
+  return isNeedsYou(value) ? value : null;
+};
+
+// Rows with a recorded start first, oldest first; the server orders them the same way.
+export const bySince = (a: Row, b: Row) =>
+  (a.needsYou.sinceMs ?? Infinity) - (b.needsYou.sinceMs ?? Infinity) || 0;
+
+export function inboxRows(data: FactoryIntakeListWorkItemsResult) {
+  return projectTickets(data, undefined)
+    .flatMap((ticket): Row[] => {
+      const needsYou = needsYouOf(ticket.operation);
+      return needsYou ? [{ ...ticket, needsYou }] : [];
+    })
+    .sort(bySince);
+}
+export function checkReportedProof(
+  report: FactoryEvidenceGetRunReportResult,
+  artifacts: ReadonlyArray<VerificationArtifact> | undefined,
+) {
+  // The artifact list can return a newer invalidation than the server-checked report.
+  const proofById =
+    artifacts && new Map(artifacts.map((artifact) => [artifact.artifactId, artifact]));
+  let changed = false;
+  const verdicts = report.verdicts.map((record) => {
+    if (record.verdict === "blocked") return record;
+    let blockedCause = record.blockedCause;
+    if (!record.valid || record.invalidatedAtMs !== null) blockedCause = "invalidated";
+    else if (!record.executed && record.verdict !== "exception") blockedCause = "no_check_executed";
+    else if (
+      (!record.artifactIds.length && record.verdict !== "exception") ||
+      (proofById &&
+        record.artifactIds.some((id) => {
+          const proof = proofById.get(id);
+          return (
+            !proof?.valid ||
+            proof.invalidatedAtMs !== null ||
+            proof.requestId !== record.requestId ||
+            proof.runId !== record.runId ||
+            proof.binding.intentRevision !== record.intentRevision ||
+            proof.binding.attemptId !== record.attemptId ||
+            proof.binding.criterionId !== record.criterionId ||
+            proof.binding.headRevision !== record.headRevision ||
+            proof.binding.buildId !== record.buildId
+          );
+        }))
+    )
+      blockedCause = "missing_artifact";
+    if (!blockedCause) return record;
+    changed = true;
+    return { ...record, verdict: "blocked" as const, blockedCause, observedSummary: "" };
+  });
+  if (!changed) return report;
+  const accounting = {
+    ...report.accounting,
+    passed: verdicts.filter((record) => record.verdict === "pass").length,
+    failed: verdicts.filter((record) => record.verdict === "fail").length,
+    excepted: verdicts.filter((record) => record.verdict === "exception").length,
+    executed: verdicts.filter(
+      (record) => record.valid && record.invalidatedAtMs === null && record.executed,
+    ).length,
+    blocked: Math.max(
+      report.accounting.blocked,
+      verdicts.filter((record) => record.verdict === "blocked").length,
+    ),
+  };
+  return { ...report, verdicts, accounting };
+}
+
+export function matchesAcceptedChecks({
+  criteria,
+  verdicts,
+  acceptance,
+  accounting,
+}: FactoryEvidenceGetRunReportResult) {
+  const reviewed = new Set(verdicts.map((record) => record.criterionId));
+  const passed = verdicts.filter((record) => record.verdict === "pass").length;
+  const executed = verdicts.filter((record) => record.executed).length;
+  return (
+    acceptance.blockingReasons.length === 0 &&
+    reviewed.size > 0 &&
+    reviewed.size === verdicts.length &&
+    reviewed.size === criteria.length &&
+    criteria.every(
+      (criterion) =>
+        criterion.requestId === acceptance.requestId &&
+        criterion.intentRevision === acceptance.intentRevision &&
+        reviewed.delete(criterion.criterionId),
+    ) &&
+    [accounting, acceptance.accounting ?? accounting].every(
+      (counts) =>
+        counts.total === verdicts.length &&
+        counts.failed === 0 &&
+        counts.blocked === 0 &&
+        counts.executed === executed &&
+        counts.passed === passed &&
+        counts.excepted === verdicts.length - passed,
+    )
+  );
+}
+
+export function inboxTitle(row: Row, gt: Translate) {
+  switch (row.needsYou.kind) {
+    case "hold":
+      return gt`Hold`;
+    case "blocked":
+      return gt`Blocked command`;
+    case "stop":
+      return gt`Work restarted after Stop`;
+    case "approval":
+      return gt`Approval requested`;
+    case "reconcile":
+      return deliveryStop({ ...row, reason: "reconcile" }, gt)?.label ?? gt`Reconcile`;
+    case "budget":
+      return gt`Budget hold`;
+    case "status":
+      return statusText(row, gt);
+    case "charge":
+      return gt`Budget charge pending`;
+  }
+}
+export function inboxQueue(row: Row, gt: Translate) {
+  return row.reason === "unknown"
+    ? gt`Status unavailable`
+    : (runProgress(row, gt) ?? deliveryStop(row, gt)?.label);
+}
+
+export function featureGuidance(feature: FactoryFeatureProgress, gt: Translate) {
+  const title = (id: string) => feature.tickets.find((t) => t.id === id)?.title ?? id;
+  const notice = feature.notice;
+  const names = (notice?.tickets ?? []).map(title).join(", ");
+  const ticket = title(notice?.ticket ?? "");
+  const check = notice?.check ?? "";
+  switch (notice?.code) {
+    case "builds_off":
+      return gt`Ask an owner to turn builds on.`;
+    case "paused":
+      return gt`Waiting for dispatch. This server is finishing its current step and starts no new build until it is resumed.`;
+    case "settings":
+      return gt`Ask an owner to review ${{ names }} in Project setup.`;
+    case "check":
+      return gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket }}.`;
+    case "base":
+      return gt`The changes conflict. Rebuild ${{ ticket }}.`;
+    case "conflict": {
+      const shared = [names, ticket].filter(Boolean).join(", ");
+      return (
+        gt`These tickets changed the same files: ${{ names: shared }}. Review them together.` +
+        " " +
+        gt`The changes conflict. Rebuild ${{ ticket }}.`
+      );
+    }
+    case "prerequisites":
+      return check
+        ? gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket: names }}.`
+        : gt`The changes conflict. Rebuild ${{ ticket: names }}.`;
+    case "overlap":
+      return gt`These tickets changed the same files: ${{ names }}. Review them together.`;
+    case "proof":
+      return gt`The evidence for ${{ ticket }} is out of date. Rebuild this ticket.`;
+    case "verification":
+      return gt`The combined build failed verification. Rebuild the affected ticket.`;
+    case "checking":
+      return gt`Checking the combined build.`;
+    case "branch":
+      return gt`The combined build changed. Ask an owner to check the project branch.`;
+    case "repository":
+    case "plan":
+      return gt`Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.`;
+  }
+  return null;
+}
+export function ticketStatus(
+  t: FactoryFeatureProgress["tickets"][number],
+  feature: FactoryFeatureProgress,
+  gt: Translate,
+) {
+  const title = (id: string) => feature.tickets.find((t) => t.id === id)?.title ?? id;
+  const step = t.waitingFor?.map(title).join(", ") ?? "";
+
+  switch (t.state) {
+    case "waiting":
+      return gt`Waiting for ${{ step }}`;
+    case "shared":
+      return gt`Waiting for ${{ step }} to finish editing the same files.`;
+    case "verified":
+      return gt`Verified`;
+    case "queued":
+      return gt`Queued`;
+    case "building":
+      return gt`Building`;
+    case "budget":
+      return gt`Ask the project owner to review the request spend and budget limit before resuming.`;
+    case "unknown":
+      return gt`Start unconfirmed. Refresh the board before trying again.`;
+    case "proof":
+      return gt`The evidence for ${{ ticket: t.title }} is out of date. Rebuild this ticket.`;
+    case "failed":
+      if (t.workflowChangedFrom)
+        return gt`The workflow changed after this feature started. In Designer, roll back to version ${{ version: t.workflowChangedFrom }}, then rebuild this ticket. Or stop the feature and submit it again.`;
+      return gt`Build failed. Rebuild this ticket.`;
+  }
+}
+
+function featureProgress(feature: FactoryFeatureProgress, gt: Translate) {
+  const blocker = featureBlocker(feature);
+  if (blocker && "state" in blocker)
+    return blocker.title + " · " + ticketStatus(blocker, feature, gt);
+  if (blocker) return featureGuidance(feature, gt);
+  const verified = feature.tickets.filter((t) => t.state === "verified").length;
+  return (
+    (feature.notice?.code === "checking"
+      ? gt`Checking the combined build.`
+      : gt`Building tickets`) +
+    " · " +
+    verified +
+    "/" +
+    feature.tickets.length +
+    " " +
+    gt`Verified`
+  );
+}
+
+export function budgetStopLabel(operation: FactoryWorkItemOperation, gt: Translate) {
+  const scope =
+    operation.budgetHoldScope === "member"
+      ? gt`Member limit`
+      : operation.budgetHoldScope === "project"
+        ? gt`Project budget`
+        : gt`Request cap`;
+  if (operation.budgetHold === "owner_required") return gt`Request owner required`;
+  if (operation.budgetHold === "settlement_pending")
+    return scope + " · " + gt`Budget charge pending`;
+  if (operation.budgetHold === "reserved") return scope + " · " + gt`Budget reserved`;
+  const reason =
+    operation.budgetHold === "max_turns"
+      ? gt`Turn limit reached`
+      : operation.budgetHold === "max_duration_ms"
+        ? gt`Time limit reached`
+        : operation.budgetHold === "max_cost_usd"
+          ? gt`Cost limit reached`
+          : gt`Budget reached`;
+  return scope + " · " + reason;
+}
+
+export const workerPausedStop = (gt: Translate) => ({
+  label: gt`Paused on this server`,
+  action: gt`A project owner or operator can choose Resume in Connections → Workers → This server. Queued builds then start on their own. You do not need to submit again.`,
+});
+
+export function deliveryStop(ticket: Ticket, gt: Translate) {
+  const correction = ticket.operation?.prCorrections
+    ? gt`One correction has already been published. Resolve the feedback on this build or start a new request for further changes.`
+    : null;
+  switch (ticket.reason) {
+    case "paused": {
+      if (!ticket.operation?.controlHold && ticket.operation?.workerPaused)
+        return workerPausedStop(gt);
+      const label =
+        ticket.operation?.controlHold === "freeze" ? gt`Factory frozen` : gt`New requests paused`;
+      return {
+        label: ticket.operation?.budgetHold
+          ? label + " · " + budgetStopLabel(ticket.operation, gt)
+          : label,
+        action: gt`A global operator resumes Factory for every project on this server. This work then starts on its own. You do not need to submit again.`,
+      };
+    }
+    case "reconcile":
+      if (ticket.operation?.dispatchHold === "review_builds")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`Check the builds switch in Project setup. Factory could not read it.`,
+        };
+      if (ticket.operation?.dispatchHold === "review_started")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`The second review may already have started. Check Run detail and resolve any pending charge before this build continues.`,
+        };
+      if (ticket.operation?.dispatchHold === "second_review")
+        return {
+          label: gt`Second review on hold`,
+          action: gt`Check the pinned Claude model, sign-in and price under Project setup. Changing the reviewer applies only to new requests.`,
+        };
+      return {
+        label:
+          ticket.operation?.dispatchHold === "debit_pending"
+            ? gt`Budget charge pending`
+            : ticket.operation?.dispatchHold === "outcome_unknown"
+              ? gt`Provider result unconfirmed`
+              : gt`Could not resume after review`,
+        action:
+          ticket.operation?.dispatchHold === "outcome_unknown"
+            ? gt`A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate) in Run detail.`
+            : gt`Ask a project operator to check the run and provider receipts before retrying.`,
+      };
+    case "prChanges":
+      return {
+        label: "GitHub · " + gt`Changes requested`,
+        action:
+          correction ??
+          gt`A reviewer requested changes on GitHub, or a review conversation is still open. Once the reviewer approves or dismisses the request and the conversations are resolved, check the pull request again.`,
+      };
+    case "prCiFailed":
+      return {
+        label: "GitHub · " + gt`Checks failed`,
+        action:
+          correction ??
+          gt`A GitHub check failed on this pull request. Fix it or run it again on GitHub, then check the pull request again.`,
+      };
+    case "prConflict":
+      return {
+        label: gt`Resolve conflicts`,
+        action:
+          correction ??
+          gt`Resolve conflicts on this pull request, then verify and approve the new build.`,
+      };
+    case "prClosed":
+      return {
+        label: gt`Closed`,
+        action: gt`Reopen this pull request on GitHub before retrying delivery.`,
+      };
+    case "prBlocked":
+    case "remote":
+      return {
+        label: ticket.reason === "remote" ? gt`Remote state unconfirmed` : gt`Blocked`,
+        action: gt`Confirm the remote branch and pull request state before retrying delivery.`,
+      };
+    case "rollback":
+      // No in-app retry exists for a conflicting revert.
+      if (ticket.operation?.rollback === "conflict_parked")
+        return {
+          label: gt`Rollback` + " · " + gt`Stopped by a conflict`,
+          action: gt`Revert it by hand in a separate pull request and resolve the conflicting files with the branch owner.`,
+        };
+      // The server ends this attempt with its reason, and the revert panel offers a fresh one.
+      if (ticket.operation?.rollback === "failed" && ticket.operation.revertPrNumber == null)
+        return {
+          label: gt`Rollback` + " · " + gt`No pull request opened`,
+          action: gt`Nothing was published. Fix the cause, then choose Review retry in the build review.`,
+        };
+      if (ticket.operation?.rollback === "pr_opened")
+        return {
+          label: gt`Rollback` + " · " + gt`Pull request open`,
+          action: gt`Check again when GitHub review and CI finish.`,
+        };
+      return {
+        label:
+          ticket.operation?.rollback === "remote_unknown_parked"
+            ? gt`Rollback` + " · " + gt`Remote outcome unconfirmed`
+            : ticket.operation?.rollback === "merged"
+              ? gt`Rollback` + " · " + gt`Merge recorded · verification pending`
+              : gt`Rollback needs attention`,
+        action: gt`Have an operator verify the target branch and rollback result before retrying.`,
+      };
+    default:
+      return null;
+  }
+}
+
+export function runProgress(
+  ticket: Ticket | undefined,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  switch (ticket?.reason) {
+    case "tickets":
+    case "ticketBlocked":
+      return ticket.operation?.feature ? featureProgress(ticket.operation.feature, gt) : null;
+    case "running":
+      // Step ids are workflow-authored; only the bundled ones have a worded state.
+      switch (ticket.operation?.currentNode) {
+        case "build":
+          return gt`Building`;
+        case "verify":
+          return gt`Verifying build`;
+        case "spec_review":
+          return gt`Reviewing spec`;
+        default:
+          return gt`Workflow running`;
+      }
+    case "checking":
+      return ticket.operation?.verification === "pending"
+        ? gt`Verification queued`
+        : gt`Checking build`;
+    case "verified":
+      return gt`Verified build`;
+    case "answered":
+      return gt`Review submitted`;
+    case "pr":
+      return gt`Pull request open`;
+    case "restored": {
+      if (ticket.operation?.rollbackCheck !== "skipped") return gt`Rollback verified`;
+      const skippedBy = ticket.operation.checkSkippedBy;
+      const owner = skippedBy ? name?.(skippedBy) : null;
+      // An unresolved account id is not a name.
+      return owner && owner !== skippedBy
+        ? gt`Rollback merged with the build check skipped by ${{ owner }}`
+        : gt`Rollback merged with the build check skipped`;
+    }
+    case "reverting":
+      return gt`Rollback in progress`;
+    case "completed":
+      return ticket.operation?.releaseAction === "approve" &&
+        ticket.operation.head &&
+        ticket.operation.verification === "verified" &&
+        ticket.operation.prNumber == null
+        ? ticket.operation.deliveryTarget === "local"
+          ? gt`Approved · not yet added to your project`
+          : ticket.operation.deliveryTarget === "github"
+            ? gt`Approved · not yet merged on GitHub`
+            : gt`Approved`
+        : gt`Workflow completed`;
+    case "merged":
+      if (ticket.operation?.deliveryUndone) return gt`Undone in your project`;
+      return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
+    case "prPendingReview":
+      return "GitHub · " + gt`Awaiting review`;
+    case "prPendingChecks":
+      return "GitHub · " + gt`Checks pending`;
+    default:
+      return null;
+  }
+}
+
+/** A verified build the review would send back for verifying again, in the review's words. */
+export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
+  operation?.reverify === "proof_lost" || operation?.reverify === "settings_changed";
+
+export function statusText(
+  ticket: Ticket,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  switch (ticket.reason) {
+    case "unknown":
+      return gt`Status unavailable`;
+    case "queued":
+      return gt`Awaiting dispatch`;
+    case "deferred": {
+      const untilMs = ticket.operation?.deferral?.untilMs;
+      return untilMs == null
+        ? gt`Deferred until someone resumes it.`
+        : gt`Deferred until ${{ time: DateTime.toDateUtc(DateTime.makeUnsafe(untilMs)).toLocaleString() }}. It starts by itself then.`;
+    }
+    case "settled":
+      return gt`Build settled`;
+    case "briefChanged":
+      return gt`Build superseded`;
+    case "repository":
+      return gt`Repository and base branch`;
+    case "quarantined":
+      return gt`Activity paused`;
+    case "dispatching":
+      return gt`Starting workflow`;
+    case "approval":
+      return gt`Approval needed`;
+    case "waiting":
+      return gt`Waiting at gate`;
+    case "superseded":
+      return gt`Replaced by a later run`;
+    case "cancelled":
+      return gt`Cancelled`;
+    case "stale":
+      return gt`Build superseded`;
+    case "failed":
+      return gt`Workflow failed`;
+    case "budget":
+      return ticket.operation?.budgetHold
+        ? budgetStopLabel(ticket.operation, gt)
+        : gt`Budget reached`;
+    case "retry":
+      return gt`Start failed, retry pending`;
+    case "intake":
+      return gt`Failed to start`;
+    case "verification":
+      return needsVerifyAgain(ticket.operation) ? gt`Verify again` : gt`Verification blocked`;
+    case "verificationFailed":
+      return gt`Verification failed`;
+    default:
+      return (
+        runProgress(ticket, gt, name) ?? deliveryStop(ticket, gt)?.label ?? gt`Status unavailable`
+      );
+  }
+}
+
+export function slaLabel(state: FactorySlaState, gt: Translate) {
+  switch (state) {
+    case "overdue":
+      return gt`Overdue`;
+    case "due_soon":
+      return gt`Due soon`;
+    case "on_track":
+      return gt`On track`;
+    case "unknown":
+      return gt`Unknown`;
+  }
+}
+
+export function waited(ageMs: number | null, gt: Translate) {
+  if (ageMs === null) return null;
+  const minutes = Math.floor(ageMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return gt`${{ days }}d ago`;
+  if (hours > 0) return gt`${{ hours }}h ago`;
+  return minutes > 0 ? gt`${{ minutes }}m ago` : gt`Just now`;
+}
+
+export function skippedTicketReview(gt: Translate) {
+  return gt`No second review was started because the ticket check had not passed yet.`;
+}
+
+export function reviewMessage(
+  review: NonNullable<FactoryExecutionGetCandidateManifestResult["secondReviews"]>[number],
+  gt: Translate,
+) {
+  switch (review.status) {
+    case "opinion":
+      return review.text;
+    case "missing":
+      return gt`No second review was recorded for this change.`;
+    case "skipped":
+      if (
+        review.text === "No second review was started because the ticket check had not passed yet."
+      )
+        return skippedTicketReview(gt);
+      return gt`This change is too large for the second review`;
+    case "unknown":
+      return gt`The second review may have been charged. Its cost is still being checked.`;
+    case "estimated":
+      return gt`A project owner settled this turn at its estimated cost.`;
+    case "failed":
+      switch (review.text) {
+        case "The second review could not start. Nothing was charged.":
+          return gt`The second review could not start. Nothing was charged.`;
+        case "Claude's usage limit was reached.":
+          return gt`Claude's usage limit was reached.`;
+        case "Claude refused the sign-in.":
+          return gt`Claude refused the sign-in.`;
+        case "Claude was too busy.":
+          return gt`Claude was too busy.`;
+        case "Claude declined the second review. Nothing was charged.":
+          return gt`Claude declined the second review. Nothing was charged.`;
+        case "The recorded change could not be read for the second review.":
+          return gt`The recorded change could not be read for the second review.`;
+        default:
+          return gt`Claude did not return a usable second review.`;
+      }
+  }
+}
+
+type Scope = "ticket" | "feature" | "change";
+export function comparisonFor(operation: FactoryWorkItemOperation | undefined, id: string) {
+  const feature = operation?.feature;
+  const ticket = feature?.tickets.flatMap((t) => t.checks ?? []).find((c) => c.criterionId === id);
+  const result = ticket
+    ? ticket.comparison
+    : operation?.comparisons?.find((c) => c.criterionId === id);
+  const scope: Scope = ticket ? "ticket" : feature ? "feature" : "change";
+  return result && { result, scope };
+}
+
+export function comparisonMessage(
+  { result, scope }: { result: FactoryCheckComparison; scope: Scope },
+  gt: Translate,
+) {
+  if (result.state === "not_already_true") return null;
+  if (result.state === "already_true")
+    return scope === "ticket"
+      ? gt`This check already passed before the build, so it can't show what this ticket changed.`
+      : scope === "feature"
+        ? gt`This check already passed before the build, so it can't show what this feature changed.`
+        : gt`This check already passed before the build, so it can't show what this change did.`;
+  return result.state === "comparing"
+    ? gt`Comparing with the starting version…`
+    : result.reason === "build"
+      ? gt`Not compared. The starting version couldn’t be built.`
+      : result.reason === "page"
+        ? gt`Not compared. The page couldn’t be opened in the starting version.`
+        : result.reason === "timeout"
+          ? gt`Not compared. The comparison took too long.`
+          : result.reason === "phone"
+            ? gt`Not compared. Phone builds aren’t compared yet.`
+            : gt`Not compared. The check couldn’t run on the starting version.`;
+}

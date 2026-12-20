@@ -552,11 +552,8 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       !!base &&
       !base.includes("\0") &&
       (!repositoryIssue || repositoryIssue === "worktree"),
-    ...(repositoryIssue === "history" ||
-    repositoryIssue === "branch" ||
-    repositoryIssue === "origin"
-      ? { repositoryIssue }
-      : {}),
+    ...(repositoryIssue === "history" ? { repositoryHistoryConflict: true as const } : {}),
+    ...(repositoryIssue === "branch" || repositoryIssue === "origin" ? { repositoryIssue } : {}),
     worktree:
       !binding?.requiresConfirmation &&
       repositoryIssue !== "worktree" &&

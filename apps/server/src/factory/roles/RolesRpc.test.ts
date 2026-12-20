@@ -10,6 +10,7 @@ import {
   createIntakeWorkflow,
   FactoryAuthoringError,
   FactoryRequestId,
+  FactoryRolesListProjectMembersResult,
   FactoryRolesRevokeProjectRoleInput,
   FactoryRolesSetProjectRoleInput,
   ProjectId,
@@ -750,11 +751,25 @@ it.effect.each(["origin", "branch", "history"] as const)(
         const result = yield* rpc.listProjectMembers({ projectId, readinessFor: actorId }, session);
         assert.notInclude(JSON.stringify(result), config.repoPath);
         assert.notInclude(JSON.stringify(result), "fixture.invalid");
+        const { repositoryHistoryConflict: _flag, ...oldFields } =
+          FactoryRolesListProjectMembersResult.fields.readiness.schema.fields;
+        const oldList = Schema.Struct({
+          ...FactoryRolesListProjectMembersResult.fields,
+          readiness: Schema.optionalKey(
+            Schema.Struct({
+              ...oldFields,
+              repositoryIssue: Schema.optionalKey(Schema.Literals(["branch", "origin"])),
+            }),
+          ),
+        });
+        const old = yield* Schema.decodeEffect(oldList)(result);
+        assert.strictEqual(old.readiness?.repository, result.readiness?.repository);
         return [
           yield* repositoryReady(config),
           result.readiness?.repository,
           result.readiness?.worktree,
           result.readiness?.repositoryIssue,
+          result.readiness?.repositoryHistoryConflict,
         ];
       }).pipe(
         Effect.provideService(
@@ -765,11 +780,11 @@ it.effect.each(["origin", "branch", "history"] as const)(
           }),
         ),
       );
-      assert.deepStrictEqual(yield* check, [true, true, true, undefined]);
+      assert.deepStrictEqual(yield* check, [true, true, true, undefined, undefined]);
       if (change === "history") {
         git("update-ref", "refs/remotes/origin/trunk", "HEAD");
         git("commit", "--allow-empty", "-m", "not shared");
-        assert.deepStrictEqual(yield* check, [true, false, true, "history"]);
+        assert.deepStrictEqual(yield* check, [true, false, true, undefined, true]);
         return;
       }
       if (change === "origin") git("remote", "remove", "origin");
@@ -777,7 +792,7 @@ it.effect.each(["origin", "branch", "history"] as const)(
         git("branch", "-m", "renamed");
         git("tag", "trunk");
       }
-      assert.deepStrictEqual(yield* check, [false, false, true, change]);
+      assert.deepStrictEqual(yield* check, [false, false, true, change, undefined]);
     }).pipe(
       Effect.scoped,
       Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer))),
