@@ -676,13 +676,20 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(state.addLocal).not.toHaveBeenCalled();
     await userEvent.click(undo);
-    state.addLocal.mockResolvedValueOnce(AsyncResult.success({}));
+    const message = "A later change touched these files. Ask the owner to combine the edits.";
+    state.addLocal.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),
+      ),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Confirm undo" }));
     expect(state.addLocal).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ undoPaths: ["shop.html", "shop.css"], expectedHeadSha: "abc" }),
     );
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await expect.element(undo).toBeEnabled();
   });
   it("shows which local files to move and lets the owner retry", async () => {
     reset();

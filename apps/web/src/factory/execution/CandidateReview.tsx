@@ -602,6 +602,7 @@ export function CandidateReview({
       !receipt?.opened &&
       !parked &&
       !blocked);
+  const undo = runs.data?.localUndo;
   const shownError = receipt?.error
     ? receipt.held && explained
       ? null
@@ -609,7 +610,7 @@ export function CandidateReview({
     : deliveryError &&
         !(deliveryError.held && explained) &&
         deliveryError.candidateId === candidate.candidateId &&
-        !merged &&
+        (!merged || (run.localDelivery && !undo?.completed)) &&
         (parked ||
           blocked ||
           closed ||
@@ -718,7 +719,6 @@ export function CandidateReview({
         setActivity(null);
       });
   };
-  const undo = runs.data?.localUndo;
   const deliveredLabel = undo?.completed
     ? gt`Undone in your project`
     : run.localDelivery

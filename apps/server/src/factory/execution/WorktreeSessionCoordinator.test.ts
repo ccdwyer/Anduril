@@ -486,6 +486,18 @@ describe("WorktreeSessionCoordinator", () => {
           );
         }
         const localMain = runGitSync(repoDir, ["rev-parse", "main"]);
+        if (scenario.startsWith("local ")) {
+          const setup = yield* Effect.result(
+            WorktreeSessionCoordinator.checkProjectBase(repoDir, "main", true),
+          );
+          if (scenario === "local diverged") {
+            assert.strictEqual(
+              setup._tag === "Failure" && setup.failure.reason,
+              "ancestry_violation",
+            );
+            assert.strictEqual(runGitSync(repoDir, ["rev-parse", "origin/main"]), initial);
+          } else assert.strictEqual(setup._tag === "Success" && setup.success, localMain);
+        }
         const checkout = runGitSync(repoDir, ["symbolic-ref", "HEAD"]);
         const second = yield* Effect.exit(prepare("second"));
         // The owner's checkout and branches stay where they were.
