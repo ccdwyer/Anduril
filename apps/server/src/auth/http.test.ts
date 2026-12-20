@@ -17,6 +17,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Etag from "effect/http/Etag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -24,6 +26,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
 
+import { createBrowserServer } from "../httpResponseErrorGuard.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -294,6 +297,46 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
       ),
     ),
   ),
+);
+
+it.effect("pairs a browser with 40 other server cookies and rejects headers over 64 KiB", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(
+          HttpServer.layerTestClient.pipe(
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provideMerge(
+              NodeHttpServer.layer(createBrowserServer, { host: "127.0.0.1", port: 0 }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const client = Context.get(services, HttpClient.HttpClient);
+    const { credential } = yield* Context.get(
+      services,
+      EnvironmentAuth.EnvironmentAuth,
+    ).issuePairingCredential();
+    const cookie = Array.from(
+      { length: 40 },
+      (_, i) => `t3_session_${20000 + i}_abcdef=${"x".repeat(700)}`,
+    ).join("; ");
+    const paired = yield* client.execute(
+      HttpClientRequest.post("/api/auth/browser-session").pipe(
+        HttpClientRequest.setHeader("cookie", cookie),
+        HttpClientRequest.bodyJsonUnsafe({ credential }),
+      ),
+    );
+    expect(paired.status).toBe(200);
+    expect(paired.headers["set-cookie"]).toBeDefined();
+    const oversized = yield* client.get("/api/auth/session", {
+      headers: { cookie: "other=" + "x".repeat(64 * 1024) },
+    });
+    expect(oversized.status).toBe(431);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("reports expired and revoked sessions on 401 without revealing unverified tokens", () =>
