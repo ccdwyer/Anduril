@@ -785,8 +785,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         ? gt`Enrolling…`
         : needsManifest
           ? gt`Add preconfigured worker and copy command`
-          : browserSetup && remote && distributed
-            ? gt`Add worker and copy command`
+          : distributed
+            ? gt`Copy checks-only command`
             : gt`Copy setup command`}
     </Button>
   );
@@ -896,10 +896,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                               );
                             }}
                           />
-                          {gt`Distributed checks only`}
+                          {gt`Dedicated to builds or checks`}
                         </label>
                         {distributed && (
-                          <p className="text-2xs text-muted-foreground">{gt`Reserve this worker for headless remote checks. It won’t receive regular fleet work. Changing dispatch requires a new enrollment.`}</p>
+                          <p className="text-2xs text-muted-foreground">{gt`The command you copy determines which. Add a separate worker for regular fleet work.`}</p>
                         )}
                       </div>
                     )}
@@ -1147,7 +1147,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           onClick={(event) => void handleEnroll(event.currentTarget, tag)}
                         >
                           <span>
-                            {gt`Copy setup command`} · <code>{tag}</code>
+                            {gt`Copy checks-only command`} · <code>{tag}</code>
                           </span>
                         </Button>
                       ))}
@@ -1568,7 +1568,7 @@ function BuilderPicker({
       case "trust":
         return gt`Confirm the project repository on the Board.`;
       case "model":
-        return gt`Choose the matching Codex model on the Board.`;
+        return gt`Under Board → Project setup → Default model, choose this builder’s Codex model with default effort.`;
     }
   };
   const setup =
@@ -1577,7 +1577,7 @@ function BuilderPicker({
         <summary className="cursor-pointer text-info">{gt`Set up a builder`}</summary>
         <p>{gt`The computer receives the project files. You sign in to Codex once on that computer.`}</p>
         {!setupModel ? (
-          <p>{reason("model")}</p>
+          <p>{gt`On the Board, confirm the repository. Then choose a Codex model with default effort under Board → Project setup → Default model.`}</p>
         ) : !addressReady ? (
           <p>{gt`Connect the other computer below first.`}</p>
         ) : !canEnroll ? (
@@ -1595,7 +1595,9 @@ function BuilderPicker({
     ) : (
       !choices.some(
         (c) => c.status === "membership" || c.status === "trust" || c.status === "model",
-      ) && <p>{reason("model")}</p>
+      ) && (
+        <p>{gt`On the Board, confirm the repository. Then choose a Codex model with default effort under Board → Project setup → Default model.`}</p>
+      )
     );
   if (!fixed && !selected && choices.length === 0) return setup;
   return (

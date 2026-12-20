@@ -1202,6 +1202,7 @@ async function retireWorker(config) {
   const removals = [
     NodeFSP.rm(file, { force: true }).then(() => verifyAbsent(file)),
     NodeFSP.rm(file + ".repair", { force: true }),
+    NodeFSP.rm(file + ".running", { force: true }),
     wipeAbandonedCheckouts(config),
   ];
   if (config.generated) {
@@ -1795,6 +1796,7 @@ async function workerProfile(args, env, signal, options = {}) {
     if (scratch) await removeOwnedTree(scratch);
     await NodeFSP.rm(file, { force: true });
     await NodeFSP.rm(file + ".repair", { force: true });
+    await NodeFSP.rm(file + ".running", { force: true });
     await NodeFSP.rm(NodePath.join(directory, value + ".log"), { force: true });
     await removeUnusedPrograms(directory);
     console.log(
@@ -1861,6 +1863,7 @@ async function workerProfile(args, env, signal, options = {}) {
             JSON.stringify([settings.FACTORY_COORDINATOR_URL, settings.FACTORY_WORKER_ID]),
           ).slice(0, 24) === value,
       );
+      if (options.foreground) requireStoppedBuilder(file);
       await installBuilder(file, settings.projectId, model, signal);
       return finishSetup(await startProfile(settings, file, signal), {
         ...options,
@@ -2114,6 +2117,57 @@ function leaderIdentity(pid) {
   return hash(start).slice(0, 24);
 }
 
+function readBuilderMarker(file) {
+  try {
+    const path = file + ".running";
+    const stat = NodeFS.lstatSync(path);
+    if (!stat.isFile() || stat.size > 1024) return;
+    const { pid, identity } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+    if (
+      Number.isSafeInteger(pid) &&
+      pid > 1 &&
+      pid <= 2147483647 &&
+      typeof identity === "string" &&
+      /^[a-f0-9]{24}$/.test(identity)
+    )
+      return { pid, identity };
+  } catch {
+    // A missing or damaged marker is not evidence of a running worker.
+  }
+}
+
+// A foreground repair starts another poller. The old one would keep reporting the old pin.
+export function requireStoppedBuilder(file, probe = process.kill, identify = leaderIdentity) {
+  const marker = readBuilderMarker(file);
+  if (!marker) return;
+  const cannotVerify = () =>
+    new SetupFailure(
+      "Could not verify whether this worker is still running. Check the worker terminal and retry after it stops.",
+    );
+  const running = () => {
+    try {
+      probe(marker.pid, 0);
+      return true;
+    } catch (error) {
+      if (error.code === "ESRCH" || error.code === "EPERM") return false;
+      throw cannotVerify();
+    }
+  };
+  if (!running()) return;
+  let identity;
+  try {
+    identity = identify(marker.pid);
+  } catch {
+    // The process can exit between the signal probe and ps or /proc.
+    if (!running()) return;
+    throw cannotVerify();
+  }
+  if (identity === marker.identity)
+    throw new SetupFailure(
+      "Wait for any build to finish. Press Ctrl+C in the terminal running this worker, then run this repair command again.",
+    );
+}
+
 function groupMayRemain(pid, identity) {
   try {
     process.kill(-pid, 0);
@@ -2193,6 +2247,8 @@ async function main() {
   });
   if (!config) return;
   if (!windows) config.guard = await groupGuard(config);
+  const identity = config.repairProfile && !single ? leaderIdentity(process.pid) : undefined;
+  if (identity) await savePrivate(config.profile + ".running", { pid: process.pid, identity });
   let confirmed = false;
   const onCheckIn = () => {
     if (confirmed || !config.profile) return;
@@ -2231,6 +2287,11 @@ async function main() {
     if (error instanceof Revoked) return retireWorker(config);
     if (!controller.signal.aborted) throw error;
   } finally {
+    if (identity) {
+      const marker = readBuilderMarker(config.profile);
+      if (marker?.pid === process.pid && marker.identity === identity)
+        NodeFS.rmSync(config.profile + ".running", { force: true });
+    }
     await closeBuilderCheck(config);
   }
 }

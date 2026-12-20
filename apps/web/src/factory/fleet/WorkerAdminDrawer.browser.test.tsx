@@ -67,7 +67,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         onEnrollWorker={vi.fn()}
       />,
     );
-    const add = screen.getByRole("button", { name: "Add worker and copy command" });
+    const add = screen.getByRole("button", { name: "Copy checks-only command" });
     await expect.element(screen.getByText(/Ask a server operator/)).toBeVisible();
     await expect.element(add).toBeDisabled();
     await userEvent.click(screen.getByText("Try again"));
@@ -104,7 +104,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         onEnrollWorker={vi.fn()}
       />,
     );
-    const add = screen.getByRole("button", { name: "Add worker and copy command" });
+    const add = screen.getByRole("button", { name: "Copy checks-only command" });
     await expect.element(add).toBeDisabled();
     await userEvent.click(screen.getByText("Let other computers connect"));
     await expect
@@ -263,7 +263,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         const add = screen.getByTestId("enroll-submit-button");
         await userEvent.click(add);
         expect(onEnrollWorker).toHaveBeenCalledTimes(n);
-        expect(add.element().textContent).toContain("Copy setup command");
+        expect(add.element().textContent).toContain("Copy checks-only command");
         expect(onEnrollWorker.mock.calls[n - 1]?.[0]).toMatchObject({
           oneTimeSetup: true,
           allowedProjectIds: [projectId],
@@ -722,6 +722,17 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
     expect(screen.getByText("Set up a builder").element()).toBeVisible();
     expect(screen.container.textContent).not.toContain("Replace unused command");
+    await screen.rerender(
+      <WorkerAdminDrawer
+        {...props}
+        onChooseBuilder={vi.fn()}
+        builder={{ fixed: false, selected: null, choices: [] }}
+        checkSetup={{ reason: "no_routes" }}
+      />,
+    );
+    await userEvent.click(screen.getByText("Set up a builder"));
+    expect(screen.container.textContent).toContain("Board → Project setup → Default model");
+    expect(screen.container.textContent).not.toContain("matching Codex model");
     const missing = () => screen.getByTestId("worker-check-setup").element().textContent ?? "";
     expect(missing()).toContain("No remote check is set up for this project.");
     expect(missing()).toContain(
@@ -1392,7 +1403,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       />,
     );
     await userEvent.click(screen.getByText("Worker settings"));
-    const toggle = screen.getByRole("checkbox", { name: "Distributed checks only" });
+    const toggle = screen.getByRole("checkbox", { name: "Dedicated to builds or checks" });
     const interactive = screen.getByTestId("enroll-interactive-slots-input");
     const headless = screen.getByTestId("enroll-headless-slots-input");
     const capabilities = screen.getByTestId("enroll-capabilities-input");
@@ -1400,9 +1411,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     await expect.element(toggle).toBeChecked();
     await userEvent.fill(capabilities, "os.macos, node.build, browser.chromium");
     await userEvent.click(toggle);
-    expect(screen.container.textContent).not.toContain(
-      "Reserve this worker for headless remote checks",
-    );
+    expect(screen.container.textContent).not.toContain("The command you copy determines which");
     expect(screen.container.textContent).toContain("Start your interactive agent");
     await userEvent.fill(interactive, "3");
     await userEvent.fill(headless, "0");
@@ -1468,7 +1477,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     );
     await using screen = await render(drawer(distributed, 1));
     await expect
-      .element(screen.getByRole("checkbox", { name: "Distributed checks only" }))
+      .element(screen.getByRole("checkbox", { name: "Dedicated to builds or checks" }))
       .not.toBeInTheDocument();
     const input = screen.getByTestId("worker-labels-input-mac-01");
     const save = screen.getByTestId("worker-labels-save-mac-01");
@@ -1532,7 +1541,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     );
 
     await userEvent.click(screen.getByText("Worker settings"));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Distributed checks only" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Dedicated to builds or checks" }));
     await userEvent.selectOptions(screen.getByTestId("enroll-os-select"), "linux");
     await userEvent.fill(screen.getByTestId("enroll-hostname-input"), "linux-web-02");
     await userEvent.click(screen.getByTestId("enroll-submit-button"));

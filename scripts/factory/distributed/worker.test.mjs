@@ -16,6 +16,7 @@ import {
   refuseRoot,
   requireGit,
   requireNode,
+  requireStoppedBuilder,
   runCheck,
   runsOnCoordinator,
   serviceDefinition,
@@ -176,6 +177,42 @@ async function coordinator(t, fixture, renew, finish) {
   return { calls, config };
 }
 
+it("ignores stale builder markers but explains when a live process cannot be identified", async (t) => {
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-marker-"));
+  t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
+  const file = NodePath.join(home, "profile.json");
+  const marker = file + ".running";
+  const pid = process.pid;
+  const identity = "a".repeat(24);
+  await NodeFSP.writeFile(marker, JSON.stringify({ pid, identity }));
+  const otherAccount = vi.fn(() => {
+    throw Object.assign(new Error("other account"), { code: "EPERM" });
+  });
+  expect(() => requireStoppedBuilder(file, otherAccount)).not.toThrow();
+  expect(otherAccount).toHaveBeenCalledWith(pid, 0);
+  expect(() => requireStoppedBuilder(file, process.kill, () => "b".repeat(24))).not.toThrow();
+
+  const unreadable = () => {
+    throw new Error("identity unavailable");
+  };
+  const exited = vi
+    .fn()
+    .mockReturnValueOnce(true)
+    .mockImplementation(() => {
+      throw Object.assign(new Error("exited"), { code: "ESRCH" });
+    });
+  expect(() => requireStoppedBuilder(file, exited, unreadable)).not.toThrow();
+  expect(() => requireStoppedBuilder(file, process.kill, unreadable)).toThrow(
+    "Could not verify whether this worker is still running",
+  );
+  const probe = vi.fn();
+  for (const damaged of ["{", "null", '{"pid":-1}', JSON.stringify({ pid, identity: 42 })]) {
+    await NodeFSP.writeFile(marker, damaged);
+    expect(() => requireStoppedBuilder(file, probe)).not.toThrow();
+  }
+  expect(probe).not.toHaveBeenCalled();
+});
+
 it.skipIf(NodePath.sep !== "/")(
   "sets up a dedicated builder and proves sign-in without a turn or copying the account",
   async (t) => {
@@ -256,10 +293,40 @@ esac
     const profilePath = NodePath.join(home, ".anduril-workers", profile + ".json");
     const settings = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
     const running = await configuration(settings);
+    const marker = profilePath + ".running";
+    const withLiveBuilder = async (check) => {
+      const live = NodeChildProcess.spawn(
+        process.execPath,
+        [NodePath.join(import.meta.dirname, "worker.mjs"), "--start", profile],
+        { env: { HOME: home, PATH: home + ":/usr/bin:/bin" } },
+      );
+      const stopped = new Promise((resolve) => live.once("close", resolve));
+      try {
+        await new Promise((resolve, reject) => {
+          live.once("exit", () => reject(new Error("Builder exited before checking in")));
+          live.stdout.on("data", (data) => {
+            if (data.toString().includes("Check-in confirmed")) resolve();
+          });
+        });
+        await check();
+      } finally {
+        live.kill();
+        await stopped;
+      }
+    };
+    await withLiveBuilder(async () => {
+      await expect(run("--repair-builder", profile)).rejects.toThrow("Ctrl+C");
+    });
+    await expect(NodeFSP.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const replacement = JSON.stringify({ pid: process.pid, identity: "b".repeat(24) });
+    await withLiveBuilder(() => NodeFSP.writeFile(marker, replacement));
+    expect(await NodeFSP.readFile(marker, "utf8")).toBe(replacement);
     const updated = fake + "# update\n";
     await NodeFSP.writeFile(NodePath.join(home, "codex"), updated);
     await once(running, signal());
     expect(reports.at(-1)[0]).toBe("setup");
+    await run("--repair-builder", profile);
+    expect(reports.at(-1)[0]).toBe("snapshot");
     await run("--setup", setup, "--builder", "demo-model");
     expect(reports.at(-1)[0]).toBe("snapshot");
     expect(reports.at(-1)[1].actions[0].contentSha256).toBe(hash(updated));
