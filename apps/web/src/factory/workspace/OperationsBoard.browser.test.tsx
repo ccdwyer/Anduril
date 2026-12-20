@@ -8,6 +8,7 @@ import {
   OrchestrationProjectShell,
   EnvironmentId,
   FactoryRequestId,
+  type FactoryFeatureProgress,
   ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
@@ -40,6 +41,8 @@ const state = vi.hoisted(() => ({
   reviewed: false,
   queued: null as null | {
     intake: string;
+    feature?: FactoryFeatureProgress;
+    requester?: string;
     controlHold?: "drain" | "freeze";
     workerPaused?: true;
     stepsLeftAfterPr?: "review" | "merged";
@@ -603,6 +606,63 @@ describe("Factory operations board", () => {
       await screen.rerender(view());
       expect(row.query()).toBeNull();
       expect(ticket.query()).toBeNull();
+    } finally {
+      state.queued = null;
+    }
+  });
+
+  it("shows ticket progress without a false owner or run link and names a ticket stop", async () => {
+    const feature: FactoryFeatureProgress = {
+      id: "checkout",
+      generation: 0,
+      notice: null,
+      tickets: [
+        { id: "A", title: "Cart", state: "verified" },
+        { id: "B", title: "Address", state: "building" },
+      ],
+    };
+    state.queued = {
+      intake: "claimed",
+      settlementRevision: null,
+      run: "pending",
+      requester: "alice",
+      feature,
+    };
+    const view = () => (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        actorId={SteeringAuthorId.make("alice")}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    try {
+      await using screen = await render(view());
+      await userEvent.click(screen.getByRole("button", { name: "All projects" }));
+      expect(screen.getByTestId("board-item-queued").query()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+      const row = screen.getByTestId("board-item-queued");
+      expect(row.element().textContent).toContain("Building tickets · 1/2");
+      expect(row.element().textContent).not.toMatch(/alice|Start failed|Status unavailable/i);
+      await userEvent.click(row);
+      expect(page.getByTestId("board-ticket").element().textContent).not.toMatch(
+        /Inspect run|Start failed/,
+      );
+      state.queued = { ...state.queued, feature: { ...feature, notice: { code: "builds_off" } } };
+      await screen.rerender(view());
+      expect(row.element().textContent).toContain("Ask an owner to turn builds on.");
+      state.queued = {
+        ...state.queued,
+        intake: "dispatched",
+        runId: "combined",
+        verification: "blocked",
+        feature: { ...feature, notice: { code: "verification" } },
+      };
+      await screen.rerender(view());
+      const detail = page.getByTestId("board-ticket").element().textContent;
+      expect(detail).toContain("Check the verifier setup");
+      expect(detail).not.toContain("Rebuild the affected ticket");
     } finally {
       state.queued = null;
     }

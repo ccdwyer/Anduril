@@ -209,6 +209,7 @@ function rollbackLabel(ticket: Ticket, gt: Translate, name: ActorName) {
 function ticketOwner({ operation, reason }: Ticket, gt: Translate, name: ActorName) {
   const fixed = reasonRole(operation, reason);
   if (!fixed && hasEscalation(operation)) return gt`You`;
+  if (reason === "tickets") return null;
   const acting = fixed ?? requestRole(operation);
   switch (acting?.role) {
     case undefined:

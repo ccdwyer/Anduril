@@ -1,8 +1,13 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
 // oxlint-disable effecttsgo/node-builtin-import
-import type * as NodeHttp from "node:http";
+import * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
+import { BROWSER_HTTP_OPTIONS } from "@t3tools/shared/devProxy";
 import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+
+export function createBrowserServer() {
+  return NodeHttp.createServer(BROWSER_HTTP_OPTIONS);
+}
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,

@@ -27896,6 +27896,7 @@
   "b495cf90e046d103": ["Les preuves pour ", ["ticket"], " sont obsolètes. Recompilez ce ticket."],
   "18b2873d07543e4e": "La vérification de la compilation combinée a échoué. Recompilez le ticket concerné.",
   "6ee2bd095317da19": "Vérification de la compilation combinée.",
+  "d545428b934d2c5a": "Construction des tickets",
   "c995dbba7b67490a": "La compilation combinée a changé. Demandez à un propriétaire de vérifier la branche du projet.",
   "6a54a7d0c8388dbc": [
     "En attente de la fin des modifications des mêmes fichiers par ",
