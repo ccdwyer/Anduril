@@ -11,6 +11,7 @@ import {
   createLocalUndo,
   localUndoPaths,
   prepareLocalCheckout,
+  undoBranchMoved,
   CheckoutRefusal,
   isCheckoutRefusal,
 } from "./LocalCheckout.ts";
@@ -29,9 +30,9 @@ const unknown = "Delivery could not be confirmed. Check your project files befor
 
 type Intent = typeof localDeliveryIntent.Type;
 const encodeIntent = Schema.encodeEffect(localDeliveryIntent);
-const prepare = (intent: Intent) =>
+const prepare = (intent: Intent, undo: "new" | "pending" = "pending") =>
   Effect.tryPromise({
-    try: () => prepareLocalCheckout({ ...intent, ...intent.undo }, !!intent.undo),
+    try: () => prepareLocalCheckout({ ...intent, ...intent.undo }, intent.undo ? undo : undefined),
     catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
   });
 type Prepared = Awaited<ReturnType<typeof prepareLocalCheckout>>;
@@ -58,10 +59,10 @@ const finish = Effect.fn("LocalDelivery.finish")(function* (
       WHERE correlation_id=${id} AND local_delivery=${raw}`;
     return message;
   }
-  if (result.success === "cancelled") {
+  if (result.success === "cancelled" || result.success === "superseded") {
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=${intent.undo ? yield* originalReceipt(intent) : null},local_delivery_issue=NULL
       WHERE correlation_id=${id} AND local_delivery=${raw}`;
-    return null;
+    return result.success === "superseded" && mode === "retry" ? undoBranchMoved : null;
   }
   const now = yield* Clock.currentTimeMillis;
   if (intent.undo) {
@@ -286,19 +287,21 @@ export const undoLocal = Effect.fn("LocalDelivery.undo")(function* (
     return saved;
   });
   const { raw, receipt } = yield* read;
+  const undo = yield* Effect.tryPromise({
+    try: async () => {
+      if (!receipt.undo) return createLocalUndo(receipt, paths);
+      await localUndoPaths(receipt, paths);
+      return receipt.undo;
+    },
+    catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
+  });
   if (receipt.undo?.completed) return;
-  const undo =
-    receipt.undo ??
-    (yield* Effect.tryPromise({
-      try: () => createLocalUndo(receipt, paths),
-      catch: (error) => refused(isCheckoutRefusal(error) ? error.message : unknown),
-    }));
   const intent = {
     ...receipt,
     undo: { baseSha: undo.baseSha, headSha: undo.headSha, completed: false },
   };
   const pending = yield* encodeIntent(intent);
-  const checkout = yield* prepare(intent);
+  const checkout = yield* prepare(intent, receipt.undo ? "pending" : "new");
   const claim =
     yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending},local_delivery_issue=NULL
     WHERE correlation_id=${id} AND status='merged' AND local_delivery=${raw} RETURNING correlation_id`;

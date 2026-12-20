@@ -12,7 +12,9 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import { resolveProjectBase } from "./WorktreeSessionCoordinator.ts";
-import { recoverLocalDeliveries } from "./LocalDelivery.ts";
+import { FactoryIntentRevision, SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts";
+import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
+import { undoLocal, recoverLocalDeliveries } from "./LocalDelivery.ts";
 import {
   createLocalUndo,
   localUndoPaths,
@@ -559,3 +561,133 @@ it.effect("refuses a waiting candidate based on the delivery after undo", () =>
     expect(git("rev-parse", "HEAD")).toBe(undo.headSha);
   }),
 );
+
+it.effect.each(["restart", "retry", "wrong files", "staged inverse"] as const)(
+  "guards the pending undo receipt on %s",
+  (scenario) => {
+    const { target, git, write } = fixture();
+    const guard = makeFakeReadOnlyRecoveryGuardPort();
+    const receipt = {
+      ...target,
+      decisionId: "approved",
+      candidateId: "build",
+      buildId: "verified",
+      revision: 1,
+    };
+    const raw = JSON.stringify(receipt);
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      yield* Effect.promise(() => applyLocalCheckout(target));
+      yield* sql`INSERT INTO factory_execution_correlations
+        (correlation_id,project_id,request_id,repo_path,base_branch,base_sha,local_delivery,status,
+         merge_commit_sha,landed_base_sha,intent_revision,created_at_ms,updated_at_ms)
+        VALUES ('id','project','request',${target.repoPath},'main',${target.baseSha},${raw},
+        'merged',${target.headSha},${target.baseSha},1,1,1)`;
+      const read = sql`SELECT local_delivery,local_delivery_issue FROM factory_execution_correlations`;
+      const paths = yield* Effect.promise(() => localUndoPaths(target));
+      const press = (confirmed = paths) =>
+        undoLocal(
+          sql,
+          ledger,
+          guard.service,
+          {
+            correlationId: "id",
+            repo: "",
+            baseBranch: "main",
+            title: "change",
+            summary: "change",
+            decisionId: SteeringDecisionId.make("approved"),
+            viewerActorId: SteeringAuthorId.make("owner"),
+            expectedBuildId: "verified",
+            expectedHeadSha: target.headSha,
+            expectedIntentRevision: FactoryIntentRevision.make(1),
+            checkAccess: () => Effect.void,
+            humanDelivery: true,
+          },
+          confirmed,
+        );
+      if (scenario === "staged inverse") {
+        git("read-tree", "-m", "-u", target.headSha, target.baseSha);
+        // A final receipt alone cannot distinguish refusal before the claim from cleanup after it.
+        yield* sql`CREATE TRIGGER reject_claim BEFORE UPDATE OF local_delivery ON factory_execution_correlations
+          WHEN json_extract(NEW.local_delivery,'$.undo.completed')=0
+          BEGIN SELECT RAISE(ABORT, 'pending undo should never be stored'); END`;
+        expect(String(yield* Effect.flip(press()))).toContain("Save or move");
+        expect((yield* read)[0]?.local_delivery).toBe(raw);
+        yield* recoverLocalDeliveries();
+        expect(git("write-tree")).toBe(git("rev-parse", target.baseSha + "^{tree}"));
+        expect(git("rev-parse", "HEAD")).toBe(target.headSha);
+        return;
+      }
+      const undo = yield* Effect.promise(() => createLocalUndo(target, paths));
+      const pending = JSON.stringify({
+        ...receipt,
+        undo: { baseSha: undo.baseSha, headSha: undo.headSha, completed: false },
+      });
+      yield* sql`UPDATE factory_execution_correlations SET local_delivery=${pending}`;
+      if (scenario === "wrong files") {
+        for (const wrong of [[], ["other"]]) {
+          expect(String(yield* Effect.flip(press(wrong)))).toContain("list of files changed");
+          expect((yield* read)[0]?.local_delivery).toBe(pending);
+          expect(git("rev-parse", "HEAD")).toBe(target.headSha);
+        }
+        return;
+      }
+      write("other", "later");
+      git("commit", "-qam", "unrelated change");
+      const later = git("rev-parse", "HEAD");
+      write("app", "unfinished");
+      if (scenario === "restart") yield* recoverLocalDeliveries();
+      else yield* Effect.flip(press());
+      expect((yield* read)[0]).toMatchObject({
+        local_delivery: pending,
+        local_delivery_issue: expect.stringContaining("app"),
+      });
+      expect(git("rev-parse", "HEAD")).toBe(later);
+      write("app", "new");
+      if (scenario === "restart") yield* recoverLocalDeliveries();
+      else expect(String(yield* Effect.flip(press()))).toContain("review");
+      expect((yield* read)[0]?.local_delivery).toBe(raw);
+      expect(git("rev-parse", "HEAD")).toBe(later);
+      yield* press();
+      expect(git("rev-parse", "HEAD^")).toBe(later);
+      expect(git("diff", "--name-only", target.baseSha, "HEAD")).toBe("other");
+      expect((yield* read)[0]?.local_delivery).toContain('"completed":true');
+    }).pipe(
+      Effect.provide(ExecutionLedgerStore.layer),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
+            project: { repoPath: target.repoPath, baseBranch: "main" },
+          }),
+        }),
+      ),
+      Effect.provide([NodeSqliteClient.layer({ filename: ":memory:" }), guard.layer]),
+    );
+  },
+);
+
+it("does not run the project's signature verifier when checking later changes", async () => {
+  const { target, git, write, file, folder } = fixture();
+  await applyLocalCheckout(target);
+  write("app", "later");
+  git("commit", "-qam", "overlap");
+  const signed = git("cat-file", "commit", "HEAD").replace(
+    "\n\n",
+    "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n Zml4dHVyZQ==\n -----END PGP SIGNATURE-----\n\n",
+  );
+  const object = NodePath.join(folder, "signed");
+  NodeFS.writeFileSync(object, signed + "\n");
+  const sha = git("hash-object", "-t", "commit", "-w", object);
+  git("update-ref", "refs/heads/main", sha);
+  const verifier = NodePath.join(folder, "verifier");
+  NodeFS.writeFileSync(verifier, "#!/bin/sh\ntouch invoked\nexit 1\n", { mode: 0o755 });
+  git("config", "gpg.program", verifier);
+  git("config", "log.showSignature", "true");
+  const paths = await localUndoPaths(target);
+  await expect(createLocalUndo(target, paths)).rejects.toThrow(/later change/);
+  expect(NodeFS.existsSync(file("invoked"))).toBe(false);
+});
