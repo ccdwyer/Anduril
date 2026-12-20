@@ -3064,8 +3064,13 @@ it.effect(
 
       const first = yield* build({});
       assert.isUndefined(first.freshBuild.recipe?.reusedBuild);
+      assert.match(first.freshBuild.recipe?.artifactDigest ?? "", /^[a-f0-9]{64}$/);
       const second = yield* build({});
       assert.strictEqual(timesBuilt(), 1);
+      assert.strictEqual(
+        second.freshBuild.recipe?.artifactDigest,
+        first.freshBuild.recipe?.artifactDigest,
+      );
       assert.match(second.freshBuild.recipe?.reusedBuild?.key ?? "", /^[a-f0-9]{16}$/);
       assert.deepStrictEqual(second.freshBuild.recipe?.steps, [".: node build.mjs"]);
       assert.include(second.log, "This head was not rebuilt");

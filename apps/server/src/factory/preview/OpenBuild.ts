@@ -25,6 +25,7 @@ import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { isCurrentCandidate } from "../verification/CandidateRerun.ts";
+import { makeAppReviews, mobileProofDigest } from "./AppReview.ts";
 import { loadBuild, pruneBuilds, retainBuild } from "./BuildFiles.ts";
 import { cleanReviewProfiles, launchReviewBrowser, showBuild } from "./BuildWindow.ts";
 
@@ -43,8 +44,12 @@ export const makeBuildOpener = Effect.gen(function* () {
   const base = Option.getOrUndefined(
     yield* Effect.serviceOption(ServerConfig),
   )?.providerStatusCacheDir;
+  const apps = yield* makeAppReviews;
   const windows = new Map<string, { browser?: BrowserContext }>();
   if (base) {
+    yield* Effect.forkScoped(
+      Effect.forever(Effect.sleep("30 seconds").pipe(Effect.andThen(apps.prune))),
+    );
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.promise(() => pruneBuilds(base, now).catch(() => undefined));
     yield* Effect.promise(() => cleanReviewProfiles(base).catch(() => undefined));
@@ -96,25 +101,31 @@ export const makeBuildOpener = Effect.gen(function* () {
         );
       }).pipe(Effect.orElseSucceed(() => false));
       if (!(yield* current)) return "stale" as const;
+      const platform = input.platform ?? "web";
       const digests = new Set<string>();
+      const appDigests = new Set<string | undefined>();
       const proof = yield* checkCandidateProof(
         candidate,
         {
           viewerActorId: actorId,
+          onMobileProof(bytes) {
+            if (platform !== "web")
+              appDigests.add(mobileProofDigest(bytes, platform, candidate.headSha));
+          },
           onConsoleProof(bytes) {
             const value = decodeDigest(new TextDecoder().decode(bytes));
             if (Option.isSome(value)) digests.add(value.value.buildDigest);
           },
           expectedIntentRevision: FactoryIntentRevision.make(revision),
           disallowExceptions: true,
-          previewPlatforms: ["web"],
+          previewPlatforms: [platform],
         },
         verdicts,
         artifacts,
       );
       if (proof.blockingReasons.length) return "unavailable" as const;
       const [digest] = digests;
-      if (!digest || digests.size !== 1) return "different" as const;
+      if (platform === "web" && (!digest || digests.size !== 1)) return "different" as const;
       const id = {
         requestId: input.requestId,
         runId: candidate.runId,
@@ -130,7 +141,10 @@ export const makeBuildOpener = Effect.gen(function* () {
           projectId,
           category: "command",
           entityId: candidate.candidateId,
-          summary: "Requested an isolated build window.",
+          summary:
+            platform === "web"
+              ? "Requested an isolated build window."
+              : "Requested a verified " + platform + " app copy.",
           payloadSha256: Sha256Hex.make(
             NodeCrypto.createHash("sha256")
               .update(
@@ -144,6 +158,14 @@ export const makeBuildOpener = Effect.gen(function* () {
               .digest("hex"),
           ),
         });
+        if (platform !== "web") {
+          const [appDigest] = appDigests;
+          if (!appDigest || appDigests.size !== 1) return "app_missing" as const;
+          return yield* apps.open(base, projectId, actorId, platform, appDigest, () =>
+            run(current),
+          );
+        }
+        if (!digest) return "different" as const;
         let snapshot = yield* loadBuild(base, id);
         if (!snapshot && !input.reproduce) return "missing" as const;
         if (!snapshot) {

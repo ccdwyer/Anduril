@@ -50,7 +50,7 @@ import {
 import { VerdictSummaryTable, type GrantExceptionDraft } from "../evidence/VerdictSummaryTable";
 import { VerificationArtifactViewer } from "../evidence/VerificationArtifactViewer";
 import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
-import { TryBuild } from "./TryBuild";
+import { TryBuild, TryCommands } from "./TryBuild";
 import { PreviewCardList, type PreviewRevisionContext } from "./PreviewCardList";
 import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc";
 
@@ -933,7 +933,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           tryBuild={
             verifiedReport &&
             report?.acceptance.accepted &&
-            report.criteria.some(({ platform }) => platform === "web") &&
             !proofWithdrawn &&
             candidate &&
             projectId ? (
@@ -956,6 +955,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               >
                 {projectPassed && (
                   <p className="font-semibold">{gt`The project’s own checks passed. Factory has not verified this build.`}</p>
+                )}
+                {projectPassed && candidate && correlation?.status !== "merged" && (
+                  <TryCommands
+                    key={judgmentKey}
+                    candidate={candidate}
+                    commands={judgment.commands}
+                  />
                 )}
                 {judgment.commands.map(({ command, status, log }) => (
                   <div key={command} className="space-y-1">

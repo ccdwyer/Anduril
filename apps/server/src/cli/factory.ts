@@ -1,4 +1,6 @@
 import {
+  projectScripts,
+  projectCommand,
   FactorySetupGrantScope,
   FactorySetupState,
   FactoryVerifyHeadPlatform,
@@ -805,9 +807,65 @@ const grantSetupCommand = Command.make("grant-setup", {
   ),
 );
 
+const tryCheck = Command.make("try-check", {
+  repo: Flag.String("repo"),
+  base: Flag.String("base"),
+  head: Flag.String("head"),
+  script: Flag.Literals("script", projectScripts),
+}).pipe(
+  Command.withDescription(
+    "Repeat a project check in a disposable copy using the original npm script.",
+  ),
+  Command.withHandler(({ repo, base, head, script }) =>
+    Effect.gen(function* () {
+      const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+      const unavailable = new ThreadUsageError({
+        detail:
+          "This checkout or its original script is unavailable. Refresh the build review on the server computer.",
+      });
+      if (!sha.test(head) || !sha.test(base)) return yield* unavailable;
+      const { runGitChecked } = yield* Effect.promise(
+        () => import("../factory/execution/WorktreeSessionCoordinator.ts"),
+      );
+      const { scriptsAt } = yield* Effect.promise(
+        () => import("../factory/execution/ProjectCheckSettings.ts"),
+      );
+      const current = yield* runGitChecked(repo, ["rev-parse", "HEAD"], "check candidate").pipe(
+        Effect.mapError(() => unavailable),
+      );
+      if (current !== head) return yield* unavailable;
+      const requiredCommand = (yield* scriptsAt(repo, base).pipe(
+        Effect.mapError(() => unavailable),
+      ))[script];
+      if (!requiredCommand?.trim()) return yield* unavailable;
+      const { runProjectCheck } = yield* Effect.promise(
+        () => import("../factory/verification/ProjectChecks.ts"),
+      );
+      const result = yield* runProjectCheck(
+        undefined,
+        repo,
+        base,
+        { head, script },
+        { requiredCommand },
+      );
+      if (result.status !== "passed")
+        return yield* new ThreadUsageError({
+          detail:
+            result.status === "isolation"
+              ? "The check sandbox is unavailable. Ask the server owner to set it up."
+              : result.status === "failed"
+                ? projectCommand(script) + " failed. Review the project checks in Anduril."
+                : "The check could not finish. Ask the server owner to check Node, npm and the project checkout.",
+        });
+      yield* Console.log(projectCommand(script) + " passed on " + head);
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const factoryCommand = Command.make("factory").pipe(
   Command.withDescription("Set up Factory projects and verify their code on the running server."),
   Command.withSubcommands([
+    tryCheck,
     setupStatusCommand,
     repositoryCommand,
     workflowCommand,

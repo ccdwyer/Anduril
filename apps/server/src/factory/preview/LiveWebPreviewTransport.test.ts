@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs/os/path for temp candidate build and staging preview dirs.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -14,6 +15,7 @@ import {
   SteeringEffectKey,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -22,8 +24,11 @@ import * as Fiber from "effect/Fiber";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Scope from "effect/Scope";
 import { chromium } from "playwright-core";
+import { makeAppReviews, mobileProofDigest, revealCommand } from "./AppReview.ts";
+import { mobileArtifactDigest } from "../plugins/verifiers/MobileBuild.ts";
 import { showBuild } from "./BuildWindow.ts";
 import { vi } from "vite-plus/test";
 
@@ -1023,4 +1028,115 @@ it.live("opens only the verified site's files and withdraws a replaced build", (
       await browser.close();
     }
   }),
+);
+
+it.effect(
+  "reveals only matching phone proof, discards stale copies and never launches the app",
+  () =>
+    Effect.gen(function* () {
+      const root = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review phone's files-")),
+      );
+      try {
+        const key = NodeCrypto.createHash("sha256").update("project").digest("hex").slice(0, 16);
+        const cache = NodePath.join(root, "verifier-mobile-builds", key, "builds");
+        NodeFS.mkdirSync(cache, { recursive: true });
+        const shown: string[] = [];
+        const show = async (file: string) => {
+          shown.push(file);
+          return true;
+        };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const windows = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+            const { open, prune } = yield* makeAppReviews.pipe(
+              Effect.provideService(HostProcess.Platform, "linux"),
+            );
+            for (const platform of ["android", "ios"] as const) {
+              const path = NodePath.join(cache, platform);
+              if (platform === "ios") NodeFS.mkdirSync(path);
+              const data = platform === "ios" ? NodePath.join(path, "Info.plist") : path;
+              NodeFS.writeFileSync(data, "checked");
+              const digest = yield* Effect.promise(() => mobileArtifactDigest(path));
+              const proof = (artifactDigest?: string) =>
+                Buffer.from(
+                  JSON.stringify({
+                    binaryKind: platform === "ios" ? "ios_simulator_build" : "android_emulator_apk",
+                    headRevision: "head",
+                    buildRecipe: { artifactDigest },
+                  }),
+                );
+              assert.isUndefined(mobileProofDigest(proof(), platform, "head"));
+              assert.isUndefined(mobileProofDigest(proof(digest), platform, "other"));
+              assert.isUndefined(
+                mobileProofDigest(proof(digest), platform === "ios" ? "android" : "ios", "head"),
+              );
+              assert.strictEqual(mobileProofDigest(proof(digest), platform, "head"), digest);
+              const review = (current = true) =>
+                open(root, "project", "reviewer", platform, digest, async () => current, show);
+              assert.strictEqual(yield* review(false), "stale");
+              assert.strictEqual(yield* review(), "revealed");
+              const file = shown.at(-1)!;
+              assert.notEqual(file, path);
+              assert.deepStrictEqual(revealCommand(file, "darwin"), [
+                "/usr/bin/open",
+                ["-R", file],
+              ]);
+              assert.deepStrictEqual(revealCommand(file, "linux"), [
+                "/usr/bin/xdg-open",
+                [NodePath.dirname(file)],
+              ]);
+              assert.strictEqual(yield* Effect.promise(() => mobileArtifactDigest(file)), digest);
+              NodeFS.writeFileSync(data, "replacement");
+              assert.strictEqual(yield* review(), "app_missing");
+              assert.isFalse(NodeFS.existsSync(file));
+            }
+            assert.strictEqual(shown.length, 2);
+            const digest = yield* Effect.promise(() =>
+              mobileArtifactDigest(NodePath.join(cache, "android")),
+            );
+            assert.isUndefined(revealCommand("Review.apk", "win32"));
+            assert.strictEqual(
+              yield* windows.open(
+                root,
+                "project",
+                "windows",
+                "android",
+                digest,
+                async () => true,
+                show,
+              ),
+              "file_manager",
+            );
+            assert.strictEqual(shown.length, 2);
+            const copy = (actor: string) =>
+              open(root, "project", actor, "android", digest, async () => true, show);
+            for (const actor of ["one", "two", "three"])
+              assert.strictEqual(yield* copy(actor), "revealed");
+            assert.strictEqual(yield* copy("four"), "busy");
+            const previous = shown.at(-3)!;
+            const removal = vi.spyOn(NodeFSP, "rm").mockRejectedValueOnce(new Error("in use"));
+            try {
+              assert.strictEqual(yield* copy("one"), "busy");
+              assert.isTrue(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "busy");
+              yield* prune;
+              assert.isFalse(NodeFS.existsSync(previous));
+              assert.strictEqual(yield* copy("four"), "revealed");
+            } finally {
+              removal.mockRestore();
+            }
+            yield* TestClock.adjust("15 minutes");
+            yield* prune;
+            assert.isTrue(shown.every((path) => !NodeFS.existsSync(path)));
+            assert.strictEqual(yield* copy("four"), "revealed");
+          }),
+        );
+        assert.deepStrictEqual(NodeFS.readdirSync(NodePath.join(root, "review-profiles")), []);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
 );
