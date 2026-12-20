@@ -661,6 +661,11 @@ describe("Factory operations board", () => {
       await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
       const row = screen.getByTestId("board-item-queued");
       expect(row.element().textContent).toContain("Building tickets · 1/2");
+      state.queued = { ...state.queued, feature: { ...feature, tickets: [] } };
+      await screen.rerender(view());
+      expect(row.element().textContent).not.toContain("0/0");
+      state.queued = { ...state.queued, feature };
+      await screen.rerender(view());
       expect(row.element().textContent).not.toMatch(/alice|Start failed|Status unavailable/i);
       await userEvent.click(row);
       expect(page.getByTestId("board-ticket").element().textContent).not.toMatch(

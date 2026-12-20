@@ -1,6 +1,7 @@
 import "../../index.css";
 import {
   FACTORY_INBOX_WS_METHODS,
+  FACTORY_EXECUTION_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   type FactoryNeedsYou,
@@ -20,6 +21,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 
+import { factoryIntakeEnvironment } from "../intake/intakeRpc";
+import { factoryExecutionEnvironment } from "../execution/executionRpc";
+import { createWorkItemsQuery } from "./inboxRpc";
 import { InboxNavigationCount } from "./InboxBadge";
 import { factoryInboxTitleAtom } from "./inboxTitle";
 import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
@@ -118,6 +122,54 @@ const waiting = (id: string, projectId: ProjectId, sinceMs: number, owner: strin
   };
   return { item, operation };
 };
+
+it("refreshes the Board, chat and unfinished proof on the same tick, then leaves final proof alone", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _timers = fakeTimers();
+  const subscribers: Array<Queue.Queue<{ readonly serverNow: number }, Cause.Done>> = [];
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<{ readonly serverNow: number }>((queue) =>
+      Effect.sync(() => subscribers.push(queue)),
+    ),
+  );
+  const notify = (serverNow: number) =>
+    act(() => {
+      expect(subscribers).toHaveLength(1);
+      for (const queue of subscribers) Queue.offerUnsafe(queue, { serverNow });
+    });
+  const reads = vi.fn(() => Effect.succeed({ workItems: [], operations: [] }));
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  let status = "running";
+  const proof = vi.fn(() => Effect.succeed({ verification: { status, detail: null } }));
+  using _manifest = answerRpc(FACTORY_EXECUTION_WS_METHODS.getCandidateManifest, proof);
+  const target = {
+    environmentId: ENVIRONMENT_ID,
+    input: { projectId: ProjectId.make("tick"), includeOperations: true },
+  };
+  const release = [
+    appAtomRegistry.mount(createWorkItemsQuery("test-board")(target)),
+    appAtomRegistry.mount(factoryIntakeEnvironment.listWorkItems(target)),
+    appAtomRegistry.mount(
+      factoryExecutionEnvironment.getCandidateManifest({
+        environmentId: ENVIRONMENT_ID,
+        input: { correlationId: "tick" },
+      }),
+    ),
+  ];
+  try {
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+    expect(proof).toHaveBeenCalledOnce();
+    status = "verified";
+    await notify(t0);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
+    expect(proof).toHaveBeenCalledTimes(2);
+    await notify(t0 + 500);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(6));
+    expect(proof).toHaveBeenCalledTimes(2);
+  } finally {
+    release.forEach((close) => close());
+  }
+});
 
 // M5-1 acceptance: one resolution clears the request on every open inbox at the server's next
 // commit, not at the 10-second poll.

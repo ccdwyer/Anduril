@@ -61,6 +61,7 @@ interface ChatIntakeProps {
     sessionId: string;
     revision: number;
     hash: string;
+    queuedWorkItemId?: string | undefined;
     queueFailure?: FactoryIntakeError | "unknown" | undefined;
   };
   editingBrief?: boolean;
@@ -237,9 +238,14 @@ export function ChatIntake(props: ChatIntakeProps) {
     !!queue.error ||
     (!!controls && (controls.actorId !== principal?.actorId || controls.projectId !== projectId));
   const findReceipt = (id: string) => {
-    if (statusUnavailable) return;
-    const item = queue.data?.workItems.find((candidate) => matchesSubmission(candidate, id));
-    if (!item) return;
+    const item =
+      !statusUnavailable &&
+      queue.data?.workItems.find((candidate) => matchesSubmission(candidate, id));
+    if (!item) {
+      // The accepted brief can render before the list includes its submission.
+      const workItemId = props.quick?.queuedWorkItemId;
+      return workItemId ? { workItemId, issue: null } : undefined;
+    }
     const operations = queue.data?.operations?.filter(
       (op) =>
         op.projectId === projectId &&

@@ -206,6 +206,22 @@ describe("FactoryActivityPanel in a new request chat", () => {
 });
 
 describe("FactoryActivityPanel (R17 G1, G2, G3)", () => {
+  it("shows the Board status before the first activity and hides it on disconnect", async () => {
+    await using screen = await render(
+      <FactoryActivityPanelView data={null} now={T0} progress="building" />,
+    );
+    expect(screen.getByTestId("factory-activity-panel").query()?.textContent).toBe("Building");
+    await screen.rerender(
+      <FactoryActivityPanelView data={null} now={T0} progress="building" offline />,
+    );
+    expect(screen.container.textContent).not.toContain("Building");
+    await screen.rerender(
+      <FactoryActivityPanelView data={null} now={T0} progress="building" failed refused />,
+    );
+    expect(screen.container.textContent).not.toContain("Building");
+    expect(screen.container.textContent).toContain("You do not have access");
+  });
+
   it.each([
     ["added", "Added to your project"],
     ["undone", "Undone in your project"],

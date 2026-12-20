@@ -43,7 +43,7 @@ function progressLabel(
     case "queued":
       return gt`Queued`;
     case "building":
-      return state === "idle" ? gt`Building` : null;
+      return state === undefined || state === "idle" ? gt`Building` : null;
     case "unconfirmed":
       return gt`Remote outcome unconfirmed`;
     case "stopped":
@@ -160,12 +160,14 @@ export function FactoryActivityPanelView({
       : view?.controlMode === "drain"
         ? gt`Factory draining: no new requests start`
         : null;
-  const visible = view !== null || (failed && !offline);
+  // A worker can be building before it emits its first activity.
+  const initialStatus = view === null && !connectionLine ? outcome : null;
+  const visible = view !== null || (failed && !offline) || !!initialStatus;
   const spoken = !visible
     ? null
     : (connectionLine ??
       (view === null
-        ? null
+        ? initialStatus
         : [
             modeLine,
             stateText(view),
@@ -220,6 +222,11 @@ export function FactoryActivityPanelView({
                 </Button>
               ) : null}
             </div>
+          )}
+          {initialStatus && (
+            <p data-testid="factory-activity-state" className="font-medium">
+              {initialStatus}
+            </p>
           )}
           {view === null || data === null ? null : frozen ? (
             <>

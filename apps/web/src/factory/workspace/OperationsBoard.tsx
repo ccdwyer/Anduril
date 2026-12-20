@@ -1,10 +1,9 @@
 import { buildNoticeText, remoteOutcome, statusText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { Link } from "@tanstack/react-router";
 import {
-  FACTORY_INTAKE_WS_METHODS,
   MAX_HISTORY_SEARCH_LENGTH,
   PositiveInt,
   type EnvironmentId,
@@ -42,7 +41,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "../../components/ui/sheet";
-import { connectionAtomRuntime } from "../../connection/runtime";
+
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
@@ -794,11 +793,7 @@ function ProjectBoard({
   const gt = useGT();
   // A family retains results across unmounts. Keep it inside the actor-keyed board.
   const [boardQuery] = useState(() =>
-    createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-      label: "environment-data:factory:operations-board",
-      tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
-      refreshIntervalMs: 10_000,
-    }),
+    createWorkItemsQuery("environment-data:factory:operations-board"),
   );
   const [inbox, setInbox] = useState(false);
   const name = useActorNames(environmentId, inbox ? null : projectId);

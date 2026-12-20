@@ -64,7 +64,11 @@ vi.mock("../fleet/fleetRpc", () => ({
 vi.mock(import("../intake/ChatIntake"), async (original) => ({
   ...(await original()),
   ChatIntake: ({ quick }) => (
-    <span data-testid="approved-queue" data-queue-failure={JSON.stringify(quick?.queueFailure)}>
+    <span
+      data-testid="approved-queue"
+      data-queued-id={quick?.queuedWorkItemId}
+      data-queue-failure={JSON.stringify(quick?.queueFailure)}
+    >
       {quick?.hash}
     </span>
   ),
@@ -825,6 +829,9 @@ it("accepts and queues in one action when the PM may submit work, never before t
     await expect
       .element(screen.getByTestId("approved-queue"))
       .not.toHaveAttribute("data-queue-failure");
+    await expect
+      .element(screen.getByTestId("approved-queue"))
+      .toHaveAttribute("data-queued-id", "wi:one");
   } finally {
     fixture.unanswered = false;
     fixture.approved = false;

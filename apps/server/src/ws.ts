@@ -3680,7 +3680,15 @@ const layerFactoryWsRpc = (
         [FACTORY_INTAKE_WS_METHODS.getWorkItem]: (input) =>
           c2Rpc.getWorkItem(input, currentSession),
         [FACTORY_INTAKE_WS_METHODS.submitManualPush]: (input) =>
-          c2Rpc.submitManualPush(input, currentSession),
+          c2Rpc
+            .submitManualPush(input, currentSession)
+            .pipe(
+              Effect.tap(({ workItem }) =>
+                workItem.requestId
+                  ? factoryCoordinator.notifyStatusChange(workItem.requestId)
+                  : Effect.void,
+              ),
+            ),
         [FACTORY_INTAKE_WS_METHODS.listCursors]: (input) =>
           c2Rpc.listCursors(input, currentSession),
         [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: (input) =>

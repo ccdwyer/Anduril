@@ -28,6 +28,7 @@ export function createInboxLists<R, E>(
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "factory:inbox",
     tag: intake.listWorkItems,
+    refreshTrigger: ({ environmentId }) => changes({ environmentId, input: {} }),
     refreshIntervalMs: 10000,
     idleTtlMs: 0,
   });

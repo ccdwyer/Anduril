@@ -1,8 +1,15 @@
 import { assert, it } from "@effect/vitest";
+import { FactoryRequestId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Layer from "effect/Layer";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as Stream from "effect/Stream";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { saveFeatureProgress } from "./FeatureRuntime.ts";
 import { orderedTickets } from "./FeatureAdmission.ts";
 import { driveFeatures, FEATURE_DRIVER_INTERVAL_MS } from "./FeatureDriver.ts";
 import { FeatureSchedulerError } from "./FeatureScheduler.ts";
@@ -82,4 +89,29 @@ it.effect("builds unknown paths on earlier changes and recognizes aliases", () =
       ),
     );
   }),
+);
+
+it.effect("notifies the parent only when its current ticket progress changes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_feature_runs
+      (feature_id,project_id,request_id,plan_json,active_run_id,generation,base_sha,selected)
+      VALUES ('feature','project','parent','[]','run',2,'base',2)`;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const seen = yield* coordinator.subscribeCommits.pipe(
+      Stream.takeWhile((id) => id !== "end"),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    const run = { feature_id: "feature", active_run_id: "run", generation: 2 };
+    const save = (json: string, initial = false, generation = 2) =>
+      saveFeatureProgress({ ...run, generation }, json, initial);
+    yield* save('[{"state":"queued"}]', true);
+    yield* save('[{"state":"building"}]');
+    yield* save('[{"state":"queued"}]', true);
+    yield* save('[{"state":"building"}]');
+    yield* save('[{"state":"verified"}]', false, 1);
+    yield* coordinator.notifyStatusChange(FactoryRequestId.make("end"));
+    assert.deepStrictEqual(yield* Fiber.join(seen), ["parent", "parent"]);
+  }).pipe(Effect.provide(FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
 );

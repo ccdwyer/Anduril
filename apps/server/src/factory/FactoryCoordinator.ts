@@ -238,7 +238,8 @@ export interface FactoryCoordinatorShape {
     readonly requestId: FactoryRequestId;
     readonly afterSeq?: number | undefined;
   }) => Stream.Stream<FactoryActivityStreamItem, FactoryCoordinatorError>;
-  /** M5-1: the id of every request with a committed event; readers re-read under their own access. */
+  /** Status writes without an activity event still invalidate authorized inbox and Board reads. */
+  readonly notifyStatusChange: (requestId: FactoryRequestId) => Effect.Effect<void>;
   readonly subscribeCommits: Stream.Stream<FactoryRequestId>;
 }
 
@@ -362,6 +363,9 @@ const make = Effect.gen(function* () {
   // A nudge per committed append. Subscribers read the store, so an uncommitted or rolled-back
   // write in a caller's transaction is never delivered.
   const nudges = yield* PubSub.unbounded<FactoryRequestId>();
+
+  const notifyStatusChange = (requestId: FactoryRequestId) =>
+    sql.afterCommit(PubSub.publish(nudges, requestId).pipe(Effect.asVoid));
 
   const fail = (operation: string) => (cause: unknown) =>
     new FactoryCoordinatorError({ operation, cause });
@@ -555,7 +559,7 @@ const make = Effect.gen(function* () {
             ON CONFLICT (request_id) DO UPDATE SET projection_json = excluded.projection_json
           `;
           // Published only when the outermost transaction commits, including a caller's.
-          yield* sql.afterCommit(PubSub.publish(nudges, event.requestId).pipe(Effect.asVoid));
+          yield* notifyStatusChange(event.requestId);
           return { event, duplicate: false };
         }),
       )
@@ -1110,6 +1114,7 @@ const make = Effect.gen(function* () {
     readProjection,
     readEvents,
     subscribeActivity,
+    notifyStatusChange,
     subscribeCommits: Stream.fromPubSub(nudges),
   });
 });

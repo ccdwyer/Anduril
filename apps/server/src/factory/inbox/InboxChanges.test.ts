@@ -90,10 +90,16 @@ it.layer(layer)("subscribeInboxChanges", (it) => {
         );
         yield* sql
           .withTransaction(
-            Effect.andThen(coordinator.appendEvent(event("req-rolled-back")), Effect.fail("abort")),
+            Effect.gen(function* () {
+              yield* coordinator.appendEvent(event("req-rolled-back"));
+              yield* coordinator.notifyStatusChange(FactoryRequestId.make("req-rolled-back"));
+              return yield* Effect.fail("abort");
+            }),
           )
           .pipe(Effect.ignore);
-        yield* coordinator.appendEvent(event("req-held"));
+        yield* sql.withTransaction(
+          coordinator.notifyStatusChange(FactoryRequestId.make("req-held")),
+        );
         assert.deepStrictEqual(yield* Fiber.join(first), ["req-held"]);
       }),
     ),

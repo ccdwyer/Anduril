@@ -785,7 +785,13 @@ const layerFeatures = FeatureDriver.layer.pipe(
     ),
   ),
   Layer.provide(
-    Layer.mergeAll(layerFactoryB2, layerFactoryExecutionLedger, layerFactoryC1, layerFeatureProof),
+    Layer.mergeAll(
+      layerFactoryB2,
+      layerFactoryExecutionLedger,
+      layerFactoryC1,
+      layerFeatureProof,
+      layerFactoryCoordinator,
+    ),
   ),
 );
 export const layerProduction = Layer.mergeAll(

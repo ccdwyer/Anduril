@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
+import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { connectionAtomRuntime } from "../../connection/runtime";
 
 const intakeLabel = (name: string) => `environment-data:factory:intake-${name}`;
@@ -25,12 +26,7 @@ export const createIntakeCursorsQuery = () =>
 
 /** Typed WS RPC queries and commands for `FACTORY_INTAKE_WS_METHODS`. */
 export const factoryIntakeEnvironment = {
-  listWorkItems: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-    label: intakeLabel("list-work-items"),
-    tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
-    // No stream announces dispatch or build progress; poll like the project board.
-    refreshIntervalMs: 10_000,
-  }),
+  listWorkItems: createWorkItemsQuery(intakeLabel("list-work-items")),
   getWorkItem: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: intakeLabel("get-work-item"),
     tag: FACTORY_INTAKE_WS_METHODS.getWorkItem,
