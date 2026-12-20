@@ -82,27 +82,32 @@ it("loads on demand and shows read-only states, revision and receipt without log
     .toBeVisible();
   // Unknown reasons and agent dispatches, which still hold a budget reservation, keep the reconcile advice.
   expect(screen.getByText(/^Nothing ran/).elements()).toHaveLength(1);
-  // A check retried in the same run rereads the same job; an agent dispatch keeps its own retry path.
   expect(
     screen
       .getByText(
-        "The outcome is unknown. Ask the server owner to reconcile the worker’s result before starting a new run.",
+        "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
         { exact: true },
       )
       .elements(),
-  ).toHaveLength(2);
-  expect(
-    screen
-      .getByText(
-        "The outcome is unknown. Ask the server owner to reconcile the worker’s result before retrying this step.",
-        { exact: true },
-      )
-      .elements(),
-  ).toHaveLength(1);
+  ).toHaveLength(3);
   await expect.element(screen.getByText("private output")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Cancel check")).not.toBeInTheDocument();
 });
 
+it("shows missed renewals by computer without declaring failure", async () => {
+  http.mockReset();
+  http.mockResolvedValueOnce(
+    Response.json({ ...snapshot, jobs: [{ ...view("running"), updatedAtMs: Date.now() - 16000 }] }),
+  );
+  await using screen = await render(
+    <RemoteChecks {...scope} workers={[{ workerId: "worker-1", hostName: "Studio" }]} />,
+  );
+  await userEvent.click(screen.getByText("Remote workflow checks"));
+  await expect
+    .element(screen.getByText(/Waiting for the check result from Studio.*No recent response/))
+    .toBeVisible();
+  expect(screen.getByText("Failed").query()).toBeNull();
+});
 it("confirms before cancelling as the current actor and renders the authoritative result", async () => {
   http.mockReset();
   http

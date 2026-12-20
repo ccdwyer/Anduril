@@ -339,6 +339,8 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   const correction = ticket.operation?.prCorrections
     ? gt`One correction has already been published. Resolve the feedback on this build or start a new request for further changes.`
     : null;
+  const remote = remoteOutcome(ticket.operation, gt);
+  if (remote) return remote;
   switch (ticket.reason) {
     case "paused": {
       if (!ticket.operation?.controlHold && ticket.operation?.workerPaused)
@@ -444,8 +446,57 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   }
 }
 
-export function buildNoticeText(op: Ticket["operation"] | undefined, gt: Translate) {
+export function remoteOutcome(
+  op: Pick<FactoryWorkItemOperation, "buildNotice" | "dispatchHold"> | null | undefined,
+  gt: Translate,
+) {
+  if (op?.buildNotice !== "remote_unknown") return null;
+  return op.dispatchHold === "outcome_unknown"
+    ? {
+        settle: true,
+        label: gt`Provider result unconfirmed`,
+        action: gt`Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.`,
+      }
+    : { settle: false, label: gt`Result unknown`, action: remoteUnknownText(gt) };
+}
+
+export function remoteUnknownText(gt: Translate) {
+  return gt`Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`;
+}
+
+export function remoteCheckText(
+  worker: string,
+  updatedAtMs: number,
+  quiet: boolean,
+  gt: Translate,
+) {
+  const time = DateTime.toDateUtc(DateTime.makeUnsafe(updatedAtMs)).toLocaleString();
+  const waiting = gt`Waiting for the check result from ${{ worker }}. Last seen ${{ time }}.`;
+  return quiet ? waiting + " " + gt`No recent response.` : waiting;
+}
+
+export function remoteProofText(notice: FactoryWorkItemOperation["buildNotice"], gt: Translate) {
+  if (!notice || typeof notice === "string" || notice[0] !== "locations") return null;
+  const [, builder, checks] = notice;
+  const summary = gt`Built on ${{ worker: builder ?? gt`this server` }}. Verified on this server.`;
+  return checks.length
+    ? summary + " " + gt`Extra checks on ${{ workers: checks.join(", ") }}.`
+    : summary;
+}
+
+export function buildNoticeText(
+  op:
+    | Pick<FactoryWorkItemOperation, "buildNotice" | "dispatchHold" | "spendUsd">
+    | null
+    | undefined,
+  gt: Translate,
+) {
+  const notice = op?.buildNotice;
+  if (notice && typeof notice !== "string" && notice[0] === "remote_check")
+    return remoteCheckText(notice[1], notice[2], notice[3], gt);
   switch (op?.buildNotice) {
+    case "remote_unknown":
+      return remoteOutcome(op, gt)?.action ?? null;
     case "result_frozen":
       return gt`Build finished. Factory will collect the result when it reopens.`;
     case "checks_frozen":

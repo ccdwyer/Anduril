@@ -1,3 +1,4 @@
+import { remoteProofText } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
@@ -107,6 +108,7 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
 
 function RunVerdicts(props: VerdictSummaryTableProps) {
   const gt = useGT();
+  const location = remoteProofText(props.operation?.buildNotice, gt);
   const {
     criteria,
     verdicts,
@@ -222,6 +224,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
               </span>
             </TechnicalDetails>
           </div>
+          {location && <p>{location}</p>}
           {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
             <details className="mt-1">
               <summary className="cursor-pointer">{gt`View verification details`}</summary>

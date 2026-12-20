@@ -1520,6 +1520,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
             runId,
             verification: "verified",
             comparisonCandidateId: "candidate",
+            ...(!feature && { buildNotice: ["locations", "Studio", ["Lab"]] }),
             ...(feature && { feature: { id: "checkout", generation: 0, tickets: [] } }),
             comparisons: [{ criterionId: "checkout", state, reason: "build" }],
           },
@@ -1527,7 +1528,11 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       };
       return screen.rerender(panel());
     };
+    expect(screen.getByText(/Built on /).query()).toBeNull();
     await compare("already_true");
+    const locations = "Built on Studio. Verified on this server. Extra checks on Lab.";
+    expect(screen.getByTestId("candidate-review").element().textContent).toContain(locations);
+    expect(screen.getByTestId("verdict-summary-table").element().textContent).toContain(locations);
     expect(screen.getByText(/what this change did/).all()).toHaveLength(3);
     await compare("already_true", true);
     expect(screen.getByText(/what this feature changed/).all()).toHaveLength(3);

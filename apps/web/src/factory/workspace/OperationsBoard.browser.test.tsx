@@ -1744,6 +1744,79 @@ describe("Factory operations board", () => {
     }
   });
 
+  it("keeps a lost builder on hold and opens Run detail for settlement", async () => {
+    const checkout = operations[0]!;
+    const inspect = vi.fn();
+    operations[0] = Object.assign({}, checkout, {
+      run: "running",
+      intake: "dispatched",
+      verification: null,
+      pendingApprovals: 0,
+      dispatchHold: "outcome_unknown",
+      buildNotice: "remote_unknown",
+      restartable: "run",
+    });
+    try {
+      await using screen = await render(
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={inspect}
+          onOpenChat={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      expect(ticket.element().textContent).toContain("Provider result unconfirmed");
+      expect(ticket.element().textContent).toContain("Result unknown. Work may already have run.");
+      expect(ticket.element().textContent).toContain("A project owner must settle");
+      expect(ticket.element().textContent).not.toContain("Review restart");
+      await userEvent.click(ticket.getByRole("button", { name: "Inspect run" }));
+      expect(inspect).toHaveBeenCalledWith(root);
+    } finally {
+      operations[0] = checkout;
+    }
+  });
+
+  it("requires an owner to check an unknown result before starting another run", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const saved = { ...checkout };
+    Object.assign(checkout, {
+      runId: "current",
+      run: "failed",
+      verification: null,
+      pendingApprovals: 0,
+      intake: "dispatched",
+      restartable: "run",
+      buildNotice: "remote_unknown",
+    });
+    state.restart.mockReset().mockResolvedValue(AsyncResult.success({}));
+    try {
+      await using screen = await render(
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />,
+      );
+      const card = screen.getByTestId("board-item-checkout");
+      expect(card.element().textContent).toContain("Result unknown.");
+      await userEvent.click(card);
+      const ticket = page.getByTestId("board-ticket");
+      expect(ticket.element().textContent).not.toContain("Workflow failed");
+      await userEvent.click(ticket.getByRole("button", { name: "Review restart" }));
+      expect(state.restart).not.toHaveBeenCalled();
+      await userEvent.click(ticket.getByRole("button", { name: "I checked. Start a new run" }));
+      expect(state.restart).toHaveBeenCalledOnce();
+    } finally {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved);
+    }
+  });
   it("lets an owner start a failed run again from its ticket, unless a pull request exists", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
       string,

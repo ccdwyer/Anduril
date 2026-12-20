@@ -1,3 +1,4 @@
+import { remoteOutcome } from "@t3tools/shared/factoryInbox";
 import { RegistryContext } from "@effect/atom-react";
 import {
   FactoryIntakeError,
@@ -34,8 +35,9 @@ export function RestartBuild({
   const registry = useContext(RegistryContext);
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const [confirmedRun, setConfirmedRun] = useState<string | null>(null);
   const restartable = operation?.restartable;
-  if (!operation || !restartable) return null;
+  if (!operation || !restartable || remoteOutcome(operation, gt)?.settle) return null;
   if (restartable === "pull_request")
     return (
       <p className="w-full text-xs">
@@ -66,9 +68,13 @@ export function RestartBuild({
         return gt`Check the build's latest state before trying again.`;
     }
   }
+  const unknown = operation.buildNotice === "remote_unknown";
+  if (unknown && (!operation.runId || restartable !== "run")) return null;
+  const confirming = unknown && confirmedRun === operation.runId;
   const unchanged = restartable === "run" && operation.runError?.includes("(no_commit_advance)");
   async function restart() {
     if (!operation) return;
+    setConfirmedRun(null);
     setPending(true);
     setRefused(null);
     const result = await restartIntakeWorkItem(registry, environmentId, {
@@ -81,20 +87,35 @@ export function RestartBuild({
   }
   return (
     <>
+      {confirming && (
+        <Button
+          type="button"
+          size={size}
+          variant="outline"
+          disabled={pending}
+          onClick={() => setConfirmedRun(null)}
+        >{gt`Cancel`}</Button>
+      )}
+      {restartable === "run" && (!unknown || confirming) && (
+        <p className="w-full text-xs">
+          {gt`Starts a new run of the same approved request. This may incur charges.`}
+        </p>
+      )}
       <Button
         type="button"
         size={size}
         variant={unchanged ? "outline" : "default"}
         disabled={pending}
-        onClick={() => void restart()}
+        onClick={() => (unknown && !confirming ? setConfirmedRun(operation.runId) : void restart())}
       >
-        {unchanged ? gt`Retry unchanged (paid build)` : gt`Try starting again`}
+        {unknown
+          ? confirming
+            ? gt`I checked. Start a new run`
+            : gt`Review restart`
+          : unchanged
+            ? gt`Retry unchanged (paid build)`
+            : gt`Try starting again`}
       </Button>
-      {restartable === "run" && (
-        <p className="w-full text-xs">
-          {gt`Starts a new run of the same approved request. This may incur charges.`}
-        </p>
-      )}
       {refused && (
         <p className="w-full text-xs" role="alert">
           {refused}

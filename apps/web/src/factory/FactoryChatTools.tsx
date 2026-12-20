@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
   buildNoticeText,
+  remoteOutcome,
   settledBuildText,
   requestProgressText,
   statusText,
@@ -10,6 +11,7 @@ import {
   isChatReleaseDecisionId,
   type EnvironmentId,
   type FactoryRequestId,
+  type FactoryWorkItemOperation,
   type ProjectId,
   type ProjectPrincipal,
   type ThreadId,
@@ -54,6 +56,33 @@ interface Props {
   composerConnection: FactoryComposerConnection | "checking" | null;
   planning: boolean;
   offline: boolean;
+}
+
+export function RemoteChatNotice({
+  environmentId,
+  projectId,
+  requestId,
+  operation,
+}: Pick<Props, "environmentId" | "projectId" | "requestId"> & {
+  operation: Pick<FactoryWorkItemOperation, "buildNotice" | "dispatchHold" | "spendUsd">;
+}) {
+  const gt = useGT();
+  const outcome = remoteOutcome(operation, gt);
+  const text = outcome?.action ?? buildNoticeText(operation, gt);
+  if (!text) return null;
+  return (
+    <span className="wrap-anywhere">
+      {text}{" "}
+      <Link
+        {...(outcome?.settle
+          ? factoryLocation(environmentId, projectId, "run", requestId)
+          : factoryLocation(environmentId, projectId, "connections"))}
+        className="text-info underline"
+      >
+        {outcome?.settle ? gt`Run detail` : gt`Connections`}
+      </Link>
+    </span>
+  );
 }
 
 export function FactoryChatTools(props: Props) {
@@ -323,6 +352,11 @@ export function FactoryChatTools(props: Props) {
       </>
     ) : activity.error ? (
       gt`Live updates unavailable`
+    ) : notice &&
+      (operation?.buildNotice === "remote_unknown" ||
+        operation?.buildNotice?.[0] === "remote_check") &&
+      !mismatch ? (
+      <RemoteChatNotice {...scope} operation={operation} />
     ) : progress === "unconfirmed" ? (
       <>
         {gt`Remote outcome unconfirmed`} · {review}
@@ -497,6 +531,7 @@ export function FactoryChatTools(props: Props) {
           waitForBinding
         />
         {progress === "stopped" &&
+          operation?.buildNotice !== "remote_unknown" &&
           (retryLink ?? <p>{gt`Check the failed step and its evidence before retrying.`}</p>)}
         {progress === "rebuild" && operation && writable && (
           <details className="w-full">

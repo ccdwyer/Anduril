@@ -87,6 +87,16 @@ describe("factory inbox", () => {
     },
   );
 
+  it("keeps remote reviews in decisions and unknown worker results in blocked", () => {
+    const review = operation("a", {
+      pendingApprovals: 1,
+      buildNotice: ["locations", "Studio", []],
+    });
+    expect(requestStatus(review)).toEqual({ kind: "decision", count: 1 });
+    const lost = operation("a", { buildNotice: "remote_unknown", run: "failed" });
+    expect(inboxRows(result([item("a")], [lost]))[0]?.group).toBe("blocked");
+  });
+
   it("keeps the queue reason on the phone until a hold takes precedence", () => {
     const wait = { building: "Shop" };
     const pending = operation("a", { intake: "pending", run: null, queueWait: wait });

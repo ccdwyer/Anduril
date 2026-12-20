@@ -4,11 +4,16 @@ import {
   RemoteCheckCursor,
   SteeringAuthorId,
 } from "@t3tools/contracts";
+import { remoteUnknownText, remoteCheckText } from "@t3tools/shared/factoryInbox";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { fetchFactoryHttp } from "../factoryHttp";
+
+function invalidResponse(): never {
+  throw new Error("Invalid remote check response");
+}
 
 const jobState = Schema.Literals([
   "queued",
@@ -45,6 +50,9 @@ const checkView = Schema.Struct({
   }),
   state: jobState,
   indeterminateReason: Schema.optionalKey(Schema.String),
+  updatedAtMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000000 })),
+  ),
   workerId: Schema.NullOr(Schema.NonEmptyString),
   receipt: Schema.NullOr(
     Schema.Struct({
@@ -64,6 +72,8 @@ const decode = Schema.decodeUnknownSync(
 );
 
 interface Scope {
+  workers?: readonly { workerId: string; hostName: string }[] | undefined;
+  serverOffsetMs?: number | undefined;
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId: SteeringAuthorId;
@@ -73,6 +83,8 @@ export function RemoteChecks({
   environmentId,
   projectId,
   actorId,
+  workers,
+  serverOffsetMs,
 }: Omit<Scope, "actorId"> & { actorId?: SteeringAuthorId | undefined }) {
   if (!actorId) return null;
   return (
@@ -81,6 +93,8 @@ export function RemoteChecks({
       environmentId={environmentId}
       projectId={projectId}
       actorId={actorId}
+      workers={workers}
+      serverOffsetMs={serverOffsetMs}
     />
   );
 }
@@ -99,8 +113,9 @@ function ChecksDisclosure(scope: Scope) {
   );
 }
 
-function Queue({ environmentId, projectId, actorId }: Scope) {
+function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 }: Scope) {
   const gt = useGT();
+  const [readAt, setReadAt] = useState(0);
   const [pages, setPages] = useState<readonly string[]>([]);
   const beforeJobId = pages.at(-1);
   const [showHistory, setShowHistory] = useState(false);
@@ -142,7 +157,7 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
           ),
           signal: AbortSignal.any([current.signal, AbortSignal.timeout(12000)]),
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) invalidResponse();
         const next = decode(await response.json());
         if (
           next.actorId !== actorId ||
@@ -150,7 +165,7 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
           next.jobs.some(({ job }) => job.projectId !== projectId || job.jobId === beforeJobId) ||
           (next.next !== undefined && next.next !== next.jobs.at(-1)?.job.jobId)
         )
-          throw new Error();
+          invalidResponse();
         // A newer arrival can move the cancelled check beyond the list boundary.
         // Older servers can only confirm it when the job still appears in the page.
         const listed = next.jobs.find((item) => item.job.jobId === jobId);
@@ -164,8 +179,9 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
             outcome.state === "queued" ||
             (listed && listed.state !== outcome.state))
         )
-          throw new Error();
+          invalidResponse();
         if (!current.signal.aborted) {
+          setReadAt(Date.now());
           setError(null);
           setData(jobId && outcome && !listed ? { ...next, jobs: [outcome, ...next.jobs] } : next);
           setConfirm((id) =>
@@ -184,12 +200,11 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
           setError(jobId ? "cancel" : "list");
           setConfirm(null);
         }
-      } finally {
-        if (!current.signal.aborted) {
-          pending = undefined;
-          mutating = false;
-          setCancelling(null);
-        }
+      }
+      if (!current.signal.aborted) {
+        pending = undefined;
+        mutating = false;
+        setCancelling(null);
       }
     }
     request.current = (id) => void load(id);
@@ -235,10 +250,20 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
         <p>{gt`No remote checks for this project yet.`}</p>
       ) : (
         <ul className="max-h-96 divide-y divide-border overflow-y-auto">
-          {data.jobs.map(({ job, state, indeterminateReason, workerId, receipt }) => {
+          {data.jobs.map(({ job, state, indeterminateReason, workerId, receipt, updatedAtMs }) => {
             const build = job.actionId === "build.codex";
             const review = job.actionId === "review.codex";
             const agent = build || review;
+            const name = workers?.find((w) => w.workerId === workerId)?.hostName ?? workerId;
+            const waiting =
+              !agent && state === "running" && name && updatedAtMs !== undefined
+                ? remoteCheckText(
+                    name,
+                    updatedAtMs,
+                    readAt + serverOffsetMs - updatedAtMs > 12000,
+                    gt,
+                  )
+                : null;
             return (
               <li className="space-y-1 break-all py-3" key={job.jobId}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -247,16 +272,18 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
                   </strong>
                   <span
                     className={
-                      state === "failed" || state === "indeterminate"
-                        ? "font-medium text-destructive"
-                        : "font-medium"
+                      waiting
+                        ? "font-medium break-normal wrap-anywhere"
+                        : state === "failed" || state === "indeterminate"
+                          ? "font-medium text-destructive"
+                          : "font-medium"
                     }
                   >
                     {build && state === "passed"
                       ? gt`Patch returned`
                       : review && state === "passed"
                         ? gt`Review returned`
-                        : labels[state]}
+                        : (waiting ?? labels[state])}
                   </span>
                 </div>
                 {build && state === "passed" && (
@@ -270,7 +297,9 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
                 {agent && workerId && ["failed", "indeterminate", "cancelled"].includes(state) && (
                   <p className="break-normal">{gt`Usage is unconfirmed. Reconcile this dispatch before retrying. The budget reservation may still be open.`}</p>
                 )}
-                <p>{workerId ? gt`Worker ${{ worker: workerId }}` : gt`No worker assigned`}</p>
+                {!waiting && (
+                  <p>{name ? gt`Worker ${{ worker: name }}` : gt`No worker assigned`}</p>
+                )}
                 <p className="text-muted-foreground">
                   {gt`Revision`} <code>{job.revision}</code>
                 </p>
@@ -287,9 +316,7 @@ function Queue({ environmentId, projectId, actorId }: Scope) {
                         ? gt`Nothing ran: the project snapshot would check out more than 256 MiB. This check cannot pass as set up, so retrying or starting a new run will not help. The server owner should use a provisioned repository or shrink the tree.`
                         : !agent && indeterminateReason === "snapshot_missing"
                           ? gt`Nothing ran: the coordinator staged no snapshot for this job because its route does not send one, while the worker’s action expects one. The server owner can turn on Send this server’s snapshot of each revision for this check in Connections → Workers, or remove syncFrom from the worker’s manifest. Retrying this step will not help. Start a new run after that.`
-                          : agent
-                            ? gt`The outcome is unknown. Ask the server owner to reconcile the worker’s result before retrying this step.`
-                            : gt`The outcome is unknown. Ask the server owner to reconcile the worker’s result before starting a new run.`}
+                          : remoteUnknownText(gt)}
                   </p>
                 )}
                 {data.canCancel &&
@@ -403,12 +430,12 @@ function History({
           body: JSON.stringify({ projectId, action: "events", after }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) invalidResponse();
         const next = decodeEvents(await response.json());
-        if (next.actorId !== actorId || next.projectId !== projectId) throw new Error();
+        if (next.actorId !== actorId || next.projectId !== projectId) invalidResponse();
         let cursor = after;
         for (const event of next.events) {
-          if (event.projectId !== projectId || event.cursor <= cursor) throw new Error();
+          if (event.projectId !== projectId || event.cursor <= cursor) invalidResponse();
           cursor = event.cursor;
         }
         if (controller.signal.aborted) return;
@@ -420,10 +447,9 @@ function History({
         after = 0;
         setEvents([]);
         setFailed(true);
-      } finally {
-        pending = false;
-        if (!controller.signal.aborted) setLoading(false);
       }
+      pending = false;
+      if (!controller.signal.aborted) setLoading(false);
     }
     request.current = () => void load();
     request.current();

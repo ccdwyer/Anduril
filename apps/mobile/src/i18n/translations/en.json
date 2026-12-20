@@ -11683,6 +11683,8 @@
   "1ccdf4fc5e883bf8": "checks pending",
   "5c1d2b6a4c2adc66": "Checks passing",
   "0ebc3a7fd7185e43": "Checks pending",
+  "15368d3ee209354d": "Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.",
+  "72933a17c88bf617": "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14514,6 +14516,7 @@
   "908656813038aaad": "Remove icon",
   "b7a6a8d6c37949f6": ["Move ", ["name"], " to another machine"],
   "cbce45c044c91933": "One correction has already been published. Resolve the feedback on this build or start a new request for further changes.",
+  "2a93b313a4e77c40": "Result unknown",
   "3f661cf6f276edfa": "Hold",
   "f0e1a3c479431623": "Blocked command",
   "5d683d82779e7fbb": "Work restarted after Stop",
@@ -14615,6 +14618,14 @@
   "6ee2bd095317da19": "Checking the combined build.",
   "d545428b934d2c5a": "Building tickets",
   "098b9e2f07fce0ea": "Verified",
+  "991d2e1b88ccaa80": [
+    "Waiting for the check result from ",
+    ["worker"],
+    ". Last seen ",
+    ["time"],
+    "."
+  ],
+  "e9c37cd1ea0083d0": "No recent response.",
   "d7e65df8a5302a6f": "Verify again",
   "94dc0748f4e9bfe2": "Verification blocked",
   "534eff1fe5e7cf9c": "Verification failed",
@@ -14695,6 +14706,9 @@
   "8c4f4fe505c97987": "Claude declined the second review. Nothing was charged.",
   "e81db12d21005676": "The recorded change could not be read for the second review.",
   "3f427f1e7f023dcd": "Claude did not return a usable second review.",
+  "5b24d6bae497fe2d": ["Built on ", ["worker"], ". Verified on this server."],
+  "b7e0bbe9d6a4b296": "this server",
+  "b7513d59aaf04c21": ["Extra checks on ", ["workers"], "."],
   "40cca3237c47fa38": "This change is too large for the second review",
   "035884d97dcf34ac": "No second review was recorded for this change.",
   "c92c71007261fb79": "Review submitted",
