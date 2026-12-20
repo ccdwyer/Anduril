@@ -64,6 +64,12 @@ export const formatIntakeIdempotencyKey = (parts: IntakeIdempotencyKeyParts): st
     .map(encodeURIComponent)
     .join("/");
 
+export const nextIntakeRestartKey = (key: string) => {
+  const base = key.replace(/#restart-\d+$/, "");
+  const generation = Number(/#restart-(\d+)$/.exec(key)?.[1] ?? 0) + 1;
+  return `${base}#restart-${generation}`;
+};
+
 /** Redacted payload reference persisted instead of raw vendor JSON (C2-8). */
 export const ExternalPayloadRef = Schema.Struct({
   digestSha256: Sha256Hex,
@@ -440,6 +446,7 @@ export type FactoryIntakeTriggerPollNowResult = typeof FactoryIntakeTriggerPollN
 
 /** An owner puts a build that failed to start, or whose run failed, back in the queue. */
 export const FactoryIntakeRestartWorkItemInput = Schema.Struct({
+  movedCandidateId: Schema.optionalKey(TrimmedNonEmptyString),
   feature: Schema.optionalKey(
     Schema.Struct({
       id: Schema.String,
