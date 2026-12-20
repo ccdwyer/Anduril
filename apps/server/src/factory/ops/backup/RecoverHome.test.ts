@@ -613,7 +613,7 @@ it.effect(
 );
 
 it.effect(
-  "reconnects only the recorded repository at or beyond its base and never needs a remote for local history",
+  "requires explicit consent to replace a restored repository and warns about local-only work",
   () =>
     Effect.gen(function* () {
       const { root, db, target } = yield* fixture;
@@ -673,10 +673,22 @@ it.effect(
           copy.close();
         }
       });
+      const warnings = Effect.fnUntraced(function* () {
+        return (yield* backupHome(root)).repositoryWarnings;
+      });
+      assert.deepEqual(yield* warnings(), [
+        { projectId: "p", title: "Shop", kind: "no_remote", count: 0 },
+      ]);
       const local = yield* recover("local");
       assert.deepEqual(restoredFolder(local), { origin: "local", folder: "Shop", base });
       assert.isUndefined(yield* Effect.promise(() => checkRepository(local, repo)));
       git("remote", "add", "origin", "https://example.invalid/team/shop.git");
+      git("update-ref", "refs/remotes/origin/main", "HEAD~1");
+      assert.deepEqual(yield* warnings(), [
+        { projectId: "p", title: "Shop", kind: "unpushed", count: 1 },
+      ]);
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      assert.deepEqual(yield* warnings(), []);
       const saved = yield* recover("remote");
       git("remote", "set-url", "origin", "git@example.invalid:team/shop.git");
       assert.isUndefined(yield* Effect.promise(() => checkRepository(saved, repo)));
@@ -689,12 +701,22 @@ it.effect(
       const missing = yield* Effect.promise(() => checkRepository(local, repo));
       assert.include(missing ?? "", "Shop");
       assert.notInclude(missing ?? "", root);
+      const override = (previous: string, path = repo) =>
+        Effect.promise(() => checkRepository(previous, path, true));
+      assert.isUndefined(yield* override(saved));
+      assert.isUndefined(yield* override(local));
       git("checkout", "-q", "main");
       git("remote", "set-url", "origin", "https://example.invalid/team/other.git");
       assert.include(
         yield* Effect.promise(() => checkRepository(saved, repo)) ?? "",
         "different repository",
       );
+      assert.isUndefined(yield* override(saved));
+      const subfolder = NodePath.join(repo, "nested");
+      NodeFS.mkdirSync(subfolder);
+      assert.include(yield* override(saved, subfolder) ?? "", "top-level");
+      assert.include(yield* override(saved, root) ?? "", "top-level");
+      assert.isUndefined(yield* override("ordinary", subfolder));
       assert.isUndefined(yield* Effect.promise(() => checkRepository(local, repo)));
     }),
 );

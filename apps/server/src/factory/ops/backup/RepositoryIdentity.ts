@@ -32,12 +32,21 @@ const digest = (url: string) =>
   NodeCrypto.createHash("sha256").update(normalizeGitRemoteUrl(url.trim())).digest("hex");
 const commit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
+export interface RepositoryWarning {
+  readonly projectId: string;
+  readonly title: string;
+  readonly kind: "no_remote" | "unpushed";
+  readonly count: number;
+}
+
 export function recordRepositories(db: NodeSqlite.DatabaseSync, config: Record<string, string>) {
+  const warnings: RepositoryWarning[] = [];
   for (const row of db
     .prepare(
-      `SELECT project_id, json_extract(config_json,'$.repoPath') AS path,
+      `SELECT b.project_id, p.title, json_extract(config_json,'$.repoPath') AS path,
         json_extract(config_json,'$.baseBranch') AS branch
-       FROM factory_plugin_project_bindings WHERE plugin_name=? AND json_valid(config_json)`,
+       FROM factory_plugin_project_bindings b JOIN projection_projects p ON p.project_id=b.project_id
+       WHERE plugin_name=? AND json_valid(config_json) AND p.deleted_at IS NULL`,
     )
     .iterate(FACTORY_REPOSITORY_PLUGIN)) {
     const { path: repoPath, branch: baseBranch } = row;
@@ -58,14 +67,31 @@ export function recordRepositories(db: NodeSqlite.DatabaseSync, config: Record<s
       } catch (error) {
         if (!(error instanceof Error && "status" in error && error.status === 1)) continue;
       }
+      const project = { projectId: String(row.project_id), title: String(row.title) };
+      if (origin === "local" && !read(["remote"]))
+        warnings.push({ ...project, kind: "no_remote", count: 0 });
       const ref =
         typeof baseBranch === "string" && baseBranch ? "refs/heads/" + baseBranch : "HEAD";
       const base = read(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
-      if (commit.test(base)) config[key] = origin + "/" + base;
+      if (!commit.test(base)) continue;
+      config[key] = origin + "/" + base;
+      if (origin === "local") continue;
+      const branch = ref === "HEAD" ? read(["symbolic-ref", "--short", "HEAD"]) : baseBranch;
+      const tracking = "refs/remotes/origin/" + String(branch);
+      // A new branch may have no tracking ref yet. Exclude all known origin tips in that case.
+      const known = read(["for-each-ref", "--format=%(refname)", tracking])
+        .split("\n")
+        .includes(tracking);
+      const count = Number(
+        read(["rev-list", "--count", base, "--not", known ? tracking : "--remotes=origin"]),
+      );
+      if (Number.isSafeInteger(count) && count > 0)
+        warnings.push({ ...project, kind: "unpushed", count });
     } catch {
       /* An offline checkout may still have a recorded build base. */
     }
   }
+  return warnings;
 }
 
 export function disconnectProjects(
@@ -103,16 +129,23 @@ export function disconnectProjects(
 }
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
-export async function checkRepository(previous: string, cwd: string) {
+export async function checkRepository(previous: string, cwd: string, allowMismatch = false) {
   const expected = restoredFolder(previous);
-  if (!expected || expected.base === "none") return;
+  if (!expected) return;
+  const invalid = "Choose the top-level folder of a Git checkout.";
   const wrong = "This is a different repository. Choose a checkout of " + expected.folder + ".";
   try {
     const git = resolveGit([cwd]);
     const read = async (args: string[]) => (await run(git, args, options(cwd))).stdout.trim();
-    if ((await read(["rev-parse", "--show-prefix"])) !== "") return wrong;
-    if (expected.origin !== "local" && digest(await read(originArgs)) !== expected.origin)
+    if ((await read(["rev-parse", "--is-inside-work-tree", "--show-prefix"])) !== "true")
+      return invalid;
+    if (allowMismatch || expected.base === "none") return;
+    try {
+      if (expected.origin !== "local" && digest(await read(originArgs)) !== expected.origin)
+        return wrong;
+    } catch {
       return wrong;
+    }
     try {
       await read(["merge-base", "--is-ancestor", expected.base, "HEAD"]);
     } catch {
@@ -121,6 +154,6 @@ export async function checkRepository(previous: string, cwd: string) {
       return "Update this folder first. Its current branch needs commit " + expected.base + ".";
     }
   } catch {
-    return wrong;
+    return invalid;
   }
 }

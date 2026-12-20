@@ -883,7 +883,9 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
       const { backupHome } = yield* Effect.promise(
         () => import("../factory/ops/backup/PortableBackup.ts"),
       );
-      const { file, missingAttachments, externalQueue } = yield* backupHome(home).pipe(
+      const { file, missingAttachments, externalQueue, repositoryWarnings } = yield* backupHome(
+        home,
+      ).pipe(
         Effect.mapError(
           (error) =>
             new ThreadUsageError({
@@ -899,6 +901,14 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
       yield* Console.log(
         `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.`,
       );
+      for (const warning of repositoryWarnings) {
+        const title = warning.title.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+        yield* Console.log(
+          warning.kind === "no_remote"
+            ? `${title} has no remote. Copy its folder too.`
+            : `${title} has ${warning.count} ${warning.count === 1 ? "commit that exists" : "commits that exist"} only on this computer. The backup doesn't contain your code. Push them or copy the folder too.`,
+        );
+      }
       if (externalQueue)
         yield* Console.log(
           "This factory uses a separate job queue. This backup can't be started on another computer yet.",

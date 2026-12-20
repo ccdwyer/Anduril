@@ -63,7 +63,7 @@ export function RestartBuild({
         return gt`This build no longer exists.`;
       case "invalid_input":
         if (error.message === "Confirm the repository and turn on builds in Project setup first.")
-          return error.message;
+          return gt`Confirm the repository and turn on builds in Project setup first.`;
         return error.message.startsWith(PULL_REQUEST_REFUSAL)
           ? gt`This request already has a pull request; continue from the build review.`
           : gt`This build is no longer failed, so it was not started again. Someone may already have started it.`;

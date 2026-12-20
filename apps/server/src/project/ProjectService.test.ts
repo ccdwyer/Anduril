@@ -372,6 +372,15 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(hydratedCreated?.repositoryIdentity?.canonicalKey, "github.com/t3tools/project");
       assert.equal(hydratedCreated?.faviconPath, "/work/project/favicon.svg");
 
+      const missingPath = yield* service
+        .update({
+          commandId: CommandId.make("command:project:missing-override-path"),
+          projectId,
+          allowRestoredRepositoryMismatch: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(missingPath._tag, "ProjectInvalidError");
+
       const updated = yield* service.update({
         commandId: CommandId.make("command:project:update"),
         projectId,

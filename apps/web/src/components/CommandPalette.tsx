@@ -560,7 +560,10 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
-  const [workspaceFolderError, setWorkspaceFolderError] = useState<string | null>(null);
+  const [workspaceFolderError, setWorkspaceFolderError] = useState<{
+    message: string;
+    refusedPath?: string;
+  } | null>(null);
   const workspaceFolderSubmitting = useRef(false);
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
@@ -1286,6 +1289,7 @@ function OpenCommandPaletteDialog(props: {
         direction: source.selectionDirection,
       };
     }
+    if (resolvedQuery !== query) setWorkspaceFolderError(null);
     setQuery(resolvedQuery);
     if (nextQuery === "" && currentView?.initialQuery) {
       popView();
@@ -2631,6 +2635,7 @@ function OpenCommandPaletteDialog(props: {
     rawCwd: string,
     closeProjectView?: () => void,
     pathSource: "typed" | "picked" = "typed",
+    allowMismatch = false,
   ) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
@@ -2650,7 +2655,13 @@ function OpenCommandPaletteDialog(props: {
         environmentId: workspaceFolder.thread.environmentId,
         input: {
           threadId: workspaceFolder.thread.threadId,
-          target: { type: workspaceFolder.mode, path },
+          target: {
+            type: workspaceFolder.mode,
+            path,
+            ...(allowMismatch && workspaceFolderError?.refusedPath === path
+              ? { allowRestoredRepositoryMismatch: true }
+              : {}),
+          },
         },
       });
       workspaceFolderSubmitting.current = false;
@@ -2660,7 +2671,14 @@ function OpenCommandPaletteDialog(props: {
           thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
           gt`Could not change the workspace.`;
         if (isCurrent()) {
-          setWorkspaceFolderError(message);
+          if (
+            workspaceFolder.mode === "project-directory" &&
+            (message.startsWith("This is a different repository.") ||
+              message.startsWith("Update this folder first."))
+          ) {
+            setQuery(path);
+            setWorkspaceFolderError({ message, refusedPath: path });
+          } else setWorkspaceFolderError({ message });
         } else {
           toastManager.add(
             stackedThreadToast({
@@ -2969,6 +2987,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const navigateBrowsePath = (nextQuery: string) => {
+    setWorkspaceFolderError(null);
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
@@ -3582,7 +3601,7 @@ function OpenCommandPaletteDialog(props: {
       );
       if (!selection) {
         if (workspaceFolder !== null) {
-          setWorkspaceFolderError(gt`Choose a folder on the thread's machine.`);
+          setWorkspaceFolderError({ message: gt`Choose a folder on the thread's machine.` });
           return;
         }
         toastManager.add(
@@ -3596,7 +3615,7 @@ function OpenCommandPaletteDialog(props: {
       }
       if (workspaceFolder !== null) {
         if (selection.environmentId !== workspaceFolder.thread.environmentId) {
-          setWorkspaceFolderError(gt`Choose a folder on the thread's machine.`);
+          setWorkspaceFolderError({ message: gt`Choose a folder on the thread's machine.` });
         } else {
           await submitBrowseFolder(selection.linuxPath, closeProjectView);
         }
@@ -3844,7 +3863,19 @@ function OpenCommandPaletteDialog(props: {
       ) : null}
       {workspaceFolderError ? (
         <div role="alert" className="px-4 py-3 text-sm text-destructive">
-          {workspaceFolderError}
+          {workspaceFolderError.message}
+          {workspaceFolderError.refusedPath && workspaceFolderError.refusedPath === query && (
+            <div className="mt-2 space-y-2 text-foreground">
+              <p>{gt`Missing work won't be restored. New builds start from this folder, and old builds must be built again.`}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={workspaceFolderPending}
+                onClick={() => void submitBrowseFolder(query, undefined, "typed", true)}
+              >{gt`Use this folder anyway`}</Button>
+            </div>
+          )}
         </div>
       ) : null}
       {browseAccessError ? (
