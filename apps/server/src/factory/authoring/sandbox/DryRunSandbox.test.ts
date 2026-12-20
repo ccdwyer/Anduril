@@ -120,6 +120,17 @@ const startLoopbackTripwire = async (): Promise<{
 };
 
 describe("DryRunSandbox (D-8)", () => {
+  it("adds only the Node launch flag for Electron without changing the synthetic environment", () => {
+    const id = DryRunId.make("desktop");
+    const synthetic = DryRunSandbox.buildSyntheticSandboxEnv(id);
+    assert.notProperty(synthetic, "ELECTRON_RUN_AS_NODE");
+    assert.deepStrictEqual(DryRunSandbox.sandboxLaunchEnv(id, true), {
+      ...synthetic,
+      ELECTRON_RUN_AS_NODE: "1",
+    });
+    assert.deepStrictEqual(DryRunSandbox.sandboxLaunchEnv(id, false), synthetic);
+  });
+
   it.effect(
     "scrubs host secrets in synthetic env, blocks real outbound egress to live loopback server (0 hits), and persists DryRunReport",
     () =>

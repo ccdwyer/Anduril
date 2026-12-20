@@ -6,9 +6,15 @@ import { BootService } from "../cloud/bootService.ts";
 import type { ServerConfig } from "../config.ts";
 import * as CliService from "./service.ts";
 
-export const terminalChecks = Effect.fn("WebChecks.terminal")(function* (baseDir: string) {
+export const terminalChecks = Effect.fn("WebChecks.terminal")(function* (
+  baseDir: string,
+  mode: ServerConfig["Service"]["mode"] = "web",
+) {
   const fs = yield* FileSystem.FileSystem;
-  const filePath = (yield* Path.Path).join(baseDir, "web-checks");
+  const filePath = (yield* Path.Path).join(
+    baseDir,
+    mode === "desktop" ? "desktop-web-checks" : "web-checks",
+  );
   const read = fs.readFileString(filePath).pipe(
     Effect.map((value) => (value === "web" || value === "building" ? value : undefined)),
     Effect.orElseSucceed(() => undefined),
@@ -26,7 +32,7 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
   enabled: boolean,
   building: boolean,
 ) {
-  const terminal = yield* terminalChecks(config.baseDir);
+  const terminal = yield* terminalChecks(config.baseDir, config.mode);
   const read = managed
     ? CliService.readServiceEnv(config.baseDir).pipe(
         Effect.map(({ entries }) => entries.T3CODE_SERVICE_WEB_CHECKS === "true"),

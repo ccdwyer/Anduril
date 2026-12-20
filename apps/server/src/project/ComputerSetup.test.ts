@@ -137,6 +137,15 @@ it.layer(
           expect(reply.error).toBeUndefined();
           expect(reply.tools).toBeDefined();
           expect(reply.webChecks).toBeUndefined();
+          const desktop = { ...server, mode: "desktop" } as const;
+          expect(
+            yield* checkServerSetup(
+              { action: "check", projectId: ProjectId.make("shop") },
+              session,
+              desktop,
+              () => result,
+            ),
+          ).toEqual({ webChecksOptIn: true });
           expect(
             yield* checkServerSetup(
               { action: "web-checks", enabled: true },

@@ -159,7 +159,7 @@ export const webVerifierDisabledBy = Effect.gen(function* () {
   return web ? ("web" as const) : undefined;
 });
 
-export const webChecksOptIn = Effect.gen(function* () {
+const webChecksOptIn = Effect.gen(function* () {
   return (
     Option.isNone(yield* Config.option(Config.String("T3CODE_FACTORY_VERIFIERS_ENABLED"))) &&
     (yield* Config.String("T3CODE_FACTORY_WEB_VERIFIER").pipe(Config.withDefault("1"))) !== "0" &&

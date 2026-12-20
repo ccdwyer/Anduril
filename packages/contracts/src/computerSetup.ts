@@ -66,6 +66,7 @@ export const ComputerSetupResponse = Schema.Struct({
   tools: Schema.optionalKey(tools),
   webChecks: Schema.optionalKey(
     Schema.Struct({
+      desktop: Schema.optionalKey(Schema.Boolean),
       managed: Schema.Boolean,
       enabled: Schema.Boolean,
       building: Schema.Boolean,

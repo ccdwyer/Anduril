@@ -28,7 +28,6 @@ import {
   checkProjectBuildTool,
   webToolStatus,
   webVerifierDisabledBy,
-  webChecksOptIn,
 } from "../factory/roles/ProjectReadiness.ts";
 import { readProjectProducts, suggestProducts } from "../factory/roles/ProjectProducts.ts";
 import {
@@ -95,13 +94,16 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
     setup && canManage
       ? {
           webChecks: {
+            ...(server.mode === "desktop" ? { desktop: true } : {}),
             managed: setup.managed,
             enabled: setup.enabled,
             building: setup.building,
             saved: yield* setup.read,
           },
         }
-      : {};
+      : server?.mode === "desktop" && setup && !setup.enabled
+        ? { webChecksOptIn: true }
+        : {};
   if (cmd.projectId === undefined) {
     const disabled = server?.mode === "web" && !setup ? yield* webVerifierDisabledBy : undefined;
     return {
@@ -183,14 +185,6 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           }
         : {}),
       ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
-      ...(server?.mode !== "web" &&
-      ((disabledBy === "all" && (yield* webChecksOptIn)) ||
-        (disabledBy === "web" && server?.webChecksSuppressed))
-        ? {
-            webChecksOptIn: true,
-            ...(server?.webChecksCommand ? { webChecksCommand: server.webChecksCommand } : {}),
-          }
-        : {}),
       agentReady: agents.length > 0,
       project: yield* inspectProjectSetup(project, tools.git),
     };

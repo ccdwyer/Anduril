@@ -1031,7 +1031,15 @@ it("requires a working web build tool before reporting project readiness", async
   state.checkComputer
     .mockResolvedValueOnce({
       ...healthy,
-      webChecks: { building: false, enabled: false, managed: false, saved: false },
+      webChecksOptIn: true,
+    })
+    .mockResolvedValueOnce({
+      ...healthy,
+      webChecks: { desktop: true, building: false, enabled: false, managed: false, saved: false },
+    })
+    .mockResolvedValueOnce({
+      ...healthy,
+      webChecks: { desktop: true, building: false, enabled: false, managed: false, saved: true },
     })
     .mockResolvedValueOnce({
       ...healthy,
@@ -1055,8 +1063,15 @@ it("requires a working web build tool before reporting project readiness", async
     </RegistryContext.Provider>,
   );
   const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(screen.getByText(/take ownership on the Board first/)).toBeVisible();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
   await expect.element(screen.getByText("Turn on building and web checks")).toBeVisible();
   await expect.element(screen.getByText(/Let agents build changes on this server/)).toBeVisible();
+  await expect.element(screen.getByText(/quit and reopen the desktop app/)).toBeVisible();
+  await click("Turn on building and web checks");
+  await expect.element(screen.getByText(/Saved. Quit and reopen the desktop app/)).toBeVisible();
+  expect(screen.getByText(/Stop the server/).query()).toBeNull();
   expect(ready.query()).toBeNull();
   await click("Check again");
   await expect.element(screen.getByText("anduril up --web-checks")).toBeVisible();
