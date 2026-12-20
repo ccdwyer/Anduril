@@ -88,3 +88,29 @@ export const ComputerSetupResponse = Schema.Struct({
   ),
 });
 export type ComputerSetupResponse = typeof ComputerSetupResponse.Type;
+
+const BackupCount = Schema.Literals([1, 3, 7, 14, 30]);
+export const BackupCommand = Schema.Union([
+  Schema.Struct({ action: Schema.Literals(["status", "start", "dismiss", "alert"]) }),
+  Schema.Struct({ action: Schema.Literal("daily"), enabled: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("keep"), count: BackupCount }),
+]);
+export type BackupCommand = typeof BackupCommand.Type;
+export const BackupStatus = Schema.Struct({
+  daily: Schema.Boolean,
+  dismissed: Schema.Boolean,
+  keep: BackupCount,
+  running: Schema.Boolean,
+  waiting: Schema.Boolean,
+  missing: Schema.Boolean,
+  latest: Schema.NullOr(
+    Schema.Struct({
+      at: Schema.Number,
+      file: Schema.String,
+      localCode: Schema.Array(Schema.String),
+      externalQueue: Schema.Boolean,
+    }),
+  ),
+  failure: Schema.NullOr(Schema.Struct({ at: Schema.Number, message: Schema.String })),
+});
+export type BackupStatus = typeof BackupStatus.Type;

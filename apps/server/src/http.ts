@@ -88,6 +88,7 @@ import { WorkerRegistryPort } from "./factory/fleet/registry/WorkerRegistryPort.
 import * as C2Gateways from "./factory/intake/IntakeGateways.ts";
 import * as DGateways from "./factory/authoring/AuthoringGateways.ts";
 import * as EGateways from "./factory/ops/OpsGateways.ts";
+import { makeBackupHandler } from "./factory/ops/backup/BackupHttp.ts";
 import { handleComputerSetup, makeComputerSetup } from "./project/ComputerSetupHttp.ts";
 import { handleTeamRequests, TeamRequests } from "./factory/features/TeamRequests.ts";
 import { handleProjectInvitations } from "./factory/roles/ProjectInvitations.ts";
@@ -2060,6 +2061,7 @@ const memberRoute = (
     | typeof handleTeam
     | typeof handleCollaboration
     | typeof handleMemberSettings
+    | Effect.Success<ReturnType<typeof makeBackupHandler>>
     | ReturnType<typeof handleComputerSetup>
     | ReturnType<typeof handleTeamRequests>
     | typeof handleProjectInvitations,
@@ -2096,6 +2098,9 @@ const memberRoute = (
       }),
     ),
   );
+export const layerBackupRoute = Layer.unwrap(
+  makeBackupHandler().pipe(Effect.map((handle) => memberRoute("/api/factory/backup", handle))),
+);
 export const layerComputerSetupRoute = Layer.unwrap(
   makeComputerSetup().pipe(
     Effect.map((run) => memberRoute("/api/factory/computer-setup", handleComputerSetup(run))),

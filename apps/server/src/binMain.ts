@@ -17,7 +17,14 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
-  if (command === "__remove-worktree-contents") {
+  if (command === "__factory-backup") {
+    const { agentShellMarker } = await import("./cli/agentShell.ts");
+    if (agentShellMarker(process.env)) throw new Error("Run backup from server settings.");
+    const { runBackupWorker } = await import("./factory/ops/backup/BackupWorker.ts");
+    const keep = Number(process.argv[4]);
+    if (!Number.isInteger(keep) || keep < 1 || keep > 30) throw new Error("Invalid backup count");
+    process.stdout.write(await runBackupWorker(process.argv[3]!, keep));
+  } else if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
     removeWorktreeContents(process.argv[3]!);
   } else if (command === "__document-text") {
