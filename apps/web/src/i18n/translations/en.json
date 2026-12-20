@@ -11496,42 +11496,6 @@
   "af6bc7ae73374c91": "Loading work history",
   "015a485547489ae6": "No messages yet",
   "70267e0b78c1df51": "Send a message to start the conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Context compacted ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5e304d3afa0b58f1": "Cut off by a steer",
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
@@ -27585,5 +27549,41 @@
   "f6b507725aa75e9f": "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
   "9a846ab3fcde34c3": "Not checked yet",
   "fb07fdb9bde3d245": "Earlier result",
-  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving."
+  "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "d6064ab3de2ceb9b": "Forget this send attempt?",
+  "95f6e6eb39eb739a": "Delivery is unconfirmed. The original message may still arrive.",
+  "5862b59a59f2ffb3": "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+  "9934be8a15d616f3": [["amount"], " (partial)"],
+  "2c9a9539e606d4fd": "No threads in the selected environments",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpin ", ["count"], " thread?"],
+        "other": ["Unpin ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "This will move these threads out of your pinned section.",
+  "34cd7ecdba15034c": "Context compacted",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tokens)"
+  ],
+  "08e4f118ba567126": "Waiting to retry",
+  "ddadb39f4b251309": [["count"], "+ files"],
+  "cd87cdd348f8dc82": "Could not load issues"
 }

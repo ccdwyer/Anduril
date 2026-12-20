@@ -782,6 +782,7 @@ const layerFeatures = FeatureDriver.layer.pipe(
   ),
 );
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   layerFeatures,
   CandidateVerification.layer.pipe(
     Layer.provide(

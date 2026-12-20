@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -552,4 +553,39 @@ it.effect(
       yield* store.revokeRole({ projectId, actorId: SteeringAuthorId.make("owner") });
       yield* Effect.flip(auth.createBrowserSession(stale.pairing.credential, browser));
     }).pipe(Effect.provide(connectedServices)),
+);
+it.effect("connects and cancels while another sign-in change waits for the database", () =>
+  Effect.gen(function* () {
+    yield* setup();
+    const auth = yield* EnvironmentAuth;
+    const sql = yield* SqlClient.SqlClient;
+    // The other change holds the sign-in lock and waits for the transaction's connection.
+    const duringSignInChange = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const other = yield* Deferred.await(opened).pipe(
+          Effect.andThen(auth.revokePairingLink("missing")),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const result = yield* sql.withTransaction(
+          Deferred.succeed(opened, undefined).pipe(
+            Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 20 }))),
+            Effect.andThen(work),
+          ),
+        );
+        yield* Fiber.join(other);
+        return result;
+      });
+    const issue = () =>
+      duringSignInChange(call(admin, connect)).pipe(Effect.flatMap(readConnection));
+    const revoke = (inviteId: string) =>
+      duringSignInChange(call(admin, { action: "revoke", projectId, inviteId }));
+    const unopened = yield* issue();
+    yield* revoke(unopened.invitation.inviteId);
+    assert.lengthOf(yield* auth.listPairingLinks(), 0);
+    const opened = yield* issue();
+    const pending = yield* auth.createBrowserSession(opened.pairing.credential, browser);
+    yield* revoke(opened.invitation.inviteId);
+    yield* Effect.flip((yield* SessionStore).verify(pending.sessionToken));
+  }).pipe(Effect.provide(connectedServices)),
 );

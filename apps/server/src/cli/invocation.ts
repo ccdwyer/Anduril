@@ -184,9 +184,16 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
     const own = Option.isSome(launcher) ? yield* real(launcher.value) : null;
-    const target =
-      platform !== "win32" && own !== null ? yield* readPosixLauncherTarget(onPath) : undefined;
-    if (Option.isNone(launcher) || (own !== null && own === (yield* real(target ?? onPath)))) {
+    const realOnPath = own === null ? null : yield* real(onPath);
+    const launcherTarget =
+      platform === "win32" || realOnPath === null || realOnPath === own
+        ? undefined
+        : yield* readPosixLauncherTarget(realOnPath);
+    const matchesLauncher =
+      launcherTarget !== undefined &&
+      path.isAbsolute(launcherTarget) &&
+      (yield* real(launcherTarget)) === own;
+    if (Option.isNone(launcher) || (own !== null && (realOnPath === own || matchesLauncher))) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
       const cwdDependent =
         platform !== "win32" &&

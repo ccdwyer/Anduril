@@ -228,7 +228,6 @@ export function useSetupChat(
           threadId: id,
           message: { messageId, role: "user", text: prompt, attachments: [] },
           dispatchMode: "start",
-          resendUntilAnswered: true,
           ...(create
             ? {
                 bootstrap: {
