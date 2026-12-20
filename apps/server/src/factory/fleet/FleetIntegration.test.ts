@@ -17,6 +17,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  LOCAL_COORDINATOR_WORKER_ID,
   ProjectId,
   SlotId,
   SteeringAuthorId,
@@ -39,6 +40,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { revokeSentBackLeases } from "../evidence/decisions/SendBack.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import * as ArtifactStore from "../evidence/artifacts/ArtifactStore.ts";
 import * as CheckpointRestorer from "./checkpoints/CheckpointRestorer.ts";
@@ -109,11 +111,12 @@ const runGit = (cwd: string, args: ReadonlyArray<string>) =>
 
 const makeC1IntegrationLayer = (input: {
   readonly stateDir: string;
+  readonly filename?: string;
   readonly now: () => number;
   readonly leaseReaper?: C1Runtime.C1LeaseReaperOptions;
 }) => {
   const baseLayer = Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: ":memory:" }),
+    NodeSqliteClient.layer({ filename: input.filename ?? ":memory:" }),
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-c1-e2e-" }),
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -154,6 +157,100 @@ const makeC1IntegrationLayer = (input: {
 };
 
 describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
+  it.effect("recovers only abandoned local placements when the fleet restarts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "fleet-restart-" });
+        const layer = () =>
+          makeC1IntegrationLayer({
+            stateDir,
+            filename: `${stateDir}/fleet.sqlite`,
+            now: () => 0,
+          });
+        const remote = WorkerId.make("remote");
+        const request = (id: string, capability: "os.linux" | "node.build") => ({
+          requestId: FactoryRequestId.make(id),
+          projectId: PROJECT_ALPHA,
+          runId: FactoryRunId.make(id),
+          stepId: FactoryStepId.make(id),
+          requiredPool: "headless" as const,
+          requiredCapabilities: [capability],
+          nowMs: 0,
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const registry = yield* WorkerRegistryPort;
+          const scheduler = yield* SchedulerPort;
+          for (const [workerId, capability] of [
+            [remote, "node.build"],
+            [LOCAL_COORDINATOR_WORKER_ID, "os.linux"],
+          ] as const) {
+            const enrolled = yield* registry.enroll({
+              workerId,
+              hostName: "fixture",
+              os: "linux",
+              capabilities: [capability],
+              interactiveSlotsTotal: 0,
+              headlessSlotsTotal: 1,
+            });
+            yield* registry.checkIn({ workerId, bearerToken: enrolled.enrollmentToken });
+            const placed = yield* scheduler.requestSlot(request(workerId, capability));
+            assert.strictEqual(placed._tag, "Assigned");
+          }
+          // Workspace preparation can span many sweeps before either lease exists.
+          yield* TestClock.adjust("5 minutes");
+          assert.lengthOf(yield* scheduler.listSlots({ occupiedOnly: true }), 2);
+        }).pipe(Effect.provide(layer()));
+
+        const lease = yield* Effect.gen(function* () {
+          const scheduler = yield* SchedulerPort;
+          const occupied = yield* scheduler.listSlots({ occupiedOnly: true });
+          assert.deepStrictEqual(
+            occupied.map((slot) => slot.workerId),
+            [remote],
+          );
+          const next = yield* scheduler.requestSlot(request("next", "os.linux"));
+          if (next._tag !== "Assigned") return assert.fail("Expected reclaimed slot");
+          const competing = yield* scheduler.requestSlot(request("other", "os.linux"));
+          assert.strictEqual(competing._tag, "Queued");
+          const leases = yield* LeasePort;
+          const input = {
+            ...request("next", "os.linux"),
+            workerId: LOCAL_COORDINATOR_WORKER_ID,
+            slotId: next.slot.slotId,
+            poolKind: "headless",
+            slotPolicy: "scheduled",
+            attemptId: FactoryAttemptId.make("attempt"),
+            emitterId: FactoryEmitterId.make("emitter"),
+            emitterEpoch: FactoryEmitterEpoch.make(1),
+            ttlMs: 30_000,
+          } as const;
+          const stale = yield* leases
+            .acquire({ ...input, ...request(LOCAL_COORDINATOR_WORKER_ID, "os.linux") })
+            .pipe(Effect.flip);
+          assert.strictEqual(stale.reason, "lease_conflict");
+          return yield* leases.acquire(input);
+        }).pipe(Effect.provide(layer()));
+
+        yield* Effect.gen(function* () {
+          const scheduler = yield* SchedulerPort;
+          const leases = yield* LeasePort;
+          const sql = yield* SqlClient.SqlClient;
+          assert.lengthOf(yield* scheduler.listSlots({ occupiedOnly: true }), 2);
+          assert.isTrue((yield* leases.verifyActiveFence(lease)).valid);
+          yield* sql.withTransaction(revokeSentBackLeases(sql, lease.runId, 1));
+          assert.isFalse((yield* leases.verifyActiveFence(lease)).valid);
+          assert.strictEqual(
+            (yield* scheduler.requestSlot(request("other", "os.linux")))._tag,
+            "Assigned",
+          );
+          assert.lengthOf(yield* scheduler.listSlots({ workerId: remote, occupiedOnly: true }), 1);
+        }).pipe(Effect.provide(layer()));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("uses the configured queue timeout before the next background sweep", () =>
     Effect.scoped(
       Effect.gen(function* () {
