@@ -3749,6 +3749,7 @@
   "5692fed1c42761df": "Comprobando los flujos publicados…",
   "cd2e898735821557": "No se pudieron cargar los flujos publicados. Actualiza la vista para volver a intentarlo.",
   "4766f19033d97a41": "Actualiza el tablero. Si el estado sigue sin estar disponible, pide a un operador del proyecto que revise esta solicitud en el tablero.",
+  "5bac37a60d216a04": "El trabajo remoto se detiene hasta que se reinicie este servidor. Es posible que se desconozcan los resultados de las tareas en curso.",
   "a8f758902a174e85": "Esperando en el control de aprobación",
   "b482e172faf4bd88": "No hay ninguna decisión pendiente para ti. Pide a un propietario del proyecto que compruebe quién puede revisar esta ejecución.",
   "d0dc7f36e5b880d2": "Abre «Revisar compilación» para ver por qué se detuvo la verificación y qué hacer a continuación.",

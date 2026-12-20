@@ -16,6 +16,7 @@ import type {
   ProjectId,
   ProjectPrincipal,
 } from "@t3tools/contracts";
+import { QueueWarning } from "../QueueWarning";
 import { useGT } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
@@ -432,10 +433,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
         </Button>
       </div>
       {!unavailable && workersQuery.data?.health?.queueUnavailable ? (
-        <p
-          role="alert"
-          className="text-destructive"
-        >{gt`The remote job queue is unavailable. Check the database connection before retrying any work.`}</p>
+        <QueueWarning problem={workersQuery.data.health.queueUnavailable} />
       ) : null}
       {!unavailable &&
       !expired &&

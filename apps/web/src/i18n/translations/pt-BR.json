@@ -3748,6 +3748,7 @@
   "5692fed1c42761df": "Verificando os fluxos publicados…",
   "cd2e898735821557": "Não foi possível carregar os fluxos publicados. Atualize a página para tentar novamente.",
   "4766f19033d97a41": "Atualize o quadro. Se o status continuar indisponível, peça a um operador do projeto para verificar esta solicitação no quadro.",
+  "5bac37a60d216a04": "O trabalho remoto fica suspenso até que este servidor seja reiniciado. Os resultados das tarefas em andamento podem ser desconhecidos.",
   "a8f758902a174e85": "Aguardando na etapa de aprovação",
   "b482e172faf4bd88": "Não há nenhuma decisão pendente para você. Peça a um proprietário do projeto para verificar quem pode revisar esta execução.",
   "d0dc7f36e5b880d2": "Abra “Revisar compilação” para ver por que a verificação parou e o que fazer em seguida.",

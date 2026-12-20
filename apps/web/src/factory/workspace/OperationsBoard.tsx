@@ -13,6 +13,7 @@ import {
   type QueuedBuildChange,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import { QueueWarning } from "../QueueWarning";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -1179,10 +1180,7 @@ function ProjectBoard({
         </Button>
       </div>
       {!query.error && query.data?.queueUnavailable ? (
-        <p
-          role="alert"
-          className="text-destructive"
-        >{gt`The remote job queue is unavailable. Check the database connection before retrying any work.`}</p>
+        <QueueWarning problem={query.data.queueUnavailable} />
       ) : null}
       {query.error ? (
         <p role="alert" className="text-destructive">

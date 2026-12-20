@@ -3771,6 +3771,7 @@
   "5692fed1c42761df": "Vérification des flux de travail publiés…",
   "cd2e898735821557": "Impossible de charger les flux de travail publiés. Actualisez la page pour réessayer.",
   "4766f19033d97a41": "Actualisez le tableau. Si le statut reste indisponible, demandez à un opérateur du projet de vérifier cette demande sur le tableau.",
+  "5bac37a60d216a04": "Le travail à distance reste suspendu jusqu’au redémarrage de ce serveur. Les résultats des tâches en cours peuvent être inconnus.",
   "a8f758902a174e85": "En attente à l’étape d’approbation",
   "b482e172faf4bd88": "Aucune décision ne vous est attribuée. Demandez à un propriétaire du projet de vérifier qui peut examiner cette exécution.",
   "d0dc7f36e5b880d2": "Ouvrez « Vérifier la compilation » pour savoir pourquoi la vérification s’est arrêtée et comment continuer.",

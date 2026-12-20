@@ -3660,6 +3660,7 @@
   "5692fed1c42761df": "Checking published workflows…",
   "cd2e898735821557": "Could not load published workflows. Refresh to try again.",
   "4766f19033d97a41": "Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.",
+  "5bac37a60d216a04": "Remote work is stopped until this server restarts. The results of running jobs may be unknown.",
   "a8f758902a174e85": "Waiting at gate",
   "b482e172faf4bd88": "No decision is listed for you. Ask a project owner to check who can review this run.",
   "d0dc7f36e5b880d2": "Open Review build to see why verification stopped and what to do next.",

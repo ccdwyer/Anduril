@@ -3777,6 +3777,7 @@
   "5692fed1c42761df": "Veröffentlichte Workflows werden geprüft…",
   "cd2e898735821557": "Veröffentlichte Workflows konnten nicht geladen werden. Aktualisiere die Ansicht und versuche es erneut.",
   "4766f19033d97a41": "Aktualisiere das Board. Wenn der Status nicht verfügbar bleibt, bitte einen Projektoperator, diese Anfrage auf dem Board zu prüfen.",
+  "5bac37a60d216a04": "Remoteaufträge bleiben angehalten, bis dieser Server neu startet. Die Ergebnisse laufender Aufträge sind möglicherweise unbekannt.",
   "a8f758902a174e85": "Wartet am Gate",
   "b482e172faf4bd88": "Für dich ist keine Entscheidung aufgeführt. Bitte einen Projekteigentümer zu prüfen, wer diesen Lauf überprüfen kann.",
   "d0dc7f36e5b880d2": "Öffne „Build prüfen“, um zu sehen, warum die Überprüfung angehalten wurde und was du als Nächstes tun kannst.",

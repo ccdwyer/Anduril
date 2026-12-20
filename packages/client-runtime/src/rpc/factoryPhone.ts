@@ -266,6 +266,12 @@ const delivery = fallback(
   ({ reason }) => unavailable({ state: "not_installed_yet" as const, reason }, reason),
 );
 
+const workItemsPage = S.Struct({
+  ...C.FactoryIntakeListWorkItemsResult.fields,
+  workItems: S.Array(item),
+  operations: S.optional(S.Array(operation)),
+});
+
 type ClientRpc = RpcGroup.Rpcs<typeof WsRpcClientGroup>;
 type Reply = {
   [Tag in ClientRpc["_tag"]]: [Tag, S.Decoder<Rpc.Success<Extract<ClientRpc, { _tag: Tag }>>>];
@@ -273,11 +279,11 @@ type Reply = {
 const replies = new Map<string, S.Top>([
   [
     C.FACTORY_INTAKE_WS_METHODS.listWorkItems,
-    S.Struct({
-      ...C.FactoryIntakeListWorkItemsResult.fields,
-      workItems: S.Array(item),
-      operations: S.optional(S.Array(operation)),
-    }),
+    fallback(
+      workItemsPage,
+      S.Struct({ ...workItemsPage.fields, queueUnavailable: S.String }),
+      ({ queueUnavailable: _, ...page }) => unavailable(page),
+    ),
   ],
   [
     C.FACTORY_INTAKE_WS_METHODS.submitManualPush,

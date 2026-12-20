@@ -622,15 +622,25 @@ it.effect(
       const now = yield* Clock.currentTimeMillis;
       yield* checkedIn(now - 1_000);
       assert.strictEqual((yield* health([pin]))?.remoteChecks, "ready");
-      const offline = yield* SqlClient.SqlClient.pipe(
-        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
-      );
+      const offline = new Proxy(sql, { apply: () => sql`SELECT * FROM missing_queue_table` });
       const duringOutage = yield* health([pin]).pipe(Effect.provideService(QueueClient, offline));
       assert.deepStrictEqual(duringOutage, {
         remoteChecks: "unavailable",
         thisServer: "running",
-        queueUnavailable: true,
+        queueUnavailable: "unreachable",
       });
+      const fenced = new Proxy(sql, {
+        apply: (_, __, [parts]: [TemplateStringsArray]) =>
+          Effect.succeed(parts.at(-1)?.includes("AS owned") ? [{ owned: false }] : []),
+      });
+      assert.deepStrictEqual(
+        yield* health([pin]).pipe(Effect.provideService(QueueClient, fenced)),
+        {
+          remoteChecks: "unavailable",
+          thisServer: "running",
+          queueUnavailable: "restart",
+        },
+      );
       assert.strictEqual((yield* health([pin]))?.remoteChecks, "ready");
       yield* checkedIn(now - 61_000);
       assert.strictEqual((yield* health([pin]))?.remoteChecks, "unavailable");

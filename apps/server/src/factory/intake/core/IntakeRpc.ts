@@ -609,7 +609,7 @@ const make = Effect.gen(function* () {
           ),
         );
         return {
-          ...(queueUnavailable ? { queueUnavailable: true as const } : {}),
+          ...(queueUnavailable ? { queueUnavailable } : {}),
           ...(controls ? { controls } : {}),
           workItems: [...listed.workItems],
           operations: listed.operations.map((op) =>

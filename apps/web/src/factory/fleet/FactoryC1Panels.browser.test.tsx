@@ -8,7 +8,7 @@ import { FactoryC1Panels } from "./FactoryC1Panels";
 import { revokeFactoryProjectRole, setFactoryProjectRole } from "./fleetRpc";
 
 const fixture = vi.hoisted(() => ({
-  queueUnavailable: false,
+  queueUnavailable: undefined as "unreachable" | "restart" | undefined,
   snapshot: 0,
   checkedIn: false,
   readyForCheck: false,
@@ -245,30 +245,37 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     },
   );
 
-  it("shows a remote queue outage and clears it on recovery", async () => {
-    using _snapshot = setupSnapshot(0);
-    fixture.queueUnavailable = true;
-    try {
-      await using screen = await render(
-        <FactoryC1Panels
-          environmentId={EnvironmentId.make("env:1")}
-          projectId={ProjectId.make("project-alpha")}
-        />,
-      );
-      const warning = screen.getByText(/The remote job queue is unavailable/);
-      await expect.element(warning).toBeVisible();
-      fixture.queueUnavailable = false;
-      await screen.rerender(
-        <FactoryC1Panels
-          environmentId={EnvironmentId.make("env:1")}
-          projectId={ProjectId.make("project-alpha")}
-        />,
-      );
-      expect(warning.query()).toBeNull();
-    } finally {
-      fixture.queueUnavailable = false;
-    }
-  });
+  it.each(["unreachable", "restart"] as const)(
+    "shows a remote queue outage (%s) and clears it on recovery",
+    async (problem) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.queueUnavailable = problem;
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        const warning = screen.getByText(
+          problem === "restart"
+            ? /Remote work is stopped until this server restarts.*results.*unknown/
+            : /The remote job queue is unavailable/,
+        );
+        await expect.element(warning).toBeVisible();
+        fixture.queueUnavailable = undefined;
+        await screen.rerender(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        expect(warning.query()).toBeNull();
+      } finally {
+        fixture.queueUnavailable = undefined;
+      }
+    },
+  );
 
   it("keeps Add worker and the first maintenance controls above the fold at 1280 by 800", async () => {
     using _snapshot = setupSnapshot(0);

@@ -3710,6 +3710,7 @@
   "5692fed1c42761df": "Kontrollerar publicerade arbetsflöden…",
   "cd2e898735821557": "Det gick inte att läsa in publicerade arbetsflöden. Uppdatera vyn och försök igen.",
   "4766f19033d97a41": "Uppdatera tavlan. Om statusen fortsätter att vara otillgänglig, be en projektoperatör kontrollera den här förfrågan på tavlan.",
+  "5bac37a60d216a04": "Fjärrarbete är stoppat tills den här servern startas om. Resultaten av pågående jobb kan vara okända.",
   "a8f758902a174e85": "Väntar vid kontrollpunkt",
   "b482e172faf4bd88": "Inga beslut väntar på dig. Be en projektägare kontrollera vem som kan granska den här körningen.",
   "d0dc7f36e5b880d2": "Öppna ”Granska bygget” för att se varför verifieringen avbröts och vad du kan göra härnäst.",

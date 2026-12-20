@@ -23,7 +23,7 @@ import { StartFactoryRequest, StartFactoryRequestLink } from "../ideation/StartF
 import { OperationsBoard } from "./OperationsBoard";
 
 const state = vi.hoisted(() => ({
-  queueUnavailable: false,
+  queueUnavailable: undefined as "unreachable" | "restart" | undefined,
   query: vi.fn(),
   create: vi.fn(),
   queue: "allowed",
@@ -350,19 +350,26 @@ describe("Factory operations board", () => {
       expect(screen.getByText(/Wait until Factory resumes/).query()).toBeNull();
     },
   );
-  it("shows a remote queue outage and clears it on recovery", async () => {
-    state.queueUnavailable = true;
-    try {
-      await using screen = await render(emptyBoard("factory-new-request"));
-      const warning = screen.getByText(/The remote job queue is unavailable/);
-      await expect.element(warning).toBeVisible();
-      state.queueUnavailable = false;
-      await screen.rerender(emptyBoard("factory-new-request"));
-      expect(warning.query()).toBeNull();
-    } finally {
-      state.queueUnavailable = false;
-    }
-  });
+  it.each(["unreachable", "restart"] as const)(
+    "shows a remote queue outage (%s) and clears it on recovery",
+    async (problem) => {
+      state.queueUnavailable = problem;
+      try {
+        await using screen = await render(emptyBoard("factory-new-request"));
+        const warning = screen.getByText(
+          problem === "restart"
+            ? /Remote work is stopped until this server restarts.*results.*unknown/
+            : /The remote job queue is unavailable/,
+        );
+        await expect.element(warning).toBeVisible();
+        state.queueUnavailable = undefined;
+        await screen.rerender(emptyBoard("factory-new-request"));
+        expect(warning.query()).toBeNull();
+      } finally {
+        state.queueUnavailable = undefined;
+      }
+    },
+  );
 
   it("starts one chat from an empty project in one action without a provider message", async () => {
     state.create.mockReset().mockResolvedValue(AsyncResult.success({}));

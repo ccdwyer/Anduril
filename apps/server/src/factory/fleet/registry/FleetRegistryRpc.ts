@@ -53,6 +53,7 @@ import { workerInstallOptions } from "../../distributed/WorkerInstall.ts";
 import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
 import { readTestQuarantine } from "../checks/TestQuarantine.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
+import { queueWriterProblem } from "../../distributed/QueueOwnership.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import {
   listCheckScripts,
@@ -404,6 +405,12 @@ const make = Effect.gen(function* () {
               Option.isSome(sql) && queue.value === sql.value ? [] : null,
             ),
           );
+      const queueUnavailable =
+        queued === null
+          ? ("unreachable" as const)
+          : Option.isSome(queue) && (!Option.isSome(sql) || queue.value !== sql.value)
+            ? yield* queueWriterProblem(queue.value)
+            : undefined;
       const holds = new Map<string, { workerId: string; jobs: number; untilMs: number }>();
       for (const job of queued ?? []) {
         // An agent step waits only for its own worker; a check waits for any worker that serves it.
@@ -431,7 +438,7 @@ const make = Effect.gen(function* () {
           ? checks.reason === "no_routes"
             ? "none"
             : "unavailable"
-          : queued !== null &&
+          : !queueUnavailable &&
               checks &&
               !checks.pending &&
               !checks.reregister &&
@@ -451,7 +458,7 @@ const make = Effect.gen(function* () {
         health: {
           remoteChecks,
           thisServer,
-          ...(queued === null ? { queueUnavailable: true as const } : {}),
+          ...(queueUnavailable ? { queueUnavailable } : {}),
           ...(held.length ? { held } : {}),
         },
       };

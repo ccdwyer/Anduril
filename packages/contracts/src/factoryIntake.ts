@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { FactoryAttemptId, FactoryRequestId, FactoryRunId } from "./factory.ts";
+import {
+  FactoryQueueProblem,
+  FactoryAttemptId,
+  FactoryRequestId,
+  FactoryRunId,
+} from "./factory.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 import { FactoryVerifierHold } from "./factoryRoles.ts";
 import { WorkflowDefId } from "./factoryAuthoring.ts";
@@ -434,7 +439,7 @@ export const FactoryIntakeListWorkItemsResult = Schema.Struct({
       canSteer: Schema.Boolean,
     }),
   ),
-  queueUnavailable: Schema.optionalKey(Schema.Literal(true)),
+  queueUnavailable: Schema.optionalKey(FactoryQueueProblem),
   operations: Schema.optional(Schema.Array(FactoryWorkItemOperation)),
   workItems: Schema.Array(FactoryWorkItem),
 });
