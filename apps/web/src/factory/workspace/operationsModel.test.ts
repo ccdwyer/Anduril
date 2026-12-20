@@ -151,6 +151,11 @@ describe("Factory ticket classification", () => {
     expect(statusText(ticket({ ...pending, queueWait: { running: 3 } }), gt)).toBe(
       "This computer is already running 3 builds. This waits its turn and starts automatically.",
     );
+    expect(
+      statusText(ticket({ ...pending, queueWait: { running: 8, workerSlotsFull: true } }), gt),
+    ).toBe(
+      "All worker slots on this computer are in use (8). This request starts automatically when one is free.",
+    );
   });
   it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {
     const added = { execution: "merged", deliveryKind: "local" };

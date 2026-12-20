@@ -416,6 +416,11 @@ it("says what holds a waiting build instead of pointing at the intake worker", a
         ? "“Blue sky” is building in this project. This waits its turn and starts automatically."
         : text,
     );
+    state.operations = [{ ...pending, queueWait: { running: 8, workerSlotsFull: true } }];
+    await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
+    expect(receipt.element().textContent).toContain(
+      health.thisServer === "running" ? "All worker slots on this computer are in use (8)." : text,
+    );
   }
 });
 

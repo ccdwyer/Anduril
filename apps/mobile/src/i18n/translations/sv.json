@@ -8113,6 +8113,11 @@
     ["title"],
     "” byggs i det här projektet. Den här begäran startar automatiskt när det är dess tur."
   ],
+  "e93a4765ec29403e": [
+    "Alla arbetsplatser på den här datorn är upptagna (",
+    ["count"],
+    "). Begäran startar automatiskt när en plats blir ledig."
+  ],
   "399292e7ad9d3235": [
     "Den här datorn kör redan ",
     ["count"],

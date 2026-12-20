@@ -8931,6 +8931,11 @@
     ["title"],
     "”. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
   ],
+  "e93a4765ec29403e": [
+    "Wszystkie miejsca na zadania na tym komputerze są zajęte (",
+    ["count"],
+    "). Żądanie uruchomi się automatycznie, gdy zwolni się miejsce."
+  ],
   "399292e7ad9d3235": [
     "Na tym komputerze trwają już ",
     ["count"],

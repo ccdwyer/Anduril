@@ -5,6 +5,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   IntakeOutboxId,
+  LOCAL_COORDINATOR_WORKER_ID,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
@@ -24,6 +25,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
 import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
+import { runSchedulerMigrations } from "../../fleet/scheduler/SchedulerMigrations.ts";
+import * as WorkerRegistry from "../../fleet/registry/WorkerRegistry.ts";
+import { WorkerRegistryPort } from "../../fleet/registry/WorkerRegistryPort.ts";
 import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRoleError, ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import type { C2RpcSession } from "../IntakeGateways.ts";
@@ -647,6 +652,33 @@ describe("C2-3 IntakeRpc", () => {
         activeProjects.clear();
         const pending = yield* loadBoard;
         assert.isUndefined(pending.operations?.[0]?.queueWait);
+        yield* runFleetMigrations();
+        yield* runSchedulerMigrations();
+        const registry = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+        const local = LOCAL_COORDINATOR_WORKER_ID;
+        yield* registry.enroll({
+          workerId: local,
+          hostName: "fixture",
+          os: "linux",
+          capabilities: ["headless.build"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 2,
+        });
+        yield* sql`INSERT INTO factory_fleet_leases(lease_id,worker_id,project_id,request_id,run_id,step_id,attempt_id,
+          slot_id,pool_kind,fence_token,emitter_id,emitter_epoch,acquired_at_ms,expires_at_ms,active)
+          VALUES ('check',${local},'other','request','run','build','attempt','scheduled','headless',1,'verify',1,0,999999,1)`;
+        yield* sql`INSERT INTO factory_scheduler_slots
+          (slot_id,worker_id,pool_kind,occupied_by_request_id,occupied_by_run_id,occupied_by_step_id,occupied_by_project_id,assigned_at_ms)
+          VALUES ('scheduled',${local},'headless','request','run','build','other',1)`;
+        assert.isUndefined((yield* loadBoard).operations?.[0]?.queueWait);
+        yield* sql`UPDATE factory_scheduler_slots SET slot_id='other-slot'`;
+        assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, {
+          running: 2,
+          workerSlotsFull: true,
+        });
+        yield* sql`UPDATE factory_fleet_leases SET active=0, released_at_ms=1`;
+        assert.isUndefined((yield* loadBoard).operations?.[0]?.queueWait);
+        yield* sql`DELETE FROM factory_scheduler_slots`;
         let boardLookups = 0;
         const switched = yield* rpc
           .listWorkItems(

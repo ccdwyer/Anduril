@@ -8194,6 +8194,11 @@
     ["title"],
     "“ wird gerade in diesem Projekt gebaut. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
   ],
+  "e93a4765ec29403e": [
+    "Alle Arbeitsplätze auf diesem Computer sind belegt (",
+    ["count"],
+    "). Die Anfrage startet automatisch, sobald ein Platz frei ist."
+  ],
   "399292e7ad9d3235": [
     "Auf diesem Computer laufen bereits ",
     ["count"],

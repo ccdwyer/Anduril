@@ -127,53 +127,93 @@ export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCand
   },
 );
 
-// A restarted dispatcher borrows the old builder fence to commit the manifest.
-// Release only that fence, inside the claim transaction, after native work has ended.
-const releaseFinishedBuilders = Effect.fn("CandidateVerification.releaseFinishedBuilders")(
-  function* (sql: SqlClient.SqlClient, leases: LeasePort["Service"], now: number) {
+// Restarted dispatchers can borrow the original builder fence to collect work.
+// A paid receipt alone is insufficient: success must have committed that fence's
+// manifest, and failure must have closed both the execution and interpreter.
+export const releaseFinishedBuilders = Effect.fn("CandidateVerification.releaseFinishedBuilders")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const leases = yield* LeasePort;
     const local = LOCAL_COORDINATOR_WORKER_ID;
-    const builders = yield* sql<{
-      leaseId: LeaseId;
-      fenceToken: FactoryLeaseFence;
-      thread: string;
-      turn: string;
-      request: string;
-    }>`
-    SELECT l.lease_id AS leaseId,l.fence_token AS fenceToken,d.thread_id AS thread,
-      d.turn_id AS turn,m.request_id AS request
-    FROM factory_candidate_jobs j JOIN factory_candidate_manifests m ON m.candidate_id=j.candidate_id
-    JOIN factory_fleet_leases l ON l.lease_id=m.lease_id AND l.fence_token=m.lease_fence
-      AND l.request_id=m.request_id AND l.project_id=m.project_id AND l.run_id=m.run_id
-      AND l.step_id=m.step_id AND l.attempt_id=m.attempt_id AND l.worker_id=m.worker_id
-    JOIN factory_dispatch_outbox d ON d.correlation_id=m.correlation_id AND d.project_id=m.project_id
-      AND d.request_id=m.request_id AND d.attempt_id=m.attempt_id AND d.step_id=m.step_id
-    WHERE j.status='pending' AND m.status='committed' AND l.worker_id=${local}
-      AND l.active=1 AND l.acquired_at_ms < ${Math.floor(performance.timeOrigin)} AND l.expires_at_ms>${now}
-      AND l.emitter_id='emitter:local:' || l.worker_id AND l.slot_id='slot:local:' || l.attempt_id
-      AND d.input_digest IS NOT NULL AND d.status='completed' AND d.debit_pending=0 AND d.settled_at_ms IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM factory_dispatch_outbox other WHERE other.correlation_id=m.correlation_id
-        AND other.step_id=m.step_id AND other.dispatch_id<>d.dispatch_id)
-  `;
-    for (const builder of builders) {
-      const [ended] = yield* sql`
-      SELECT 1 FROM orchestration_v2_projection_runs original
-      JOIN orchestration_v2_projection_runs r ON r.thread_id=original.thread_id
-        AND r.payload_json->>'restartContinuationOfRunId'=original.run_id
-        AND r.payload_json->>'userMessageId'='message:restart-continuation:' || original.run_id
-      JOIN factory_attempts a ON a.request_id=${builder.request} AND a.run_id=r.run_id
-      WHERE original.thread_id=${builder.thread} AND original.run_id=${builder.turn}
-        AND original.status IN ('cancelled','interrupted') AND r.status='completed' AND a.active=0
-        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs other
-          WHERE other.thread_id=original.thread_id AND other.run_id NOT IN (original.run_id,r.run_id))
-        AND NOT EXISTS (SELECT 1 FROM factory_attempts active WHERE active.request_id=${builder.request} AND active.active=1)
-    `;
-      if (ended)
-        yield* leases.release({
-          leaseId: builder.leaseId,
-          fenceToken: builder.fenceToken,
-          workerId: local,
-        });
-    }
+    const now = yield* Clock.currentTimeMillis;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const builders = yield* sql<{
+          leaseId: LeaseId;
+          fenceToken: FactoryLeaseFence;
+          thread: string | null;
+          turn: string | null;
+          request: string;
+          completed: number;
+          ready: number;
+        }>`
+        SELECT l.lease_id AS leaseId,l.fence_token AS fenceToken,d.thread_id AS thread,
+          d.turn_id AS turn,l.request_id AS request,d.status='completed' AS completed,
+          d.debit_pending=0 AND d.settled_at_ms IS NOT NULL AND (
+            (d.status='completed' AND EXISTS (
+              SELECT 1 FROM factory_candidate_manifests m JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
+              WHERE m.correlation_id=c.correlation_id AND m.project_id=l.project_id AND m.request_id=l.request_id
+                AND m.run_id=l.run_id AND m.step_id=l.step_id AND m.attempt_id=l.attempt_id AND m.worker_id=l.worker_id
+                AND m.lease_id=l.lease_id AND m.lease_fence=l.fence_token AND m.status='committed' AND j.status='pending'
+            )) OR (
+              d.status IN ('failed','interrupted','timed_out','budget_halted')
+              AND c.status IN ('failed','cancelled','timed_out','budget_exceeded')
+              AND EXISTS (SELECT 1 FROM factory_interpreter_runs i WHERE i.run_id=l.run_id
+                AND i.project_id=l.project_id AND i.status IN ('failed','cancelled','budget_exceeded'))
+            )
+          )
+          AND c.pending_delivery IS NULL AND c.local_delivery IS NULL AND c.repair_head_sha IS NULL
+          AND NOT EXISTS (SELECT 1 FROM factory_dispatch_outbox other WHERE other.correlation_id=c.correlation_id
+            AND other.step_id=l.step_id AND other.dispatch_id<>d.dispatch_id) AS ready
+        FROM factory_fleet_leases l
+        JOIN factory_execution_correlations c ON c.project_id=l.project_id AND c.request_id=l.request_id
+          AND c.interpreted_run_id=l.run_id
+        JOIN factory_dispatch_outbox d ON d.correlation_id=c.correlation_id AND d.project_id=l.project_id
+          AND d.request_id=l.request_id AND d.attempt_id=l.attempt_id AND d.step_id=l.step_id
+        WHERE l.worker_id=${local} AND l.pool_kind='headless' AND l.active=1
+          AND l.acquired_at_ms<${Math.floor(performance.timeOrigin)} AND l.expires_at_ms>${now}
+          AND l.released_at_ms IS NULL AND l.revoked_at_ms IS NULL
+          AND l.emitter_id='emitter:local:' || l.worker_id AND l.slot_id='slot:local:' || l.attempt_id
+          AND d.input_digest IS NOT NULL AND d.created_at_ms>=l.acquired_at_ms AND d.node_id=l.step_id
+      `;
+        for (const builder of builders) {
+          if (!builder.ready || !builder.thread || !builder.turn) continue;
+          // Only a single, fully ended restart chain may own this thread. A correction,
+          // a queued run or a restart not yet projected all keep the lease.
+          const [ended] = yield* sql`
+          WITH RECURSIVE chain(id,status,depth) AS (
+            SELECT run_id,status,1 FROM orchestration_v2_projection_runs
+            WHERE thread_id=${builder.thread} AND run_id=${builder.turn}
+            UNION
+            SELECT r.run_id,r.status,chain.depth+1 FROM chain JOIN orchestration_v2_projection_runs r
+              ON r.thread_id=${builder.thread} AND r.payload_json->>'restartContinuationOfRunId'=chain.id
+              AND r.payload_json->>'userMessageId'='message:restart-continuation:' || chain.id
+              AND chain.status IN ('cancelled','interrupted') AND r.run_id<>${builder.turn}
+          )
+          SELECT 1 FROM chain JOIN factory_attempts a ON a.run_id=chain.id AND a.request_id=${builder.request}
+          WHERE a.active=0 AND (chain.status='completed')=${builder.completed}
+            AND chain.status IN ('completed','cancelled','failed','interrupted')
+            AND chain.depth=(SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE thread_id=${builder.thread})
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+              WHERE e.thread_id=${builder.thread} AND e.status IN ('pending','running'))
+            AND NOT EXISTS (SELECT 1 FROM factory_attempts WHERE request_id=${builder.request} AND active=1)
+            AND NOT EXISTS (SELECT 1 FROM factory_steering_turn_ends t
+              JOIN factory_attempts attempt ON attempt.attempt_id=t.attempt_id
+              WHERE attempt.request_id=${builder.request} AND t.continuation IN ('pending','starting'))
+            AND NOT EXISTS (SELECT 1 FROM factory_steering_commands WHERE request_id=${builder.request}
+              AND (reroute_owed IS NOT NULL OR delivery_state IN ('received','routed','waiting_on_tool')
+                OR (delivery_state='blocked' AND blocked_reason='queued_after_turn')))
+          LIMIT 1`;
+          if (ended)
+            yield* leases.release({
+              leaseId: builder.leaseId,
+              fenceToken: builder.fenceToken,
+              workerId: local,
+            });
+        }
+        return builders.length > 0;
+      }),
+    );
   },
 );
 
@@ -202,11 +242,7 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
   `;
     const [job] = yield* sql.withTransaction(
       readInstalledControlMode(sql).pipe(
-        Effect.flatMap((mode) =>
-          mode === "freeze"
-            ? Effect.succeed([])
-            : Effect.andThen(releaseFinishedBuilders(sql, leases, now), claim),
-        ),
+        Effect.flatMap((mode) => (mode === "freeze" ? Effect.succeed([]) : claim)),
       ),
     );
     if (!job) return null;
@@ -492,6 +528,18 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
     if (!enabled) return;
+    // A verifier can run for minutes. Recheck borrowed fences independently
+    // until no pre-boot builders remain, including while new work is frozen.
+    yield* Effect.forkScoped(
+      releaseFinishedBuilders().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Factory builder recovery interrupted", { cause }).pipe(
+            Effect.as(true),
+          ),
+        ),
+        Effect.repeat({ while: (remaining) => remaining, schedule: Schedule.spaced(1000) }),
+      ),
+    );
     const config = yield* Effect.serviceOption(ServerConfig);
     if (Option.isSome(config)) {
       const sql = yield* SqlClient.SqlClient;

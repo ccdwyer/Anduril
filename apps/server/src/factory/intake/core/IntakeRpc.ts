@@ -44,7 +44,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { WorkflowExecutionBridge } from "../../workflows/WorkflowStarterPort.ts";
 import { readBoardOperations } from "./BoardOperations.ts";
 import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
-import { readBuildHolds, readBuildOccupancy } from "./IntakeStore.ts";
+import { fullWorkerSlots, readBuildHolds, readBuildOccupancy } from "./IntakeStore.ts";
 import { attachNeedsYou } from "../../inbox/NeedsYouInbox.ts";
 import { readWaitingRequestIds } from "../../inbox/NeedsYouRead.ts";
 import { bugTicketReason, readBugTicketSignals } from "../../verification/BugfixProof.ts";
@@ -433,6 +433,14 @@ const make = Effect.gen(function* () {
               worker.value.startedAtMs,
             ).pipe(Effect.mapError(mapStoreError))
           : { projects: new Map<ProjectId, WorkItemId>(), running: new Set<WorkItemId>() };
+        const slots =
+          Option.isSome(worker) &&
+          running.size < MAX_PARALLEL_BUILDS &&
+          history.some((op) => op.intake === "pending")
+            ? yield* fullWorkerSlots(sql.value, running, yield* Clock.currentTimeMillis).pipe(
+                Effect.mapError(mapStoreError),
+              )
+            : undefined;
         const building = new Map<ProjectId, string>();
         for (const [project, id] of active) {
           if (!projects.has(project)) continue;
@@ -509,6 +517,14 @@ const make = Effect.gen(function* () {
               if (title) op.queueWait = { building: title };
               else if (!active.has(op.projectId) && running.size >= MAX_PARALLEL_BUILDS)
                 op.queueWait = { running: running.size };
+              else if (
+                !active.has(op.projectId) &&
+                slots !== undefined &&
+                !op.budgetHold &&
+                !op.dispatchHold &&
+                !("workerPaused" in op && op.workerPaused)
+              )
+                op.queueWait = { running: slots, workerSlotsFull: true };
             }
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);
