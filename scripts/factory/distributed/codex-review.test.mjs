@@ -1,9 +1,11 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { runCodexReview } from "./codex-review.mjs";
+import { runCodexReview, supervisedTool } from "./codex-review.mjs";
 
 const hash = (text) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const failure = { ok: false, exitCode: null, outputSha256: hash("") };
@@ -41,6 +43,19 @@ ${body}`,
     signal: AbortSignal.timeout(4000),
   };
   return { input, write };
+}
+
+async function toolConnection(t, signal) {
+  const listener = NodeNet.createServer();
+  listener.listen(0, "127.0.0.1");
+  await NodeEvents.once(listener, "listening");
+  t.onTestFinished(() => {
+    listener.close();
+  });
+  return {
+    port: listener.address().port,
+    connected: NodeEvents.once(listener, "connection", { signal }),
+  };
 }
 
 describe.runIf(NodePath.sep === "/")("Codex review process", () => {
@@ -111,26 +126,66 @@ describe.runIf(NodePath.sep === "/")("Codex review process", () => {
     expect(await runCodexReview(input)).toEqual({ ...failure, exitCode: 5 });
   });
 
+  it.for(["killed", "paused", "output limit"])(
+    "stops the group if the supervisor is %s",
+    async (mode, t) => {
+      const { input } = await fixture(t);
+      const abort = new AbortController();
+      const { port, connected } = await toolConnection(t, input.signal);
+      let group;
+      const script = `
+      import net from "node:net";
+      const socket=net.connect(${port},"127.0.0.1",()=>{
+        process.kill(process.ppid,"SIGSTOP");
+        socket.write("ready");
+        if(${mode === "killed"}) process.kill(process.ppid,"SIGKILL");
+        if(${mode === "output limit"}) process.stdout.write("x".repeat(1024));
+      });
+    `;
+      const result = supervisedTool({
+        file: process.execPath,
+        args: ["--input-type=module", "-e", script],
+        env: input.env,
+        cwd: input.repo,
+        signal: abort.signal,
+        limit: 128,
+        guard: {
+          record(pid) {
+            group = pid;
+          },
+        },
+      }).catch((error) => error);
+      try {
+        const [socket] = await connected;
+        const closed = NodeEvents.once(socket, "close", { signal: input.signal });
+        await NodeEvents.once(socket, "data");
+        if (mode === "paused") abort.abort();
+        const [, error] = await Promise.all([closed, result]);
+        expect(error).toBeInstanceOf(Error);
+      } catch (error) {
+        // If supervision regresses, the fixture still owns the stopped group.
+        if (group && input.signal.aborted) process.kill(-group, "SIGKILL");
+        throw error;
+      } finally {
+        abort.abort();
+      }
+    },
+  );
+
   it("reaps the whole process group when a lease is revoked", async (t) => {
     const { input, write } = await fixture(t);
+    const { port, connected } = await toolConnection(t, input.signal);
     await write(`
       import {spawn} from "node:child_process";
-      const child = spawn(process.execPath,["-e","setInterval(()=>{},10000)"],{stdio:"inherit"});
-      child.once("spawn",()=>fs.writeFileSync(process.env.HOME+"/started","ready"));
+      spawn(process.execPath,["-e","require('node:net').connect(${port},'127.0.0.1')"],{stdio:"inherit"});
     `);
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal, input.signal]);
-    const watcher = NodeFSP.watch(input.env.HOME, { signal: input.signal });
-    const ready = (async () => {
-      for await (const event of watcher) if (event.filename === "started") return true;
-      return false;
-    })();
     const result = runCodexReview({ ...input, signal });
-    try {
-      expect(await ready).toBe(true);
-    } finally {
-      abort.abort();
-    }
+    const [socket] = await connected;
+    const closed = NodeEvents.once(socket, "close", { signal: input.signal });
+    abort.abort();
+    await closed;
     expect(await result).toEqual(failure);
   });
 });
