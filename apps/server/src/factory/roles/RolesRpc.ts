@@ -333,18 +333,13 @@ const make = Effect.gen(function* () {
         readiness: {
           ...shared,
           ...((
-            server?.mode === "web"
+            server
               ? server.webChecksSetup && !shared.webVerifier && principal.globalOperator
               : webChecksOptIn
           )
             ? { webChecksOptIn: true }
             : {}),
           ...(Object.keys(phoneChecksCommands).length ? { phoneChecksCommands } : {}),
-          ...((webChecksOptIn || server?.webChecksSuppressed) &&
-          server?.webChecksCommand &&
-          session.scopes.includes(AuthEnvironmentMaintainScope)
-            ? { webChecksCommand: server.webChecksCommand, webChecksOptIn: true }
-            : {}),
           ...(browserReady === undefined ? {} : { browserReady }),
           ...(choosesModel && secondReview ? { secondReview } : {}),
           ...(choosesModel && defaultModel ? { defaultModel } : {}),

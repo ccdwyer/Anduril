@@ -54,6 +54,11 @@ export const buildSyntheticSandboxEnv = (
   no_proxy: "",
 });
 
+export const sandboxLaunchEnv = (id: DryRunId, electron: boolean) => ({
+  ...buildSyntheticSandboxEnv(id),
+  ...(electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+});
+
 /**
  * Self-contained ESM script executed inside the isolated child process.
  * Installs runtime egress guards over `fetch`, `http`, `https`, `net`, `tls`, `dgram`, and
@@ -62,6 +67,7 @@ export const buildSyntheticSandboxEnv = (
 const SANDBOX_CHILD_SCRIPT = `
 import { createRequire, syncBuiltinESMExports } from "node:module";
 
+delete process.env.ELECTRON_RUN_AS_NODE;
 const EGRESS_CODE = ${JSON.stringify(SANDBOX_EGRESS_BLOCKED_CODE)};
 const req = createRequire(import.meta.url);
 const http = req("node:http");
@@ -130,6 +136,7 @@ const routeFailure = simulation.error;
 
 // Verify synthetic environment isolation
 const envVerified =
+  process.env.ELECTRON_RUN_AS_NODE === undefined &&
   process.env.FACTORY_DRY_RUN === "1" &&
   process.env.FACTORY_SANDBOX_ISOLATION === "strict" &&
   process.env.HTTP_PROXY === "http://127.0.0.1:0" &&
@@ -338,7 +345,7 @@ const runIsolatedChildProcess = (input: {
 }): Promise<SandboxChildOutput> =>
   new Promise((resolve, reject) => {
     const simulation = simulate(input.executeInput);
-    const env = buildSyntheticSandboxEnv(input.dryRunId);
+    const env = sandboxLaunchEnv(input.dryRunId, process.versions.electron !== undefined);
     const child = NodeChildProcess.spawn(
       process.execPath,
       ["--input-type=module", "-e", SANDBOX_CHILD_SCRIPT],

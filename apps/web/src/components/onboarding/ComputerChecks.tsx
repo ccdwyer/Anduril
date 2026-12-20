@@ -184,7 +184,9 @@ function WebChecksSwitch({
         {pending
           ? checks.managed
             ? gt`Restart requested. Check again after the service reconnects.`
-            : gt`Saved. Stop the server and start it again the way you did before. Then refresh this page.`
+            : checks.desktop
+              ? gt`Saved. Quit and reopen the desktop app to apply the change.`
+              : gt`Saved. Stop the server and start it again the way you did before. Then refresh this page.`
           : checks.enabled
             ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
             : checks.building
@@ -196,7 +198,9 @@ function WebChecksSwitch({
           <p className="text-xs">
             {checks.managed
               ? gt`The service will restart now. Running agent turns will stop.`
-              : gt`You’ll need to restart the server. Running agent turns will stop.`}
+              : checks.desktop
+                ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
+                : gt`You’ll need to restart the server. Running agent turns will stop.`}
           </p>
           <Button
             size="compact"
@@ -275,6 +279,8 @@ export function ToolCheck({ state }: { state: Check }) {
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
       {info?.webChecks ? (
         <WebChecksSwitch state={state} checks={info.webChecks} />
+      ) : info?.webChecksOptIn && !info.webChecksCommand ? (
+        <p className="text-xs">{gt`Ask the server administrator to turn on web checks in Computer setup. If this is a new project, close this window and take ownership on the Board first.`}</p>
       ) : (
         (info?.webVerifierDisabledBy || info?.webChecksOptIn) && (
           <EnableWebChecks setup={info} serverAdmin />
