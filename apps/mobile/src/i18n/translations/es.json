@@ -11886,6 +11886,7 @@
   "1ccdf4fc5e883bf8": "comprobaciones pendientes",
   "5c1d2b6a4c2adc66": "Comprobaciones correctas",
   "0ebc3a7fd7185e43": "Comprobaciones pendientes",
+  "15368d3ee209354d": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Para continuar, un propietario del proyecto debe liquidar el turno al precio estimado en los detalles de la ejecución.",
   "72933a17c88bf617": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Pide al propietario del servidor que compruebe qué ocurrió antes de volver a empezar.",
   "26323b7aa6213dd0": [
     [
@@ -14967,8 +14968,8 @@
   "8c4f4fe505c97987": "Claude rechazó la segunda revisión. No se cobró nada.",
   "e81db12d21005676": "No se pudo leer el cambio registrado para la segunda revisión.",
   "3f427f1e7f023dcd": "Claude no devolvió una segunda revisión utilizable.",
-  "9737bcf848b98c97": ["Compilación en ", ["worker"], ". Verificación en este servidor."],
-  "e20885dc695e4aa6": "Este servidor",
+  "5b24d6bae497fe2d": ["Compilación en ", ["worker"], ". Verificación en este servidor."],
+  "b7e0bbe9d6a4b296": "este servidor",
   "b7513d59aaf04c21": ["Comprobaciones adicionales en ", ["workers"], "."],
   "40cca3237c47fa38": "Este cambio es demasiado grande para la segunda revisión",
   "035884d97dcf34ac": "No se registró una segunda revisión para este cambio.",

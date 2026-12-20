@@ -1,3 +1,4 @@
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
 import { liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import { assert, it } from "@effect/vitest";
@@ -13,6 +14,11 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
+import type { SqlError } from "effect/sql/SqlError";
+import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeFakeWorkflowDefinitionStore } from "../../authoring/fakes/FakeAuthoringPorts.ts";
@@ -132,6 +138,30 @@ it.effect("counts only the current verified release card and removes its owner o
       ('b','alpha','root','corr','charge','build.codex','hash','rev','node',1,30000,'passed','worker:1',30000,1,'hash',1,1),
       ('c','alpha','root','run','review','lint','hash','rev','node',1,30000,'passed','worker:1',30000,1,'hash',1,1)`;
     assert.deepEqual((yield* board)[0]?.buildNotice, ["locations", "Studio", ["Studio"]]);
+    const warnings: string[] = [];
+    let query: Effect.Effect<readonly unknown[], SqlError> = sql`SELECT * FROM missing_queue_table`;
+    const queue = new Proxy(sql, { apply: () => query });
+    const withQueue = board.pipe(
+      Effect.provideService(QueueClient, queue),
+      Effect.provide(
+        Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]),
+      ),
+    );
+    assert.deepEqual(yield* withQueue, [current]);
+    assert.deepEqual(yield* withQueue, [current]);
+    assert.lengthOf(warnings, 1);
+    query = Effect.succeed([]);
+    assert.deepEqual(yield* withQueue, [current]);
+    query = Effect.interrupt;
+    assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(withQueue)));
+    assert.lengthOf(warnings, 1);
+    query = Effect.never;
+    yield* Effect.gen(function* () {
+      const hanging = yield* withQueue.pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Fiber.join(hanging), [current]);
+    }).pipe(Effect.provide(TestClock.layer()));
+    assert.lengthOf(warnings, 2);
     yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
     yield* sql`UPDATE factory_distributed_jobs SET state='running',lease_digest='digest',lease_until_ms=30000,ok=NULL,output_sha256=NULL WHERE job_id='c'`;
     assert.deepEqual((yield* board)[0]?.buildNotice, ["remote_check", "Studio", 1, true]);

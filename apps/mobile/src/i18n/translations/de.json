@@ -11906,6 +11906,7 @@
   "1ccdf4fc5e883bf8": "Checks ausstehend",
   "5c1d2b6a4c2adc66": "Checks erfolgreich",
   "0ebc3a7fd7185e43": "Checks ausstehend",
+  "15368d3ee209354d": "Ergebnis unbekannt. Die Arbeit könnte bereits ausgeführt worden sein. Bevor es weitergeht, muss ein Projektinhaber den Aufruf in den Laufdetails zum geschätzten Preis abrechnen.",
   "72933a17c88bf617": "Ergebnis unbekannt. Die Arbeit könnte bereits ausgeführt worden sein. Bitte den Serverinhaber, vor einem Neustart zu prüfen, was passiert ist.",
   "26323b7aa6213dd0": [
     [
@@ -14996,8 +14997,8 @@
   "8c4f4fe505c97987": "Claude hat die zweite Prüfung abgelehnt. Es wurde nichts berechnet.",
   "e81db12d21005676": "Die gespeicherte Änderung war für die zweite Prüfung nicht lesbar.",
   "3f427f1e7f023dcd": "Claude hat keine verwertbare zweite Prüfung geliefert.",
-  "9737bcf848b98c97": ["Auf ", ["worker"], " erstellt. Auf diesem Server verifiziert."],
-  "e20885dc695e4aa6": "Dieser Server",
+  "5b24d6bae497fe2d": ["Auf ", ["worker"], " erstellt. Auf diesem Server verifiziert."],
+  "b7e0bbe9d6a4b296": "diesem Server",
   "b7513d59aaf04c21": ["Weitere Prüfungen auf ", ["workers"], "."],
   "40cca3237c47fa38": "Diese Änderung ist zu groß für die zweite Prüfung",
   "035884d97dcf34ac": "Für diese Änderung wurde keine zweite Prüfung erfasst.",

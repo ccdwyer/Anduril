@@ -11683,6 +11683,7 @@
   "1ccdf4fc5e883bf8": "checks pending",
   "5c1d2b6a4c2adc66": "Checks passing",
   "0ebc3a7fd7185e43": "Checks pending",
+  "15368d3ee209354d": "Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.",
   "72933a17c88bf617": "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
   "26323b7aa6213dd0": [
     [
@@ -14705,8 +14706,8 @@
   "8c4f4fe505c97987": "Claude declined the second review. Nothing was charged.",
   "e81db12d21005676": "The recorded change could not be read for the second review.",
   "3f427f1e7f023dcd": "Claude did not return a usable second review.",
-  "9737bcf848b98c97": ["Built on ", ["worker"], ". Verified on This server."],
-  "e20885dc695e4aa6": "This server",
+  "5b24d6bae497fe2d": ["Built on ", ["worker"], ". Verified on this server."],
+  "b7e0bbe9d6a4b296": "this server",
   "b7513d59aaf04c21": ["Extra checks on ", ["workers"], "."],
   "40cca3237c47fa38": "This change is too large for the second review",
   "035884d97dcf34ac": "No second review was recorded for this change.",

@@ -1530,7 +1530,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     };
     expect(screen.getByText(/Built on /).query()).toBeNull();
     await compare("already_true");
-    const locations = "Built on Studio. Verified on This server. Extra checks on Lab.";
+    const locations = "Built on Studio. Verified on this server. Extra checks on Lab.";
     expect(screen.getByTestId("candidate-review").element().textContent).toContain(locations);
     expect(screen.getByTestId("verdict-summary-table").element().textContent).toContain(locations);
     expect(screen.getByText(/what this change did/).all()).toHaveLength(3);

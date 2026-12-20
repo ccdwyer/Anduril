@@ -1,5 +1,10 @@
 import { getGT } from "gt-react/testing";
-import { remoteProofText, runProgress, statusText } from "@t3tools/shared/factoryInbox";
+import {
+  deliveryStop,
+  remoteProofText,
+  runProgress,
+  statusText,
+} from "@t3tools/shared/factoryInbox";
 import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
@@ -157,14 +162,25 @@ describe("Factory ticket classification", () => {
     expect(runProgress(ticket(fields), gt)).toBe(expected);
     expect(statusText(ticket(fields), gt)).toBe(expected);
   });
+  it("keeps the settlement step in the shared stop message for a lost builder", async () => {
+    const gt = await getGT();
+    const lost = ticket({ buildNotice: "remote_unknown", dispatchHold: "outcome_unknown" });
+    const stop = deliveryStop(lost, gt);
+    expect(stop?.label).toBe("Provider result unconfirmed");
+    expect(stop?.action).toContain("Work may already have run.");
+    expect(stop?.action).toContain(
+      "A project owner must settle the turn at the estimated price in Run detail",
+    );
+    expect(runProgress(lost, gt)).toBe(stop?.action);
+  });
   it("keeps one-computer reviews quiet and names the builder, verifier and extra checks", async () => {
     const gt = await getGT();
     expect(remoteProofText(undefined, gt)).toBeNull();
     expect(remoteProofText(["locations", "Studio", ["Lab"]], gt)).toBe(
-      "Built on Studio. Verified on This server. Extra checks on Lab.",
+      "Built on Studio. Verified on this server. Extra checks on Lab.",
     );
     expect(remoteProofText(["locations", null, ["Lab"]], gt)).toBe(
-      "Built on This server. Verified on This server. Extra checks on Lab.",
+      "Built on this server. Verified on this server. Extra checks on Lab.",
     );
     const op = ticket({ buildNotice: ["remote_check", "Lab", 1000, true] });
     expect(statusText(op, gt)).toContain("Waiting for the check result from Lab");

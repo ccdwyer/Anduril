@@ -1,3 +1,4 @@
+import { remoteOutcome } from "@t3tools/shared/factoryInbox";
 import { RegistryContext } from "@effect/atom-react";
 import {
   FactoryIntakeError,
@@ -36,7 +37,7 @@ export function RestartBuild({
   const [refused, setRefused] = useState<string | null>(null);
   const [confirmedRun, setConfirmedRun] = useState<string | null>(null);
   const restartable = operation?.restartable;
-  if (!operation || !restartable) return null;
+  if (!operation || !restartable || remoteOutcome(operation, gt)?.settle) return null;
   if (restartable === "pull_request")
     return (
       <p className="w-full text-xs">

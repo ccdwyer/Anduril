@@ -49,6 +49,7 @@ import {
 
 // A lease older than this process may still belong to another live server. Never shorten it.
 const startedAtMs = Math.floor(performance.timeOrigin);
+const unavailableQueues = new WeakSet<SqlClient.SqlClient>();
 const decodeProgress = Schema.decodeEffect(Schema.fromJsonString(FactoryFeatureProgress));
 const spendKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])),
@@ -593,7 +594,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       orElse: () => queue`unixepoch('subsec')*1000`,
     });
     // Agent jobs use the correlation and dispatch. Script jobs use the interpreter run and node.
-    const jobs = yield* queue<{
+    const readJobs = queue<{
       project_id: string;
       request_id: string;
       run_id: string;
@@ -610,7 +611,24 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         AND request_id IN ${queue.in([...new Set(rows.flatMap((row) => (row.requestId ? [row.requestId] : [])))])}
         AND run_id IN ${queue.in(runs)} AND worker_id IS NOT NULL AND action_id!='review.codex'
         AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL))
-      ORDER BY created_at_ms,job_id`.pipe(Effect.mapError(storeError));
+      ORDER BY created_at_ms,job_id`;
+    const jobs = yield* queue === sql
+      ? readJobs.pipe(Effect.mapError(storeError))
+      : readJobs.pipe(
+          Effect.timeout("1 second"),
+          Effect.tap(() => Effect.sync(() => unavailableQueues.delete(queue))),
+          Effect.catch(() =>
+            Effect.gen(function* () {
+              if (!unavailableQueues.has(queue)) {
+                unavailableQueues.add(queue);
+                yield* Effect.logWarning(
+                  "Board remote notices unavailable. The job queue did not respond successfully.",
+                );
+              }
+              return [] as const;
+            }),
+          ),
+        );
     if (jobs.length) {
       const workers = yield* sql<{
         worker_id: string;

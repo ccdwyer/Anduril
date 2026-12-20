@@ -12883,6 +12883,7 @@
   "1ccdf4fc5e883bf8": "kontrole oczekują",
   "5c1d2b6a4c2adc66": "Kontrole przechodzą",
   "0ebc3a7fd7185e43": "Kontrole oczekują",
+  "15368d3ee209354d": "Wynik nieznany. Praca mogła już zostać wykonana. Aby kontynuować, właściciel projektu musi rozliczyć turę po szacowanej cenie w szczegółach uruchomienia.",
   "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
   "26323b7aa6213dd0": [
     [
@@ -16078,8 +16079,8 @@
   "8c4f4fe505c97987": "Claude odmówił drugiej weryfikacji. Nie naliczono opłat.",
   "e81db12d21005676": "Nie udało się odczytać zapisanej zmiany do drugiej weryfikacji.",
   "3f427f1e7f023dcd": "Claude nie zwrócił użytecznego wyniku drugiej weryfikacji.",
-  "9737bcf848b98c97": ["Zbudowano na ", ["worker"], ". Zweryfikowano na tym serwerze."],
-  "e20885dc695e4aa6": "Ten serwer",
+  "5b24d6bae497fe2d": ["Zbudowano na ", ["worker"], ". Zweryfikowano na tym serwerze."],
+  "b7e0bbe9d6a4b296": "tym serwerze",
   "b7513d59aaf04c21": ["Dodatkowe kontrole na ", ["workers"], "."],
   "40cca3237c47fa38": "Ta zmiana jest zbyt duża do drugiej weryfikacji",
   "035884d97dcf34ac": "Nie zarejestrowano drugiej weryfikacji tej zmiany.",

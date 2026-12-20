@@ -152,6 +152,25 @@ function correctionReview(
 }
 
 describe("phone inbox", () => {
+  it("directs a lost builder to owner settlement on the phone", async () => {
+    const { row } = review();
+    expect(
+      inboxQueue(
+        {
+          ...row,
+          reason: "reconcile",
+          operation: {
+            ...row.operation!,
+            buildNotice: "remote_unknown",
+            dispatchHold: "outcome_unknown",
+          },
+        },
+        await getGT(),
+      ),
+    ).toBe(
+      "Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.",
+    );
+  });
   it("shows the same precaution on the phone after losing a worker", async () => {
     const { row } = review();
     expect(
