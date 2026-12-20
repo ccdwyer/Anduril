@@ -32,7 +32,7 @@ export const accessTables = [
   "factory_org_active_cred_sessions",
   "factory_live_viewing_media_grants",
 ];
-const files = [
+export const files = [
   "settings.json",
   "keybindings.json",
   "factory-vault.key",
@@ -40,9 +40,9 @@ const files = [
   "factory-audit-hmac.key",
   "factory-audit-anchor.json",
 ];
-const vault = "factory-vault.enc.json";
+export const vault = "factory-vault.enc.json";
 
-class BackupError extends Schema.TaggedError<BackupError>()("PortableBackupError", {
+export class BackupError extends Schema.TaggedError<BackupError>()("PortableBackupError", {
   message: Schema.String,
 }) {}
 const invalid = new BackupError({ message: "This backup is damaged. Try another copy." });
@@ -63,9 +63,9 @@ function classify(cause: unknown, fallback = invalid) {
     return storageError;
   return fallback;
 }
-const attempt = <A>(tryIt: () => A, error = invalid) =>
+export const attempt = <A>(tryIt: () => A, error = invalid) =>
   Effect.try({ try: tryIt, catch: (cause) => classify(cause, error) });
-const stage = (parent: string) =>
+export const stage = (parent: string) =>
   Effect.acquireRelease(
     attempt(
       () => NodeFS.mkdtempSync(NodePath.join(parent, ".anduril-restore-")),
@@ -118,7 +118,7 @@ function inspectDatabase(
 const decodeConfig = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
-const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) {
+export const checkHome = Effect.fn("PortableBackup.checkHome")(function* (dir: string) {
   const verifier = yield* Restore.RestoreVerifier;
   const { manifest } = yield* verifier
     .verifyBundle(dir)
@@ -243,6 +243,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         sanitize(file);
         const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
         try {
+          if (usesExternalQueue(db)) config.queue = "external";
           const names = referencedAttachments(db, state);
           if (names.size) NodeFS.mkdirSync(NodePath.join(dir, "attachments"), { mode: 0o700 });
           for (const [id, paths] of names) {
@@ -302,6 +303,7 @@ export const backupHome = Effect.fn("PortableBackup.backupHome")(
         NodeFS.linkSync(file, output);
         return {
           file: output,
+          externalQueue: config.queue === "external",
           missingAttachments: Object.keys(config).filter((key) => key.startsWith("missing:"))
             .length,
         };
@@ -377,3 +379,11 @@ export const restoreHome = Effect.fn("PortableBackup.restoreHome")(function* (
   }, occupied);
   return manifest.blobs.length;
 }, Effect.scoped);
+
+export function usesExternalQueue(db: NodeSqlite.DatabaseSync) {
+  return (
+    hasTable(db, "factory_queue_authority") &&
+    (db.prepare("SELECT external FROM factory_queue_authority WHERE id=1").get()?.external ?? 0) !==
+      0
+  );
+}

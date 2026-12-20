@@ -883,7 +883,7 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
       const { backupHome } = yield* Effect.promise(
         () => import("../factory/ops/backup/PortableBackup.ts"),
       );
-      const { file, missingAttachments } = yield* backupHome(home).pipe(
+      const { file, missingAttachments, externalQueue } = yield* backupHome(home).pipe(
         Effect.mapError(
           (error) =>
             new ThreadUsageError({
@@ -897,8 +897,12 @@ const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
         ),
       );
       yield* Console.log(
-        `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.\nYou can restore it, but this version can't start a restored factory yet.`,
+        `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.`,
       );
+      if (externalQueue)
+        yield* Console.log(
+          "This factory uses a separate job queue. This backup can't be started on another computer yet.",
+        );
       if (missingAttachments)
         yield* Console.log(
           missingAttachments === 1
@@ -936,7 +940,39 @@ const restoreCommand = Command.make("restore", {
         ),
       );
       yield* Console.log(
-        `Restored project records, requests, decisions, settings, history and ${count} proof files offline. Git repositories and provider sign-ins are missing. Keep your original backup. The server cannot open this home yet. Builds, approvals and deliveries stay off.`,
+        `Restored project records, requests, decisions, settings, history and ${count} proof files offline. Git repositories and provider sign-ins are missing. Keep your original backup. Builds, approvals and deliveries stay off. Run anduril factory recover --base-dir with the restored folder after shutting down the old computer and every old builder.`,
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const recoverCommand = Command.make("recover", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Open a restored factory with all projects paused."),
+  Command.withHandler(({ baseDir }) =>
+    Effect.gen(function* () {
+      const home = yield* backupLocation("recover", baseDir);
+      yield* Console.log(
+        "Are the old computer and every old builder off for good? Type yes to continue.",
+      );
+      const stdio = yield* Stdio.Stdio;
+      const answer = yield* stdio.stdin.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.runHead,
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      if (Option.getOrUndefined(answer)?.trim() !== "yes")
+        return yield* new ThreadUsageError({
+          detail: "Recovery cancelled. The factory stays on hold.",
+        });
+      const { recoverHome } = yield* Effect.promise(
+        () => import("../factory/ops/backup/RecoverHome.ts"),
+      );
+      yield* recoverHome(home).pipe(
+        Effect.mapError((error) => new ThreadUsageError({ detail: error.message })),
+      );
+      yield* Console.log(
+        "History is ready. Builds are off. Builds that were waiting for approval must be built again and don't show on the Board yet. Start Anduril with this home and use its new pairing link. Choose a folder for each project and sign in to your providers before switching builds on.",
       );
     }).pipe(reportThreadErrors),
   ),
@@ -947,6 +983,7 @@ export const factoryCommand = Command.make("factory").pipe(
   Command.withSubcommands([
     backupCommand,
     restoreCommand,
+    recoverCommand,
     tryCheck,
     setupStatusCommand,
     repositoryCommand,

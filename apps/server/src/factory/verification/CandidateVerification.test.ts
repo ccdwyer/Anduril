@@ -2020,3 +2020,21 @@ it.effect.each(["check", "dependency setup"])(
       ]);
     }).pipe(Effect.provide(inMemoryLedger)),
 );
+
+it.effect("refuses Verify again on a restored candidate before it can enqueue work", () =>
+  Effect.gen(function* () {
+    yield* setupVerifiableCandidate;
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    const id = baseCandidate.candidateId;
+    yield* sql`INSERT INTO factory_candidate_job_history(candidate_id,status,rerun_command_id,rerun_by,rerun_at_ms)
+ VALUES (${id},'verified','restore:'||${id},'system:restore',1)`;
+    yield* sql`UPDATE factory_candidate_jobs SET status='blocked' WHERE candidate_id=${id}`;
+    assert.equal(
+      (yield* Effect.flip(rerun("after-restore"))).message,
+      "This build was made on the old computer. Build it again to add it here.",
+    );
+    assert.equal((yield* ledger.getCandidateVerification(id))?.status, "blocked");
+    assert.equal((yield* history).length, 1);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
