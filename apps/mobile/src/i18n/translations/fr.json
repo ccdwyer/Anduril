@@ -8224,6 +8224,16 @@
     ]
   ],
   "f5655e9e3559a718": "En cours",
+  "9b5131a2cc86e7a6": [
+    "La compilation de « ",
+    ["title"],
+    " » est en cours dans ce projet. Cette demande démarrera automatiquement à son tour."
+  ],
+  "399292e7ad9d3235": [
+    "Cet ordinateur exécute déjà ",
+    ["count"],
+    " compilations. Cette demande démarrera automatiquement à son tour."
+  ],
   "5fd3e9d8430ef53c": "En file d’attente",
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
@@ -14863,16 +14873,6 @@
   "b1054053fffc7043": "État distant non confirmé",
   "fad06dc39bd4844c": "La restauration nécessite votre attention",
   "0e7cdc18a4ce6591": "Demandez à un opérateur de vérifier la branche cible et le résultat de la restauration avant de réessayer.",
-  "466a10fa983c9093": [
-    "Ce build démarrera automatiquement dès que celui de « ",
-    ["title"],
-    " » sera terminé dans ce projet."
-  ],
-  "f9c559725ab54480": [
-    "Cet ordinateur exécute déjà ",
-    ["count"],
-    " builds, donc celui-ci démarrera automatiquement dès que l’un d’eux sera terminé."
-  ],
   "0347f2bc84664da0": "Plafond du membre",
   "9928aa240bc43636": "Budget du projet",
   "d941bf007666c0ed": "Plafond par demande",

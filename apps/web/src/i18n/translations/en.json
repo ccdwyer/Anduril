@@ -26102,16 +26102,6 @@
   "6c2a9314018d4e77": "Ask a project owner to grant this permission.",
   "c6bada71bd146587": "A project approver must deliver this build.",
   "641abc6d6aaf8e16": "Undone in your project",
-  "466a10fa983c9093": [
-    "This starts automatically when “",
-    ["title"],
-    "” finishes building in this project."
-  ],
-  "f9c559725ab54480": [
-    "This computer is running ",
-    ["count"],
-    " builds, so this starts automatically when one finishes."
-  ],
   "ca40fc0b2ea325b8": "Approval is on hold. Resolve the outstanding review before continuing.",
   "48206698327a38b9": "Waiting for the project owner to approve this build.",
   "2a84586a41d145c7": "Waiting for a project approver to approve this build.",
@@ -27493,6 +27483,16 @@
     ", then rebuild this ticket. Or stop the feature and submit it again."
   ],
   "9ade5ca8c034adcd": "Build failed. Rebuild this ticket.",
+  "9b5131a2cc86e7a6": [
+    "“",
+    ["title"],
+    "” is building in this project. This waits its turn and starts automatically."
+  ],
+  "399292e7ad9d3235": [
+    "This computer is already running ",
+    ["count"],
+    " builds. This waits its turn and starts automatically."
+  ],
   "ef97f2ef7d614864": "Rebuild ticket",
   "9634654c2b2f5c02": "Note for the builder (optional)",
   "4fab293610df0de3": "This rebuilds the ticket and any tickets that depend on it. Charges may apply.",

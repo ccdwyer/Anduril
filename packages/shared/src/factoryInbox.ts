@@ -519,8 +519,8 @@ export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
 export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: Translate) {
   if (!wait) return null;
   if ("building" in wait)
-    return gt`This starts automatically when “${{ title: wait.building }}” finishes building in this project.`;
-  return gt`This computer is running ${{ count: wait.running }} builds, so this starts automatically when one finishes.`;
+    return gt`“${{ title: wait.building }}” is building in this project. This waits its turn and starts automatically.`;
+  return gt`This computer is already running ${{ count: wait.running }} builds. This waits its turn and starts automatically.`;
 }
 
 export function statusText(

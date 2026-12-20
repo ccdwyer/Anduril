@@ -28161,16 +28161,6 @@
   "6c2a9314018d4e77": "Poproś właściciela projektu o przyznanie tego uprawnienia.",
   "c6bada71bd146587": "Tę kompilację musi dostarczyć osoba zatwierdzająca w projekcie.",
   "641abc6d6aaf8e16": "Cofnięto w projekcie",
-  "466a10fa983c9093": [
-    "Kompilacja rozpocznie się automatycznie po zakończeniu kompilacji „",
-    ["title"],
-    "” w tym projekcie."
-  ],
-  "f9c559725ab54480": [
-    "Na tym komputerze trwają ",
-    ["count"],
-    " kompilacje, więc ta rozpocznie się automatycznie po zakończeniu jednej z nich."
-  ],
   "ca40fc0b2ea325b8": "Zatwierdzanie jest wstrzymane. Aby kontynuować, zakończ oczekującą weryfikację.",
   "48206698327a38b9": "Oczekiwanie na zatwierdzenie tej kompilacji przez właściciela projektu.",
   "2a84586a41d145c7": "Oczekiwanie na zatwierdzenie tej kompilacji przez osobę zatwierdzającą w projekcie.",
@@ -29629,6 +29619,16 @@
     ", a następnie ponownie zbuduj to zgłoszenie. Możesz też zatrzymać funkcję i przesłać ją ponownie."
   ],
   "9ade5ca8c034adcd": "Kompilacja nie powiodła się. Skompiluj to zgłoszenie ponownie.",
+  "9b5131a2cc86e7a6": [
+    "W tym projekcie trwa kompilacja „",
+    ["title"],
+    "”. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
+  "399292e7ad9d3235": [
+    "Na tym komputerze trwają już ",
+    ["count"],
+    " kompilacje. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
   "ef97f2ef7d614864": "Ponownie skompiluj zgłoszenie",
   "9634654c2b2f5c02": "Uwaga dla wykonawcy (opcjonalnie)",
   "4fab293610df0de3": "To zgłoszenie i zależne od niego zgłoszenia zostaną ponownie skompilowane. Mogą zostać naliczone opłaty.",

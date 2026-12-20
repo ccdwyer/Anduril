@@ -640,6 +640,9 @@ describe("C2-3 IntakeRpc", () => {
         for (const id of ["other", "third", "fourth"])
           activeProjects.set(ProjectId.make(id), WorkItemId.make(id));
         assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, { running: 3 });
+        activeProjects.delete(ProjectId.make("other"));
+        activeProjects.set(PROJECT_ALPHA, WorkItemId.make("unavailable"));
+        assert.isUndefined((yield* loadBoard).operations?.[0]?.queueWait);
         activeProjects.clear();
         const pending = yield* loadBoard;
         assert.isUndefined(pending.operations?.[0]?.queueWait);

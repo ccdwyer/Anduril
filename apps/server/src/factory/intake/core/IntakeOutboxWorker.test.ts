@@ -89,6 +89,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
         const delta = ProjectId.make("delta");
         const starts: string[] = [];
         const release = yield* Deferred.make<void>();
+        const finishAlpha = yield* Deferred.make<void>();
         const entered = yield* Deferred.make<void>();
         const second = yield* Deferred.make<void>();
         const third = yield* Deferred.make<void>();
@@ -103,7 +104,7 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
                   starts.length === 1 ? entered : starts.length === 2 ? second : third,
                   undefined,
                 );
-                yield* Deferred.await(release);
+                yield* Deferred.await(input.projectId === PROJECT_ALPHA ? finishAlpha : release);
               }
               if (input.projectId === beta)
                 return yield* new WorkflowStarterError({ reason: "cancelled", message: "Stopped" });
@@ -153,21 +154,35 @@ describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
           yield* sql`SELECT status, attempts FROM factory_intake_outbox WHERE created_at_ms=1`,
           [{ status: "claimed", attempts: 1 }],
         );
+        yield* Deferred.succeed(finishAlpha, undefined);
+        assert.strictEqual((yield* Fiber.join(a)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(401)).dispatchedCount, 1);
+        assert.strictEqual((yield* drain(402)).dispatchedCount, 1);
         yield* Deferred.succeed(release, undefined);
         assert.strictEqual((yield* Fiber.join(b)).failedCount, 1);
         assert.strictEqual((yield* Fiber.join(c)).dispatchedCount, 1);
-        assert.strictEqual((yield* Fiber.join(a)).dispatchedCount, 1);
-        assert.strictEqual((yield* drain(401)).dispatchedCount, 1);
         assert.deepStrictEqual(
           starts,
           [
             makeItem("1", 1),
             makeItem("56", 56, beta),
             makeItem("57", 57, gamma),
+            makeItem("58", 58, delta),
             makeItem("2", 2),
           ].map((i) => i.idempotencyKey),
         );
         assert.strictEqual(worker.activeProjects.size, 0);
+        yield* enqueue(gamma, 403);
+        yield* enqueue(beta, 404);
+        const restarted = yield* IntakeOutboxWorker.pipe(Effect.provide(layer));
+        assert.strictEqual(
+          (yield* restarted.drainOnce({ nowMs: 405, limit: 1 })).dispatchedCount,
+          1,
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT project_id FROM factory_intake_outbox WHERE claimed_at_ms=405`,
+          [{ project_id: beta }],
+        );
       }).pipe(Effect.provide(services));
     },
   );

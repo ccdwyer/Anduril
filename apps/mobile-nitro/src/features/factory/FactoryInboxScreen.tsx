@@ -56,11 +56,11 @@ export function requestStatusText(status: RequestStatus, m: MessageResolver): st
     case "queued":
       if (status.wait && "building" in status.wait)
         return m(
-          msg`This starts automatically when “${{ title: status.wait.building }}” finishes building in this project.`,
+          msg`“${{ title: status.wait.building }}” is building in this project. This waits its turn and starts automatically.`,
         );
       if (status.wait)
         return m(
-          msg`This computer is running ${{ count: status.wait.running }} builds, so this starts automatically when one finishes.`,
+          msg`This computer is already running ${{ count: status.wait.running }} builds. This waits its turn and starts automatically.`,
         );
       return m(msg("Queued"));
     case "done":

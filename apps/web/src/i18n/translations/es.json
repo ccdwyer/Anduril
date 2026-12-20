@@ -26515,16 +26515,6 @@
   "6c2a9314018d4e77": "Pide a un propietario del proyecto que te conceda este permiso.",
   "c6bada71bd146587": "Un aprobador del proyecto debe entregar esta compilación.",
   "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
-  "466a10fa983c9093": [
-    "Esta compilación comenzará automáticamente cuando termine la de «",
-    ["title"],
-    "» en este proyecto."
-  ],
-  "f9c559725ab54480": [
-    "Este equipo está ejecutando ",
-    ["count"],
-    " compilaciones, así que esta comenzará automáticamente cuando termine una de ellas."
-  ],
   "ca40fc0b2ea325b8": "La aprobación está en pausa. Completa la revisión pendiente para continuar.",
   "48206698327a38b9": "En espera de que el propietario del proyecto apruebe esta compilación.",
   "2a84586a41d145c7": "En espera de que una persona autorizada del proyecto apruebe esta compilación.",
@@ -27961,6 +27951,16 @@
     " y vuelve a compilar este ticket. También puedes detener la función y volver a enviarla."
   ],
   "9ade5ca8c034adcd": "Error de compilación. Vuelve a compilar este ticket.",
+  "9b5131a2cc86e7a6": [
+    "Se está compilando «",
+    ["title"],
+    "» en este proyecto. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
+  "399292e7ad9d3235": [
+    "Este equipo ya está ejecutando ",
+    ["count"],
+    " compilaciones. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
   "ef97f2ef7d614864": "Volver a compilar el ticket",
   "9634654c2b2f5c02": "Nota para el agente de compilación (opcional)",
   "4fab293610df0de3": "Se volverán a compilar este ticket y los que dependen de él. Puede haber cargos.",

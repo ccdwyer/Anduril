@@ -498,7 +498,8 @@ const make = Effect.gen(function* () {
             ) {
               const title = building.get(op.projectId);
               if (title) op.queueWait = { building: title };
-              else if (active.size === MAX_PARALLEL_BUILDS) op.queueWait = { running: active.size };
+              else if (!active.has(op.projectId) && active.size === MAX_PARALLEL_BUILDS)
+                op.queueWait = { running: active.size };
             }
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);

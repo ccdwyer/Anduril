@@ -1149,6 +1149,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             receipt,
             staleBrief,
           } = yield* outboxGuards(sql, true);
+          let atCapacity = false;
           if (active && fleet) {
             // Count starts still preparing a workspace as well as occupied slots. A placement
             // and its lease use the same slot. LeaseStore rechecks capacity at acquisition.
@@ -1169,7 +1170,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                     WHERE w.work_item_id IN (SELECT value FROM json_each(${encodeJsonValue([...active.values()])}))
                     AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.project_id=w.project_id AND l.request_id=w.request_id))
             `;
-            if (full) return [];
+            atCapacity = !!full;
           }
           const orphaned =
             claimOptions?.orphanedBeforeMs === undefined
@@ -1205,18 +1206,28 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                 WHERE w.work_item_id=factory_intake_outbox.work_item_id
                   AND w.project_id=factory_intake_outbox.project_id AND q.released_at_ms IS NULL)`
             : sql`1`;
+          // A settled orphan can lack a turn ID. Both it and a stale receipt can be
+          // reconciled even when the dead process still occupies every worker slot.
+          const capacity = atCapacity ? sql`(${receipt} OR ${orphaned})` : sql`1`;
+          // Aggregate once per drain selection, never once per waiting request. Claims
+          // survive acknowledgement and failure, so restarting preserves project order.
           const candidates = yield* sql<OutboxDbRow>`
             SELECT
               outbox_id, work_item_id, project_id, idempotency_key, workflow_name,
               workflow_version, payload_json, status, attempts, claimed_at_ms,
               dispatched_run_id, created_at_ms, updated_at_ms
             FROM factory_intake_outbox
+            LEFT JOIN (
+              SELECT project_id AS claimed_project, MAX(claimed_at_ms) AS last_claim
+              FROM factory_intake_outbox WHERE claimed_at_ms IS NOT NULL GROUP BY project_id
+            ) ON claimed_project = factory_intake_outbox.project_id
             WHERE (
               status = 'pending'
               OR (status = 'claimed' AND claimed_at_ms IS NOT NULL
                 AND (claimed_at_ms <= ${reclaimCutoffMs} OR ${orphaned}))
             )
               AND ${freeProject}
+              AND ${capacity}
               AND attempts < ${maxOutboxAttempts}
               AND ${available}
               AND NOT ${staleBrief}
@@ -1224,7 +1235,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               AND NOT ${deferred}
               AND (SELECT action FROM factory_intake_settlements
                 WHERE outbox_id=factory_intake_outbox.outbox_id ORDER BY revision DESC LIMIT 1) IS NOT 'settle'
-            ORDER BY created_at_ms ASC, outbox_id ASC
+            ORDER BY last_claim ASC, created_at_ms ASC, outbox_id ASC
             LIMIT ${limit}
           `;
           if (candidates.length === 0) return [];

@@ -146,10 +146,10 @@ describe("Factory ticket classification", () => {
       pendingApprovals: 0,
     };
     expect(statusText(ticket({ ...pending, queueWait: { building: "Blue sky" } }), gt)).toBe(
-      "This starts automatically when “Blue sky” finishes building in this project.",
+      "“Blue sky” is building in this project. This waits its turn and starts automatically.",
     );
     expect(statusText(ticket({ ...pending, queueWait: { running: 3 } }), gt)).toBe(
-      "This computer is running 3 builds, so this starts automatically when one finishes.",
+      "This computer is already running 3 builds. This waits its turn and starts automatically.",
     );
   });
   it("uses a completed undo from either the fresh receipt or the board, only on the matching run", () => {

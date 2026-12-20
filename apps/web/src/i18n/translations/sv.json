@@ -26275,16 +26275,6 @@
   "6c2a9314018d4e77": "Be en projektägare att ge dig denna behörighet.",
   "c6bada71bd146587": "En projektgodkännare måste leverera det här bygget.",
   "641abc6d6aaf8e16": "Ångrat i ditt projekt",
-  "466a10fa983c9093": [
-    "Det här bygget startar automatiskt när bygget för ”",
-    ["title"],
-    "” är klart i det här projektet."
-  ],
-  "f9c559725ab54480": [
-    "Den här datorn kör redan ",
-    ["count"],
-    " byggen, så det här startar automatiskt när ett av dem är klart."
-  ],
   "ca40fc0b2ea325b8": "Godkännandet är pausat. Slutför den väntande granskningen innan du fortsätter.",
   "48206698327a38b9": "Väntar på att projektägaren ska godkänna bygget.",
   "2a84586a41d145c7": "Väntar på att en godkännare i projektet ska godkänna bygget.",
@@ -27677,6 +27667,16 @@
     " i designverktyget och bygg sedan om ärendet. Du kan också stoppa funktionen och skicka in den igen."
   ],
   "9ade5ca8c034adcd": "Bygget misslyckades. Bygg om ärendet.",
+  "9b5131a2cc86e7a6": [
+    "”",
+    ["title"],
+    "” byggs i det här projektet. Den här begäran startar automatiskt när det är dess tur."
+  ],
+  "399292e7ad9d3235": [
+    "Den här datorn kör redan ",
+    ["count"],
+    " byggen. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "ef97f2ef7d614864": "Bygg om ärendet",
   "9634654c2b2f5c02": "Meddelande till byggaren (valfritt)",
   "4fab293610df0de3": "Det här ärendet och alla ärenden som är beroende av det byggs om. Avgifter kan tillkomma.",
