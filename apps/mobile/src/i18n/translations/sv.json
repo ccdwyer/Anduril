@@ -14692,6 +14692,7 @@
   "216b24e83cc77bef": "Pausad på den här servern",
   "7fda674c9a1e2b1f": "En projektägare eller operatör kan välja Återuppta under Anslutningar → Arbetsnoder → Den här servern. Byggen i kön startar då av sig själva. Du behöver inte skicka in igen.",
   "6a54a7d0c8388dbc": ["Väntar på att ", ["step"], " ska bli klar med ändringarna i samma filer."],
+  "e38f1607583f8d42": "Bygget är igång igen efter avbrottet. Avgifter kan tillkomma.",
   "ee193f262887e88d": "Be projektägaren granska begärans kostnader och budgetgränsen innan du återupptar.",
   "98a57ad0ab1a7f35": "Starten har inte bekräftats. Uppdatera tavlan innan du försöker igen.",
   "b495cf90e046d103": ["Underlaget för ", ["ticket"], " är inaktuellt. Bygg om ärendet."],

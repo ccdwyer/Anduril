@@ -18,6 +18,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import type { FactoryComposerTarget } from "./factoryComposerModel";
 import { FactoryComposerSlot, type FactoryComposerConnection } from "./FactoryComposerSlot";
 import { FactoryStopHolds } from "./FactoryStopHolds";
+import { TicketStop } from "../workspace/FeatureTickets";
 
 const toastAdd = vi.hoisted(() => vi.fn());
 vi.mock(import("../../components/ui/toast"), async (original) => ({
@@ -537,4 +538,34 @@ it("leaves carried-over draft text unaddressed on a viewed child", async () => {
   await userEvent.type(box, "{Enter}");
   expect(sends).toHaveLength(0);
   await expect.element(screen.getByRole("radio", { name: /Viewed builder/ })).toBeInTheDocument();
+});
+
+const ticketConnection = vi.hoisted(() => vi.fn());
+vi.mock(import("./useFactoryComposerConnection"), () => ({
+  useFactoryComposerConnection: ticketConnection,
+}));
+
+it("offers Stop only for the resumed ticket's authorized live attempt", async () => {
+  const stop = vi.fn<FactoryComposerConnection["transport"]["stop"]>(async () => "delivered");
+  const current = connection([ios, web], [], stop);
+  const view = (canStop: boolean, restartAttemptId: FactoryAttemptId) => {
+    ticketConnection.mockReturnValue({ ...current, snapshot: { ...current.snapshot, canStop } });
+    return (
+      <TicketStop
+        environmentId={environmentId}
+        ticket={{ id: "A", title: "Checkout", requestId, state: "building", restartAttemptId }}
+      />
+    );
+  };
+  await using screen = await render(view(false, web.attemptId));
+  expect(screen.getByRole("button").query()).toBeNull();
+  await screen.rerender(view(true, FactoryAttemptId.make("expired")));
+  expect(screen.getByRole("button").query()).toBeNull();
+  await screen.rerender(view(true, web.attemptId));
+  await userEvent.click(screen.getByRole("button", { name: "Stop Checkout" }));
+  expect(ticketConnection).toHaveBeenCalledWith({ environmentId, requestId });
+  expect(stop).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ requestId, stepId: web.stepId }),
+    expect.any(AbortSignal),
+  );
 });

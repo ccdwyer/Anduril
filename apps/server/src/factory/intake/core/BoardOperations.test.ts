@@ -1,6 +1,8 @@
+import { liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import { assert, it } from "@effect/vitest";
 import {
   createIntakeWorkflow,
+  FactoryAttemptId,
   FactoryRequestId,
   FactoryRunId,
   ProjectId,
@@ -1019,5 +1021,57 @@ it.effect("counts feature usage once across rebuilds and delivery in one batch f
       { spendIncludedIn: FactoryRequestId.make("root"), spendUsd: 0.4 },
     );
     assert.strictEqual(queries, single);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+it.effect("only a live continuation of the current feature ticket confirms its missing start", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runFactoryFeatureMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,thread_id TEXT,status TEXT,payload_json TEXT)`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,parent_request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,start_attempted,created_at_ms,updated_at_ms)
+      VALUES ('child','feature','alpha','A',1,0,'first','root','build',${"a".repeat(64)},'[]','{}','planned',1,1,1),
+        ('next','feature','alpha','B',1,1,'second','root','build',${"a".repeat(64)},'["A"]','{}','planned',0,1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('outer','build',1,'child','alpha','pending',1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','first','first','outer','run','running',1,1)`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,input_digest,thread_id,turn_id,created_at_ms,updated_at_ms)
+      VALUES('charge','corr','build','step','run:build','codex','m','dispatched','alpha','first','input','thread','original',1,1)`;
+    yield* sql`INSERT INTO factory_attempts(attempt_id,request_id,run_id,step_id,lease_fence,label,updated_at)
+      VALUES ('attempt','first','continued','step',1,'Builder',1)`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('original','thread','cancelled','{}'),
+      ('continued','thread','running',json_object('restartContinuationOfRunId','original','userMessageId','message:restart-continuation:original'))`;
+    const feature = {
+      id: "feature",
+      generation: 0,
+      notice: null,
+      tickets: [
+        { id: "A", title: "First", requestId: "first", revision: 1, state: "unknown" },
+        { id: "B", title: "Second", requestId: "second", revision: 1, state: "unknown" },
+      ],
+    } as const;
+    const read = liveFeatureProgress(sql, "alpha", "root", feature);
+    const live = yield* read;
+    assert.deepInclude(live.tickets[0], {
+      state: "building",
+      restartAttemptId: FactoryAttemptId.make("attempt"),
+    });
+    assert.deepInclude(live.tickets[1], { state: "waiting", waitingFor: ["A"] });
+    yield* sql`UPDATE factory_feature_children SET revision=2 WHERE ticket_id='A'`;
+    assert.strictEqual((yield* read).tickets[0]?.state, "unknown");
+    yield* sql`UPDATE factory_feature_children SET revision=1 WHERE ticket_id='A'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id='unrelated'`;
+    assert.strictEqual((yield* read).tickets[0]?.state, "unknown");
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id='original'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted' WHERE run_id='continued'`;
+    assert.strictEqual((yield* read).tickets[0]?.state, "unknown");
+    yield* sql`UPDATE factory_attempts SET active=0`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted'`;
+    assert.deepInclude((yield* read).tickets[0], { state: "failed", restartStopped: true });
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
