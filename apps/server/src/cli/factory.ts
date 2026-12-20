@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +25,8 @@ import { Command, Flag } from "effect/cli";
 
 import { generateSetupGrantKeys, signSetupGrantUse } from "../factory/setup/setupGrantProof.ts";
 import { agentShellMarker } from "./agentShell.ts";
-import { projectLocationFlags } from "./config.ts";
+import { resolveBaseDir } from "../os-jank.ts";
+import { baseDirFlag, projectLocationFlags } from "./config.ts";
 import { type DeviceSetupFlags, makeDevicesCommand, presetFieldsText } from "./factoryDevices.ts";
 import { factoryLessonsCommand } from "./factoryLessons.ts";
 import {
@@ -862,9 +864,89 @@ const tryCheck = Command.make("try-check", {
   ),
 );
 
+const backupLocation = Effect.fn("cli.factory.backupLocation")(function* (
+  name: string,
+  base: Option.Option<string>,
+) {
+  yield* refuseAgentShell(name);
+  const home = yield* Config.String("T3CODE_HOME").pipe(Config.option);
+  return yield* resolveBaseDir(Option.getOrUndefined(base) ?? Option.getOrUndefined(home));
+});
+
+const backupCommand = Command.make("backup", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription(
+    "Save a private local backup. Anyone with this file can read your stored secrets.",
+  ),
+  Command.withHandler(({ baseDir }) =>
+    Effect.gen(function* () {
+      const home = yield* backupLocation("backup", baseDir);
+      const { backupHome } = yield* Effect.promise(
+        () => import("../factory/ops/backup/PortableBackup.ts"),
+      );
+      const { file, missingAttachments } = yield* backupHome(home).pipe(
+        Effect.mapError(
+          (error) =>
+            new ThreadUsageError({
+              detail:
+                error._tag === "PortableBackupError"
+                  ? error.message
+                  : error._tag === "BackupBundleError" && error.sha256
+                    ? `Missing or damaged proof file ${error.sha256}. Recover it and try again.`
+                    : "Could not finish the backup. Check the database, chat attachments, proof files and free space.",
+            }),
+        ),
+      );
+      yield* Console.log(
+        `Copy this file to another drive or computer.\n${file}\nAnyone with this file can read your stored secrets. Keep it private.\nGit repositories, provider sign-ins, remote links and chat secrets are excluded.\nYou can restore it, but this version can't start a restored factory yet.`,
+      );
+      if (missingAttachments)
+        yield* Console.log(
+          missingAttachments === 1
+            ? "1 chat attachment was already missing and is not in this backup."
+            : `${missingAttachments} chat attachments were already missing and are not in this backup.`,
+        );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const restoreCommand = Command.make("restore", {
+  file: Flag.String("from"),
+  base: Flag.String("into"),
+}).pipe(
+  Command.withDescription(
+    "Restore a trusted backup into a new or empty home. The server stays offline.",
+  ),
+  Command.withHandler(({ file, base }) =>
+    Effect.gen(function* () {
+      yield* refuseAgentShell("restore");
+      if (!base.trim())
+        return yield* new ThreadUsageError({ detail: "Choose a new or empty home." });
+      const { restoreHome } = yield* Effect.promise(
+        () => import("../factory/ops/backup/PortableBackup.ts"),
+      );
+      const count = yield* restoreHome(file, yield* resolveBaseDir(base)).pipe(
+        Effect.mapError(
+          (error) =>
+            new ThreadUsageError({
+              detail:
+                error._tag === "PortableBackupError"
+                  ? error.message
+                  : "This backup is damaged or incomplete. Choose a trusted, complete backup.",
+            }),
+        ),
+      );
+      yield* Console.log(
+        `Restored project records, requests, decisions, settings, history and ${count} proof files offline. Git repositories and provider sign-ins are missing. Keep your original backup. The server cannot open this home yet. Builds, approvals and deliveries stay off.`,
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const factoryCommand = Command.make("factory").pipe(
   Command.withDescription("Set up Factory projects and verify their code on the running server."),
   Command.withSubcommands([
+    backupCommand,
+    restoreCommand,
     tryCheck,
     setupStatusCommand,
     repositoryCommand,

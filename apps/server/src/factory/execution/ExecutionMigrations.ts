@@ -712,7 +712,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);
 
-const LATEST_EXECUTION_MIGRATION_ID = Math.max(
+export const LATEST_EXECUTION_MIGRATION_ID = Math.max(
   ...Object.keys(FACTORY_EXECUTION_MIGRATIONS).map((key) => Number.parseInt(key, 10)),
 );
 

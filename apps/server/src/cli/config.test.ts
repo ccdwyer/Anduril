@@ -179,6 +179,27 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Effect.result,
     );
 
+  it.effect(
+    "a restored home stays offline across repeated starts without creating server files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const base = yield* fs.makeTempDirectoryScoped();
+        const held = NodePath.join(base, "userdata", "statev2.sqlite");
+        yield* fs.makeDirectory(held, { recursive: true });
+        for (let start = 0; start < 2; start++) {
+          const result = yield* resolveManualWebLaunch(base, NodePath.join(base, "project"));
+          assert(Result.isFailure(result));
+          expect(result.failure).toContain(
+            "This factory was restored from a backup and is on hold",
+          );
+          expect(yield* fs.readDirectory(base)).toEqual(["userdata"]);
+          expect(yield* fs.readDirectory(NodePath.dirname(held))).toEqual(["statev2.sqlite"]);
+          expect(yield* fs.readDirectory(held)).toEqual([]);
+        }
+      }),
+  );
+
   it.effect("refuses a manual web launch while a lock-aware server owns the T3 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

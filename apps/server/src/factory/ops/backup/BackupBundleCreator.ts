@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { copyPrivate, sha256File } from "./BackupFiles.ts";
 import { AuditLogPort } from "../audit/AuditLogPort.ts";
 import { BlobStorageBackendPort } from "../storage/BlobStorageBackendPort.ts";
 
@@ -79,6 +80,8 @@ export interface BackupBundleCreatorOptions {
 
 export interface CreateBackupBundleInput {
   readonly dbPath: string;
+  readonly checkpointsDir?: string;
+  readonly prepareSnapshot?: (file: string) => void;
   readonly bundleDir: string;
   readonly backupId?: BackupId;
   readonly localBlobsDir?: string;
@@ -251,6 +254,17 @@ export const discoverReferencedBlobsAndPins = (
       }
     }
 
+    if (hasTable("factory_checkpoints")) {
+      for (const row of db
+        .prepare("SELECT DISTINCT uncommitted_diff_sha256 FROM factory_checkpoints")
+        .iterate()) {
+        const sha = row.uncommitted_diff_sha256;
+        if (typeof sha !== "string" || !SHA256_RE.test(sha))
+          throw new Error("Invalid checkpoint digest in the database.");
+        if (!blobSources.has(sha)) blobSources.set(sha, "checkpoint");
+      }
+    }
+
     if (hasTable("factory_workflow_published_pointers")) {
       const rows = db
         .prepare(
@@ -367,6 +381,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
         } finally {
           srcDb.close();
         }
+        input.prepareSnapshot?.(dbOutPath);
       },
       catch: (cause) =>
         new BackupBundleError({
@@ -375,15 +390,14 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
         }),
     });
 
-    const dbBytesBuf = yield* Effect.try({
-      try: () => NodeFS.readFileSync(dbOutPath),
+    const { dbBytes, dbSha256 } = yield* Effect.try({
+      try: () => ({ dbBytes: NodeFS.statSync(dbOutPath).size, dbSha256: sha256File(dbOutPath) }),
       catch: (cause) =>
         new BackupBundleError({
           reason: "io_error",
           message: `Failed reading snapshot DB ${dbOutPath}: ${String(cause)}`,
         }),
     });
-    const dbSha256 = sha256Bytes(dbBytesBuf);
 
     // Step 2: Discover all referenced blobs + workflow/template version pins from the consistent snapshot
     const { blobSources, snapshotRelPaths, versionPins } = yield* Effect.try({
@@ -429,52 +443,45 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
           bytes = opt.value;
         }
       }
-      if (bytes === null && localBlobsDir !== undefined) {
-        const localPath = findLocalBlobPath(localBlobsDir, sha);
-        if (localPath !== null) {
-          bytes = NodeFS.readFileSync(localPath);
-        }
-      }
-      if (bytes === null && evidenceDir !== undefined) {
-        const evidencePath = findEvidenceBlobPath(evidenceDir, sha);
-        if (evidencePath !== null) {
-          bytes = NodeFS.readFileSync(evidencePath);
-        }
-      }
-      if (bytes === null && snapshotsDir !== undefined && framePaths !== undefined) {
-        const foundSnap = findSnapshotFramePath(snapshotsDir, sha, resolvedRelPath);
-        if (foundSnap !== null) {
-          bytes = NodeFS.readFileSync(foundSnap.fullPath);
-          resolvedRelPath = foundSnap.relPath;
-        }
-      }
-      if (bytes === null) {
-        return yield* new BackupBundleError({
-          reason: "missing_blob",
-          sha256: sha,
-          message: `Referenced ${source} blob ${sha} is missing during backup creation.`,
-        });
-      }
-      const actualSha = sha256Bytes(bytes);
-      if (actualSha !== sha) {
-        return yield* new BackupBundleError({
-          reason: "blob_hash_mismatch",
-          sha256: sha,
-          message: `Referenced ${source} blob ${sha} failed SHA-256 verification (computed ${actualSha}).`,
-        });
-      }
-      yield* Effect.try({
-        try: () => NodeFS.writeFileSync(NodePath.join(blobsOutDir, sha), bytes!),
-        catch: (cause) =>
+      const out = NodePath.join(blobsOutDir, sha);
+      const archived = yield* Effect.try({
+        try: () => {
+          if (bytes !== null) {
+            NodeFS.writeFileSync(out, bytes, { flag: "wx", mode: 0o600 });
+            return { hash: sha256Bytes(bytes), size: bytes.byteLength };
+          }
+          let path =
+            (localBlobsDir && findLocalBlobPath(localBlobsDir, sha)) ||
+            (evidenceDir && findEvidenceBlobPath(evidenceDir, sha));
+          if (!path && snapshotsDir && framePaths) {
+            const frame = findSnapshotFramePath(snapshotsDir, sha, resolvedRelPath);
+            if (frame) {
+              path = frame.fullPath;
+              resolvedRelPath = frame.relPath;
+            }
+          }
+          if (!path && input.checkpointsDir && source === "checkpoint") {
+            const patch = NodePath.join(input.checkpointsDir, sha + ".patch");
+            if (NodeFS.existsSync(patch)) path = patch;
+          }
+          return path ? { hash: copyPrivate(path, out), size: NodeFS.statSync(out).size } : null;
+        },
+        catch: () =>
           new BackupBundleError({
             reason: "io_error",
-            sha256: sha,
-            message: `Failed writing blob ${sha} into backup bundle: ${String(cause)}`,
+            message: "Could not copy proof. Check free space and permissions.",
           }),
       });
+      if (!archived || archived.hash !== sha) {
+        return yield* new BackupBundleError({
+          reason: archived ? "blob_hash_mismatch" : "missing_blob",
+          sha256: sha,
+          message: `Referenced ${source} blob ${sha} is ${archived ? "damaged" : "missing"} during backup creation.`,
+        });
+      }
       archivedBlobs.push({
         sha256: sha,
-        bytes: bytes.byteLength,
+        bytes: archived.size,
         source,
         ...(resolvedRelPath !== undefined ? { relPath: resolvedRelPath } : {}),
       });
@@ -519,7 +526,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
       createdAtMs,
       dbFile: "db.sqlite",
       dbSha256,
-      dbBytes: dbBytesBuf.byteLength,
+      dbBytes,
       configFile: "config.json",
       configSha256,
       ...(vaultSha256 !== undefined
@@ -536,7 +543,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
       try: () => {
         NodeFS.writeFileSync(configOutPath, configJson, { flag: "wx", mode: 0o600 });
         const tmpManifest = `${manifestPath}.tmp.${process.pid}`;
-        NodeFS.writeFileSync(tmpManifest, manifestJson, "utf8");
+        NodeFS.writeFileSync(tmpManifest, manifestJson, { flag: "wx", mode: 0o600 });
         NodeFS.renameSync(tmpManifest, manifestPath);
       },
       catch: (cause) =>
@@ -584,7 +591,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
           projectId: null,
           category: "restore",
           entityId: backupId,
-          summary: `Created consistent backup bundle ${backupId} (blobs=${archivedBlobs.length}, dbBytes=${dbBytesBuf.byteLength}).`,
+          summary: `Created consistent backup bundle ${backupId} (blobs=${archivedBlobs.length}, dbBytes=${dbBytes}).`,
           payloadSha256: manifestSha256,
           createdAtMs,
         })
