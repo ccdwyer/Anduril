@@ -1,4 +1,4 @@
-import { featureBlocker } from "@t3tools/shared/factoryBoardStatus";
+import { featureGuidance, ticketStatus } from "@t3tools/shared/factoryInbox";
 import { RegistryContext } from "@effect/atom-react";
 import {
   type EnvironmentId,
@@ -15,104 +15,6 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryEvidenceEnvironment } from "../evidence/evidenceRpc";
 import { restartIntakeWorkItem } from "../intake/intakeRpc";
-
-type Translate = ReturnType<typeof useGT>;
-
-function featureGuidance(feature: FactoryFeatureProgress, gt: Translate) {
-  const title = (id: string) => feature.tickets.find((t) => t.id === id)?.title ?? id;
-  const notice = feature.notice;
-  const names = (notice?.tickets ?? []).map(title).join(", ");
-  const ticket = title(notice?.ticket ?? "");
-  const check = notice?.check ?? "";
-  switch (notice?.code) {
-    case "builds_off":
-      return gt`Ask an owner to turn builds on.`;
-    case "paused":
-      return gt`Waiting for dispatch. This server is finishing its current step and starts no new build until it is resumed.`;
-    case "settings":
-      return gt`Ask an owner to review ${{ names }} in Project setup.`;
-    case "check":
-      return gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket }}.`;
-    case "base":
-      return gt`The changes conflict. Rebuild ${{ ticket }}.`;
-    case "conflict": {
-      const shared = [names, ticket].filter(Boolean).join(", ");
-      return (
-        gt`These tickets changed the same files: ${{ names: shared }}. Review them together.` +
-        " " +
-        gt`The changes conflict. Rebuild ${{ ticket }}.`
-      );
-    }
-    case "prerequisites":
-      return check
-        ? gt`The combined change failed “${{ check }}”. Rebuild ${{ ticket: names }}.`
-        : gt`The changes conflict. Rebuild ${{ ticket: names }}.`;
-    case "overlap":
-      return gt`These tickets changed the same files: ${{ names }}. Review them together.`;
-    case "proof":
-      return gt`The evidence for ${{ ticket }} is out of date. Rebuild this ticket.`;
-    case "verification":
-      return gt`The combined build failed verification. Rebuild the affected ticket.`;
-    case "checking":
-      return gt`Checking the combined build.`;
-    case "branch":
-      return gt`The combined build changed. Ask an owner to check the project branch.`;
-    case "repository":
-    case "plan":
-      return gt`Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.`;
-  }
-  return null;
-}
-function ticketStatus(
-  t: FactoryFeatureProgress["tickets"][number],
-  feature: FactoryFeatureProgress,
-  gt: Translate,
-) {
-  const title = (id: string) => feature.tickets.find((t) => t.id === id)?.title ?? id;
-  const step = t.waitingFor?.map(title).join(", ") ?? "";
-
-  switch (t.state) {
-    case "waiting":
-      return gt`Waiting for ${{ step }}`;
-    case "shared":
-      return gt`Waiting for ${{ step }} to finish editing the same files.`;
-    case "verified":
-      return gt`Verified`;
-    case "queued":
-      return gt`Queued`;
-    case "building":
-      return gt`Building`;
-    case "budget":
-      return gt`Ask the project owner to review the request spend and budget limit before resuming.`;
-    case "unknown":
-      return gt`Start unconfirmed. Refresh the board before trying again.`;
-    case "proof":
-      return gt`The evidence for ${{ ticket: t.title }} is out of date. Rebuild this ticket.`;
-    case "failed":
-      if (t.workflowChangedFrom)
-        return gt`The workflow changed after this feature started. In Designer, roll back to version ${{ version: t.workflowChangedFrom }}, then rebuild this ticket. Or stop the feature and submit it again.`;
-      return gt`Build failed. Rebuild this ticket.`;
-  }
-}
-
-export function featureProgress(feature: FactoryFeatureProgress, gt: Translate) {
-  const blocker = featureBlocker(feature);
-  if (blocker && "state" in blocker)
-    return blocker.title + " · " + ticketStatus(blocker, feature, gt);
-  if (blocker) return featureGuidance(feature, gt);
-  const verified = feature.tickets.filter((t) => t.state === "verified").length;
-  return (
-    (feature.notice?.code === "checking"
-      ? gt`Checking the combined build.`
-      : gt`Building tickets`) +
-    " · " +
-    verified +
-    "/" +
-    feature.tickets.length +
-    " " +
-    gt`Verified`
-  );
-}
 
 export function FeatureTickets({
   operation,

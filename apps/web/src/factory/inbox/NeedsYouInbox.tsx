@@ -9,17 +9,23 @@ import type {
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import { PositiveInt } from "@t3tools/contracts";
-import { inboxKind, reconcileLabel, inboxRows, PAGE, type Row } from "@t3tools/shared/factoryInbox";
-import { useGT, useMessages } from "gt-react";
+import {
+  slaLabel,
+  waited,
+  inboxTitle,
+  inboxQueue,
+  inboxRows,
+  PAGE,
+  type Row,
+} from "@t3tools/shared/factoryInbox";
+import { useGT } from "gt-react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
-import { deliveryStop, runProgress } from "../intake/WorkItemQueuePanel";
 import { memberName } from "../org/memberName";
-import { statusText } from "../workspace/OperationsBoard";
 import { requestCost } from "../workspace/operationsModel";
 import { factoryInboxEnvironment } from "./inboxRpc";
 
@@ -40,25 +46,6 @@ const slaVariant = {
   unknown: "outline",
 } as const;
 
-function slaLabel(state: FactorySlaState, gt: Translate) {
-  switch (state) {
-    case "overdue":
-      return gt`Overdue`;
-    case "due_soon":
-      return gt`Due soon`;
-    case "on_track":
-      return gt`On track`;
-    case "unknown":
-      return gt`Unknown`;
-  }
-}
-
-function kindLabel(row: Row, gt: Translate, m: ReturnType<typeof useMessages>) {
-  const kind = row.needsYou.kind;
-  if (kind === "status") return statusText(row, gt);
-  return m(kind === "reconcile" ? reconcileLabel(row.operation) : inboxKind[kind]);
-}
-
 function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
   switch (role) {
     case "project_owner":
@@ -78,16 +65,6 @@ function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
     case undefined:
       return gt`Unassigned`;
   }
-}
-
-function waited(ageMs: number | null, gt: Translate) {
-  if (ageMs === null) return null;
-  const minutes = Math.floor(ageMs / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return gt`${{ days }}d ago`;
-  if (hours > 0) return gt`${{ hours }}h ago`;
-  return minutes > 0 ? gt`${{ minutes }}m ago` : gt`Just now`;
 }
 
 function gateRoleLabel(role: FactoryProjectRole, gt: Translate) {
@@ -147,7 +124,6 @@ export function NeedsYouInbox({
   onOpenChat,
 }: NeedsYouInboxProps) {
   const gt = useGT();
-  const m = useMessages();
   const query = useEnvironmentQuery(
     factoryInboxEnvironment.list({
       environmentId,
@@ -200,11 +176,8 @@ export function NeedsYouInbox({
           {rows.map((row) => {
             const { item, operation: op, needsYou } = row;
             const requestId = op?.requestId ?? item.requestId;
-            const title = kindLabel(row, gt, m);
-            const queue =
-              row.reason === "unknown"
-                ? gt`Status unavailable`
-                : (runProgress(row, gt) ?? deliveryStop(row, gt)?.label);
+            const title = inboxTitle(row, gt);
+            const queue = inboxQueue(row, gt);
             return (
               <li
                 key={item.workItemId}

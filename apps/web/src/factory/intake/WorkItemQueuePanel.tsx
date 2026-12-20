@@ -17,7 +17,19 @@ import { formatFullTimestamp } from "~/timestampFormat";
 import { Button } from "~/components/ui/button";
 import { mobileVerifierFix } from "./MobileVerifierNotice";
 import { type ServerHealth, waitingForDispatch } from "./serverHealth";
-import { featureProgress } from "../workspace/FeatureTickets";
+import {
+  budgetStopLabel,
+  workerPausedStop,
+  deliveryStop,
+  runProgress,
+  needsVerifyAgain,
+} from "@t3tools/shared/factoryInbox";
+export {
+  budgetStopLabel,
+  deliveryStop,
+  runProgress,
+  needsVerifyAgain,
+} from "@t3tools/shared/factoryInbox";
 import { budgetStarterId, projectTickets, type Ticket } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
@@ -120,148 +132,12 @@ export function verifierFix(
   }
 }
 
-export function budgetStopLabel(operation: FactoryWorkItemOperation, gt: Translate) {
-  const scope =
-    operation.budgetHoldScope === "member"
-      ? gt`Member limit`
-      : operation.budgetHoldScope === "project"
-        ? gt`Project budget`
-        : gt`Request cap`;
-  if (operation.budgetHold === "owner_required") return gt`Request owner required`;
-  if (operation.budgetHold === "settlement_pending")
-    return scope + " · " + gt`Budget charge pending`;
-  if (operation.budgetHold === "reserved") return scope + " · " + gt`Budget reserved`;
-  const reason =
-    operation.budgetHold === "max_turns"
-      ? gt`Turn limit reached`
-      : operation.budgetHold === "max_duration_ms"
-        ? gt`Time limit reached`
-        : operation.budgetHold === "max_cost_usd"
-          ? gt`Cost limit reached`
-          : gt`Budget reached`;
-  return scope + " · " + reason;
-}
-
 export function budgetNextStep(operation: FactoryWorkItemOperation, gt: Translate) {
   if (needsReconciliation(operation))
     return gt`Ask a project operator to reconcile the earlier turn. The same run resumes automatically.`;
   if (operation.budgetHold === "owner_required")
     return gt`Ask a project owner to confirm who requested this work before retrying.`;
   return gt`Ask a project owner or operator to raise the limit above recorded usage. The same run resumes automatically.`;
-}
-
-const workerPausedStop = (gt: Translate) => ({
-  label: gt`Paused on this server`,
-  action: gt`A project owner or operator can choose Resume in Connections → Workers → This server. Queued builds then start on their own. You do not need to submit again.`,
-});
-
-export function deliveryStop(ticket: Ticket, gt: Translate) {
-  const correction = ticket.operation?.prCorrections
-    ? gt`One correction has already been published. Resolve the feedback on this build or start a new request for further changes.`
-    : null;
-  switch (ticket.reason) {
-    case "paused": {
-      if (!ticket.operation?.controlHold && ticket.operation?.workerPaused)
-        return workerPausedStop(gt);
-      const label =
-        ticket.operation?.controlHold === "freeze" ? gt`Factory frozen` : gt`New requests paused`;
-      return {
-        label: ticket.operation?.budgetHold
-          ? label + " · " + budgetStopLabel(ticket.operation, gt)
-          : label,
-        action: gt`A global operator resumes Factory for every project on this server. This work then starts on its own. You do not need to submit again.`,
-      };
-    }
-    case "reconcile":
-      if (ticket.operation?.dispatchHold === "review_builds")
-        return {
-          label: gt`Second review on hold`,
-          action: gt`Check the builds switch in Project setup. Factory could not read it.`,
-        };
-      if (ticket.operation?.dispatchHold === "review_started")
-        return {
-          label: gt`Second review on hold`,
-          action: gt`The second review may already have started. Check Run detail and resolve any pending charge before this build continues.`,
-        };
-      if (ticket.operation?.dispatchHold === "second_review")
-        return {
-          label: gt`Second review on hold`,
-          action: gt`Check the pinned Claude model, sign-in and price under Project setup. Changing the reviewer applies only to new requests.`,
-        };
-      return {
-        label:
-          ticket.operation?.dispatchHold === "debit_pending"
-            ? gt`Budget charge pending`
-            : ticket.operation?.dispatchHold === "outcome_unknown"
-              ? gt`Provider result unconfirmed`
-              : gt`Could not resume after review`,
-        action:
-          ticket.operation?.dispatchHold === "outcome_unknown"
-            ? gt`A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate) in Run detail.`
-            : gt`Ask a project operator to check the run and provider receipts before retrying.`,
-      };
-    case "prChanges":
-      return {
-        label: "GitHub · " + gt`Changes requested`,
-        action:
-          correction ??
-          gt`A reviewer requested changes on GitHub, or a review conversation is still open. Once the reviewer approves or dismisses the request and the conversations are resolved, check the pull request again.`,
-      };
-    case "prCiFailed":
-      return {
-        label: "GitHub · " + gt`Checks failed`,
-        action:
-          correction ??
-          gt`A GitHub check failed on this pull request. Fix it or run it again on GitHub, then check the pull request again.`,
-      };
-    case "prConflict":
-      return {
-        label: gt`Resolve conflicts`,
-        action:
-          correction ??
-          gt`Resolve conflicts on this pull request, then verify and approve the new build.`,
-      };
-    case "prClosed":
-      return {
-        label: gt`Closed`,
-        action: gt`Reopen this pull request on GitHub before retrying delivery.`,
-      };
-    case "prBlocked":
-    case "remote":
-      return {
-        label: ticket.reason === "remote" ? gt`Remote state unconfirmed` : gt`Blocked`,
-        action: gt`Confirm the remote branch and pull request state before retrying delivery.`,
-      };
-    case "rollback":
-      // No in-app retry exists for a conflicting revert.
-      if (ticket.operation?.rollback === "conflict_parked")
-        return {
-          label: gt`Rollback` + " · " + gt`Stopped by a conflict`,
-          action: gt`Revert it by hand in a separate pull request and resolve the conflicting files with the branch owner.`,
-        };
-      // The server ends this attempt with its reason, and the revert panel offers a fresh one.
-      if (ticket.operation?.rollback === "failed" && ticket.operation.revertPrNumber == null)
-        return {
-          label: gt`Rollback` + " · " + gt`No pull request opened`,
-          action: gt`Nothing was published. Fix the cause, then choose Review retry in the build review.`,
-        };
-      if (ticket.operation?.rollback === "pr_opened")
-        return {
-          label: gt`Rollback` + " · " + gt`Pull request open`,
-          action: gt`Check again when GitHub review and CI finish.`,
-        };
-      return {
-        label:
-          ticket.operation?.rollback === "remote_unknown_parked"
-            ? gt`Rollback` + " · " + gt`Remote outcome unconfirmed`
-            : ticket.operation?.rollback === "merged"
-              ? gt`Rollback` + " · " + gt`Merge recorded · verification pending`
-              : gt`Rollback needs attention`,
-        action: gt`Have an operator verify the target branch and rollback result before retrying.`,
-      };
-    default:
-      return null;
-  }
 }
 
 // Chat also shows the candidate review. Its checks can finish between queue polls.
@@ -274,74 +150,6 @@ export function chatProgress(
     ? gt`See Review build for the latest check results.`
     : runProgress(ticket, gt, name);
 }
-
-export function runProgress(
-  ticket: Ticket | undefined,
-  gt: Translate,
-  name?: (actorId: string) => string | null | undefined,
-) {
-  switch (ticket?.reason) {
-    case "tickets":
-    case "ticketBlocked":
-      return ticket.operation?.feature ? featureProgress(ticket.operation.feature, gt) : null;
-    case "running":
-      // Step ids are workflow-authored; only the bundled ones have a worded state.
-      switch (ticket.operation?.currentNode) {
-        case "build":
-          return gt`Building`;
-        case "verify":
-          return gt`Verifying build`;
-        case "spec_review":
-          return gt`Reviewing spec`;
-        default:
-          return gt`Workflow running`;
-      }
-    case "checking":
-      return ticket.operation?.verification === "pending"
-        ? gt`Verification queued`
-        : gt`Checking build`;
-    case "verified":
-      return gt`Verified build`;
-    case "answered":
-      return gt`Review submitted`;
-    case "pr":
-      return gt`Pull request open`;
-    case "restored": {
-      if (ticket.operation?.rollbackCheck !== "skipped") return gt`Rollback verified`;
-      const skippedBy = ticket.operation.checkSkippedBy;
-      const owner = skippedBy ? name?.(skippedBy) : null;
-      // An unresolved account id is not a name.
-      return owner && owner !== skippedBy
-        ? gt`Rollback merged with the build check skipped by ${{ owner }}`
-        : gt`Rollback merged with the build check skipped`;
-    }
-    case "reverting":
-      return gt`Rollback in progress`;
-    case "completed":
-      return ticket.operation?.releaseAction === "approve" &&
-        ticket.operation.head &&
-        ticket.operation.verification === "verified" &&
-        ticket.operation.prNumber == null
-        ? ticket.operation.deliveryTarget === "local"
-          ? gt`Approved · not yet added to your project`
-          : ticket.operation.deliveryTarget === "github"
-            ? gt`Approved · not yet merged on GitHub`
-            : gt`Approved`
-        : gt`Workflow completed`;
-    case "merged":
-      return ticket.operation?.deliveryKind === "local" ? gt`Added to your project` : gt`Merged`;
-    case "prPendingReview":
-      return "GitHub · " + gt`Awaiting review`;
-    case "prPendingChecks":
-      return "GitHub · " + gt`Checks pending`;
-    default:
-      return null;
-  }
-}
-
-/** A verified build the review would send back for verifying again, in the review's words. */
-export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
-  operation?.reverify === "proof_lost" || operation?.reverify === "settings_changed";
 
 export function reverifyGuidance(operation: Ticket["operation"] | undefined, gt: Translate) {
   switch (operation?.reverify) {
