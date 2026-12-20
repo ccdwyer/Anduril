@@ -7390,6 +7390,7 @@ it.live(
   240_000,
 );
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- Building the combined change and rechecking it after a ticket revision can exceed 120s on CI.
 it.live(
   "sends a failed combined review back to one ticket and rechecks the new integration",
   ({ task }) =>
@@ -7448,6 +7449,7 @@ it.live(
         ["A", "A", "B", "B", "C"],
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+  240_000,
 );
 
 it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
