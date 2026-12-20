@@ -47,8 +47,9 @@ Routes T3 Code finds for a machine you added through T3 Connect still sign in th
 
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
-- **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
-- **CLI**: Run `anduril serve --tailscale-serve` or `anduril pair --tailscale` (use `--tailscale-serve-port` if 8443 is taken; remove with `tailscale serve --https=8443 --set-path=/ off`).
+- **Browser on the server computer**. In Factory, open **Connections → Workers** and choose **Let other computers connect**. Before the first owner signs in, use the server’s startup link. After that, a server operator manages the address. It stays on across restarts and does not sign anyone in. Once Factory verifies the address, you can add a worker in the same tab. To disconnect workers and people using an address created here, choose **Turn off private address** and confirm. If the address was set up elsewhere, turn it off there.
+- **Desktop**. Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+- **Without a browser**. Run `anduril pair --tailscale` on the running server to create a pairing link. Keep it private. If port 8443 is taken, choose another with `--tailscale-serve-port`. To remove the address that command created, run `tailscale serve --https=8443 --set-path=/ off` with the port you used. To publish only while the server runs, start it with `anduril serve --tailscale-serve` instead.
 
 ### Balance new threads across machines
 

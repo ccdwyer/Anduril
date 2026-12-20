@@ -537,6 +537,7 @@ export const disableTailscaleServeTcp = (servePort: number) =>
   runTailscaleCommand(tailscaleServeOffArgs({ servePort })!, TAILSCALE_SERVE_TIMEOUT);
 
 const TailscaleServeConfigJson = Schema.Struct({
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   TCP: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
   ),
@@ -701,7 +702,7 @@ export const readTailscaleRootPorts = (
       let shadowed = false;
       for (const [key, site] of Object.entries(status.value?.Web ?? {})) {
         const root = site.Handlers?.["/"];
-        if (!root || !key.startsWith(name + ":")) continue;
+        if (!root || !key.startsWith(name + ":") || status.value?.AllowFunnel?.[key]) continue;
         const port = Number(key.slice(name.length + 1));
         if (!Number.isInteger(port) || port < 1 || port > 65535 || key !== name + ":" + port)
           continue;
@@ -713,6 +714,35 @@ export const readTailscaleRootPorts = (
       return matches.sort((a, b) =>
         a === DEFAULT_TAILSCALE_SERVE_PORT ? -1 : b === DEFAULT_TAILSCALE_SERVE_PORT ? 1 : a - b,
       );
+    }),
+  );
+
+// Publication needs a completely unused private port. Removal requires the exact recorded proxy.
+export const inspectPrivateServePort = (name: string, port: number, proxy: string) =>
+  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
+    Effect.map((raw) => {
+      const parsed = decodeTailscaleServeStatusJson(raw);
+      if (Option.isNone(parsed)) return "unknown" as const;
+      const config = parsed.value;
+      const key = name + ":" + port;
+      const web = config?.Web?.[key];
+      const matching = web?.Handlers?.["/"]?.Proxy === proxy;
+      const onPort = (host: string) => host.endsWith(":" + port);
+      for (const site of [config, ...Object.values(config?.Foreground ?? {})]) {
+        if (
+          Object.entries(site?.AllowFunnel ?? {}).some(
+            ([host, enabled]) => enabled && onPort(host),
+          ) ||
+          site?.TCP?.[port]?.TCPForward !== undefined ||
+          Object.keys(site?.Web ?? {}).some(
+            (host) => onPort(host) && (host !== key || site !== config),
+          ) ||
+          (site !== config && site?.TCP?.[port])
+        )
+          return matching ? ("conflict" as const) : ("occupied" as const);
+      }
+      if (matching) return "matching" as const;
+      return web || config?.TCP?.[port] ? ("occupied" as const) : ("free" as const);
     }),
   );
 

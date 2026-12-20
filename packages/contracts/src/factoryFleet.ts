@@ -197,6 +197,15 @@ export const FACTORY_FLEET_WS_METHODS = {
 } as const;
 
 const WorkerAddressProblem = Schema.Literals([
+  "install",
+  "login",
+  "permission",
+  "occupied",
+  "target",
+  "stale",
+  "managed",
+  "denied",
+  "busy",
   "policy",
   "unavailable",
   "disabled",

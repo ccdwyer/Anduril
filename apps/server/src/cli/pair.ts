@@ -34,6 +34,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { acquireServeLock } from "../environment/ServeLock.ts";
 import { publishedTailscaleUrl } from "../environment/DirectEndpoints.ts";
 import { agentShellMarker } from "./agentShell.ts";
 import { listOwners, mintRecovery } from "../factory/roles/OwnerRecovery.ts";
@@ -117,6 +118,8 @@ export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnava
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
+    if (this.cause === "busy")
+      return "Another address setup is in progress. Wait a moment and try again.";
     return "Could not talk to Tailscale. Is tailscaled running? Try `tailscale status`.";
   }
 }
@@ -448,6 +451,9 @@ const awaitEnvironmentDescriptor = Effect.fn(function* (baseUrl: string) {
 
 const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase")(
   function* (input: { readonly target: DiscoveredPairTarget; readonly servePort: number }) {
+    yield* acquireServeLock(input.target.baseDir).pipe(
+      Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+    );
     const notes: Array<string> = [];
     const status = yield* readTailscaleStatus.pipe(
       Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
@@ -530,6 +536,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     }
     return { baseUrl, notes };
   },
+  Effect.scoped,
 );
 
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {

@@ -17,6 +17,7 @@ import type {
   ProjectPrincipal,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -36,6 +37,7 @@ import type {
   RouteCheckInput,
   RouteCheckOutcome,
 } from "./RegisterChecks";
+import { requestAddress } from "./WorkerAddressSetup";
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
 import { isLocalCoordinator } from "./workerCommand";
 import {
@@ -94,6 +96,12 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
       : null,
   );
 
+  const checkAddress = useStableCallback(async () => {
+    const result = await checkFleetWorkerAddress(registry, environmentId, projectId);
+    return result._tag === "Success"
+      ? (result.value.workerAddress ?? ("missing" as const))
+      : ("unavailable" as const);
+  });
   const coordinatorUrl = useEnvironmentHttpBaseUrl(environmentId);
   const local = isLocalCoordinator(coordinatorUrl ? URL.parse(coordinatorUrl) : null);
   const workersQuery = useEnvironmentQuery(
@@ -459,12 +467,8 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           repositoryConfirmed={workersQuery.data?.repositoryConfirmed}
           localWorkerScript={workersQuery.data?.localWorkerScript}
           workerPairCommand={workersQuery.data?.workerPairCommand}
-          onCheckAddress={async () => {
-            const result = await checkFleetWorkerAddress(registry, environmentId, projectId);
-            return result._tag === "Success"
-              ? (result.value.workerAddress ?? "missing")
-              : "unavailable";
-          }}
+          {...(!window.desktopBridge ? { onSetupAddress: requestAddress } : {})}
+          onCheckAddress={checkAddress}
           projectCheckLeases={liveScheduler?.projectCheckLeases}
           repository={project?.workspaceRoot}
           key={drawerKey}
