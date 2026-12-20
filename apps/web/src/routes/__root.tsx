@@ -44,6 +44,7 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { isShellLessPage } from "../components/sidebar/mainAppLocation";
+import { WebBuildNotice } from "../components/WebBuildNotice";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
@@ -180,6 +181,17 @@ function PrimarySessionNotice() {
   const primary = usePrimaryEnvironment();
   useBrowserSignOut(primary?.environmentId ?? null);
   const m = useMessages();
+  if (
+    primary?.connection.phase === "connected" &&
+    primary.entry.target._tag === "PrimaryConnectionTarget"
+  ) {
+    return (
+      <WebBuildNotice
+        primaryUrl={primary.entry.target.httpBaseUrl}
+        serverVersion={primary.serverConfig?.environment.serverVersion}
+      />
+    );
+  }
   if (primary?.connection.revocationReason !== "first_owner_claimed") return null;
   return (
     <div role="alert" className="fixed inset-x-0 top-0 z-50 flex justify-center p-4">

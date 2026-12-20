@@ -9811,6 +9811,7 @@
   "f438fadd0a448d3c": ["Hide Terminal (", ["shortcut"], ")"],
   "e78f574e0e98f656": "Hide Terminal",
   "9b1326a11cfe3308": "No terminal sessions for this thread yet.",
+  "2628e81bd2538f05": [["app"], " was updated. Save unfinished work before refreshing."],
   "f49a87f1d9610d58": "Runs when a worktree thread starts, and when its folder is restored",
   "98afc858aabb8604": "Runs when a thread's worktree is removed",
   "7e8476e7306acabe": "Let this project run its worktree commands?",
