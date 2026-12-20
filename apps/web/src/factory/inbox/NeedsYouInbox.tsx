@@ -272,7 +272,7 @@ export function NeedsYouInbox({
                     {waited(needsYou.sla.ageMs, gt) && (
                       <span>{waited(needsYou.sla.ageMs, gt)}</span>
                     )}
-                    <span>{queue}</span>
+                    {row.reason !== "ticketBlocked" && <span>{queue}</span>}
                     {op?.spendUsd != null && (
                       <span>
                         {gt`Request spend`} {requestCost.format(op.spendUsd)}
@@ -288,13 +288,15 @@ export function NeedsYouInbox({
                   )}
                   {requestId && (
                     <>
-                      <Button
-                        size="compact"
-                        variant="outline"
-                        onClick={() => onInspect(requestId, item.projectId)}
-                      >
-                        {gt`Inspect run`}
-                      </Button>
+                      {(!op?.feature || op.runId) && (
+                        <Button
+                          size="compact"
+                          variant="outline"
+                          onClick={() => onInspect(requestId, item.projectId)}
+                        >
+                          {gt`Inspect run`}
+                        </Button>
+                      )}
                       <Button size="compact" onClick={() => onOpenChat(requestId, item.projectId)}>
                         {gt`Open chat`}
                       </Button>
