@@ -14687,6 +14687,7 @@
   "8c65b85d82edd66a": "Salvo. Pare o servidor e inicie-o novamente como antes. Depois atualize esta página.",
   "0f98bb1e034a2213": "As verificações web estão ativas neste servidor. Desativá-las coloca em espera as compilações que dependem delas.",
   "940e5634b17de032": "Verifique as compilações web em um navegador antes da aprovação. Isso vale para todos os projetos e não autoriza gastos.",
+  "051f79b081ad5882": "Permita que os agentes implementem mudanças neste servidor e verifiquem páginas em um navegador antes da sua aprovação. Isso vale para todos os projetos e não autoriza gastos.",
   "9cc5c4d8b72880b0": "O serviço será reiniciado agora. Os turnos de agentes em andamento serão interrompidos.",
   "23e7cdb37886f269": "Você precisará reiniciar o servidor. Os turnos de agentes em andamento serão interrompidos.",
   "05e3c03532ba9cbb": "Desativar verificações web",

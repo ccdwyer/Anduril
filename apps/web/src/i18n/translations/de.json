@@ -14740,6 +14740,7 @@
   "8c65b85d82edd66a": "Gespeichert. Stoppe den Server und starte ihn wie zuvor. Lade dann diese Seite neu.",
   "0f98bb1e034a2213": "Webprüfungen sind auf diesem Server aktiv. Wenn du sie ausschaltest, warten Builds, die sie benötigen.",
   "940e5634b17de032": "Prüfe Web-Builds vor der Freigabe im Browser. Das gilt für alle Projekte und gibt keine Ausgaben frei.",
+  "051f79b081ad5882": "Lass Agenten auf diesem Server Änderungen entwickeln und Webseiten im Browser prüfen, bevor du sie freigibst. Das gilt für alle Projekte und gibt keine Ausgaben frei.",
   "9cc5c4d8b72880b0": "Der Dienst startet jetzt neu. Laufende Agentenaufgaben werden beendet.",
   "23e7cdb37886f269": "Du musst den Server neu starten. Laufende Agentenaufgaben werden beendet.",
   "05e3c03532ba9cbb": "Webprüfungen ausschalten",

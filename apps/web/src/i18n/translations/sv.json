@@ -14521,6 +14521,7 @@
   "8c65b85d82edd66a": "Sparat. Stoppa servern och starta den som förut. Uppdatera sedan sidan.",
   "0f98bb1e034a2213": "Webbkontroller är på för servern. Om du stänger av dem får byggen som kräver dem vänta.",
   "940e5634b17de032": "Kontrollera webbbyggen i en webbläsare före godkännande. Det gäller alla projekt och tillåter inga utgifter.",
+  "051f79b081ad5882": "Låt agenter bygga ändringar på den här servern och kontrollera webbsidor i en webbläsare innan du godkänner ändringarna. Det gäller alla projekt och tillåter inga utgifter.",
   "9cc5c4d8b72880b0": "Tjänsten startas om nu. Pågående agentturer stoppas.",
   "23e7cdb37886f269": "Du behöver starta om servern. Pågående agentturer stoppas.",
   "05e3c03532ba9cbb": "Stäng av webbkontroller",

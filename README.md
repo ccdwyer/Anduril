@@ -2,7 +2,7 @@
 
 Anduril is a software factory for shipping code with coding agents. It is this repository's product name. The workspace is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (`@t3tools/monorepo`): a local server that drives the agent CLIs already signed in on the machine, and web, desktop, and mobile clients that talk to that server.
 
-The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. Standalone servers can opt in with `anduril up --web-checks` for the background service, `anduril serve --web-checks` for a terminal session, or `ANDURIL_FACTORY=1` for custom setups.
+The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. On a standalone server, choose **Turn on building and web checks** on the welcome page or in **Computer setup**. See [Web checks](docs/user/cli.md#web-checks) for terminal alternatives and administrator settings.
 
 [Get started with Anduril](docs/user/install.md) by opening a team invitation or building from source. There are no downloadable releases yet. The command is `anduril`. The workspace still uses the internal package name `t3` and the `@t3tools` library scope.
 
@@ -359,9 +359,9 @@ vp run dev --share
 
 `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Root `npm run dev` calls the same dev runner.
 
-For a first web project, run `anduril up --web-checks` on the server computer to save the choice for the background service. A restart stops running agent turns. For a server you run in a terminal, use `anduril serve --web-checks` instead and keep that terminal open. From a source checkout, run `vp run --filter t3 build` first, then `node apps/server/dist/bin.mjs serve --web-checks`.
+For a first web project, open the server’s pairing link and choose **Turn on building and web checks**. If you chose a folder first, the same button is in **Computer setup**. A background service restarts automatically. For a terminal server, stop it, start it with the same command and refresh the page. Restarting stops running agent turns. Installing a browser and authorizing paid work are separate decisions.
 
-The option starts Factory and allows browser checks. It leaves browser installation and spending decisions to you. Existing server settings take precedence. See [terminal setup](docs/factory/setup-from-terminal.md) for details.
+From a terminal, you can instead use `anduril up --web-checks` for the background service or `anduril serve --web-checks` for one session. After you use the button, `anduril up --no-web-checks` leaves building on. To disable Factory completely, set `T3CODE_FACTORY=0` in the service’s `service.env` or `ANDURIL_FACTORY=0` in the terminal environment, then restart. See [terminal setup](docs/factory/setup-from-terminal.md).
 
 Choose **Set up a team project → Choose folder** and select a trusted Git project with a saved commit. A project with a root `build.mjs` that writes the site to `dist` works without a package manager. Finish **Computer setup**, claim ownership and follow **Project setup** on the Board. Publish the recommended workflow, choose a model and switch on builds only when you are ready to pay for agent work. A local Git remote works for review without publishing.
 

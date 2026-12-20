@@ -14696,6 +14696,7 @@
   "8c65b85d82edd66a": "Enregistré. Arrêtez le serveur et relancez-le comme avant. Actualisez ensuite cette page.",
   "0f98bb1e034a2213": "Les vérifications web sont actives sur ce serveur. Les désactiver met en attente les builds qui en dépendent.",
   "940e5634b17de032": "Vérifiez les builds web dans un navigateur avant validation. Ce réglage concerne tous les projets et n’autorise aucune dépense.",
+  "051f79b081ad5882": "Autorisez les agents à réaliser des modifications sur ce serveur et à vérifier les pages dans un navigateur avant votre approbation. Ce réglage concerne tous les projets et n’autorise aucune dépense.",
   "9cc5c4d8b72880b0": "Le service va redémarrer maintenant. Les tours d’agent en cours seront interrompus.",
   "23e7cdb37886f269": "Vous devrez redémarrer le serveur. Les tours d’agent en cours seront interrompus.",
   "05e3c03532ba9cbb": "Désactiver les vérifications web",

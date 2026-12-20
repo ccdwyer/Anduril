@@ -6,6 +6,8 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -483,6 +485,25 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
     expect(yield* fs.readFileString(serviceFile)).toBe(before + "T3CODE_SERVICE_BUILDING=true\n");
     expect(yield* terminal.read).toBe("building");
     expect(restarts).toBe(3);
+
+    // Shutdown interrupts the request before the manager reports that it queued the restart.
+    let handedOff = false;
+    const interrupted = yield* webChecksSetup(config, true, false, true).pipe(
+      Effect.provideService(BootService.BootService, {
+        ...service,
+        restart: Effect.gen(function* () {
+          const request = yield* Effect.fiber;
+          request.interruptUnsafe();
+          yield* Effect.yieldNow;
+          handedOff = true;
+          return "queued" as const;
+        }),
+      }),
+    );
+    const request = yield* interrupted.save(true).pipe(Effect.forkChild);
+    expect(Exit.hasInterrupts(yield* Fiber.await(request))).toBe(true);
+    expect(yield* interrupted.read).toBe(true);
+    expect(handedOff).toBe(true);
   }).pipe(
     Effect.provide(
       Layer.merge(

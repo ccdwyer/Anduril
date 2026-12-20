@@ -18,11 +18,18 @@ The `anduril` command runs and manages Anduril servers, background services, rem
 
 ## Web checks
 
-On the server computer, run `anduril up --web-checks` to start Factory with web checks in the background. This keeps your existing network access choices. On a new installation it leaves remote access off. If you use a custom home, add the same `--base-dir` as before.
+Choose **Turn on building and web checks** on the welcome page or in **Computer setup**. If building is already on, choose **Turn on web checks**. The choice applies to all projects on this server. It does not install a browser, enable phone checks or authorize paid builds.
 
-The service saves the choice in `service.env` in that home across restarts, reboots and upgrades. Running `anduril up` without either web flag keeps the choice. Use `anduril up --no-web-checks` to turn off the service’s opt-in. Explicit server environment settings still take precedence. A needed restart stops running agent turns. The command asks before restarting in a terminal unless you pass `--yes`. Without a terminal it restarts without asking.
+Wait for running agent turns to finish before changing the setting. The background service restarts automatically. For a terminal server, stop it and start it again with the same command, then refresh the page.
 
-For a server running in a terminal, stop it and use `anduril serve --web-checks` instead. This applies to that run only. Neither command installs a browser, enables phone checks or authorizes paid builds. Use **Computer setup** to install the browser if needed.
+You can also use the command line.
+
+- `anduril serve --web-checks` enables building and web checks for this run only.
+- `anduril up --web-checks` saves the service choice in `service.env` across restarts and upgrades. It keeps your existing network access choices and leaves remote access off on a new installation. Include the same `--base-dir` if you use a custom home. The command asks before restarting in a terminal unless you pass `--yes`. Without a terminal it restarts without asking.
+
+**Turn off web checks** holds builds that need them. After you use the button, `anduril up --no-web-checks` also leaves building on. Running `anduril up` without either web flag preserves the saved choice.
+
+Administrator settings take precedence. To turn off Factory completely, set `T3CODE_FACTORY=0` in [service.env](./background-service.md#configure-the-service-environment) and run `anduril service restart`. For a terminal server, set `ANDURIL_FACTORY=0` in its environment before starting it again.
 
 ## Phone checks
 

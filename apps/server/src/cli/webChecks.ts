@@ -44,11 +44,10 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
     });
     const write = (value: string) =>
       writeFileStringAtomically({ filePath: current.path, contents: value });
-    yield* write(contents);
-    yield* Effect.flatMap(BootService, (service) => service.restart).pipe(
+    const restart = Effect.flatMap(BootService, (service) => service.restart).pipe(
       Effect.provide(CliService.layer(config)),
       Effect.flatMap((outcome) => (outcome === "skipped" ? Effect.fail("restart") : Effect.void)),
-      Effect.onError(() =>
+      Effect.tapError(() =>
         CliService.readServiceEnv(config.baseDir).pipe(
           Effect.flatMap((latest) =>
             latest.contents === contents ? write(current.contents) : Effect.void,
@@ -57,6 +56,8 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
         ),
       ),
     );
+    // The manager can stop this request before its restart command returns.
+    yield* write(contents).pipe(Effect.andThen(restart), Effect.uninterruptible);
   });
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof save>>>();
   return {

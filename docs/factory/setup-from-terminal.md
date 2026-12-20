@@ -10,13 +10,11 @@ The commands recognize an agent's shell by the variables agent tools set in it: 
 
 ## 1. Start the server with Factory on
 
-For the background service, run `anduril up --web-checks` on the server computer. A restart stops running agent turns. The choice survives upgrades and restarts. Use `anduril up --no-web-checks` to turn it off. If the service uses a custom home, include its `--base-dir` on every command.
+On a running server, choose **Turn on building and web checks** on the welcome page or in **Computer setup**. Wait for active agent turns to finish first. The background service restarts automatically. If you run the server in a terminal, stop it and start it again with the same command, then refresh the page.
 
-To keep the server running in a terminal instead, use this command from a release install.
+To do this entirely from a terminal, use `anduril up --web-checks` to save the choice for the background service or `anduril serve --web-checks` for a single foreground session. If the service uses a custom home, include its `--base-dir` on every command.
 
-```sh
-anduril serve --web-checks
-```
+After you use the button, `anduril up --no-web-checks` leaves building on. To disable Factory completely, set `T3CODE_FACTORY=0` in [service.env](../user/background-service.md#configure-the-service-environment) and run `anduril service restart`. For a terminal server, set `ANDURIL_FACTORY=0` in its environment and restart it.
 
 From a checkout of the Anduril repository, install dependencies and build the web UI once, then start the server from source:
 

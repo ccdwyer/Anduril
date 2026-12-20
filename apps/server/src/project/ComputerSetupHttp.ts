@@ -60,6 +60,51 @@ export const computerCheckTargets = Effect.fn("ComputerSetup.targets")(function*
   return { web, disabledBy, choice };
 });
 
+export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
+  cmd: Exclude<ComputerSetupCommand, { action: "install-git" }>,
+  session: ProjectRoleSession,
+  server: Pick<ServerConfig["Service"], "mode" | "webChecksSetup"> | undefined,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+) {
+  const setup = server?.webChecksSetup;
+  const canManage =
+    setup &&
+    session.scopes.includes(AuthOrchestrationReadScope) &&
+    session.scopes.includes(AuthOrchestrationOperateScope) &&
+    session.scopes.includes(AuthFilesystemWriteScope) &&
+    session.scopes.includes(AuthTerminalOperateScope) &&
+    ((session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+      (yield* readOwnerTable()) !== "owned") ||
+      Option.getOrUndefined(
+        yield* resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none())),
+      )?.globalOperator === true);
+  if (cmd.action === "web-checks") {
+    if (!setup || !canManage) return { error: "denied" } as const;
+    if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
+    yield* setup.save(cmd.enabled);
+  }
+  const control =
+    setup && canManage
+      ? {
+          webChecks: {
+            managed: setup.managed,
+            enabled: setup.enabled,
+            building: setup.building,
+            saved: yield* setup.read,
+          },
+        }
+      : {};
+  if (cmd.projectId === undefined) {
+    const disabled = server?.mode === "web" && !setup ? yield* webVerifierDisabledBy : undefined;
+    return {
+      ...control,
+      ...(disabled ? { webVerifierDisabledBy: disabled } : {}),
+      tools: yield* checkComputerTools(),
+    };
+  }
+  return control;
+});
+
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -77,40 +122,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
     }
-    const setup = server?.webChecksSetup;
-    const canManage =
-      setup &&
-      session.scopes.includes(AuthOrchestrationReadScope) &&
-      session.scopes.includes(AuthOrchestrationOperateScope) &&
-      session.scopes.includes(AuthFilesystemWriteScope) &&
-      session.scopes.includes(AuthTerminalOperateScope) &&
-      ((session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
-        (yield* readOwnerTable()) !== "owned") ||
-        Option.getOrUndefined(yield* roles.resolveActor(session))?.globalOperator === true);
-    if (cmd.action === "web-checks") {
-      if (!setup || !canManage) return { error: "denied" } as const;
-      if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
-      yield* setup.save(cmd.enabled);
-    }
-    const control =
-      setup && canManage
-        ? {
-            webChecks: {
-              managed: setup.managed,
-              enabled: setup.enabled,
-              building: setup.building,
-              saved: yield* setup.read,
-            },
-          }
-        : {};
-    if (cmd.projectId === undefined) {
-      const disabled = server?.mode === "web" && !setup ? yield* webVerifierDisabledBy : undefined;
-      return {
-        ...control,
-        ...(disabled ? { webVerifierDisabledBy: disabled } : {}),
-        tools: yield* checkComputerTools(),
-      };
-    }
+    const control = yield* checkServerSetup(cmd, session, server, roles.resolveActor);
+    if ("error" in control || cmd.projectId === undefined) return control;
     const found = yield* projects.getById(cmd.projectId);
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;

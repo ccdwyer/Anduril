@@ -75,15 +75,18 @@ Look for `Bundled web app into dist/client` and a successful build. If it fails,
 ### Start and open Anduril
 
 ```sh
-node apps/server/dist/bin.mjs serve --web-checks
+node apps/server/dist/bin.mjs serve
 ```
 
-This starts the server and enables checks that run project code on this computer. Only add projects you trust.
+Building and checking changes runs project code on this computer. Only add projects you trust.
 
 1. Wait for **Anduril server is ready**. Keep this terminal open.
 2. Open the **Pairing URL** yourself in a browser on this computer. **Keep the link, token and QR code private.** The link works once and expires in a few minutes. To invite a teammate, use **Invite a teammate** on the Board.
-3. If the link expired, leave the server running. Open a second terminal in the same Anduril folder. For the first owner, run `node apps/server/dist/bin.mjs pair --first-owner`. To connect another browser, run `node apps/server/dist/bin.mjs pair`. Open the new pairing URL. If you lost the browser you used as owner, [recover your existing owner access](../factory/team-setup.md#recover-owner-access-after-losing-a-browser) instead.
-4. Choose **Set up a team project → Choose folder** and follow the steps on the Board. See [team setup](../factory/team-setup.md) for help.
+3. If the link expired, use the latest link in the terminal. If the terminal has no fresh link, stop the server with **Ctrl+C** and run the same command again to get a new startup link. To connect another browser later, run `node apps/server/dist/bin.mjs pair` in a second terminal. If you lost your owner session, [recover your existing owner access](../factory/team-setup.md#recover-owner-access-after-losing-a-browser) instead.
+4. Choose **Turn on building and web checks**. Wait for any running agent turns to finish, press **Ctrl+C** in the server terminal, run the same start command again and refresh the page. This does not authorize spending.
+5. Choose **Set up a team project → Choose folder** and follow the steps on the Board. If you chose a folder first, you can turn on building in **Computer setup**. See [team setup](../factory/team-setup.md) for help.
+
+To enable building and web checks for one run from the terminal, use `node apps/server/dist/bin.mjs serve --web-checks`. To disable Factory completely, set `ANDURIL_FACTORY=0` in the terminal environment before starting the server. On a packaged background service, `anduril up --no-web-checks` leaves building on after you use the button. See [Web checks](./cli.md#web-checks) to disable Factory for the service.
 
 When Anduril shows a command starting with `anduril`, replace that word with `node apps/server/dist/bin.mjs` in this folder. Keep the rest of the command unchanged.
 
@@ -133,7 +136,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 If a working CLI times out during Anduril's readiness check, increase its probe deadline (in milliseconds) in the terminal that starts the server and restart it. For example, on macOS or Linux run the following command.
 
 ```bash
-ANDURIL_CODEX_PROBE_TIMEOUT_MS=60000 ANDURIL_CLAUDE_PROBE_TIMEOUT_MS=60000 node apps/server/dist/bin.mjs serve --web-checks
+ANDURIL_CODEX_PROBE_TIMEOUT_MS=60000 ANDURIL_CLAUDE_PROBE_TIMEOUT_MS=60000 node apps/server/dist/bin.mjs serve
 ```
 
 | Provider     | Environment variable                    |

@@ -187,7 +187,9 @@ function WebChecksSwitch({
             : gt`Saved. Stop the server and start it again the way you did before. Then refresh this page.`
           : checks.enabled
             ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
-            : gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`}
+            : checks.building
+              ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
+              : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
       </p>
       {!pending && (
         <>

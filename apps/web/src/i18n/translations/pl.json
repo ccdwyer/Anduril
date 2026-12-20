@@ -15747,6 +15747,7 @@
   "8c65b85d82edd66a": "Zapisano. Zatrzymaj serwer i uruchom go tak jak poprzednio. Następnie odśwież tę stronę.",
   "0f98bb1e034a2213": "Testy internetowe są włączone na tym serwerze. Wyłączenie ich wstrzyma kompilacje, które ich wymagają.",
   "940e5634b17de032": "Sprawdzaj kompilacje w przeglądarce przed zatwierdzeniem. Dotyczy wszystkich projektów i nie zezwala na wydatki.",
+  "051f79b081ad5882": "Pozwól agentom wprowadzać zmiany na tym serwerze i sprawdzać strony w przeglądarce przed zatwierdzeniem. Dotyczy to wszystkich projektów i nie zezwala na wydatki.",
   "9cc5c4d8b72880b0": "Usługa uruchomi się ponownie. Trwające tury agentów zostaną przerwane.",
   "23e7cdb37886f269": "Musisz ponownie uruchomić serwer. Trwające tury agentów zostaną przerwane.",
   "05e3c03532ba9cbb": "Wyłącz testy internetowe",

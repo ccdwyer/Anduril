@@ -87,6 +87,7 @@ export function Checklist({
     project.repository === "ready" &&
     agentsCurrent &&
     checkedAgents === signedIn &&
+    info.webChecks?.building !== false &&
     info.webChecks?.saved === info.webChecks?.enabled &&
     !info.webChecksOptIn &&
     !info.webVerifierDisabledBy &&

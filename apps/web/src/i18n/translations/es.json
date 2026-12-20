@@ -14653,6 +14653,7 @@
   "8c65b85d82edd66a": "Guardado. Detén el servidor y vuelve a iniciarlo como antes. Luego actualiza esta página.",
   "0f98bb1e034a2213": "Las comprobaciones web están activadas en este servidor. Si las desactivas, las compilaciones que las necesitan quedarán en espera.",
   "940e5634b17de032": "Comprueba las compilaciones web en un navegador antes de aprobarlas. Esto se aplica a todos los proyectos y no autoriza gastos.",
+  "051f79b081ad5882": "Permite que los agentes implementen cambios en este servidor y comprueben las páginas en un navegador antes de que los apruebes. Esto se aplica a todos los proyectos y no autoriza gastos.",
   "9cc5c4d8b72880b0": "El servicio se reiniciará ahora. Los turnos de agentes en curso se detendrán.",
   "23e7cdb37886f269": "Tendrás que reiniciar el servidor. Los turnos de agentes en curso se detendrán.",
   "05e3c03532ba9cbb": "Desactivar comprobaciones web",

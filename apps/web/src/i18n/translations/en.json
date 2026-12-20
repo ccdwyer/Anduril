@@ -14368,6 +14368,7 @@
   "8c65b85d82edd66a": "Saved. Stop the server and start it again the way you did before. Then refresh this page.",
   "0f98bb1e034a2213": "Web checks are on for this server. Turning them off holds builds that need them.",
   "940e5634b17de032": "Check web builds in a browser before approval. This applies to all projects and does not authorize spending.",
+  "051f79b081ad5882": "Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.",
   "9cc5c4d8b72880b0": "The service will restart now. Running agent turns will stop.",
   "23e7cdb37886f269": "You’ll need to restart the server. Running agent turns will stop.",
   "05e3c03532ba9cbb": "Turn off web checks",
