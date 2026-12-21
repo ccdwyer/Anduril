@@ -411,25 +411,15 @@ export function useRecommendedWorkflow(
 
 /** One action from project setup: dry-run the recommended workflow and publish it if it passes. */
 export function PublishRecommendedWorkflow({
-  environmentId,
-  projectId,
-  actorId,
+  workflow: { publish: run, busy, error, pending },
   onPublished,
   onFailed,
 }: {
-  environmentId: EnvironmentId;
-  projectId: ProjectId;
-  actorId: string;
+  workflow: ReturnType<typeof useRecommendedWorkflow>;
   onPublished: () => void;
   onFailed?: () => void;
 }) {
   const gt = useGT();
-  const {
-    publish: run,
-    busy,
-    error,
-    pending,
-  } = useRecommendedWorkflow(environmentId, projectId, actorId);
   const publish = async () => {
     if (await run()) onPublished();
     else onFailed?.();

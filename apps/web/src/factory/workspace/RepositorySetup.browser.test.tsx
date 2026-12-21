@@ -26,15 +26,6 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn(),
   publish: vi.fn(),
 }));
-vi.mock(import("../authoring/IntakeStarter"), async (original) => ({
-  ...(await original()),
-  useRecommendedWorkflow: () => ({
-    publish: state.publish,
-    busy: false,
-    error: undefined,
-    pending: false,
-  }),
-}));
 vi.mock(import("./connectionRpc"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const yes = Atom.make(true);
@@ -465,7 +456,12 @@ it("confirms the repository and web verification in one action when a build comm
 it("publishes the recommended workflow with the repository and browser check in one action", async () => {
   prepare();
   await using screen = await render(
-    <RepositorySetup {...props} simplified publishWorkflow webBuildCommand="node build.mjs" />,
+    <RepositorySetup
+      {...props}
+      simplified
+      publishWorkflow={state.publish}
+      webBuildCommand="node build.mjs"
+    />,
   );
   await expect
     .element(
@@ -487,7 +483,12 @@ it("publishes the recommended workflow with the repository and browser check in 
 it("keeps choosing the repository without web verification", async () => {
   prepare();
   await using screen = await render(
-    <RepositorySetup {...props} simplified publishWorkflow webBuildCommand="node build.mjs" />,
+    <RepositorySetup
+      {...props}
+      simplified
+      publishWorkflow={state.publish}
+      webBuildCommand="node build.mjs"
+    />,
   );
   expect(screen.getByRole("textbox", { name: "Base branch" }).query()).toBeNull();
   await userEvent.click(screen.getByText("Advanced", { exact: true }));
@@ -513,7 +514,7 @@ it("says when the repository saved but web verification did not", async () => {
     ),
   );
   await using screen = await render(
-    <RepositorySetup {...props} webBuildCommand="node build.mjs" />,
+    <RepositorySetup {...props} publishWorkflow={state.publish} webBuildCommand="node build.mjs" />,
   );
   await userEvent.click(
     screen.getByRole("button", {
@@ -525,4 +526,5 @@ it("says when the repository saved but web verification did not", async () => {
     .toHaveTextContent(
       "Repository saved. The browser check is not on yet. Turn it on under Browser check.",
     );
+  expect(state.publish).not.toHaveBeenCalled();
 });

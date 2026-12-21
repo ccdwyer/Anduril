@@ -39,7 +39,7 @@ import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/quer
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useEnvironmentProviders } from "../../state/environments";
 import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
-import { PublishRecommendedWorkflow } from "../authoring/IntakeStarter";
+import { PublishRecommendedWorkflow, useRecommendedWorkflow } from "../authoring/IntakeStarter";
 import { factoryRolesEnvironment, setFactoryProjectRole } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
@@ -553,6 +553,13 @@ function ProjectSetup({
     owner && !canSaveConnection && !verifierUnavailable && setup.webBuild !== "configured";
   const globalOperator = principal?.actorId === setup.actorId && principal.globalOperator;
   const author = globalOperator || isWorkflowAuthoringAdmin(roles);
+  // Shared by the repository and workflow steps: guided setup hides the first once it is saved.
+  const recommended = useRecommendedWorkflow(
+    environmentId,
+    setup.projectId,
+    setup.actorId,
+    author && setup.workflowVersion === null,
+  );
   const pendingOwnership = !projectOwner && roster.canBecomeOwner;
   const confirmFirst = gt`Confirm ownership first.`;
   const assignOwner = projectOwner ? undefined : gt`Assign a project owner first.`;
@@ -831,7 +838,10 @@ function ProjectSetup({
               author &&
               setup.workflowVersion === null &&
               otherChecksReady &&
+              !recommended.pending &&
               (!checks.web || webReady || !!offeredWebBuild)
+                ? recommended.publish
+                : undefined
             }
           />
         </>
@@ -1012,9 +1022,7 @@ function ProjectSetup({
           )}
           {author && workflowChecks && setup.workflowVersion === null && (
             <PublishRecommendedWorkflow
-              environmentId={environmentId}
-              projectId={setup.projectId}
-              actorId={setup.actorId}
+              workflow={recommended}
               onPublished={() => refresh(true)}
               onFailed={() => refresh(false)}
             />

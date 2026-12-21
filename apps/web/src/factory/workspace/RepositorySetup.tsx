@@ -27,7 +27,6 @@ import { useVcsInitAction } from "../../state/sourceControlActions";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { ProjectChecks } from "./ProjectCheckSettings";
 import { webPreset } from "./WebVerifierRepair";
-import { useRecommendedWorkflow } from "../authoring/IntakeStarter";
 
 interface Props {
   environmentId: EnvironmentId;
@@ -39,8 +38,8 @@ interface Props {
   refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
-  /** Publish the recommended workflow right after the repository is confirmed. */
-  publishWorkflow?: boolean | undefined;
+  /** Publishes the recommended workflow right after the repository is confirmed. The caller shows its error. */
+  publishWorkflow?: (() => Promise<unknown>) | undefined;
 }
 
 const isPluginError = Schema.is(FactoryPluginError);
@@ -108,7 +107,6 @@ function OwnerSetup({
   requiredChecks,
   environmentId,
   projectId,
-  actorId,
   refresh,
   webBuildCommand,
   simplified,
@@ -193,9 +191,7 @@ function OwnerSetup({
         disabled={query.isPending}
         webBuildCommand={webBuildCommand}
         simplified={!!simplified}
-        projectId={projectId}
-        actorId={actorId}
-        publishWorkflow={!!publishWorkflow}
+        publishWorkflow={publishWorkflow}
       />
       {!requiredChecks && query.data?.projectScripts && !query.error && (
         <ProjectChecks
@@ -278,8 +274,6 @@ function RepositoryForm({
   disabled,
   webBuildCommand,
   simplified,
-  projectId,
-  actorId,
   publishWorkflow,
 }: {
   environmentId: EnvironmentId;
@@ -290,13 +284,10 @@ function RepositoryForm({
   disabled: boolean;
   webBuildCommand: string | undefined;
   simplified: boolean;
-  projectId: ProjectId;
-  actorId: string;
-  publishWorkflow: boolean;
+  publishWorkflow: Props["publishWorkflow"];
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const recommended = useRecommendedWorkflow(environmentId, projectId, actorId, publishWorkflow);
   const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
   const instructions = useId();
   const [edit, setEdit] = useState<Checkout | null>(null);
@@ -343,13 +334,14 @@ function RepositoryForm({
         secretBindings: {},
         config: webPreset(command),
       });
-      if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return;
+      if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return true;
     } catch {
       // Reported below; the Browser check row can enable it on its own.
     }
     setMessage(
       gt`Repository saved. The browser check is not on yet. Turn it on under Browser check.`,
     );
+    return false;
   };
   const save = async (verify: boolean) => {
     if (unavailable) return;
@@ -390,8 +382,9 @@ function RepositoryForm({
             },
           });
           setEdit(null);
-          if (verify && webBuildCommand) await enableWeb(webBuildCommand);
-          if (publishWorkflow && (verify || !webBuildCommand)) await recommended.publish();
+          // The recommended workflow cannot run without the check it asks for.
+          const checked = !webBuildCommand || (verify && (await enableWeb(webBuildCommand)));
+          if (checked) await publishWorkflow?.();
           reload(true);
           return true;
         }
@@ -518,11 +511,6 @@ function RepositoryForm({
       {message && (
         <p role="alert" className="text-destructive">
           {message}
-        </p>
-      )}
-      {recommended.error && (
-        <p role="alert" className="text-destructive">
-          {recommended.error}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">

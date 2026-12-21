@@ -53,10 +53,30 @@ vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockImpleme
 );
 
 vi.mock(import("./RepositorySetup"), () => ({
-  RepositorySetup: ({ canManage, environmentId, projectId, webBuildCommand, publishWorkflow }) =>
+  RepositorySetup: ({
+    canManage,
+    environmentId,
+    projectId,
+    webBuildCommand,
+    publishWorkflow,
+    refresh,
+  }) =>
     canManage ? (
       <span data-web-build={webBuildCommand} data-publish-workflow={String(!!publishWorkflow)}>
         Repository controls for {environmentId} / {projectId}
+        {publishWorkflow && (
+          <button
+            onClick={async () => {
+              await publishWorkflow();
+              state.bound = true;
+              state.webBuild = "configured";
+              refresh(true);
+              state.change();
+            }}
+          >
+            Save the repository and publish
+          </button>
+        )}
       </span>
     ) : null,
 }));
@@ -1457,6 +1477,24 @@ it("publishes the recommended workflow with the repository only once the workflo
   state.products = { choice: "phone", phones: ["ios"], updatedAtMs: 42 };
   await act(state.change);
   expect(repository()?.getAttribute("data-publish-workflow")).toBe("false");
+});
+
+it("keeps the saved repository and shows why publishing failed on the guided step that follows", async () => {
+  setup();
+  state.maintain = true;
+  state.suggestion = "web";
+  reviewRpc.validate.mockResolvedValueOnce(
+    AsyncResult.success({
+      result: { valid: false, issues: [{ message: "The build step is missing." }] },
+    }),
+  );
+  await using screen = await render(setupBoard());
+  await userEvent.click(screen.getByRole("button", { name: "Save the repository and publish" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Publish recommended workflow" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("The build step is missing.")).toBeVisible();
+  await expect.element(screen.getByText(/^Repository controls for/)).not.toBeVisible();
 });
 
 it("says on the Board when builds still run here although another computer is ready", async () => {
