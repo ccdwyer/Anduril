@@ -12,6 +12,7 @@ import {
   closeBuilderCheck,
   configuration,
   groupGuard,
+  missingProgram,
   once,
   refuseRoot,
   requireGit,
@@ -2058,6 +2059,40 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     expect(await once(config, signal())).toBe(true);
     expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon"]);
     expect(calls.at(-1).body).toEqual({ jobId: "job", leaseToken: "lease", ...report });
+  });
+  it.each([
+    [
+      "GNU env, not found",
+      "/usr/bin/env: ‘no-such-tool’: No such file or directory",
+      "no-such-tool",
+    ],
+    [
+      "GNU env, C locale",
+      "/usr/bin/env: 'no-such-tool': No such file or directory",
+      "no-such-tool",
+    ],
+    ["GNU env, not executable", "/usr/bin/env: ‘./tool’: Permission denied", "tool"],
+    ["macOS env, not found", "env: no-such-tool: No such file or directory", "no-such-tool"],
+    ["macOS env, not executable", "env: ./tool: Permission denied", "tool"],
+    ["bash, not found", "/work/check: line 2: no-such-tool: command not found", "no-such-tool"],
+    ["bash, no such path", "/work/check: line 2: ./tool: No such file or directory", "tool"],
+    ["bash, not executable", "/work/check: line 2: ./tool: Permission denied", "tool"],
+    [
+      "bash 5.2, no interpreter",
+      "/work/check: line 2: ./tool: cannot execute: required file not found",
+      "tool",
+    ],
+    ["dash, not found", "/work/check: 2: no-such-tool: not found", "no-such-tool"],
+    ["dash, not executable", "/work/check: 2: ./tool: Permission denied", "tool"],
+    ["zsh, not found", "/work/check:2: command not found: no-such-tool", "no-such-tool"],
+    ["zsh, no such path", "/work/check:2: no such file or directory: ./tool", "tool"],
+    ["zsh, not executable", "/work/check:2: permission denied: ./tool", "tool"],
+    ["another tool about a file", "cat: settings.json: No such file or directory", undefined],
+    ["a tool with a path", "/usr/bin/cat: settings.json: Permission denied", undefined],
+    ["a path that only ends like env", "/work/my-env: settings.json: Permission denied", undefined],
+    ["zsh words from another tool", "tool: permission denied: settings.json", undefined],
+  ])("reads the missing program from %s", (_, line, program) => {
+    expect(missingProgram(Buffer.from(`earlier output\n${line}\n`))).toBe(program);
   });
   it("does not call a check failed when its time ends just before the start", async (t) => {
     const f = await fixture(t, "exit 0");

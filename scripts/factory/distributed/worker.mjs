@@ -263,15 +263,17 @@ async function interpreterOf(file) {
   }
 }
 // How sh, bash, dash, zsh and env name the program behind exit code 126 or 127. Tools print
-// similar lines about files, so only a shell's own last line counts.
-function missingProgram(stderr) {
+// similar lines about files, so only a shell's own last line counts. On Linux, env names itself by
+// the path it was started with.
+export function missingProgram(stderr) {
   const line = stderr.toString("utf8").trimEnd().split("\n").at(-1);
   if (line.length > 300) return;
   return programName(
     (
       /command not found: (\S+)$/.exec(line) ??
+      /^.+:\d+: (?:permission denied|no such file or directory): (\S+)$/.exec(line) ??
       /: ([^\s:]+): command not found$/.exec(line) ??
-      /^(?:env|.+: (?:line )?\d+): [‘'"]?([^\s:‘’'"]+)[’'"]?: (?:not found|No such file or directory|Permission denied|cannot execute.*)$/.exec(
+      /^(?:(?:\/[^\s:]+\/)?env|.+: (?:line )?\d+): [‘'"]?([^\s:‘’'"]+)[’'"]?: (?:not found|No such file or directory|Permission denied|cannot execute.*)$/.exec(
         line,
       )
     )?.[1],
