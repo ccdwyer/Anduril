@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { readTurnSpans } from "../factory/execution/TurnTimeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -312,6 +313,80 @@ it.effect.each(["startup", "shutdown"] as const)(
       yield* recovery.reconcile(trigger);
       assert.equal(yield* eventStore.latestSequence(), sequence);
     }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect.each([
+  { stopped: "cleanly", trigger: "shutdown", cutAt: 60 },
+  { stopped: "by a crash", trigger: "startup", cutAt: 50 },
+] as const)("finds how long the server was down for a turn cut $stopped", ({ trigger, cutAt }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const threadId = yield* createThread("downtime");
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,thread_id,created_at_ms,updated_at_ms)
+      VALUES ('d','c','n','s','a','codex','m','dispatched',${threadId},0,0)`;
+    const cut = yield* createRun(threadId, "running");
+    yield* TestClock.adjust("50 seconds");
+    const now = yield* DateTime.now;
+    const messageId = MessageId.make("message:downtime");
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:downtime"),
+          type: "message.updated",
+          threadId,
+          runId: cut,
+          occurredAt: now,
+          payload: {
+            id: messageId,
+            threadId,
+            runId: cut,
+            nodeId: null,
+            role: "assistant",
+            text: "Working",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "agent",
+            creationSource: "provider",
+          },
+        },
+      ],
+    });
+    yield* TestClock.adjust("10 seconds");
+    if (trigger === "shutdown") yield* recovery.reconcile("shutdown");
+    yield* TestClock.adjust("10 minutes");
+    yield* recovery.reconcile("startup");
+    assert.deepEqual((yield* readTurnSpans(sql, "d")).downtime, []);
+    yield* TestClock.adjust("2 seconds");
+    yield* createRun(threadId, "running", { ordinal: 2, restartContinuationOfRunId: cut });
+
+    const statements: Statement.Statement<unknown>[] = [];
+    const { downtime } = yield* readTurnSpans(sql, "d").pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement);
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(downtime, [[cutAt * 1000, 662_000]]);
+    const plan = (yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements.at(-1)!}`).map(
+      ({ detail }) => detail,
+    );
+    // The first lookup finds nothing for a turn no restart continued, so the event log is not read.
+    for (const step of [
+      "SEARCH next USING INDEX orchestration_v2_projection_runs_restart_continuation_idx",
+      "SEARCH e USING INDEX idx_orch_events_stream_sequence",
+      "SEARCH s USING COVERING INDEX idx_orch_events_command_id",
+    ])
+      assert.isTrue(
+        plan.some((detail) => detail.startsWith(step)),
+        `${step}\n${plan.join("\n")}`,
+      );
+    assert.isFalse(plan.some((detail) => /^SCAN (next|cut|e|s)\b/.test(detail)));
+  }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect("selects unfinished recovery work without reading settled thread histories", () =>
