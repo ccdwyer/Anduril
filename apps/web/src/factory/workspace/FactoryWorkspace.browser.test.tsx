@@ -134,6 +134,7 @@ const state = vi.hoisted(() => ({
   publishStep: "",
   workflowVersion: null as number | "unavailable" | null,
   idleBuilder: undefined as string | undefined,
+  signedIn: null as Atom.Atom<readonly import("@t3tools/contracts").ServerProvider[]> | null,
   webBuild: "missing" as string,
   products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
   suggestion: undefined as string | null | undefined,
@@ -235,6 +236,7 @@ function setup(role = "owner") {
   state.workflowVersion = null;
   state.webBuild = "missing";
   state.idleBuilder = undefined;
+  state.signedIn = null;
   state.products = undefined;
   state.suggestion = undefined;
   state.mobileVerifierBindings = [];
@@ -569,6 +571,17 @@ const localConnection = vi.hoisted(() => ({
   providers: new Map<string, readonly unknown[]>([["env", []]]),
   listeners: new Set<() => void>(),
 }));
+vi.mock(import("../../state/server"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    environmentProvidersIgnoringCheckedAtAtom: ((environmentId) =>
+      state.signedIn ??
+      real.environmentProvidersIgnoringCheckedAtAtom(
+        environmentId,
+      )) as typeof real.environmentProvidersIgnoringCheckedAtAtom,
+  };
+});
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: (() => ({
@@ -1940,6 +1953,27 @@ it("starts a first model choice on a recommended priced model and says whose acc
     providerFamily: "codex",
     model: "gpt-5-codex",
   });
+});
+
+it("keeps the paying account's email hidden until the owner asks to see it", async () => {
+  setup();
+  state.modelChoices = [
+    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+  ];
+  state.signedIn = Atom.make([
+    {
+      enabled: true,
+      auth: { status: "authenticated", email: "payer@example.com", label: "ChatGPT Pro" },
+      models: [{ slug: "gpt-5-codex", isDefault: true }],
+    },
+  ] as unknown as readonly import("@t3tools/contracts").ServerProvider[]);
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await expect
+    .element(screen.getByText(/^Builds are charged to the Codex account on this server\./))
+    .toBeVisible();
+  expect(screen.container.textContent).not.toContain("payer@example.com");
+  await userEvent.click(screen.getByRole("button", { name: "Toggle account email visibility" }));
+  await expect.element(screen.getByText("payer@example.com")).toBeVisible();
 });
 
 it.each(["medium", "high", "remote"])(

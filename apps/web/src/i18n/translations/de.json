@@ -4981,13 +4981,6 @@
   "538dbd0961254911": "Höherer Aufwand kostet mehr und dauert länger.",
   "d35e3a90a6122bb0": "Remote-Worker verwenden den Standardaufwand des Modells.",
   "4f3586f4fbc7a2ba": "Builds auf einem anderen Computer werden über die Codex-Anmeldung auf diesem Computer abgerechnet.",
-  "eefe8ec42d84cbcf": [
-    "Builds werden über das ",
-    ["provider"],
-    "-Konto auf diesem Server abgerechnet: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Builds werden über ",
     ["provider"],

@@ -4976,13 +4976,6 @@
   "538dbd0961254911": "Un effort plus élevé coûte plus cher et prend plus de temps.",
   "d35e3a90a6122bb0": "Les agents distants utilisent le niveau d’effort par défaut du modèle.",
   "4f3586f4fbc7a2ba": "Les builds sur un autre ordinateur sont facturés à la connexion Codex de cet ordinateur.",
-  "eefe8ec42d84cbcf": [
-    "Les builds sont facturés au compte ",
-    ["provider"],
-    " de ce serveur : ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Les builds sont facturés à ",
     ["provider"],

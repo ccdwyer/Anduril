@@ -17,6 +17,7 @@ import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
 import { environmentProvidersIgnoringCheckedAtAtom } from "../../state/server";
 import { providerAuthLabel } from "../../components/settings/providerStatus";
+import { RedactedSensitiveText } from "../../components/settings/RedactedSensitiveText";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 type Choice = NonNullable<Setup["modelChoices"]>[number];
@@ -213,11 +214,18 @@ export function DefaultModelSetup({
             <span className="w-full">
               {setup.remoteBuilder
                 ? gt`Builds on another computer are charged to the Codex sign-in on that computer.`
-                : account
-                  ? gt`Builds are charged to the ${{ provider: PROVIDER_NAMES[target.providerFamily] }} account on this server: ${{ account }}.`
-                  : signIn
-                    ? gt`Builds are charged to ${{ provider: PROVIDER_NAMES[target.providerFamily] }} on this server (${{ signIn }}).`
-                    : gt`Builds are charged to the ${{ provider: PROVIDER_NAMES[target.providerFamily] }} account on this server.`}
+                : signIn
+                  ? gt`Builds are charged to ${{ provider: PROVIDER_NAMES[target.providerFamily] }} on this server (${{ signIn }}).`
+                  : gt`Builds are charged to the ${{ provider: PROVIDER_NAMES[target.providerFamily] }} account on this server.`}{" "}
+              {!setup.remoteBuilder && (
+                <RedactedSensitiveText
+                  key={account}
+                  value={account}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                />
+              )}
             </span>
           )}
           <Button

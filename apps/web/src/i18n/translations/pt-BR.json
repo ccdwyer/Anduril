@@ -4982,13 +4982,6 @@
   "538dbd0961254911": "Um esforço maior custa mais e leva mais tempo.",
   "d35e3a90a6122bb0": "Os agentes remotos usam o esforço padrão do modelo.",
   "4f3586f4fbc7a2ba": "Builds em outro computador são cobrados no login do Codex desse computador.",
-  "eefe8ec42d84cbcf": [
-    "Os builds são cobrados na conta ",
-    ["provider"],
-    " deste servidor: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Os builds são cobrados no ",
     ["provider"],

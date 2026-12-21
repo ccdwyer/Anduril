@@ -4888,13 +4888,6 @@
   "538dbd0961254911": "Högre ansträngning kostar mer och tar längre tid.",
   "d35e3a90a6122bb0": "Fjärrarbetare använder modellens standardnivå för ansträngning.",
   "4f3586f4fbc7a2ba": "Byggen på en annan dator debiteras Codex-inloggningen på den datorn.",
-  "eefe8ec42d84cbcf": [
-    "Byggen debiteras ",
-    ["provider"],
-    "-kontot på den här servern: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Byggen debiteras ",
     ["provider"],

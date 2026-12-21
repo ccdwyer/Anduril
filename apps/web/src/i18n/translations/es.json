@@ -4984,13 +4984,6 @@
   "538dbd0961254911": "Un esfuerzo mayor cuesta más y lleva más tiempo.",
   "d35e3a90a6122bb0": "Los agentes remotos usan el esfuerzo predeterminado del modelo.",
   "4f3586f4fbc7a2ba": "Las compilaciones en otro ordenador se cobran a la sesión de Codex de ese ordenador.",
-  "eefe8ec42d84cbcf": [
-    "Las compilaciones se cobran a la cuenta de ",
-    ["provider"],
-    " de este servidor: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Las compilaciones se cobran a ",
     ["provider"],

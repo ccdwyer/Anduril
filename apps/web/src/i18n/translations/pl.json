@@ -5649,13 +5649,6 @@
   "538dbd0961254911": "Większy wysiłek oznacza wyższy koszt i dłuższy czas pracy.",
   "d35e3a90a6122bb0": "Zdalne procesy robocze używają domyślnego poziomu wysiłku modelu.",
   "4f3586f4fbc7a2ba": "Kompilacje na innym komputerze są rozliczane z logowania do Codex na tamtym komputerze.",
-  "eefe8ec42d84cbcf": [
-    "Kompilacje są rozliczane z konta ",
-    ["provider"],
-    " na tym serwerze: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Kompilacje są rozliczane przez ",
     ["provider"],

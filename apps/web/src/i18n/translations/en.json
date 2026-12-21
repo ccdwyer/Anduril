@@ -4829,13 +4829,6 @@
   "538dbd0961254911": "Higher effort costs more and takes longer.",
   "d35e3a90a6122bb0": "Remote workers use the model’s default effort.",
   "4f3586f4fbc7a2ba": "Builds on another computer are charged to the Codex sign-in on that computer.",
-  "eefe8ec42d84cbcf": [
-    "Builds are charged to the ",
-    ["provider"],
-    " account on this server: ",
-    ["account"],
-    "."
-  ],
   "446e56ecdc5fc850": [
     "Builds are charged to ",
     ["provider"],
