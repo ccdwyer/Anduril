@@ -57,6 +57,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_PLUGIN_WS_METHODS.setEnabled]: AuthOrchestrationOperateScope,
   [FACTORY_PLUGIN_WS_METHODS.setModelPrice]: AuthEnvironmentMaintainScope,
   [FACTORY_PLUGIN_WS_METHODS.setBuilds]: AuthOrchestrationOperateScope,
+  [FACTORY_PLUGIN_WS_METHODS.firstVersion]: AuthSourceControlWriteScope,
+  [FACTORY_PLUGIN_WS_METHODS.saveFirstVersion]: AuthSourceControlWriteScope,
   [FACTORY_PREVIEW_WS_METHODS.openBuild]: AuthOrchestrationOperateScope,
   [FACTORY_PREVIEW_WS_METHODS.publish]: AuthOrchestrationOperateScope,
   [FACTORY_PREVIEW_WS_METHODS.reconcile]: AuthOrchestrationOperateScope,

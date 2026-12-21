@@ -11,6 +11,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
   FACTORY_PRODUCTS_PLUGIN,
   FactoryBuilderModelConfig,
@@ -24,6 +25,10 @@ import {
   FactoryPluginsSetModelPriceInput,
   type FactoryPluginsSetModelPriceResult,
   type FactoryPluginsSetBuildsInput,
+  type FactoryFirstVersion,
+  type FactoryFirstVersionInput,
+  type FactorySaveFirstVersionInput,
+  type FactorySaveFirstVersionResult,
   type FactoryPluginsSetBuildsResult,
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
@@ -39,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { stopStaleBuilds } from "../../distributed/BuilderChoice.ts";
@@ -63,9 +69,11 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
   checkRepositoryScope,
+  firstVersionFolder,
   readRepositorySetup,
   validateRepository,
 } from "../../intake/core/RepositorySetup.ts";
+import { listFirstVersion, saveFirstVersion as saveFiles } from "../../intake/core/FirstVersion.ts";
 import {
   GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY,
   formatProjectIntakeSecretEnvPrefix,
@@ -205,6 +213,14 @@ export class PluginRpc extends Context.Service<
       input: FactoryPluginsSetBuildsInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPluginsSetBuildsResult, FactoryPluginError>;
+    readonly firstVersion: (
+      input: FactoryFirstVersionInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryFirstVersion, FactoryPluginError>;
+    readonly saveFirstVersion: (
+      input: FactorySaveFirstVersionInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactorySaveFirstVersionResult, FactoryPluginError>;
     readonly setPluginEnabled: (
       input: FactoryPluginsSetEnabledInput,
       session: B2RpcSession,
@@ -1229,12 +1245,99 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** The project's own folder, for its owner. Saving needs the right to change source control too. */
+  const ownedFolder = Effect.fn("PluginRpc.ownedFolder")(function* (
+    session: B2RpcSession,
+    projectId: ProjectId,
+  ) {
+    if ((yield* FactoryOwnerCaller.current) || Option.isNone(sqlOpt))
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Save the first version in project setup.",
+      });
+    const auth = yield* requireOperator(session, projectId);
+    if (!auth.projectOwner || !session.scopes.includes(AuthSourceControlWriteScope))
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Only a project owner who may change source control saves the first version.",
+      });
+    return { actorId: auth.actorId, folder: yield* firstVersionFolder(sqlOpt.value, projectId) };
+  });
+  const readFiles = <A>(work: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: work,
+      catch: (cause) =>
+        new FactoryPluginError({
+          reason: "store",
+          message: cause instanceof Error ? cause.message : "Could not read this folder.",
+        }),
+    });
+  // One at a time: each reads and searches up to 200 MB. The folder and the person's rights are
+  // looked up after the wait, because both can change during it.
+  const reading = yield* Semaphore.make(1);
+  const firstVersion: PluginRpc["Service"]["firstVersion"] = Effect.fn("PluginRpc.firstVersion")(
+    function* (input, session) {
+      const listing = yield* reading.withPermits(1)(
+        ownedFolder(session, input.projectId).pipe(
+          Effect.flatMap(({ folder }) =>
+            Effect.uninterruptible(readFiles(() => listFirstVersion(folder))),
+          ),
+        ),
+      );
+      return (
+        listing ??
+        (yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "This folder already has a first version.",
+        }))
+      );
+    },
+  );
+  const saveFirstVersion: PluginRpc["Service"]["saveFirstVersion"] = Effect.fn(
+    "PluginRpc.saveFirstVersion",
+  )(function* (input, session) {
+    // Stopping halfway through would skip the clean-up, so a closed page does not end a save.
+    const { actorId, result } = yield* reading.withPermits(1)(
+      ownedFolder(session, input.projectId).pipe(
+        Effect.flatMap(({ actorId, folder }) =>
+          Effect.uninterruptible(readFiles(() => saveFiles(folder, input))).pipe(
+            Effect.map((result) => ({ actorId, result })),
+          ),
+        ),
+      ),
+    );
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (result.status === "saved" && Option.isSome(auditLog))
+      yield* auditLog.value
+        .append({
+          actorId: SteeringAuthorId.make(actorId),
+          projectId: input.projectId,
+          category: "command",
+          entityId: `${input.projectId}:first-version`,
+          summary: `Saved a first version with ${input.paths.length} ${input.paths.length === 1 ? "file" : "files"}`,
+          payloadSha256: input.fingerprint,
+          createdAtMs: yield* Clock.currentTimeMillis,
+        })
+        .pipe(
+          // The files are saved by now, and Git's own history names the person.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to record the first version", { cause }),
+          ),
+        );
+    return result;
+  });
+
   return PluginRpc.of({
     listPlugins,
     bindPluginProject,
     setPluginEnabled,
     setModelPrice,
     setBuilds,
+    firstVersion,
+    saveFirstVersion,
   });
 });
 

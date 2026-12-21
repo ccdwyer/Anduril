@@ -6,12 +6,15 @@ import {
 import {
   FACTORY_PLUGIN_WS_METHODS,
   type EnvironmentId,
+  type FactoryFirstVersionInput,
+  type FactorySaveFirstVersionInput,
   type FactoryPluginsBindProjectInput,
   type FactoryPluginsSetModelPriceInput,
   type FactoryPluginsSetBuildsInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { vcsEnvironment } from "../../state/vcs";
 
 export const createConnectionsQuery = () =>
   createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -32,6 +35,14 @@ export const connectionQueries = {
   setBuilds: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:builds-set",
     tag: FACTORY_PLUGIN_WS_METHODS.setBuilds,
+  }),
+  firstVersion: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:first-version-list",
+    tag: FACTORY_PLUGIN_WS_METHODS.firstVersion,
+  }),
+  saveFirstVersion: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:first-version-save",
+    tag: FACTORY_PLUGIN_WS_METHODS.saveFirstVersion,
   }),
 };
 
@@ -69,3 +80,36 @@ export const saveBuilds = (
     { environmentId, input },
     { reportFailure: false },
   );
+
+export const readFirstVersion = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFirstVersionInput,
+) =>
+  runAtomCommand(
+    registry,
+    connectionQueries.firstVersion,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+export const saveFirstVersion = async (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  cwd: string,
+  input: FactorySaveFirstVersionInput,
+) => {
+  const result = await runAtomCommand(
+    registry,
+    connectionQueries.saveFirstVersion,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+  // Open chats of this project still show a folder without Git.
+  void runAtomCommand(
+    registry,
+    vcsEnvironment.refreshStatus,
+    { environmentId, input: { cwd, omitResult: true } },
+    { reportFailure: false },
+  );
+  return result;
+};

@@ -18,14 +18,13 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { type ReactNode, type Ref, useContext, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 
-import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
-import { useVcsInitAction } from "../../state/sourceControlActions";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
+import { ChooseAnotherFolder, FirstVersion, LargerProject } from "./FirstVersion";
 import { ProjectChecks } from "./ProjectCheckSettings";
 import { webPreset } from "./WebVerifierRepair";
 
@@ -117,13 +116,14 @@ function OwnerSetup({
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
   const setup = query.data?.repositorySetup;
-  const initialized = useRef<string | null>(null);
+  const saved = useRef<string | null>(null);
   const nextControl = useRef<HTMLButtonElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Git initialization replaces the focused button after the folder is rechecked.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saving a first version replaces the focused button after the folder is rechecked.
   useEffect(() => {
-    if (!initialized.current || query.isPending || !setup || setup.status === "not_git") return;
-    const path = initialized.current;
-    initialized.current = null;
+    if (!saved.current || query.isPending || !setup) return;
+    if (setup.status === "not_git" || setup.status === "no_commit") return;
+    const path = saved.current;
+    saved.current = null;
     if (path === setup.repoPath && document.activeElement === document.body)
       nextControl.current?.focus();
   }, [setup, query.isPending]);
@@ -135,6 +135,8 @@ function OwnerSetup({
   const changed = failure?.reason === "invalid_config" && !failure.repositoryIssue;
   const fallback = query.isPending ? (
     <p>{gt`Checking repository…`}</p>
+  ) : failure?.outerFolder ? (
+    <LargerProject environmentId={environmentId} folder={failure.outerFolder} />
   ) : (
     <div>
       <p role="alert">
@@ -150,35 +152,33 @@ function OwnerSetup({
     </div>
   );
   if (!setup || setup.projectId !== projectId || (failure && !changed)) return fallback;
-  if (setup.status === "not_git" && query.error) return fallback;
-  if (setup.status === "not_git")
-    return (
+  const versionless = setup.status === "not_git" || setup.status === "no_commit";
+  if (versionless && query.error) return fallback;
+  if (versionless)
+    return setup.status === "not_git" && setup.managed ? (
       <div className="space-y-2">
         <p>{gt`This folder is not a Git checkout.`}</p>
         <code className="break-all">{setup.repoPath}</code>
-        {setup.managed ? (
-          <>
-            <p>{gt`The server administrator manages this repository binding.`}</p>
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={query.isPending}
-              onClick={() => reload()}
-            >{gt`Refresh`}</Button>
-          </>
-        ) : (
-          <Initialize
-            key={setup.repoPath}
-            environmentId={environmentId}
-            cwd={setup.repoPath}
-            onInitialized={() => {
-              initialized.current = setup.repoPath;
-            }}
-            reload={reload}
-            disabled={query.isPending}
-          />
-        )}
+        <p>{gt`The server administrator manages this repository binding.`}</p>
+        <Button
+          size="compact"
+          variant="outline"
+          disabled={query.isPending}
+          onClick={() => reload()}
+        >{gt`Refresh`}</Button>
       </div>
+    ) : (
+      <FirstVersion
+        key={setup.repoPath}
+        environmentId={environmentId}
+        projectId={projectId}
+        cwd={setup.repoPath}
+        disabled={query.isPending}
+        onSaved={() => {
+          saved.current = setup.repoPath;
+        }}
+        reload={reload}
+      />
     );
   return (
     <>
@@ -210,82 +210,7 @@ function OwnerSetup({
   );
 }
 
-function ChooseAnotherFolder({
-  environmentId,
-  disabled,
-}: {
-  environmentId: EnvironmentId;
-  disabled: boolean;
-}) {
-  const gt = useGT();
-  return (
-    <Button
-      type="button"
-      size="compact"
-      variant="outline"
-      disabled={disabled}
-      onClick={() => dispatchCommandPalette({ _tag: "OpenTeamProject", environmentId })}
-    >{gt`Choose another folder`}</Button>
-  );
-}
-
-function Initialize({
-  environmentId,
-  cwd,
-  onInitialized,
-  reload,
-  disabled,
-}: {
-  environmentId: EnvironmentId;
-  cwd: string;
-  onInitialized: () => void;
-  reload: (saved?: boolean) => void;
-  disabled: boolean;
-}) {
-  const gt = useGT();
-  const init = useVcsInitAction({ environmentId, cwd });
-  const [failed, setFailed] = useState(false);
-  const busy = disabled || init.isPending;
-  return (
-    <div className="space-y-2">
-      {!init.isAllowed && (
-        <p>{gt`Ask the administrator for permission to change source control, then refresh.`}</p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="compact"
-          disabled={busy || !init.isAllowed}
-          onClick={async () => {
-            setFailed(false);
-            try {
-              if (AsyncResult.isSuccess(await init.run())) onInitialized();
-              else setFailed(true);
-            } catch {
-              setFailed(true);
-            }
-            reload();
-          }}
-        >{gt`Initialize Git`}</Button>
-        <Button
-          type="button"
-          size="compact"
-          variant="outline"
-          disabled={busy}
-          onClick={() => reload()}
-        >
-          {gt`Refresh`}
-        </Button>
-        <ChooseAnotherFolder environmentId={environmentId} disabled={busy} />
-      </div>
-      {failed && (
-        <p role="alert">{gt`Could not confirm Git initialization. Refresh to check the folder before trying again.`}</p>
-      )}
-    </div>
-  );
-}
-
-type Checkout = Exclude<FactoryRepositorySetup, { status: "not_git" }>;
+type Checkout = Exclude<FactoryRepositorySetup, { status: "not_git" | "no_commit" }>;
 function RepositoryForm({
   environmentId,
   setup,
@@ -310,7 +235,6 @@ function RepositoryForm({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
-  const instructions = useId();
   const [edit, setEdit] = useState<Checkout | null>(null);
   const [receipt, setReceipt] = useState<{ source: Checkout; saved: Checkout } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -435,11 +359,7 @@ function RepositoryForm({
     reload(false);
   };
   const saveDisabled =
-    unavailable ||
-    configured ||
-    setup.status === "no_commit" ||
-    !draft.baseBranch.trim() ||
-    !draft.worktreeRoot.trim();
+    unavailable || configured || !draft.baseBranch.trim() || !draft.worktreeRoot.trim();
   const compact =
     simplified &&
     current.status === "unbound" &&
@@ -462,7 +382,6 @@ function RepositoryForm({
         size="compact"
         variant="outline"
         ref={saveDisabled ? nextControl : undefined}
-        aria-describedby={setup.status === "no_commit" ? instructions : undefined}
         disabled={busy || disabled}
         onClick={() => {
           setEdit(null);
@@ -498,12 +417,6 @@ function RepositoryForm({
       {managed && <p>{repositoryFix("managed", gt)}</p>}
       {!managed && !allowed && (
         <p>{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
-      )}
-      {setup.status === "no_commit" && (
-        <p
-          id={instructions}
-          role="status"
-        >{gt`Create the first commit in this folder, then refresh.`}</p>
       )}
       {current.status === "invalid_origin" && !message && <p>{repositoryFix("origin", gt)}</p>}
       {current.status === "invalid_branch" && !message && <p>{repositoryFix("branch", gt)}</p>}

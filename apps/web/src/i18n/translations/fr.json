@@ -15125,10 +15125,53 @@
   "8ca1e0084af944ae": "L’administrateur du serveur gère l’association à ce dépôt.",
   "ed5b74230605f7c2": "Choisir un autre dossier",
   "4697ad64a101b39a": "Demandez à l’administrateur le droit de modifier le dépôt, puis actualisez la page.",
-  "23fe393e3c366f16": "Initialiser Git",
-  "febb8a539ec75f8a": "Impossible de confirmer l’initialisation de Git. Actualisez la page pour vérifier le dossier avant de réessayer.",
+  "d70bbb06fcb511a1": "Enregistrer une première version",
+  "f1ad5ccb4f51da4b": "Première version",
+  "4032da560f536adb": "Choisissez les fichiers à enregistrer",
+  "d4d3f6a41d093816": [["selected"], " fichiers sur ", ["total"]],
+  "3c2b2d78ef3264c3": "Les fichiers non cochés susceptibles de contenir un mot de passe et les fichiers de plus de 10 Mo restent aussi en dehors des versions suivantes. Aucun de vos fichiers n’est modifié.",
+  "05bc15645bad7941": "« .gitignore » est un nouveau fichier. Il garde les dossiers qui peuvent être recréés et les fichiers « .env » en dehors des versions suivantes.",
+  "39df15763b6d1f61": ["Non inclus : ", ["folders"], " et ", ["count"], " de plus"],
+  "b27fe1f72b955135": ["Non inclus : ", ["folders"]],
+  "c9921b2260e629fa": "Chaque version indique qui l’a enregistrée. Le nom est utilisé pour ce projet uniquement.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enregistrer ", ["count"], " fichier"],
+        "many": ["Enregistrer ", ["count"], " fichiers"],
+        "other": ["Enregistrer ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Peut contenir un mot de passe",
+  "8edca143bfc250fa": "Plus de 10 Mo",
+  "766cff40d6ed286f": "Peut contenir un mot de passe. Votre fichier « .gitignore » le conserve ; une version suivante peut donc l’inclure.",
+  "e80e4e8cd5815f9e": ["Ce dossier fait partie d’un projet plus grand : ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "Ce dossier contient un autre projet avec ses propres versions enregistrées : ",
+    ["folders"],
+    ". Choisissez un dossier contenant un seul projet."
+  ],
+  "2f4993ec32c5feec": [
+    "Il y a plus de 2 000 fichiers ici, la plupart dans : ",
+    ["folders"],
+    ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git contient une copie indexée différente de : ",
+    ["folders"],
+    ". Faites vous-même le premier commit avec Git pour ne pas perdre cette copie."
+  ],
+  "a6d630fd77c5e03a": [
+    "Ces fichiers dépassent 200 Mo au total, pour la plupart dans : ",
+    ["folders"],
+    ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
+  ],
+  "c40243920b89562f": "Utilisez le dossier du projet entier ou un dossier en dehors de celui-ci.",
+  "54391d6d5fa9c866": ["Ouvrir ", ["project"]],
   "76952972b672cc31": "Dépôt enregistré. La vérification dans le navigateur n’est pas encore activée. Active-la sous Vérification dans le navigateur.",
-  "9dcdc65ff049253b": "Créez le premier commit dans ce dossier, puis actualisez la page.",
   "d27a0fbd784120dc": "Utiliser ce dossier et vérifier les builds",
   "aa04e51f972501d1": ["Utiliser ce dépôt et vérifier les builds web avec ", ["command"]],
   "00eec2afbfeff281": "Utiliser ce dépôt",
@@ -15145,6 +15188,10 @@
   "31e83b96a3b07799": "Aucune observation enregistrée.",
   "3fec8407d59d72df": ["Cette vérification reprend des étapes de ", ["names"], "."],
   "2b80626e54790dcc": "Choisissez un ticket à reconstruire.",
+  "042a78149fb38967": "Impossible de lire ce dossier. Actualisez et réessayez.",
+  "43ff3478639b2c6d": "Impossible de confirmer la première version. Actualisez pour vérifier le dossier avant de réessayer.",
+  "293001d9b41826d1": "Quelque chose a changé dans ce dossier. Vérifiez la nouvelle liste et enregistrez à nouveau.",
+  "fce20df752fd6f57": "Ce dossier n’a pas encore de version enregistrée. Chaque build part d’une version, alors enregistrez-en une d’abord. Vous choisissez les fichiers et rien n’est envoyé.",
   "d992ea261c767c2b": [
     "Les builds s’exécutent sur ce serveur. ",
     ["computer"],
@@ -23713,7 +23760,6 @@
     ["action"],
     " » en haut pour décrire une modification et vérifier le plan avant le début du travail."
   ],
-  "644bbf6984efe5e2": "Connecter un compte d’IA",
   "2c8c9a1ce8afccb3": "Aucun compte d’IA n’est prêt pour de nouvelles demandes.",
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",

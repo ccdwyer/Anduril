@@ -26,6 +26,10 @@ import {
   type FactoryPluginsSetModelPriceInput,
   type FactoryPluginsSetModelPriceResult,
   type FactoryPluginsSetBuildsInput,
+  type FactoryFirstVersion,
+  type FactoryFirstVersionInput,
+  type FactorySaveFirstVersionInput,
+  type FactorySaveFirstVersionResult,
   type FactoryPluginsSetBuildsResult,
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
@@ -102,6 +106,14 @@ export class B2RpcGateway extends Context.Service<
       input: FactoryPluginsSetBuildsInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPluginsSetBuildsResult, FactoryPluginError>;
+    readonly firstVersion: (
+      input: FactoryFirstVersionInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryFirstVersion, FactoryPluginError>;
+    readonly saveFirstVersion: (
+      input: FactorySaveFirstVersionInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactorySaveFirstVersionResult, FactoryPluginError>;
     readonly setPluginEnabled: (
       input: FactoryPluginsSetEnabledInput,
       session: B2RpcSession,
