@@ -30,6 +30,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { useAccessUnanswered } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryLocation } from "../workspace/factoryLocation";
+import { noWebBuildMessage, offeredWebRecipe } from "../workspace/PlainWebsite";
 import {
   createAuthoringQueries,
   publishWorkflowDraft,
@@ -126,8 +127,8 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
       return null;
     case "missing":
     case "disabled":
-      return setup.webBuild === "missing" && !setup.webBuildCommand
-        ? gt`Add a build script to package.json or a build.mjs file at the project root, then refresh.`
+      return setup.webBuild === "missing" && !offeredWebRecipe(setup)
+        ? noWebBuildMessage(setup.plainSiteRefusal, gt)
         : gt`A project owner must turn on the browser check in project setup.`;
     case "review":
       return gt`Review the updated browser check settings in project setup before approving them.`;

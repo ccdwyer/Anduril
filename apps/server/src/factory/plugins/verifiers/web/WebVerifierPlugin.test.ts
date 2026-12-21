@@ -967,6 +967,8 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
       const clear = '<button onclick="clearList()">Clear finished</button>';
       res.end(`<h1>Shopping list</h1>
         ${path === "/frame" ? `<iframe src="${other}/child"></iframe>` : ""}
+        ${path === "/dead-font" ? '<link rel="stylesheet" href="https://fonts.invalid/x.css?key=private">' : ""}
+        ${path === "/dead-blob" ? '<img id="gone"><script>gone.src=URL.createObjectURL(new Blob(["x"]));URL.revokeObjectURL(gone.src)</script>' : ""}
         ${path === "/missing" ? "" : '<button id="save" onclick="saveItem()">Save</button>'}
         <p>Unsaved changes</p>
         <label for="item">Item</label><input id="item" ${path === "/password" ? 'type="password" role="textbox"' : ""}>
@@ -1077,6 +1079,13 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
           ["/cancel", save, "pass", "Saved"],
           ["/validate", 'Type "Milk" in "Item". ' + save, "pass", "Saved"],
           ["/load-error", save, "fail", "Could not open list"],
+          [
+            "/dead-font",
+            save,
+            "fail",
+            "Couldn't load a file from fonts.invalid: net::ERR_NAME_NOT_RESOLVED",
+          ],
+          ["/dead-blob", save, "fail", "Couldn't load a file: net::"],
           ["/frame", legacy, "pass", "Saved"],
           ["/login", legacy, "pass", "Saved"],
           ["/login", save, "pass", "Saved"],
@@ -2020,6 +2029,9 @@ it.effect(
         NodePath.join(buildDir, "index.html"),
         "<html><head><title>Candidate</title></head><body><h1>Archive Ready</h1></body></html>",
       );
+      NodeFS.mkdirSync(NodePath.join(buildDir, "a b"));
+      NodeFS.writeFileSync(NodePath.join(buildDir, "a b", "index.html"), "Docs");
+      NodeFS.writeFileSync(NodePath.join(buildDir, "a b", "dot.gif"), "");
 
       try {
         const digestInfo = yield* Effect.promise(() =>
@@ -2062,6 +2074,16 @@ it.effect(
             assert.strictEqual(okRes.headers.get("x-candidate-digest"), digestInfo!.digest);
             const html = yield* Effect.promise(() => okRes.text());
             assert.include(html, "Archive Ready");
+
+            for (const from of ["a%20b?x=//y", "%2Fa%20b?x=//y"]) {
+              const folder = yield* Effect.promise(() =>
+                fetch(served.url + from, { redirect: "manual" }),
+              );
+              assert.strictEqual(folder.status, 302);
+              assert.strictEqual(folder.headers.get("location"), "/a%20b/?x=//y");
+            }
+            const image = yield* Effect.promise(() => fetch(served.url + "a%20b/dot.gif"));
+            assert.strictEqual(image.headers.get("content-type"), "image/gif");
 
             // Traversal attempt must never leak parent file.
             const escapeRes = yield* Effect.promise(() => fetch(`${served.url}%2e%2e/secret.txt`));

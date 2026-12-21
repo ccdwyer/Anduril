@@ -122,7 +122,7 @@ A project owner chooses the AI model new builds use under **Default model**, the
 
 Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Build switch**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is audited: a project's switch in that project's audit log, and the server's permission in the server-wide audit log.
 
-Turning builds off stops new builds and checks, and refuses further messages from people, agents and scheduled tasks in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. A refused scheduled task shows the reason and tries again at its next time. If it was set to run only once, use **Run now** after builds are back on. A scheduled task that opens a new chat each time keeps running while builds are off; turn the task off or freeze Factory to stop it. Work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
+Turning builds off stops new builds and checks, and refuses further messages from people, agents and scheduled tasks in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Each workflow step that opens its own chat counts as a new chat, so such a workflow keeps starting paid turns while builds are off; a freeze stops it from starting more. A refused scheduled task shows the reason and tries again at its next time. If it was set to run only once, use **Run now** after builds are back on. A scheduled task that opens a new chat each time keeps running while builds are off; turn the task off or freeze Factory to stop it. Work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
 
 A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again. While a project has no owner, neither the switches nor this setting stops the messages you type in your own chats there, or messages from agents and scheduled tasks. A freeze does.
 
@@ -154,7 +154,18 @@ For a disabled preset, select **Turn on the browser check** to reuse the saved s
 
 For an invalid preset, select **Repair web preset**, check the suggested build command, preview URL or both, then select **Save and enable**. Repairing these fields keeps your other settings. If the entire preset needs replacement, the Board warns you before resetting it to the standard web preset without login.
 
-If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Browser check**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has the browser check turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
+A website needs one of these at the top of the project, committed to Git:
+
+- A `package.json` with a `build` script, or a `build.mjs` file. Factory runs it and opens what it produces.
+- An `index.html` that works as it is, without a build step and without a program on the web server. Factory opens the files exactly as they are committed. The setup step names files it leaves out because they aren’t web files, such as documents. Names that start with a dot are always left out. The page being checked can read every other web file of the project, including JSON, text and PDF files.
+
+Write these names in small letters. `Index.html` or `Package.json` works on some computers and not on others, so setup asks you to rename it.
+
+If neither is there, **Browser check** says what is missing. Commit the change, then select **Refresh**. If a website without a build step stops working that way, **Browser check** says why. If it gets a build script, a project owner switches to it there, and can switch back under **Change browser check settings**.
+
+The browser check loads styles, fonts, images and scripts from other sites, and fails if one of them can’t be loaded. **Open this build** has no internet, so they are missing there. Keep such files in the project if the page needs them.
+
+With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has the browser check turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
 
 ## Coordinate work
 

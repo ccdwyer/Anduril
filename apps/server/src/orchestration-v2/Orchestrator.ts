@@ -224,8 +224,10 @@ import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuar
 import {
   chatTurnRefusal,
   isPassingWorkflowRefusal,
+  stepFreezeRefusal,
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
+  QUEUED_BY_FACTORY,
   waitingMessagePause,
   workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
@@ -1993,7 +1995,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // A person's or an agent's own send is the client and MCP gates' to judge.
       if (command.creationSource !== "provider" && command.creationSource !== "server") return null;
-      if (!(yield* factoryOn) || !(yield* isBuilderThread(command.threadId))) return null;
+      if (!(yield* factoryOn)) return null;
+      if (!(yield* isBuilderThread(command.threadId)))
+        return command.restartContinuationOfRunId === undefined
+          ? null
+          : yield* stepFreezeRefusal(command.threadId);
       // A steer joins the open turn its dispatch already priced; one that cannot is refused later.
       if (isFactorySteerMessage(command.messageId) && command.dispatchMode.type === "steer_active")
         return null;
@@ -2014,7 +2020,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
         ? yield* workflowTurnRefusal(command, projectId)
-        : yield* chatTurnRefusal(command.threadId, projectId, continued, personAnswer);
+        : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
     (effect, command) =>
       effect.pipe(
@@ -2023,21 +2029,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.orElseSucceed(() => uncheckedTurnRefusal(command)),
       ),
   );
-  // The client gate judged a typed message when it was sent; Factory may have been frozen since.
-  const typedMessagePause = Effect.fn("Orchestrator.typedMessagePause")(
+  // A message was judged when it was sent; Factory may have been frozen since.
+  const queuedMessagePause = Effect.fn("Orchestrator.queuedMessagePause")(
     function* (
       { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+      runId: RunId,
       message: OrchestrationV2ConversationMessage,
     ) {
-      if (
-        message.createdBy !== "user" ||
-        message.creationSource === "provider" ||
-        message.creationSource === "server" ||
-        message.scheduledTaskId !== undefined
-      )
-        return null;
-      if (!(yield* factoryOn) || !(yield* isBuilderThread(id))) return null;
-      return yield* waitingMessagePause(id, projectId);
+      // It only replays what the CLI already wrote.
+      if (isBufferedProviderNotification(message)) return null;
+      if (!(yield* factoryOn)) return null;
+      // Factory holds its own priced turns itself, and nobody could resume one.
+      if (yield* isMeteredRun(factoryDatabase, projectId, id, runId)) return null;
+      return yield* waitingMessagePause({ ...message, messageId: message.id }, projectId);
     },
     Effect.provideService(SqlClient.SqlClient, factoryDatabase),
     Effect.orElseSucceed(() => UNCHECKED_PAUSE),
@@ -3171,7 +3175,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const factoryPause =
         queuedMessage === undefined
           ? null
-          : yield* typedMessagePause(projection.thread, queuedMessage);
+          : yield* queuedMessagePause(projection.thread, queuedRun.id, queuedMessage);
       if (worktreeMissing || instanceDisabled || providerFailed || factoryPause !== null) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
@@ -14257,6 +14261,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be promoted to Steer.",
+      });
+    }
+    if ((yield* queuedMessagePause(projection.thread, queuedRun.id, queuedMessage)) !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: QUEUED_BY_FACTORY,
       });
     }
 

@@ -4454,7 +4454,7 @@
   "13e4b34470c4952d": "Afficher l’app Android",
   "c3eab686a68c1feb": "Recompiler et ouvrir",
   "b8858b2b50e824bb": "Ouvrir cette version",
-  "c20dfbe5108ed8da": "S’ouvre sur l’ordinateur du serveur. Les sites externes sont bloqués. Certaines images ou certains services peuvent manquer.",
+  "0e38ffdc6e70ae85": "S’ouvre sur l’ordinateur du serveur. Cette fenêtre n’a pas accès à Internet. Les styles, polices, images et services d’autres sites manquent ici.",
   "1b5d712b9c9be94c": "Utilisez un appareil de test sans données personnelles. L’installation peut remplacer une app existante.",
   "9853cee011da8603": "Sur le Mac serveur, ouvrez Xcode → Open Developer Tool → Simulator. Si Xcode ou l’iPhone simulé manque, demandez au propriétaire de le configurer.",
   "d82256aa66becdf3": "Sur le serveur, ouvrez Android Studio → Device Manager. Cliquez sur Play à côté d’un téléphone virtuel. Si Android Studio ou le téléphone manque, demandez au propriétaire de le configurer.",
@@ -15164,7 +15164,18 @@
   "88a0d387df50785a": "Demandeur",
   "109fc2227fc475ab": "Non déclaré",
   "fdaf1d1de0dbf627": "Critique",
+  "0de9cd4a90228c7e": "Aucune étape de build. Factory ouvre index.html tel quel. La page peut aussi lire les autres fichiers web du projet, comme les fichiers JSON, texte et PDF.",
   "55472f2558f17c5d": ["Au moins ", ["amount"]],
+  "f1ee948886477fc5": [
+    "1 fichier est laissé de côté, car ce n’est pas un fichier web : ",
+    ["names"]
+  ],
+  "fbd3908ef57ea458": [
+    ["count"],
+    " fichiers sont laissés de côté, car ce ne sont pas des fichiers web : ",
+    ["names"]
+  ],
+  "cf0a6440759ecd7a": "La vérification du navigateur ne peut plus ouvrir ce projet sans étape de build.",
   "182f18ad3199fecd": "Chargement des contrôles du projet…",
   "520c4f656152a42b": "Impossible de charger les contrôles du projet.",
   "23de93225f356396": "Ajoutez un script test, check, lint, build ou typecheck à package.json. Faites un commit de ce fichier et de package-lock.json sur la branche de base, puis actualisez.",
@@ -15498,7 +15509,10 @@
   "b35171d2d9085741": "Choisir une commande de compilation",
   "391ef7ebc9d0e00b": "URL de l’aperçu web",
   "21bb171cc8206042": "Approuver et activer",
+  "1afcb54c1c5d884d": "Aucune étape de build",
   "31a7288f7a649b43": "Les builds déjà vérifiés mais pas encore approuvés devront passer par Vérifier à nouveau. Les builds approuvés ne sont pas concernés.",
+  "9a8ae2d3fe480dac": "Ce projet a maintenant un script de compilation : ouvrir ses fichiers tels quels ne fonctionne plus.",
+  "12506e97af2ffa45": ["Utiliser cette commande de compilation : ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Modifier les réglages de la vérification dans le navigateur",
   "964c27130714a806": "Désactiver la vérification dans le navigateur",
@@ -26210,7 +26224,6 @@
   "95512f188a6c4ff7": "Demandez à un propriétaire du projet de choisir une commande.",
   "68ef4e14e85d00a4": "Avant de publier, configurez la vérification mobile dans les paramètres du projet.",
   "87b4ca3b9b599723": "Demande à l’administration du serveur d’activer la vérification dans le navigateur et de redémarrer le serveur.",
-  "fb849cf5c8436aa9": "Ajoutez un script de compilation à package.json ou un fichier build.mjs à la racine du projet, puis actualisez la page.",
   "db86cb917eb7d6b4": "Un propriétaire du projet doit activer la vérification dans le navigateur dans la configuration du projet.",
   "c43d8d65b94d558a": "Vérifie les réglages mis à jour de la vérification dans le navigateur dans la configuration du projet avant de les approuver.",
   "f27a077d1d0fe209": "Réparez le préréglage web dans la configuration du projet. Vérifiez la commande de compilation et l’URL d’aperçu.",
@@ -26219,6 +26232,49 @@
   "bdc1c7c8e6934481": "Dossier des aperçus de l’app",
   "7bdc34fe15c09a83": "Adresse web de l’aperçu",
   "c1e5ed099ca7ca22": "Machine pour exécuter les builds",
+  "9415cb9835f29cd5": "Votre projet a un script de compilation : ses fichiers ne peuvent donc pas être ouverts tels quels. Actualisez la page, puis choisissez la commande de build.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " doit s’appeler ",
+    ["expected"],
+    ", en minuscules. Renommez-le, validez la modification dans Git, puis actualisez la page."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory utilise le nom ",
+    ["file"],
+    " pour sa propre copie du site. Renommez ce fichier ou ce dossier, validez la modification dans Git, puis actualisez la page."
+  ],
+  "76e069e545b47633": [
+    "Le nom ",
+    ["file"],
+    " contient une barre oblique inverse ou des caractères illisibles. Renommez-le, validez la modification dans Git, puis actualisez la page."
+  ],
+  "38b888b306330b78": "Git n’a pas pu lister les fichiers validés de ce projet : Factory ne sait donc pas encore comment l’ouvrir. Vérifiez que « git status » fonctionne dans le dossier du projet, puis actualisez la page.",
+  "f3cfb2c50f279ba1": "Votre projet a un package.json sans script de compilation. Ajoutez-y un script « build », ou supprimez le fichier si la page fonctionne sans lui. Validez la modification dans Git, puis actualisez la page.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " a besoin d’un programme sur le serveur web. Factory ne peut vérifier que les pages qui fonctionnent sans."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " doit d’abord être compilé. Ajoutez un script de compilation à package.json ou un fichier build.mjs, validez-le dans Git, puis actualisez la page."
+  ],
+  "afe4e2a6d513d649": [
+    "La page d’accueil se trouve dans le dossier ",
+    ["file"],
+    ". Sans étape de build, index.html doit être à la racine du projet. Déplacez-y le site, validez la modification dans Git, puis actualisez la page."
+  ],
+  "20df0192ded522b1": "Ajoutez un script de compilation à package.json, un fichier build.mjs ou un fichier index.html à la racine du projet. Validez-le dans Git, puis actualisez la page.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " est un lien ou un sous-module. Validez les fichiers eux-mêmes dans Git, puis actualisez la page."
+  ],
+  "ba2aa8552f3236f7": [
+    "Deux noms validés dans Git ne diffèrent que par les majuscules ou par la façon dont un accent est enregistré : ",
+    ["file"],
+    ". Renommez l’un d’eux, validez la modification, puis actualisez la page."
+  ],
+  "4d90d04c9bceb653": "Le site compte plus de 4 096 fichiers ou 128 Mo. Sans étape de build, c’est plus que ce que la vérification dans le navigateur peut conserver.",
   "2f82ee9006e63632": "Non défini",
   "f3ab6794664cd5f0": ["Saisissez 0 ou plus. Conservé : ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "non défini",

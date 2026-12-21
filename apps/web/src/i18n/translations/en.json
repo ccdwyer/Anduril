@@ -4331,7 +4331,7 @@
   "13e4b34470c4952d": "Show Android app",
   "c3eab686a68c1feb": "Rebuild and open",
   "b8858b2b50e824bb": "Open this build",
-  "c20dfbe5108ed8da": "Opens on the server computer. Outside sites are blocked, so some images or services may be missing.",
+  "0e38ffdc6e70ae85": "Opens on the server computer. This window has no internet. Styles, fonts, images and services from other sites are missing here.",
   "1b5d712b9c9be94c": "Use a test device without personal data. Installing can replace an existing app.",
   "9853cee011da8603": "On the server Mac, open Xcode → Open Developer Tool → Simulator. If Xcode or the simulated iPhone is missing, ask the owner to set it up.",
   "d82256aa66becdf3": "On the server computer, open Android Studio → Device Manager. Press Play beside a virtual phone. If Android Studio or the virtual phone is missing, ask the owner to set it up.",
@@ -14823,7 +14823,11 @@
   "88a0d387df50785a": "Requester",
   "109fc2227fc475ab": "Unreported",
   "fdaf1d1de0dbf627": "Critical",
+  "0de9cd4a90228c7e": "No build step. Factory opens index.html as it is. The page can also read the project’s other web files, such as JSON, text and PDF files.",
   "55472f2558f17c5d": ["At least ", ["amount"]],
+  "f1ee948886477fc5": ["1 file is left out because it isn’t a web file: ", ["names"]],
+  "fbd3908ef57ea458": [["count"], " files are left out because they aren’t web files: ", ["names"]],
+  "cf0a6440759ecd7a": "The browser check can no longer open this project without a build step.",
   "182f18ad3199fecd": "Loading project checks…",
   "520c4f656152a42b": "Couldn’t load project checks.",
   "23de93225f356396": "Add a test, check, lint, build or typecheck script to package.json. Commit it and package-lock.json on the base branch, then refresh.",
@@ -15152,7 +15156,10 @@
   "b35171d2d9085741": "Select a build command",
   "391ef7ebc9d0e00b": "Web preview URL",
   "21bb171cc8206042": "Approve and enable",
+  "1afcb54c1c5d884d": "No build step",
   "31a7288f7a649b43": "Builds already verified but not yet approved will need Verify again. Approved builds are not affected.",
+  "9a8ae2d3fe480dac": "This project has a build script now, so opening its files as they are no longer works.",
+  "12506e97af2ffa45": ["Use this build command: ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Change browser check settings",
   "964c27130714a806": "Turn off the browser check",
@@ -25719,7 +25726,6 @@
   "95512f188a6c4ff7": "Ask a project owner to choose a project command.",
   "68ef4e14e85d00a4": "Set up the phone check in project setup before publishing.",
   "87b4ca3b9b599723": "Ask the server administrator to turn on the browser check and restart the server.",
-  "fb849cf5c8436aa9": "Add a build script to package.json or a build.mjs file at the project root, then refresh.",
   "db86cb917eb7d6b4": "A project owner must turn on the browser check in project setup.",
   "c43d8d65b94d558a": "Review the updated browser check settings in project setup before approving them.",
   "f27a077d1d0fe209": "Repair the web preset in project setup. Check the build command and preview URL.",
@@ -25728,6 +25734,49 @@
   "bdc1c7c8e6934481": "Folder for app previews",
   "7bdc34fe15c09a83": "Preview web address",
   "c1e5ed099ca7ca22": "Machine to run builds",
+  "9415cb9835f29cd5": "Your project has a build script, so its files can’t be opened as they are. Refresh, then choose the build command.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " has to be named ",
+    ["expected"],
+    ", in small letters. Rename it and commit it, then refresh."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory uses the name ",
+    ["file"],
+    " for its own copy of the website. Rename that file or folder and commit it, then refresh."
+  ],
+  "76e069e545b47633": [
+    "The name ",
+    ["file"],
+    " has a backslash or characters that can’t be read as text. Rename it and commit it, then refresh."
+  ],
+  "38b888b306330b78": "Git couldn’t list the committed files of this project, so Factory doesn’t know yet how to open it. Check that “git status” works in the project folder, then refresh.",
+  "f3cfb2c50f279ba1": "Your project has a package.json without a build script. Add a “build” script to it, or remove the file if the page works without it. Commit the change, then refresh.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " needs a program on the web server. Factory can only check pages that work without one."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " has to be built first. Add a build script to package.json or a build.mjs file, commit it, then refresh."
+  ],
+  "afe4e2a6d513d649": [
+    "The start page is in the folder ",
+    ["file"],
+    ". Without a build step, index.html has to be at the top of the project. Move the website there and commit it, then refresh."
+  ],
+  "20df0192ded522b1": "Add a build script to package.json, a build.mjs file or an index.html file at the top of the project. Commit it, then refresh.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " is a link or a submodule. Commit the files themselves, then refresh."
+  ],
+  "ba2aa8552f3236f7": [
+    "Two committed names differ only in upper and lower case or in how an accent is stored: ",
+    ["file"],
+    ". Rename one of them and commit it, then refresh."
+  ],
+  "4d90d04c9bceb653": "The website has more than 4,096 files or 128 MB. Without a build step, that is more than the browser check can keep.",
   "2f82ee9006e63632": "Unset",
   "f3ab6794664cd5f0": ["Enter 0 or more. Kept ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "unset",

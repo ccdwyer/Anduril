@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   type FactoryProducts,
+  PLAIN_SITE,
   PROJECT_CHECKS,
   type ProjectId,
   type ProviderInstanceId,
@@ -57,6 +58,7 @@ import {
   parseWebBuildCommand,
   webBuildToolProblem,
 } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import { isPlainSite, readCommittedWebsite } from "../plugins/verifiers/PlainSite.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import { sanitizeWebPreviewUrl } from "../preview/WebPreviewSender.ts";
 
@@ -169,34 +171,11 @@ const webChecksOptIn = Effect.gen(function* () {
 
 export const webVerifierEnabled = webVerifierDisabledBy.pipe(Effect.map((reason) => !reason));
 
-const buildManifest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ scripts: Schema.Struct({ build: Schema.String }) })),
-);
-
-// Return only fixed recipes. A project's script text can contain private configuration.
-const detectWebBuild = Effect.fn("ProjectReadiness.detectWebBuild")(
-  function* (fs: FileSystem.FileSystem, path: Path.Path, repo: string) {
-    const root = yield* fs.realPath(repo);
-    const file = (name: string) => lstatIfPresent(fs, path.join(root, name));
-    const manifest = yield* file("package.json");
-    if (manifest?.type === "File" && manifest.size <= 512 * 1024) {
-      const decoded = buildManifest(yield* fs.readFileString(path.join(root, "package.json")));
-      if (Option.isSome(decoded) && decoded.value.scripts.build.trim()) {
-        if ((yield* file("package-lock.json"))?.type === "File")
-          return "npm ci && npm run build" as const;
-        return "npm run build" as const;
-      }
-    }
-    if ((yield* file("build.mjs"))?.type === "File") return "node build.mjs" as const;
-  },
-  Effect.orElseSucceed(() => undefined),
-);
-
 function webBuildIssue(preset: ReturnType<typeof decodeWebPreset>) {
   if (Option.isNone(preset)) return "preset" as const;
   const url = URL.parse(preset.value.targetUrl);
   const validUrl = url?.protocol === "http:" || url?.protocol === "https:";
-  if (!parseWebBuildCommand(preset.value.buildCommand))
+  if (!isPlainSite(preset.value.buildCommand) && !parseWebBuildCommand(preset.value.buildCommand))
     return validUrl ? ("command" as const) : ("preset" as const);
   return validUrl ? undefined : ("url" as const);
 }
@@ -214,9 +193,9 @@ const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
     SELECT enabled, requires_review, config_json, updated_at_ms FROM factory_plugin_project_bindings
     WHERE project_id = ${projectId} AND plugin_name = ${WEB_VERIFIER_PLUGIN_NAME}
   `.pipe(Effect.orElseSucceed(() => null));
-  if (!rows) return { webBuild: "unavailable", command: undefined } as const;
+  if (!rows) return { webBuild: "unavailable", command: undefined, plain: false } as const;
   const binding = rows[0];
-  if (!binding) return { webBuild: "missing", command: undefined } as const;
+  if (!binding) return { webBuild: "missing", command: undefined, plain: false } as const;
   const preset = decodeWebPreset(binding.config_json);
   const issue = webBuildIssue(preset);
   return {
@@ -227,6 +206,7 @@ const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
         : issue
           ? "invalid"
           : "configured",
+    plain: Option.isSome(preset) && isPlainSite(preset.value.buildCommand),
     ...(!issue && binding.enabled && !binding.requires_review && Option.isSome(preset)
       ? { command: preset.value.buildCommand }
       : {}),
@@ -255,15 +235,14 @@ export const checkProjectBuildTool = Effect.fn("ProjectReadiness.checkProjectBui
   }
   if (!workspaceRoot) return "node";
   if (binding.webBuild === "missing") {
-    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
-    if (Option.isNone(fs)) return;
-    const command = yield* detectWebBuild(
-      fs.value,
-      yield* Path.Path.pipe(Effect.provide(NodePath.layer)),
-      workspaceRoot,
-    );
-    if (command)
-      return yield* Effect.promise(() => webBuildToolProblem(command, false, workspaceRoot));
+    const website = yield* Effect.tryPromise({
+      try: () => readCommittedWebsite(workspaceRoot, "HEAD"),
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (website && "command" in website)
+      return yield* Effect.promise(() =>
+        webBuildToolProblem(website.command, false, workspaceRoot),
+      );
   }
 });
 
@@ -384,10 +363,16 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const repo = absoluteDirectory(binding?.repoPath);
   const base = binding?.baseBranch;
   const root = absoluteDirectory(binding?.worktreeRoot);
+  let baseRevision: string | undefined;
   const repositoryIssue =
     fs && binding && !binding.requiresConfirmation && repo && base
       ? yield* checkRepository({ ...binding, repo: binding.repo ?? "" }).pipe(
           Effect.flatMap(() => checkProjectBase(repo, base, !binding.repo)),
+          Effect.tap((revision) =>
+            Effect.sync(() => {
+              baseRevision = revision;
+            }),
+          ),
           Effect.match({
             onSuccess: () => undefined,
             onFailure: (error) =>
@@ -436,7 +421,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       : null;
   const tariff = pricing?.tariff ?? null;
   const disabledBy = yield* webVerifierDisabledBy;
-  const { command, ...web } = yield* readWebBinding(projectId, sql);
+  const { command, plain: savedPlain, ...web } = yield* readWebBinding(projectId, sql);
   const projectCommandsReady =
     choice === "other"
       ? yield* Effect.gen(function* () {
@@ -460,17 +445,23 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
         : hasPhoneCheck
           ? ("phone" as const)
           : null;
-  const webBuildCommand =
-    choice !== "phone" &&
-    choice !== "other" &&
-    !disabledBy &&
-    (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
-    repo &&
-    fs
-      ? yield* detectWebBuild(fs, path, repo)
+  const webChecks = choice !== "phone" && choice !== "other" && !disabledBy;
+  const undecided = web.webBuild === "missing" || ("webBuildIssue" in web && !!web.webBuildIssue);
+  // A folder nobody confirmed yet has no base branch, so its current commit stands in.
+  const revision = baseRevision ?? (binding?.requiresConfirmation ? "HEAD" : undefined);
+  // One commit answers for the build command and for the files as they are. A saved build command
+  // needs neither.
+  const website =
+    webChecks && (undecided || savedPlain) && repo && revision
+      ? yield* Effect.tryPromise({
+          try: () => readCommittedWebsite(repo, revision),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => ({ reason: "unread" }) as const))
       : undefined;
+  const webBuildCommand = website && "command" in website ? website.command : undefined;
+  const plainSite = website && "leftOut" in website ? website : undefined;
   const tool =
-    choice !== "phone" && choice !== "other" && !disabledBy && (command ?? webBuildCommand);
+    webChecks && (command ?? webBuildCommand ?? (undecided && plainSite ? PLAIN_SITE : undefined));
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
     : (yield* Effect.promise(() => isolationAvailable(repo ?? undefined)))
@@ -545,6 +536,8 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     ...(secondReview === null ? {} : { secondReview: secondReview ?? ("custom" as const) }),
     ...web,
     ...(webBuildCommand ? { webBuildCommand } : {}),
+    ...(plainSite ? { plainSite } : {}),
+    ...(website && "reason" in website ? { plainSiteRefusal: website } : {}),
     ...(yield* executionReadiness(projectId, sql)),
     ...((yield* readAdminProjectRepository(projectId)) ? { repositoryManaged: true } : {}),
     ...(binding && !binding.requiresConfirmation && !binding.repo ? { localRepository: true } : {}),

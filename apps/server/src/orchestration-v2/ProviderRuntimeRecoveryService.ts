@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { BUILDER_QUESTION_LOST } from "../factory/execution/FactoryThreadGuards.ts";
+import { restartedMessageHold } from "../factory/steering/chatTurns.ts";
 import { partOfBuild } from "../factory/steering/requestMembership.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -483,6 +484,10 @@ export const make = Effect.gen(function* () {
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
+      const factoryHolds = new Map<
+        string,
+        Effect.Success<ReturnType<typeof restartedMessageHold>>
+      >();
       for (const run of resendCandidates) {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
@@ -529,6 +534,18 @@ export const make = Effect.gen(function* () {
             runId: run.id,
           });
           continue;
+        }
+        const message = queuedMessages.find(({ id }) => id === run.userMessageId);
+        if (Option.isSome(factoryDatabase) && message && !retryableMessageIds.has(message.id)) {
+          const hold = yield* restartedMessageHold(projection.thread, message).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase.value),
+          );
+          if (hold !== null) {
+            factoryHolds.set(run.id, hold);
+            // Kept in the queue from here on, like a person's unsent message.
+            if (hold.ended === undefined) retryableMessageIds.add(message.id);
+            continue;
+          }
         }
         resentRuns.push(run);
         resends.push({
@@ -641,6 +658,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            ...factoryHolds.get(run.id),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
@@ -872,7 +890,7 @@ export const make = Effect.gen(function* () {
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: detail,
+            message: factoryHolds.get(run.id)?.ended ?? detail,
           },
         });
       }

@@ -59,6 +59,8 @@ import { runRolesMigrations } from "./RolesMigrations.ts";
 import * as RolesRpc from "./RolesRpc.ts";
 
 const decodeRemoval = Schema.decodeUnknownSync(FactoryRolesRevokeProjectRoleInput);
+const encodeMembers = Schema.encodeEffect(FactoryRolesListProjectMembersResult);
+const decodeMembers = Schema.decodeUnknownEffect(FactoryRolesListProjectMembersResult);
 const decodeGrant = Schema.decodeUnknownSync(FactoryRolesSetProjectRoleInput);
 
 const makeTestLayer = (
@@ -799,6 +801,128 @@ it.effect.each(["origin", "branch", "history"] as const)(
     ),
 );
 
+it.effect("offers a website without a build step from the committed files", () =>
+  Effect.gen(function* () {
+    yield* runRolesMigrations();
+    yield* runFactoryPluginMigrations();
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const store = yield* ProjectRoleStore.ProjectRoleStore;
+    const rpc = yield* RolesRpc.RolesRpc;
+    const actorId = SteeringAuthorId.make("owner");
+    const projectId = ProjectId.make("alpha");
+    const session = { subject: "principal", scopes: [AuthOrchestrationOperateScope] };
+    yield* store.registerPrincipal({ actorId, subject: session.subject, displayName: "Owner" });
+    yield* store.setRole({ actorId, projectId, role: "owner" });
+    const { config, init, git } = yield* projectFolder(projectId);
+    const answer = (confirmed: boolean) =>
+      rpc.listProjectMembers({ projectId, readinessFor: actorId }, session).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            GH_HOST: "fixture.invalid",
+            T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
+            ...(confirmed
+              ? { T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: config }) }
+              : {}),
+          }),
+        ),
+      );
+    const inspect = (confirmed: boolean) =>
+      answer(confirmed).pipe(
+        Effect.map(({ readiness }) => ({
+          command: readiness?.webBuildCommand,
+          plain: readiness?.plainSite,
+          refusal: readiness?.plainSiteRefusal,
+          webBuild: readiness?.webBuild,
+        })),
+      );
+    const write = (name: string, text = "") =>
+      fs.writeFileString(path.join(config.repoPath, name), text);
+    const none = {
+      command: undefined,
+      plain: undefined,
+      refusal: undefined,
+      webBuild: "missing" as const,
+    };
+    yield* write("index.html");
+    assert.deepStrictEqual(yield* inspect(false), none);
+    init();
+    assert.deepStrictEqual(yield* inspect(true), { ...none, refusal: { reason: "missing" } });
+    for (const name of ["a.docx", "b.docx", "c.docx", "d.docx", ".env"]) yield* write(name);
+    git("add", ".");
+    git("commit", "-m", "Site");
+    const plain = { leftOut: 4, leftOutNames: ["a.docx", "b.docx", "c.docx"] };
+    assert.deepStrictEqual(yield* inspect(false), { ...none, plain });
+    assert.deepStrictEqual(yield* inspect(true), { ...none, plain });
+    yield* sql`INSERT INTO factory_plugins VALUES ('factory.verifier.web','1','verifier','[]','[]','{}',1)`;
+    const saved = JSON.stringify({
+      schemaVersion: 1,
+      platform: "web",
+      presetId: "web",
+      buildCommand: "static",
+      previewCommand: "node preview.mjs",
+      targetUrl: "http://localhost:4173/",
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    });
+    yield* sql`INSERT INTO factory_plugin_project_bindings
+      (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
+      VALUES ('alpha','factory.verifier.web',1,${saved},'{}',1)`;
+    assert.deepStrictEqual(yield* inspect(true), { ...none, plain, webBuild: "configured" });
+    const configured = { ...none, webBuild: "configured" as const };
+    // Only the commit counts, as in the check itself.
+    yield* write("build.mjs");
+    assert.deepStrictEqual(yield* inspect(true), { ...configured, plain });
+    const commit = () => {
+      git("add", "--all");
+      git("commit", "-m", "Change");
+    };
+    commit();
+    assert.deepStrictEqual(yield* inspect(true), { ...configured, command: "node build.mjs" });
+    yield* fs.remove(path.join(config.repoPath, "build.mjs"));
+    yield* write("contact.php");
+    commit();
+    const refusal = { reason: "server" as const, file: "contact.php" };
+    assert.deepStrictEqual(yield* inspect(true), { ...configured, refusal });
+    yield* sql`UPDATE factory_plugin_project_bindings
+      SET config_json = json_set(config_json, '$.buildCommand', 'node build.mjs')`;
+    assert.deepStrictEqual(yield* inspect(true), configured);
+    yield* sql`UPDATE factory_plugin_project_bindings
+      SET config_json = json_set(config_json, '$.buildCommand', 'static')`;
+    const loseTree = () => {
+      const tree = String(git("rev-parse", "HEAD^{tree}")).trim();
+      return fs.remove(
+        path.join(config.repoPath, ".git", "objects", tree.slice(0, 2), tree.slice(2)),
+        { force: true },
+      );
+    };
+    const first = String(git("rev-parse", "HEAD")).trim();
+    yield* write("contact.php", "changed");
+    commit();
+    yield* loseTree();
+    const unread = { ...configured, refusal: { reason: "unread" as const } };
+    assert.deepStrictEqual(yield* inspect(true), unread);
+    // Read once for each commit, so the answer for the first one is still there.
+    git("update-ref", "HEAD", first);
+    yield* loseTree();
+    assert.deepStrictEqual(yield* inspect(true), { ...configured, refusal });
+    // An app from before a new reason still reads the rest of the setup.
+    const wire = yield* encodeMembers(yield* answer(true));
+    const later = { reason: "from-a-later-server" };
+    const { readiness } = yield* decodeMembers({
+      ...wire,
+      readiness: { ...wire.readiness, plainSiteRefusal: later },
+    });
+    assert.strictEqual(readiness?.webBuild, "configured");
+    assert.deepStrictEqual(readiness?.plainSiteRefusal, later);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+
 it.effect("checks local project directories without creating a checkout or staging a preview", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -1265,9 +1389,6 @@ it.effect(
       yield* runFactoryPluginMigrations();
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tmp = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "team-preset-" });
-      const repoPath = path.join(tmp, "project");
-      yield* fs.makeDirectory(repoPath);
       const store = yield* ProjectRoleStore.ProjectRoleStore;
       const rpc = yield* RolesRpc.RolesRpc;
       const actorId = SteeringAuthorId.make("owner");
@@ -1275,20 +1396,28 @@ it.effect(
       const session = { subject: "individual", scopes: [AuthOrchestrationOperateScope] };
       yield* store.registerPrincipal({ actorId, subject: session.subject, displayName: "Owner" });
       yield* store.setRole({ actorId, projectId, role: "owner" });
+      const { config, init, git } = yield* projectFolder(projectId);
+      const { repoPath } = config;
+      init();
       const inspectProject = rpc
         .listProjectMembers({ projectId, readinessFor: actorId }, session)
         .pipe(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
             ConfigProvider.fromUnknown({
+              GH_HOST: "fixture.invalid",
               T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
-              T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: { repoPath } }),
+              T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: config }),
             }),
           ),
         );
-      const inspect = inspectProject.pipe(
+      const inspect = Effect.sync(() => {
+        git("add", "--all");
+        git("commit", "--allow-empty", "-m", "Change");
+      }).pipe(
+        Effect.andThen(inspectProject),
         Effect.map(({ readiness }) => {
-          assert.notInclude(JSON.stringify(readiness), tmp);
+          assert.notInclude(JSON.stringify(readiness), repoPath);
           assert.notInclude(JSON.stringify(readiness), "sensitive");
           return readiness?.webBuildCommand;
         }),
@@ -1312,8 +1441,9 @@ it.effect(
       yield* fs.remove(script);
       const manifest = path.join(repoPath, "package.json");
       const contents = JSON.stringify({ scripts: { build: "vite build --mode sensitive" } });
-      yield* fs.writeFileString(path.join(tmp, "outside"), contents);
-      yield* fs.symlink(path.join(tmp, "outside"), manifest);
+      const outside = path.join(path.dirname(repoPath), "outside");
+      yield* fs.writeFileString(outside, contents);
+      yield* fs.symlink(outside, manifest);
       assert.isUndefined(yield* inspect);
       yield* fs.writeFileString(script, "throw Error('never run')");
       assert.strictEqual(yield* inspect, "node build.mjs");
@@ -1327,7 +1457,10 @@ it.effect(
       yield* fs.remove(script);
       yield* fs.writeFileString(manifest, "{");
       assert.isUndefined(yield* inspect);
-    }).pipe(Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer)))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
 );
 
 it.effect(
