@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { useCanSetUpComputer } from "./ComputerSetupHost";
@@ -29,11 +30,25 @@ function ProjectSteps({
 }) {
   const gt = useGT();
   const state = useComputerCheck(environmentId);
+  const checks = state.info?.webChecks;
+  const choosing = useRef(false);
+  const settled = !state.busy && !state.restarting;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Continue the step the person started, across the server's own restart.
+  useEffect(() => {
+    if (!settled || !choosing.current) return;
+    choosing.current = false;
+    if (checks?.enabled) dispatchCommandPalette({ _tag: "OpenTeamProject", environmentId });
+  }, [settled, checks?.enabled, environmentId]);
   return (
     <section className="rounded-xl border bg-card p-5 text-left">
       <h2 className="font-semibold text-foreground">{gt`Set up a team project`}</h2>
       <div className="my-3 space-y-2 border-y py-3">
-        <ToolCheck state={state} />
+        <ToolCheck
+          state={state}
+          onTurnOn={() => {
+            choosing.current = true;
+          }}
+        />
         {(state.restarting || (!state.busy && !state.info?.tools?.git)) && (
           <Button
             size="compact"
@@ -45,7 +60,7 @@ function ProjectSteps({
       </div>
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-60">
-          {state.info?.webChecks?.enabled && !state.restarting && (
+          {checks?.enabled && !state.restarting && (
             <p className="text-sm font-medium">{gt`3. Choose your project`}</p>
           )}
           <p className="mt-1 text-sm text-pretty text-muted-foreground">
@@ -53,7 +68,7 @@ function ProjectSteps({
           </p>
         </div>
         <Button
-          variant={state.info?.webChecks?.enabled ? "default" : "outline"}
+          variant={checks?.enabled ? "default" : "outline"}
           disabled={disabled || state.restarting}
           onClick={() => dispatchCommandPalette({ _tag: "OpenTeamProject", environmentId })}
         >
