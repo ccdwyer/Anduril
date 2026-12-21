@@ -4381,6 +4381,10 @@
   "88c21478c28ded33": "Jede Prüfung führt KI-Code in einer temporären Kopie aus. Die Einrichtung kann Pakete herunterladen. Die Sandbox schützt deine Projektdateien und sperrt während der Prüfung den Netzwerkzugriff. Ohne Sandbox stoppt die Prüfung.",
   "af9f3bea09ed6d21": "Befehle kopieren",
   "1399ce853bac3be0": "Markiere die Befehle oben und kopiere sie von Hand.",
+  "5c8b555bec069929": "Antworten",
+  "4adbe7d6f1ade387": "Der Build wartet auf die Antwort und stoppt, wenn es zu lange dauert.",
+  "a0ec2d5a4a081763": ["Antworte bis ", ["time"], ", sonst stoppt dieser Build."],
+  "11cccede51709dd6": "Dieser Build wurde gestoppt, bevor die Frage des Builders beantwortet war. Hier zu antworten ist zu spät: Eine Nachricht erreicht den Build jetzt nicht mehr. Öffne das Factory-Board, um den Build erneut zu starten.",
   "eb4338e823bacf4c": "Fortsetzung nicht bestätigt",
   "1f3abd9ae2170073": [
     [
@@ -26648,6 +26652,7 @@
   "6c2a9314018d4e77": "Bitte einen Projektinhaber, dir diese Berechtigung zu erteilen.",
   "c6bada71bd146587": "Diesen Build muss eine freigabeberechtigte Person des Projekts ausliefern.",
   "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
+  "fb8c71d09b0d04b1": "Der Builder hat eine Frage",
   "ca40fc0b2ea325b8": "Die Genehmigung ist ausgesetzt. Schließe die ausstehende Prüfung ab, um fortzufahren.",
   "48206698327a38b9": "Warten auf die Freigabe dieses Builds durch den Projektinhaber.",
   "2a84586a41d145c7": "Warten auf die Freigabe dieses Builds durch eine freigabeberechtigte Person im Projekt.",

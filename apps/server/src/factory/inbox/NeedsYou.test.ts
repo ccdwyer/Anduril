@@ -4,6 +4,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   type FactoryWorkItemOperation,
+  ThreadId,
 } from "@t3tools/contracts";
 import { boardAttention, classifyOperation } from "@t3tools/shared/factoryBoardStatus";
 
@@ -63,6 +64,18 @@ describe("needsYouRow", () => {
     assert.strictEqual(row?.kind, "budget");
     assert.strictEqual(row?.sinceMs, null);
     assert.strictEqual(row?.sla.state, "unknown");
+  });
+
+  it("lists a builder's open question from when it was asked", () => {
+    const op = opOf({
+      ...base,
+      ...running,
+      question: { threadId: ThreadId.make("builder"), askedAtMs: t0 },
+    });
+    const row = needsYouRow(op, t0 + policy.dueSoonMs, policy);
+    assert.deepInclude(row, { kind: "status", reason: "running", sinceMs: t0 });
+    assert.strictEqual(row?.sla.state, "due_soon");
+    assert.isTrue(boardAttention(op));
   });
 
   it("counts a reconcile hold from when the resume failed", () => {

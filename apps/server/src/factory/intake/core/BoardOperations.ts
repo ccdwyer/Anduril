@@ -25,6 +25,7 @@ import {
   deliveredOrOpenForRequest,
   stepsLeftAfterPr,
 } from "../../collaboration/QueuedBuildSettlement.ts";
+import { readOpenQuestions, type OpenQuestion } from "../../inbox/OpenQuestions.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import { REVIEW_SWITCH_UNREADABLE } from "../../execution/BuildsSwitch.ts";
 import { REVIEW_STARTED } from "../../execution/ReviewOutcome.ts";
@@ -709,6 +710,15 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       totals.set(key, total);
     }
   }
+  const questions = new Map<string, OpenQuestion>();
+  const shownRequests = new Set(rows.map((row) => spendKey([row.projectId, row.requestId])));
+  for (const question of yield* readOpenQuestions(sql).pipe(Effect.mapError(storeError))) {
+    const own = spendKey([question.projectId, question.requestId]);
+    const parent = parents.get(own);
+    // A ticket without its own card asks on its feature's.
+    const key = !shownRequests.has(own) && parent ? spendKey([question.projectId, parent]) : own;
+    if (!questions.has(key)) questions.set(key, question);
+  }
   // Only recorded refusals need a live workflow or budget lookup.
   const operations = yield* Effect.forEach(
     rows,
@@ -898,6 +908,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           const remote = notices.get(op.workItemId);
           if (remote && !op.buildNotice) op.buildNotice = remote;
           if (receiptPending) op.finishing = true;
+          const question = questions.get(spendKey([op.projectId, op.requestId]));
+          if (question && lane === "active") {
+            op.question = {
+              threadId: question.threadId,
+              askedAtMs: question.askedAtMs,
+              // A turn resumed by a restart no longer ends at its first deadline.
+              ...(question.turnStartedAtMs >= startedAtMs
+                ? { answerByMs: question.answerByMs }
+                : {}),
+            };
+          }
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

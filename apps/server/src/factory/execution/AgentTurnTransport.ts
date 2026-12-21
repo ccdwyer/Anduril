@@ -301,6 +301,19 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         );
         const quoted = failure ? ` ("${failure.message.replace(/\.$/, "")}")` : "";
         if (lastRun.status !== "failed") {
+          // A dismissed or answered question left a record; one that lapsed with the turn did not.
+          const unanswered = sql
+            ? yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests q
+                JOIN orchestration_v2_projection_provider_turns t
+                  ON t.provider_turn_id=q.provider_turn_id AND t.thread_id=q.thread_id
+                WHERE q.thread_id=${target.threadId} AND t.run_attempt_id=${lastRun.activeAttemptId}
+                  AND q.kind='user_input' AND q.status IN ('cancelled','expired')
+                  AND NOT EXISTS (SELECT 1 FROM factory_steering_answers a
+                    WHERE a.thread_id=q.thread_id AND a.runtime_request_id=q.runtime_request_id)
+              `.pipe(Effect.orElseSucceed(() => []))
+            : [];
+          if (unanswered.length) return "the builder asked a question that was not answered";
           return continued
             ? "the server restarted during this turn, and its continuation was stopped"
             : undefined;

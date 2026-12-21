@@ -4380,6 +4380,10 @@
   "88c21478c28ded33": "Chaque vérification exécute du code écrit par l’IA dans une copie temporaire. La préparation peut télécharger des paquets. Le bac à sable protège vos fichiers et bloque le réseau pendant la vérification. Sans lui, la vérification s’arrête.",
   "af9f3bea09ed6d21": "Copier les commandes",
   "1399ce853bac3be0": "Sélectionnez les commandes ci-dessus et copiez-les manuellement.",
+  "5c8b555bec069929": "Répondre",
+  "4adbe7d6f1ade387": "Le build attend la réponse et s’arrête si elle tarde trop.",
+  "a0ec2d5a4a081763": ["Répondez avant ", ["time"], ", sinon ce build s’arrêtera."],
+  "11cccede51709dd6": "Ce build s’est arrêté avant que la question du builder ait reçu une réponse. Il est trop tard pour répondre ici : un message envoyé maintenant n’atteint pas le build. Ouvrez le tableau Factory pour relancer le build.",
   "eb4338e823bacf4c": "Continuation non confirmée",
   "1f3abd9ae2170073": [
     [
@@ -26693,6 +26697,7 @@
   "6c2a9314018d4e77": "Demandez à un propriétaire du projet de vous accorder cette autorisation.",
   "c6bada71bd146587": "Un approbateur du projet doit livrer ce build.",
   "641abc6d6aaf8e16": "Modification annulée dans votre projet",
+  "fb8c71d09b0d04b1": "Le builder a une question",
   "ca40fc0b2ea325b8": "L’approbation est suspendue. Terminez la revue en attente avant de continuer.",
   "48206698327a38b9": "En attente de l’approbation de cette compilation par le propriétaire du projet.",
   "2a84586a41d145c7": "En attente de l’approbation de cette compilation par un approbateur du projet.",

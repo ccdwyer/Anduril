@@ -54,6 +54,12 @@ const STOCK_SEND_DEFERRED =
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 
+/** Shown to the client as is when the question closed before the answer arrived. */
+export const ANSWER_TOO_LATE =
+  "This answer came too late, so it was not sent. The builder had already stopped or moved on. Open the Factory board to check the build or start it again.";
+
+const ALREADY_ANSWERED = "This question was already answered, so this answer was not sent.";
+
 interface ClientCommand {
   readonly type: string;
   readonly commandId: CommandId;
@@ -148,9 +154,25 @@ export const layer = Layer.effect(
         // receipt says whether it was accepted. Until then the latest matching submission owns
         // the row; a command id reused for another question is refused.
         return yield* Effect.gen(function* () {
+          const runtimeRequestId = String(command.requestId);
+          const threadId = enabled ? threadIdOf(command) : null;
+          // Only a builder's thread: every other chat keeps the stock answer. No ledger, no builder.
+          const builder = yield* sql`
+              SELECT 1 FROM factory_dispatch_outbox WHERE thread_id = ${threadId} LIMIT 1
+            `.pipe(Effect.orElseSucceed(() => []));
+          const [closed] = builder.length
+            ? yield* sql<{ readonly status: string }>`
+              SELECT status FROM orchestration_v2_projection_runtime_requests
+              WHERE runtime_request_id = ${runtimeRequestId} AND thread_id = ${threadId}
+                AND kind = 'user_input' AND status <> 'pending'
+                AND NOT EXISTS (SELECT 1 FROM orchestration_v2_command_receipts
+                  WHERE command_id = ${command.commandId})
+            `
+            : [];
+          if (closed)
+            return yield* refuse(closed.status === "resolved" ? ALREADY_ANSWERED : ANSWER_TOO_LATE);
           const running = yield* requestFor(command);
           if (running === null) return;
-          const runtimeRequestId = String(command.requestId);
           const [existing] = yield* sql<{
             readonly thread_id: string;
             readonly runtime_request_id: string;

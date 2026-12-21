@@ -4357,6 +4357,10 @@
   "88c21478c28ded33": "Cada verificação executa código escrito por IA em uma cópia temporária. A preparação pode baixar pacotes. O ambiente isolado protege seus arquivos e bloqueia a rede durante a verificação. Sem ele, a verificação é interrompida.",
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecione os comandos acima e copie-os manualmente.",
+  "5c8b555bec069929": "Responder",
+  "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
+  "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
+  "11cccede51709dd6": "Este build parou antes de a pergunta do builder ser respondida. É tarde demais para responder aqui: uma mensagem enviada agora não chega ao build. Abra o quadro do Factory para iniciar o build novamente.",
   "eb4338e823bacf4c": "Continuação não confirmada",
   "1f3abd9ae2170073": [
     [
@@ -26630,6 +26634,7 @@
   "6c2a9314018d4e77": "Peça a um proprietário do projeto que conceda essa permissão.",
   "c6bada71bd146587": "Um aprovador do projeto precisa entregar este build.",
   "641abc6d6aaf8e16": "Alteração desfeita no projeto",
+  "fb8c71d09b0d04b1": "O builder tem uma pergunta",
   "ca40fc0b2ea325b8": "A aprovação está suspensa. Conclua a revisão pendente para continuar.",
   "48206698327a38b9": "Aguardando a aprovação desta compilação pelo proprietário do projeto.",
   "2a84586a41d145c7": "Aguardando a aprovação desta compilação por um aprovador do projeto.",

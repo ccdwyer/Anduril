@@ -1673,6 +1673,48 @@ describe("Factory operations board", () => {
       checkout.pendingApprovals = 1;
     }
   });
+  it("puts a builder's question on its ticket, with the way to answer for those who may", async () => {
+    const op = operations.find((op) => op.workItemId === "queued")! as Record<string, unknown>;
+    const before = { ...op };
+    Object.assign(op, {
+      intake: "claimed",
+      run: "running",
+      question: {
+        threadId: "builder",
+        askedAtMs: 1,
+        answerByMs: new Date(2026, 11, 20, 20, 17).getTime(),
+      },
+    });
+    const board = (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    try {
+      await using screen = await render(board);
+      const card = screen.getByTestId("board-item-queued");
+      expect(card.element().textContent).toContain("The builder has a question");
+      await userEvent.click(card);
+      const ticket = page.getByTestId("board-ticket");
+      await expect
+        .element(ticket.getByText(/^Answer by .*8:17.* or this build stops\.$/))
+        .toBeVisible();
+      const answer = ticket.getByRole("link", { name: "Answer" });
+      expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
+      state.canOperate = false;
+      await screen.rerender(<div>{board}</div>);
+      await userEvent.click(screen.getByTestId("board-item-queued"));
+      await expect.element(ticket.getByText("The builder has a question")).toBeVisible();
+      expect(ticket.element().textContent).not.toContain("Answer");
+    } finally {
+      state.canOperate = true;
+      for (const key of Object.keys(op)) delete op[key];
+      Object.assign(op, before);
+    }
+  });
   it("directs a failed build to changes rather than approval", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")!;
     checkout.verification = "failed";

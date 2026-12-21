@@ -1,5 +1,6 @@
 import { buildNoticeText, remoteOutcome, statusText } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
+import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
 import { FeatureTickets } from "./FeatureTickets";
 import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { Link } from "@tanstack/react-router";
@@ -545,6 +546,11 @@ function TicketPanel({
             {item.redactedSummary || item.incidentKey}
           </SheetDescription>
           {guidance ? <p className="text-xs leading-5">{guidance}</p> : null}
+          {op?.question && (
+            <p className="text-xs leading-5">
+              <AnswerDeadline environmentId={environmentId} question={op.question} />
+            </p>
+          )}
           <HoldNotice operation={op} />
           {(op?.pendingCharges ?? 0) > 0 && (
             <p className="text-xs leading-5">{gt`A budget charge is pending. Ask a project operator to check the dispatch before retrying.`}</p>
@@ -590,6 +596,14 @@ function TicketPanel({
           </dl>
         </div>
         <div className="flex flex-wrap items-center gap-2 p-4">
+          {op?.question && (
+            <AnswerButton
+              environmentId={environmentId}
+              question={op.question}
+              size="sm"
+              onOpen={close}
+            />
+          )}
           {verifier && (
             <Link
               {...factoryLocation(environmentId, item.projectId, "board")}

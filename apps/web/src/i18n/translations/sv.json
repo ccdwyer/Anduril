@@ -4311,6 +4311,10 @@
   "88c21478c28ded33": "Varje kontroll kör AI-skriven kod i en tillfällig kopia. Paket kan hämtas vid förberedelsen. Sandlådan skyddar projektfilerna och blockerar nätverket under kontrollen. Utan den stoppas kontrollen.",
   "af9f3bea09ed6d21": "Kopiera kommandon",
   "1399ce853bac3be0": "Markera kommandona ovan och kopiera dem manuellt.",
+  "5c8b555bec069929": "Svara",
+  "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
+  "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
+  "11cccede51709dd6": "Bygget stoppades innan byggarens fråga hade besvarats. Det är för sent att svara här: ett meddelande som skickas nu når inte bygget. Öppna Factory-tavlan för att starta bygget igen.",
   "eb4338e823bacf4c": "Fortsättning inte bekräftad",
   "1f3abd9ae2170073": [
     [
@@ -26379,6 +26383,7 @@
   "6c2a9314018d4e77": "Be en projektägare att ge dig denna behörighet.",
   "c6bada71bd146587": "En projektgodkännare måste leverera det här bygget.",
   "641abc6d6aaf8e16": "Ångrat i ditt projekt",
+  "fb8c71d09b0d04b1": "Byggaren har en fråga",
   "ca40fc0b2ea325b8": "Godkännandet är pausat. Slutför den väntande granskningen innan du fortsätter.",
   "48206698327a38b9": "Väntar på att projektägaren ska godkänna bygget.",
   "2a84586a41d145c7": "Väntar på att en godkännare i projektet ska godkänna bygget.",

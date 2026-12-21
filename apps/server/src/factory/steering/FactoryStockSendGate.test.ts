@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as FactoryStockSendGate from "./FactoryStockSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
@@ -374,6 +375,56 @@ it.effect("records who answered the agent's question before the answer is dispat
         session_subject: "desktop",
       },
     ]);
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("says an answer came too late once the builder has stopped, and never sends it", () =>
+  Effect.gen(function* () {
+    yield* runningRequest;
+    yield* thread("elsewhere");
+    const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+    const sql = yield* SqlClient.SqlClient;
+    const question = (id: string, threadId: string, status: string) => sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests (
+        runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+      ) VALUES (${id}, ${threadId}, 'node', 'user_input', ${status}, '2026-12-06', '{}')
+    `;
+    yield* runFactoryExecutionMigrations();
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,thread_id,created_at_ms,updated_at_ms)
+      VALUES('d','corr','build','step','a','codex','m','dispatched','project','root','child',1,1)`;
+    yield* question("open", "child", "pending");
+    yield* question("late", "child", "cancelled");
+    yield* question("done", "child", "resolved");
+    yield* question("other", "elsewhere", "cancelled");
+    let sent = 0;
+    const answer = (requestId: string, threadId = "child") => {
+      const input = command("runtime-request.respond", threadId, { requestId });
+      return {
+        input,
+        send: gate.guard(input, session)(Effect.sync(() => void (sent += 1))),
+      };
+    };
+    yield* answer("open").send;
+    yield* answer("other", "elsewhere").send;
+    assert.strictEqual(sent, 2);
+    // The build ended meanwhile, so its request no longer runs.
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted'`;
+    const late = answer("late");
+    assert.strictEqual(
+      (yield* Effect.flip(late.send)).message,
+      FactoryStockSendGate.ANSWER_TOO_LATE,
+    );
+    assert.include((yield* Effect.flip(answer("done").send)).message, "already answered");
+    assert.strictEqual(sent, 2);
+    // A replay of an accepted answer still returns its receipt.
+    yield* sql`
+      INSERT INTO orchestration_v2_command_receipts (
+        command_id, thread_id, command_type, accepted_at, result_sequence, status
+      ) VALUES (${late.input.commandId}, 'child', 'runtime-request.respond', '2026-12-06', 1, 'accepted')
+    `;
+    yield* late.send;
+    assert.strictEqual(sent, 3);
   }).pipe(Effect.provide(layerWith())),
 );
 

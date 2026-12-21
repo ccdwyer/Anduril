@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryQueueProblem,
   FactoryAttemptId,
@@ -314,6 +320,14 @@ export const FactoryWorkItemOperation = Schema.Struct({
         workerSlotsFull: Schema.optionalKey(Schema.Literal(true)),
       }),
     ]),
+  ),
+  /** The builder waits for an answer on this thread. `answerByMs` is when its turn runs out of time. */
+  question: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      askedAtMs: NonNegativeInt,
+      answerByMs: Schema.optionalKey(NonNegativeInt),
+    }),
   ),
   /** This server's worker is paused, so the build waits without spending attempts. */
   workerPaused: Schema.optionalKey(Schema.Literal(true)),

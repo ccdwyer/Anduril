@@ -634,6 +634,7 @@ export function statusText(
   name?: (actorId: string) => string | null | undefined,
 ) {
   if (restoredApproval(ticket.operation)) return gt`Waiting for approval`;
+  if (ticket.operation?.question) return gt`The builder has a question`;
   const notice = buildNoticeText(ticket?.operation, gt);
   if (notice) return notice;
   const text = requestProgressText(

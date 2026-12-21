@@ -1279,3 +1279,59 @@ it.effect("shows why a run failed while its starter catches up, then offers the 
     ),
   ),
 );
+
+it.effect("shows the builder's open question and when its turn runs out of time", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, payload_json TEXT)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'root',1,1)`;
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,attempts,claimed_at_ms,created_at_ms,updated_at_ms)
+      VALUES ('out','ticket','alpha','key','build',1,'{}','claimed',1,1,1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('outer','build',1,'key','alpha','pending',1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','outer','run','running',1,1)`;
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('run','alpha','build',1,${"a".repeat(64)},'[]','["build"]',
+        '{"nodes":[{"nodeId":"build","budget":{"maxDurationMs":600000}}]}','{}','key',
+        'running','build','[]','{}',1,1,1)`;
+    const startedAtMs = 4_000_000_000_000;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,thread_id,turn_id,created_at_ms,updated_at_ms)
+      VALUES('d','corr','build','step','run:build','codex','m','dispatched','alpha','root','builder','turn',${startedAtMs},1)`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+      ('q','builder','user_input','pending','2096-10-02T07:07:00.000Z','{"responseCapability":{"type":"live"}}'),
+      ('approval','builder','command','pending','2096-10-02T07:06:00.000Z','{}')`;
+    const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
+    const question = readBoardOperations(sql, item.projectId, [item]).pipe(
+      Effect.map(([op]) => op?.question),
+    );
+    const asked = { threadId: "builder", askedAtMs: Date.parse("2096-10-02T07:07:00.000Z") };
+    assert.deepStrictEqual((yield* question) as unknown, {
+      ...asked,
+      answerByMs: startedAtMs + 600_000,
+    });
+    // Older than this server process: a restart moved the deadline, so none is promised.
+    yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1`;
+    assert.deepStrictEqual((yield* question) as unknown, asked);
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
+    assert.isUndefined(yield* question);
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='pending'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted',settled_at_ms=2`;
+    assert.isUndefined(yield* question);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

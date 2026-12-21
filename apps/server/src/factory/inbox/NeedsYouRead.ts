@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { readOpenQuestions } from "./OpenQuestions.ts";
 import { actingFor, boardWaits, firstWait, oldestFirst, rowFromWaits } from "./NeedsYou.ts";
 import type { SlaPolicy } from "./SlaState.ts";
 
@@ -183,6 +184,8 @@ export const readWaitingRequestIds = Effect.fn("Inbox.readWaitingRequestIds")(fu
       ...(yield* sql<Row>`SELECT request_id FROM factory_steering_decisions
         WHERE state='open' AND request_id IS NOT NULL`),
     );
+  for (const question of yield* readOpenQuestions(sql))
+    rows.push({ request_id: question.requestId });
   // The refusal texts BoardOperations reads as a budget hold or an unconfirmed dispatch.
   const refused = (error: string) =>
     sql.unsafe(`(${error} GLOB '*budget_cap_reached*' OR ${error} GLOB '*Pending budget debit for *'

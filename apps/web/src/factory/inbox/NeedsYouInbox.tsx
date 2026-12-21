@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { memberDisplayName, memberName } from "../org/memberName";
+import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
 import { requestCost } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
@@ -219,6 +220,11 @@ export function NeedsYouInbox({
                     </span>
                   </div>
                   <p className="line-clamp-2 wrap-anywhere">{item.redactedSummary}</p>
+                  {op?.question && (
+                    <p>
+                      <AnswerDeadline environmentId={environmentId} question={op.question} />
+                    </p>
+                  )}
                   {op?.mobileVerifierPlatform && op.mobileVerifierHold && (
                     <p>{mobileVerifierFix(op.mobileVerifierPlatform, op.mobileVerifierHold, gt)}</p>
                   )}
@@ -233,7 +239,7 @@ export function NeedsYouInbox({
                     {waited(needsYou.sla.ageMs, gt) && (
                       <span>{waited(needsYou.sla.ageMs, gt)}</span>
                     )}
-                    {queue && queue !== title && <span>{queue}</span>}
+                    {queue && queue !== title && !op?.question && <span>{queue}</span>}
                     {op?.spendUsd != null && (
                       <span>
                         {gt`Request spend`} {requestCost.format(op.spendUsd)}
@@ -258,7 +264,18 @@ export function NeedsYouInbox({
                           {gt`Inspect run`}
                         </Button>
                       )}
-                      <Button size="compact" onClick={() => onOpenChat(requestId, item.projectId)}>
+                      {op?.question && (
+                        <AnswerButton
+                          environmentId={environmentId}
+                          question={op.question}
+                          size="compact"
+                        />
+                      )}
+                      <Button
+                        size="compact"
+                        variant={op?.question ? "outline" : "default"}
+                        onClick={() => onOpenChat(requestId, item.projectId)}
+                      >
                         {gt`Open chat`}
                       </Button>
                     </>

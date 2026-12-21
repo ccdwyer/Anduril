@@ -4359,6 +4359,10 @@
   "88c21478c28ded33": "Cada comprobación ejecuta código de IA en una copia temporal. La preparación puede descargar paquetes. El entorno aislado protege tus archivos y bloquea el acceso a la red durante la comprobación. Sin él, la comprobación se detiene.",
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecciona los comandos de arriba y cópialos manualmente.",
+  "5c8b555bec069929": "Responder",
+  "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
+  "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
+  "11cccede51709dd6": "Esta compilación se detuvo antes de que se respondiera la pregunta del builder. Ya es tarde para responder aquí: un mensaje enviado ahora no llega a la compilación. Abre el tablero de Factory para iniciarla de nuevo.",
   "eb4338e823bacf4c": "Continuación sin confirmar",
   "1f3abd9ae2170073": [
     [
@@ -26625,6 +26629,7 @@
   "6c2a9314018d4e77": "Pide a un propietario del proyecto que te conceda este permiso.",
   "c6bada71bd146587": "Un aprobador del proyecto debe entregar esta compilación.",
   "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
+  "fb8c71d09b0d04b1": "El builder tiene una pregunta",
   "ca40fc0b2ea325b8": "La aprobación está en pausa. Completa la revisión pendiente para continuar.",
   "48206698327a38b9": "En espera de que el propietario del proyecto apruebe esta compilación.",
   "2a84586a41d145c7": "En espera de que una persona autorizada del proyecto apruebe esta compilación.",
