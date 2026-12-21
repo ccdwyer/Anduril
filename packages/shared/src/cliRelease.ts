@@ -1,7 +1,10 @@
 import {
   APP_CLI_NAME,
+  APP_INSTALL_PS1_URL,
+  APP_INSTALL_SH_URL,
   APP_RELEASE_REPOSITORY,
   APP_REPOSITORY_URL,
+  appEnvName,
 } from "@t3tools/contracts/appIdentity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -12,6 +15,18 @@ import { compareSemverVersions } from "./semver.ts";
 export const CLI_RELEASES_PAGE_URL = APP_REPOSITORY_URL && `${APP_REPOSITORY_URL}/releases`;
 export const CLI_UPDATES_NOT_SET_UP =
   "Updates are not set up in this copy. Whoever builds it can set T3CODE_DESKTOP_UPDATE_REPOSITORY to the GitHub repository with its releases.";
+/**
+ * The line that installs this copy's CLI, or null without a repository. The script alone would
+ * install Anduril's own release, so the line names this copy's repository.
+ */
+export const cliInstallCommand = (shell: "sh" | "powershell", version?: string): string | null => {
+  if (APP_RELEASE_REPOSITORY === null) return null;
+  const variables = [`${appEnvName("T3CODE_REPOSITORY")}=${APP_RELEASE_REPOSITORY}`];
+  if (version) variables.push(`${appEnvName("T3CODE_VERSION")}=${version}`);
+  return shell === "sh"
+    ? `curl -fsSL ${APP_INSTALL_SH_URL} | ${variables.join(" ")} sh`
+    : `${variables.map((variable) => `$env:${variable.replace("=", '="')}"; `).join("")}irm ${APP_INSTALL_PS1_URL} | iex`;
+};
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 

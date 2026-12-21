@@ -124,7 +124,7 @@ Builds start switched off. When they are on, AI agents run and edit code in this
 
 Turning builds off starts no new AI turns or checks, and work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
 
-A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again.
+A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again. While a project has no owner, neither the switches nor this setting stops the messages you type in your own chats there; a freeze does.
 
 Use **Designer** for the default workflow. If the workflow needs a web preset, turn on the browser check on the Board first. Ask the server administrator to resolve any disabled server settings.
 

@@ -6,7 +6,12 @@ import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
-import { begunOutsideBuild, makeRequestOf, partOfBuild } from "./requestMembership.ts";
+import {
+  begunOutsideBuild,
+  isPersonsOwn,
+  makeRequestOf,
+  partOfBuild,
+} from "./requestMembership.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
 /** Shown to the client as is once a project owner settled the request. */
@@ -22,8 +27,33 @@ export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 export const CONTROLS_UNREADABLE = "Could not verify Factory controls. Try again.";
 
-/** What a typed message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
-const chatPause = Effect.fn("Factory.chatPause")(function* (threadId: string, projectId: string) {
+/**
+ * Why builds being off holds back another turn of this chat. A turn a person typed in their own
+ * chat spends as its first message did, so where nobody owns the project it needs no Build switch.
+ */
+export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
+  threadId: string,
+  projectId: string,
+  typed: boolean,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const off = yield* buildsDecision(sql, projectId);
+  if (off === null) return null;
+  // An unknown project may have an owner.
+  if (typed && projectId !== "" && (yield* isPersonsOwn(threadId))) {
+    const owners = yield* sql`SELECT 1 FROM factory_project_memberships
+      WHERE project_id = ${projectId} AND role = 'owner' LIMIT 1`;
+    if (owners.length === 0) return null;
+  }
+  return buildsOffMessage(off);
+});
+
+/** What a message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
+const chatPause = Effect.fn("Factory.chatPause")(function* (
+  threadId: string,
+  projectId: string,
+  typed: boolean,
+) {
   const sql = yield* SqlClient.SqlClient;
   if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
   const request = yield* (yield* makeRequestOf)(threadId);
@@ -31,8 +61,7 @@ const chatPause = Effect.fn("Factory.chatPause")(function* (threadId: string, pr
   const pause = yield* requestPause(sql, request.requestId);
   if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
   if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
-  const off = yield* buildsDecision(sql, projectId);
-  return off === null ? null : buildsOffMessage(off);
+  return yield* buildsRefusal(threadId, projectId, typed);
 });
 
 /**
@@ -44,12 +73,13 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   threadId: string,
   projectId: string,
   continuedRunId: string | undefined,
+  typed: boolean,
 ) {
   if (yield* partOfBuild(threadId)) return BUILDER_UNMETERED_TURN;
   // A build's agent can message a person's chat; that work must not go on without a price.
   if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
     return BUILDER_UNMETERED_TURN;
-  return yield* chatPause(threadId, projectId);
+  return yield* chatPause(threadId, projectId, typed);
 });
 
 /** The parts of a message that show who sent it. */
@@ -86,7 +116,7 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
       AND NOT EXISTS (SELECT 1 FROM factory_thread_spawners s WHERE s.thread_id = t.thread_id)`;
   return chat === undefined
     ? BUILDER_UNMETERED_TURN
-    : yield* chatPause(message.threadId, projectId);
+    : yield* chatPause(message.threadId, projectId, false);
 });
 
 /** What a failed check answers. It refuses every turn, but the engine may send its own again. */

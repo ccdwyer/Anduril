@@ -24,9 +24,10 @@ const installer = NodePath.resolve(
   import.meta.dirname,
   windows ? "../install.ps1" : "../install.sh",
 );
-const install = (script: string, env: NodeJS.ProcessEnv) =>
+const install = (script: string, env: NodeJS.ProcessEnv, cwd?: string) =>
   run(windows ? "powershell.exe" : "sh", windows ? ["-NoProfile", "-File", script] : [script], {
     env,
+    ...(cwd === undefined ? {} : { cwd }),
     timeout: 120_000,
   });
 
@@ -63,27 +64,161 @@ async function listen(server: NodeHttp.Server) {
   return address.port;
 }
 
-it("offers source instructions when there is no stable release", async () => {
-  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "release-empty-"));
-  const server = NodeHttp.createServer((_, res) => res.writeHead(404).end());
-  try {
-    const port = await listen(server);
-    const script = NodePath.join(home, NodePath.basename(installer));
-    NodeFS.writeFileSync(
-      script,
-      NodeFS.readFileSync(installer, "utf8").replace(
-        "https://github.com/" + (windows ? "$repo" : "${repo}") + "/releases/latest",
-        `http://127.0.0.1:${port}/latest`,
+/** PowerShell wraps errors at the console width, so compare text without its spaces. */
+const unwrapped = (text: string) => text.replace(/\s+/g, "");
+
+/** The installer with GitHub replaced by a local server that serves `files` and records every request. */
+async function fakeGitHub(files: ReadonlyMap<string, string | Buffer> = new Map()) {
+  await using stack = new AsyncDisposableStack();
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "release-github-"));
+  stack.defer(() => NodeFS.rmSync(home, { recursive: true, force: true }));
+  const requests: string[] = [];
+  const server = NodeHttp.createServer((request, response) => {
+    const path = (request.url ?? "").replace(/\?.*/, "");
+    requests.push(path);
+    const file = files.get(path);
+    response.writeHead(file === undefined ? 404 : 200).end(file);
+  });
+  const port = await listen(server);
+  stack.defer(() => void server.close());
+  const script = NodePath.join(home, NodePath.basename(installer));
+  NodeFS.writeFileSync(
+    script,
+    NodeFS.readFileSync(installer, "utf8").replace(
+      /https:\/\/(?:api\.)?github\.com/g,
+      `http://127.0.0.1:${port}`,
+    ),
+  );
+  const resources = stack.move();
+  return {
+    home,
+    requests,
+    /** Whether the installer succeeded, and everything it printed, unwrapped. */
+    install: (variables: Readonly<Record<string, string>>) =>
+      install(
+        script,
+        {
+          ...isolated(home),
+          ...Object.fromEntries(
+            Object.entries(variables).map(([name, value]) => [APP_ENV_PREFIX + name, value]),
+          ),
+        },
+        home,
+      ).then(
+        ({ stdout, stderr }) => ({ installed: true, output: unwrapped(stdout + stderr) }),
+        (error: { stdout?: string; stderr?: string }) => ({
+          installed: false,
+          output: unwrapped(`${error.stdout}${error.stderr}`),
+        }),
       ),
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+it.each([
+  [undefined, "stable", "/ccdwyer/Anduril/releases/latest"],
+  ["acme/my.fork", "stable", "/acme/my.fork/releases/latest"],
+  ["acme/my.fork", "nightly", "/repos/acme/my.fork/releases"],
+])(
+  "asks only repository %s for a %s release, and names it when there is none",
+  async (repository, channel, request) => {
+    await using github = await fakeGitHub();
+    const { installed, output } = await github.install({
+      CHANNEL: channel,
+      ...(repository ? { REPOSITORY: repository } : {}),
+    });
+    expect(installed).toBe(false);
+    const name = repository ?? "ccdwyer/Anduril";
+    expect(output).toContain(
+      unwrapped(`No ${channel} release of Anduril is available from ${name} yet`),
     );
-    await expect(install(script, isolated(home))).rejects.toThrow(
-      /No stable release[\s\S]*install.md#build-from-source/,
-    );
-  } finally {
-    server.close();
-    NodeFS.rmSync(home, { recursive: true, force: true });
-  }
+    expect(output).toContain(`/${name}/blob/main/docs/user/install.md#build-from-source`);
+    expect(github.requests).toEqual([request]);
+  },
+);
+
+it("refuses a malformed repository before any request, and never runs it", async () => {
+  await using github = await fakeGitHub();
+  const before = NodeFS.readdirSync(github.home);
+  const malformed = [
+    "acme",
+    "acme/",
+    "/fork",
+    "acme/fork/more",
+    "acme/..",
+    "../fork",
+    "https://github.com/acme/fork",
+    "acme/fork?tab=x",
+    "acme/fork\n",
+    "acme/fork\nacme/other",
+    "acme/fork; echo > ran",
+    "$(echo > ran)/fork",
+    "`echo > ran`/fork",
+    'acme/fork"; echo > ran; "',
+    "acme/fork'; echo > ran; '",
+  ];
+  await Promise.all(
+    malformed.map(async (repository) => {
+      const { installed, output } = await github.install({
+        REPOSITORY: repository,
+        VERSION: "1.2.3",
+      });
+      expect(installed, repository).toBe(false);
+      expect(output, repository).toContain(
+        unwrapped("ANDURIL_REPOSITORY must be a GitHub repository"),
+      );
+    }),
+  );
+  expect(github.requests).toEqual([]);
+  expect(NodeFS.readdirSync(github.home)).toEqual(before);
 });
+
+it("stops before the archive when the repository does not have the requested version", async () => {
+  await using github = await fakeGitHub();
+  const { installed, output } = await github.install({ REPOSITORY: "acme/fork", VERSION: "1.2.3" });
+  expect(installed).toBe(false);
+  expect(output).toMatch(/anduril1\.2\.3hasnoreleasearchivefor[\w-]+inacme\/fork;/);
+  expect(github.requests).toEqual(["/acme/fork/releases/download/v1.2.3/SHA256SUMS"]);
+});
+
+if (!windows) {
+  it("says which repository it installed from, and when it reused another copy", async () => {
+    const key = cliArchivePlatformKey(
+      HostProcess.Platform.defaultValue(),
+      HostProcess.Architecture.defaultValue(),
+    );
+    if (!key) throw new Error("Unsupported release runner");
+    const name = cliArchiveFileName("1.2.3", key);
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "release-archive-"));
+    try {
+      const stem = name.replace(".tar.gz", "");
+      NodeFS.mkdirSync(NodePath.join(folder, stem));
+      NodeFS.writeFileSync(NodePath.join(folder, stem, APP_CLI_NAME), "#!/bin/sh\n", {
+        mode: 0o755,
+      });
+      await run("tar", ["-czf", NodePath.join(folder, name), "-C", folder, stem]);
+      const archive = NodeFS.readFileSync(NodePath.join(folder, name));
+      const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+      const release = "/acme/fork/releases/download/v1.2.3/";
+      await using github = await fakeGitHub(
+        new Map<string, string | Buffer>([
+          [release + "SHA256SUMS", `${digest}  ${name}\n`],
+          [release + name, archive],
+        ]),
+      );
+      const first = await github.install({ REPOSITORY: "acme/fork", VERSION: "1.2.3" });
+      expect(first.output).toContain(unwrapped("Installing Anduril 1.2.3 from acme/fork"));
+      expect(first.installed).toBe(true);
+      const asked = github.requests.length;
+      const second = await github.install({ REPOSITORY: "other/app", VERSION: "1.2.3" });
+      expect(second.output).toContain(unwrapped("Nothing was downloaded from other/app"));
+      expect(second.output).not.toContain("acme/fork");
+      expect(github.requests).toHaveLength(asked);
+    } finally {
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+}
 
 if (!windows) {
   it("directs Intel Mac users to the source guide before downloading", async () => {

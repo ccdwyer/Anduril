@@ -263,6 +263,7 @@ All of these names live in [`packages/contracts/src/appIdentity.ts`](packages/co
 | `ANDURIL_TAILSCALE_SERVE_PORT`                                  | Tailscale Serve HTTPS port. Defaults to `8443`.           |
 | `ANDURIL_FACTORY`, `ANDURIL_FACTORY_*`                          | The factory switches listed below.                        |
 | `ANDURIL_INSTALL_BIN_DIR`, `ANDURIL_VERSION`, `ANDURIL_CHANNEL` | The install scripts.                                      |
+| `ANDURIL_REPOSITORY`                                            | The repository the install scripts download from.         |
 | `ANDURIL_DEV_AUTH_TOKEN`                                        | Reusable dev pairing secret.                              |
 
 The repo-root `.env` for client builds and the service launcher’s `service.env` file use internal `T3CODE_*` names. See [self-hosting](docs/self-hosting.md) for the distinction.
