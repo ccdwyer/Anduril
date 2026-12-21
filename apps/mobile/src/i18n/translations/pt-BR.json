@@ -8475,6 +8475,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "Pausado porque a Factory estava congelada. Selecione Retomar para enviar.",
+  "af8dacef95e39487": "Pausado porque esta solicitação estava concluída. Selecione Retomar para enviar.",
+  "7aac0160c2bddaed": "Pausado porque esta solicitação estava adiada. Selecione Retomar para enviar.",
+  "d8d42ab82b1809ed": "Pausado porque os builds estavam desativados. Selecione Retomar para enviar.",
+  "be7bb078fd34f60d": "Pausado porque não foi possível verificar as configurações da Factory. Selecione Retomar para enviar.",
   "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "da591440b6b0d949": "Não foi possível carregar a atividade anterior.",
   "716d2957c562c136": "O histórico de trabalho mudou. Tente carregá-lo novamente.",
@@ -13080,7 +13085,6 @@
   "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "88fd7892a67d9bac": "Abre esta mensagem no editor de mensagens para edição",
   "b5e9dcc6e500bf20": ["Enviar agora, mensagem da fila ", ["number"]],
-  "2ef0a0cae25e2ffd": "Fila pausada",
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
   "d506b798402041ab": "Enviar agora",
   "93588122692ad0be": "Abrindo thread…",

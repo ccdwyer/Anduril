@@ -7,6 +7,7 @@ import {
 import {
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
+  queuePause,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
@@ -146,6 +147,7 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
+  const pause = workflow && queuePause(workflow, messages);
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
@@ -329,6 +331,21 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
+      {pause ? (
+        <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+          <p className="text-end">{pause.text}</p>
+          {pause.byFactory && props.canOperateThread ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!canSendRun(false) || busyRunId !== null}
+              onClick={() => void sendQueuedMessage(queued[0]!.run.id)}
+            >
+              <T>Resume</T>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)

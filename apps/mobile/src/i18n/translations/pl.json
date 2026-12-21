@@ -9248,6 +9248,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "Wstrzymano, ponieważ Factory było wstrzymane. Wybierz Wznów, aby wysłać.",
+  "af8dacef95e39487": "Wstrzymano, ponieważ to zgłoszenie zostało dokończone. Wybierz Wznów, aby wysłać.",
+  "7aac0160c2bddaed": "Wstrzymano, ponieważ to zgłoszenie zostało odłożone. Wybierz Wznów, aby wysłać.",
+  "d8d42ab82b1809ed": "Wstrzymano, ponieważ kompilacje były wyłączone. Wybierz Wznów, aby wysłać.",
+  "be7bb078fd34f60d": "Wstrzymano, ponieważ nie udało się sprawdzić ustawień Factory. Wybierz Wznów, aby wysłać.",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy uległa zmianie. Spróbuj wczytać ją ponownie.",
@@ -14125,7 +14130,6 @@
   "4fb2612d7b539d95": "Nie udało się wznowić kolejki",
   "88fd7892a67d9bac": "Otwiera tę wiadomość w composerze do edycji",
   "b5e9dcc6e500bf20": ["Wyślij teraz, wiadomość w kolejce ", ["number"]],
-  "2ef0a0cae25e2ffd": "Kolejka wstrzymana",
   "62180f6d3648fd2f": "Brak wiadomości czekających w tej kolejce.",
   "d506b798402041ab": "Wyślij teraz",
   "93588122692ad0be": "Otwieranie wątku…",

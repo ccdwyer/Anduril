@@ -8487,6 +8487,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "Pausiert, weil Factory eingefroren war. Zum Senden „Fortsetzen“ auswählen.",
+  "af8dacef95e39487": "Pausiert, weil diese Anfrage als erledigt markiert war. Zum Senden „Fortsetzen“ auswählen.",
+  "7aac0160c2bddaed": "Pausiert, weil diese Anfrage zurückgestellt war. Zum Senden „Fortsetzen“ auswählen.",
+  "d8d42ab82b1809ed": "Pausiert, weil Builds ausgeschaltet waren. Zum Senden „Fortsetzen“ auswählen.",
+  "be7bb078fd34f60d": "Pausiert, weil die Factory-Einstellungen nicht geprüft werden konnten. Zum Senden „Fortsetzen“ auswählen.",
   "45fefda8ed839d5d": "Der Thread konnte nicht synchronisiert werden.",
   "da591440b6b0d949": "Frühere Aktivitäten konnten nicht geladen werden.",
   "716d2957c562c136": "Der Arbeitsverlauf hat sich geändert. Lade ihn erneut.",
@@ -13124,7 +13129,6 @@
   "4fb2612d7b539d95": "Warteschlange konnte nicht fortgesetzt werden",
   "88fd7892a67d9bac": "Öffnet diese Nachricht zum Bearbeiten im Eingabefeld",
   "b5e9dcc6e500bf20": ["Jetzt senden, eingereihte Nachricht ", ["number"]],
-  "2ef0a0cae25e2ffd": "Warteschlange pausiert",
   "62180f6d3648fd2f": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "d506b798402041ab": "Jetzt senden",
   "93588122692ad0be": "Thread wird geöffnet…",

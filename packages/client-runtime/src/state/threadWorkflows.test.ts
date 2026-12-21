@@ -4,6 +4,7 @@ import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts"
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  queuePause,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -290,6 +291,34 @@ describe("thread workflows", () => {
         status === "queued" ? ["Saved message"] : [],
       );
     }
+  });
+
+  it("says why Factory paused the queue, and no more than that it is paused otherwise", () => {
+    const pause = (...runs: ReadonlyArray<object>) =>
+      queuePause(
+        deriveThreadQueueWorkflowState({
+          thread: { id: "thread", activeProviderThreadId: null },
+          turnItems: [],
+          runs: runs.map((run, index) => ({
+            id: `run-${index}`,
+            status: "queued",
+            userMessageId: "message",
+            ordinal: index + 1,
+            ...run,
+          })),
+          messages: [{ id: "message", text: "Saved message" }],
+          providerThreads: [],
+          providerTurns: [],
+          providerSessions: [],
+        } as never),
+      );
+    expect(pause({})).toBeNull();
+    expect(pause({ queueHeld: true })).toEqual({ text: "Queue paused", byFactory: false });
+    // A message sent behind the pause has no reason of its own.
+    expect(pause({ queueHeld: true }, { queueHeld: true, queueHeldReason: "frozen" })).toEqual({
+      text: "Paused because Factory was frozen. Select Resume to send.",
+      byFactory: true,
+    });
   });
 
   it("hides automatic completion delivery from the visible queue", () => {

@@ -8479,6 +8479,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "En pausa porque Factory estaba en pausa. Selecciona Reanudar para enviar.",
+  "af8dacef95e39487": "En pausa porque esta solicitud se marcó como resuelta. Selecciona Reanudar para enviar.",
+  "7aac0160c2bddaed": "En pausa porque esta solicitud estaba aplazada. Selecciona Reanudar para enviar.",
+  "d8d42ab82b1809ed": "En pausa porque las compilaciones estaban desactivadas. Selecciona Reanudar para enviar.",
+  "be7bb078fd34f60d": "En pausa porque no se pudieron comprobar los ajustes de Factory. Selecciona Reanudar para enviar.",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",
@@ -13089,7 +13094,6 @@
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
   "88fd7892a67d9bac": "Abre este mensaje en el cuadro de mensaje para editarlo",
   "b5e9dcc6e500bf20": ["Enviar ahora, mensaje en cola ", ["number"]],
-  "2ef0a0cae25e2ffd": "Cola en pausa",
   "62180f6d3648fd2f": "No hay mensajes esperando en esta cola.",
   "d506b798402041ab": "Enviar ahora",
   "93588122692ad0be": "Abriendo hilo…",
