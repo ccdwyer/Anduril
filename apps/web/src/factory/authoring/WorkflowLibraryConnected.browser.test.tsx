@@ -19,7 +19,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { workflowDefinitionDigest } from "./GraphSerializer";
 import { FactoryDPanels } from "./FactoryDPanels";
-import { PublishRecommendedWorkflow } from "./IntakeStarter";
+import { PublishRecommendedWorkflow, useRecommendedWorkflow } from "./IntakeStarter";
 
 const rpc = vi.hoisted(() => ({
   permission: undefined as Atom.Writable<boolean> | undefined,
@@ -1226,15 +1226,14 @@ it.each(checklistCases)("publishes from the setup checklist in one action (%s)",
       },
     });
   });
+  const Publish = () => (
+    <PublishRecommendedWorkflow
+      workflow={useRecommendedWorkflow(EnvironmentId.make("env:first"), projectId, "owner")}
+      onPublished={published}
+    />
+  );
   try {
-    await using screen = await render(
-      <PublishRecommendedWorkflow
-        environmentId={EnvironmentId.make("env:first")}
-        projectId={projectId}
-        actorId="owner"
-        onPublished={published}
-      />,
-    );
+    await using screen = await render(<Publish />);
     await userEvent.click(screen.getByRole("button", { name: "Publish recommended workflow" }));
     // Other tests leave app-level alerts on the page, so read this component's own alert.
     const alert = async (text: string) =>

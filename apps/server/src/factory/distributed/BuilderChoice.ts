@@ -105,6 +105,32 @@ export const usesRemoteBuilder = Effect.fn("BuilderChoice.usesRemoteBuilder")(fu
     : setting?.some((r) => r.projectId === project);
 });
 
+/** Names a builder the picker would show as ready for this project while builds still run here. */
+export const idleBuilder = Effect.fn("BuilderChoice.idleBuilder")(function* (
+  sql: Sql,
+  project: string,
+) {
+  if ((yield* builderSetting) !== undefined || !(yield* hasChoices(sql))) return undefined;
+  if ((yield* choices(sql, project)).length > 0 || (yield* memberProviderPins) !== undefined)
+    return undefined;
+  const reviews = yield* reviewRoutes;
+  const { requiredModel, eligible } = yield* projectModel(sql, project);
+  if (!reviews || !eligible) return undefined;
+  const now = yield* Clock.currentTimeMillis;
+  const rows = yield* sql<{ worker_id: WorkerId; host_name: string; model: string }>`
+    SELECT w.worker_id, w.host_name, json_extract(r.route,'$.model') AS model
+    FROM factory_builder_reports r JOIN factory_fleet_workers w ON w.worker_id=r.worker_id
+    WHERE json_extract(r.route,'$.projectId')=${project} AND r.signed_in=1
+      AND json_extract(r.route,'$.needsSetup') IS NULL AND w.status='active' AND w.headless_slots_total>0
+      AND json_extract(w.labels_json,'$.dispatch')='distributed'
+      AND json_array_length(w.allowed_project_ids_json)=1 AND json_extract(w.allowed_project_ids_json,'$[0]')=${project}
+      AND COALESCE(r.renewed_at_ms,r.reported_at_ms) BETWEEN ${now - FLEET_CHECK_IN_TIMEOUT_MS} AND ${now}
+    ORDER BY w.host_name`;
+  return rows.find(
+    (r) => r.model === requiredModel && !reviews.some((review) => review.workerId === r.worker_id),
+  )?.host_name;
+});
+
 export const savedBuilder = Effect.fn("BuilderChoice.savedBuilder")(function* (
   sql: Sql,
   project: string,

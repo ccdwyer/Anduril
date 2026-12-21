@@ -1216,6 +1216,40 @@ it("withdraws agent and project readiness through a pending or failed refresh", 
   await expect.element(ready).toBeVisible();
 });
 
+it.each([true, false])(
+  "after a restart, reopens setup only when something is left (ready: %s)",
+  async (ready) => {
+    setup([agent("codex", "Codex")]);
+    const projectId = ProjectId.make("website");
+    state.checkComputer.mockResolvedValue({
+      tools: { git: "2.54.0" },
+      project: { projectId, repository: ready ? "ready" : "no-git", dependencies: [] },
+      agentReady: true,
+    });
+    const close = vi.fn();
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <Checklist
+          environmentId={primaryId}
+          current={projectId}
+          label={undefined}
+          projects={[]}
+          select={() => {}}
+          close={close}
+          onlyIfNeeded
+        />
+      </RegistryContext.Provider>,
+    );
+    if (ready) {
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(screen.getByText("Computer setup").query()).toBeNull();
+    } else {
+      await expect.element(screen.getByText("Computer setup")).toBeVisible();
+      expect(close).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("offers Get Git when another window has already opened the installer", async () => {
   setup([]);
   state.checkComputer

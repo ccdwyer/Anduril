@@ -15,6 +15,9 @@ import { useContext, useId, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
+import { environmentProvidersIgnoringCheckedAtAtom } from "../../state/server";
+import { providerAuthLabel } from "../../components/settings/providerStatus";
+import { RedactedSensitiveText } from "../../components/settings/RedactedSensitiveText";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 type Choice = NonNullable<Setup["modelChoices"]>[number];
@@ -53,7 +56,19 @@ export function DefaultModelSetup({
   const currentChoice = current && choices.find((choice) => keyOf(choice) === keyOf(current));
   const currentName = current && (currentChoice?.label ?? current.model);
   const pricing = setup.defaultPricing;
-  const selected = picked ?? (current && currentChoice?.priced ? keyOf(current) : "");
+  const signedIn = (
+    useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? []
+  ).filter((p) => p.enabled && p.auth.status === "authenticated");
+  const priced = choices.filter((choice) => choice.priced);
+  // Before the first choice, start from the agent's own default model.
+  const recommended = current
+    ? undefined
+    : (priced.find((choice) =>
+        signedIn.some((p) => p.models.some((m) => m.isDefault && m.slug === choice.model)),
+      ) ?? priced[0]);
+  const selected =
+    picked ??
+    (current && currentChoice?.priced ? keyOf(current) : recommended ? keyOf(recommended) : "");
   const target = choices.find((choice) => keyOf(choice) === selected && choice.priced);
   const efforts = setup.remoteBuilder ? [] : (target?.efforts ?? []);
   const defaultEffort = efforts.find((level) => level.isDefault)?.id;
@@ -62,6 +77,9 @@ export function DefaultModelSetup({
   const effort = level === defaultEffort ? undefined : level;
   const changed =
     !!target && (!current || keyOf(target) !== keyOf(current) || effort !== current.effort);
+  const payer = target && signedIn.find((p) => p.models.some((m) => m.slug === target.model));
+  const account = payer?.auth.email;
+  const signIn = payer && !account ? providerAuthLabel(payer.auth) : undefined;
 
   const save = async () => {
     if (!target || status === "saving") return;
@@ -155,7 +173,11 @@ export function DefaultModelSetup({
                   .filter((choice) => choice.providerFamily === family)
                   .map((choice) => (
                     <option key={keyOf(choice)} value={keyOf(choice)} disabled={!choice.priced}>
-                      {choice.priced ? choice.label : gt`${{ model: choice.label }} (no price yet)`}
+                      {!choice.priced
+                        ? gt`${{ model: choice.label }} (no price yet)`
+                        : choice === recommended
+                          ? gt`${{ model: choice.label }} (Recommended)`
+                          : choice.label}
                     </option>
                   ))}
               </optgroup>
@@ -188,6 +210,24 @@ export function DefaultModelSetup({
             </div>
           )}
           {setup.remoteBuilder && <span>{gt`Remote workers use the model’s default effort.`}</span>}
+          {target && changed && (
+            <span className="w-full">
+              {setup.remoteBuilder
+                ? gt`Builds on another computer are charged to the Codex sign-in on that computer.`
+                : signIn
+                  ? gt`Builds are charged to ${{ provider: PROVIDER_NAMES[target.providerFamily] }} on this server (${{ signIn }}).`
+                  : gt`Builds are charged to the ${{ provider: PROVIDER_NAMES[target.providerFamily] }} account on this server.`}{" "}
+              {!setup.remoteBuilder && (
+                <RedactedSensitiveText
+                  key={account}
+                  value={account}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                />
+              )}
+            </span>
+          )}
           <Button
             size="xs"
             variant="outline"
