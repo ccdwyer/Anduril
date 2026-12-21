@@ -1124,6 +1124,14 @@ it.effect(
           () => rename("role", "unread"),
           rename("unread", "role"),
         ],
+        [
+          "project-unknown",
+          NOT_ALLOWED,
+          () => sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_remove(payload_json, '$.projectId') WHERE thread_id = 'project-unknown'`,
+          sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.projectId', ${project}) WHERE thread_id = 'project-unknown'`,
+        ],
       ];
       for (const [id] of holds) yield* openChat({ id });
       yield* owner("another-project");
@@ -1149,6 +1157,7 @@ it.effect(
       yield* openChat({ id: "asked" });
       yield* askQuestion("asked");
       assert.include(yield* send(continuation("asked")), NOT_ALLOWED);
+      assert.include(yield* send(answerBy("asked", "agent")), BUILDER_UNMETERED_TURN);
       yield* owner(project);
       assert.include(yield* send(answerBy("asked", "user", "question", "owned")), NOT_ALLOWED);
       yield* nobody;

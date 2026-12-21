@@ -39,7 +39,8 @@ export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
   const sql = yield* SqlClient.SqlClient;
   const off = yield* buildsDecision(sql, projectId);
   if (off === null) return null;
-  if (typed && (yield* isPersonsOwn(threadId))) {
+  // An unknown project may have an owner.
+  if (typed && projectId !== "" && (yield* isPersonsOwn(threadId))) {
     const owners = yield* sql`SELECT 1 FROM factory_project_memberships
       WHERE project_id = ${projectId} AND role = 'owner' LIMIT 1`;
     if (owners.length === 0) return null;
@@ -72,12 +73,13 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   threadId: string,
   projectId: string,
   continuedRunId: string | undefined,
+  typed: boolean,
 ) {
   if (yield* partOfBuild(threadId)) return BUILDER_UNMETERED_TURN;
   // A build's agent can message a person's chat; that work must not go on without a price.
   if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
     return BUILDER_UNMETERED_TURN;
-  return yield* chatPause(threadId, projectId, continuedRunId === undefined);
+  return yield* chatPause(threadId, projectId, typed);
 });
 
 /** The parts of a message that show who sent it. */
