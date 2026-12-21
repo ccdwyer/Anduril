@@ -53,7 +53,7 @@ export function AnswerButton({
   );
 }
 
-/** What the wait costs: the build's own time limit keeps running while the question is open. */
+/** Working time stops while the question is open, but the wait for an answer has its own limit. */
 export function AnswerDeadline({
   environmentId,
   question,
