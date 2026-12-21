@@ -34,6 +34,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { BUILDER_QUESTION_LOST } from "../factory/execution/FactoryThreadGuards.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -1484,9 +1485,14 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
 
 // B7-2: a builder's question that lost its provider must not become answerable by message: the
 // answer would start a turn no factory dispatch priced. Its run ends, and the factory re-drives it.
-it.effect.each([true, false])(
-  "recovers a lost question as answerable by message only off a builder (builder %s)",
-  (builder) =>
+it.effect.each([
+  { builder: true, trigger: "startup" },
+  { builder: true, trigger: "shutdown" },
+  { builder: false, trigger: "startup" },
+  { builder: false, trigger: "shutdown" },
+] as const)(
+  "recovers a lost question as answerable by message only off a builder (builder $builder, $trigger)",
+  ({ builder, trigger }) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
@@ -1551,7 +1557,7 @@ it.effect.each([true, false])(
         `;
       }
 
-      yield* recovery.reconcile("startup");
+      yield* recovery.reconcile(trigger);
 
       const projection = yield* projections.getThreadProjection(threadId);
       const capability = projection.runtimeRequests.find(
@@ -1562,7 +1568,7 @@ it.effect.each([true, false])(
         // The person asked sees why the question went away, and that a new start retries the step.
         assert.strictEqual(
           capability?.type === "not_resumable" ? capability.reason : null,
-          ProviderRuntimeRecovery.BUILDER_QUESTION_LOST,
+          BUILDER_QUESTION_LOST,
         );
         assert.strictEqual(projection.runs.find((run) => run.id === runId)?.status, "cancelled");
       }

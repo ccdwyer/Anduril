@@ -11,6 +11,10 @@ export const RESTART_LIMIT = "Factory restarted too often and stopped trying to 
 /** Why a dispatch whose builder thread vanished settles interrupted. */
 export const BUILDER_THREAD_DELETED = "Builder thread was deleted";
 
+/** Saved on a builder's question that recovery closes, and shown on its ticket. */
+export const BUILDER_QUESTION_LOST =
+  "The server went down while the builder waited for an answer, so this build stopped. Start it again to get a new question.";
+
 /** Shown to the client as is when a delete would cut a builder off mid-step. */
 export const factoryWorkDeleteRefusal = (requestTitle: string) =>
   `This thread is doing Factory work for "${requestTitle}". Stop the step in Factory first.`;

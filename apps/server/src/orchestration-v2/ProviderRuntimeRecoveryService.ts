@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
+import { BUILDER_QUESTION_LOST } from "../factory/execution/FactoryThreadGuards.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -177,10 +178,6 @@ const cancelledItem = (
         completedAt: now,
         updatedAt: now,
       };
-
-/** What the person a factory builder asked sees; a person's new start of the step is a priced dispatch. */
-export const BUILDER_QUESTION_LOST =
-  "This question was lost when the server went down, so the factory step ended here. Start the step again from Factory to retry it.";
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;

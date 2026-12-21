@@ -44,6 +44,7 @@ import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { waitingThreadCountAtom, waitingThreadsWarning } from "./sidebar/UpdateEverythingDialog";
 
 const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
   downloading: msg("Downloading…"),
@@ -328,11 +329,17 @@ export function ServerUpdateAction({
     ) {
       return;
     }
-    if (isDesktopAppUpdate) {
+    const waiting = appAtomRegistry.get(waitingThreadCountAtom(environmentId));
+    if (isDesktopAppUpdate || waiting > 0) {
       const confirmed =
         (await requestConfirmDialog(
-          gt`Update the desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
-          { initialFocus: "confirm" },
+          [
+            isDesktopAppUpdate
+              ? gt`Update the desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`
+              : gt`Update ${{ serverLabel }}?`,
+            ...(waiting > 0 ? [waitingThreadsWarning(gt, waiting)] : []),
+          ].join("\n"),
+          waiting > 0 ? undefined : { initialFocus: "confirm" },
         )) ?? true;
       if (!confirmed) {
         return;

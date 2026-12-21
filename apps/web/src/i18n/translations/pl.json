@@ -10265,6 +10265,7 @@
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
+  "999ce76e2fd25398": ["Zaktualizować ", ["serverLabel"], "?"],
   "ac329b6947fa24ff": [
     "Ręcznie zaktualizuj serwer na urządzeniu ",
     ["serverLabel"],
@@ -10275,6 +10276,30 @@
   "791034d8f578b489": "Skopiuj polecenie aktualizacji",
   "bbcecf4812943489": "Zaktualizuj",
   "0f653542ff9c0cae": [["action"], " dla ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["count"],
+          " wątki czekają na Twoją odpowiedź lub zgodę i nie wznowią się same po restarcie. Najpierw na nie odpowiedz."
+        ],
+        "many": [
+          ["count"],
+          " wątków czeka na Twoją odpowiedź lub zgodę i nie wznowi się samo po restarcie. Najpierw na nie odpowiedz."
+        ],
+        "one": [
+          ["count"],
+          " wątek czeka na Twoją odpowiedź lub zgodę i nie wznowi się sam po restarcie. Najpierw na niego odpowiedz."
+        ],
+        "other": [
+          ["count"],
+          " wątku czeka na Twoją odpowiedź lub zgodę i nie wznowi się samo po restarcie. Najpierw na nie odpowiedz."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Przełącz tory w sekcji O aplikacji → Tor aktualizacji",
   "048a22fa4de22f96": "Zaktualizuj aplikację desktopową na tym komputerze, aby zaktualizować ten serwer.",
   "8df5e79b235d946a": ["Ponowne generowanie… (", ["count"], ")"],

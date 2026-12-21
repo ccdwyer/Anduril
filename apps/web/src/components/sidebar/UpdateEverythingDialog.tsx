@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
@@ -24,21 +24,40 @@ import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
 
-const runningThreadCountAtom = Atom.family((environmentIds: string) =>
-  Atom.make((get) =>
-    environmentIds
-      .split("\n")
-      .filter((id) => id !== "")
-      .reduce(
-        (count, id) =>
-          count +
-          get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
-          ).length,
-        0,
-      ),
-  ).pipe(Atom.withLabel(`update-everything-running-threads:${environmentIds}`)),
-);
+/** Stopped at an open question or approval. A restart never continues these. */
+const waitsForAnswer = ({ pendingRuntimeRequest: request }: OrchestrationV2ThreadShell) =>
+  request !== null &&
+  request.blocking !== false &&
+  !["auth_refresh", "dynamic_tool_call"].includes(request.kind);
+
+const threadCountAtom = (kind: "running" | "waiting") =>
+  Atom.family((environmentIds: string) =>
+    Atom.make((get) =>
+      environmentIds
+        .split("\n")
+        .filter((id) => id !== "")
+        .reduce(
+          (count, id) =>
+            count +
+            get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
+              (thread) =>
+                isRunning(thread.status) && waitsForAnswer(thread) === (kind === "waiting"),
+            ).length,
+          0,
+        ),
+    ).pipe(Atom.withLabel(`update-everything-${kind}-threads:${environmentIds}`)),
+  );
+const runningThreadCountAtom = threadCountAtom("running");
+export const waitingThreadCountAtom = threadCountAtom("waiting");
+
+export const waitingThreadsWarning = (gt: ReturnType<typeof useGT>, count: number) =>
+  gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} thread is waiting for your answer or approval and won't resume by itself after the restart. Answer it first.`,
+      other: part`${{ count }} threads are waiting for your answer or approval and won't resume by themselves after the restart. Answer them first.`,
+    },
+  )}`;
 
 interface UpdateEverythingDialogProps {
   readonly open: boolean;
@@ -129,6 +148,9 @@ function UpdateEverythingDialogContent({
     ),
   );
   const running = stopped + continuing;
+  const waiting = useAtomValue(
+    waitingThreadCountAtom(restarts.map((machine) => machine.environmentId).join("\n")),
+  );
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
@@ -317,6 +339,11 @@ function UpdateEverythingDialogContent({
                       other: part`${{ count: continuing }} can resume after the restart.`,
                     },
                   )}`}`}
+            {waiting > 0 ? ` ${waitingThreadsWarning(gt, waiting)}` : null}
+          </p>
+        ) : waiting > 0 ? (
+          <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
+            {waitingThreadsWarning(gt, waiting)}
           </p>
         ) : null}
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>

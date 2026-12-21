@@ -9371,6 +9371,7 @@
     ["serverLabel"],
     "? Den stängs och startas om på den datorn."
   ],
+  "999ce76e2fd25398": ["Uppdatera ", ["serverLabel"], "?"],
   "ac329b6947fa24ff": [
     "Uppdatera servern på ",
     ["serverLabel"],
@@ -9381,6 +9382,22 @@
   "791034d8f578b489": "Kopiera uppdateringskommando",
   "bbcecf4812943489": "Uppdatera",
   "0f653542ff9c0cae": [["action"], " för ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tråd väntar på ditt svar eller godkännande och återupptas inte av sig själv efter omstarten. Svara på den först."
+        ],
+        "other": [
+          ["count"],
+          " trådar väntar på ditt svar eller godkännande och återupptas inte av sig själva efter omstarten. Svara på dem först."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Byt spår under Om → Uppdateringsspår",
   "048a22fa4de22f96": "Uppdatera skrivbordsappen på den datorn för att uppdatera den här servern.",
   "8df5e79b235d946a": ["Genererar om… (", ["count"], ")"],

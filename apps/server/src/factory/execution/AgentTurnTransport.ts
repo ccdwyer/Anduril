@@ -7,6 +7,7 @@ import {
   MessageId,
   ProjectId,
   type OrchestrationV2Run,
+  RUN_STOPPED_BY_USER_REASON,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -94,7 +95,11 @@ import {
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 
-import { BUILDER_THREAD_DELETED, RESTART_LIMIT } from "./FactoryThreadGuards.ts";
+import {
+  BUILDER_QUESTION_LOST,
+  BUILDER_THREAD_DELETED,
+  RESTART_LIMIT,
+} from "./FactoryThreadGuards.ts";
 import { readBuildsPin } from "./BuildsSwitch.ts";
 import { TURN_TIME_LIMIT } from "./TurnTimeLimit.ts";
 
@@ -344,10 +349,14 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
             stop.startedAt !== null
               ? DateTime.formatIso(stop.startedAt)
               : null;
+          const stoppedByPerson =
+            stop?.type === "run_interrupt_request" && stop.message === RUN_STOPPED_BY_USER_REASON;
           // A dismissed or answered question left a record; one that lapsed with the turn did not.
-          const unanswered = sql
-            ? yield* sql`
-                SELECT 1 FROM orchestration_v2_projection_runtime_requests q
+          const unanswered =
+            sql && !stoppedByPerson
+              ? yield* sql<{ readonly reason: string | null }>`
+                SELECT q.payload_json->>'$.responseCapability.reason' AS reason
+                FROM orchestration_v2_projection_runtime_requests q
                 JOIN orchestration_v2_projection_provider_turns t
                   ON t.provider_turn_id=q.provider_turn_id AND t.thread_id=q.thread_id
                 WHERE q.thread_id=${target.threadId} AND t.run_attempt_id=${lastRun.activeAttemptId}
@@ -356,7 +365,10 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                   AND NOT EXISTS (SELECT 1 FROM factory_steering_answers a
                     WHERE a.thread_id=q.thread_id AND a.runtime_request_id=q.runtime_request_id)
               `.pipe(Effect.orElseSucceed(() => []))
-            : [];
+              : [];
+          // A stop sent before the server went down already had its own reason.
+          if (!stop && unanswered.some(({ reason }) => reason === BUILDER_QUESTION_LOST))
+            return BUILDER_QUESTION_LOST;
           if (unanswered.length) return "the builder asked a question that was not answered";
           if (limitedAt) return TURN_TIME_LIMIT;
           return continued

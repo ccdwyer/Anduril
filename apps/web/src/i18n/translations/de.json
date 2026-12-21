@@ -9530,6 +9530,7 @@
     ["serverLabel"],
     " läuft? Sie wird auf diesem Rechner geschlossen und neu gestartet."
   ],
+  "999ce76e2fd25398": [["serverLabel"], " aktualisieren?"],
   "ac329b6947fa24ff": [
     "Aktualisiere den Server auf ",
     ["serverLabel"],
@@ -9540,6 +9541,22 @@
   "791034d8f578b489": "Update-Befehl kopieren",
   "bbcecf4812943489": "Aktualisieren",
   "0f653542ff9c0cae": [["action"], " für ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Thread wartet auf deine Antwort oder Genehmigung und wird nach dem Neustart nicht von selbst fortgesetzt. Beantworte ihn zuerst."
+        ],
+        "other": [
+          ["count"],
+          " Threads warten auf deine Antwort oder Genehmigung und werden nach dem Neustart nicht von selbst fortgesetzt. Beantworte sie zuerst."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Wechsle den Kanal unter Info → Update-Kanal",
   "048a22fa4de22f96": "Aktualisiere die Desktop-App auf diesem Rechner, um diesen Server zu aktualisieren.",
   "8df5e79b235d946a": ["Wird neu erzeugt… (", ["count"], ")"],

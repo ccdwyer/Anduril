@@ -9504,6 +9504,7 @@
     ["serverLabel"],
     "? Ele será fechado e reaberto nessa máquina."
   ],
+  "999ce76e2fd25398": ["Atualizar ", ["serverLabel"], "?"],
   "ac329b6947fa24ff": [
     "Atualize manualmente o servidor em ",
     ["serverLabel"],
@@ -9514,6 +9515,22 @@
   "791034d8f578b489": "Copiar comando de atualização",
   "bbcecf4812943489": "Atualizar",
   "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread está aguardando sua resposta ou aprovação e não será retomada sozinha após a reinicialização. Responda a ela primeiro."
+        ],
+        "other": [
+          ["count"],
+          " threads estão aguardando sua resposta ou aprovação e não serão retomadas sozinhas após a reinicialização. Responda a elas primeiro."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Troque de canal em Sobre → Canal de atualização",
   "048a22fa4de22f96": "Atualize o app para desktop nessa máquina para atualizar este servidor.",
   "8df5e79b235d946a": ["Gerando novamente… (", ["count"], ")"],
