@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
@@ -51,6 +52,7 @@ export const makeRemoteResume = Effect.fn("RemoteResume.make")(function* (bootTi
   const roles = yield* ProjectRolePort;
   const leases = yield* LeasePort;
   const interpreter = yield* WorkflowInterpreterPort;
+  const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
   let after = "";
   const candidates = (dispatchId: string | null) => sql<Candidate>`
     SELECT r.run_id,r.project_id,r.canonical_sha256,c.correlation_id,c.request_id,c.outer_run_id,
@@ -201,6 +203,8 @@ export const makeRemoteResume = Effect.fn("RemoteResume.make")(function* (bootTi
             yield* sql`UPDATE factory_execution_correlations SET status=${result.status},updated_at_ms=${result.updatedAtMs}
         WHERE correlation_id=${correlation} AND interpreted_run_id=${run} AND status='running' RETURNING correlation_id`;
           if (!outer || !synced) return yield* Effect.fail("stale remote replay");
+          // Board restarts read the starter receipt, so an open Board needs this commit.
+          if (Option.isSome(coordinator)) yield* coordinator.value.notifyProjectChange(projectId);
         }),
       )
       .pipe(Effect.timeout("30 seconds"));
