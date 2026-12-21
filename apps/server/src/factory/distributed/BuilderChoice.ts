@@ -188,7 +188,7 @@ const MODEL_CHANGED = "The project's default model changed before this build sta
  * Stops builds nobody has picked up that no longer match where this project builds, and tells their
  * waiting runs why. Must run in a state transaction with the change, or with the pickup it guards.
  */
-export const cancelStaleBuilds = Effect.fn("BuilderChoice.cancelStaleBuilds")(function* (
+const cancelStaleBuilds = Effect.fn("BuilderChoice.cancelStaleBuilds")(function* (
   sql: Sql,
   queue: Sql,
   project: string,
