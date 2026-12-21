@@ -6,6 +6,7 @@ import {
   decodeVisibleAnswer,
   parseWebExpectation,
   matchesWebSteps,
+  parsePersonLook,
   visibleCriterion,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -391,6 +392,79 @@ describe("IdeationEngine", () => {
       );
     }
   });
+
+  it.effect(
+    "freezes one website sentence for a person to look at, and nothing it cannot keep",
+    () =>
+      Effect.gen(function* () {
+        const engine = yield* IdeationEngine;
+        yield* runFactoryIdeationMigrations();
+        yield* runFactoryEvidenceMigrations();
+        const actorId = "alice";
+        const look = { text: 'The "Order" button is green', look: true } as const;
+        const answered = (requestId: string, platform: "web" | "ios") =>
+          Effect.gen(function* () {
+            const { sessionId } = yield* engine.startSession({
+              projectId: "proj:1",
+              requestId,
+              ownerActorId: actorId,
+              brief: "Make the order button green",
+              platform,
+            });
+            return yield* engine.submitHumanAnswers({
+              sessionId,
+              actorId,
+              actorRole: "owner",
+              answers: [
+                { questionId: `visible-${platform}-0`, answerText: encodeVisibleAnswer(look) },
+              ],
+            });
+          });
+        const accept = (session: { sessionId: string; currentVersion: number }) => ({
+          sessionId: session.sessionId,
+          actorId,
+          stage: "discuss" as const,
+          versionNumber: session.currentVersion,
+        });
+        const session = yield* answered("req:look", "web");
+        const frozen = yield* engine.acceptVersion({
+          ...accept(session),
+          shownCriterion: {
+            platform: "web",
+            title: "Make the order button green",
+            ...visibleCriterion(look),
+          },
+        });
+        const [criterion] = frozen.frozenCriteria ?? [];
+        const expectationText = criterion!.expectedObservations.join("; ");
+        assert.strictEqual(parsePersonLook(expectationText), look.text);
+        const step = criterion!.steps![0]!;
+        const runs = (platform: string, text: string) =>
+          executesStep(
+            { platform, expectationText: text } as Parameters<typeof executesStep>[0],
+            step,
+          );
+        assert.isTrue(runs("web", expectationText));
+        assert.isFalse(runs("web", 'Displays "Order"'));
+
+        const phone = yield* Effect.flip(answered("req:look-ios", "ios"));
+        assert.strictEqual(phone.reason, "invalid_input");
+        assert.include(phone.message, "Only a website build can be left for a person to look at.");
+
+        const feature = yield* answered("req:look-tickets", "web");
+        const tickets = yield* Effect.flip(
+          engine.acceptVersion({
+            ...accept(feature),
+            tickets: [
+              { id: "1", title: "Button", text: encodeVisibleAnswer(look), dependsOn: [] },
+              { id: "2", title: "Heading", text: "Shop", dependsOn: [] },
+            ],
+          }),
+        );
+        assert.strictEqual(tickets.reason, "invalid_input");
+        assert.include(tickets.message, "Build this as one request");
+      }).pipe(Effect.provide(testLayer)),
+  );
 
   it.effect("freezes a web button action exactly as shown, in the verifier's own grammar", () =>
     Effect.gen(function* () {

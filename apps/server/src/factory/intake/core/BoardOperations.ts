@@ -35,6 +35,7 @@ import {
 import { readOpenQuestions, type OpenQuestion } from "../../inbox/OpenQuestions.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
 import { REVIEW_SWITCH_UNREADABLE } from "../../execution/BuildsSwitch.ts";
+import { personLooks } from "../../execution/PersonLook.ts";
 import { REVIEW_STARTED } from "../../execution/ReviewOutcome.ts";
 import type { WorkflowExecutionDelegate } from "../../workflows/WorkflowStarterPort.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
@@ -677,6 +678,14 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       canRerun: owner,
     });
   }
+  const looks = yield* personLooks(
+    sql,
+    rows.flatMap((row) =>
+      row.reviewCandidateId && row.verification === "project_checks_passed"
+        ? [row.reviewCandidateId]
+        : [],
+    ),
+  ).pipe(Effect.mapError(storeError));
   const notices = new Map<string, FactoryWorkItemOperation["buildNotice"]>();
   const runs = rows.flatMap((row) =>
     row.runId && row.requestId && row.correlationId ? [row.runId, row.correlationId] : [],
@@ -890,6 +899,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         op.startError = null;
       }
       if (reviewable) op.reviewOpen = true;
+      const judgedBy = op.reviewCandidateId ? looks.get(op.reviewCandidateId) : undefined;
+      if (judgedBy !== undefined) op.personLook = judgedBy ? { judgedBy } : {};
       if (rejected) op.reviewStopped = { note: rejectNote?.trim() || null };
       if (undone === 1) op.deliveryUndone = true;
       if (featureJson)
@@ -1034,7 +1045,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           if (remote && !op.buildNotice) op.buildNotice = remote;
           if (receiptPending) op.finishing = true;
           const question = questions.get(spendKey([op.projectId, op.requestId]));
-          if (question && lane === "active") op.question = asked(question);
+          if (question && lane === "active")
+            op.question = {
+              ...asked(question),
+              ...(question.remindAtMs !== null &&
+                mode !== "freeze" && { remindAtMs: question.remindAtMs }),
+            };
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

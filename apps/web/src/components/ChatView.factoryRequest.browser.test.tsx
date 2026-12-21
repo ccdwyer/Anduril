@@ -140,7 +140,7 @@ const blockedRequests = (
     [{ execution: "pr_changes_requested", prUrl }, "GitHub · Changes requested", prUrl],
     [{ execution: "pr_conflict", prUrl }, "Resolve conflicts", prUrl],
     [{ execution: "pr_closed", prUrl }, "Closed", prUrl],
-    [{ repositoryHold: true }, "Repository and base branch", "#factory-repository"],
+    [{ repositoryHold: true }, "Project folder and branch", "#factory-repository"],
     [{ webVerifierHold: "server" }, "Verification blocked", "#factory-web-verifier"],
     [{ controlHold: "drain" }, "New requests paused", "section=board"],
     [{ workerPaused: true }, "Paused on this server", "section=connections"],
@@ -514,19 +514,32 @@ it.each([
 });
 
 it.each([
-  ["factory-review-build", builderThread.id, "factory-review-build"],
-  ["factory-budgets", builderThread.id, "factory-org-operator-panels"],
-])("opens the panel a Board link names (%s)", async (hash, requestId, panel) => {
+  ["factory-review-build", "factory-review-build", "false"],
+  ["factory-budgets", "factory-org-operator-panels", "true"],
+])("opens the panel a Board link names (%s)", async (hash, panel, allTools) => {
   using _environment = ownerEnvironment();
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}#${hash}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${builderThread.id}#${hash}`] }),
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect
-    .element(page.getByRole("button", { name: "More factory tools" }))
-    .toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByTestId(panel)).toBeVisible();
+  const toggle = page.getByRole("button", { name: "More factory tools" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", allTools);
+  if (allTools === "true") return;
+
+  // The review stands alone, and the other tools open below it.
+  const review = page.getByTestId("factory-review-build");
+  await expect.element(review).toHaveAttribute("aria-expanded", "true");
+  const tools = page.getByTestId("factory-org-operator-panels");
+  await expect.element(tools).not.toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(tools).toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(review).toBeVisible();
+  await userEvent.click(review);
+  await expect.element(review).not.toBeVisible();
+  await expect.element(toggle).toHaveFocus();
 });
 
 it.each([
@@ -708,11 +721,16 @@ it("offers only the request box on the New request page", async () => {
 });
 
 it.each([
-  ["a finished workflow chat", workflowThread.id, "Message Thread thread-finished-workflow"],
-  ["a request that already exists", blockedRequests[0]!.thread.id, "Message Thread blocked-0"],
-  ["a builder's question", askingThread.id, "Which colour should the button be?"],
-  ["a build that runs before the request list says so", chatB.id, "Factory steering"],
-])("keeps the chat box for %s behind a New request link", async (_, id, shown) => {
+  ["a finished workflow chat", workflowThread.id, "Message Thread thread-finished-workflow", true],
+  [
+    "a request that already exists",
+    blockedRequests[0]!.thread.id,
+    "Message Thread blocked-0",
+    false,
+  ],
+  ["a builder's question", askingThread.id, "Which colour should the button be?", true],
+  ["a build that runs before the request list says so", chatB.id, "Factory steering", true],
+])("keeps the chat box for %s behind a New request link", async (_, id, shown, planning) => {
   using _environment = ownerEnvironment();
   using _composer = id === chatB.id ? activeComposer() : undefined;
   const router = getRouter(
@@ -720,7 +738,8 @@ it.each([
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(page.getByTestId("factory-ideation-slot")).toBeVisible();
+  const requestBox = expect.element(page.getByTestId("factory-ideation-slot"));
+  await (planning ? requestBox.toBeVisible() : requestBox.not.toBeVisible());
   await expect
     .element(page.getByLabelText(shown).or(page.getByText(shown)).first())
     .toBeInTheDocument();

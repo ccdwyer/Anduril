@@ -33,6 +33,7 @@ import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
+import { personLookCriteria } from "./PersonLook.ts";
 import { readBugfixProof } from "../verification/BugfixProof.ts";
 import { buildsDecision, buildsOffMessage, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
@@ -568,6 +569,8 @@ export class ExecutionLedgerStore extends Context.Service<
           readonly status: string;
           readonly detail: string | null;
           readonly bugfixProof?: FactoryBugfixProofView;
+          /** A website whose page check passed. A person still has to judge the change. */
+          readonly look?: true;
         }
       | undefined,
       ExecutionLedgerError
@@ -2703,10 +2706,22 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       SELECT intent_revision AS intentRevision,status,detail FROM factory_candidate_jobs WHERE candidate_id=${candidateId}
     `;
         if (!job) return undefined;
+        const [manifest] =
+          job.status === "project_checks_passed"
+            ? yield* sql<{ requestId: string }>`
+            SELECT request_id AS requestId FROM factory_candidate_manifests WHERE candidate_id=${candidateId}`
+            : [];
+        const look =
+          !!manifest &&
+          (yield* personLookCriteria(sql, manifest.requestId, job.intentRevision)).length > 0;
         const bugfixProof = yield* readBugfixProof(candidateId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
-        return bugfixProof ? { ...job, bugfixProof } : job;
+        return {
+          ...job,
+          ...(look ? { look: true as const } : {}),
+          ...(bugfixProof ? { bugfixProof } : {}),
+        };
       },
       Effect.mapError(mapStoreError("getCandidateVerification")),
     ),

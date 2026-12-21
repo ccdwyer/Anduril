@@ -294,7 +294,11 @@ const FactoryBuilderQuestion = Schema.Struct({
   threadId: ThreadId,
   askedAtMs: NonNegativeInt,
   answerByMs: Schema.optionalKey(NonNegativeInt),
+  /** When to remind the person once. Absent if no reminder is due for this question, or in a freeze. */
+  remindAtMs: Schema.optionalKey(NonNegativeInt),
 });
+/** With less time than this left, a reminder comes too late to act on. */
+export const QUESTION_REMINDER_MIN_LEFT_MS = 2 * 60_000;
 export type FactoryBuilderQuestion = typeof FactoryBuilderQuestion.Type;
 
 export const FactoryWorkItemOperation = Schema.Struct({
@@ -367,6 +371,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   costAccepted: Schema.optionalKey(Schema.Boolean),
   /** How often a reviewer asked for a fix on this request. */
   fixesRequested: Schema.optionalKey(NonNegativeInt),
+  /** The page opens, and a person judges the change. `judgedBy` is the account that has done so. */
+  personLook: Schema.optionalKey(Schema.Struct({ judgedBy: Schema.optionalKey(Schema.String) })),
   /** This viewer can review the current build now, also when a check failed. */
   reviewOpen: Schema.optionalKey(Schema.Boolean),
   /** A reviewer ended the run. The note is sent to project owners only. */

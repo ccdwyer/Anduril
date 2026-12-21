@@ -15,6 +15,8 @@ import {
   type FactoryEvidenceListArtifactsResult,
   type FactoryEvidenceOpenWaiverDecisionInput,
   type FactoryEvidenceOpenWaiverDecisionResult,
+  LOOK_WAITS,
+  parsePersonLook,
   ProjectId,
   type SteeringAuthorId,
   type VerificationArtifact,
@@ -38,6 +40,7 @@ import type { B2RpcSession } from "../verification/VerificationGateways.ts";
 import { VerdictPort, type VerdictPortError } from "./verdicts/VerdictPort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { readProjectJudgment } from "../execution/ProjectJudgment.ts";
 import { hasGateRole } from "../roles/GatePolicy.ts";
 import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
@@ -344,43 +347,47 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const needsPerson = (report: FactoryEvidenceGetRunReportResult) =>
+    report.criteria.some((criterion) => parsePersonLook(criterion.expectationText) !== null);
+
+  /** True for the current build, or why its report cannot be accepted. */
   const matchesCurrentCandidate = Effect.fn("EvidenceRpc.matchesCurrentCandidate")(function* (
     report: FactoryEvidenceGetRunReportResult,
   ) {
     const ledger = Option.getOrUndefined(
       Option.orElse(yield* Effect.serviceOption(ExecutionLedgerStore), () => constructedLedger),
     );
-    if (!ledger) return true;
+    // With no build recorded there is nothing to compare, and nobody can have judged one.
+    const unjudged = needsPerson(report) ? LOOK_WAITS : true;
+    if (!ledger) return unjudged;
     const { requestId, runId, intentRevision } = report.acceptance;
+    const isResultOf = (build: { attemptId: string; headSha: string; buildId: string }) =>
+      report.verdicts.every(
+        (record) =>
+          record.attemptId === build.attemptId &&
+          record.headRevision === build.headSha &&
+          record.buildId === build.buildId,
+      );
     const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
-    if (!corr) return true;
+    if (!corr) return unjudged;
     if (!corr.pmThreadId) {
       // Board and intake tickets have no release preview, but proof still binds to the latest build.
       const latest = Option.getOrUndefined(
         yield* ledger.getLatestCandidateManifest(corr.correlationId),
       );
-      return (
-        !latest ||
-        latest.runId !== runId ||
-        report.verdicts.every(
-          (record) =>
-            record.attemptId === latest.attemptId &&
-            record.headRevision === latest.headSha &&
-            record.buildId === latest.buildId,
-        )
-      );
+      return !latest || latest.runId !== runId || isResultOf(latest) ? unjudged : false;
     }
     if (corr.interpretedRunId !== runId) return false;
     const current = yield* currentVerifiedPreview(ledger, requestId, runId, "report");
     if (!current || current.revision !== intentRevision || current.manifest.runId !== runId)
       return false;
     const { manifest } = current;
-    return report.verdicts.every(
-      (record) =>
-        record.attemptId === manifest.attemptId &&
-        record.headRevision === manifest.headSha &&
-        record.buildId === manifest.buildId,
+    if (!isResultOf(manifest)) return false;
+    if (unjudged === true) return true;
+    const sql = Option.getOrUndefined(
+      Option.orElse(yield* Effect.serviceOption(SqlClient.SqlClient), () => constructedSql),
     );
+    return sql && (yield* readProjectJudgment(sql, manifest))?.confirmed ? true : LOOK_WAITS;
   });
 
   const getRunReport: EvidenceRpc["Service"]["getRunReport"] = Effect.fn(
@@ -468,18 +475,17 @@ const make = Effect.gen(function* () {
       };
     });
     // Preserve the historical counts, but a retry in this run needs its own verified job.
-    if (
-      report.acceptance.accepted &&
-      accounting.blocked === 0 &&
-      !(yield* matchesCurrentCandidate(report).pipe(
+    if (report.acceptance.accepted && accounting.blocked === 0) {
+      const matches = yield* matchesCurrentCandidate(report).pipe(
         Effect.mapError(
           (error) => new FactoryEvidenceError({ reason: "store", message: error.message }),
         ),
-      ))
-    ) {
-      blockingReasons.push(
-        "Only the latest verified build for the current request revision can be approved.",
       );
+      if (matches !== true)
+        blockingReasons.push(
+          matches ||
+            "Only the latest verified build for the current request revision can be approved.",
+        );
     }
     yield* requireRequestReadAccess(
       input.requestId,

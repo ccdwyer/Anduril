@@ -17,6 +17,7 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
+  lookSentence,
   SteeringAuthorId,
   TrimmedNonEmptyString,
   type PreviewPublishInput,
@@ -35,6 +36,7 @@ import {
   makeFakeVerdictPort,
 } from "../verification/fakes/FakeVerificationPorts.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
 import { MINIMAL_PNG_BYTES } from "../plugins/verifiers/web/WebBrowserDriver.ts";
 import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
@@ -587,6 +589,26 @@ it.effect.each(["candidate", "worker"] as const)(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+it.effect("opens a build a person still has to look at as a website, never as an app", () => {
+  const harness = makeHarness({ previewStep });
+  return Effect.gen(function* () {
+    const { ledger, publish } = yield* seedVerifiedPreview;
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryEvidenceMigrations();
+    yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+    // Without a frozen sentence for a person this is an ordinary project check, which never opens.
+    assert.isUndefined(yield* currentVerifiedPreview(ledger, requestId, runId, "web"));
+    yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,title,
+      expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES ('crit:look',${requestId},0,'web','Green',${lookSentence + "The button is green"},${"a".repeat(64)},'["build"]',1)`;
+    assert.isDefined(yield* currentVerifiedPreview(ledger, requestId, runId, "web"));
+    assert.isUndefined(yield* currentVerifiedPreview(ledger, requestId, runId));
+    assert.strictEqual((yield* publish).state, "ready");
+    yield* sql`UPDATE factory_candidate_jobs SET status='failed'`;
+    assert.isUndefined(yield* currentVerifiedPreview(ledger, requestId, runId, "web"));
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect(
   "withdraws the preview if cancellation arrives while reading the verification job",

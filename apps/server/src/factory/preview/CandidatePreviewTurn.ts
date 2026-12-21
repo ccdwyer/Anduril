@@ -38,7 +38,8 @@ export const currentVerifiedPreview = Effect.fn("CandidatePreviewTurn.currentVer
     ledger: ExecutionLedgerStore["Service"],
     requestId: FactoryRequestId,
     runId?: string,
-    purpose: "preview" | "report" = "preview",
+    // A build a person still has to look at opens as a website, and never leaves as an app.
+    purpose: "preview" | "report" | "web" = "preview",
   ) {
     const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
     // Legacy worker requests can have no execution record. A tracked but ineligible run must block.
@@ -63,7 +64,11 @@ export const currentVerifiedPreview = Effect.fn("CandidatePreviewTurn.currentVer
     )
       return;
     const job = yield* ledger.getCandidateVerification(manifest.candidateId);
-    if (job?.status !== "verified" || job.intentRevision !== corr.intentRevision) return;
+    if (
+      (job?.status !== "verified" && !(job?.look && purpose !== "preview")) ||
+      job.intentRevision !== corr.intentRevision
+    )
+      return;
     // A delivered build can still be reviewed. Starting or serving previews keeps the delivery fence.
     const current =
       purpose === "report" && corr.localDelivery
@@ -105,7 +110,7 @@ export const makeVerifiedPreviewPublisher = Effect.fn("CandidatePreviewTurn.make
     const acquire = sql.withTransaction(
       Effect.gen(function* () {
         const projectId = Option.getOrUndefined(yield* roles.getProjectForRequest(requestId));
-        const current = yield* currentVerifiedPreview(ledger, requestId);
+        const current = yield* currentVerifiedPreview(ledger, requestId, undefined, "web");
         if (
           !projectId ||
           !current ||

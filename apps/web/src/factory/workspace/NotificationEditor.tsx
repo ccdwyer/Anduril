@@ -67,6 +67,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
     turn_runaway: gt`Turn hit its runaway limit`,
     lesson_flagged: gt`Builder lesson flagged`,
     question_asked: gt`The agent asked a question`,
+    question_reminder: gt`Little time left to answer`,
     check_paused: gt`A check couldn’t run`,
   };
   const outcomes = new Map([

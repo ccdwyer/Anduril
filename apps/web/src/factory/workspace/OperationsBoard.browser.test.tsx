@@ -1710,7 +1710,7 @@ describe("Factory operations board", () => {
       await userEvent.click(card);
       const ticket = page.getByTestId("board-ticket");
       await expect
-        .element(ticket.getByText(/^Answer by .*8:17.* or this build stops\.$/))
+        .element(ticket.getByText(/^Answer by .*8:17.*\. After that, this build stops if/))
         .toBeVisible();
       const answer = ticket.getByRole("link", { name: "Answer" });
       expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
@@ -1749,7 +1749,9 @@ describe("Factory operations board", () => {
       const ticket = page.getByTestId("board-ticket");
       const answer = ticket.getByRole("link", { name: "Answer" });
       await expect.element(answer).toBeVisible();
-      expect(ticket.element().textContent).toMatch(/Answer by .*8:17.* or “Blue sky” stops\./);
+      expect(ticket.element().textContent).toMatch(
+        /Answer by .*8:17.*\. After that, “Blue sky” stops if/,
+      );
       expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
       op.queueWait = { building: "Blue sky", question };
       await screen.rerender(<div key="no-deadline">{board}</div>);
@@ -1993,6 +1995,36 @@ describe("Factory operations board", () => {
     }
   });
 
+  it("says a person still has to look at a website, then who judged it, and never verified", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    Object.assign(checkout, { verification: "project_checks_passed", personLook: {} });
+    try {
+      const board = () => (
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      );
+      await using screen = await render(board());
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      expect(ticket.element().textContent).toContain(
+        "The page opens without errors. Nobody has checked the change yet.",
+      );
+      checkout.personLook = { judgedBy: "someone-who-left" };
+      await screen.rerender(board());
+      expect(ticket.element().textContent).toContain("Judged by a person");
+      expect(ticket.element().textContent).not.toMatch(/Verified|checks passed/i);
+    } finally {
+      delete checkout.personLook;
+      checkout.verification = "verified";
+    }
+  });
   it("lets an owner choose automatic, bug or not a bug, and shows why it is a bug", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
       string,

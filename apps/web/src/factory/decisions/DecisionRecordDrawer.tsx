@@ -12,7 +12,6 @@ import {
   useContext,
   type ReactNode,
   type Ref,
-  type RefObject,
   useImperativeHandle,
   useRef,
   useState,
@@ -53,7 +52,7 @@ export function DecisionDraftProvider({
   return <DraftContext value={enabled ? drafts : null}>{children}</DraftContext>;
 }
 
-function UnsentNote({ note, dismiss }: { note: string; dismiss: () => void }) {
+export function UnsentNote({ note, dismiss }: { note: string; dismiss: () => void }) {
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
@@ -71,9 +70,9 @@ function UnsentNote({ note, dismiss }: { note: string; dismiss: () => void }) {
   );
 }
 
-const isPending = (d: DecisionRecordView) =>
+export const isPending = (d: DecisionRecordView) =>
   d.state === "open" && d.action === null && d.supersededBy === null;
-const draftKey = (d: DecisionRecordView) =>
+export const draftKey = (d: DecisionRecordView) =>
   JSON.stringify([d.requestId, d.decisionId, d.intentRevision, d.headRevision, d.build]);
 
 type Translate = ReturnType<typeof useGT>;
@@ -92,20 +91,9 @@ export interface DecisionActionDraft {
 
 export interface DecisionRecordDrawerProps {
   readonly decisions: ReadonlyArray<DecisionRecordView>;
-  readonly fillCorrection?: Ref<
-    (decision: DecisionRecordView, note: string, ticket?: string) => void
-  >;
-  readonly focusReason?: Ref<(id: SteeringDecisionId) => void>;
-  /** Approves from outside the drawer, with whatever note is already typed here. */
-  readonly approve?: Ref<(id: SteeringDecisionId) => Promise<void>>;
+  /** Opens a decision and moves focus to its note, or to its title when it can't be answered here. */
+  readonly focusDecision?: Ref<(id: SteeringDecisionId) => void>;
   readonly approvalNote?: (decision: DecisionRecordView) => ReactNode;
-  readonly nextStep?:
-    | {
-        decisionId: SteeringDecisionId;
-        content: ReactNode;
-        actionRef?: RefObject<HTMLButtonElement | null>;
-      }
-    | undefined;
   readonly defaultOpen?: boolean;
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
   readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
@@ -149,86 +137,31 @@ function decisionBadgeClass(decision: DecisionRecordView): string {
   return "border-border bg-muted text-muted-foreground";
 }
 
-/**
- * B2-11 PM UI: thread-level collapsible decision record list where the PM inspects chosen action,
- * owner, rationale (why chosen), rejected alternatives, scope, intent/head/build binding,
- * superseded-by chain, and typed Approve/Reject buttons calling `factory.decisions.decide`.
- */
-export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
-  const gt = useGT();
-  const text = reviewDecisionText(gt);
-  const { decisions, defaultOpen = true, onDecide } = props;
-  const [drawerOpen, setDrawerOpen] = useState(defaultOpen);
-  const [expandedId, setExpandedId] = useState<SteeringDecisionId | null>(
-    decisions.find(isPending)?.decisionId ?? decisions[0]?.decisionId ?? null,
-  );
+/** Drafts, permission and submission of one viewer's decisions. */
+export function useDecisionActions({
+  canDecide,
+  onDecide,
+}: Pick<DecisionRecordDrawerProps, "canDecide" | "onDecide">) {
   const localDrafts = useDecisionDrafts();
-  const {
-    rationaleById,
-    setRationaleById,
-    busyDecisionId,
-    setBusyDecisionId,
-    submitted,
-    setSubmitted,
-  } = useContext(DraftContext) ?? localDrafts;
+  const drafts = useContext(DraftContext) ?? localDrafts;
+  const { rationaleById, setRationaleById, busyDecisionId, setBusyDecisionId, setSubmitted } =
+    drafts;
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
+  const [ticketById, setTicketById] = useState<Record<string, string | undefined>>({});
+  const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
 
   const available = (decision: DecisionRecordView, action: DecisionActionDraft["action"]) => {
     const permission = action === "send_back" ? "reject" : action;
     return (
       isPending(decision) &&
       decision.permittedActions.includes(permission) &&
-      (props.canDecide?.(decision, permission) ?? true) &&
+      (canDecide?.(decision, permission) ?? true) &&
       onDecide !== undefined &&
       (action !== "send_back" || (!!decision.sendBack && !decision.sendBack.blocked))
     );
   };
-  const openCount = decisions.filter(
-    (d) => available(d, "approve") || available(d, "send_back") || available(d, "reject"),
-  ).length;
-  const byId = new Map(decisions.map((d) => [d.decisionId, d]));
-  const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
 
-  const reason = useRef<HTMLTextAreaElement>(null);
-  const requested = useRef<SteeringDecisionId | null>(null);
-  useImperativeHandle(
-    props.focusReason,
-    () => (id) => {
-      if (expandedId === id && reason.current) {
-        reason.current.focus();
-        reason.current.scrollIntoView({ block: "center" });
-      } else {
-        requested.current = id;
-        setDrawerOpen(true);
-        setExpandedId(id);
-      }
-    },
-    [expandedId],
-  );
-
-  const [ticketById, setTicketById] = useState<Record<string, string | undefined>>({});
-  useImperativeHandle(props.fillCorrection, () => (decision, note, ticket) => {
-    const key = draftKey(decision);
-    setRationaleById((prev) => ({ ...prev, [key]: note.slice(0, 1000) }));
-    setTicketById((prev) => ({ ...prev, [key]: ticket }));
-    requested.current = decision.decisionId;
-    setDrawerOpen(true);
-    setExpandedId(decision.decisionId);
-  });
-  const shouldFocusLinkedToggle = useRef(false);
-  const focusLinkedToggle = (button: HTMLButtonElement | null) => {
-    if (button && shouldFocusLinkedToggle.current) {
-      shouldFocusLinkedToggle.current = false;
-      button.focus();
-    }
-  };
-  const followDecision = (id: SteeringDecisionId | null) => {
-    if (id === null || !byId.has(id)) return;
-    shouldFocusLinkedToggle.current = true;
-    setExpandedId(id);
-  };
-
-  const handleDecide = async (
+  const decide = async (
     decision: DecisionRecordView,
     action: DecisionActionDraft["action"],
     ticketId?: string,
@@ -280,19 +213,127 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
     }
     setBusyDecisionId(null);
   };
-  const approvedOutside = useRef<string | null>(null);
-  useImperativeHandle(props.approve, () => async (id) => {
-    const decision = byId.get(id);
-    if (!decision || !available(decision, "approve") || needsDecisionNote(decision, "approve"))
-      return;
-    approvedOutside.current = draftKey(decision);
-    setDrawerOpen(true);
+  return {
+    ...drafts,
+    alternativesById,
+    setAlternativesById,
+    ticketById,
+    setTicketById,
+    failure,
+    available,
+    decide,
+  };
+}
+
+/** What sending back costs, and which ticket it rebuilds. */
+export function SendBackDetails({
+  fix,
+  ticketId,
+  disabled,
+  onTicket,
+}: {
+  fix: NonNullable<DecisionRecordView["sendBack"]>;
+  ticketId: string | undefined;
+  disabled: boolean;
+  onTicket: (id: string) => void;
+}) {
+  const gt = useGT();
+  const ticket = reviewTicket(fix, ticketId);
+  return (
+    <>
+      {fix.previousNote && (
+        <p className="font-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</p>
+      )}
+      <p>{reviewDecisionText(gt).cost}</p>
+      {fix.tickets.length > 0 && (
+        <fieldset className="space-y-1">
+          <legend>{gt`Which ticket needs a fix?`}</legend>
+          {fix.tickets.map((t) => (
+            <label key={t.id} className="flex items-start gap-2">
+              <input
+                type="radio"
+                checked={ticket?.id === t.id}
+                disabled={disabled}
+                onChange={() => onTicket(t.id)}
+              />
+              {t.title}
+            </label>
+          ))}
+          {ticket && ticket.rebuilds > 1 && (
+            <p>{gt`This also rebuilds dependent tickets. Total tickets to rebuild: ${{ count: ticket.rebuilds }}.`}</p>
+          )}
+        </fieldset>
+      )}
+      {fix.blocked && <p role="alert">{fix.blocked}</p>}
+    </>
+  );
+}
+
+/**
+ * B2-11 PM UI: thread-level collapsible decision record list where the PM inspects chosen action,
+ * owner, rationale (why chosen), rejected alternatives, scope, intent/head/build binding,
+ * superseded-by chain, and typed Approve/Reject buttons calling `factory.decisions.decide`.
+ */
+export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
+  const gt = useGT();
+  const text = reviewDecisionText(gt);
+  const { decisions, defaultOpen = true } = props;
+  const [drawerOpen, setDrawerOpen] = useState(defaultOpen);
+  const [expandedId, setExpandedId] = useState<SteeringDecisionId | null>(
+    decisions.find(isPending)?.decisionId ?? decisions[0]?.decisionId ?? null,
+  );
+  const {
+    rationaleById,
+    setRationaleById,
+    busyDecisionId,
+    alternativesById,
+    setAlternativesById,
+    ticketById,
+    setTicketById,
+    failure,
+    available,
+    decide,
+  } = useDecisionActions(props);
+  const openCount = decisions.filter(
+    (d) => available(d, "approve") || available(d, "send_back") || available(d, "reject"),
+  ).length;
+  const byId = new Map(decisions.map((d) => [d.decisionId, d]));
+
+  const shouldFocusLinkedToggle = useRef(false);
+  const focusLinkedToggle = (button: HTMLButtonElement | null) => {
+    if (button && shouldFocusLinkedToggle.current) {
+      shouldFocusLinkedToggle.current = false;
+      button.focus();
+    }
+  };
+  const followDecision = (id: SteeringDecisionId | null) => {
+    if (id === null || !byId.has(id)) return;
+    shouldFocusLinkedToggle.current = true;
     setExpandedId(id);
-    await handleDecide(decision, "approve");
-  });
+  };
+
+  const section = useRef<HTMLElement>(null);
+  useImperativeHandle(
+    props.focusDecision,
+    () => (id) => {
+      setDrawerOpen(true);
+      setExpandedId(id);
+      requestAnimationFrame(() => {
+        const find = (part: string) =>
+          section.current?.querySelector<HTMLElement>(
+            `[data-testid="${CSS.escape(`decision-${part}-${id}`)}"]`,
+          );
+        const target = find("rationale-input") ?? find("toggle");
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "center" });
+      });
+    },
+    [],
+  );
 
   return (
     <section
+      ref={section}
       aria-label={gt`Decisions`}
       data-testid="decision-record-drawer"
       className="rounded-lg border border-border bg-background p-3 text-xs"
@@ -376,23 +417,6 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                     data-testid={`decision-details-${decision.decisionId}`}
                     className="mt-2 space-y-2 border-t border-border/60 pt-2 text-2xs"
                   >
-                    {props.nextStep?.decisionId === decision.decisionId ? (
-                      <div
-                        role="status"
-                        className="space-y-2 text-xs"
-                        ref={(node) => {
-                          if (node && submitted.current === key) {
-                            setSubmitted(null);
-                            const action = props.nextStep?.actionRef?.current;
-                            action?.focus({ preventScroll: true });
-                            (action ?? node).scrollIntoView({ block: "center" });
-                          }
-                        }}
-                      >
-                        {props.nextStep.content}
-                      </div>
-                    ) : null}
-
                     {decision.action === "approve" &&
                     !decision.approvalValid &&
                     !decision.supersededBy ? (
@@ -475,15 +499,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       </p>
                     ) : null}
                     {pending && failure?.key === key ? (
-                      <p
-                        role="alert"
-                        ref={(node) => {
-                          if (node && approvedOutside.current === key) {
-                            approvedOutside.current = null;
-                            node.scrollIntoView({ block: "center" });
-                          }
-                        }}
-                      >
+                      <p role="alert">
                         {failure.message ??
                           gt`Could not confirm the decision. Refresh to check its status before trying again.`}
                       </p>
@@ -492,32 +508,12 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       <div className="space-y-2 rounded border border-border bg-background p-2">
                         {fix && (
                           <div className="space-y-2 text-sm">
-                            {fix.previousNote && (
-                              <p className="font-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</p>
-                            )}
-                            <p>{text.cost}</p>
-                            {fix.tickets.length > 0 && (
-                              <fieldset className="space-y-1">
-                                <legend>{gt`Which ticket needs a fix?`}</legend>
-                                {fix.tickets.map((t) => (
-                                  <label key={t.id} className="flex items-start gap-2">
-                                    <input
-                                      type="radio"
-                                      checked={ticket?.id === t.id}
-                                      disabled={isBusy}
-                                      onChange={() =>
-                                        setTicketById((prev) => ({ ...prev, [key]: t.id }))
-                                      }
-                                    />
-                                    {t.title}
-                                  </label>
-                                ))}
-                                {ticket && ticket.rebuilds > 1 && (
-                                  <p>{gt`This also rebuilds dependent tickets. Total tickets to rebuild: ${{ count: ticket.rebuilds }}.`}</p>
-                                )}
-                              </fieldset>
-                            )}
-                            {fix.blocked && <p role="alert">{fix.blocked}</p>}
+                            <SendBackDetails
+                              fix={fix}
+                              ticketId={ticketById[key]}
+                              disabled={isBusy}
+                              onTicket={(id) => setTicketById((prev) => ({ ...prev, [key]: id }))}
+                            />
                             <p>{text.end}</p>
                           </div>
                         )}
@@ -532,14 +528,6 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                           <Textarea
                             size="sm"
                             disabled={isBusy}
-                            ref={(node) => {
-                              reason.current = node;
-                              if (node && requested.current === decision.decisionId) {
-                                requested.current = null;
-                                node.focus();
-                                node.scrollIntoView({ block: "center" });
-                              }
-                            }}
                             data-testid={`decision-rationale-input-${decision.decisionId}`}
                             required={!canApprove || needsDecisionNote(decision, "approve")}
                             rows={2}
@@ -599,7 +587,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                   : `decision-rationale-hint-${decision.decisionId}`
                               }
                               disabled={busyDecisionId !== null || !mayApprove}
-                              onClick={() => void handleDecide(decision, "approve")}
+                              onClick={() => void decide(decision, "approve")}
                             >
                               {decision.build && !decision.decisionId.startsWith("waiver-")
                                 ? text.approve
@@ -618,7 +606,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                 !noted ||
                                 draft.length > 1000
                               }
-                              onClick={() => void handleDecide(decision, "send_back", ticket?.id)}
+                              onClick={() => void decide(decision, "send_back", ticket?.id)}
                             >
                               {text.send}
                             </Button>
@@ -633,7 +621,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                 noted ? undefined : `decision-rationale-hint-${decision.decisionId}`
                               }
                               disabled={busyDecisionId !== null || !noted}
-                              onClick={() => void handleDecide(decision, "reject")}
+                              onClick={() => void decide(decision, "reject")}
                             >
                               {fix ? text.stop : gt`Reject`}
                             </Button>
