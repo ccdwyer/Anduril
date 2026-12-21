@@ -8,3 +8,12 @@ export const markServerRunning = Effect.sync(() => {
 });
 
 export const isServerRunning = () => serverRunning;
+
+let serverReady = false;
+
+/** From here on a failure is not a failed start, so it does not take a new setting back. */
+export const markServerReady = Effect.sync(() => {
+  serverReady = true;
+});
+
+export const isServerReady = () => serverReady;

@@ -47,7 +47,10 @@ import { handleWorkerInstallFile, isWorkerInstallFile } from "./WorkerInstall.ts
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 
 // These tests are about other gates; builds are on for every project here.
-beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+beforeEach(() => {
+  vi.stubEnv("T3CODE_FACTORY", "1");
+  vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1");
+});
 afterEach(() => void vi.unstubAllEnvs());
 
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -153,6 +156,7 @@ it.effect(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
             ConfigProvider.fromUnknown({
+              T3CODE_FACTORY: "1",
               T3CODE_FACTORY_EXECUTION_ENABLED: "1",
               T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes),
             }),
@@ -248,6 +252,7 @@ it.effect("keeps the setup code of a worker that needs a check the server cannot
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromUnknown({
+            T3CODE_FACTORY: "1",
             T3CODE_FACTORY_EXECUTION_ENABLED: "1",
             T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes),
           }),
@@ -462,8 +467,11 @@ it.effect(
       assert.deepStrictEqual(yield* state(), [{ state: "cancelled" }]);
     }).pipe(
       Effect.provide(services),
-      // No server setting: the saved switches decide.
-      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+      // No server setting for builds: the saved switches decide.
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+      ),
     ),
 );
 
@@ -577,6 +585,22 @@ it.effect("rechecks operator policy and revocation for every active lease operat
   }).pipe(Effect.provide(services)),
 );
 
+it.effect("holds queued jobs while Factory is off and lets a running one finish", () =>
+  Effect.gen(function* () {
+    const { token } = yield* init;
+    const off = Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+    );
+    assert.strictEqual((yield* call(token, "pull", pull).pipe(off)).status, 204);
+    assert.strictEqual((yield* JobStore.status(job.jobId))?.state, "queued");
+    const lease = yield* acquire(token);
+    assert.strictEqual((yield* call(token, "renew", lease).pipe(off)).status, 200);
+    assert.strictEqual((yield* call(token, "finish", { ...lease, receipt }).pipe(off)).status, 200);
+    assert.strictEqual((yield* JobStore.status(job.jobId))?.state, "passed");
+  }).pipe(Effect.provide(services)),
+);
+
 it.effect("checks enrollment again after the body arrives", () =>
   Effect.gen(function* () {
     const { registry, token } = yield* init;
@@ -654,6 +678,7 @@ it.effect(
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
+          T3CODE_FACTORY: "1",
           T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: "/repo" }),
           T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
@@ -668,6 +693,7 @@ const builderEnv = (extra: Record<string, string> = {}) =>
     ConfigProvider.ConfigProvider,
     ConfigProvider.fromEnv({
       env: {
+        T3CODE_FACTORY: "1",
         T3CODE_FACTORY_EXECUTION_ENABLED: "1",
         T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: "/repo" }),
         T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",

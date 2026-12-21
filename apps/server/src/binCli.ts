@@ -45,6 +45,7 @@ import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import { isRestart } from "./cli/serverRestart.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
@@ -420,22 +421,23 @@ export function runCli() {
   // A child started over IPC (a service launcher) has no one to answer.
   const interactive =
     Boolean(process.stdin.isTTY && process.stdout.isTTY) && process.send === undefined;
-  const maybeOfferInstall = !interactive
-    ? Effect.succeed(true)
-    : Effect.flatMap(HostProcess.Environment, (env) =>
-        env.CI || env.SUDO_USER
-          ? Effect.succeed(true)
-          : Effect.promise(() => import("./cli/install.ts")).pipe(
-              Effect.flatMap(({ confirmCliInstall, inTerminalForeground, offerCliInstall }) =>
-                offerCliInstall({
-                  args,
-                  interactive,
-                  foreground: inTerminalForeground,
-                  confirm: confirmCliInstall,
-                }),
+  const maybeOfferInstall =
+    !interactive || isRestart()
+      ? Effect.succeed(true)
+      : Effect.flatMap(HostProcess.Environment, (env) =>
+          env.CI || env.SUDO_USER
+            ? Effect.succeed(true)
+            : Effect.promise(() => import("./cli/install.ts")).pipe(
+                Effect.flatMap(({ confirmCliInstall, inTerminalForeground, offerCliInstall }) =>
+                  offerCliInstall({
+                    args,
+                    interactive,
+                    foreground: inTerminalForeground,
+                    confirm: confirmCliInstall,
+                  }),
+                ),
               ),
-            ),
-      );
+        );
 
   // runMain treats SIGTERM like Ctrl-C and exits 130; a supervisor stopping the server is a clean exit.
   let terminated = false;
