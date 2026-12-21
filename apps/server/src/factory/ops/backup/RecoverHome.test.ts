@@ -15,6 +15,7 @@ import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";
 import * as Meter from "../../execution/ProviderMeteredDispatcher.ts";
 import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
+import { readOpenChecks } from "../../distributed/PausedChecks.ts";
 import { localUndoView } from "../../execution/LocalDelivery.ts";
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import { retryCheck } from "../../verification/ProjectChecks.ts";
@@ -303,6 +304,7 @@ const decisions = {
     factory_org_project_policy_overrides
     factory_org_request_budgets
     factory_org_role_policies
+    factory_paused_checks
     factory_placement_history
     factory_plugins
     factory_project_admissions
@@ -464,6 +466,10 @@ it.effect(
         VALUES ('outer','build',1,'first','running',1);
       INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms,pending_decision_id)
         VALUES('run','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','first','waiting_approval','[]','{}',1,1,1,'decision');
+      INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES('paused','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','second','running','check','[]','{}',1,1,1);
+      INSERT INTO factory_paused_checks(run_id,node_id,project_id,request_id,action_id,revision,attempt,message,paused_at_ms,ends_at_ms)
+        VALUES('paused','check','project','waiting','test','head',1,'did not run',1,9999999999999);
       INSERT INTO factory_steering_decisions(decision_id,card_json,state,opened_at) VALUES('decision','{}','open','now');
       UPDATE factory_execution_correlations SET outer_run_id='outer',interpreted_run_id='run';
       INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms,base_branch,base_sha,landed_base_sha,merge_commit_sha,intent_revision,local_delivery)
@@ -483,7 +489,8 @@ it.effect(
         const [starter] =
           yield* sql`SELECT status,error_message FROM factory_workflow_starter_runs`;
         assert.deepEqual({ ...starter }, { status: "failed", error_message: detachedReason });
-        const [run] = yield* sql`SELECT status FROM factory_interpreter_runs`;
+        assert.strictEqual((yield* readOpenChecks(sql, ["paused"])).size, 0);
+        const [run] = yield* sql`SELECT status FROM factory_interpreter_runs WHERE run_id='run'`;
         assert.equal(run?.status, "failed");
         const undo = Option.getOrThrow(yield* ledger.getCorrelationById("undo"));
         assert.isTrue(undo.localDelivery);

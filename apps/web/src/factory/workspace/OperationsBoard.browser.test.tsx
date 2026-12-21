@@ -85,6 +85,7 @@ const state = vi.hoisted(() => ({
   },
   refresh: vi.fn(),
   restart: vi.fn(),
+  rerun: vi.fn(),
   setKind: vi.fn(),
   error: null as string | null,
   rosters: new Set<string>(),
@@ -134,8 +135,10 @@ vi.mock(import("../execution/executionRpc"), async (original) => {
   const denied = Atom.make(false);
   return {
     ...actual,
+    rerunFactoryWorkerCheck: state.rerun,
     factoryExecutionEnvironment: {
       ...actual.factoryExecutionEnvironment,
+      rerunWorkerCheck: { permissionAtom: () => allowed },
       verifyHead: { permissionAtom: () => (state.verify ? allowed : denied) },
     },
   } as never;
@@ -1757,6 +1760,64 @@ describe("Factory operations board", () => {
       Object.assign(op, before);
     }
   });
+  it("offers a check that couldn’t run again to an owner, and to others only says who can", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const saved = { ...checkout };
+    const checkPause = {
+      runId: "run-1",
+      nodeId: "check",
+      check: "lint",
+      waiting: true,
+      presses: 0,
+      pressesLeft: 10,
+      endsAtMs: 0,
+      hostName: "Studio",
+      reason: "check_tool_missing",
+      approvalWaiting: false,
+      canRerun: true,
+    };
+    state.rerun.mockReset().mockResolvedValue(AsyncResult.success({}));
+    try {
+      for (const [pause, words, offered] of [
+        [checkPause, "It uses the same build and costs nothing.", true],
+        [{ ...checkPause, canRerun: false }, "A project owner can run it again", false],
+        [{ ...checkPause, pressesLeft: 0 }, "every try is used up", false],
+        [{ ...checkPause, waiting: false }, "Waiting for a computer to run the check again", false],
+      ] as const) {
+        Object.assign(checkout, {
+          run: "running",
+          intake: "dispatched",
+          verification: null,
+          pendingApprovals: 0,
+          checkPause: pause,
+        });
+        await using screen = await render(
+          <OperationsBoard
+            environmentId={env}
+            projectId={alpha}
+            onInspect={vi.fn()}
+            onOpenChat={vi.fn()}
+          />,
+        );
+        await userEvent.click(screen.getByTestId("board-item-checkout"));
+        const ticket = page.getByTestId("board-ticket");
+        await expect.element(ticket).toMatchTextContent(words);
+        const button = ticket.getByRole("button", { name: "Run the check again" });
+        expect(button.all()).toHaveLength(offered ? 1 : 0);
+        if (offered) await userEvent.click(button);
+      }
+      expect(state.rerun.mock.calls.map((call) => call[2])).toEqual([
+        { runId: "run-1", nodeId: "check", presses: 0 },
+      ]);
+    } finally {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved);
+    }
+  });
+
   it("directs a failed build to changes rather than approval", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")!;
     checkout.verification = "failed";

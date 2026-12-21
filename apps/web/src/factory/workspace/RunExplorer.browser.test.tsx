@@ -232,6 +232,24 @@ describe("Factory run explorer", () => {
     await screen.rerender(view());
     expect(runs.query()).toBeNull();
   });
+  it("shows a paused check as not run, and only while live", async () => {
+    state.trace = {
+      ...trace,
+      pausedCheck: "build",
+      completed: [],
+      checkpoints: [
+        { seq: 1, nodeId: "build", status: "running", atMs: 20, completedCount: 0 },
+        { seq: 2, nodeId: "review", status: "running", atMs: 30, completedCount: 0 },
+      ],
+    };
+    await using screen = await render(<RunExplorer {...props} />);
+    const check = screen.getByTestId("trace-node-build");
+    await expect.element(check.getByText("Check couldn’t run")).toBeVisible();
+    await userEvent.click(check);
+    await expect.element(screen.getByText(/^This check did not run, so nothing/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Previous checkpoint" }));
+    await expect.element(check.getByText("Running")).toBeVisible();
+  });
   it("opens the matching step from activity and leaves unknown step IDs as text", async () => {
     state.trace = {
       ...trace,
