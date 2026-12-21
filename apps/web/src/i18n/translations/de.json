@@ -4453,7 +4453,7 @@
   "13e4b34470c4952d": "Android-App anzeigen",
   "c3eab686a68c1feb": "Neu bauen und öffnen",
   "b8858b2b50e824bb": "Diesen Build öffnen",
-  "c20dfbe5108ed8da": "Öffnet sich auf dem Servercomputer. Externe Seiten sind gesperrt, daher können Bilder oder Dienste fehlen.",
+  "0e38ffdc6e70ae85": "Öffnet sich auf dem Servercomputer. Dieses Fenster hat kein Internet. Stile, Schriften, Bilder und Dienste von anderen Seiten fehlen hier.",
   "1b5d712b9c9be94c": "Verwende ein Testgerät ohne persönliche Daten. Bei der Installation kann eine vorhandene App ersetzt werden.",
   "9853cee011da8603": "Öffne auf dem Server-Mac Xcode → Open Developer Tool → Simulator. Falls Xcode oder das simulierte iPhone fehlt, bitte den Eigentümer um die Einrichtung.",
   "d82256aa66becdf3": "Öffne auf dem Serverrechner Android Studio → Device Manager. Drücke neben einem virtuellen Smartphone auf Play. Fehlt Android Studio oder das Smartphone, bitte den Eigentümer um die Einrichtung.",
@@ -15195,7 +15195,15 @@
   "88a0d387df50785a": "Anfragende Person",
   "109fc2227fc475ab": "Nicht gemeldet",
   "fdaf1d1de0dbf627": "Kritisch",
+  "0de9cd4a90228c7e": "Kein Build-Schritt. Factory öffnet index.html so, wie sie ist. Die Seite kann auch die anderen Webdateien des Projekts lesen, zum Beispiel JSON-, Text- und PDF-Dateien.",
   "55472f2558f17c5d": ["Mindestens ", ["amount"]],
+  "f1ee948886477fc5": ["1 Datei wird ausgelassen, weil sie keine Webdatei ist: ", ["names"]],
+  "fbd3908ef57ea458": [
+    ["count"],
+    " Dateien werden ausgelassen, weil sie keine Webdateien sind: ",
+    ["names"]
+  ],
+  "cf0a6440759ecd7a": "Die Browserprüfung kann dieses Projekt nicht mehr ohne Build-Schritt öffnen.",
   "182f18ad3199fecd": "Projektprüfungen werden geladen…",
   "520c4f656152a42b": "Projektprüfungen konnten nicht geladen werden.",
   "23de93225f356396": "Füge package.json ein Skript namens test, check, lint, build oder typecheck hinzu. Committe die Datei und package-lock.json im Basisbranch und aktualisiere dann die Ansicht.",
@@ -15532,7 +15540,10 @@
   "b35171d2d9085741": "Build-Befehl auswählen",
   "391ef7ebc9d0e00b": "Web-Vorschau-URL",
   "21bb171cc8206042": "Genehmigen und aktivieren",
+  "1afcb54c1c5d884d": "Kein Build-Schritt",
   "31a7288f7a649b43": "Bereits verifizierte, aber noch nicht genehmigte Builds müssen erneut geprüft werden („Erneut prüfen“). Genehmigte Builds sind nicht betroffen.",
+  "9a8ae2d3fe480dac": "Dieses Projekt hat jetzt ein Build-Skript. Seine Dateien unverändert zu öffnen, funktioniert deshalb nicht mehr.",
+  "12506e97af2ffa45": ["Diesen Build-Befehl verwenden: ", ["command"]],
   "0f2209fa38e2e3fb": "Vorherigen Befehl wiederherstellen",
   "cb20c46b9cc9962a": "Einstellungen der Browserprüfung ändern",
   "964c27130714a806": "Browserprüfung ausschalten",
@@ -26155,7 +26166,6 @@
   "95512f188a6c4ff7": "Bitte einen Projektinhaber, einen Projektbefehl auszuwählen.",
   "68ef4e14e85d00a4": "Richte vor dem Veröffentlichen die App-Prüfung in der Projekteinrichtung ein.",
   "87b4ca3b9b599723": "Bitte die Serveradministration, die Browserprüfung einzuschalten und den Server neu zu starten.",
-  "fb849cf5c8436aa9": "Füge im Projektstamm ein Build-Skript in package.json oder eine Datei namens build.mjs hinzu und aktualisiere dann die Ansicht.",
   "db86cb917eb7d6b4": "Ein Projekteigentümer muss die Browserprüfung in der Projekteinrichtung einschalten.",
   "c43d8d65b94d558a": "Prüfe die aktualisierten Einstellungen der Browserprüfung in der Projekteinrichtung, bevor du sie genehmigst.",
   "f27a077d1d0fe209": "Repariere die Webvoreinstellung in der Projekteinrichtung. Prüfe den Build-Befehl und die Vorschau-URL.",
@@ -26164,6 +26174,49 @@
   "bdc1c7c8e6934481": "Ordner für App-Vorschauen",
   "7bdc34fe15c09a83": "Vorschau-Webadresse",
   "c1e5ed099ca7ca22": "Rechner für Builds",
+  "9415cb9835f29cd5": "Dein Projekt hat ein Build-Skript, deshalb können seine Dateien nicht so geöffnet werden, wie sie sind. Aktualisiere die Ansicht und wähle dann den Build-Befehl.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " muss ",
+    ["expected"],
+    " heißen, in Kleinbuchstaben. Benenne die Datei um, committe die Änderung und aktualisiere dann die Ansicht."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory verwendet den Namen ",
+    ["file"],
+    " für die eigene Kopie der Website. Benenne diese Datei oder diesen Ordner um, committe die Änderung und aktualisiere dann die Ansicht."
+  ],
+  "76e069e545b47633": [
+    "Der Name ",
+    ["file"],
+    " enthält einen Backslash oder Zeichen, die sich nicht als Text lesen lassen. Benenne ihn um, committe die Änderung und aktualisiere dann die Ansicht."
+  ],
+  "38b888b306330b78": "Git konnte die committeten Dateien dieses Projekts nicht auflisten. Factory weiß deshalb noch nicht, wie es geöffnet werden soll. Prüfe, ob „git status“ im Projektordner funktioniert, und aktualisiere dann die Ansicht.",
+  "f3cfb2c50f279ba1": "Dein Projekt hat eine package.json ohne Build-Skript. Füge ein „build“-Skript hinzu oder entferne die Datei, wenn die Seite ohne sie funktioniert. Committe die Änderung und aktualisiere dann die Ansicht.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " braucht ein Programm auf dem Webserver. Factory kann nur Seiten prüfen, die ohne ein solches Programm funktionieren."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " muss zuerst gebaut werden. Füge ein Build-Skript in package.json oder eine Datei namens build.mjs hinzu, committe sie und aktualisiere dann die Ansicht."
+  ],
+  "afe4e2a6d513d649": [
+    "Die Startseite liegt im Ordner ",
+    ["file"],
+    ". Ohne Build-Schritt muss index.html ganz oben im Projekt liegen. Verschiebe die Website dorthin, committe sie und aktualisiere dann die Ansicht."
+  ],
+  "20df0192ded522b1": "Füge ganz oben im Projekt ein Build-Skript in package.json, eine Datei namens build.mjs oder eine index.html hinzu. Committe sie und aktualisiere dann die Ansicht.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " ist ein Link oder ein Submodul. Committe die Dateien selbst und aktualisiere dann die Ansicht."
+  ],
+  "ba2aa8552f3236f7": [
+    "Zwei committete Namen unterscheiden sich nur in der Groß- und Kleinschreibung oder darin, wie ein Akzent gespeichert ist: ",
+    ["file"],
+    ". Benenne einen davon um, committe die Änderung und aktualisiere dann die Ansicht."
+  ],
+  "4d90d04c9bceb653": "Die Website hat mehr als 4.096 Dateien oder 128 MB. Ohne Build-Schritt ist das mehr, als die Browserprüfung aufbewahren kann.",
   "2f82ee9006e63632": "Nicht gesetzt",
   "f3ab6794664cd5f0": ["Gib 0 oder mehr ein. Beibehalten: ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "nicht gesetzt",

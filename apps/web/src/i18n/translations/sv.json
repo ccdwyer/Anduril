@@ -4383,7 +4383,7 @@
   "13e4b34470c4952d": "Visa Android-appen",
   "c3eab686a68c1feb": "Bygg om och öppna",
   "b8858b2b50e824bb": "Öppna det här bygget",
-  "c20dfbe5108ed8da": "Öppnas på serverdatorn. Externa webbplatser blockeras, så vissa bilder eller tjänster kan saknas.",
+  "0e38ffdc6e70ae85": "Öppnas på serverdatorn. Det här fönstret har inget internet. Stilar, typsnitt, bilder och tjänster från andra webbplatser saknas här.",
   "1b5d712b9c9be94c": "Använd en testenhet utan personliga uppgifter. Installationen kan ersätta en befintlig app.",
   "9853cee011da8603": "Öppna Xcode → Open Developer Tool → Simulator på serverns Mac. Be ägaren konfigurera Xcode eller den simulerade telefonen om något saknas.",
   "d82256aa66becdf3": "Öppna Android Studio → Device Manager på serverdatorn. Tryck på Play bredvid en virtuell telefon. Be ägaren konfigurera Android Studio eller telefonen om något saknas.",
@@ -14980,7 +14980,11 @@
   "88a0d387df50785a": "Beställare",
   "109fc2227fc475ab": "Ej rapporterad",
   "fdaf1d1de0dbf627": "Kritisk",
+  "0de9cd4a90228c7e": "Inget byggsteg. Factory öppnar index.html som den är. Sidan kan också läsa projektets andra webbfiler, till exempel JSON-, text- och PDF-filer.",
   "55472f2558f17c5d": ["Minst ", ["amount"]],
+  "f1ee948886477fc5": ["1 fil utelämnas eftersom den inte är en webbfil: ", ["names"]],
+  "fbd3908ef57ea458": [["count"], " filer utelämnas eftersom de inte är webbfiler: ", ["names"]],
+  "cf0a6440759ecd7a": "Webbläsarkontrollen kan inte längre öppna det här projektet utan byggsteg.",
   "182f18ad3199fecd": "Läser in projektkontroller…",
   "520c4f656152a42b": "Det gick inte att läsa in projektkontrollerna.",
   "23de93225f356396": "Lägg till ett skript för test, check, lint, build eller typecheck i package.json. Gör en commit av filen och package-lock.json i basgrenen och uppdatera sedan sidan.",
@@ -15313,7 +15317,10 @@
   "b35171d2d9085741": "Välj ett byggkommando",
   "391ef7ebc9d0e00b": "URL för webbförhandsvisning",
   "21bb171cc8206042": "Godkänn och aktivera",
+  "1afcb54c1c5d884d": "Inget byggsteg",
   "31a7288f7a649b43": "Byggen som redan är verifierade men inte godkända behöver Verifiera igen. Godkända byggen påverkas inte.",
+  "9a8ae2d3fe480dac": "Det här projektet har nu ett byggskript, så det går inte längre att öppna filerna som de är.",
+  "12506e97af2ffa45": ["Använd det här byggkommandot: ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Ändra inställningarna för webbläsarkontrollen",
   "964c27130714a806": "Stäng av webbläsarkontrollen",
@@ -25889,7 +25896,6 @@
   "95512f188a6c4ff7": "Be en projektägare att välja ett projektkommando.",
   "68ef4e14e85d00a4": "Ställ in mobilkontrollen i projektinställningarna innan du publicerar.",
   "87b4ca3b9b599723": "Be serveradministratören att slå på webbläsarkontrollen och starta om servern.",
-  "fb849cf5c8436aa9": "Lägg till ett byggskript i package.json eller en build.mjs-fil i projektets rot och uppdatera sedan vyn.",
   "db86cb917eb7d6b4": "En projektägare måste slå på webbläsarkontrollen i projektinställningen.",
   "c43d8d65b94d558a": "Granska de uppdaterade inställningarna för webbläsarkontrollen i projektinställningen innan du godkänner dem.",
   "f27a077d1d0fe209": "Reparera webbförinställningen i projektinställningarna. Kontrollera byggkommandot och förhandsvisningens webbadress.",
@@ -25898,6 +25904,49 @@
   "bdc1c7c8e6934481": "Mapp för appförhandsvisningar",
   "7bdc34fe15c09a83": "Webbadress för förhandsvisning",
   "c1e5ed099ca7ca22": "Dator som kör byggen",
+  "9415cb9835f29cd5": "Projektet har ett byggskript, så filerna kan inte öppnas som de är. Uppdatera vyn och välj sedan byggkommandot.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " måste heta ",
+    ["expected"],
+    ", med små bokstäver. Byt namn, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory använder namnet ",
+    ["file"],
+    " för sin egen kopia av webbplatsen. Byt namn på filen eller mappen, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "76e069e545b47633": [
+    "Namnet ",
+    ["file"],
+    " innehåller ett omvänt snedstreck eller tecken som inte kan läsas som text. Byt namn, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "38b888b306330b78": "Git kunde inte lista projektets incheckade filer, så Factory vet inte än hur det ska öppnas. Kontrollera att ”git status” fungerar i projektmappen och uppdatera sedan vyn.",
+  "f3cfb2c50f279ba1": "Projektet har en package.json utan byggskript. Lägg till ett ”build”-skript i den, eller ta bort filen om sidan fungerar utan den. Checka in ändringen och uppdatera sedan vyn.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " behöver ett program på webbservern. Factory kan bara kontrollera sidor som fungerar utan ett sådant."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " måste byggas först. Lägg till ett byggskript i package.json eller en build.mjs-fil, checka in den och uppdatera sedan vyn."
+  ],
+  "afe4e2a6d513d649": [
+    "Startsidan finns i mappen ",
+    ["file"],
+    ". Utan byggsteg måste index.html ligga överst i projektet. Flytta dit webbplatsen, checka in den och uppdatera sedan vyn."
+  ],
+  "20df0192ded522b1": "Lägg till ett byggskript i package.json, en build.mjs-fil eller en index.html-fil överst i projektet. Checka in den och uppdatera sedan vyn.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " är en länk eller en undermodul. Checka in själva filerna och uppdatera sedan vyn."
+  ],
+  "ba2aa8552f3236f7": [
+    "Två incheckade namn skiljer sig bara i stora och små bokstäver eller i hur en accent sparas: ",
+    ["file"],
+    ". Byt namn på ett av dem, checka in det och uppdatera sedan vyn."
+  ],
+  "4d90d04c9bceb653": "Webbplatsen har mer än 4 096 filer eller 128 MB. Utan byggsteg är det mer än webbläsarkontrollen kan spara.",
   "2f82ee9006e63632": "Inte angiven",
   "f3ab6794664cd5f0": ["Ange 0 eller mer. Behöll ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "inte angiven",
