@@ -14611,6 +14611,7 @@
   "956329bd07a56d00": "Build finished. Factory will collect the result when it reopens.",
   "8fec585293bd9bb3": "Build finished. Checks wait until Factory reopens.",
   "da7db804ae8a9b09": "Checks were interrupted. They’ll restart automatically.",
+  "554877cc74698688": "Finishing up…",
   "b2f06e85b0bb0889": [
     "Factory restarted too often and stopped trying to continue. Estimated cost so far: ",
     ["cost"],

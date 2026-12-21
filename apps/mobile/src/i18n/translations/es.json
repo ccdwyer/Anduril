@@ -14859,6 +14859,7 @@
   "956329bd07a56d00": "Compilación terminada. Factory recogerá el resultado cuando se reactive.",
   "8fec585293bd9bb3": "Compilación terminada. Las comprobaciones esperan a que se reactive Factory.",
   "da7db804ae8a9b09": "Las comprobaciones se interrumpieron y se reiniciarán automáticamente.",
+  "554877cc74698688": "Terminando…",
   "b2f06e85b0bb0889": [
     "Factory se reinició demasiadas veces y dejó de intentar continuar. Coste estimado hasta ahora: ",
     ["cost"],
