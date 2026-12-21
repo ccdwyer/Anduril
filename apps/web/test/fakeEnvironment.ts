@@ -7,6 +7,7 @@ import {
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
+  MINIMUM_FACTORY_CLIENT_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -67,6 +68,7 @@ const descriptor = {
   platform: { os: "linux", arch: "x64" },
   // A matching version, since a mismatch adds an update banner a typical user never sees.
   serverVersion: APP_VERSION,
+  minimumFactoryClientVersion: MINIMUM_FACTORY_CLIENT_VERSION,
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
   capabilities: {
     repositoryIdentity: true,
@@ -650,6 +652,8 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** A server from before it had Factory's calls. */
+    readonly beforeFactory?: true;
   },
 ): Disposable {
   threads = fixtures;
@@ -662,6 +666,10 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  if (options?.beforeFactory) {
+    const { minimumFactoryClientVersion: _, ...environment } = baseServerConfig.environment;
+    baseServerConfig = { ...baseServerConfig, environment };
+  }
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [

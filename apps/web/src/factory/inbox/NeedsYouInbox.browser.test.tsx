@@ -5,6 +5,7 @@ import {
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
+  FactoryRolesError,
   type FactoryNeedsYou,
   FactoryRequestId,
   NonNegativeInt,
@@ -46,6 +47,8 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { NeedsYouInbox } from "./NeedsYouInbox";
 import { startWaitNotifications } from "./waitNotifications";
 import { toastManager } from "../../components/ui/toast";
+import { environmentSummaries } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 
@@ -1017,4 +1020,102 @@ it("notifies once when a build waits for my approval or a check couldn't run, in
   await serverSends([]);
   await expect.poll(() => closeToast.mock.calls).toEqual([["toast"]]);
   expect(sent).toHaveLength(3);
+});
+
+it("asks who I am once, and again only when a build starts, until I have a role", async () => {
+  const builds = ["one", "two"].map((id) => ({
+    id: ThreadId.make(`factory:${id}`),
+    title: id,
+    runs: [],
+    items: [],
+  }));
+  using _older = installFakeEnvironment([], { beforeFactory: true });
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  let identity: Effect.Effect<unknown, FactoryRolesError> = Effect.fail(
+    new FactoryRolesError({ reason: "not_found", message: "No Factory principal registered." }),
+  );
+  const whoami = vi.fn(() => identity);
+  using _whoami = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, whoami);
+  let rows: ReturnType<typeof waiting>[] = [];
+  const reads = vi.fn(() =>
+    Effect.succeed({
+      workItems: rows.map((row) => row.item),
+      operations: rows.map((row) => row.operation),
+    }),
+  );
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  let ticks!: Queue.Enqueue<FactoryInboxChange>;
+  const changes = vi.fn(() =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+        Queue.offerUnsafe(queue, { serverNow: NonNegativeInt.make(t0) });
+      }),
+    ),
+  );
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, changes);
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  using _close = vi.spyOn(toastManager, "close").mockImplementation(() => undefined);
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  // The app is open and connected before time is faked.
+  const config = serverEnvironment.configValueAtom(ENVIRONMENT_ID);
+  stack.defer(registry.mount(config));
+  stack.defer(registry.mount(environmentSummaries.connectedEnvironmentIdsAtom));
+  await expect.poll(() => registry.get(config)).not.toBeNull();
+  await expect
+    .poll(() => registry.get(environmentSummaries.connectedEnvironmentIdsAtom))
+    .toEqual([ENVIRONMENT_ID]);
+  using _timers = fakeTimers();
+  stack.defer(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, inAppNotificationsEnabled: true });
+  stack.defer(
+    startWaitNotifications(registry, {
+      state: { matches: [], location: { search: {} } },
+      navigate: vi.fn(),
+    } as unknown as AnyRouter),
+  );
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(whoami).not.toHaveBeenCalled();
+
+  // The server is updated. Factory is off there, or this person is not in it.
+  using _environment = installFakeEnvironment([]);
+  await vi.waitFor(() => expect(whoami).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(whoami).toHaveBeenCalledOnce();
+  expect(reads).not.toHaveBeenCalled();
+  expect(changes).not.toHaveBeenCalled();
+
+  // Known to Factory by the time a build starts, but without a role.
+  identity = Effect.succeed({ principal: { ...principal("olga"), rolesByProject: { alpha: [] } } });
+  using _first = installFakeEnvironment(builds.slice(0, 1));
+  await vi.waitFor(() => expect(whoami).toHaveBeenCalledTimes(2));
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(whoami).toHaveBeenCalledTimes(2);
+  expect(reads).not.toHaveBeenCalled();
+  expect(changes).not.toHaveBeenCalled();
+
+  // Somebody gives them one, and the next build starts.
+  identity = Effect.succeed({
+    principal: { ...principal("olga"), rolesByProject: { alpha: ["owner"] } },
+  });
+  using _second = installFakeEnvironment(builds);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+  expect(changes).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(whoami).toHaveBeenCalledTimes(3);
+  // The list keeps its own slow refresh, once a minute.
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(12);
+
+  // Only the first 200 waits are read. One from before the app opened can move up later.
+  const approval = (id: string, sinceMs: number) => {
+    const { item, operation } = waiting(id, ProjectId.make("alpha"), sinceMs, "olga");
+    const approvalOpenedAtMs = NonNegativeInt.make(sinceMs);
+    const needsYou = { ...operation.needsYou, kind: "approval" as const };
+    return { item, operation: { ...operation, approvalOpenedAtMs, needsYou } };
+  };
+  rows = [approval("old", t0 - 1), approval("new", t0 + 1)];
+  Queue.offerUnsafe(ticks, { serverNow: NonNegativeInt.make(t0 + 2), changes: [] });
+  await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+  expect(toast.mock.calls.map(([message]) => message.description)).toEqual(["Summary new"]);
 });
