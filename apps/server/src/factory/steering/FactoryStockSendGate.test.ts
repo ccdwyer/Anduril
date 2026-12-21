@@ -512,7 +512,9 @@ it.effect("a person types while the agent works where nobody owns the project", 
       SET status = 'queued', payload_json = '{"queueHeld":true}'`;
     yield* says("sent");
     yield* buildsOff(says("Builds are switched off"));
-    assert.deepEqual(yield* answer("agents"), [working]);
+    assert.deepEqual(yield* answer("own", ["delegated_task.request"]), [working]);
+    // So can anyone in a chat an agent or a workflow began, where nobody else could.
+    assert.deepEqual(yield* answer("agents"), ["sent"]);
   }).pipe(Effect.provide(layerWith())),
 );
 

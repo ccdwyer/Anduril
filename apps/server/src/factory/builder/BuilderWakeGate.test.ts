@@ -63,6 +63,7 @@ import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
 import * as FactoryStockSendGate from "../steering/FactoryStockSendGate.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { CONTROLS_UNREADABLE, FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
+import { QUEUED_BY_FACTORY } from "../steering/chatTurns.ts";
 import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { BUILDER_UNMETERED_TURN } from "./BuilderSessions.ts";
@@ -1152,10 +1153,16 @@ it.effect(
         "started",
       );
 
+      // A restart goes on with the person's own turn.
+      yield* openChat({ id: "restarted" });
+      yield* owner(project);
+      assert.include(yield* send(continuation("restarted", "owned")), NOT_ALLOWED);
+      yield* nobody;
+      assert.strictEqual(yield* send(continuation("restarted")), "started");
+
       // An answer is typed too; nobody typed the others, so they meet what they met before.
       yield* openChat({ id: "asked" });
       yield* askQuestion("asked");
-      assert.include(yield* send(continuation("asked")), NOT_ALLOWED);
       assert.include(yield* send(answerBy("asked", "agent")), BUILDER_UNMETERED_TURN);
       yield* owner(project);
       assert.include(yield* send(answerBy("asked", "user", "question", "owned")), NOT_ALLOWED);
@@ -1189,6 +1196,172 @@ it.effect(
       assert.isTrue(yield* retry("retried"));
       assert.isFalse(yield* retry("retried-agent"));
       assert.isFalse(yield* retry("retried-schedule"));
+    }).pipe(
+      Effect.provide(
+        FactoryStockSendGate.layer.pipe(
+          Layer.provide(SteeringIdentity.layer),
+          Layer.provideMerge(bothGates),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "asks again for a message that waited, whoever sent it: a freeze pauses it, a drain does not",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const clients = yield* FactoryStockSendGate.FactoryStockSendGate;
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* openBuild;
+      const session = {
+        sessionId: AuthSessionId.make("session"),
+        subject: "desktop",
+        scopes: [AuthOrchestrationOperateScope],
+      };
+      const lastRun = (chat: string) =>
+        Effect.map(store.getThreadRecords(ThreadId.make(chat), ["runs"]), ({ runs }) =>
+          runs.toSorted((left, right) => left.ordinal - right.ordinal).at(-1)!,
+        );
+      const waiting = (chat: string, from: Partial<MessageDispatch>): MessageDispatch => ({
+        ...message(ThreadId.make(chat), "waiting", agentMade),
+        dispatchMode: { type: "queue_after_active" },
+        ...from,
+      });
+      const step = { made: serverMade, workflow: "review" };
+      const senders: Record<string, readonly [Partial<Chat>, (chat: string) => Unpriced]> = {
+        answer: [{}, (chat) => answerBy(chat, "user")],
+        engine: [
+          step,
+          (chat) => ({
+            ...waiting(chat, serverMade),
+            messageId: MessageId.make(`${WORKFLOW_TURN_ID}${chat}`),
+          }),
+        ],
+        agent: [{}, (chat) => waiting(chat, { senderThreadId: ThreadId.make(chat) })],
+        schedule: [
+          {},
+          (chat) =>
+            waiting(chat, {
+              createdBy: "user",
+              creationSource: "web",
+              scheduledTaskId: ScheduledTaskId.make("nightly"),
+            }),
+        ],
+        priced: [step, (chat) => waiting(chat, { ...serverMade, messageId: MessageId.make(STEP) })],
+      };
+      for (const [sender, [chatOf, make]] of Object.entries(senders))
+        // The freeze first: steps of one workflow count as one request, and one at work refuses Resume.
+        for (const mode of ["freeze", "drain"] as const) {
+          const chat = `${sender}-${mode}`;
+          const threadId = ThreadId.make(chat);
+          const pauses = mode === "freeze" && sender !== "priced";
+          yield* openChat({ id: chat, ...chatOf });
+          yield* orchestrator.dispatch(
+            message(threadId, "first", { createdBy: "user", creationSource: "web" }),
+          );
+          const first = yield* lastRun(chat);
+          yield* askQuestion(chat);
+          // Factory holds its own priced turns itself, and no person could resume one.
+          if (sender === "priced")
+            yield* sql`UPDATE factory_dispatch_outbox
+              SET thread_id = NULL, turn_id = NULL, status = 'reserved'`;
+          yield* orchestrator.dispatch(make(chat));
+          const queued = yield* lastRun(chat);
+          assert.strictEqual(queued.status, "queued", chat);
+          if (sender === "priced")
+            yield* sql`UPDATE factory_dispatch_outbox
+              SET thread_id = ${chat}, turn_id = ${queued.id}, status = 'dispatched'`;
+          yield* setDrain(mode);
+
+          // Joining the running turn is judged the same way.
+          const joined = yield* orchestrator
+            .dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(`join:${chat}`),
+              threadId,
+              queuedRunId: queued.id,
+              targetRunId: first.id,
+            })
+            .pipe(Effect.exit);
+          assert.strictEqual(
+            Exit.isFailure(joined) && Cause.pretty(joined.cause).includes(QUEUED_BY_FACTORY),
+            pauses,
+            chat,
+          );
+
+          const resume = (key: string) => {
+            const command = {
+              type: "queue.resume" as const,
+              commandId: CommandId.make(`resume:${chat}:${key}`),
+              threadId,
+            };
+            return clients
+              .guard(
+                command,
+                session,
+              )(orchestrator.dispatch(command))
+              .pipe(Effect.exit, Effect.map(Exit.isSuccess));
+          };
+          yield* sink.write({
+            events: [
+              runEvent(`ended:${chat}`, "run.updated", {
+                ...first,
+                status: "completed",
+                completedAt: first.requestedAt,
+              }),
+            ],
+          });
+          yield* orchestrator.resumeQueuedRuns;
+          const next = yield* lastRun(chat);
+          assert.deepEqual(
+            [next.id, next.status, next.queueHeldReason],
+            pauses ? [queued.id, "queued", "frozen"] : [queued.id, "starting", undefined],
+            chat,
+          );
+          if (pauses) {
+            assert.isFalse(yield* resume("frozen"), chat);
+            yield* setDrain("open");
+            assert.isTrue(yield* resume("open"), chat);
+            assert.strictEqual((yield* lastRun(chat)).status, "starting", chat);
+          }
+          yield* setDrain("open");
+        }
+
+      // Only Factory starts another turn in a build's own chat, so nobody resumes a queue there.
+      yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
+        VALUES ('build-step', 'builder', 'request', 'request', 'server/root', 'server', 0)`;
+      yield* openChat({ id: "build-step", made: serverMade });
+      const id = ThreadId.make("build-step");
+      const typed = { createdBy: "user", creationSource: "web" } as const;
+      yield* orchestrator.dispatch(message(id, "first", typed));
+      yield* orchestrator.dispatch(waiting(id, typed));
+      const held = yield* lastRun(id);
+      const { runs } = yield* store.getThreadRecords(id, ["runs"]);
+      yield* sink.write({
+        events: runs
+          .filter((run) => run.status !== "cancelled")
+          .map((run) =>
+            runEvent(`held:${run.id}`, "run.updated", {
+              ...run,
+              ...(run.id === held.id
+                ? { queueHeld: true }
+                : { status: "completed" as const, completedAt: run.requestedAt }),
+            }),
+          ),
+      });
+      const refused = yield* clients
+        .guard(
+          { type: "queue.resume", commandId: CommandId.make("resume:step"), threadId: id } as never,
+          session,
+        )(Effect.void)
+        .pipe(Effect.exit);
+      assert.include(
+        Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "resumed",
+        FactoryStockSendGate.STOCK_SEND_REFUSED,
+      );
     }).pipe(
       Effect.provide(
         FactoryStockSendGate.layer.pipe(

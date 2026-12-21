@@ -35,6 +35,13 @@ export const STOCK_SEND_STOPPED =
 /** Who asks for the turn. A scheduled task's message counts as an agent's. */
 type TurnSender = "person" | "agent" | "server";
 
+const senderOf = (message: TurnMessage): TurnSender =>
+  message.scheduledTaskId !== undefined || message.createdBy === "agent"
+    ? "agent"
+    : message.createdBy === "user"
+      ? "person"
+      : "server";
+
 /** Whether a project we know has no owner. An unknown one may have one. */
 const nobodyOwns = Effect.fn("Factory.nobodyOwns")(function* (projectId: string) {
   if (projectId === "") return false;
@@ -62,16 +69,15 @@ export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
 });
 
 /**
- * Whether a person's own chat takes a typed message now, as with Factory off, to join the running
- * turn or wait for it. While an agent works that needs a project nobody owns: an owned one has the
- * factory composer for it. A paused queue is no work; its messages count as running.
+ * Whether a person's own chat takes a typed message while an agent works, as with Factory off, to
+ * join the running turn or wait for it. That needs a project nobody owns: an owned one has the
+ * factory composer for it.
  */
 export const takesTypedMessage = Effect.fn("Factory.takesTypedMessage")(function* (
   threadId: string,
   projectId: string,
-  working: boolean,
 ) {
-  return (yield* isPersonsOwn(threadId)) && (!working || (yield* nobodyOwns(projectId)));
+  return (yield* isPersonsOwn(threadId)) && (yield* nobodyOwns(projectId));
 });
 
 /**
@@ -104,7 +110,7 @@ export const makeLinkedStartHold = Effect.gen(function* () {
 const chatPause = Effect.fn("Factory.chatPause")(function* (
   threadId: string,
   projectId: string,
-  typed: boolean,
+  sender: TurnSender,
 ) {
   const sql = yield* SqlClient.SqlClient;
   if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
@@ -113,7 +119,7 @@ const chatPause = Effect.fn("Factory.chatPause")(function* (
   const pause = yield* requestPause(sql, request.requestId);
   if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
   if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
-  return yield* buildsRefusal(threadId, projectId, typed ? "person" : "server");
+  return yield* buildsRefusal(threadId, projectId, sender);
 });
 
 /**
@@ -125,27 +131,26 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   threadId: string,
   projectId: string,
   continuedRunId: string | undefined,
-  typed: boolean,
 ) {
   if (yield* partOfBuild(threadId)) return BUILDER_UNMETERED_TURN;
   // A build's agent can message a person's chat; that work must not go on without a price.
   if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
     return BUILDER_UNMETERED_TURN;
-  return yield* chatPause(threadId, projectId, typed);
+  return yield* chatPause(threadId, projectId, "person");
 });
 
 /** A paused queue. After someone's Stop it has no reason, like the pause a Stop makes itself. */
 type QueuePause = Pick<OrchestrationV2Run, "queueHeld" | "queueHeldReason">;
 
 /**
- * How a message a person typed is paused now that it is next in the queue, or null if it may start.
- * Sending it was judged before a freeze, a deferral or an owner that came while it waited.
+ * How a message is paused now that it is next in the queue, or null if it may start. Sending it
+ * was judged before a freeze, a deferral or an owner that came while it waited.
  */
 export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(function* (
-  threadId: string,
+  message: TurnMessage,
   projectId: string,
 ) {
-  const refusal = yield* chatPause(threadId, projectId, true);
+  const refusal = yield* chatPause(message.threadId, projectId, senderOf(message));
   const pause = (queueHeldReason?: QueuePause["queueHeldReason"]): QueuePause => ({
     queueHeld: true,
     queueHeldReason,
@@ -168,6 +173,10 @@ export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(func
   }
 });
 
+/** Why a waiting message may not join the running turn either. */
+export const QUEUED_BY_FACTORY =
+  "Factory holds new work in this chat, so the message stays queued.";
+
 /** The pause when the look itself failed. */
 export const UNCHECKED_PAUSE: QueuePause = { queueHeld: true, queueHeldReason: "unchecked" };
 
@@ -177,6 +186,7 @@ interface TurnMessage {
   readonly messageId: string;
   readonly createdBy?: string | undefined;
   readonly creationSource?: string | undefined;
+  readonly scheduledTaskId?: string | undefined;
 }
 
 /** The server stamps an app's message `user` and a tool's `agent`, whatever they send. */
@@ -205,7 +215,7 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
       AND NOT EXISTS (SELECT 1 FROM factory_thread_spawners s WHERE s.thread_id = t.thread_id)`;
   return chat === undefined
     ? BUILDER_UNMETERED_TURN
-    : yield* chatPause(message.threadId, projectId, false);
+    : yield* chatPause(message.threadId, projectId, "server");
 });
 
 /** What a failed check answers. It refuses every turn, but the engine may send its own again. */
