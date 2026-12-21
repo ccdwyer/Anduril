@@ -24,10 +24,7 @@ import {
   useState,
 } from "react";
 
-import {
-  openComputerSetup,
-  useCanSetUpComputer,
-} from "../../components/onboarding/ComputerSetupHost";
+import { useCanSetUpComputer } from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
 import { newThreadId, randomUUID } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
@@ -37,6 +34,7 @@ import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/sess
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { ConnectAiAccount } from "../workspace/ConnectAiAccount";
 
 const RequestControl = createContext<{
   id: string | undefined;
@@ -211,18 +209,12 @@ export function StartFactoryRequest({
     );
   if (!modelSelection && settings && canSetUp) {
     const connect = (
-      <Button
+      <ConnectAiAccount
         size="compact"
-        onClick={() =>
-          openComputerSetup({
-            environmentId,
-            projectId,
-            ...(onSetupClose ? { onClose: onSetupClose } : {}),
-          })
-        }
-      >
-        {gt`Connect an AI account`}
-      </Button>
+        environmentId={environmentId}
+        projectId={projectId}
+        onClose={onSetupClose}
+      />
     );
     return render(
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere">

@@ -27,12 +27,12 @@ import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import * as Guard from "../roles/ProjectAccessGuard.ts";
 import * as Store from "../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../roles/RolesMigrations.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { WorkflowAgentError } from "../../workflows/WorkflowAgents.ts";
 import type { ComputerCheckout } from "./TeamComputers.ts";
 import { placeTeamTasks, teamInventory } from "./TeamPlacement.ts";
 import { makeTeamRequests } from "./TeamRequests.ts";
 import { makeTeamStore } from "./TeamStore.ts";
-import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 
 const db = NodeSqliteClient.layer({ filename: ":memory:" });
 const roles = Store.layer.pipe(Layer.provide(db));
@@ -482,7 +482,7 @@ it.effect("a freeze refuses a new request unsaved, and one whose agents have not
       yield* refusedWith("disabled");
     }
     yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
-    yield* refusedWith("unavailable");
+    yield* refusedWith("disabled");
     yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
     yield* setMode("open");
     assert.isUndefined((yield* execute(start, member)).error);
@@ -490,6 +490,52 @@ it.effect("a freeze refuses a new request unsaved, and one whose agents have not
     assert.deepStrictEqual(yield* Effect.all(permissions), [true, true]);
     yield* setMode("freeze");
     assert.deepStrictEqual(yield* Effect.all(permissions), [false, false]);
+  }).pipe(Effect.provide(services), enabled),
+);
+
+it.effect("says why no agent starts: frozen, draining, not readable or builds off", () =>
+  Effect.gen(function* () {
+    const { execute, start, launches } = yield* setup;
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactorySteeringMigrations();
+    const setMode = (mode: "open" | "drain" | "freeze") => sql`INSERT INTO
+      factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+    const answers = Effect.gen(function* () {
+      const { catalog } = yield* execute({ action: "catalog", projectId }, member);
+      assert.isDefined(catalog);
+      assert.isFalse(catalog.buildsEnabled);
+      for (const command of [start, { action: "plan", projectId, prompt } as const])
+        assert.deepStrictEqual(yield* execute(command, member), {
+          error: "disabled",
+          ...(catalog.paused && { paused: catalog.paused }),
+        });
+      return catalog.paused;
+    });
+    for (const mode of ["freeze", "drain"] as const) {
+      yield* setMode(mode);
+      assert.strictEqual(yield* answers, mode);
+    }
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    assert.strictEqual(yield* answers, "unreadable");
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+    yield* setMode("open");
+    const builds = (config: Record<string, string>) =>
+      answers.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1", ...config }),
+        ),
+      );
+    assert.isUndefined(yield* builds({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }));
+    assert.isUndefined(yield* builds({}));
+    yield* sql`CREATE TABLE factory_builds_switches (unread TEXT)`;
+    assert.strictEqual(yield* builds({}), "unreadable");
+    assert.lengthOf((yield* execute(history, member)).requests ?? [], 0);
+    assert.lengthOf(launches, 0);
+    const { catalog } = yield* execute({ action: "catalog", projectId }, member);
+    assert.isTrue(catalog?.buildsEnabled);
+    assert.isUndefined(catalog?.paused);
   }).pipe(Effect.provide(services), enabled),
 );
 

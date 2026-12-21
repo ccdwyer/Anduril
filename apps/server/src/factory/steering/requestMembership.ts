@@ -73,6 +73,14 @@ export const partOfBuild = Effect.fn("FactoryRequestMembership.partOfBuild")(fun
   return row?.role === "builder" && row.own !== 1;
 });
 
+/** Whether a thread is a person's own chat, or an agent's below one; a gap or a loop is neither. */
+export const isPersonsOwn = Effect.fn("FactoryRequestMembership.isPersonsOwn")(function* (
+  threadId: string,
+) {
+  const [row] = yield* lineageQuery(yield* SqlClient.SqlClient, threadId);
+  return row?.own === 1;
+});
+
 /** The message that began a run, through the restart continuations in between. By key only too. */
 export const runStarterQuery = (sql: SqlClient.SqlClient, threadId: string, runId: string) =>
   sql<{
@@ -98,6 +106,16 @@ export const runStarterQuery = (sql: SqlClient.SqlClient, threadId: string, runI
   WHERE chain.continued_id IS NULL
 `;
 
+/** Whether a person typed the message that began this run. */
+export const begunByPerson = Effect.fn("FactoryRequestMembership.begunByPerson")(function* (
+  threadId: string,
+  runId: string,
+) {
+  const [starter] = yield* runStarterQuery(yield* SqlClient.SqlClient, threadId, runId);
+  // A schedule's message carries its owner's stamp, though nobody was there.
+  return starter?.created_by === "user" && starter.scheduled === null;
+});
+
 /** Whether a person, or an agent of a person's own chat, began this run. Unknown counts as no. */
 export const begunOutsideBuild = Effect.fn("FactoryRequestMembership.begunOutsideBuild")(function* (
   threadId: string,
@@ -109,8 +127,7 @@ export const begunOutsideBuild = Effect.fn("FactoryRequestMembership.begunOutsid
   if (starter === undefined || starter.scheduled !== null) return false;
   if (starter.created_by === "user") return true;
   if (starter.created_by !== "agent" || starter.sender === null) return false;
-  const [sender] = yield* lineageQuery(sql, starter.sender);
-  return sender?.own === 1;
+  return yield* isPersonsOwn(starter.sender);
 });
 
 /**

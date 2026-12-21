@@ -10,6 +10,8 @@
 #   ANDURIL_VERSION           exact version to install (overrides ANDURIL_CHANNEL)
 #   ANDURIL_HOME              Anduril home directory (default: ~/.anduril)
 #   ANDURIL_INSTALL_BIN_DIR   where the `anduril` command goes (default: ~/.local/bin)
+#   ANDURIL_REPOSITORY        GitHub owner/name whose releases to install
+#                            (default: ccdwyer/Anduril)
 #   ANDURIL_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
 # The archive is unpacked into $ANDURIL_HOME/runtime/versions/<version>, the
@@ -17,7 +19,7 @@
 # instead of fetching the release again.
 set -eu
 
-repo="ccdwyer/Anduril"
+repo="${ANDURIL_REPOSITORY:-ccdwyer/Anduril}"
 base_url="${ANDURIL_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${ANDURIL_HOME:-$HOME/.anduril}"
 case "$t3_home" in
@@ -39,6 +41,16 @@ fail() {
   printf '\nanduril install: %s\n' "$1" >&2
   exit 1
 }
+
+case "$repo" in
+  *[!A-Za-z0-9._/-]* | */*/* | .* | /* | */ | */. | */..) valid_repo=false ;;
+  */*) valid_repo=true ;;
+  *) valid_repo=false ;;
+esac
+"$valid_repo" || fail "ANDURIL_REPOSITORY must be a GitHub repository, such as owner/name"
+# Not the mirror's address: it can hold a token.
+source="$repo"
+[ -z "${ANDURIL_RELEASE_BASE_URL:-}" ] || source="the ANDURIL_RELEASE_BASE_URL mirror"
 
 # ANSI stays on stderr, so `curl ... | sh` still gets progress.
 interactive=false
@@ -191,29 +203,34 @@ if [ -z "$version" ]; then
     nightly | preview) tag_pattern="v\([0-9][^\"]*-${channel}\.[0-9]*\.[0-9]*\)" ;;
     *) fail "ANDURIL_CHANNEL must be stable, nightly, or preview" ;;
   esac
+  step "Looking for the newest ${channel} release in ${repo}..."
   tmp_index="$(mktemp)"
-  if [ "$channel" = stable ]; then
-    # release.yml marks only plain stable releases latest. This is a github.com
-    # page, so it is not cut off by a page of newer nightlies or the API quota.
+  fetch_index() {
     status_code=0
-    fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json || status_code=$?
-    if [ "$status_code" != 0 ] && [ "$status_code" != 44 ]; then
+    fetch "$@" || status_code=$?
+    # 404: no release yet, or no such repository.
+    if [ "$status_code" = 44 ]; then : > "$tmp_index"; return; fi
+    if [ "$status_code" != 0 ]; then
       rm -f "$tmp_index"
       fail "Could not reach GitHub. Check your connection and try again."
     fi
-    if [ "$status_code" = 44 ]; then : > "$tmp_index"; fi
+  }
+  if [ "$channel" = stable ]; then
+    # release.yml marks only plain stable releases latest. This is a github.com
+    # page, so it is not cut off by a page of newer nightlies or the API quota.
+    fetch_index "https://github.com/${repo}/releases/latest" "$tmp_index" application/json
     version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
   else
     page=1
     while [ -z "$version" ] && [ "$page" -le 10 ]; do
-      fetch "https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
+      fetch_index "https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
       grep -q '"tag_name"' "$tmp_index" || break
       page=$((page + 1))
     done
   fi
   rm -f "$tmp_index"
-  [ -n "$version" ] || fail "No ${channel} release of Anduril is available yet. Build from source now by following $guide"
+  [ -n "$version" ] || fail "No ${channel} release of Anduril is available from ${repo} yet. Build from source now by following $guide"
 fi
 case "$version" in
   *-preview.*)
@@ -235,7 +252,8 @@ target_dir="${versions_dir}/${version}"
 
 if [ -f "${target_dir}/anduril" ] && [ -x "${target_dir}/anduril" ] &&
   [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
-  step "Version ${version} is already downloaded."
+  if "$interactive"; then printf '\r\033[2K' >&2; fi
+  printf '  Anduril %s is already on this computer. Nothing was downloaded from %s.\n' "$version" "$source" >&2
 else
   mkdir -p "$versions_dir"
   staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
@@ -245,17 +263,17 @@ else
   trap 'printf "\n" >&2; exit 143' TERM
 
   if "$interactive"; then printf '\r\033[2K' >&2; fi
-  printf '  %sInstalling%s Anduril %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  printf '  %sInstalling%s Anduril %s%s%s from %s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" "$source" >&2
   step "Downloading..."
   fetch_status=0
   fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
-    fail "anduril ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed from source"
+    fail "anduril ${version} has no release archive for ${platform}-${arch} in ${source}; releases before the self-contained CLI can only be installed from source"
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "anduril ${version} has no release archive for ${platform}-${arch}"
+  [ -n "$expected" ] || fail "anduril ${version} has no release archive for ${platform}-${arch} in ${source}"
   download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."

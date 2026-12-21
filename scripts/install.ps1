@@ -9,6 +9,8 @@
 #   ANDURIL_VERSION           exact version to install (overrides ANDURIL_CHANNEL)
 #   ANDURIL_HOME              Anduril home directory (default: ~\.anduril)
 #   ANDURIL_INSTALL_BIN_DIR   where anduril.exe is linked (default: ~\.local\bin)
+#   ANDURIL_REPOSITORY        GitHub owner/name whose releases to install
+#                            (default: ccdwyer/Anduril)
 #   ANDURIL_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
 # The archive is unpacked into $ANDURIL_HOME\runtime\versions\<version>, the
@@ -16,7 +18,7 @@
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "ccdwyer/Anduril"
+$repo = if ($env:ANDURIL_REPOSITORY) { $env:ANDURIL_REPOSITORY } else { "ccdwyer/Anduril" }
 $baseUrl = if ($env:ANDURIL_RELEASE_BASE_URL) { $env:ANDURIL_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 $t3Home = if ($env:ANDURIL_HOME) { $env:ANDURIL_HOME } else { Join-Path $HOME ".anduril" }
 $binDir = if ($env:ANDURIL_INSTALL_BIN_DIR) { $env:ANDURIL_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
@@ -27,6 +29,12 @@ function Fail([string] $message) {
   Write-Error "anduril install: $message"
   exit 1
 }
+
+if ($repo -notmatch '\A[A-Za-z0-9_-][A-Za-z0-9._-]*/(?!\.{1,2}\z)[A-Za-z0-9._-]+\z') {
+  Fail "ANDURIL_REPOSITORY must be a GitHub repository, such as owner/name"
+}
+# Not the mirror's address: it can hold a token.
+$source = if ($env:ANDURIL_RELEASE_BASE_URL) { "the ANDURIL_RELEASE_BASE_URL mirror" } else { $repo }
 
 $terminal = -not [Console]::IsErrorRedirected -and $env:TERM -ne "dumb"
 $interactive = $terminal -and $Host.UI.SupportsVirtualTerminal
@@ -154,25 +162,28 @@ if (-not $version) {
     "preview" { '^v\d+\.\d+\.\d+-preview\.\d+\.\d+$' }
     default { Fail "ANDURIL_CHANNEL must be stable, nightly, or preview" }
   }
+  Step "Looking for the newest $channel release in $repo..."
+  # 404: no release yet, or no such repository.
+  function Fetch-Index([string] $uri, [hashtable] $headers) {
+    try { return Invoke-Retrying { Invoke-RestMethod -Uri $uri -Headers $headers } }
+    catch {
+      if ([int]$_.Exception.Response.StatusCode -ne 404) { Fail "Could not reach GitHub. Check your connection and try again." }
+    }
+  }
   if ($channel -eq "stable") {
     # release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
-    try {
-      $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "anduril-install"; "Accept" = "application/json" } }
-    } catch {
-      if ([int]$_.Exception.Response.StatusCode -ne 404) { Fail "Could not reach GitHub. Check your connection and try again." }
-      $release = $null
-    }
+    $release = Fetch-Index "https://github.com/$repo/releases/latest" @{ "User-Agent" = "anduril-install"; "Accept" = "application/json" }
     $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "anduril-install" } }
+      $releases = Fetch-Index "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" @{ "User-Agent" = "anduril-install" }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "No $channel release of Anduril is available yet. Build from source now by following $guide" }
+  if (-not $tag) { Fail "No $channel release of Anduril is available from $repo yet. Build from source now by following $guide" }
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {
@@ -190,21 +201,22 @@ $marker = Join-Path $targetDir ".install-complete"
 
 if ((Test-Path -LiteralPath (Join-Path $targetDir "anduril.exe") -PathType Leaf) -and
     (Test-Path -LiteralPath $marker -PathType Leaf) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -eq $version)) {
-  Step "Version $version is already downloaded."
+  if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
+  [Console]::Error.WriteLine("  Anduril $version is already on this computer. Nothing was downloaded from $source.")
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-    [Console]::Error.WriteLine("  ${muted}Installing$reset Anduril $bold$version$reset`n")
+    [Console]::Error.WriteLine("  ${muted}Installing$reset Anduril $bold$version$reset from $source`n")
     Step "Downloading..."
     try {
       Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "anduril $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed from source"
+        Fail "anduril $version has no release archive for win32-$arch in $source; releases before the self-contained CLI can only be installed from source"
       }
       throw
     }
@@ -213,7 +225,7 @@ if ((Test-Path -LiteralPath (Join-Path $targetDir "anduril.exe") -PathType Leaf)
     Step "Verifying the download..."
 
     $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
-    if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
+    if (-not $expected) { Fail "$archive is not listed in the SHA256SUMS file of $source" }
     $expected = ($expected -split "\s+")[0].ToLowerInvariant()
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
     if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }

@@ -20,7 +20,8 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { ServerConfig } from "../config.ts";
-import { webChecksSetup, terminalChecks } from "./webChecks.ts";
+import { terminalChecks } from "./savedChecks.ts";
+import { webChecksSetup } from "./webChecks.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -158,6 +159,8 @@ it.layer(
     readonly prints?: ReadonlyArray<string>;
     readonly omits?: string;
     readonly json?: object;
+    /** What the button saved for this home's terminal server. */
+    readonly terminal?: "web" | "building";
     readonly env: string;
     readonly args: ReadonlyArray<string>;
     readonly installs: number;
@@ -289,6 +292,47 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "a new service takes over web checks from the terminal",
+      installed: false,
+      terminal: "web",
+      env: "",
+      args: ["--android-checks"],
+      installs: 1,
+      restarts: 0,
+      envAfter:
+        "T3CODE_LAN=false\nT3CODE_SERVICE_ANDROID_CHECKS=true\nT3CODE_SERVICE_BUILDING=true\nT3CODE_SERVICE_WEB_CHECKS=true\n",
+    },
+    {
+      label: "a new service takes over building without web checks",
+      installed: false,
+      terminal: "building",
+      env: "",
+      args: ["--lan"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\nT3CODE_SERVICE_BUILDING=true\n",
+    },
+    {
+      label: "a new service keeps building on when its web checks are declined",
+      installed: false,
+      terminal: "web",
+      env: "",
+      args: ["--lan", "--no-web-checks"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\nT3CODE_SERVICE_WEB_CHECKS=false\nT3CODE_SERVICE_BUILDING=true\n",
+    },
+    {
+      label: "a new service keeps its own Factory setting",
+      installed: false,
+      terminal: "web",
+      env: "ANDURIL_FACTORY=0\n",
+      args: ["--lan"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "ANDURIL_FACTORY=0\nT3CODE_LAN=true\n",
+    },
+    {
       label: "preserves multiline values under keys with punctuation",
       installed: false,
       env: 'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\n',
@@ -356,6 +400,7 @@ it.layer(
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.terminal) yield* fs.writeFileString(`${baseDir}/web-checks`, input.terminal);
       let installs = 0;
       let restarts = 0;
       const status = {

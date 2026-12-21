@@ -41,6 +41,7 @@ import { approvedSubmitInput } from "@t3tools/shared/factoryApprovedSubmission";
 import { MobileVerifierNotice } from "../intake/MobileVerifierNotice";
 import { factoryLocation } from "../workspace/factoryLocation";
 import { IdleBuilderNotice } from "../workspace/IdleBuilderNotice";
+import { projectChecks } from "../workspace/projectChecks";
 import {
   acceptFactoryIdeationVersion,
   approveFactoryIdeationDrafts,
@@ -372,6 +373,22 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     JSON.stringify([projectId, requestId, props.actorId]),
     [roster],
   );
+  // The Board reads the same answer, so its rule decides here whether this project is a website.
+  const setup = useEnvironmentQuery(
+    freshBrief
+      ? factoryRolesEnvironment.listProjectMembers({
+          environmentId,
+          input: { projectId, readinessFor: SteeringAuthorId.make(props.actorId) },
+        })
+      : null,
+  );
+  const readiness = setup.error ? undefined : setup.data?.readiness;
+  const type =
+    setup.data && readiness?.actorId === props.actorId && readiness.projectId === projectId
+      ? projectChecks(setup.data)
+      : undefined;
+  // "early": someone typed before the type was known, so the choices must not move under them.
+  const [keepChoices, setKeepChoices] = useState<"early" | "asked">();
   const member = roster.data?.submission;
   const access = roster.data?.requestAccess;
   // Same rule as the server (IdeationPlatforms.choosesPlatform): with a mobile verifier set up,
@@ -525,23 +542,32 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     : products?.choice === "other";
   const phones = products?.choice === "phone" ? products.phones : undefined;
   const choosePlatform = !!phones || mobileChoices.length > 0;
-  const platform = manual
-    ? "web"
-    : (selectedPlatform ??
-      session?.frozenCriteria?.[0]?.platform ??
-      markedPlatform ??
-      (phones?.length === 1 ? phones[0] : choosePlatform ? undefined : "web"));
-  const offeredPlatforms = manual
-    ? []
-    : choosePlatform
-      ? platforms.filter(
-          (value) =>
-            value === "web" ||
-            value === platform ||
-            phones?.includes(value) ||
-            mobileChoices.some((choice) => choice === value),
-        )
-      : platforms;
+  const website =
+    !manual &&
+    !!verifiers &&
+    type?.choice === "web" &&
+    !mobileChoices.length &&
+    !keepChoices &&
+    !selectedPlatform;
+  const platform =
+    manual || website
+      ? "web"
+      : (selectedPlatform ??
+        session?.frozenCriteria?.[0]?.platform ??
+        markedPlatform ??
+        (phones?.length === 1 ? phones[0] : choosePlatform ? undefined : "web"));
+  const offeredPlatforms =
+    manual || website
+      ? []
+      : choosePlatform
+        ? platforms.filter(
+            (value) =>
+              value === "web" ||
+              value === platform ||
+              phones?.includes(value) ||
+              mobileChoices.some((choice) => choice === value),
+          )
+        : platforms;
   const version = session ? currentVersion(session) : undefined;
   const pendingQuestionId =
     session?.stage === "discuss" &&
@@ -629,7 +655,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           <p className="text-muted-foreground">
             {manual
               ? gt`Factory runs the project’s commands. A person judges the criteria.`
-              : gt`Choose a platform. Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`}
+              : website
+                ? gt`Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`
+                : gt`Choose a platform. Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`}
           </p>
         ) : null}
         <label className="block space-y-1">
@@ -655,6 +683,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             aria-invalid={briefTooLong}
             aria-describedby={briefTooLong ? briefErrorId : undefined}
             onChange={(event) => {
+              if (freshBrief && !(type && verifiers)) setKeepChoices("early");
               setBrief(event.target.value);
               trackCorrection(event.target.value, platform);
             }}
@@ -669,11 +698,30 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                 name={JSON.stringify([environmentId, projectId, requestId])}
                 value={value}
                 checked={platform === value}
+                autoFocus={keepChoices === "asked" && platform === value}
                 onChange={() => changePlatform(value)}
               />
               {value === "web" ? gt`Web` : value === "ios" ? gt`iOS` : gt`Android`}
             </label>
           ))}
+          {website && !setup.data?.projectProducts && (
+            <>
+              <span>{gt`This will be built as a website.`}</span>
+              {actorRoles.includes("owner") ? (
+                <Link
+                  {...factoryLocation(environmentId, projectId)}
+                  hash="factory-products"
+                  className="text-info underline"
+                >{gt`Change`}</Link>
+              ) : (
+                <button
+                  type="button"
+                  className="text-info underline"
+                  onClick={() => setKeepChoices("asked")}
+                >{gt`Change`}</button>
+              )}
+            </>
+          )}
         </div>
         {!platform && (
           <p role="status" className="text-muted-foreground">

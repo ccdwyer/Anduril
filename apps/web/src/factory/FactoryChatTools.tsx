@@ -92,8 +92,10 @@ export function FactoryChatTools(props: Props) {
   const scope = { environmentId, projectId, requestId };
   const id = useId();
   const [saved, save] = useLocalStorage("factory.chat.tools", false, Schema.Boolean);
-  const [direct, setDirect] = useState(props.planning);
-  const open = saved || direct;
+  const [direct, setDirect] = useState<boolean>();
+  const open = saved || direct === true;
+  // The New request page shows only setup steps and the request box until the request is queued.
+  const planning = props.planning && !open && direct === undefined;
   const panel = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const writable = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -131,6 +133,7 @@ export function FactoryChatTools(props: Props) {
   const ticket =
     tickets.find((t) => t.operation?.runId && t.operation.runId === run?.interpretedRunId) ??
     tickets[0];
+  if (planning && ticket) setDirect(true);
   const operation = ticket?.operation ?? null;
   const question = props.offline ? undefined : operation?.question;
   const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
@@ -523,6 +526,7 @@ export function FactoryChatTools(props: Props) {
           />
         ) : (
           !open &&
+          !planning &&
           (canPlan ? (
             <ChatProjectSetup
               environmentId={environmentId}
@@ -541,7 +545,7 @@ export function FactoryChatTools(props: Props) {
           aria-expanded={open}
           className="text-left font-medium text-muted-foreground hover:text-foreground"
           onClick={() => {
-            setDirect(false);
+            setDirect(ticket ? false : undefined);
             save(!open);
             toggle.current?.focus();
           }}
@@ -549,61 +553,65 @@ export function FactoryChatTools(props: Props) {
           {gt`More factory tools`} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
         </button>
       </div>
-      <div id={id} ref={panel} hidden={!open} className="space-y-2 pb-2">
+      <div id={id} ref={panel} hidden={!open && !planning} className="space-y-2 pb-2">
         <FactoryEntry {...scope} />
-        <FactoryActivityPanel
-          notice={
-            notice ??
-            (ticket?.reason === "verificationFailed" && progress === "blocked"
-              ? statusText(ticket, gt)
-              : null)
-          }
-          progress={progress}
-          environmentId={environmentId}
-          requestId={requestId}
-          waitForBinding
-        />
-        {progress === "stopped" &&
-          operation?.buildNotice !== "remote_unknown" &&
-          (retryLink ?? <p>{gt`Check the failed step and its evidence before retrying.`}</p>)}
-        {progress === "rebuild" && operation && writable && (
-          <details className="w-full">
-            <summary
-              className="cursor-pointer text-info underline"
-              data-testid="factory-rebuild-ticket"
-            >{gt`Rebuild ticket`}</summary>
-            <FeatureTickets
-              key={operation.workItemId}
-              operation={operation}
-              environmentId={environmentId}
-              refresh={board.refresh}
-            />
-          </details>
-        )}
-        <FactoryB2Slot
-          notice={notice}
-          progress={progress}
-          offline={props.offline}
-          expectedRunId={operation?.runId}
-          refreshProgress={board.refresh}
-          {...scope}
-          activeThreadId={props.activeThreadId}
-          composerConnection={composerConnection}
-        />
-        <FactoryIdeationSlot {...scope} />
-        <FactoryC2Slot {...scope} />
-        <FactoryC1Slot {...scope} />
-        <div className="space-y-2 border-t pt-2">
-          <h3 className="font-medium">{gt`Team and settings`}</h3>
-          <RequestCollaboration {...scope} expectedActorId={principal.actorId} />
-          <FactoryLiveViewingSlot {...scope} />
-          <FactoryESlot
+        <div hidden={!open} className="space-y-2">
+          <FactoryActivityPanel
+            notice={
+              notice ??
+              (ticket?.reason === "verificationFailed" && progress === "blocked"
+                ? statusText(ticket, gt)
+                : null)
+            }
+            progress={progress}
             environmentId={environmentId}
-            projectId={projectId}
             requestId={requestId}
-            projectName={props.projectName}
+            waitForBinding
           />
-          <FactoryFSlot environmentId={environmentId} projectId={projectId} />
+          {progress === "stopped" &&
+            operation?.buildNotice !== "remote_unknown" &&
+            (retryLink ?? <p>{gt`Check the failed step and its evidence before retrying.`}</p>)}
+          {progress === "rebuild" && operation && writable && (
+            <details className="w-full">
+              <summary
+                className="cursor-pointer text-info underline"
+                data-testid="factory-rebuild-ticket"
+              >{gt`Rebuild ticket`}</summary>
+              <FeatureTickets
+                key={operation.workItemId}
+                operation={operation}
+                environmentId={environmentId}
+                refresh={board.refresh}
+              />
+            </details>
+          )}
+          <FactoryB2Slot
+            notice={notice}
+            progress={progress}
+            offline={props.offline}
+            expectedRunId={operation?.runId}
+            refreshProgress={board.refresh}
+            {...scope}
+            activeThreadId={props.activeThreadId}
+            composerConnection={composerConnection}
+          />
+        </div>
+        <FactoryIdeationSlot {...scope} />
+        <div hidden={!open} className="space-y-2">
+          <FactoryC2Slot {...scope} />
+          <FactoryC1Slot {...scope} />
+          <div className="space-y-2 border-t pt-2">
+            <h3 className="font-medium">{gt`Team and settings`}</h3>
+            <RequestCollaboration {...scope} expectedActorId={principal.actorId} />
+            <FactoryLiveViewingSlot {...scope} />
+            <FactoryESlot
+              environmentId={environmentId}
+              projectId={projectId}
+              requestId={requestId}
+              projectName={props.projectName}
+            />
+            <FactoryFSlot environmentId={environmentId} projectId={projectId} />
+          </div>
         </div>
       </div>
     </div>

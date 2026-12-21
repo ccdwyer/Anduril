@@ -1,11 +1,8 @@
 import { T, Var } from "gt-react";
 import { cn } from "~/lib/utils";
 
-import {
-  APP_CLI_NAME,
-  APP_INSTALL_PS1_URL,
-  APP_INSTALL_SH_URL,
-} from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { cliInstallCommand } from "@t3tools/shared/cliRelease";
 
 import { CommandBlock } from "./CommandBlock";
 
@@ -20,14 +17,16 @@ export function InstallT3Commands({
   readonly command: string;
   readonly className?: string;
 }) {
-  if (APP_INSTALL_SH_URL === null)
+  const install = cliInstallCommand("sh");
+  const installOnWindows = cliInstallCommand("powershell");
+  if (install === null || installOnWindows === null)
     return <CommandBlock command={command} {...(className ? { className } : {})} />;
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
-      <CommandBlock command={`curl -fsSL ${APP_INSTALL_SH_URL} | sh`} />
+      <CommandBlock command={install} />
       <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
-      <CommandBlock command={`irm ${APP_INSTALL_PS1_URL} | iex`} />
+      <CommandBlock command={installOnWindows} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>

@@ -1,8 +1,5 @@
-import {
-  APP_CLI_NAME,
-  APP_INSTALL_PS1_URL,
-  APP_INSTALL_SH_URL,
-} from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { cliInstallCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
@@ -64,10 +61,9 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    const scriptUrl = windows ? APP_INSTALL_PS1_URL : APP_INSTALL_SH_URL;
-    const script = windows ? `irm ${scriptUrl} | iex` : `curl -fsSL ${scriptUrl} | sh`;
+    const script = cliInstallCommand(windows ? "powershell" : "sh");
     return yield* new CliInstallError({
-      reason: `Only the standalone ${APP_CLI_NAME} can install itself. Use ${scriptUrl ? `\`${script}\`, or ` : ""}Settings in the desktop app.`,
+      reason: `Only the standalone ${APP_CLI_NAME} can install itself. Use ${script ? `\`${script}\`, or ` : ""}Settings in the desktop app.`,
     });
   }
   const { executable, versionsDir, runtimeDir } = runtime.value;

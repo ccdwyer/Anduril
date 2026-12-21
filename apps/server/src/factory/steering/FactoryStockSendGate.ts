@@ -9,11 +9,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
-import { STOCK_SEND_DEFERRED, STOCK_SEND_SETTLED, STOCK_SEND_STOPPED } from "./chatTurns.ts";
+import {
+  buildsRefusal,
+  STOCK_SEND_DEFERRED,
+  STOCK_SEND_SETTLED,
+  STOCK_SEND_STOPPED,
+} from "./chatTurns.ts";
 import { CONTROLS_UNREADABLE, FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
-import { makeRequestOf } from "./requestMembership.ts";
+import { begunByPerson, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
-import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
@@ -112,15 +116,21 @@ export const layer = Layer.effect(
 
     const answers = yield* Semaphore.make(1);
     // A send to a Factory request's thread starts an agent turn, so it waits for builds too.
-    const buildsRefusal = Effect.fn("FactoryStockSendGate.buildsRefusal")(function* (
-      threadId: string,
-    ) {
-      const [thread] = yield* sql<{ readonly project_id: string | null }>`
+    const buildsOff = Effect.fn("FactoryStockSendGate.buildsOff")(
+      function* (command: ClientCommand, threadId: string) {
+        const [thread] = yield* sql<{ readonly project_id: string | null }>`
         SELECT json_extract(payload_json, '$.projectId') AS project_id
         FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
-      const off = yield* buildsDecision(sql, thread?.project_id ?? "");
-      return off ? buildsOffMessage(off) : null;
-    });
+        // The client path stamps every message a person's. A retry sends the run's own message.
+        const typed =
+          command.type === "message.dispatch" ||
+          (command.type === "prepared-run.retry" &&
+            "runId" in command &&
+            (yield* begunByPerson(threadId, String(command.runId))));
+        return yield* buildsRefusal(threadId, thread?.project_id ?? "", typed);
+      },
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
 
     const admit = Effect.fn("FactoryStockSendGate.admit")(function* (
       command: ClientCommand,
@@ -234,7 +244,7 @@ export const layer = Layer.effect(
                   : request !== null && (yield* readControlMode(sql)) === "freeze"
                     ? FACTORY_FROZEN
                     : request !== null
-                      ? yield* buildsRefusal(target)
+                      ? yield* buildsOff(command, target)
                       : null;
         if (reason === null || LAUNCH_ON_REPLAY.has(command.type)) return reason;
         const replay = yield* sql`

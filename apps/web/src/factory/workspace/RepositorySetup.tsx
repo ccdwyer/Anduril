@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { type ReactNode, type Ref, useContext, useEffect, useId, useRef, useState } from "react";
 
+import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
@@ -209,6 +210,25 @@ function OwnerSetup({
   );
 }
 
+function ChooseAnotherFolder({
+  environmentId,
+  disabled,
+}: {
+  environmentId: EnvironmentId;
+  disabled: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      type="button"
+      size="compact"
+      variant="outline"
+      disabled={disabled}
+      onClick={() => dispatchCommandPalette({ _tag: "OpenTeamProject", environmentId })}
+    >{gt`Choose another folder`}</Button>
+  );
+}
+
 function Initialize({
   environmentId,
   cwd,
@@ -256,6 +276,7 @@ function Initialize({
         >
           {gt`Refresh`}
         </Button>
+        <ChooseAnotherFolder environmentId={environmentId} disabled={busy} />
       </div>
       {failed && (
         <p role="alert">{gt`Could not confirm Git initialization. Refresh to check the folder before trying again.`}</p>
@@ -530,6 +551,9 @@ function RepositoryForm({
           </Button>
         )}
         {!compact && moreActions}
+        {!managed && current.status !== "configured" && (
+          <ChooseAnotherFolder environmentId={environmentId} disabled={busy || disabled} />
+        )}
         {publishWorkflow && !configured && (
           <span className="basis-full text-muted-foreground">{gt`Also turns on the recommended build steps. You can change them later.`}</span>
         )}

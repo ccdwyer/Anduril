@@ -13,7 +13,7 @@ import {
   FACTORY_ROLES_WS_METHODS,
   WS_METHODS,
   type ProjectMutation,
-  type ProjectId,
+  ProjectId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -52,61 +52,96 @@ vi.mock(
   },
 );
 
-it("leads a first-time owner from an empty app to Factory through the selected project", async () => {
-  using _environment = installFakeEnvironment([], { withoutProject: true });
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompletedAt: null });
-  using _welcome = answerRpc(WS_METHODS.subscribeServerLifecycle, () =>
-    Stream.concat(
-      Stream.make({
-        type: "welcome",
-        payload: {
-          environment: { environmentId: ENVIRONMENT_ID },
-          cwd: "/workspace/render",
-          projectName: "render",
-          bootstrapStatus: "complete",
-        },
-      }),
-      Stream.never,
-    ),
-  );
-  using _browse = answerRpc(WS_METHODS.filesystemBrowse, () =>
-    Effect.succeed({
-      parentPath: "/workspace",
-      entries: [{ fullPath: "/workspace/shop", name: "shop" }],
+const FIRST_PROJECT_ID = ProjectId.make("project-shop");
+const BOARD = `/workflows?env=${ENVIRONMENT_ID}&factoryProject=${FIRST_PROJECT_ID}&section=board`;
+const ownerId = SteeringAuthorId.make("chris");
+
+// Effect's HTTP client keeps the first fetch it uses, so every test here goes through this one.
+const currentFetch: typeof window.fetch = (url, init) => window.fetch(url, init);
+let answerHttp = currentFetch;
+const sharedFetch: typeof window.fetch = (url, init) => answerHttp(url, init);
+
+/** A new server and its first owner, from an empty app or resumed where an earlier part ended. */
+function firstOwner(resume?: "project added" | "repository confirmed") {
+  const stack = new DisposableStack();
+  stack.use(
+    installFakeEnvironment([], {
+      withoutProject: true,
+      extraProjects: resume ? [{ id: FIRST_PROJECT_ID, title: "shop" }] : [],
     }),
   );
-  let projectId: ProjectId | undefined;
-  using _create = answerRpc(WS_METHODS.projectsMutate, (input: ProjectMutation) => {
-    if (input.type !== "project.create") throw new Error("Expected project creation");
-    projectId = input.projectId;
-    const project = {
-      id: input.projectId,
-      title: input.title,
-      workspaceRoot: input.workspaceRoot,
-      defaultModelSelection: null,
-      repositoryIdentity: null,
-      scripts: [],
-      deletedAt: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    publishProject(project);
-    return Effect.succeed(project);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: resume ? "2026-01-01T00:00:00.000Z" : null,
   });
-  let signedIn = false;
-  const actorId = SteeringAuthorId.make("chris");
+  stack.use(
+    answerRpc(WS_METHODS.subscribeServerLifecycle, () =>
+      Stream.concat(
+        Stream.make({
+          type: "welcome",
+          payload: {
+            environment: { environmentId: ENVIRONMENT_ID },
+            cwd: "/workspace/render",
+            projectName: "render",
+            bootstrapStatus: "complete",
+          },
+        }),
+        Stream.never,
+      ),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.filesystemBrowse, () =>
+      Effect.succeed({
+        parentPath: "/workspace",
+        entries: [{ fullPath: "/workspace/shop", name: "shop" }],
+      }),
+    ),
+  );
+  let projectId = resume && FIRST_PROJECT_ID;
+  stack.use(
+    answerRpc(WS_METHODS.projectsMutate, (input: ProjectMutation) => {
+      if (input.type !== "project.create") throw new Error("Expected project creation");
+      projectId = input.projectId;
+      const project = {
+        id: input.projectId,
+        title: input.title,
+        workspaceRoot: input.workspaceRoot,
+        defaultModelSelection: null,
+        repositoryIdentity: null,
+        scripts: [],
+        deletedAt: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      publishProject(project);
+      return Effect.succeed(project);
+    }),
+  );
+  let signedIn = resume === "repository confirmed";
+  const actorId = ownerId;
   const members: ProjectMemberEntry[] = [];
+  if (resume === "repository confirmed")
+    members.push({
+      actorId,
+      projectId: FIRST_PROJECT_ID,
+      displayName: "Chris",
+      roles: ["owner"],
+      updatedAtMs: 1,
+    });
   const mutations: FactoryRolesSetProjectRoleInput[] = [];
   const state = "local-oidc-challenge";
   const redirectUri = location.origin + "/factory-oidc-callback.html";
   const authorize = vi.fn();
-  using _popup = vi.spyOn(window, "open").mockReturnValue({
-    opener: null,
-    close: vi.fn(),
-    location: { replace: authorize },
-  } as unknown as Window);
+  stack.use(
+    vi.spyOn(window, "open").mockReturnValue({
+      opener: null,
+      close: vi.fn(),
+      location: { replace: authorize },
+    } as unknown as Window),
+  );
   const send = window.fetch;
-  using _http = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+  answerHttp = async (url, init) => {
     const path = new URL(url instanceof Request ? url.url : String(url), location.href).pathname;
     if (path === "/api/factory/computer-setup") {
       const tools = { platform: "darwin", git: "2.54.0", node: "24.0.0", npm: "11.0.0" };
@@ -151,133 +186,183 @@ it("leads a first-time owner from an empty app to Factory through the selected p
       });
     if (path.startsWith("/api/factory/")) return new Response(null, { status: 404 });
     return send(url, init);
+  };
+  window.fetch = sharedFetch;
+  stack.defer(() => {
+    window.fetch = send;
+    answerHttp = currentFetch;
   });
-  using _access = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
-    signedIn
-      ? Effect.succeed({
-          principal: {
-            actorId,
-            displayName: "Chris",
-            globalOperator: true,
-            rolesByProject: projectId && members.length ? { [projectId]: ["owner"] } : {},
-          },
-        })
-      : Effect.fail(
-          new FactoryRolesError({ reason: "not_found", signInRequired: true, message: "Sign in" }),
-        ),
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+      signedIn
+        ? Effect.succeed({
+            principal: {
+              actorId,
+              displayName: "Chris",
+              globalOperator: true,
+              rolesByProject: projectId && members.length ? { [projectId]: ["owner"] } : {},
+            },
+          })
+        : Effect.fail(
+            new FactoryRolesError({
+              reason: "not_found",
+              signInRequired: true,
+              message: "Sign in",
+            }),
+          ),
+    ),
   );
   const bindings: FactoryPluginsBindProjectInput[] = [];
-  const saved = (name: string) => bindings.some((input) => input.pluginName === name);
+  const saved = (name: string) =>
+    resume === "repository confirmed" || bindings.some((input) => input.pluginName === name);
   const checkout = {
     repoPath: "/workspace/shop",
     repo: "",
     baseBranch: "main",
     worktreeRoot: "/workspace/worktrees",
   };
-  using _connections = answerRpc(FACTORY_PLUGIN_WS_METHODS.list, () =>
-    Effect.succeed({
-      plugins: [],
-      bindings: [],
-      repositorySetup: {
-        ...checkout,
-        projectId,
-        status: saved(FACTORY_REPOSITORY_PLUGIN) ? "configured" : "unbound",
-        expectedUpdatedAtMs: saved(FACTORY_REPOSITORY_PLUGIN) ? 1 : null,
-      },
-    }),
+  stack.use(
+    answerRpc(FACTORY_PLUGIN_WS_METHODS.list, () =>
+      Effect.succeed({
+        plugins: [],
+        bindings: [],
+        repositorySetup: {
+          ...checkout,
+          projectId,
+          status: saved(FACTORY_REPOSITORY_PLUGIN) ? "configured" : "unbound",
+          expectedUpdatedAtMs: saved(FACTORY_REPOSITORY_PLUGIN) ? 1 : null,
+        },
+      }),
+    ),
   );
-  using _bind = answerRpc(
-    FACTORY_PLUGIN_WS_METHODS.bindProject,
-    (input: FactoryPluginsBindProjectInput) => {
+  stack.use(
+    answerRpc(FACTORY_PLUGIN_WS_METHODS.bindProject, (input: FactoryPluginsBindProjectInput) => {
       bindings.push(input);
       return Effect.succeed({
         binding: { ...input, enabled: true, secretBindings: {}, updatedAtMs: bindings.length },
       });
-    },
+    }),
   );
-  using _roster = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
-    Effect.succeed({
-      members: [...members],
-      canBecomeOwner: signedIn && !members.length,
-      submitterId: members.length ? actorId : null,
-      readiness: {
-        actorId,
-        projectId,
-        execution: true,
-        actions: {
-          queueBuild: "allowed",
-          publishPreview: "allowed",
-          openPr: "allowed",
-          deliverPr: "allowed",
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+      Effect.succeed({
+        members: [...members],
+        canBecomeOwner: signedIn && !members.length,
+        submitterId: members.length ? actorId : null,
+        readiness: {
+          actorId,
+          projectId,
+          execution: true,
+          actions: {
+            queueBuild: "allowed",
+            publishPreview: "allowed",
+            openPr: "allowed",
+            deliverPr: "allowed",
+          },
+          repository: saved(FACTORY_REPOSITORY_PLUGIN),
+          worktree: saved(FACTORY_REPOSITORY_PLUGIN),
+          webVerifier: true,
+          webBuild: saved("factory.verifier.web") ? "configured" : "missing",
+          webBuildCommand: "npm run build",
+          workflowVersion: null,
+          localWorker: "on_demand",
+          proofStorage: "protected",
+          defaultPricing: { inputUsdPer1M: 3, outputUsdPer1M: 15, cachedInputUsdPer1M: 0.3 },
+          defaultProvider: "configured",
+          previewHost: "local",
+          webPreview: true,
+          pullRequests: false,
         },
-        repository: saved(FACTORY_REPOSITORY_PLUGIN),
-        worktree: saved(FACTORY_REPOSITORY_PLUGIN),
-        webVerifier: true,
-        webBuild: saved("factory.verifier.web") ? "configured" : "missing",
-        webBuildCommand: "npm run build",
-        workflowVersion: null,
-        localWorker: "on_demand",
-        proofStorage: "protected",
-        defaultPricing: { inputUsdPer1M: 3, outputUsdPer1M: 15, cachedInputUsdPer1M: 0.3 },
-        defaultProvider: "configured",
-        previewHost: "local",
-        webPreview: true,
-        pullRequests: false,
-      },
-    }),
+      }),
+    ),
   );
-  using _policies = answerRpc(FACTORY_ORG_WS_METHODS.getRolePolicies, () =>
-    Effect.succeed({
-      defaults: FactoryProjectRole.literals.map((role) => ({
-        role,
-        allowedActions: ["read_request"],
-        projectScoped: true,
-      })),
-      overrides: [],
-    }),
+  stack.use(
+    answerRpc(FACTORY_ORG_WS_METHODS.getRolePolicies, () =>
+      Effect.succeed({
+        defaults: FactoryProjectRole.literals.map((role) => ({
+          role,
+          allowedActions: ["read_request"],
+          projectScoped: true,
+        })),
+        overrides: [],
+      }),
+    ),
   );
-  using _grant = answerRpc(
-    FACTORY_ROLES_WS_METHODS.setProjectRole,
-    (input: FactoryRolesSetProjectRoleInput) => {
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.setProjectRole, (input: FactoryRolesSetProjectRoleInput) => {
       mutations.push(input);
       const member = { ...input, displayName: input.actorId, roles: [input.role], updatedAtMs: 1 };
       members.push(member);
       return Effect.succeed({ member });
-    },
+    }),
   );
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  return Object.assign(stack, {
+    mutations,
+    bindings,
+    checkout,
+    authorize,
+    state,
+    projectId: () => projectId,
+  });
+}
+
+/** Opens the app and counts what the person does in it. */
+async function openApp(entry: string) {
+  const router = getRouter(createMemoryHistory({ initialEntries: [entry] }));
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const app = await render(<AppRoot router={router} />, { router: false });
   await environmentConnected();
-  let actions = 0;
-  const click = async (target: ReturnType<typeof page.getByRole>) => {
-    await expect.element(target, { timeout: 3000 }).toBeVisible();
-    await userEvent.click(target);
-    actions++;
+  const person = {
+    router,
+    actions: 0,
+    click: async (target: ReturnType<typeof page.getByRole>) => {
+      await expect.element(target, { timeout: 3000 }).toBeVisible();
+      await userEvent.click(target);
+      person.actions++;
+    },
+    // The workspace is a lazy chunk; its first transform on a cold CI runner can outlast the 3 s click wait.
+    workspace: (target: ReturnType<typeof page.getByRole>) =>
+      expect.element(target, { timeout: 15_000 }).toBeVisible(),
+    [Symbol.asyncDispose]: () => app[Symbol.asyncDispose](),
   };
-  await click(page.getByRole("button", { name: "Start", exact: true }));
-  await click(page.getByRole("button", { name: "Add project", exact: true }).last());
-  await click(page.getByRole("option", { name: /Local folder/ }));
+  return person;
+}
+
+it("leads a first-time owner from an empty app to Factory through the selected project", async () => {
+  using owner = firstOwner();
+  await using person = await openApp("/");
+  await person.click(page.getByRole("button", { name: "Start", exact: true }));
+  await person.click(page.getByRole("button", { name: "Add project", exact: true }).last());
+  await person.click(page.getByRole("option", { name: /Local folder/ }));
   await userEvent.fill(page.getByRole("combobox", { name: /Enter path/ }), "/workspace/shop");
-  actions++;
+  person.actions++;
   await userEvent.keyboard("{Enter}");
-  actions++;
+  person.actions++;
   const setup = page.getByRole("dialog", { name: "Computer setup" });
   await expect.element(setup.getByText("This folder has a saved Git history.")).toBeVisible();
-  await click(setup.getByRole("button", { name: "Close", exact: true }).last());
+  await person.click(setup.getByRole("button", { name: "Close", exact: true }).last());
   await expect.element(setup).not.toBeInTheDocument();
   await expect.element(page.getByText("shop", { exact: true }).first()).toBeVisible();
-  await click(page.getByRole("link", { name: "Open Factory workspace" }));
-  expect(actions).toBe(7);
-  expect(router.state.location.search).toMatchObject({
+  await person.click(page.getByRole("link", { name: "Open Factory workspace" }));
+  expect(person.actions).toBe(7);
+  expect(person.router.state.location.search).toMatchObject({
     env: ENVIRONMENT_ID,
-    factoryProject: projectId,
+    factoryProject: owner.projectId(),
     section: "board",
   });
   const signIn = page.getByRole("button", { name: "Sign in with SSO" });
-  // The workspace is a lazy chunk; its first transform on a cold CI runner can outlast the 3 s click wait.
-  await expect.element(signIn, { timeout: 15_000 }).toBeVisible();
-  await click(signIn);
+  await person.workspace(signIn);
+});
+
+it("signs the first owner in and guides them from ownership to a confirmed repository", async () => {
+  using owner = firstOwner("project added");
+  const { authorize, state, mutations, bindings, checkout } = owner;
+  const projectId = FIRST_PROJECT_ID;
+  const actorId = ownerId;
+  await using person = await openApp(BOARD);
+  const signIn = page.getByRole("button", { name: "Sign in with SSO" });
+  await person.workspace(signIn);
+  await person.click(signIn);
   await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce());
   // The mock issuer supplies one approval outside the app.
   const reply = new BroadcastChannel("factory-oidc-" + state);
@@ -287,10 +372,10 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   const consent = page.getByRole("button", { name: "Become owner of this project" });
   await expect.element(consent).toBeVisible();
   expect(mutations).toEqual([]);
-  await click(consent);
+  await person.click(consent);
   await expect.element(consent).not.toBeInTheDocument();
   expect(mutations).toEqual([{ actorId, projectId, role: "owner", becomeOwner: true }]);
-  expect(actions).toBe(9);
+  expect(person.actions).toBe(2);
   expect(bindings).toEqual([]);
   await expect
     .element(page.getByRole("button", { name: "Use this folder and check builds" }))
@@ -298,7 +383,7 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   const command = document.querySelector("#factory-repository p:last-of-type code");
   expect(command).toBeVisible();
   expect(command?.textContent).toBe("npm run build");
-  await click(
+  await person.click(
     page.getByRole("button", {
       name: "Use this folder and check builds",
     }),
@@ -318,21 +403,29 @@ it("leads a first-time owner from an empty app to Factory through the selected p
       expectedUpdatedAtMs: null,
     },
   ]);
-  expect(actions).toBe(10);
+  expect(person.actions).toBe(3);
   const checklist = page.getByText("Project setup").element().closest("details")!;
   expect(checklist.querySelector('a[href*="section=designer"]')).not.toBeNull();
   expect(checklist.querySelector('a[href$="#factory-workers"]')).not.toBeNull();
   await expect.element(page.getByRole("heading", { name: "Default workflow" })).toBeVisible();
-  await click(page.getByRole("button", { name: "Show all", exact: true }));
-  const ownerActions = actions;
+});
+
+it("lets the owner give a PM submission access from the setup list", async () => {
+  using owner = firstOwner("repository confirmed");
+  const { mutations } = owner;
+  await using person = await openApp(BOARD);
+  const showAll = page.getByRole("button", { name: "Show all", exact: true });
+  await person.workspace(showAll);
+  await person.click(showAll);
+  const ownerActions = person.actions;
   const { innerWidth, innerHeight } = window;
   await page.viewport(1280, 800);
   try {
-    await click(page.getByRole("link", { name: "Review PM submission access" }));
+    await person.click(page.getByRole("link", { name: "Review PM submission access" }));
     const subject = page.getByRole("textbox", { name: /Actor ID or new individual/ });
     await expect.element(subject, { timeout: 2500 }).toBeVisible();
     await userEvent.fill(subject, "morgan");
-    actions++;
+    person.actions++;
     await expect
       .element(page.getByRole("checkbox", { name: "Can submit work to this project" }))
       .toBeChecked();
@@ -340,16 +433,16 @@ it("leads a first-time owner from an empty app to Factory through the selected p
     expect(grant.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
     expect(subject.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     expect(subject.element()).toHaveFocus();
-    await click(grant);
+    await person.click(grant);
   } finally {
     await page.viewport(innerWidth, innerHeight);
   }
   await expect.element(page.getByText("Members (2)", { exact: true })).toBeVisible();
-  expect(actions - ownerActions).toBe(3);
-  expect(mutations).toHaveLength(2);
-  expect(mutations[1]).toMatchObject({
+  expect(person.actions - ownerActions).toBe(3);
+  expect(mutations).toHaveLength(1);
+  expect(mutations[0]).toMatchObject({
     actorId: "morgan",
-    projectId,
+    projectId: FIRST_PROJECT_ID,
     role: "pm",
     submitWork: true,
   });

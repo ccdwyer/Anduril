@@ -56,11 +56,13 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
+  ProjectMutationError,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import {
   AppWindowIcon,
   ArrowLeftIcon,
@@ -317,6 +319,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+const isProjectMutationError = Schema.is(ProjectMutationError);
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
@@ -2593,6 +2596,7 @@ function OpenCommandPaletteDialog(props: {
         title: inferProjectTitleFromPath(cwd),
         workspaceRoot: cwd,
         createWorkspaceRootIfMissing: teamEnvironmentId === null,
+        ...(teamEnvironmentId === null ? {} : { teamProject: true }),
         defaultModelSelection: null,
       },
     });
@@ -2600,11 +2604,19 @@ function OpenCommandPaletteDialog(props: {
       if (!isAtomCommandInterrupted(createResult)) {
         const error = squashAtomCommandFailure(createResult);
         toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to add project`,
-            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-          }),
+          stackedThreadToast(
+            isProjectMutationError(error) && error.reason === "personal_folder"
+              ? {
+                  type: "warning",
+                  title: gt`Choose your project’s folder first`,
+                  description: gt`This folder holds your other files too. Choose the folder that has only your project.`,
+                }
+              : {
+                  type: "error",
+                  title: gt`Failed to add project`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                },
+          ),
         );
       }
       return;

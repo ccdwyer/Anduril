@@ -11,6 +11,7 @@ import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { RepositorySetup } from "./RepositorySetup";
 import { webPreset } from "./WebVerifierRepair";
 
@@ -414,6 +415,12 @@ it("offers Initialize Git before binding and shows no paths or actions to nonown
   await viewer.unmount();
   await using screen = await render(<RepositorySetup {...props} />);
   expect(screen.container.textContent).toContain("not a Git checkout");
+  await userEvent.click(screen.getByRole("button", { name: "Choose another folder" }));
+  expect(useCommandPaletteStore.getState().openIntent).toMatchObject({
+    kind: "team-project",
+    environmentId: props.environmentId,
+  });
+  useCommandPaletteStore.setState({ open: false, openIntent: null });
   await userEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
   expect(state.init).toHaveBeenCalledTimes(1);
   expect(state.refresh).toHaveBeenCalled();

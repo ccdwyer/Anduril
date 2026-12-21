@@ -56,6 +56,7 @@ import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { BuildsSetup } from "./BuildsSetup";
+import { ConnectAiAccount } from "./ConnectAiAccount";
 import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
 import { IdleBuilderNotice } from "./IdleBuilderNotice";
@@ -547,6 +548,7 @@ function ProjectSetup({
   const canSaveConnection = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
   // Whoever can maintain the server is the administrator: tell them what to set, not whom to ask.
   const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  const canSetUp = useCanSetUpComputer(environmentId);
   const verifierUnavailable =
     !setup.webVerifier || !setup.webBuild || setup.webBuild === "unavailable";
   const verifierReadOnly =
@@ -1074,23 +1076,30 @@ function ProjectSetup({
       why: gt`The AI account your builds run on and charge.`,
       ready: setup.defaultProvider === "configured",
       responsible: setup.defaultProvider === "checking" ? gt`Waiting` : administrator,
-      detail: (
-        <>
-          {providerStatus[setup.defaultProvider ?? "unavailable"]}
-          {serverAdmin &&
-            setup.defaultProvider !== "configured" &&
-            setup.defaultProvider !== "checking" && (
-              <>
-                {" "}
-                <Link
-                  to="/settings/providers"
-                  search={{ environmentId }}
-                  className="text-info underline"
-                >{gt`Enable a provider in Settings`}</Link>
-              </>
-            )}
-        </>
-      ),
+      detail:
+        canSetUp && setup.defaultProvider === "unsupported" ? (
+          <ConnectAiAccount
+            environmentId={environmentId}
+            projectId={setup.projectId}
+            onClose={refresh}
+          />
+        ) : (
+          <>
+            {providerStatus[setup.defaultProvider ?? "unavailable"]}
+            {serverAdmin &&
+              setup.defaultProvider !== "configured" &&
+              setup.defaultProvider !== "checking" && (
+                <>
+                  {" "}
+                  <Link
+                    to="/settings/providers"
+                    search={{ environmentId }}
+                    className="text-info underline"
+                  >{gt`Enable a provider in Settings`}</Link>
+                </>
+              )}
+          </>
+        ),
     },
     {
       id: "factory-default-model",
@@ -1279,6 +1288,13 @@ function ProjectSetup({
   useEffect(() => {
     if (!inChat && opensForOwner && panel.current) panel.current.open = true;
   }, [opensForOwner, inChat]);
+  const nothingLeft = simplified && remaining.every((item) => item.waiting);
+  const wasGuided = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closes the native details after the last guided step, instead of unfolding every setting.
+  useEffect(() => {
+    if (nothingLeft && wasGuided.current && panel.current) panel.current.open = false;
+    wasGuided.current = guided;
+  }, [guided, nothingLeft]);
   const optional = [
     [gt`Pull requests (optional)`, setup.pullRequests, "ANDURIL_FACTORY_GITHUB_PR_ENABLED=1"],
     [
