@@ -13,6 +13,7 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
+import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
 import { BROWSER_HTTP_OPTIONS, DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
@@ -525,6 +526,7 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      "import.meta.env.APP_REPOSITORY_URL": JSON.stringify(APP_REPOSITORY_URL),
       ...(r17CommitSha !== undefined
         ? { "import.meta.env.VITE_R17_COMMIT_SHA": JSON.stringify(r17CommitSha) }
         : {}),
