@@ -4,11 +4,13 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { readNeedsYou, readWaitingRequestIds } from "./NeedsYouRead.ts";
+import { readOpenQuestions } from "./OpenQuestions.ts";
 
 const policy = { dueSoonMs: 10 * 60_000, overdueMs: 30 * 60_000 };
 const t0 = 1_765_540_800_000;
@@ -251,6 +253,23 @@ describe("readWaitingRequestIds", () => {
           "req-resume-failed",
           "req-unconfirmed",
         ]);
+
+        const statements: Statement.Statement<unknown>[] = [];
+        assert.lengthOf(
+          yield* readOpenQuestions(sql).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              statements.push(statement);
+              return Effect.succeed(statement);
+            }),
+          ),
+          1,
+        );
+        const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements.at(-1)!}`;
+        // Every finished turn keeps its 'dispatched' status, so only this partial index stays small.
+        assert.include(
+          plan.map((row) => row.detail).join("\n"),
+          "d USING INDEX factory_dispatch_pending_by_project",
+        );
       }),
     ),
   );

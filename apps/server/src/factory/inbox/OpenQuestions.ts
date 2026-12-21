@@ -18,10 +18,11 @@ export interface OpenQuestion {
 export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const installed = yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table'
-    AND name IN ('factory_dispatch_outbox','factory_interpreter_runs','factory_execution_correlations',
-      'orchestration_v2_projection_runtime_requests')`;
-  if (installed.length < 4) return [];
+  const installed = yield* sql`SELECT 1 FROM sqlite_schema WHERE type IN ('table','index')
+    AND name IN ('factory_dispatch_outbox','factory_dispatch_pending_by_project','factory_interpreter_runs',
+      'factory_execution_correlations','orchestration_v2_projection_runtime_requests')`;
+  if (installed.length < 5) return [];
+  // A finished turn stays 'dispatched', so the status index would walk every turn ever run.
   return yield* sql<OpenQuestion>`
     SELECT d.project_id AS projectId,d.request_id AS requestId,q.thread_id AS threadId,
       CAST(ROUND(unixepoch(q.created_at,'subsec')*1000) AS INTEGER) AS askedAtMs,
@@ -29,7 +30,7 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
       d.created_at_ms + COALESCE((SELECT n.value->>'$.budget.maxDurationMs'
         FROM json_each(r.definition_snapshot_json,'$.nodes') n
         WHERE n.value->>'$.nodeId'=d.node_id LIMIT 1),${DEFAULT_TURN_TIMEOUT_MS}) AS answerByMs
-    FROM factory_dispatch_outbox d
+    FROM factory_dispatch_outbox d INDEXED BY factory_dispatch_pending_by_project
     JOIN orchestration_v2_projection_runtime_requests q ON q.thread_id=d.thread_id
       AND q.status='pending' AND q.kind='user_input'
     JOIN factory_execution_correlations c ON c.correlation_id=d.correlation_id
