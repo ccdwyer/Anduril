@@ -1061,9 +1061,12 @@ function ProjectSetup({
         !onWindows &&
         !setup.isolationProblem &&
         (setup.localWorker === "available" || setup.localWorker === "on_demand"),
-      waiting: setup.localWorker === "busy" ? gt`Waiting for a build slot` : undefined,
-      responsible: setup.localWorker === "busy" ? gt`Waiting` : administrator,
-      detail: (
+      waiting:
+        setup.localWorker === "busy" && !onWindows ? gt`Waiting for a build slot` : undefined,
+      responsible: setup.localWorker === "busy" && !onWindows ? gt`Waiting` : administrator,
+      detail: onWindows ? (
+        gt`Builds need a Mac or Linux computer.`
+      ) : (
         <>
           {setup.isolationProblem ?? workerStatus[setup.localWorker ?? "unavailable"]}
           {(owner || globalOperator || roles.includes("operator")) && (
@@ -1340,7 +1343,8 @@ function ProjectSetup({
   const checklist = (
     <details
       ref={panel}
-      data-setup-required={remaining.length && !inChat ? "" : undefined}
+      // A build never starts on Windows, so New request must not promise that.
+      data-setup-required={remaining.length && !inChat ? (onWindows ? "windows" : "") : undefined}
       className="group/setup leading-5 wrap-anywhere"
     >
       <summary className="cursor-pointer font-medium">

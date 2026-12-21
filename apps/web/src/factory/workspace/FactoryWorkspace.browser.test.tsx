@@ -3176,6 +3176,11 @@ it("says builds need a Mac or Linux computer instead of a storage step on a Wind
   await expect.element(screen.getByText(/^Factory can't build on Windows yet\./)).toBeVisible();
   expect(screen.container.querySelector("#factory-proof-storage")).toBeNull();
   expect(screen.container.textContent).not.toContain("Ready to build");
+  const capacity = screen.container.querySelector("#factory-capacity");
+  expect(capacity?.textContent).toContain("Builds need a Mac or Linux computer.");
+  expect(capacity?.textContent).not.toContain("build slot");
+  const startsLater = screen.getByText(/The build starts when setup is finished\.$/);
+  await expect.element(startsLater).not.toBeVisible();
   state.hostOs = "linux";
   await screen.rerender(setupBoard());
   expect(screen.container.querySelector("#factory-proof-storage")).not.toBeNull();

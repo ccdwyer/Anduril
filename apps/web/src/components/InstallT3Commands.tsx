@@ -1,4 +1,5 @@
 import {
+  CLI_RELEASES_PAGE_URL,
   cliInstallCommand,
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
@@ -40,11 +41,40 @@ function useHasRelease() {
 export function InstallT3Commands({
   command,
   className,
+  desktopDownloadUrl,
 }: {
   readonly command: string;
   readonly className?: string;
+  readonly desktopDownloadUrl?: string | null;
 }) {
   const released = useHasRelease();
+  return (
+    <>
+      <InstallSteps command={command} className={className} released={released} />
+      {/* The releases page is empty before the first release. A page set by whoever built this copy is not. */}
+      {desktopDownloadUrl && (released || desktopDownloadUrl !== CLI_RELEASES_PAGE_URL) ? (
+        <a
+          className="mt-2 inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          href={desktopDownloadUrl}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          <T>Or download the desktop app</T>
+        </a>
+      ) : null}
+    </>
+  );
+}
+
+function InstallSteps({
+  command,
+  className,
+  released,
+}: {
+  readonly command: string;
+  readonly className: string | undefined;
+  readonly released: boolean | undefined;
+}) {
   const sourceGuide = appUserDocUrl("install.md");
   const install = cliInstallCommand("sh");
   const installOnWindows = cliInstallCommand("powershell");
