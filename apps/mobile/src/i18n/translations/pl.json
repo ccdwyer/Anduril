@@ -3963,6 +3963,7 @@
   "b3aad2dbbbd74823": "Nie udało się wysłać wiadomości gościa",
   "3bb3bdfb5d4897f5": "Nie udało się odrzucić wiadomości gościa",
   "a9c009ddc444e832": "Zamknij",
+  "e2b52415c0f28b5d": "Otwórz aplikację internetową, aby obejrzeć tę kompilację. Tam możesz zaznaczyć, co widzisz, i ją zatwierdzić.",
   "86fcbd3bb27b56e9": [
     "Twoja ostatnia decyzja się nie liczyła: ",
     ["reason"],
@@ -12503,9 +12504,19 @@
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
   "ea9110feed1fe2c3": "Tablica Factory",
-  "4c0cef8cc8a229d9": ["Odpowiedz do ", ["time"], ", inaczej „", ["title"], "” się zatrzyma."],
-  "4adbe7d6f1ade387": "Kompilacja czeka na odpowiedź i zatrzyma się, jeśli potrwa to zbyt długo.",
-  "a0ec2d5a4a081763": ["Odpowiedz do ", ["time"], ", inaczej ta kompilacja się zatrzyma."],
+  "a5b99c718d949f88": [
+    "Odpowiedz do ",
+    ["time"],
+    ". Potem „",
+    ["title"],
+    "” zatrzyma się, jeśli nadal będzie czekać na odpowiedź."
+  ],
+  "c12de0e071dcf317": "Odpowiedz, dopóki builder jeszcze pracuje. Potem pytanie zostanie zamknięte.",
+  "cbd2cb4971af0921": [
+    "Odpowiedz do ",
+    ["time"],
+    ". Potem ta kompilacja zatrzyma się, jeśli nadal będzie czekać na odpowiedź."
+  ],
   "5c8b555bec069929": "Odpowiedz",
   "11cccede51709dd6": "Ta kompilacja zatrzymała się, zanim odpowiedziano na pytanie buildera. Na odpowiedź tutaj jest już za późno: wysłana teraz wiadomość nie dotrze do kompilacji. Otwórz tablicę Factory, aby uruchomić kompilację ponownie.",
   "053322d31afcd8d2": "Otwieranie w przeglądarce plików...",
@@ -16113,6 +16124,9 @@
   "b7991fc888de06db": "Zatwierdź tę kompilację",
   "e2ee9daefbd375d6": "Odesłanie uruchomi nową kompilację z Twoją uwagą. Testy zostaną powtórzone, a wynik trafi do Twojej oceny. Koszt jest nieznany i obciąży budżet tego zlecenia.",
   "3b5ec4aab60b505f": "„Zakończ tutaj” zamyka to zlecenie. Nic nie zostanie dodane do projektu i nie rozpocznie się nowa kompilacja.",
+  "f33c4008054522fd": "Strona otwiera się bez błędów. Nikt jeszcze nie sprawdził zmiany.",
+  "d345f081f8d9ea37": ["Ocena: ", ["judge"]],
+  "bc0a4aa52a74d6af": "Ocenione przez człowieka",
   "47ea41f717dc6ac7": "To było prawdą już przed kompilacją, więc ta kontrola nie pokaże, co się zmieniło. Zanim zdecydujesz, obejrzyj kompilację samodzielnie.",
   "58c1e0df1e2ff479": "To było prawdą już przed kompilacją, więc ta kontrola nie pokaże, co się zmieniło.",
   "2c7f1b71495914e3": "Porównywanie z wersją wyjściową…",

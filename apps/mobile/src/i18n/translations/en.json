@@ -3772,6 +3772,7 @@
   "b3aad2dbbbd74823": "Could not send guest message",
   "3bb3bdfb5d4897f5": "Could not dismiss guest message",
   "a9c009ddc444e832": "Dismiss",
+  "e2b52415c0f28b5d": "Open the web app to look at this build. You can tick what you see and approve it there.",
   "86fcbd3bb27b56e9": [
     "Your last decision did not count: ",
     ["reason"],
@@ -11320,9 +11321,19 @@
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
   "ea9110feed1fe2c3": "Factory board",
-  "4c0cef8cc8a229d9": ["Answer by ", ["time"], " or “", ["title"], "” stops."],
-  "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
-  "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
+  "a5b99c718d949f88": [
+    "Answer by ",
+    ["time"],
+    ". After that, “",
+    ["title"],
+    "” stops if it still waits for the answer."
+  ],
+  "c12de0e071dcf317": "Answer while the builder is still working. After that the question closes.",
+  "cbd2cb4971af0921": [
+    "Answer by ",
+    ["time"],
+    ". After that, this build stops if it still waits for the answer."
+  ],
   "5c8b555bec069929": "Answer",
   "11cccede51709dd6": "This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.",
   "053322d31afcd8d2": "Opening in file viewer...",
@@ -14739,6 +14750,9 @@
   "b7991fc888de06db": "Approve this build",
   "e2ee9daefbd375d6": "Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.",
   "3b5ec4aab60b505f": "Stop here ends this request. Nothing is added to your project and no new build starts.",
+  "f33c4008054522fd": "The page opens without errors. Nobody has checked the change yet.",
+  "d345f081f8d9ea37": ["Judged by ", ["judge"]],
+  "bc0a4aa52a74d6af": "Judged by a person",
   "47ea41f717dc6ac7": "This was already true before the build, so the check can't show what changed. Look at the build yourself before you decide.",
   "58c1e0df1e2ff479": "This was already true before the build, so the check can't show what changed.",
   "2c7f1b71495914e3": "Comparing with the starting version…",

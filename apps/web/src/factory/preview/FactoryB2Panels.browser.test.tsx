@@ -914,7 +914,14 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.report = {
       acceptance: { ...scope, accepted: false, accounting, blockingReasons: [] },
       criteria: [
-        { ...scope, criterionId: "checkout", title: "Checkout", platform: "web", scopeStepIds: [] },
+        {
+          ...scope,
+          criterionId: "checkout",
+          title: "Checkout",
+          expectationText: "Checkout is visible",
+          platform: "web",
+          scopeStepIds: [],
+        },
       ],
       accounting,
       verdicts: [],
@@ -2346,7 +2353,15 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const report = {
       acceptance: { ...scope, accepted: false, accounting, blockingReasons: [] },
       accounting,
-      criteria: [{ ...scope, title: "Check", platform: "web", scopeStepIds: ["step"] }],
+      criteria: [
+        {
+          ...scope,
+          title: "Check",
+          expectationText: "Checkout is visible",
+          platform: "web",
+          scopeStepIds: ["step"],
+        },
+      ],
       verdicts: [
         {
           ...scope,

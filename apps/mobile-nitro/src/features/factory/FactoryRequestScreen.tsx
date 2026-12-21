@@ -125,6 +125,15 @@ function DecisionCard(props: {
       ) : null}
       {state.kind === "decide" ? (
         <View layout={{ gap: 8, paddingTop: 4 }}>
+          {state.looksOnWeb ? (
+            <Text fontSize={14} color={theme.foreground}>
+              {m(
+                msg(
+                  "Open the web app to look at this build. You can tick what you see and approve it there.",
+                ),
+              )}
+            </Text>
+          ) : null}
           {state.notice === undefined ? null : (
             <Text fontSize={13} color={theme.warningForeground}>
               {state.notice._tag === "NeedsReview"
@@ -339,6 +348,7 @@ export function FactoryRequestScreen() {
             viewer,
             settled,
             queued: queuedFor(outbox, environmentId, decision),
+            needsLook: !!operation?.personLook && !operation.personLook.judgedBy,
           });
           return (
             <DecisionCard

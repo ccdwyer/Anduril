@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 
 import {
   TrimmedNonEmptyString,
+  parsePersonLook,
   parseWebExpectation,
   webStepSentence,
   briefNamesAction,
@@ -61,6 +62,7 @@ import {
   redactUrl,
   redactUrlsInText,
 } from "../../../evidence/HttpDiagnostics.ts";
+import { isBlank } from "./InkCheck.ts";
 import { WebAccountProvider, type WebAccountProviderError } from "./WebAccountProvider.ts";
 import { WebBrowserDriver, type WebBrowserPageObservation } from "./WebBrowserDriver.ts";
 
@@ -684,6 +686,31 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
   }
   if (observation.layoutIssues.length > 0) {
     failures.push(`layout issues: ${observation.layoutIssues.join("; ")}`);
+  }
+
+  // The page check is all a computer can do here. The build still waits for a person's judgment.
+  const look = parsePersonLook(criterion.expectationText);
+  if (look !== null) {
+    if (!observation.screenshotPng?.byteLength) return missingScreenshot(criterion);
+    if (!observation.visibleText.trim()) {
+      const blank = isBlank(observation.screenshotPng);
+      if (blank) failures.push("the page is empty");
+      if (blank === undefined && !failures.length)
+        return noCheck(
+          criterion,
+          "No check completed. The page shows no text and its screenshot could not be read. Retry.",
+        );
+    }
+    return {
+      verdict: failures.length ? "fail" : "pass",
+      executed: true,
+      assertionsExecuted: 1,
+      expectedSummary: criterion.expectationText,
+      observedSummary: failures.length
+        ? `Observed failure at ${observation.url}: ${failures.join(" | ")}.`
+        : `The page opened without errors at ${observation.url} (HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}"). The computer did not check the change itself. A person has to look for: ${look}`,
+      blockedCause: null,
+    };
   }
 
   const check = parseWebExpectation(criterion.expectationText);

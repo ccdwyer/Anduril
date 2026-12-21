@@ -3853,6 +3853,7 @@
   "b3aad2dbbbd74823": "Impossible d’envoyer le message de l’invité",
   "3bb3bdfb5d4897f5": "Impossible d’ignorer le message de l’invité",
   "a9c009ddc444e832": "Ignorer",
+  "e2b52415c0f28b5d": "Ouvrez l’application web pour regarder cette version. Vous pourrez y cocher ce que vous voyez et l’approuver.",
   "86fcbd3bb27b56e9": [
     "Votre dernière décision n’a pas compté : ",
     ["reason"],
@@ -11572,9 +11573,19 @@
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
   "ea9110feed1fe2c3": "Tableau Factory",
-  "4c0cef8cc8a229d9": ["Répondez avant ", ["time"], ", sinon « ", ["title"], " » s’arrêtera."],
-  "4adbe7d6f1ade387": "Le build attend la réponse et s’arrête si elle tarde trop.",
-  "a0ec2d5a4a081763": ["Répondez avant ", ["time"], ", sinon ce build s’arrêtera."],
+  "a5b99c718d949f88": [
+    "Répondez avant ",
+    ["time"],
+    ". Ensuite, « ",
+    ["title"],
+    " » s’arrêtera s’il attend encore la réponse."
+  ],
+  "c12de0e071dcf317": "Répondez pendant que le builder travaille encore. Ensuite, la question se ferme.",
+  "cbd2cb4971af0921": [
+    "Répondez avant ",
+    ["time"],
+    ". Ensuite, ce build s’arrêtera s’il attend encore la réponse."
+  ],
   "5c8b555bec069929": "Répondre",
   "11cccede51709dd6": "Ce build s’est arrêté avant que la question du builder ait reçu une réponse. Il est trop tard pour répondre ici : un message envoyé maintenant n’atteint pas le build. Ouvrez le tableau Factory pour relancer le build.",
   "053322d31afcd8d2": "Ouverture dans la visionneuse de fichiers...",
@@ -15049,6 +15060,9 @@
   "b7991fc888de06db": "Approuver cette version",
   "e2ee9daefbd375d6": "Le renvoi lance une nouvelle compilation avec votre remarque. Les contrôles sont relancés et vous pourrez examiner le résultat. Le coût est inconnu et sera imputé au budget de cette demande.",
   "3b5ec4aab60b505f": "« Arrêter ici » clôt cette demande. Rien n’est ajouté à votre projet et aucune nouvelle version n’est lancée.",
+  "f33c4008054522fd": "La page s’ouvre sans erreur. Personne n’a encore vérifié le changement.",
+  "d345f081f8d9ea37": ["Évalué par ", ["judge"]],
+  "bc0a4aa52a74d6af": "Évalué par une personne",
   "47ea41f717dc6ac7": "C’était déjà vrai avant cette version : le contrôle ne peut donc pas montrer ce qui a changé. Regardez vous-même cette version avant de décider.",
   "58c1e0df1e2ff479": "C’était déjà vrai avant cette version : le contrôle ne peut donc pas montrer ce qui a changé.",
   "2c7f1b71495914e3": "Comparaison avec la version initiale…",

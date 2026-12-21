@@ -3810,6 +3810,7 @@
   "b3aad2dbbbd74823": "Kunde inte skicka gästmeddelandet",
   "3bb3bdfb5d4897f5": "Kunde inte avfärda gästmeddelandet",
   "a9c009ddc444e832": "Stäng",
+  "e2b52415c0f28b5d": "Öppna webbappen för att titta på bygget. Där kan du bocka av vad du ser och godkänna det.",
   "86fcbd3bb27b56e9": [
     "Ditt senaste beslut räknades inte: ",
     ["reason"],
@@ -11429,9 +11430,19 @@
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
   "ea9110feed1fe2c3": "Factory-tavla",
-  "4c0cef8cc8a229d9": ["Svara senast ", ["time"], ", annars stoppas ”", ["title"], "”."],
-  "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
-  "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
+  "a5b99c718d949f88": [
+    "Svara senast ",
+    ["time"],
+    ". Därefter stoppas ”",
+    ["title"],
+    "” om det fortfarande väntar på svaret."
+  ],
+  "c12de0e071dcf317": "Svara medan byggaren fortfarande arbetar. Därefter stängs frågan.",
+  "cbd2cb4971af0921": [
+    "Svara senast ",
+    ["time"],
+    ". Därefter stoppas bygget om det fortfarande väntar på svaret."
+  ],
   "5c8b555bec069929": "Svara",
   "11cccede51709dd6": "Bygget stoppades innan byggarens fråga hade besvarats. Det är för sent att svara här: ett meddelande som skickas nu når inte bygget. Öppna Factory-tavlan för att starta bygget igen.",
   "053322d31afcd8d2": "Öppnar i filvisaren...",
@@ -14824,6 +14835,9 @@
   "b7991fc888de06db": "Godkänn det här bygget",
   "e2ee9daefbd375d6": "När du skickar tillbaka startar ett nytt bygge med din kommentar. Kontrollerna körs igen och du får granska resultatet. Kostnaden är okänd och belastar budgeten för begäran.",
   "3b5ec4aab60b505f": "”Avsluta här” avslutar den här begäran. Inget läggs till i ditt projekt och inget nytt bygge startas.",
+  "f33c4008054522fd": "Sidan öppnas utan fel. Ingen har kontrollerat ändringen än.",
+  "d345f081f8d9ea37": ["Bedömt av ", ["judge"]],
+  "bc0a4aa52a74d6af": "Bedömt av en person",
   "47ea41f717dc6ac7": "Det här stämde redan före bygget, så kontrollen kan inte visa vad som ändrades. Titta på bygget själv innan du bestämmer dig.",
   "58c1e0df1e2ff479": "Det här stämde redan före bygget, så kontrollen kan inte visa vad som ändrades.",
   "2c7f1b71495914e3": "Jämför med ursprungsversionen…",

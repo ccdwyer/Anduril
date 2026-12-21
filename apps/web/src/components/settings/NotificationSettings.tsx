@@ -1,13 +1,16 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import {
   hasDesktopNotifications,
   hasNotificationSound,
   NOTIFICATION_MODE_LABELS,
+  readNotificationAccess,
+  subscribeNotificationAccess,
   unlockNotificationAudio,
 } from "../../threadNotifications";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -19,21 +22,40 @@ export function NotificationSettings() {
   const m = useMessages();
   const mode = useScopedSettings((settings) => settings.notificationMode);
   const updateSettings = useUpdateScopedSettings();
-  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
-  const [requesting, setRequesting] = useState(false);
+  const access = useSyncExternalStore(subscribeNotificationAccess, readNotificationAccess);
+  // The answer arrives through `access`. A person can also leave the browser's question open.
+  const ask = () => void settlePromise(() => Notification.requestPermission());
 
   return (
     <SettingsRow
       {...searchableSetting("thread-notifications")}
-      description={
-        permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Anduril is open.`
+      description={gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Anduril is open.`}
+      status={
+        hasDesktopNotifications(mode) && access !== "allowed" ? (
+          <>
+            <p role="status" className={access === "desktop" ? "" : "text-warning-foreground"}>
+              {access === "desktop"
+                ? gt`If no notifications appear, check that your computer’s settings allow them for Anduril.`
+                : access === "blocked"
+                  ? gt`Your browser blocks notifications from Anduril, so none are shown. In the browser’s settings for this site, set Notifications to Allow. In most browsers, the icon next to the web address opens them.`
+                  : access === "insecure"
+                    ? gt`Notifications need a secure address that starts with https://. This page’s address doesn’t, so none are shown. Open Anduril at a secure address or in the desktop app.`
+                    : access === "unsupported"
+                      ? gt`This browser can’t show notifications here. Use another browser or the desktop app.`
+                      : gt`Your browser hasn’t allowed notifications from Anduril yet, so none are shown.`}
+            </p>
+            {access === "ask" ? (
+              <Button size="sm" variant="outline" className="mt-2" onClick={ask}>
+                {gt`Allow notifications`}
+              </Button>
+            ) : null}
+          </>
+        ) : null
       }
       control={
         <Select
           value={mode}
-          disabled={requesting}
-          onValueChange={async (value) => {
+          onValueChange={(value) => {
             if (
               value !== "off" &&
               value !== "notifications" &&
@@ -41,32 +63,9 @@ export function NotificationSettings() {
               value !== "notifications-and-sound"
             )
               return;
-            setPermissionMessage(null);
             if (hasNotificationSound(value)) unlockNotificationAudio();
-            if (hasDesktopNotifications(value)) {
-              if (typeof Notification === "undefined" || !window.isSecureContext) {
-                setPermissionMessage(
-                  gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
-                );
-                return;
-              }
-              setRequesting(true);
-              const permission = await settlePromise(() => Notification.requestPermission());
-              setRequesting(false);
-              if (permission._tag === "Failure") {
-                setPermissionMessage(
-                  gt`Notifications are unavailable in this browser. Sound only is still available.`,
-                );
-                return;
-              }
-              if (permission.value !== "granted") {
-                setPermissionMessage(
-                  gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
-                );
-                return;
-              }
-            }
             updateSettings({ notificationMode: value });
+            if (hasDesktopNotifications(value) && access === "ask") ask();
           }}
         >
           <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>

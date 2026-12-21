@@ -4,6 +4,8 @@ import {
   EnvironmentId,
   FactoryExecutionError,
   FactoryRequestId,
+  LOOK_WAITS,
+  lookSentence,
   ProjectId,
   ThreadId,
   type FactoryGitHubObservation,
@@ -44,6 +46,11 @@ const state = vi.hoisted(() => ({
   canRevert: true,
   canSteer: false,
   judged: false,
+  judge: "owner",
+  /** A website build whose sentence only a person can judge. */
+  /** The sentences only a person can judge. */
+  looks: [] as string[],
+  release: false,
   projectChecks: [] as Array<import("@t3tools/contracts").ProjectCheck>,
   retryCheck: vi.fn(),
   rerun: vi.fn(),
@@ -221,36 +228,46 @@ vi.mock(import("../../state/query"), async (original) => ({
       const data = {
         acceptance: {
           ...scope,
-          accepted: state.previousReport !== "fail" && state.status === "verified",
-          blockingReasons: [],
+          accepted:
+            state.previousReport !== "fail" &&
+            (state.status === "verified" ||
+              (state.looks.length > 0 && state.judged && !state.unreadProof)),
+          blockingReasons:
+            state.looks.length > 0 && state.status === "project_checks_passed" && !state.judged
+              ? [LOOK_WAITS]
+              : [],
         },
         accounting: {
-          total: 1,
-          passed: state.previousReport === "fail" ? 0 : 1,
+          total: state.looks.length || 1,
+          passed: state.previousReport === "fail" ? 0 : state.looks.length || 1,
           failed: state.previousReport === "fail" ? 1 : 0,
           blocked: 0,
           excepted: 0,
-          executed: 1,
+          executed: state.looks.length || 1,
         },
-        criteria: [{ ...scope, criterionId: "checkout", title: "Checkout", platform: "web" }],
+        criteria: (state.looks.length ? state.looks : ["checkout"]).map((id) => ({
+          ...scope,
+          criterionId: id,
+          title: "Checkout",
+          platform: "web",
+          expectationText: state.looks.length ? lookSentence + id : "Checkout is visible",
+        })),
         verdicts: state.unreadProof
           ? []
-          : [
-              {
-                ...scope,
-                criterionId: "checkout",
-                attemptId: state.previousReport ? "previous" : "attempt",
-                headRevision: "abc",
-                buildId: "build",
-                verdict: state.previousReport ?? "pass",
-                executed: true,
-                valid: true,
-                invalidatedAtMs: null,
-                artifactIds: ["capture"],
-                pluginName: "web",
-                pluginVersion: "1",
-              },
-            ],
+          : (state.looks.length ? state.looks : ["checkout"]).map((id) => ({
+              ...scope,
+              criterionId: id,
+              attemptId: state.previousReport ? "previous" : "attempt",
+              headRevision: "abc",
+              buildId: "build",
+              verdict: state.previousReport ?? "pass",
+              executed: true,
+              valid: true,
+              invalidatedAtMs: null,
+              artifactIds: ["capture"],
+              pluginName: "web",
+              pluginVersion: "1",
+            })),
       };
       return {
         data,
@@ -361,16 +378,24 @@ vi.mock(import("../../state/query"), async (original) => ({
                   projectJudgment:
                     state.status === "project_checks_passed"
                       ? {
-                          commands: [
-                            {
-                              command: "npm run check",
-                              status: "passed",
-                              changed: [],
-                              changedCount: 0,
-                            },
-                          ],
-                          criteria: [{ id: "help", title: "Help", expectation: "Display usage" }],
-                          ...(state.judged ? { confirmed: { actor: "owner", atMs: 123 } } : {}),
+                          commands: state.looks.length
+                            ? []
+                            : [
+                                {
+                                  command: "npm run check",
+                                  status: "passed",
+                                  changed: [],
+                                  changedCount: 0,
+                                },
+                              ],
+                          criteria: state.looks.length
+                            ? state.looks.map((id) => ({
+                                id,
+                                title: "Checkout",
+                                expectation: lookSentence + id,
+                              }))
+                            : [{ id: "help", title: "Help", expectation: "Display usage" }],
+                          ...(state.judged ? { confirmed: { actor: state.judge, atMs: 123 } } : {}),
                         }
                       : undefined,
                   checkoutFolder: "Storefront",
@@ -451,8 +476,12 @@ vi.mock(import("../../state/query"), async (original) => ({
                         ? []
                         : [
                             {
-                              decisionId: "gate:run:approve_pr:decision-7",
-                              stepId: "step:approve_pr",
+                              ...(state.release
+                                ? { decisionId: "gate:run:review:release", stepId: "step:review" }
+                                : {
+                                    decisionId: "gate:run:approve_pr:decision-7",
+                                    stepId: "step:approve_pr",
+                                  }),
                               requiredRole: "gate_approver",
                               requestId: "root",
                               project: "alpha",
@@ -514,6 +543,9 @@ describe("Candidate review from chat", () => {
     vi.clearAllMocks();
     state.access = "ready";
     state.judged = false;
+    state.judge = "owner";
+    state.looks = [];
+    state.release = false;
     state.projectChecks = [];
     state.savedRevert = null;
     state.status = "verified";
@@ -864,6 +896,117 @@ describe("Candidate review from chat", () => {
       }
     },
   );
+  it("adds a website a person judges only with their tick, and names them", async () => {
+    reset();
+    state.repo = "";
+    state.status = "project_checks_passed";
+    state.looks = ["The button is green"];
+    state.judge = "owner-123";
+    state.ownerName = "Ada";
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    const add = review.getByRole("button", { name: "Add to my project" });
+    await expect
+      .element(
+        review
+          .getByText("The page opens without errors. Nobody has checked the change yet.")
+          .first(),
+      )
+      .toBeVisible();
+    expect(add.query()).toBeNull();
+    state.judged = true;
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(add).toBeEnabled();
+    expect(review.element().textContent).toContain("Judged by Ada");
+    expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+    // The tick never stands in for the page check's own proof.
+    state.unreadProof = true;
+    await screen.rerender(slot);
+    expect(add.query()).toBeNull();
+  });
+  it.each([true, false])(
+    "offers Approve only once every sentence of this build is ticked (release %s)",
+    async (release) => {
+      reset();
+      state.repo = "";
+      state.approved = false;
+      state.noteOptional = true;
+      state.release = release;
+      state.chat = false;
+      state.status = "project_checks_passed";
+      state.looks = ["The button is green", "The menu closes"];
+      state.ownerName = "Ada";
+      state.ownerRoles = ["owner"];
+      state.actorId = "owner-123";
+      state.decide.mockResolvedValue(AsyncResult.success({}));
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const review = screen.getByTestId("candidate-review");
+      const place = screen.getByTestId("build-decision");
+      const approve = place.getByRole("button", { name: "Approve this build" });
+      const first = place.getByRole("checkbox", { name: "The button is green" });
+      const second = place.getByRole("checkbox", { name: "The menu closes" });
+      await expect.element(first).not.toBeChecked();
+      expect(approve.query()).toBeNull();
+      expect(review.element().textContent).toContain(
+        "Look at this build and tick what you see. Then you can approve it.",
+      );
+      // The person's own list would ask for the same thing twice.
+      expect(review.getByRole("button", { name: "Works" }).query()).toBeNull();
+      await expect.element(review.getByText("Try this build")).toBeVisible();
+      await expect
+        .element(review.getByRole("button", { name: "Publish preview" }))
+        .toHaveAccessibleDescription("Opens only on the server computer, for 24 hours.");
+      await userEvent.click(first);
+      expect(approve.query()).toBeNull();
+      await userEvent.click(second);
+      await expect.element(approve).toBeVisible();
+      await userEvent.click(second);
+      expect(approve.query()).toBeNull();
+      await userEvent.click(second);
+      expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+      await userEvent.click(approve);
+      expect(state.decide).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          action: "approve",
+          projectJudgment: { candidateId: "candidate", criterionIds: state.looks },
+        }),
+      );
+      state.approved = true;
+      state.judged = true;
+      state.judge = "owner-123";
+      await screen.rerender(reviewSlot("checking"));
+      await expect.element(place.getByText(/Judged by Ada ·/)).toBeVisible();
+      expect(place.getByRole("checkbox").query()).toBeNull();
+    },
+  );
+  it.each([
+    ["cannot approve", { canMerge: false }],
+    ["looks at a page whose proof is missing", { unreadProof: true }],
+    ["looks at a build with changed check settings", { reverify: "settings_changed" as const }],
+    ["looks at a page that failed", { status: "failed", previousReport: "fail" }],
+  ])("offers no tick and no approval to somebody who %s", async (who, change) => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.status = "project_checks_passed";
+    state.looks = ["The button is green"];
+    Object.assign(state, change);
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    await expect.element(review).toBeVisible();
+    expect(review.getByRole("checkbox").query()).toBeNull();
+    expect(review.getByRole("button", { name: "Approve this build" }).query()).toBeNull();
+    if (who === "cannot approve")
+      expect(review.element().textContent).toContain(
+        "Somebody who can approve has to open this build and tick what they see.",
+      );
+    expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+  });
   it("offers to add a verified approved local build to the project", async () => {
     reset();
     state.repo = "";

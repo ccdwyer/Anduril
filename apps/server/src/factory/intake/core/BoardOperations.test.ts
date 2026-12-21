@@ -8,6 +8,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   IntakeOutboxId,
+  lookSentence,
   ProjectId,
   SteeringAuthorId,
   WorkItemId,
@@ -192,6 +193,20 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.notStrictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
     yield* sql`DELETE FROM factory_distributed_jobs`;
     yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
+    yield* runFactoryEvidenceMigrations();
+    yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,
+      title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES('c-1','root',0,'web','Button',${lookSentence + "The button is green"},${"a".repeat(64)},'["build"]',1)`;
+    assert.isUndefined((yield* board)[0]?.personLook);
+    yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+    assert.deepEqual((yield* board)[0]?.personLook, {});
+    yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:run:review:release','id','alice',1,'["crit:other"]')`;
+    assert.deepEqual((yield* board)[0]?.personLook, {}, "A tick for other sentences named a judge");
+    yield* sql`UPDATE factory_project_judgments SET criteria='["c-1"]'`;
+    assert.deepEqual((yield* board)[0]?.personLook, { judgedBy: "alice" });
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* sql`DELETE FROM factory_evidence_criteria`;
+    yield* sql`DELETE FROM factory_project_judgments`;
     yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)
       VALUES ('bob','subject-bob','Bob',1)`;
     yield* sql`INSERT INTO factory_project_memberships(project_id,actor_id,role,updated_at_ms)
@@ -1471,10 +1486,16 @@ it.effect("shows the builder's open question and when its turn runs out of time"
     );
     const asked = { threadId: "builder", askedAtMs: Date.parse("2096-10-02T07:07:00.000Z") };
     const answerByMs = asked.askedAtMs + ANSWER_LIMIT_MS;
+    const remindAtMs = answerByMs - 10 * 60_000;
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs, remindAtMs });
+    const setMode = (mode: string) => sql`INSERT INTO factory_steering_control_changes
+      (mode,previous_mode,set_by,role,reason,set_at) VALUES (${mode},'open','owner','owner','test','now')`;
+    yield* setMode("freeze");
     assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    yield* setMode("open");
     // Older than this server process: a restart ended the working limit, not the answer limit.
     yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1`;
-    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs, remindAtMs });
     // A question the builder works past ends with the turn, so a continued turn promises no time.
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET payload_json=
       '{"responseCapability":{"type":"message"},"nativeRequestRef":{"nativeId":"async:q"}}' WHERE kind='user_input'`;

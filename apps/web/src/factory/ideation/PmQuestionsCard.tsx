@@ -11,10 +11,13 @@ import {
   type WebCheckStep,
   decodeVisibleAnswer,
   encodeVisibleAnswer,
+  lookDraft,
+  lookTextLimit,
   visibleCriterion,
   withoutOuterQuotes,
   projectCriterionQuestion,
 } from "@t3tools/contracts";
+import { briefSuggestsLook } from "@t3tools/shared/factoryLookSuggestion";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -67,7 +70,7 @@ export const isDisplayOnly = (criterion: {
 /** A saved guided answer as the PM saw it: an encoded button action reads as its check. */
 export function visibleAnswerText(answer: string) {
   const check: FactoryVisibleCheck | null = webCheckDraft(answer) ?? decodeVisibleAnswer(answer);
-  return check?.sequence || check?.action
+  return check?.sequence || check?.action || check?.look
     ? (visibleCriterion(check).expectedObservations[0] ?? answer)
     : answer;
 }
@@ -309,7 +312,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     update: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>,
   ) => (props.answerDrafts ? props.answerDrafts.onChange(update(drafts)) : setLocalDrafts(update));
   const [overrideDrafts, setOverrideDrafts] = useState(() => new Map<string, string>());
-  const [shapeChoice, setShapeChoice] = useState<"display" | "action" | null>(null);
+  const [shapeChoice, setShapeChoice] = useState<"display" | "action" | "look" | null>(null);
+  // Exact words and a sentence for a person mean different things, so neither is carried into the other.
+  const [setAside, setSetAside] = useState("");
 
   const setOverrideDraft = (key: string, text: string | null) => {
     setOverrideDrafts((prev) => {
@@ -334,20 +339,45 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
   const removal =
     guidedPlatform === "web" && briefSuggestsRemoval(guidedQuestion?.whyItMatters ?? "");
-  // Unsure means both shapes are offered; a mobile action brief waits for the PM's explicit choice.
+  const looks = guidedPlatform === "web" && !manual;
+  const suggested =
+    looks && !namesAction && !removal
+      ? briefSuggestsLook(guidedQuestion?.whyItMatters ?? "")
+      : null;
+  const look = lookDraft(raw);
+  // Unsure means every shape is offered; a mobile action brief waits for the PM's explicit choice.
   const shape =
     manual || !guidedPlatform
       ? "display"
       : guidedPlatform === "web"
         ? (shapeChoice ??
-          (webCheckDraft(raw) || savedAction(raw) || namesAction || removal ? "action" : "display"))
+          (look !== null || (suggested && !raw)
+            ? "look"
+            : webCheckDraft(raw) || savedAction(raw) || namesAction || removal
+              ? "action"
+              : "display"))
         : (shapeChoice ?? (namesAction ? null : "display"));
   const { actionText, sequence, actionAnswer } = actionFields(raw, removal);
   const writeAction = (text: string, next = sequence) =>
     props.guidedAnswer?.onChange(actionAnswer(text.replace(/[\r\n]+/g, " "), next));
-  const chooseShape = (next: "display" | "action") => {
+  const writeLook = (text: string) =>
+    props.guidedAnswer?.onChange(
+      text ? encodeVisibleAnswer({ text: text.replace(/[\r\n]+/g, " "), look: true }) : "",
+    );
+  const chooseShape = (next: "display" | "action" | "look") => {
     setShapeChoice(next);
     if (next === shape) return;
+    if (next === "look" || shape === "look") {
+      setSetAside(raw);
+      const words = actionFields(setAside, removal);
+      return props.guidedAnswer?.onChange(
+        next === "look"
+          ? setAside
+          : next === "action"
+            ? words.actionAnswer(words.actionText, words.sequence)
+            : words.actionText,
+      );
+    }
     if (next === "display") props.guidedAnswer?.onChange(shape === "action" ? actionText : raw);
     else writeAction(raw);
   };
@@ -356,6 +386,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
   const effectiveAnswer = (q: IdeationQuestionView): string => {
     if (shape === "action" && q === guidedQuestion) return actionText;
+    if (shape === "look" && q === guidedQuestion) return look ?? "";
     if (singlePrompt && props.guidedAnswer) return props.guidedAnswer.value;
     if (Object.hasOwn(drafts, q.questionId)) return drafts[q.questionId] ?? "";
     return props.requireExplicitAnswers ? "" : recommendedOf(q);
@@ -368,6 +399,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
   const setAnswer = (questionId: string, value: string) => {
     if (shape === "action" && questionId === guidedQuestion?.questionId) return writeAction(value);
+    if (shape === "look" && questionId === guidedQuestion?.questionId) return writeLook(value);
     if (singlePrompt && props.guidedAnswer) return props.guidedAnswer.onChange(value);
     setDrafts((prev) => ({ ...prev, [questionId]: value }));
   };
@@ -390,7 +422,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
       const answer =
         shape === "action" && q === guidedQuestion
           ? actionAnswer(actionText.trim(), sequence, true)
-          : effectiveAnswer(q).trim();
+          : shape === "look" && q === guidedQuestion
+            ? encodeVisibleAnswer({ text: (look ?? "").trim(), look: true })
+            : effectiveAnswer(q).trim();
       return {
         questionId: q.questionId,
         answerText: props.guided ? withoutOuterQuotes(answer) : answer,
@@ -517,14 +551,16 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                 ? gt`What result should a person look for in this build?`
                 : shape === "action" && q === guidedQuestion
                   ? gt`What text should we look for after the last step?`
-                  : platform &&
-                      [
-                        `Which exact words should appear on the ${platform} start screen?`,
-                        // Stored by servers from before quotes were accepted.
-                        `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
-                      ].includes(q.text)
-                    ? gt`Which exact words should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen?`
-                    : q.text;
+                  : shape === "look" && q === guidedQuestion
+                    ? gt`What should a person see when this is done?`
+                    : platform &&
+                        [
+                          `Which exact words should appear on the ${platform} start screen?`,
+                          // Stored by servers from before quotes were accepted.
+                          `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
+                        ].includes(q.text)
+                      ? gt`Which exact words should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen?`
+                      : q.text;
             const rec = recommendedOf(q);
             const isOpen = q.status === "open";
             const answer = isOpen ? effectiveAnswer(q) : (q.answerText ?? "");
@@ -605,6 +641,29 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                       />
                       {gt`After a button click`}
                     </label>
+                    {looks && (
+                      <label className="flex items-center gap-1">
+                        <input
+                          type="radio"
+                          disabled={busy || multiple}
+                          checked={shape === "look"}
+                          onChange={() => chooseShape("look")}
+                        />
+                        {gt`I’ll look at it myself`}
+                      </label>
+                    )}
+                    {shape === "look" && (
+                      <p className="basis-full text-muted-foreground">
+                        {shapeChoice === null && suggested && (
+                          <>
+                            {suggested === "phone"
+                              ? gt`Suggested because this is about how it looks on a phone.`
+                              : gt`Suggested because this is about how it looks.`}{" "}
+                          </>
+                        )}
+                        {gt`Factory only checks that the page opens without errors. Somebody who can approve has to open the build and tick your sentence first.`}
+                      </p>
+                    )}
                     {guidedPlatform !== "web" && (
                       <p className="basis-full text-muted-foreground">
                         {gt`Factory can check a button action only on web. Use the full spec, or describe a visible text change.`}
@@ -686,14 +745,25 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                         data-testid={`question-input-${q.questionId}`}
                         value={answer}
                         disabled={busy}
-                        placeholder={shape === "action" ? gt`Exact text` : gt`Write your answer…`}
+                        placeholder={
+                          shape === "action"
+                            ? gt`Exact text`
+                            : shape === "look"
+                              ? gt`For example: The order button is green`
+                              : gt`Write your answer…`
+                        }
+                        maxLength={shape === "look" ? lookTextLimit : undefined}
                         onChange={(event) => setAnswer(q.questionId, event.target.value)}
                       />
                       {props.guided && !criterion && (
                         <p
                           role={invalid ? "alert" : undefined}
                           className={invalid ? "text-destructive" : "text-muted-foreground"}
-                        >{gt`One line, up to 256 characters. Quotes around it are fine. Double quotes or backslashes inside it are not.`}</p>
+                        >
+                          {shape === "look"
+                            ? gt`One sentence, up to 256 characters.`
+                            : gt`One line, up to 256 characters. Quotes around it are fine. Double quotes or backslashes inside it are not.`}
+                        </p>
                       )}
                     </>
                   )
@@ -823,7 +893,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   type="button"
                   size="compact"
                   variant="outline"
-                  disabled={busy || extra.length >= 31}
+                  disabled={busy || extra.length >= 31 || shape === "look"}
                   onClick={() =>
                     setExtra([...extra, { id: String(extra.length + 2), text: "", dependsOn: [] }])
                   }
@@ -842,6 +912,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   </Button>
                 )}
               </div>
+              {(shape === "look" || (multiple && looks)) && (
+                <p className="text-muted-foreground">{gt`A change you look at yourself has to be its own request for now.`}</p>
+              )}
               {multiple && (
                 <fieldset className="space-y-2 rounded-md border p-2" disabled={busy}>
                   <legend>{gt`Whole feature`}</legend>
@@ -926,7 +999,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               </Button>
             )}
           </div>
-          {!manual && !multiple && criterion && shape !== "action" && (
+          {!manual && !multiple && criterion && shape === "display" && (
             <DisplayOnlyScope testId="guided-criterion-scope" />
           )}
         </div>

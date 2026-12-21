@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -289,6 +290,7 @@ const alertTitle: Record<OperatorAlertKind, string> = {
   turn_runaway: "Turn hit its runaway limit",
   lesson_flagged: "Builder lesson flagged",
   question_asked: "The agent asked a question",
+  question_reminder: "Little time left to answer",
   check_paused: "A check couldn’t run",
 };
 
@@ -300,14 +302,21 @@ const utcTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   minute: "2-digit",
 });
-// Nobody knows the reader's time zone here. The question and the check's output may hold code or
-// secrets, so the message only says what to do and until when.
+const utcText = (atMs: number) => `${utcTime.format(atMs)} UTC`;
+/** Slack shows each reader their own local time. The text after | is for apps that can't. */
+const slackTime = (atMs: number) =>
+  `<!date^${Math.floor(atMs / 1000)}^{time} {date_short_pretty}|${utcText(atMs)}>`;
+// Some builders work on while their question is open, so nothing here says that the build waits.
+const answerText = (time: string | null) =>
+  time === null
+    ? "Answer while the builder is still working. After that the question closes."
+    : `Answer by ${time}. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.`;
+// The question and the check's output may hold code or secrets, so the message only says what to
+// do and until when.
 const waitText: Record<PersonWaitKind, (time: string | null) => string> = {
-  question_asked: (time) =>
-    time === null
-      ? "The build waits for the answer and stops if it takes too long."
-      : `Answer by ${time} UTC or the build stops.`,
-  check_paused: (time) => `Run the check again by ${time} UTC or the build ends.`,
+  question_asked: answerText,
+  question_reminder: answerText,
+  check_paused: (time) => `Run the check again by ${time} or the build ends.`,
 };
 
 /** Titles can come from anyone who can open an issue. One line, empty when nothing in it shows. */
@@ -354,9 +363,12 @@ const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
     kind: row.kind,
     subject: wait ? plainTitle(title ?? "") || wait.requestId : row.subject,
     reason: wait
-      ? waitText[wait.kind](wait.dueAtMs === null ? null : utcTime.format(wait.dueAtMs))
+      ? waitText[wait.kind](wait.dueAtMs === null ? null : utcText(wait.dueAtMs))
       : row.reason,
-    ...(wait?.dueAtMs != null && { dueAtMs: wait.dueAtMs }),
+    ...(wait?.dueAtMs != null && {
+      dueAtMs: wait.dueAtMs,
+      dueAt: DateTime.formatIso(DateTime.makeUnsafe(wait.dueAtMs)),
+    }),
     requestId: row.request_id,
     repeated: row.repeated === 1,
     link: `${app ?? ""}/workflows?${search}`,
@@ -423,7 +435,8 @@ function slackBody(
     return { text: line(heading, project, subject, alert.reason), ...options };
   }
   // A title can hold an address or an @name, which Slack makes clickable in `text`. It shows
-  // plain_text as typed, so the title is only there. `text` is the preview in a notification.
+  // plain_text as typed, so the title is only there. `text` is the preview in a notification. Slack
+  // turns a date into local time only in mrkdwn.
   return {
     text: line(heading, project, alert.reason),
     ...options,
@@ -433,7 +446,15 @@ function slackBody(
         text: {
           type: "plain_text",
           emoji: false,
-          text: [heading, inert(`${alert.subject} · ${project}`), alert.reason].join("\n"),
+          text: [heading, inert(`${alert.subject} · ${project}`)].join("\n"),
+        },
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          verbatim: true,
+          text: waitText[alert.kind](alert.dueAtMs === undefined ? null : slackTime(alert.dueAtMs)),
         },
       },
       {

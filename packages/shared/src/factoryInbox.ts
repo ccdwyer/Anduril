@@ -1,5 +1,6 @@
 import {
   FactoryNeedsYou,
+  LOOK_WAITS,
   type DecisionRecordView,
   type FactoryEvidenceGetRunReportResult,
   type VerdictRecord,
@@ -148,6 +149,14 @@ export function checkReportedProof(
     ),
   };
   return { ...report, verdicts, accounting };
+}
+
+/** The report as its page check left it, once a person's look is all that is still missing. */
+export function pageCheckReport(report: FactoryEvidenceGetRunReportResult) {
+  const { blockingReasons } = report.acceptance;
+  return blockingReasons.length === 1 && blockingReasons[0] === LOOK_WAITS
+    ? { ...report, acceptance: { ...report.acceptance, accepted: true, blockingReasons: [] } }
+    : report;
 }
 
 /** One run's report can still hold the results of an earlier attempt after a new build is committed. */
@@ -557,6 +566,21 @@ export const checkApprovalWaitsText = (gt: Translate) =>
 export const earlierChecksPassedText = (gt: Translate) =>
   gt`The build’s own checks passed. A later check has not run yet.`;
 
+/**
+ * A website build whose page opens while a person judges the change. It never reads as verified.
+ * `judgedBy` is an account id, named the way the caller names other people.
+ */
+export function personLookText(
+  { judgedBy }: NonNullable<FactoryWorkItemOperation["personLook"]>,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  if (!judgedBy) return gt`The page opens without errors. Nobody has checked the change yet.`;
+  const judge = name?.(judgedBy);
+  // An unresolved account id is not a name.
+  return judge && judge !== judgedBy ? gt`Judged by ${{ judge }}` : gt`Judged by a person`;
+}
+
 /** No approval of a run can be given while a check of that run has not run. */
 export const approvalWaitsForCheck = (
   waiting: boolean,
@@ -777,7 +801,7 @@ export function runProgress(
     case "completed":
       return ticket.operation?.releaseAction === "approve" &&
         ticket.operation.head &&
-        ticket.operation.verification === "verified" &&
+        (ticket.operation.verification === "verified" || ticket.operation.personLook?.judgedBy) &&
         ticket.operation.prNumber == null
         ? ticket.operation.deliveryTarget === "local"
           ? gt`Approved · not yet added to your project`
@@ -815,7 +839,8 @@ export const answerText = (gt: Translate) =>
   gt({ context: "verb, opens the builder's question to answer it" })`Answer`;
 
 /**
- * Working time stops while the question is open, but the wait for an answer has its own limit.
+ * Working time stops while the builder waits, but the wait for an answer has its own limit. Some
+ * builders work on while their question is open, so the text doesn't say that the build waits.
  * Null for people who may not answer; they get no Answer button either.
  * `ahead` names the asking build where the reader looks at a request that waits for it.
  */
@@ -830,10 +855,10 @@ export function answerDeadlineText(
   if (ahead !== undefined)
     return question.answerByMs === undefined
       ? null
-      : gt`Answer by ${{ time: formatTime(question.answerByMs) }} or “${{ title: ahead }}” stops.`;
+      : gt`Answer by ${{ time: formatTime(question.answerByMs) }}. After that, “${{ title: ahead }}” stops if it still waits for the answer.`;
   if (question.answerByMs === undefined)
-    return gt`The build waits for the answer and stops if it takes too long.`;
-  return gt`Answer by ${{ time: formatTime(question.answerByMs) }} or this build stops.`;
+    return gt`Answer while the builder is still working. After that the question closes.`;
+  return gt`Answer by ${{ time: formatTime(question.answerByMs) }}. After that, this build stops if it still waits for the answer.`;
 }
 
 export const questionLapsedText = (gt: Translate) =>

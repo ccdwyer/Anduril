@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import { type ProjectId, QUESTION_REMINDER_MIN_LEFT_MS } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -6,7 +6,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { MAX_CHECK_RERUNS, openCheck } from "../distributed/PausedChecks.ts";
 import { readOpenQuestions } from "../inbox/OpenQuestions.ts";
 
-export type PersonWaitKind = "question_asked" | "check_paused";
+export type PersonWaitKind = "question_asked" | "question_reminder" | "check_paused";
 
 /** A build that goes on only after a person acts. */
 export interface PersonWait {
@@ -17,10 +17,12 @@ export interface PersonWait {
   readonly requestId: string;
   readonly runId: string | null;
   readonly dueAtMs: number | null;
+  /** On a reminder: only destinations that were told of the question by then get it. */
+  readonly toldByMs?: number;
 }
 
 export const isPersonWait = (kind: string): kind is PersonWaitKind =>
-  kind === "question_asked" || kind === "check_paused";
+  kind === "question_asked" || kind === "question_reminder" || kind === "check_paused";
 
 const serverStartedAtMs = Math.floor(performance.timeOrigin);
 
@@ -33,14 +35,21 @@ export const readPersonWaits = Effect.fn("PersonWaits.read")(function* (
   const now = yield* Clock.currentTimeMillis;
   for (const question of yield* readOpenQuestions(sql, serverStartedAtMs, [projectId])) {
     if (question.answerByMs !== null && question.answerByMs <= now) continue;
-    waits.push({
+    const wait = {
       projectId: question.projectId,
-      kind: "question_asked",
       key: question.questionId,
       requestId: question.requestId,
       runId: null,
       dueAtMs: question.answerByMs,
-    });
+    };
+    waits.push({ ...wait, kind: "question_asked" });
+    if (
+      question.remindAtMs !== null &&
+      question.answerByMs !== null &&
+      question.remindAtMs <= now &&
+      now <= question.answerByMs - QUESTION_REMINDER_MIN_LEFT_MS
+    )
+      waits.push({ ...wait, kind: "question_reminder", toldByMs: question.remindAtMs });
   }
   const installed = yield* sql`SELECT 1 FROM sqlite_schema
     WHERE type='table' AND name='factory_paused_checks'`;
