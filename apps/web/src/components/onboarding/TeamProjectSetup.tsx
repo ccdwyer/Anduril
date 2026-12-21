@@ -46,7 +46,7 @@ function ProjectSteps({
         <ToolCheck
           state={state}
           onTurnOn={() => {
-            choosing.current = checks?.restarts === true;
+            choosing.current = true;
           }}
         />
         {(state.restarting || (!state.busy && !state.info?.tools?.git)) && (

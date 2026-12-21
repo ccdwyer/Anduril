@@ -1093,7 +1093,10 @@ it("follows the server's own restart and opens the folder list once", async () =
   state.checkComputer
     .mockReset()
     .mockResolvedValueOnce({ tools, webChecks })
-    .mockResolvedValueOnce({ tools, webChecks: { ...webChecks, saved: true, restarting: true } })
+    .mockResolvedValueOnce({
+      tools,
+      webChecks: { ...webChecks, saved: true, restarting: true, restartPending: true },
+    })
     .mockResolvedValue({ error: "unavailable" });
   const setupCard = () =>
     render(
@@ -1135,6 +1138,56 @@ it("follows the server's own restart and opens the folder list once", async () =
   state.threads = [];
 });
 
+it("asks for a restart by hand when the saved choice changed another way", async () => {
+  setup([], {}, permissions);
+  const webChecks = { enabled: false, building: false, managed: false, saved: true };
+  state.checkComputer.mockReset().mockResolvedValue({
+    tools: { git: "2.54.0" },
+    webChecks: { ...webChecks, restarting: true, restarts: true, restartPending: false },
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <TeamProjectSetup environmentId={primaryId} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText(/Stop the server and start it again/)).toBeVisible();
+  expect(pageText()).not.toContain("by itself");
+});
+
+it("turns on web checks alone without going on to a folder", async () => {
+  setup([], {}, permissions);
+  const tools = { git: "2.54.0" };
+  const webChecks = {
+    enabled: false,
+    building: true,
+    managed: false,
+    saved: false,
+    restarting: false,
+    restarts: true,
+  };
+  state.checkComputer
+    .mockReset()
+    .mockResolvedValueOnce({ tools, webChecks })
+    .mockResolvedValueOnce({
+      tools,
+      webChecks: { ...webChecks, saved: true, restarting: true, restartPending: true },
+    })
+    .mockResolvedValue({ tools, webChecks: { ...webChecks, enabled: true, saved: true } });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <TeamProjectSetup environmentId={primaryId} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Turn on web checks")).toBeVisible();
+  using _timers = fakeTimers();
+  await click("Turn on web checks");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(pageText()).toContain("Turn off web checks");
+  expect(useCommandPaletteStore.getState().open).toBe(false);
+});
+
 it("says that building could not be turned on and does not go on to the folder", async () => {
   setup([], {}, permissions);
   const tools = { git: "2.54.0" };
@@ -1149,7 +1202,10 @@ it("says that building could not be turned on and does not go on to the folder",
   state.checkComputer
     .mockReset()
     .mockResolvedValueOnce({ tools, webChecks })
-    .mockResolvedValueOnce({ tools, webChecks: { ...webChecks, saved: true, restarting: true } })
+    .mockResolvedValueOnce({
+      tools,
+      webChecks: { ...webChecks, saved: true, restarting: true, restartPending: true },
+    })
     .mockResolvedValue({ tools, webChecks: { ...webChecks, failed: true } });
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>

@@ -494,6 +494,7 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
     const plain = {
       managed: true,
       started: undefined,
+      service: { T3CODE_SERVICE_WEB_CHECKS: undefined, T3CODE_SERVICE_BUILDING: undefined },
       building: false,
       canTurnOff: false,
       failed: false,
@@ -531,7 +532,16 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
       restart: Effect.flatMap(terminal.read, (value) => Effect.sync(() => (found = value))),
     });
     yield* restarting.replied;
+    expect(found).toBeUndefined();
+    yield* fs.makeDirectory(config.baseDir + "/restart");
+    expect(yield* Effect.flip(restarting.save("web"))).toBe("restart-folder");
+    yield* fs.remove(config.baseDir + "/restart");
+    expect(yield* restarting.read).toBe("building");
+    // A change from somewhere else brings no restart.
+    yield* terminal.save(undefined);
+    expect(restarting.restartPending()).toBe(false);
     yield* restarting.save("web");
+    expect(restarting.restartPending()).toBe(true);
     expect(found).toBeUndefined();
     yield* restarting.replied;
     expect(found).toBe("web");
@@ -547,23 +557,34 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
       withStopped: (operation) => operation,
       restart: Effect.sync(() => (++restarts === 1 ? ("skipped" as const) : ("queued" as const))),
     });
-    const setup = (started: ChecksChoice) =>
-      webChecksSetup(config, { ...plain, started }).pipe(
-        Effect.provideService(BootService.BootService, service),
-      );
+    const setup = (started: ChecksChoice, web?: string, building?: string) =>
+      webChecksSetup(config, {
+        ...plain,
+        started,
+        service: { T3CODE_SERVICE_WEB_CHECKS: web, T3CODE_SERVICE_BUILDING: building },
+      }).pipe(Effect.provideService(BootService.BootService, service));
     const off = yield* setup(undefined);
     expect(yield* Effect.flip(off.save("web"))).toBe("unavailable");
     expect(yield* fs.readFileString(serviceFile)).toBe(before);
+    expect(off.restartPending()).toBe(false);
     yield* off.save("web");
+    expect(off.restartPending()).toBe(true);
     expect(yield* off.read).toBe("web");
     expect(yield* Effect.flip(off.save("web"))).toBe("unavailable");
-    const on = yield* setup("web");
+    const on = yield* setup("web", "true", "true");
     yield* on.save("building");
     expect(yield* on.read).toBe("building");
     expect(yield* fs.readFileString(serviceFile)).toBe(before + "T3CODE_SERVICE_BUILDING=true\n");
     expect(yield* terminal.read).toBe("building");
     expect(restarts).toBe(3);
-    yield* (yield* setup("building")).save(undefined);
+    // Another change to either entry since this start wins over the button.
+    expect(yield* Effect.flip((yield* setup(undefined)).save(undefined))).toBe("unavailable");
+    expect(yield* Effect.flip((yield* setup("web", "true", "true")).save(undefined))).toBe(
+      "unavailable",
+    );
+    expect(yield* fs.readFileString(serviceFile)).toBe(before + "T3CODE_SERVICE_BUILDING=true\n");
+    expect(restarts).toBe(3);
+    yield* (yield* setup("building", undefined, "true")).save(undefined);
     expect(yield* fs.readFileString(serviceFile)).toBe(before);
     expect(restarts).toBe(4);
 

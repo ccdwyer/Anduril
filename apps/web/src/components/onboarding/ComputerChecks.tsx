@@ -26,7 +26,7 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
   const active = useRef<AbortController | null>(null);
   const checks = info?.webChecks;
   const restarting = !!checks && (checks.restarting ?? checks.saved !== checks.enabled);
-  const automatic = checks?.restarts === true;
+  const automatic = checks?.restartPending === true;
   const run = async (command: ComputerSetupCommand) => {
     if (active.current) return;
     const controller = new AbortController();
@@ -54,7 +54,7 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
     if (reply.tools) {
       setInfo(reply);
       if (reply.tools.git) setInstaller(undefined);
-    }
+    } else if (reply.webChecks) setInfo((current) => ({ ...current, ...reply }));
   };
   const check = () => run(projectId ? { action: "check", projectId } : { action: "check" });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Probe this computer on opening and discard its results on a change of project.
@@ -208,6 +208,7 @@ function WebChecksSwitch({
     (thread) => thread.environmentId === state.environmentId && thread.source.activeRunId !== null,
   ).length;
   const project = state.projectId ? { projectId: state.projectId } : {};
+  const choosesFolder = !checks.building && !!onTurnOn && checks.restarts === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Offer troubleshooting if the server stays offline.
   useEffect(() => {
     if (!state.restarting) return;
@@ -222,10 +223,12 @@ function WebChecksSwitch({
         </p>
         <p>
           {checks.managed
-            ? gt`Restart requested. The service will reconnect automatically.`
+            ? checks.restartPending === false
+              ? gt`Saved. Restart the background service to apply the change. Leave this page open.`
+              : gt`Restart requested. The service will reconnect automatically.`
             : checks.desktop
               ? gt`Saved. Quit and reopen the desktop app to apply the change.`
-              : checks.restarts
+              : checks.restartPending
                 ? gt`Saved. The server is restarting by itself. Leave this page open.`
                 : gt`Saved. Stop the server and start it again the way you did before. Leave this page open.`}
         </p>
@@ -282,7 +285,7 @@ function WebChecksSwitch({
         variant={checks.enabled ? "outline" : "default"}
         disabled={!!state.busy}
         onClick={() => {
-          if (!checks.enabled) onTurnOn?.();
+          if (choosesFolder) onTurnOn();
           void state.run({ action: "web-checks", enabled: !checks.enabled, ...project });
         }}
       >
@@ -290,14 +293,14 @@ function WebChecksSwitch({
           ? gt`Turn off web checks`
           : checks.building
             ? gt`Turn on web checks`
-            : onTurnOn && checks.restarts
+            : choosesFolder
               ? gt`Turn on and choose a folder`
               : gt`Turn on building and web checks`}
       </Button>
       {checks.canTurnOff && (
         <div className="space-y-2 border-t pt-2">
           <p className="text-sm text-muted-foreground">
-            {gt`Turning off building stops all Factory work on this server and returns ordinary chats to your own settings.`}
+            {gt`Turning off building returns ordinary chats to your own settings. Builds running now are interrupted. Waiting Factory work is held until you turn building on again.`}
           </p>
           <Button
             size="compact"
@@ -346,11 +349,13 @@ export function ToolCheck({
               ? gt`Setup is already in progress. Check again when it finishes.`
               : error === "changed"
                 ? gt`The project files changed. Check again before installing.`
-                : error === "browser"
-                  ? gt`The browser could not start. Check the internet connection and free space, then try again.`
-                  : error === "failed"
-                    ? gt`Installation didn’t finish. Check your connection and access to the project’s packages, then try again.`
-                    : gt`Could not check this computer. Make sure Anduril is running and try again.`}
+                : error === "restart-folder"
+                  ? gt`A folder named “restart” in Anduril’s data folder on the server computer is in the way. Rename it and try again. Nothing was changed.`
+                  : error === "browser"
+                    ? gt`The browser could not start. Check the internet connection and free space, then try again.`
+                    : error === "failed"
+                      ? gt`Installation didn’t finish. Check your connection and access to the project’s packages, then try again.`
+                      : gt`Could not check this computer. Make sure Anduril is running and try again.`}
         </p>
       )}
       {info?.tools && (

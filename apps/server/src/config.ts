@@ -112,10 +112,14 @@ export class ServerConfig extends Context.Service<
       readonly failed: boolean;
       /** Saving a choice restarts this server without help from a person. */
       readonly restarts: boolean;
+      /** A restart for a saved choice is on its way. True until this process is gone. */
+      readonly restartPending: () => boolean;
       /** Run once the browser's reply is ready. A saved choice restarts a terminal server from here. */
       readonly replied: Effect.Effect<void>;
       readonly read: Effect.Effect<"web" | "building" | undefined, "unavailable">;
-      readonly save: (choice: "web" | "building" | undefined) => Effect.Effect<void, "unavailable">;
+      readonly save: (
+        choice: "web" | "building" | undefined,
+      ) => Effect.Effect<void, "unavailable" | "restart-folder">;
     };
     readonly phoneChecksCommands?: { readonly android?: string; readonly ios?: string };
     readonly desktopBootstrapToken: string | undefined;

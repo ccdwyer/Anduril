@@ -8,6 +8,7 @@ import {
   AuthTerminalOperateScope,
   ComputerSetupCommand,
   type ComputerSetupResponse,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -85,17 +86,21 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
 ) {
   const setup = server?.webChecksSetup;
   const canManage = setup && (yield* canManageServerSetup(session, resolveActor));
-  if (cmd.action === "web-checks") {
+  const changes = cmd.action === "web-checks" || cmd.action === "building-off";
+  const next = cmd.action !== "web-checks" ? undefined : cmd.enabled ? "web" : "building";
+  if (changes) {
     if (!setup || !canManage) return { error: "denied" } as const;
-    if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
-    yield* setup.save(cmd.enabled ? "web" : "building");
+    if (cmd.action === "building-off" ? !setup.canTurnOff : cmd.enabled === setup.enabled)
+      return { error: "invalid" } as const;
+    const error = yield* setup
+      .save(next)
+      .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (reason) => reason }));
+    if (error) return { error } as const;
   }
-  if (cmd.action === "building-off") {
-    if (!setup || !canManage) return { error: "denied" } as const;
-    if (!setup.canTurnOff) return { error: "invalid" } as const;
-    yield* setup.save(undefined);
-  }
-  const saved = setup && canManage ? yield* setup.read : undefined;
+  const saved =
+    setup && canManage
+      ? yield* changes ? setup.read.pipe(Effect.orElseSucceed(() => next)) : setup.read
+      : undefined;
   const control =
     setup && canManage
       ? {
@@ -106,6 +111,7 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
             building: setup.building,
             saved: saved === "web",
             restarting: saved !== setup.started,
+            restartPending: setup.restartPending(),
             ...(setup.restarts ? { restarts: true } : {}),
             ...(setup.canTurnOff ? { canTurnOff: true } : {}),
             ...(setup.failed ? { failed: true } : {}),
@@ -125,6 +131,73 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
   return control;
 });
 
+type ServerSetupCommand = Parameters<typeof checkServerSetup>[0];
+type SetupServer = Parameters<typeof checkServerSetup>[2];
+
+/** Looks the project up before anything is saved: an answer that says "error" must not restart the server. */
+export const checkProjectSetup = Effect.fn("ComputerSetup.checkProject")(function* <
+  P extends { readonly deletedAt: unknown; readonly archivedAt?: unknown },
+  E,
+  R,
+  E2,
+  R2,
+>(
+  cmd: ServerSetupCommand,
+  session: ProjectRoleSession,
+  server: SetupServer,
+  resolveActor: ProjectRolePort["Service"]["resolveActor"],
+  project: Effect.Effect<Option.Option<P>, E, R>,
+  details: (
+    project: P,
+    control: ComputerSetupResponse,
+  ) => Effect.Effect<ComputerSetupResponse, E2, R2>,
+) {
+  const found = yield* project;
+  if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
+    return { error: "unavailable" } as const;
+  const control: ComputerSetupResponse = yield* checkServerSetup(
+    cmd,
+    session,
+    server,
+    resolveActor,
+  );
+  if (control.error) return control;
+  const reply = details(found.value, control);
+  return cmd.action === "web-checks" || cmd.action === "building-off"
+    ? yield* reply.pipe(Effect.orElseSucceed(() => control))
+    : yield* reply;
+});
+
+/** One change of a kind at a time. A server that is about to restart takes no second choice. */
+export const makeSetupGate = (server: SetupServer) => {
+  const changing = new Set<string>();
+  return <E, R>(
+    command: ComputerSetupCommand,
+    action: Effect.Effect<ComputerSetupResponse, E, R>,
+  ): Effect.Effect<ComputerSetupResponse, E, R> => {
+    if (command.action === "check") return action;
+    const key =
+      command.action === "web-checks" || command.action === "building-off"
+        ? "checks"
+        : command.action === "worker-address"
+          ? command.action
+          : command.action === "install-git" || command.action === "install-browser"
+            ? "installer"
+            : "project:" + command.projectId;
+    return Effect.suspend((): Effect.Effect<ComputerSetupResponse, E, R> => {
+      if (changing.has(key) || (key === "checks" && server?.webChecksSetup?.restartPending()))
+        return Effect.succeed({ error: "busy" as const });
+      changing.add(key);
+      return action.pipe(
+        Effect.ensuring(Effect.sync(() => changing.delete(key))),
+        key === "checks" && server?.webChecksSetup
+          ? Effect.ensuring(server.webChecksSetup.replied)
+          : (self) => self,
+      );
+    });
+  };
+};
+
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -133,29 +206,17 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const settings = yield* ServerSettingsService;
   const roles = yield* ProjectRolePort;
   const server = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-  const changing = new Set<string>();
-  const run = Effect.fn("ComputerSetup.run")(function* (
-    cmd: ComputerSetupCommand,
+  const gate = makeSetupGate(server);
+  const checkProject = Effect.fn("ComputerSetup.project")(function* (
+    cmd: Exclude<ComputerSetupCommand, { action: "install-git" | "worker-address" }>,
+    projectId: ProjectId,
+    project: Option.Option.Value<Effect.Success<ReturnType<typeof projects.getById>>>,
     session: ProjectRoleSession,
+    control: ComputerSetupResponse,
   ) {
-    if (cmd.action === "worker-address") {
-      if (!(yield* canManageServerSetup(session, roles.resolveActor)))
-        return { error: "denied" } as const;
-      return yield* workerServe(cmd.operation);
-    }
-    if (cmd.action === "install-git") {
-      const installer = yield* installGit();
-      return installer === "busy" ? ({ error: installer } as const) : { installer };
-    }
-    const control = yield* checkServerSetup(cmd, session, server, roles.resolveActor);
-    if ("error" in control || cmd.projectId === undefined) return control;
-    const found = yield* projects.getById(cmd.projectId);
-    if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
-      return { error: "unavailable" } as const;
-    const project = found.value;
     const { web, disabledBy, choice } = yield* computerCheckTargets(sql, project);
     const problem = web
-      ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
+      ? yield* checkProjectBuildTool(projectId, sql, project.workspaceRoot)
       : (choice === "phone" || choice === "other") &&
           !(yield* Effect.promise(() => isolationAvailable(project.workspaceRoot)))
         ? isolationProblem
@@ -169,7 +230,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       session.scopes.includes(AuthFilesystemWriteScope) &&
       session.scopes.includes(AuthTerminalOperateScope) &&
       Option.isSome(actor) &&
-      actor.value.rolesByProject[cmd.projectId]?.includes("owner") === true;
+      actor.value.rolesByProject[projectId]?.includes("owner") === true;
     if (cmd.action === "install-browser") {
       if (!canInstallBrowser) return { error: "denied" } as const;
       if (!(yield* installWebBrowser(project.workspaceRoot))) return { error: "failed" } as const;
@@ -199,6 +260,31 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       project: yield* inspectProjectSetup(project, tools.git),
     };
   });
+  const run = Effect.fn("ComputerSetup.run")(function* (
+    cmd: ComputerSetupCommand,
+    session: ProjectRoleSession,
+  ) {
+    if (cmd.action === "worker-address") {
+      if (!(yield* canManageServerSetup(session, roles.resolveActor)))
+        return { error: "denied" } as const;
+      return yield* workerServe(cmd.operation);
+    }
+    if (cmd.action === "install-git") {
+      const installer = yield* installGit();
+      return installer === "busy" ? ({ error: installer } as const) : { installer };
+    }
+    const { projectId } = cmd;
+    if (projectId === undefined)
+      return yield* checkServerSetup(cmd, session, server, roles.resolveActor);
+    return yield* checkProjectSetup(
+      cmd,
+      session,
+      server,
+      roles.resolveActor,
+      projects.getById(projectId),
+      (project, control) => checkProject(cmd, projectId, project, session, control),
+    );
+  });
   const ctx = yield* Effect.context<Effect.Services<ReturnType<typeof run>>>();
   return (
     command: ComputerSetupCommand,
@@ -213,29 +299,13 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           !session.scopes.includes(AuthTerminalOperateScope)))
     )
       return Effect.succeed({ error: "denied" });
-    const action = run(command, session).pipe(
-      Effect.provideContext(ctx),
-      Effect.orElseSucceed(() => ({ error: "unavailable" as const })),
+    return gate(
+      command,
+      run(command, session).pipe(
+        Effect.provideContext(ctx),
+        Effect.orElseSucceed(() => ({ error: "unavailable" as const })),
+      ),
     );
-    if (command.action === "check") return action;
-    const key =
-      command.action === "web-checks" || command.action === "building-off"
-        ? "checks"
-        : command.action === "worker-address"
-          ? command.action
-          : command.action === "install-git" || command.action === "install-browser"
-            ? "installer"
-            : "project:" + command.projectId;
-    return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
-      if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
-      changing.add(key);
-      return action.pipe(
-        Effect.ensuring(Effect.sync(() => changing.delete(key))),
-        key === "checks" && server?.webChecksSetup
-          ? Effect.ensuring(server.webChecksSetup.replied)
-          : (self) => self,
-      );
-    });
   };
 });
 

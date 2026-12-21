@@ -22,7 +22,7 @@ Choose **Turn on and choose a folder** on the welcome page, or **Turn on buildin
 
 Turning on building also changes ordinary chats on this server. Agents work only with Codex or Claude, do not read your own instructions such as `AGENTS.md` or `CLAUDE.md`, and cannot push to Git.
 
-Wait for running agent turns to finish before changing the setting. The server restarts by itself, in the same terminal and at the same address. On Windows, stop a terminal server and start it again with the same command. Leave the page open. Setup checks for the server automatically. If it keeps waiting, check the server address and choose **Check again**. If a terminal server cannot start with the change, it goes back to the old setting and shows the reason in the terminal. A background service you install later starts with the choice you made for the terminal server.
+Wait for running agent turns to finish before changing the setting. The server restarts by itself in the same terminal, usually at the same address. On Windows, stop a terminal server and start it again with the same command. Leave the page open. Setup checks for the server automatically. If it keeps waiting, check the server address and choose **Check again**. If a terminal server cannot start with the change, it goes back to the old setting and shows the reason in the terminal. A background service you install later starts with the choice you made for the terminal server.
 
 You can also use the command line.
 
@@ -31,7 +31,7 @@ You can also use the command line.
 
 **Turn off web checks** holds builds that need them. After you use the button, `anduril up --no-web-checks` also leaves building on. Running `anduril up` without either web flag preserves the saved choice.
 
-**Turn off building** in **Computer setup** stops all Factory work on this server and returns ordinary chats to your own settings.
+**Turn off building** in **Computer setup** returns ordinary chats to your own settings. Builds running now are interrupted. A job already running on a linked computer finishes there. Waiting Factory work is held until you turn building on again.
 
 Administrator settings take precedence. To keep Factory off whatever the button says, set `T3CODE_FACTORY=0` in [service.env](./background-service.md#configure-the-service-environment) and run `anduril service restart`. For a terminal server, set `ANDURIL_FACTORY=0` in its environment before starting it again.
 

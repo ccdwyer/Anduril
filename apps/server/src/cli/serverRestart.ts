@@ -33,8 +33,34 @@ export const canReplaceProcess = (platform: NodeJS.Platform) =>
 
 export const isRestart = () => process.env[RESTART_ENV] !== undefined;
 
-/** What the process before this one left for it. Deleted at once, before anything can start a child. */
-export function takeRestartNote(): Omit<RestartNote, "settings"> | undefined {
+const noteFile = (home: string) => NodePath.join(home, "restart");
+
+/** Something here that a note cannot replace. */
+export const restartBlocked = (home: string) =>
+  NodeFS.lstatSync(noteFile(home), { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** The environment names the file, so nothing but a regular file with this one name is opened. */
+function readNoteFile(file: string) {
+  const home = NodePath.dirname(file);
+  if (file !== noteFile(home)) throw new Error("Not a restart note");
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
+  const opened = NodeFS.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    if (!NodeFS.fstatSync(opened).isFile()) throw new Error("Not a restart note");
+    return { home, content: NodeFS.readFileSync(opened) };
+  } finally {
+    NodeFS.closeSync(opened);
+  }
+}
+
+/**
+ * What the process before this one left for it. The key leaves the environment at once, before
+ * anything can start a child. "unreadable" says nothing more: a cause could quote the settings.
+ */
+export function takeRestartNote():
+  | (Omit<RestartNote, "settings"> & { readonly home: string })
+  | "unreadable"
+  | undefined {
   const handed = process.env[RESTART_ENV];
   if (handed === undefined) return undefined;
   delete process.env[RESTART_ENV];
@@ -46,13 +72,15 @@ export function takeRestartNote(): Omit<RestartNote, "settings"> | undefined {
       Buffer.from(key, "hex"),
       Buffer.from(iv, "hex"),
     ).setAuthTag(Buffer.from(tag, "hex"));
+    const { home, content } = readNoteFile(file);
     const { settings, ...note } = decodeNote(
-      opened.update(NodeFS.readFileSync(file), undefined, "utf8") + opened.final("utf8"),
+      opened.update(content, undefined, "utf8") + opened.final("utf8"),
     );
-    restoreFactoryPrivateValues(settings);
-    return note;
-  } finally {
     NodeFS.rmSync(file, { force: true });
+    restoreFactoryPrivateValues(settings);
+    return { ...note, home };
+  } catch {
+    return "unreadable";
   }
 }
 
@@ -61,11 +89,11 @@ export function takeRestartNote(): Omit<RestartNote, "settings"> | undefined {
  * the server has shut down. It only returns by throwing.
  */
 export function replaceProcess(
-  baseDir: string,
+  home: string,
   environment: Readonly<Record<string, string | undefined>>,
   note: { readonly port: number; readonly undo?: ChecksChoice | undefined; readonly failed?: true },
 ): never {
-  const file = NodePath.join(baseDir, "restart");
+  const file = noteFile(home);
   NodeFS.rmSync(file, { force: true });
   const { port, failed } = note;
   const key = NodeCrypto.randomBytes(32);

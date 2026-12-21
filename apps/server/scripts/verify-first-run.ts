@@ -142,12 +142,26 @@ function serve(
       deadline.removeEventListener("abort", terminate);
     };
     /** Resolves when the server prints a new link, as it does after restarting by itself. */
-    const again = () =>
-      new Promise<void>((resolve) =>
-        lines.on("line", (line) => {
-          if (line.startsWith("Pairing URL: ")) resolve();
-        }),
-      );
+    const again = () => {
+      const printed = new Promise<void>((resolve, reject) => {
+        const settle = (then: () => void) => {
+          lines.off("line", onLine);
+          lines.off("close", onClose);
+          then();
+        };
+        const onLine = (line: string) => {
+          if (line.startsWith("Pairing URL: ")) settle(resolve);
+        };
+        const onClose = () =>
+          settle(() => reject(new Error("Server exited instead of restarting")));
+        lines.on("line", onLine);
+        lines.on("close", onClose);
+        if (child.exitCode !== null || child.signalCode !== null) onClose();
+      });
+      // The walk may fail for its own reason before it waits for this.
+      printed.catch(() => undefined);
+      return printed;
+    };
     return { pairing, stop, again };
   };
 }
@@ -249,7 +263,8 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await text("Turn on and choose a folder").click();
           await text("Waiting for the server to come back").waitFor();
           enter("Choose the Shop folder without refreshing the page");
-          await text("Shop").click({ timeout: 90_000 });
+          await text("Turn off web checks").waitFor({ timeout: 90_000 });
+          await text("Shop").click();
           await text("Use folder").click();
           await text("Continue to ownership").waitFor();
           NodeAssert.equal(await text("Install browser").count(), 0);
@@ -408,6 +423,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
             managed: false,
             restarting: true,
             restarts: true,
+            restartPending: true,
             canTurnOff: true,
           });
           await restarted;

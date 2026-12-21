@@ -77,6 +77,8 @@ export const ComputerSetupResponse = Schema.Struct({
       saved: Schema.Boolean,
       restarting: Schema.optionalKey(Schema.Boolean),
       restarts: Schema.optionalKey(Schema.Boolean),
+      /** False: the choice was saved, but this server restarts only by hand. Older servers omit it. */
+      restartPending: Schema.optionalKey(Schema.Boolean),
       canTurnOff: Schema.optionalKey(Schema.Boolean),
       failed: Schema.optionalKey(Schema.Boolean),
     }),
@@ -92,7 +94,15 @@ export const ComputerSetupResponse = Schema.Struct({
   project: Schema.optionalKey(project),
   installer: Schema.optionalKey(Schema.Literals(["started", "manual"])),
   error: Schema.optionalKey(
-    Schema.Literals(["invalid", "denied", "unavailable", "changed", "busy", "failed"]),
+    Schema.Literals([
+      "invalid",
+      "denied",
+      "unavailable",
+      "changed",
+      "busy",
+      "failed",
+      "restart-folder",
+    ]),
   ),
 });
 export type ComputerSetupResponse = typeof ComputerSetupResponse.Type;

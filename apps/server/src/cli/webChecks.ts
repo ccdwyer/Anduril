@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { BootService } from "../cloud/bootService.ts";
 import type { ServerConfig } from "../config.ts";
 import { type ChecksChoice, terminalChecks } from "./savedChecks.ts";
+import { restartBlocked } from "./serverRestart.ts";
 import * as CliService from "./service.ts";
 
 export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
@@ -10,6 +11,7 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
   {
     managed,
     started,
+    service,
     building,
     canTurnOff,
     failed,
@@ -18,6 +20,10 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
     readonly managed: boolean;
     /** The choice this server started with. */
     readonly started: ChecksChoice;
+    /** The background service's own entries for it. */
+    readonly service: Readonly<
+      Record<"T3CODE_SERVICE_WEB_CHECKS" | "T3CODE_SERVICE_BUILDING", string | undefined>
+    >;
     readonly building: boolean;
     readonly canTurnOff: boolean;
     readonly failed: boolean;
@@ -38,15 +44,19 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
         ),
       )
     : terminal.read;
-  let changed = false;
+  let pending = false;
   const save = Effect.fn("WebChecks.save")(function* (next: ChecksChoice) {
     if (!managed) {
+      if (restart && restartBlocked(config.baseDir)) return yield* Effect.fail("restart-folder");
       yield* terminal.save(next);
-      changed = true;
+      pending = restart !== undefined;
       return;
     }
     const current = yield* CliService.readServiceEnv(config.baseDir);
-    if (current.entries.T3CODE_SERVICE_WEB_CHECKS !== (enabled ? "true" : undefined))
+    if (
+      current.entries.T3CODE_SERVICE_WEB_CHECKS !== service.T3CODE_SERVICE_WEB_CHECKS ||
+      current.entries.T3CODE_SERVICE_BUILDING !== service.T3CODE_SERVICE_BUILDING
+    )
       return yield* Effect.fail("changed");
     // Keep Factory running when the owner later turns off just the web runner.
     const contents = CliService.upsertServiceEnv(current.contents, {
@@ -58,17 +68,22 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
     const restartService = Effect.flatMap(BootService, (service) => service.restart).pipe(
       Effect.provide(CliService.layer(config)),
       Effect.flatMap((outcome) => (outcome === "skipped" ? Effect.fail("restart") : Effect.void)),
-      Effect.tapError(() =>
-        CliService.readServiceEnv(config.baseDir).pipe(
+      Effect.tapError(() => {
+        pending = false;
+        return CliService.readServiceEnv(config.baseDir).pipe(
           Effect.flatMap((latest) =>
             latest.contents === contents ? write(current.contents) : Effect.void,
           ),
           Effect.ignore,
-        ),
-      ),
+        );
+      }),
     );
     // The manager can stop this request before its restart command returns.
-    yield* write(contents).pipe(Effect.andThen(restartService), Effect.uninterruptible);
+    yield* write(contents).pipe(
+      Effect.tap(() => Effect.sync(() => (pending = true))),
+      Effect.andThen(restartService),
+      Effect.uninterruptible,
+    );
   });
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof save>>>();
   return {
@@ -79,7 +94,8 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
     canTurnOff,
     failed,
     restarts: managed || restart !== undefined,
-    replied: Effect.suspend(() => (changed && restart ? restart : Effect.void)),
+    restartPending: () => pending,
+    replied: Effect.suspend(() => (pending && restart ? restart : Effect.void)),
     read: read.pipe(
       Effect.provideContext(context),
       Effect.mapError(() => "unavailable" as const),
@@ -87,7 +103,7 @@ export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
     save: (next: ChecksChoice) =>
       save(next).pipe(
         Effect.provideContext(context),
-        Effect.mapError(() => "unavailable" as const),
+        Effect.mapError((error) => (error === "restart-folder" ? error : ("unavailable" as const))),
       ),
   };
 });
