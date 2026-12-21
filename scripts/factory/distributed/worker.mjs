@@ -13,7 +13,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeURL from "node:url";
 
 import { prepareBuilder } from "./builder.mjs";
-import { runCodexReview, supervisedTool } from "./codex-review.mjs";
+import { runCodexReview, supervisedTool, ToolNotStarted } from "./codex-review.mjs";
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node CLI has no Effect runtime.
 const platform = process.platform;
@@ -224,6 +224,53 @@ class SnapshotRejected extends SnapshotUnavailable {
     this.reason = reason;
   }
 }
+const checkAdvice = {
+  check_changed: "Its file on this computer is missing, changed or cannot be read.",
+  source_unavailable:
+    "This computer could not get that version of the project. Check Git, access to the repository and free disk space.",
+  source_refused:
+    "That version of the project contains a link that leads outside it, or a special file. A worker does not run those.",
+  check_not_started:
+    "This computer could not start it. The program its first line names may be missing, or the file is for another kind of computer.",
+  check_tool_missing:
+    "It stopped because a program it needs was not found or could not be run, on this computer or in the project.",
+};
+// Says nothing about the code under check, so the coordinator gets no verdict.
+class CheckNotRun extends Unavailable {
+  constructor(reason, actionId, program) {
+    super(
+      "Check " +
+        JSON.stringify(actionId) +
+        " did not run. " +
+        checkAdvice[reason] +
+        (program ? " Program: " + program + "." : ""),
+    );
+    this.report = { reason, ...(program ? { program } : {}) };
+  }
+}
+
+const programName = (path) => /(?:^|\/)([a-zA-Z0-9][a-zA-Z0-9._+@-]{0,63})$/.exec(path ?? "")?.[1];
+async function interpreterOf(file) {
+  const handle = await NodeFSP.open(file).catch(() => null);
+  if (!handle) return;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(256), 0, 256, 0);
+    return programName(/^#!\s*(\S+)/.exec(buffer.toString("latin1", 0, bytesRead))?.[1]);
+  } finally {
+    await handle.close();
+  }
+}
+// How sh, bash, dash, zsh and env name the program behind exit code 126 or 127.
+function missingProgram(stderr) {
+  for (const line of stderr.toString("utf8").trimEnd().split("\n").reverse().slice(0, 20)) {
+    const name =
+      /command not found: (\S+)$/.exec(line) ??
+      /: [‘'"]?([^\s:‘’'"]+)[’'"]?: (?:command not found|not found|No such file or directory|Permission denied|cannot execute.*)$/.exec(
+        line,
+      );
+    if (name) return programName(name[1]);
+  }
+}
 const maxPackBytes = 16 * 1024 * 1024;
 // 16x the transfer cap: room for ordinary source compression at the 16 MiB limit,
 // far below what a deflate bomb of that size expands to (about 1000x).
@@ -275,7 +322,9 @@ async function post(config, operation, body, signal, headers = {}) {
       throw new Unavailable(
         "The coordinator refused " + operation + " (HTTP " + response.status + ").",
       );
-    throw new Error("Coordinator denied worker operation");
+    throw Object.assign(new Error("Coordinator denied worker operation"), {
+      status: response.status,
+    });
   }
   const chunks = [];
   let size = 0;
@@ -600,6 +649,10 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       "factory-check-",
     ),
   );
+  // Why a check has no verdict, until it is running. Agents always report a failure instead:
+  // the coordinator would take a missing verdict to mean that nothing was charged.
+  let notRun = "check_changed";
+  let program;
   try {
     if (isAgent(job)) {
       requireValid(
@@ -628,6 +681,7 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
     );
     await NodeFSP.mkdir(home, { mode: 0o700 });
     await stageExecutable(action, check, deadline);
+    notRun = "source_unavailable";
     const env = environment(home);
     const gitPath = workerGit(env);
     const git = async (...args) => {
@@ -702,6 +756,7 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
     const collect = builder
       ? await prepareBuilder(repo, scratch, env, job.revision, deadline, gitPath)
       : null;
+    notRun = "source_refused";
     if (!builder) await readOnlyTree(repo, repo, deadline);
     if (remaining?.() <= 0) throw new LeaseExpired();
     if (action.codexHome) {
@@ -720,19 +775,33 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       if (!receipt.ok || !collect) return receipt;
       return { ...receipt, review: { ...receipt.review, patch: await collect() } };
     }
-    if (windows) return await execute(check, [], repo, env, deadline);
-    const { code, stdout } = await supervisedTool({
-      file: check,
-      args: [],
-      cwd: repo,
-      env,
-      signal: deadline,
-      limit: 65536,
-      guard: config.guard,
-    });
-    return { ok: code === 0, exitCode: code, outputSha256: hash(stdout) };
+    notRun = undefined;
+    try {
+      if (windows) return await execute(check, [], repo, env, deadline);
+      const { code, stdout, stderr } = await supervisedTool({
+        file: check,
+        args: [],
+        cwd: repo,
+        env,
+        signal: deadline,
+        limit: 65536,
+        guard: config.guard,
+      });
+      if (code !== 126 && code !== 127)
+        return { ok: code === 0, exitCode: code, outputSha256: hash(stdout) };
+      notRun = "check_tool_missing";
+      program = missingProgram(stderr);
+    } catch (error) {
+      if (error instanceof ToolNotStarted || error.syscall?.startsWith("spawn")) {
+        notRun = "check_not_started";
+        program = await interpreterOf(check);
+      }
+      throw error;
+    }
+    throw new Error("Tool missing");
   } catch (error) {
     if (error instanceof Revoked || error instanceof SnapshotUnavailable) throw error;
+    if (notRun && !isAgent(job)) throw new CheckNotRun(notRun, job.actionId, program);
     return { ok: false, exitCode: null, outputSha256: hash("") };
   } finally {
     // A failed wipe must never produce a successful receipt or reuse this worker.
@@ -899,7 +968,7 @@ export async function once(config, signal, onCheckIn) {
     try {
       receipt = await runCheck(config, job, life, claim.review, owner, () => remaining()).catch(
         (error) => {
-          if (!(error instanceof SnapshotRejected)) throw error;
+          if (!(error instanceof SnapshotRejected || error instanceof CheckNotRun)) throw error;
           rejected = error;
         },
       );
@@ -909,13 +978,19 @@ export async function once(config, signal, onCheckIn) {
       await heartbeat;
     }
     if (rejected) {
+      const report = rejected.report ?? { reason: rejected.reason };
       const result = await deliver(
         config,
         "abandon",
-        { ...owner, reason: rejected.reason },
+        { ...owner, ...report },
         life,
         remaining,
-      );
+      ).catch((error) => {
+        // A coordinator from before these reasons refuses the message and keeps the lease.
+        if (!(rejected instanceof CheckNotRun) || error.status !== 400) throw error;
+        const receipt = { ok: false, exitCode: null, outputSha256: hash("") };
+        return deliver(config, "finish", { ...owner, receipt }, life, remaining);
+      });
       requireValid(result.accepted === true);
       console.error(rejected.message);
       return true;

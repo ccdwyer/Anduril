@@ -187,6 +187,18 @@ const indeterminateReasons = {
   snapshot_missing:
     "the coordinator staged no snapshot for this job because its route does not send one, while the worker’s action expects one. The server owner can turn on Send this server’s snapshot of each revision for this check in Connections → Workers, or remove syncFrom from the worker’s manifest. Retrying this step will not help. Start a new run after that.",
 };
+const notRunReasons = {
+  check_changed: () =>
+    "the check’s file there is missing, changed or can’t be read. Restore it, or remove the worker and add it again.",
+  source_unavailable: () =>
+    "that computer could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
+  source_refused: () =>
+    "this change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.",
+  check_not_started: (program?: string) =>
+    `that computer could not start it. ${program ? `The program its first line names, “${program}”,` : "The program its first line names"} may be missing there, or the check’s file is for another kind of computer.`,
+  check_tool_missing: (program?: string) =>
+    `it stopped because ${program ? `“${program}”` : "a program it needs"} was not found or could not be run. It may be missing on that computer, or this change may have removed it from the project.`,
+};
 const names = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 const dispatch = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ dispatch: Schema.optionalKey(Schema.String) })),
@@ -217,6 +229,12 @@ const unclaimedReason = (stateSql: SqlClient.SqlClient, projectId: string, capab
         return `${able.map((row) => `${row.host_name} is ${row.status === "draining" ? "paused" : row.status}`).join(", ")}. Resume a worker or add one in Connections → Workers, then start a new run.`;
       return `${ready.map((row) => row.host_name).join(", ")} did not take it. Check that the worker is running and that its approved checks include this one, then start a new run.`;
     }),
+  );
+const hostName = (stateSql: SqlClient.SqlClient, workerId: string | null) =>
+  stateSql<{ readonly host_name: string }>`SELECT host_name
+    FROM factory_fleet_workers WHERE worker_id = ${workerId}`.pipe(
+    Effect.map(([row]) => row?.host_name ?? workerId ?? "a worker"),
+    Effect.orElseSucceed(() => workerId ?? "a worker"),
   );
 const lostReason = (stateSql: SqlClient.SqlClient, workerId: string) =>
   stateSql<{ readonly host_name: string; readonly status: string }>`SELECT host_name, status
@@ -483,6 +501,26 @@ export const makeRemoteCheckHandler =
         view.updatedAtMs > deadline
       ) {
         const workerId = view.workerId;
+        if (view.checkNotRun) {
+          const { reason, program } = view.checkNotRun;
+          return yield* new StepFailed({
+            reason: "store",
+            message: `Check “${pin.actionId}” did not run on ${yield* hostName(options.stateSql, workerId)}: ${notRunReasons[reason](program)} The code was not judged. Fix this, or pause that worker in Connections → Workers so another one takes the check. Then start a new run.`,
+          });
+        }
+        if (view.state === "failed" && view.receipt) {
+          const { exitCode } = view.receipt;
+          const older =
+            "A worker set up before this version also reports a check it could not start this way.";
+          return yield* new StepFailed({
+            reason: "store",
+            message: `Check “${pin.actionId}” failed on ${yield* hostName(options.stateSql, workerId)}${
+              exitCode === null
+                ? `. It started, but was stopped before it finished: it ran too long, printed too much or was ended by the computer. ${older}`
+                : ` with exit code ${exitCode}.${exitCode === 126 || exitCode === 127 ? ` That usually means a program is missing. ${older}` : ""}`
+            }`,
+          });
+        }
         const explained =
           view.state === "cancelled" && workerId === null
             ? yield* buildsDecision(options.stateSql, definition.projectId).pipe(

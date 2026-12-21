@@ -26,7 +26,7 @@ import * as Snapshot from "./Snapshot.ts";
 import * as SnapshotObjects from "./SnapshotObjects.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import { distributedMigration } from "./Migration.ts";
-import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./ReasonMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { routeReviews } from "./ReviewRouting.ts";
 import { chooseBuilder } from "./BuilderChoice.ts";
@@ -69,6 +69,7 @@ const fixture = Effect.gen(function* () {
   yield* reviewMigration;
   yield* distributedEventsMigration;
   yield* distributedReasonMigration;
+  yield* checkNotRunMigration;
   const sql = yield* SqlClient.SqlClient;
   const workspacePath = yield* Effect.acquireRelease(
     Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-review-"))),

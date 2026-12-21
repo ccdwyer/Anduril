@@ -7024,91 +7024,102 @@ const postJson = (url: string, token: string, body: unknown) =>
     Effect.provide(FetchHttpClient.layer),
   );
 
-it.live("shows that nothing ran when a worker refuses a remote check's snapshot", ({ task }) =>
-  Effect.gen(function* () {
-    const { server, admin, submit, requestId } = yield* setup("remote-check", task.meta);
-    const { worker, enrollmentToken } = yield* admin["factory.fleet.enrollWorker"]({
-      hostName: "checkout-runner",
-      os: "linux",
-      labels: { dispatch: "distributed" },
-      allowedProjectIds: [projectId],
-      capabilities: [checkAction],
-      interactiveSlotsTotal: 0,
-      headlessSlotsTotal: 1,
-      isolationMode: "one_worker_per_project",
-    });
-    const jobs = (operation: string, body: unknown) =>
-      postJson(
-        `${server.origin}/api/factory/workers/${encodeURIComponent(worker.workerId)}/jobs/${operation}`,
-        enrollmentToken,
-        body,
+it.live.each([
+  {
+    report: { reason: "snapshot_integrity" },
+    shown: /did not run: the project snapshot failed its integrity check/,
+    listed: { indeterminateReason: "snapshot_integrity" },
+  },
+  {
+    report: { reason: "check_tool_missing", program: "bwrap" },
+    shown: /did not run on checkout-runner: it stopped because “bwrap” was not found/,
+    listed: { checkNotRun: { reason: "check_tool_missing", program: "bwrap" } },
+  },
+])(
+  "shows that nothing ran when a worker reports $report.reason",
+  ({ report, ...expected }, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup("remote-check", task.meta);
+      const { worker, enrollmentToken } = yield* admin["factory.fleet.enrollWorker"]({
+        hostName: "checkout-runner",
+        os: "linux",
+        labels: { dispatch: "distributed" },
+        allowedProjectIds: [projectId],
+        capabilities: [checkAction],
+        interactiveSlotsTotal: 0,
+        headlessSlotsTotal: 1,
+        isolationMode: "one_worker_per_project",
+      });
+      const jobs = (operation: string, body: unknown) =>
+        postJson(
+          `${server.origin}/api/factory/workers/${encodeURIComponent(worker.workerId)}/jobs/${operation}`,
+          enrollmentToken,
+          body,
+        );
+      const pin = {
+        projectId,
+        actionId: checkAction,
+        version: 1,
+        contentSha256: sha256Hex(checkScript),
+      };
+      yield* submit("Secure checkout");
+      const claim = yield* jobs("pull", { actions: [pin] }).pipe(
+        Effect.repeat({
+          until: (reply) => reply.status !== 204,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The worker protocol is pull-only; a real worker polls the same way.
+          schedule: Schedule.spaced("250 millis"),
+        }),
+        Effect.timeout("90 seconds"),
       );
-    const pin = {
-      projectId,
-      actionId: checkAction,
-      version: 1,
-      contentSha256: sha256Hex(checkScript),
-    };
-    yield* submit("Secure checkout");
-    const claim = yield* jobs("pull", { actions: [pin] }).pipe(
-      Effect.repeat({
-        until: (reply) => reply.status !== 204,
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The worker protocol is pull-only; a real worker polls the same way.
-        schedule: Schedule.spaced("250 millis"),
-      }),
-      Effect.timeout("90 seconds"),
-    );
-    assert.strictEqual(claim.status, 200, JSON.stringify(claim.body));
-    const claimed = claim.body as { job: { jobId: string; revision: string }; leaseToken: string };
-    const lease = { jobId: claimed.job.jobId, leaseToken: claimed.leaseToken };
-    const snapshot = yield* jobs("snapshot", lease);
-    assert.strictEqual(snapshot.status, 200, "The coordinator sent no project snapshot");
-    // The worker finds the snapshot does not match its revision and refuses to run anything.
-    const refused = yield* jobs("abandon", { ...lease, reason: "snapshot_integrity" });
-    assert.deepStrictEqual(refused, { status: 200, body: { accepted: true } });
-    const repeated = yield* jobs("abandon", { ...lease, reason: "snapshot_integrity" });
-    assert.strictEqual(repeated.status, 409);
-    const listed = yield* postJson(
-      server.origin + "/api/factory/remote-checks",
-      server.sessionFor(owner),
-      { projectId, action: "list" },
-    );
-    assert.strictEqual(listed.status, 200, JSON.stringify(listed.body));
-    const [job] = (listed.body?.jobs ?? []) as ReadonlyArray<Record<string, unknown>>;
-    assert.strictEqual(job?.state, "indeterminate", JSON.stringify(listed.body));
-    assert.strictEqual(job?.indeterminateReason, "snapshot_integrity");
-    assert.isNull(job?.receipt ?? null, "A refused snapshot recorded a check result");
-    const board = yield* admin["factory.intake.listWorkItems"]({
-      projectId,
-      includeOperations: true,
-    }).pipe(
-      Effect.map(({ operations }) => operations?.find((op) => op.requestId === requestId)),
-      Effect.repeat({
-        until: (operation) =>
-          (Boolean(operation?.restartable) || operation?.run === "failed") &&
-          (operation?.runError ?? operation?.startError) != null &&
-          !operation?.finishing,
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
-        schedule: Schedule.spaced("250 millis"),
-        times: 120,
-      }),
-    );
-    const shown = JSON.stringify(board);
-    assert.match(
-      board?.runError ?? board?.startError ?? "",
-      /did not run: the project snapshot failed its integrity check/,
-      shown,
-    );
-    // The message says retrying will not help and to start a new run, so the board must agree.
-    assert.notStrictEqual(board?.intake, "retry_pending", "Retried a check that never ran");
-    assert.isOk(board?.restartable, `The owner was told to start a new run but cannot: ${shown}`);
-    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
-    assert.isUndefined(
-      decisions.find((decision) => decision.state === "open"),
-      "A check that never ran reached the release gate",
-    );
-    assert.lengthOf(server.providerReceipts(), 1);
-  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+      assert.strictEqual(claim.status, 200, JSON.stringify(claim.body));
+      const claimed = claim.body as {
+        job: { jobId: string; revision: string };
+        leaseToken: string;
+      };
+      const lease = { jobId: claimed.job.jobId, leaseToken: claimed.leaseToken };
+      const snapshot = yield* jobs("snapshot", lease);
+      assert.strictEqual(snapshot.status, 200, "The coordinator sent no project snapshot");
+      const refused = yield* jobs("abandon", { ...lease, ...report });
+      assert.deepStrictEqual(refused, { status: 200, body: { accepted: true } });
+      const repeated = yield* jobs("abandon", { ...lease, ...report });
+      assert.strictEqual(repeated.status, 409);
+      const listed = yield* postJson(
+        server.origin + "/api/factory/remote-checks",
+        server.sessionFor(owner),
+        { projectId, action: "list" },
+      );
+      assert.strictEqual(listed.status, 200, JSON.stringify(listed.body));
+      const [job] = (listed.body?.jobs ?? []) as ReadonlyArray<Record<string, unknown>>;
+      assert.strictEqual(job?.state, "indeterminate", JSON.stringify(listed.body));
+      assert.deepInclude(job, expected.listed);
+      assert.isNull(job?.receipt ?? null, "A check that did not run recorded a result");
+      const board = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map(({ operations }) => operations?.find((op) => op.requestId === requestId)),
+        Effect.repeat({
+          until: (operation) =>
+            (Boolean(operation?.restartable) || operation?.run === "failed") &&
+            (operation?.runError ?? operation?.startError) != null &&
+            !operation?.finishing,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
+          schedule: Schedule.spaced("250 millis"),
+          times: 120,
+        }),
+      );
+      const shown = JSON.stringify(board);
+      assert.match(board?.runError ?? board?.startError ?? "", expected.shown, shown);
+      // The message says retrying will not help and to start a new run, so the board must agree.
+      assert.notStrictEqual(board?.intake, "retry_pending", "Retried a check that never ran");
+      assert.isOk(board?.restartable, `The owner was told to start a new run but cannot: ${shown}`);
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      assert.isUndefined(
+        decisions.find((decision) => decision.state === "open"),
+        "A check that never ran reached the release gate",
+      );
+      assert.lengthOf(server.providerReceipts(), 1);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 const offersTicketRebuild = (feature: FactoryFeatureProgress | undefined, id: string) =>

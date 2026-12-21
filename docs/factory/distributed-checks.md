@@ -145,6 +145,20 @@ An administrator can still set `ANDURIL_FACTORY_REMOTE_BUILDERS` using the revie
 
 The native CLI gets workspace write access to its disposable checkout. The coordinator accepts a bounded UTF-8 Git patch up to 256 KiB. Binary changes, unsafe paths and unsupported file types require manual review. Factory rechecks the leased linked worktree and base before creating a candidate on a private Factory branch. A returned patch does not approve, merge or publish the candidate. If interrupted during application, inspect the lease, worktree, lock and candidate commit before reconciling. Do not force a retry or remove an active lock.
 
+## When a check couldn't run
+
+A worker that can't run a check says so instead of failing it. The run stops without a verdict and never reaches approval. Factory doesn't retry it or send it to another worker. The Board and **Remote workflow checks** name the computer and the reason:
+
+- The check's file on the worker is missing or changed.
+- The worker couldn't get that version of the project.
+- The change contains a link that leads outside the project, or a special file. Remove it from the change.
+- The check couldn't start, for example because the program in its first line isn't installed.
+- The check started, but a program it needs was not found or could not be run (exit code 126 or 127). Look at the change too. It may have removed that program from the project.
+
+Fix the cause, or pause that worker so another one takes the check. Then start a new run. A check that ran too long, printed too much or was stopped by the computer still counts as failed.
+
+A worker set up with an earlier version reports all of these as failed. To update it, remove the worker and add it again.
+
 ## Transfer the pinned revision
 
 Set `"syncFromCoordinator": true` on the coordinator route and `"syncFrom": "coordinator"` on the corresponding worker action. Keep the worker's repository path configured. The snapshot includes the commit and its full tracked tree, including any committed secrets. It excludes parent history, other refs, local settings and untracked files. Submodules, packs larger than 16 MiB and trees that check out to more than 256 MiB require a separately provisioned repository. A worker that receives a snapshot it cannot verify, one over these limits or none at all runs nothing. The job ends indeterminate and names the reason. A worker can also use a trusted local mirror or HTTPS Git source in `syncFrom`. Avoid credentials in URLs. Snapshot delivery requires a current matching worker lease even when object storage is configured.

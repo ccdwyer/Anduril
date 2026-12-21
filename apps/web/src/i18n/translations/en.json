@@ -14753,6 +14753,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "No worker assigned",
   "cf66ca041da12a41": "Output SHA-256",
+  "c8ff0cef3182cf7a": "The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. Then start a new run.",
   "142d6940669c9686": "Nothing ran: the project snapshot failed its integrity check. The server owner should check the server’s checkout of this revision and the worker’s Git and free disk space. Retrying this step will not help. Start a new run.",
   "56ef97d848f5e89d": "Nothing ran: the project snapshot would check out more than 256 MiB. This check cannot pass as set up, so retrying or starting a new run will not help. The server owner should use a provisioned repository or shrink the tree.",
   "5768cb49b6b81546": "Nothing ran: the coordinator staged no snapshot for this job because its route does not send one, while the worker’s action expects one. The server owner can turn on Send this server’s snapshot of each revision for this check in Connections → Workers, or remove syncFrom from the worker’s manifest. Retrying this step will not help. Start a new run after that.",
@@ -14773,6 +14774,22 @@
   "61a284211b9eee68": "No job transitions yet.",
   "d8b0bbfb77d272d0": "Retry history",
   "7c0c54fa345474f0": "Load next 100",
+  "30f266862820cb60": "The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.",
+  "38eb78b537ce1061": "This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
+  "1806dfde8e515865": "This change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.",
+  "0cd9e89ad13892be": [
+    "This worker could not start the check. The program its first line names, “",
+    ["program"],
+    "”, may be missing there, or the check’s file is for another kind of computer."
+  ],
+  "c4a526f2f9b9481c": "This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.",
+  "ffcc51d65ea7f6cb": [
+    "The check stopped because “",
+    ["program"],
+    "” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project."
+  ],
+  "33c9f85adf5441df": "The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.",
+  "a70574060b1ba3fd": "This worker could not run the check.",
   "be3c38104ac9dff9": ["Recorded folder: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Change project folder",
   "b7c1f38432a9bb7b": "Checking repository…",

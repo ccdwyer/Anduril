@@ -27,7 +27,7 @@ import * as SnapshotObjects from "./SnapshotObjects.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { distributedMigration } from "./Migration.ts";
-import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./ReasonMigration.ts";
 import { checkSetup, makeRemoteCheckHandler } from "./RemoteCheck.ts";
 import * as CheckRoutes from "../fleet/checks/CheckRoutes.ts";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
@@ -86,6 +86,7 @@ const fixture = Effect.gen(function* () {
   yield* reviewMigration;
   yield* distributedEventsMigration;
   yield* distributedReasonMigration;
+  yield* checkNotRunMigration;
   yield* runAuthoringMigrations();
   const sql = yield* SqlClient.SqlClient;
   const workspacePath = yield* Effect.acquireRelease(
@@ -659,6 +660,67 @@ it.live("says why nobody picked up a check and what the owner can do", () =>
       yield* failure("ignored"),
       "Remote check <job> was not picked up in time: mac-1.local did not take it. Check that the worker is running and that its approved checks include this one, then start a new run.",
     );
+  }).pipe(Effect.scoped, Effect.provide(database)),
+);
+
+const advice =
+  " The code was not judged. Fix this, or pause that worker in Connections → Workers so another one takes the check. Then start a new run.";
+const older =
+  " A worker set up before this version also reports a check it could not start this way.";
+it.live.each([
+  [
+    { reason: "check_tool_missing", program: "bwrap" },
+    "Check “test” did not run on mac-1.local: it stopped because “bwrap” was not found or could not be run. It may be missing on that computer, or this change may have removed it from the project." +
+      advice,
+  ],
+  [
+    { reason: "check_not_started", program: undefined },
+    "Check “test” did not run on mac-1.local: that computer could not start it. The program its first line names may be missing there, or the check’s file is for another kind of computer." +
+      advice,
+  ],
+  [{ exitCode: 1 }, "Check “test” failed on mac-1.local with exit code 1."],
+  [
+    { exitCode: 127 },
+    "Check “test” failed on mac-1.local with exit code 127. That usually means a program is missing." +
+      older,
+  ],
+  [
+    { exitCode: null },
+    "Check “test” failed on mac-1.local. It started, but was stopped before it finished: it ran too long, printed too much or was ended by the computer." +
+      older,
+  ],
+] as const)("stops the run and says whether the check ran for %o", ([result, message]) =>
+  Effect.gen(function* () {
+    const { configured, handler } = yield* fixture;
+    yield* runFleetMigrations();
+    yield* addWorker("active");
+    const queued = yield* Deferred.make<void>();
+    const enqueue = JobStore.enqueue;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        vi
+          .spyOn(JobStore, "enqueue")
+          .mockImplementation((job) =>
+            enqueue(job).pipe(Effect.tap(() => Deferred.succeed(queued, undefined))),
+          ),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+    const waiter = yield* handler(context()).pipe(configured, Effect.flip, Effect.forkChild);
+    yield* Deferred.await(queued);
+    const claim = yield* JobStore.claim(offer);
+    if (!claim) return assert.fail("no claim");
+    const lease = [offer.workerId, claim.job.jobId, claim.leaseToken] as const;
+    yield* "reason" in result
+      ? JobStore.reportNotRun(...lease, result.reason, result.program)
+      : JobStore.finish(...lease, { ok: false, ...result, outputSha256: "f".repeat(64) });
+    const failure = yield* Fiber.join(waiter);
+    assert.instanceOf(failure, StepFailed);
+    assert.strictEqual(failure.message, message);
+    // Replaying the step reads the same ended job: nothing runs again and nothing passes.
+    const again = yield* handler(context()).pipe(configured, Effect.flip);
+    assert.strictEqual(again.message, message);
+    assert.lengthOf(yield* JobStore.list("project"), 1);
   }).pipe(Effect.scoped, Effect.provide(database)),
 );
 

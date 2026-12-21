@@ -92,12 +92,28 @@ export const IndeterminateReason = Schema.Literals([
   "snapshot_missing",
 ]);
 export type IndeterminateReason = typeof IndeterminateReason.Type;
+// Why a worker could not run a check. Never for an agent, whose start may be billed.
+export const CheckNotRunReason = Schema.Literals([
+  "check_changed",
+  "source_unavailable",
+  "source_refused",
+  "check_not_started",
+  "check_tool_missing",
+]);
+export type CheckNotRunReason = typeof CheckNotRunReason.Type;
+// The worker reads this from output the checked code can write, so only a plain file name passes.
+export const ProgramName = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._+@-]{0,63}$/),
+);
 export const JobView = Schema.Struct({
   job: JobSpec,
   state: Schema.Literals(["queued", "running", "passed", "failed", "cancelled", "indeterminate"]),
   workerId: Schema.NullOr(id),
   receipt: Schema.NullOr(Receipt),
   indeterminateReason: Schema.optionalKey(IndeterminateReason),
+  checkNotRun: Schema.optionalKey(
+    Schema.Struct({ reason: CheckNotRunReason, program: Schema.optionalKey(ProgramName) }),
+  ),
   createdAtMs: Schema.Int,
   updatedAtMs: Schema.Int,
 });

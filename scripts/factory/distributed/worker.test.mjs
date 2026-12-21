@@ -1901,7 +1901,7 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     ]) {
       expect(await runCheck(config, job, signal(), input)).toEqual(failed);
     }
-    expect(await runCheck(f.config, f.job, signal(), review)).toEqual(failed);
+    await expect(runCheck(f.config, f.job, signal(), review)).rejects.toThrow("did not run");
     await NodeFSP.appendFile(f.executable, "# replaced");
     expect(await runCheck(config, job, signal(), review)).toEqual(failed);
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1938,10 +1938,12 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
       { revision: "HEAD" },
       { revision: bad },
     ]) {
-      expect(await runCheck(f.config, { ...f.job, ...patch }, signal())).toEqual(failed);
+      await expect(runCheck(f.config, { ...f.job, ...patch }, signal())).rejects.toThrow(
+        "did not run",
+      );
     }
     await NodeFSP.appendFile(f.executable, "# changed");
-    expect(await runCheck(f.config, f.job, signal())).toEqual(failed);
+    await expect(runCheck(f.config, f.job, signal())).rejects.toThrow("did not run");
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("interrupts a running check on renewal denial without finishing", async (t) => {
@@ -1956,6 +1958,93 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     expect(calls.at(-1)).toMatchObject({ operation: "renew", present: true });
     const cwd = (await NodeFSP.readFile(f.marker, "utf8")).trim();
     await expect(NodeFSP.stat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+  const renewed = (res) => res.end(JSON.stringify({ leaseUntilMs: 130000 }));
+  const replaceCheck = async (f, bytes) => {
+    const action = { ...f.action, contentSha256: hash(bytes) };
+    f.job.contentSha256 = action.contentSha256;
+    await NodeFSP.writeFile(f.executable, bytes, { mode: 0o700 });
+    await NodeFSP.writeFile(
+      f.env.FACTORY_WORKER_MANIFEST,
+      JSON.stringify({
+        actions: [{ ...action, executable: f.executable, repository: f.repository }],
+      }),
+    );
+  };
+  it.for([
+    [
+      "its interpreter is not installed",
+      { reason: "check_not_started", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/opt/no-such-tool\nexit 0\n"),
+    ],
+    [
+      "env cannot find its interpreter",
+      { reason: "check_tool_missing", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/usr/bin/env no-such-tool\nexit 0\n"),
+    ],
+    [
+      "a tool it calls is not installed",
+      { reason: "check_tool_missing", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/bin/sh\nno-such-tool --version\n"),
+    ],
+    [
+      "a tool it calls cannot be executed",
+      { reason: "check_tool_missing", program: "file" },
+      (f) => replaceCheck(f, "#!/bin/sh\n./file\n"),
+    ],
+    [
+      "the missing program has an unsafe name",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\n'<b>tool'\n"),
+    ],
+    [
+      "its file changed after approval",
+      { reason: "check_changed" },
+      (f) => NodeFSP.appendFile(f.executable, "# changed"),
+    ],
+    [
+      "the revision cannot be fetched",
+      { reason: "source_unavailable" },
+      (f) => Object.assign(f.job, { revision: "0".repeat(40) }),
+    ],
+    [
+      "the change links outside the project",
+      { reason: "source_refused" },
+      async (f) => {
+        await NodeFSP.symlink(f.executable, NodePath.join(f.repository, "escape"));
+        f.job.revision = f.commit("escape");
+      },
+    ],
+  ])("gives a check back without a verdict when %s", async ([, report, arrange], t) => {
+    const f = await fixture(t, "exit 0");
+    await arrange(f);
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon"]);
+    expect(calls.at(-1).body).toEqual({ jobId: "job", leaseToken: "lease", ...report });
+  });
+  it.for([
+    ["exit 1", 1],
+    ["kill -9 $$", null],
+  ])("still fails a check that starts and then ends with %s", async ([script, exitCode], t) => {
+    const f = await fixture(t, script);
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "finish"]);
+    expect(calls.at(-1).body.receipt).toEqual({ ...failed, exitCode });
+  });
+  it("reports a failure to a coordinator that predates these reasons and keeps working", async (t) => {
+    const f = await fixture(t, "exit 0");
+    const revision = f.job.revision;
+    f.job.revision = "0".repeat(40);
+    f.abandon = (res) => res.writeHead(400).end();
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon", "finish"]);
+    expect(calls.at(-1).body.receipt).toEqual(failed);
+    f.job.revision = revision;
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.at(-1).body.receipt.ok).toBe(true);
   });
   it.for([
     ["yes noise >&2", 10000],
@@ -2328,6 +2417,15 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
   ])("refuses unsafe or empty candidate %s", async (body, t) => {
     const f = await builder(t, body);
     expect(await runCheck(f.config, f.job, signal(), f.review)).toEqual(failed);
+  });
+  it("reports a build that could not start as failed, so its cost stays open", async (t) => {
+    const f = await builder(t, "echo added > file");
+    const { config, calls } = await coordinator(t, f, (res) =>
+      res.end(JSON.stringify({ leaseUntilMs: 130000 })),
+    );
+    f.job.revision = "0".repeat(40);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ operation: "finish", body: { receipt: failed } });
   });
   it("rejects unsecured and credential-bearing mirrors", async (t) => {
     const f = await builder(t, "echo added > file");

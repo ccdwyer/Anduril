@@ -39,6 +39,29 @@ const decodeEvents = Schema.decodeUnknownSync(
     ).check(Schema.isMaxLength(pageSize)),
   }),
 );
+function notRunText(
+  { reason, program }: { readonly reason: string; readonly program?: string },
+  gt: ReturnType<typeof useGT>,
+) {
+  switch (reason) {
+    case "check_changed":
+      return gt`The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.`;
+    case "source_unavailable":
+      return gt`This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.`;
+    case "source_refused":
+      return gt`This change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.`;
+    case "check_not_started":
+      return program
+        ? gt`This worker could not start the check. The program its first line names, “${{ program }}”, may be missing there, or the check’s file is for another kind of computer.`
+        : gt`This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.`;
+    case "check_tool_missing":
+      return program
+        ? gt`The check stopped because “${{ program }}” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`
+        : gt`The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`;
+    default:
+      return gt`This worker could not run the check.`;
+  }
+}
 const checkView = Schema.Struct({
   job: Schema.Struct({
     jobId: Schema.NonEmptyString,
@@ -50,6 +73,9 @@ const checkView = Schema.Struct({
   }),
   state: jobState,
   indeterminateReason: Schema.optionalKey(Schema.String),
+  checkNotRun: Schema.optionalKey(
+    Schema.Struct({ reason: Schema.String, program: Schema.optionalKey(Schema.String) }),
+  ),
   updatedAtMs: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000000 })),
   ),
@@ -250,7 +276,9 @@ function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 
         <p>{gt`No remote checks for this project yet.`}</p>
       ) : (
         <ul className="max-h-96 divide-y divide-border overflow-y-auto">
-          {data.jobs.map(({ job, state, indeterminateReason, workerId, receipt, updatedAtMs }) => {
+          {data.jobs.map((entry) => {
+            const { job, state, indeterminateReason, workerId, receipt, updatedAtMs } = entry;
+            const { checkNotRun } = entry;
             const build = job.actionId === "build.codex";
             const review = job.actionId === "review.codex";
             const agent = build || review;
@@ -283,7 +311,9 @@ function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 
                       ? gt`Patch returned`
                       : review && state === "passed"
                         ? gt`Review returned`
-                        : (waiting ?? labels[state])}
+                        : checkNotRun
+                          ? gt`Couldn’t run`
+                          : (waiting ?? labels[state])}
                   </span>
                 </div>
                 {build && state === "passed" && (
@@ -308,7 +338,13 @@ function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 
                     {gt`Output SHA-256`} <code>{receipt.outputSha256}</code>
                   </p>
                 )}
-                {state === "indeterminate" && (
+                {checkNotRun && (
+                  <p className="break-normal">
+                    {notRunText(checkNotRun, gt)}{" "}
+                    {gt`The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. Then start a new run.`}
+                  </p>
+                )}
+                {state === "indeterminate" && !checkNotRun && (
                   <p className="break-normal">
                     {!agent && indeterminateReason === "snapshot_integrity"
                       ? gt`Nothing ran: the project snapshot failed its integrity check. The server owner should check the server’s checkout of this revision and the worker’s Git and free disk space. Retrying this step will not help. Start a new run.`
