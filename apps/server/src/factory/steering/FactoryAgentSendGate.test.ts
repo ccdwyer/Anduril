@@ -17,12 +17,14 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../../workflows/WorkflowAgents.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import { isMeteredRun } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import { CONTROLS_UNREADABLE, FACTORY_DRAINING, FACTORY_FROZEN } from "./FactoryDrainControl.ts";
 import { FACTORY_STEP_ENDED } from "./FactoryStockSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { factorySteerMessageId } from "./SteeringMessageIds.ts";
@@ -719,6 +721,96 @@ it.effect("holds an agent's and a schedule's message to the Build switch, as a t
       assert.isFalse(yield* allowed("sender", send(chat)));
       assert.isTrue(Exit.isFailure(yield* fire({ ...send(chat), scheduledTaskId: "schedule-1" })));
     }
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("holds a linked computer's later turn in its own chat like that chat's first one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Opened under a drain, these are no factory requests. The last one is.
+    const chats = { plain: null, step: "fix", team: TEAM_REQUEST_WORKFLOW, request: "fix" };
+    for (const [chat, workflow] of Object.entries(chats)) {
+      yield* thread(chat);
+      yield* run(chat, "completed");
+      if (workflow !== null)
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+          json_set(payload_json, '$.workflowRun', json(${JSON.stringify({ workflow })}))
+          WHERE thread_id = ${chat}`;
+      if (chat !== "request")
+        yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES (${chat}, 0)`;
+    }
+    /** What the other computer is told, or null where its command passes. */
+    const answer = (command: ReturnType<typeof send>, linked = true) =>
+      Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+        gate.guard(command)(Effect.void),
+      ).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope(undefined),
+          client: { sessionId: "peer", label: "Peer", access: "full-access", linked },
+        }),
+        Effect.flip,
+        Effect.option,
+        Effect.map((refusal) => (refusal._tag === "Some" ? String(refusal.value.cause) : null)),
+      );
+    const setMode = (mode: string) => sql`
+      INSERT INTO factory_steering_control_changes (
+        mode, previous_mode, set_by, role, set_at, reason
+      ) VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-06', 'test')`;
+    /** A message in each way it can be sent, and a queued one that is changed or started. */
+    const turns = (chat: string) => [
+      ...["queue_after_active", "steer_active", "restart_active"].map((type) => ({
+        ...send(chat),
+        dispatchMode: { type },
+      })),
+      send(chat, "queued-run.edit"),
+      send(chat, "queued-run.start"),
+      send(chat, "queue.resume"),
+    ];
+    const answers = (chat: string) =>
+      Effect.map(
+        Effect.forEach(turns(chat), (command) => answer(command)),
+        (all) => [...new Set(all)],
+      );
+
+    assert.deepEqual(yield* answers("step"), [null]);
+    assert.deepEqual(yield* answers("team"), [null]);
+
+    yield* setMode("freeze");
+    assert.deepEqual(yield* answers("step"), [FACTORY_FROZEN]);
+    assert.deepEqual(yield* answers("team"), [FACTORY_FROZEN]);
+    assert.equal(yield* answer(send("step", "runtime-request.respond")), FACTORY_FROZEN);
+    // Stopping always works, and a chat no workflow opened is not the other computer's work.
+    for (const type of ["queued-run.cancel", "run.interrupt"])
+      assert.isNull(yield* answer(send("step", type)));
+    assert.deepEqual(yield* answers("plain"), [null]);
+    assert.isNull(yield* answer(send("step"), false));
+
+    yield* setMode("drain");
+    assert.deepEqual(yield* answers("step"), [null]);
+    assert.deepEqual(yield* answers("team"), [FACTORY_DRAINING]);
+    assert.isNull(yield* answer(send("team", "runtime-request.respond")));
+    const recorded = send("request");
+    assert.isNull(yield* answer(recorded));
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json, '$.workflowRun.workflow', ${TEAM_REQUEST_WORKFLOW})
+      WHERE thread_id = 'request'`;
+    const refused = send("request");
+    assert.equal(yield* answer(refused), FACTORY_DRAINING);
+    assert.deepInclude(yield* recordOf(refused), {
+      outcome: "refused",
+      refusal: "linked_start_held",
+    });
+
+    // Builds are off on a new server. That counts once somebody owns the project.
+    yield* setMode("open");
+    assert.deepEqual(yield* answers("team"), [null]);
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES ('project', 'person', 'owner', 1)`;
+    assert.include((yield* answers("team"))[0], "Builds are not allowed on this server");
+    assert.deepEqual(yield* answers("step"), [null]);
+
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    assert.deepEqual(yield* answers("step"), [CONTROLS_UNREADABLE]);
   }).pipe(Effect.provide(layerWith())),
 );
 

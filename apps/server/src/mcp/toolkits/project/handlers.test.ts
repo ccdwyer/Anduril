@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GitRefName,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,16 +16,30 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import {
+  CONTROLS_UNREADABLE,
+  FACTORY_DRAINING,
+  FACTORY_FROZEN,
+} from "../../../factory/steering/FactoryDrainControl.ts";
+import { makeLinkedStartHold } from "../../../factory/steering/chatTurns.ts";
+import { runFactoryExecutionMigrations } from "../../../factory/execution/ExecutionMigrations.ts";
+import { runRolesMigrations } from "../../../factory/roles/RolesMigrations.ts";
+import { runFactorySteeringMigrations } from "../../../factory/steering/SteeringMigrations.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "../../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -32,6 +47,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../../../workflows/WorkflowAgents.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -55,6 +71,8 @@ const clientLaunchHarness = (input: {
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
+  /** Launches save the chat and its first turn. No worker runs, so nothing starts it. */
+  readonly savesLaunches?: true;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
@@ -74,6 +92,19 @@ const clientLaunchHarness = (input: {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-client-launch-",
     name: "mcp-project-handlers",
+    ...(input.savesLaunches
+      ? {
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+            {
+              instanceId: modelSelection.instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+              openSession: () => Effect.die("No provider process needed to save a launch"),
+            },
+          ]),
+        }
+      : {}),
     environmentDescriptor: {
       environmentId,
       label: "Test",
@@ -160,6 +191,7 @@ const clientLaunchHarness = (input: {
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
         launch: (launch) => {
           input.launched.push(launch);
+          if (input.savesLaunches) return real.launch(launch);
           if (input.refusedByCeiling) {
             return Effect.fail(
               new ThreadLaunch.ThreadLaunchError({
@@ -321,6 +353,13 @@ it.effect("project readiness is opt-in and only returned to a writable linked co
   ),
 );
 
+/** The tables Factory's mode, Build switch and project owners are read from. */
+const factoryControls = Effect.all([
+  runFactorySteeringMigrations(),
+  runFactoryExecutionMigrations(),
+  runRolesMigrations(),
+]);
+
 it.effect("a peer checks the checkout and reports its signed-in model under the link ceiling", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -369,12 +408,295 @@ it.effect("a peer checks the checkout and reports its signed-in model under the 
     expect((yield* list()).at(-1)?.result).toMatchObject({
       teamAgents: [{ projectId, instanceId, model: "preferred", runtimeMode: "approval-required" }],
     });
+    // Frozen or draining, it offers no agent, so a request elsewhere shows it as unavailable.
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    for (const mode of ["freeze", "drain"]) {
+      yield* sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES (${mode}, 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
+      const held = yield* list().pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+      expect(held.at(-1)?.result).toMatchObject({ projects: [{ id: projectId }], teamAgents: [] });
+    }
+    // Nor does a project whose owner has builds off.
+    yield* sql`UPDATE factory_steering_control_changes SET mode = 'open'`;
+    const offered = () =>
+      list().pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+    expect(yield* offered()).toMatchObject({ teamAgents: [{ projectId }] });
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+    expect(yield* offered()).toMatchObject({ projects: [{ id: projectId }], teamAgents: [] });
     yield* fs.writeFileString(
       `${workspaceRoot}/package.json`,
       JSON.stringify({ dependencies: { example: "1.0.0" } }),
     );
     expect((yield* list()).at(-1)?.result).toMatchObject({ teamAgents: [] });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a frozen computer starts no workflow step or Team task of a linked one", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    let duringBaseCheck: Effect.Effect<void> = Effect.void;
+    const { built, call, projectId } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched,
+      checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
+        workspaceStrategy.type === "worktree" && workspaceStrategy.baseRef === "gone"
+          ? Effect.fail(
+              new ThreadLaunch.ThreadLaunchBaseRefError({
+                projectId,
+                projectTitle: "Client target",
+                workspaceRoot: "/projects/client-target",
+                baseRef: workspaceStrategy.baseRef,
+              }),
+            )
+          : duringBaseCheck,
+    });
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    const setMode = (
+      mode: "open" | "drain" | "freeze",
+    ) => sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
+    const launch = (
+      clientRequestId: string,
+      {
+        workflow,
+        factory = "1",
+        baseRef,
+        project = projectId,
+      }: { workflow?: string; factory?: string; baseRef?: string; project?: ProjectId } = {},
+    ) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId: project,
+        message: "Fix the bug",
+        clientRequestId,
+        ...(baseRef === undefined
+          ? {}
+          : { workspaceStrategy: { type: "worktree", baseRef: GitRefName.make(baseRef) } }),
+        ...(workflow === undefined
+          ? {}
+          : {
+              workflowRun: {
+                environmentId: EnvironmentId.make("elsewhere"),
+                runId: "run-1",
+                workflow,
+                step: "write",
+              },
+            }),
+      }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: factory }),
+        ),
+      );
+    const step = { workflow: "fix" };
+
+    yield* launch("accepted", step);
+    const unknownProject = { ...step, project: ProjectId.make("project:unknown") };
+    expect(yield* launch("unknown project", unknownProject)).toMatchObject({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+    expect(yield* launch("no base", { ...step, baseRef: "gone" })).toMatchObject({
+      code: "invalid_request",
+    });
+    // The freeze can come while the base branch is looked up.
+    duringBaseCheck = Effect.orDie(setMode("freeze"));
+    expect(yield* launch("frozen meanwhile", { ...step, baseRef: "main" })).toMatchObject({
+      code: "capability_denied",
+      message: FACTORY_FROZEN,
+    });
+    // Nothing started, and a missing base branch does not hide that.
+    expect(yield* launch("no base", { ...step, baseRef: "gone" })).toMatchObject({
+      code: "capability_denied",
+      message: FACTORY_FROZEN,
+    });
+    for (const workflow of ["fix", TEAM_REQUEST_WORKFLOW])
+      expect(yield* launch(`frozen ${workflow}`, { workflow })).toMatchObject({
+        code: "capability_denied",
+        message: FACTORY_FROZEN,
+      });
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    expect(yield* launch("unread", step)).toMatchObject({
+      code: "capability_denied",
+      message: CONTROLS_UNREADABLE,
+    });
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+    expect(launched).toHaveLength(1);
+
+    // A repeat of a start accepted before the freeze, one a person may have asked an agent for,
+    // and a server without Factory.
+    yield* launch("accepted", step);
+    yield* launch("asked");
+    yield* launch("no factory", { ...step, factory: "0" });
+    expect(launched).toHaveLength(4);
+
+    // A drain stops a Team task and lets a workflow step start, as here.
+    yield* setMode("drain");
+    expect(yield* launch("draining", { workflow: TEAM_REQUEST_WORKFLOW })).toMatchObject({
+      code: "capability_denied",
+      message: FACTORY_DRAINING,
+    });
+    yield* launch("frozen fix", step);
+    expect(launched).toHaveLength(5);
+    yield* setMode("open");
+    yield* launch("draining", { workflow: TEAM_REQUEST_WORKFLOW });
+    expect(launched).toHaveLength(6);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a frozen computer answers a repeated start with the chat it already has", () =>
+  Effect.gen(function* () {
+    const { built, call, projectId, modelSelection } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched: [],
+      savesLaunches: true,
+    });
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    const launch = call("t3_thread_launch", {
+      title: "Fix",
+      projectId,
+      modelSelection,
+      message: "Fix the bug",
+      clientRequestId: "accepted",
+      workflowRun: {
+        environmentId: EnvironmentId.make("elsewhere"),
+        runId: "run-1",
+        workflow: "fix",
+        step: "write",
+      },
+    }).pipe(
+      Effect.map((results) => results.at(-1)?.result),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+      ),
+    );
+    const { threadId } = (yield* launch) as { readonly threadId: ThreadId };
+    const threads = yield* ThreadManagement.ThreadManagementService.pipe(
+      Effect.provideContext(built),
+    );
+    // The first start is done with the chat before the freeze.
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+      Stream.filter(
+        ({ event }) => event.type === "run.updated" && event.payload.status !== "preparing",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    );
+    yield* sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('freeze', 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
+    const saved = sql`SELECT
+      (SELECT COUNT(*) FROM orchestration_v2_projection_threads) AS chats,
+      (SELECT COUNT(*) FROM orchestration_v2_projection_messages) AS messages,
+      (SELECT COUNT(*) FROM orchestration_v2_projection_runs) AS turns`;
+    expect(yield* launch).toMatchObject({ threadId });
+    expect(yield* saved).toEqual([{ chats: 1, messages: 1, turns: 1 }]);
+
+    // A server that stopped while it prepared the turn cancels it, and a repeat starts nothing.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = 'preparing', payload_json = json_set(payload_json, '$.status', 'preparing')`;
+    yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.pipe(
+      Effect.flatMap((recovery) => recovery.recover),
+      Effect.provide(ProviderRuntimeRecovery.layer),
+      Effect.provideContext(built),
+    );
+    expect(yield* launch).toMatchObject({ threadId });
+    expect(yield* saved).toEqual([{ chats: 1, messages: 1, turns: 1 }]);
+    expect(yield* sql`SELECT status FROM orchestration_v2_projection_runs`).toEqual([
+      { status: "cancelled" },
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a linked computer's Team task waits for builds where the project has an owner", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { built, call, projectId } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched,
+    });
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    const launch = (clientRequestId: string, workflow = TEAM_REQUEST_WORKFLOW) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId,
+        message: "Fix the bug",
+        clientRequestId,
+        workflowRun: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          runId: "run-1",
+          workflow,
+          step: "write",
+        },
+      }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+    const refused = (message: string) =>
+      Effect.map(launch("refused"), (result) =>
+        expect(result).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining(message),
+        }),
+      );
+
+    // Builds are off on a new server. Without an owner nobody could turn them on.
+    yield* launch("no owner");
+    expect(launched).toHaveLength(1);
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+    yield* refused("Builds are not allowed on this server");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unread`;
+    yield* refused("could not be checked");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN unread TO enabled`;
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN role TO unread`;
+    yield* refused(CONTROLS_UNREADABLE);
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN unread TO role`;
+    expect(
+      yield* makeLinkedStartHold.pipe(
+        Effect.flatMap((hold) => hold.refusal(TEAM_REQUEST_WORKFLOW, "")),
+        Effect.provideContext(built),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      ),
+    ).toContain("Builds are not allowed on this server");
+    expect(launched).toHaveLength(1);
+
+    // A workflow step opens a chat of its own, whose first turn runs, as here.
+    yield* launch("step", "fix");
+    yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, 1, 'owner', 1)`;
+    yield* launch("refused");
+    expect(launched).toHaveLength(3);
+  }).pipe(Effect.scoped),
 );
 
 it.effect(

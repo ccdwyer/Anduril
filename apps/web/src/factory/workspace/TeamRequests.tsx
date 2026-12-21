@@ -134,7 +134,7 @@ function RequestPanel({
         setError(startHoldText(gt, reply.paused));
       } else if (reply?.error === "offline") {
         setError(
-          gt`A computer is unavailable. Check that Anduril is open, an agent is signed in and package file changes are saved in Git.`,
+          gt`A computer is unavailable. Check that Anduril is open there, an agent is signed in, package file changes are saved in Git, builds are on if the project has an owner, and Factory isn't frozen or draining.`,
         );
       } else {
         setError(

@@ -41,7 +41,10 @@ import { distributedMigration } from "./Migration.ts";
 import { makeRemoteCheckHandler } from "./RemoteCheck.ts";
 
 // These tests are about other gates; builds are on for every project here.
-beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+beforeEach(() => {
+  vi.stubEnv("T3CODE_FACTORY", "1");
+  vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1");
+});
 afterEach(() => void vi.unstubAllEnvs());
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -125,6 +128,7 @@ printf 'pinned:%s\\n' "$(git rev-parse HEAD)"
   );
   const pin = { ...action, projectId, capability: "node.build" };
   const config = ConfigProvider.fromUnknown({
+    T3CODE_FACTORY: "1",
     T3CODE_FACTORY_EXECUTION_ENABLED: "1",
     T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
     T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: workspacePath }),

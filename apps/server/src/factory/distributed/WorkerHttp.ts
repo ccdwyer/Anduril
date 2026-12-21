@@ -1,5 +1,6 @@
 import { ProjectId, type WorkerId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -77,6 +78,7 @@ const decode = Schema.decodeUnknownOption(
   { onExcessProperty: "error" },
 );
 
+const factoryOn = Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
 const headers = { "cache-control": "no-store" };
 const response = (status: number, body: unknown) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers });
@@ -248,6 +250,8 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
             return idle();
+          // With Factory off, nothing here follows a job. Queued ones wait until it is on again.
+          if (!(yield* factoryOn)) return idle();
           // A project whose builds are off gets no new work. Only a confirmed off cancels its queued
           // jobs; a setting or switch that couldn't be read just refuses this claim.
           const switchedOff = new Set<string>();

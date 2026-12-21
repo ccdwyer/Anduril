@@ -51,6 +51,10 @@ export const ComputerSetupCommand = Schema.Union([
     enabled: Schema.Boolean,
     projectId: Schema.optionalKey(ProjectId),
   }),
+  Schema.Struct({
+    action: Schema.Literal("building-off"),
+    projectId: Schema.optionalKey(ProjectId),
+  }),
   Schema.Struct({ action: Schema.Literal("install-browser"), projectId: ProjectId }),
   Schema.Struct({
     action: Schema.Literal("prepare"),
@@ -71,6 +75,12 @@ export const ComputerSetupResponse = Schema.Struct({
       enabled: Schema.Boolean,
       building: Schema.Boolean,
       saved: Schema.Boolean,
+      restarting: Schema.optionalKey(Schema.Boolean),
+      restarts: Schema.optionalKey(Schema.Boolean),
+      /** False: the choice was saved, but this server restarts only by hand. Older servers omit it. */
+      restartPending: Schema.optionalKey(Schema.Boolean),
+      canTurnOff: Schema.optionalKey(Schema.Boolean),
+      failed: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   webChecksOptIn: Schema.optionalKey(Schema.Boolean),
@@ -84,7 +94,15 @@ export const ComputerSetupResponse = Schema.Struct({
   project: Schema.optionalKey(project),
   installer: Schema.optionalKey(Schema.Literals(["started", "manual"])),
   error: Schema.optionalKey(
-    Schema.Literals(["invalid", "denied", "unavailable", "changed", "busy", "failed"]),
+    Schema.Literals([
+      "invalid",
+      "denied",
+      "unavailable",
+      "changed",
+      "busy",
+      "failed",
+      "restart-folder",
+    ]),
   ),
 });
 export type ComputerSetupResponse = typeof ComputerSetupResponse.Type;
