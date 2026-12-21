@@ -2,6 +2,7 @@ import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
+  PLAIN_SITE,
   WebVerifierPresetConfig,
   type EnvironmentId,
   type FactoryRolesListProjectMembersResult,
@@ -15,6 +16,7 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { factoryLocation } from "./factoryLocation";
+import { offeredWebRecipe, recipeLabel } from "./PlainWebsite";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 interface Props {
@@ -24,7 +26,10 @@ interface Props {
 }
 
 const isWebPreset = Schema.is(WebVerifierPresetConfig);
-export const recipes = ["node build.mjs", "npm run build", "npm ci && npm run build"];
+const buildCommands = ["node build.mjs", "npm run build", "npm ci && npm run build"];
+/** "No build step" is offered only for a project that works that way, or already has it. */
+export const webRecipes = (setup: Pick<Setup, "plainSite">, saved: unknown) =>
+  setup.plainSite || saved === PLAIN_SITE ? [...buildCommands, PLAIN_SITE] : buildCommands;
 const defaultUrl = "http://127.0.0.1:4173/";
 export function webPreset(buildCommand: string, targetUrl = defaultUrl) {
   return {
@@ -88,7 +93,8 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
   const repairCommand = issue === "command" || issue === "preset" || !!setup.webToolProblem;
   const repairUrl = issue === "url" || issue === "preset";
   const replacePreset: boolean = issue === "preset" && !isWebPreset(binding.config);
-  const buildCommand = command || (setup.webToolProblem ? "" : setup.webBuildCommand) || "";
+  const buildCommand = command || (setup.webToolProblem ? "" : offeredWebRecipe(setup)) || "";
+  const recipes = webRecipes(setup, binding.config.buildCommand);
   const savedRecipe = recipes.find((recipe) => recipe === binding.config.buildCommand);
   const parsed = URL.parse(url);
   const ready =
@@ -137,7 +143,8 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
       <TechnicalDetails>
         <code>{plugin.name}</code>
       </TechnicalDetails>
-      {!repairCommand && (savedRecipe ? <code>{savedRecipe}</code> : gt`Custom build command`)}
+      {!repairCommand &&
+        (savedRecipe ? <code>{recipeLabel(savedRecipe, gt)}</code> : gt`Custom build command`)}
       {review && (
         <>
           <span>{gt`Project owner review required`}</span>
@@ -175,7 +182,9 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
               >
                 {!buildCommand && <option value="">{gt`Select a build command`}</option>}
                 {recipes.map((recipe) => (
-                  <option key={recipe}>{recipe}</option>
+                  <option key={recipe} value={recipe}>
+                    {recipeLabel(recipe, gt)}
+                  </option>
                 ))}
               </select>
             </label>

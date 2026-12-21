@@ -2,6 +2,7 @@ import { InboxNavigationCount } from "../inbox/InboxBadge";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
+  PLAIN_SITE,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   FactoryRolesError,
@@ -45,6 +46,7 @@ import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
 import { memberDisplayName, memberName, memberNameWithId } from "../org/memberName";
 import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
+import { noWebBuildMessage, offeredWebRecipe, PlainWebsiteNote } from "./PlainWebsite";
 import { RepositorySetup } from "./RepositorySetup";
 import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
 import { WebVerifierSettings } from "./WebVerifierSettings";
@@ -372,7 +374,8 @@ function WebVerifierSetup({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const canSetUp = useCanSetUpComputer(environmentId);
-  const { projectId, webBuildCommand } = setup;
+  const { projectId } = setup;
+  const recipe = offeredWebRecipe(setup);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   if (!setup.webVerifier)
@@ -456,10 +459,10 @@ function WebVerifierSetup({
     return status[setup.webBuild ?? "unavailable"];
   }
   if (!owner) return gt`Ask a project owner to configure the browser check for this project.`;
-  if (!webBuildCommand)
+  if (!recipe)
     return (
       <>
-        {gt`Add a build script to package.json or a build.mjs file at the project root, then refresh.`}
+        {noWebBuildMessage(setup.plainSiteRefusal, gt)}
         <Button size="xs" variant="outline" onClick={() => refresh()}>{gt`Refresh`}</Button>
       </>
     );
@@ -475,7 +478,7 @@ function WebVerifierSetup({
         enabled: true,
         expectedUpdatedAtMs: null,
         secretBindings: {},
-        config: webPreset(webBuildCommand),
+        config: webPreset(recipe),
       });
       const saved = AsyncResult.isSuccess(result) && result.value.binding;
       confirmed =
@@ -492,8 +495,13 @@ function WebVerifierSetup({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <TechnicalDetails>
-        <code>factory.verifier.web</code> · <code>{webBuildCommand}</code>
+        <code>factory.verifier.web</code> · <code>{recipe}</code>
       </TechnicalDetails>
+      {recipe === PLAIN_SITE && (
+        <div className="basis-full">
+          <PlainWebsiteNote site={setup.plainSite} />
+        </div>
+      )}
       <Button
         size="xs"
         variant="outline"
@@ -701,7 +709,8 @@ function ProjectSetup({
   const needsBuildRepository =
     setup.webVerifier &&
     setup.webBuild === "missing" &&
-    !setup.webBuildCommand &&
+    !offeredWebRecipe(setup) &&
+    !setup.plainSiteRefusal &&
     !setup.repository;
   const browserReady = setup.browserReady === undefined || setup.browserReady === true;
   const webReady =
@@ -714,7 +723,7 @@ function ProjectSetup({
     setup.webVerifier &&
     browserReady &&
     setup.webBuild === "missing"
-      ? setup.webBuildCommand
+      ? offeredWebRecipe(setup)
       : undefined;
   const otherChecksReady =
     !!checks.choice && (!checks.other || commandsReady) && (!checks.phone || checks.phoneReady);
@@ -843,6 +852,7 @@ function ProjectSetup({
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={offeredWebBuild}
+            plainSite={setup.plainSite}
             publishWorkflow={
               author &&
               setup.workflowVersion === null &&

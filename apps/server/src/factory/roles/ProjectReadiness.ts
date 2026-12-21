@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   type FactoryProducts,
+  PLAIN_SITE,
   PROJECT_CHECKS,
   type ProjectId,
   type ProviderInstanceId,
@@ -57,6 +58,7 @@ import {
   parseWebBuildCommand,
   webBuildToolProblem,
 } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import { isPlainSite, readPlainSiteAt } from "../plugins/verifiers/PlainSite.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import { sanitizeWebPreviewUrl } from "../preview/WebPreviewSender.ts";
 
@@ -196,7 +198,7 @@ function webBuildIssue(preset: ReturnType<typeof decodeWebPreset>) {
   if (Option.isNone(preset)) return "preset" as const;
   const url = URL.parse(preset.value.targetUrl);
   const validUrl = url?.protocol === "http:" || url?.protocol === "https:";
-  if (!parseWebBuildCommand(preset.value.buildCommand))
+  if (!isPlainSite(preset.value.buildCommand) && !parseWebBuildCommand(preset.value.buildCommand))
     return validUrl ? ("command" as const) : ("preset" as const);
   return validUrl ? undefined : ("url" as const);
 }
@@ -384,10 +386,16 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const repo = absoluteDirectory(binding?.repoPath);
   const base = binding?.baseBranch;
   const root = absoluteDirectory(binding?.worktreeRoot);
+  let baseRevision: string | undefined;
   const repositoryIssue =
     fs && binding && !binding.requiresConfirmation && repo && base
       ? yield* checkRepository({ ...binding, repo: binding.repo ?? "" }).pipe(
           Effect.flatMap(() => checkProjectBase(repo, base, !binding.repo)),
+          Effect.tap((revision) =>
+            Effect.sync(() => {
+              baseRevision = revision;
+            }),
+          ),
           Effect.match({
             onSuccess: () => undefined,
             onFailure: (error) =>
@@ -460,17 +468,24 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
         : hasPhoneCheck
           ? ("phone" as const)
           : null;
+  const webChecks = choice !== "phone" && choice !== "other" && !disabledBy;
+  const undecided = web.webBuild === "missing" || ("webBuildIssue" in web && !!web.webBuildIssue);
+  const detected = webChecks && repo && fs ? yield* detectWebBuild(fs, path, repo) : undefined;
   const webBuildCommand =
-    choice !== "phone" &&
-    choice !== "other" &&
-    !disabledBy &&
-    (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
-    repo &&
-    fs
-      ? yield* detectWebBuild(fs, path, repo)
+    undecided || (command !== undefined && isPlainSite(command)) ? detected : undefined;
+  // A folder nobody confirmed yet has no base branch, so its current commit stands in.
+  const revision = baseRevision ?? (binding?.requiresConfirmation ? "HEAD" : undefined);
+  // Without a build command, the committed files can still be a website as they are.
+  const plain =
+    webChecks && !detected && repo && revision
+      ? yield* Effect.tryPromise({
+          try: (signal) => readPlainSiteAt(repo, revision, signal),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
+  const plainSite = plain && !("reason" in plain) ? plain : undefined;
   const tool =
-    choice !== "phone" && choice !== "other" && !disabledBy && (command ?? webBuildCommand);
+    webChecks && (command ?? webBuildCommand ?? (undecided && plainSite ? PLAIN_SITE : undefined));
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
     : (yield* Effect.promise(() => isolationAvailable(repo ?? undefined)))
@@ -545,6 +560,15 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     ...(secondReview === null ? {} : { secondReview: secondReview ?? ("custom" as const) }),
     ...web,
     ...(webBuildCommand ? { webBuildCommand } : {}),
+    ...(plainSite
+      ? {
+          plainSite: {
+            leftOut: plainSite.leftOut.length,
+            leftOutNames: plainSite.leftOut.slice(0, 3),
+          },
+        }
+      : {}),
+    ...(undecided && plain && "reason" in plain ? { plainSiteRefusal: plain } : {}),
     ...(yield* executionReadiness(projectId, sql)),
     ...((yield* readAdminProjectRepository(projectId)) ? { repositoryManaged: true } : {}),
     ...(binding && !binding.requiresConfirmation && !binding.repo ? { localRepository: true } : {}),

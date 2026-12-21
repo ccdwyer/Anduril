@@ -173,7 +173,7 @@ function OpenBuild({
               : gt`Open this build`}
       </Button>
       {platform === "web" ? (
-        <p className="text-muted-foreground">{gt`Opens on the server computer. Outside sites are blocked, so some images or services may be missing.`}</p>
+        <p className="text-muted-foreground">{gt`Opens on the server computer. This window has no internet. Styles, fonts, images and services from other sites are missing here.`}</p>
       ) : (
         <ol className="list-decimal pl-5 text-muted-foreground">
           <li>{gt`Use a test device without personal data. Installing can replace an existing app.`}</li>

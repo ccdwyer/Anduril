@@ -138,6 +138,8 @@ const state = vi.hoisted(() => ({
   idleBuilder: undefined as string | undefined,
   signedIn: null as Atom.Atom<readonly import("@t3tools/contracts").ServerProvider[]> | null,
   webBuild: "missing" as string,
+  plainSite: undefined as { leftOut: number; leftOutNames: string[] } | undefined,
+  refusal: undefined as { reason: string; file?: string } | undefined,
   products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
   suggestion: undefined as string | null | undefined,
   mobileVerifierBindings: [] as string[],
@@ -262,6 +264,8 @@ function setup(role = "owner") {
   state.deniedRequest.mockClear();
   state.refreshSession.mockReset();
   state.command = "node build.mjs";
+  state.plainSite = undefined;
+  state.refusal = undefined;
   state.queue = "allowed";
   state.requestAccess = { steer: "allowed", approve: "allowed" };
   state.submitterId = "olivia";
@@ -509,6 +513,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webVerifier: !state.webOff,
                         webVerifierDisabledBy: state.webOff,
                         webBuildCommand: state.command || undefined,
+                        plainSite: state.plainSite,
+                        plainSiteRefusal: state.refusal,
                         webPreview: state.bound && state.previewFolder,
                         webChecksOptIn: state.webChecksOptIn,
                         webChecksCommand: state.webChecksCommand,
@@ -3121,6 +3127,44 @@ it("points to the missing repository before asking for a build script", async ()
   await userEvent.click(verifier!.querySelector("button")!);
   expect(verifier?.textContent).toContain("Turn on the browser check");
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("says why a website cannot be opened as it is, then offers it without a build step", async () => {
+  setup("owner");
+  state.command = "";
+  state.refusal = { reason: "folder", file: "public" };
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  // The reason comes before the repository step, so nobody confirms a folder that cannot work.
+  expect(row?.textContent).toContain("The start page is in the folder public.");
+  state.refusal = { reason: "package" };
+  await act(state.change);
+  expect(row?.textContent).toContain("package.json without a build script");
+  state.refusal = undefined;
+  state.bound = true;
+  state.plainSite = { leftOut: 1, leftOutNames: ["notes.docx"] };
+  await act(state.change);
+  expect(row?.textContent).toContain("No build step. Factory opens index.html as it is.");
+  expect(row?.textContent).toContain("because it isn’t a web file: notes.docx");
+  await userEvent.click(screen.getByRole("button", { name: "Turn on the browser check" }));
+  expect(state.save.mock.calls[0]?.[2]).toMatchObject({ config: { buildCommand: "static" } });
+});
+
+it("moves a website without a build step to the build script it got later", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.savedCommand = "static";
+  state.command = "npm run build";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  await vi.waitFor(() => expect(row?.textContent).toContain("No build step"));
+  expect(row?.textContent).toContain("This project has a build script now");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Use this build command: npm run build" }),
+  );
+  expect(state.save.mock.calls[0]?.[2]).toMatchObject({
+    config: { buildCommand: "npm run build" },
+  });
 });
 
 it("sends a PM to the right person for repository and worktree setup", async () => {

@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { EnvironmentId, FactoryRolesListProjectMembersResult } from "@t3tools/contracts";
+import {
+  PLAIN_SITE,
+  type EnvironmentId,
+  type FactoryRolesListProjectMembersResult,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
@@ -8,7 +12,8 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { VerifierSecretsStatus } from "./VerifierSecretsStatus";
-import { recipes } from "./WebVerifierRepair";
+import { recipeLabel } from "./PlainWebsite";
+import { webRecipes } from "./WebVerifierRepair";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 
@@ -83,7 +88,9 @@ function WebSettingsEditor({
   const savedCommand = typeof saved.buildCommand === "string" ? saved.buildCommand : "";
   const savedOutput = typeof saved.buildOutputDir === "string" ? saved.buildOutputDir : "";
   const nextCommand = command ?? savedCommand;
-  const nextOutput = (outputDir ?? savedOutput).trim();
+  const plain = nextCommand === PLAIN_SITE;
+  const nextOutput = plain ? "" : (outputDir ?? savedOutput).trim();
+  const buildScript = savedCommand === PLAIN_SITE ? setup.webBuildCommand : undefined;
   const busy = status === "saving";
   const changed = nextCommand !== savedCommand || nextOutput !== savedOutput;
   const ready = !!nextCommand && insideRepository(nextOutput) && changed;
@@ -137,13 +144,14 @@ function WebSettingsEditor({
     setStatus("failed");
     reload(false);
   };
+  const recipes = webRecipes(setup, savedCommand);
   const savedRecipe = recipes.find((recipe) => recipe === savedCommand);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <span>
         {setup.webToolProblem || setup.browserReady === false ? gt`Saved settings` : gt`Configured`}
       </span>
-      {savedRecipe ? <code>{savedRecipe}</code> : gt`Custom build command`}
+      {savedRecipe ? <code>{recipeLabel(savedRecipe, gt)}</code> : gt`Custom build command`}
       {savedOutput && <code>{savedOutput}</code>}
       {mode === "view" && (
         <>
@@ -157,6 +165,17 @@ function WebSettingsEditor({
                 onClick={() => save(true, previous.command)}
               >
                 {gt`Restore previous command`}
+              </Button>
+            </>
+          )}
+          {buildScript && (
+            <>
+              <span className="basis-full">
+                {gt`This project has a build script now, so opening its files as they are no longer works.`}{" "}
+                {consequence}
+              </span>
+              <Button size="xs" disabled={busy} onClick={() => save(true, buildScript)}>
+                {gt`Use this build command: ${{ command: buildScript }}`}
               </Button>
             </>
           )}
@@ -188,11 +207,13 @@ function WebSettingsEditor({
                 <option value={savedCommand}>{gt`Custom build command`}</option>
               )}
               {recipes.map((recipe) => (
-                <option key={recipe}>{recipe}</option>
+                <option key={recipe} value={recipe}>
+                  {recipeLabel(recipe, gt)}
+                </option>
               ))}
             </select>
           </label>
-          {outputSettable ? (
+          {plain ? null : outputSettable ? (
             <label>
               {gt`Build output directory`}
               <Input

@@ -420,6 +420,24 @@ export const NotificationRule = Schema.Struct({
 });
 export type NotificationRule = typeof NotificationRule.Type;
 export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.project.products");
+/** Saved in place of a build command for a website that needs none. */
+export const PLAIN_SITE = "static";
+export const PlainSiteRefusal = Schema.Struct({
+  reason: Schema.Literals([
+    "build",
+    "package",
+    "server",
+    "source",
+    "folder",
+    "missing",
+    "link",
+    "clash",
+    "large",
+  ]),
+  /** The committed file or folder that decided it. */
+  file: Schema.optionalKey(Schema.String),
+});
+export type PlainSiteRefusal = typeof PlainSiteRefusal.Type;
 export const FactoryProducts = Schema.Literals(["web", "phone", "both", "other"]);
 export type FactoryProducts = typeof FactoryProducts.Type;
 

@@ -154,7 +154,16 @@ For a disabled preset, select **Turn on the browser check** to reuse the saved s
 
 For an invalid preset, select **Repair web preset**, check the suggested build command, preview URL or both, then select **Save and enable**. Repairing these fields keeps your other settings. If the entire preset needs replacement, the Board warns you before resetting it to the standard web preset without login.
 
-If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Browser check**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has the browser check turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
+A website needs one of these at the top of the project, committed to Git:
+
+- A `package.json` with a `build` script, or a `build.mjs` file. Factory runs it and opens what it produces.
+- An `index.html` that works as it is, without a build step and without a program on the web server. Factory opens the files as they are committed. The setup step names files it leaves out because they aren’t web files, such as documents. Names that start with a dot are always left out.
+
+If neither is there, **Browser check** says what is missing. Commit the change, then select **Refresh**. If a website without a build step gets a build script later, a project owner switches to it under **Browser check**.
+
+The browser check loads styles, fonts, images and scripts from other sites, and fails if one of them can’t be loaded. **Open this build** has no internet, so they are missing there. Keep such files in the project if the page needs them.
+
+With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has the browser check turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
 
 ## Coordinate work
 

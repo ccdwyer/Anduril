@@ -4385,7 +4385,7 @@
   "13e4b34470c4952d": "Visa Android-appen",
   "c3eab686a68c1feb": "Bygg om och öppna",
   "b8858b2b50e824bb": "Öppna det här bygget",
-  "c20dfbe5108ed8da": "Öppnas på serverdatorn. Externa webbplatser blockeras, så vissa bilder eller tjänster kan saknas.",
+  "0e38ffdc6e70ae85": "Öppnas på serverdatorn. Det här fönstret har inget internet. Stilar, typsnitt, bilder och tjänster från andra webbplatser saknas här.",
   "1b5d712b9c9be94c": "Använd en testenhet utan personliga uppgifter. Installationen kan ersätta en befintlig app.",
   "9853cee011da8603": "Öppna Xcode → Open Developer Tool → Simulator på serverns Mac. Be ägaren konfigurera Xcode eller den simulerade telefonen om något saknas.",
   "d82256aa66becdf3": "Öppna Android Studio → Device Manager på serverdatorn. Tryck på Play bredvid en virtuell telefon. Be ägaren konfigurera Android Studio eller telefonen om något saknas.",
@@ -14948,6 +14948,9 @@
   "109fc2227fc475ab": "Ej rapporterad",
   "fdaf1d1de0dbf627": "Kritisk",
   "55472f2558f17c5d": ["Minst ", ["amount"]],
+  "c675d7a475ce62ad": "Inget byggsteg. Factory öppnar index.html som den är.",
+  "f1ee948886477fc5": ["1 fil utelämnas eftersom den inte är en webbfil: ", ["names"]],
+  "fbd3908ef57ea458": [["count"], " filer utelämnas eftersom de inte är webbfiler: ", ["names"]],
   "182f18ad3199fecd": "Läser in projektkontroller…",
   "520c4f656152a42b": "Det gick inte att läsa in projektkontrollerna.",
   "23de93225f356396": "Lägg till ett skript för test, check, lint, build eller typecheck i package.json. Gör en commit av filen och package-lock.json i basgrenen och uppdatera sedan sidan.",
@@ -15282,7 +15285,10 @@
   "b35171d2d9085741": "Välj ett byggkommando",
   "391ef7ebc9d0e00b": "URL för webbförhandsvisning",
   "21bb171cc8206042": "Godkänn och aktivera",
+  "1afcb54c1c5d884d": "Inget byggsteg",
   "31a7288f7a649b43": "Byggen som redan är verifierade men inte godkända behöver Verifiera igen. Godkända byggen påverkas inte.",
+  "9a8ae2d3fe480dac": "Det här projektet har nu ett byggskript, så det går inte längre att öppna filerna som de är.",
+  "12506e97af2ffa45": ["Använd det här byggkommandot: ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Ändra inställningarna för webbläsarkontrollen",
   "964c27130714a806": "Stäng av webbläsarkontrollen",
@@ -25865,6 +25871,31 @@
   "bdc1c7c8e6934481": "Mapp för appförhandsvisningar",
   "7bdc34fe15c09a83": "Webbadress för förhandsvisning",
   "c1e5ed099ca7ca22": "Dator som kör byggen",
+  "f3cfb2c50f279ba1": "Projektet har en package.json utan byggskript. Lägg till ett ”build”-skript i den, eller ta bort filen om sidan fungerar utan den. Checka in ändringen och uppdatera sedan vyn.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " behöver ett program på webbservern. Factory kan bara kontrollera sidor som fungerar utan ett sådant."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " måste byggas först. Lägg till ett byggskript i package.json eller en build.mjs-fil, checka in den och uppdatera sedan vyn."
+  ],
+  "afe4e2a6d513d649": [
+    "Startsidan finns i mappen ",
+    ["file"],
+    ". Utan byggsteg måste index.html ligga överst i projektet. Flytta dit webbplatsen, checka in den och uppdatera sedan vyn."
+  ],
+  "20df0192ded522b1": "Lägg till ett byggskript i package.json, en build.mjs-fil eller en index.html-fil överst i projektet. Checka in den och uppdatera sedan vyn.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " är en länk eller en undermodul. Checka in själva filerna och uppdatera sedan vyn."
+  ],
+  "ba2aa8552f3236f7": [
+    "Två incheckade namn skiljer sig bara i stora och små bokstäver eller i hur en accent sparas: ",
+    ["file"],
+    ". Byt namn på ett av dem, checka in det och uppdatera sedan vyn."
+  ],
+  "4d90d04c9bceb653": "Webbplatsen har mer än 4 096 filer eller 128 MB. Utan byggsteg är det mer än webbläsarkontrollen kan spara.",
   "2f82ee9006e63632": "Inte angiven",
   "f3ab6794664cd5f0": ["Ange 0 eller mer. Behöll ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "inte angiven",

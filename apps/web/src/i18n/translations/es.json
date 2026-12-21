@@ -4433,7 +4433,7 @@
   "13e4b34470c4952d": "Mostrar app de Android",
   "c3eab686a68c1feb": "Recompilar y abrir",
   "b8858b2b50e824bb": "Abrir esta compilación",
-  "c20dfbe5108ed8da": "Se abre en el equipo del servidor. Los sitios externos están bloqueados, así que pueden faltar imágenes o servicios.",
+  "0e38ffdc6e70ae85": "Se abre en el equipo del servidor. Esta ventana no tiene internet. Aquí faltan los estilos, las fuentes, las imágenes y los servicios de otros sitios.",
   "1b5d712b9c9be94c": "Usa un dispositivo de prueba sin datos personales. La instalación puede reemplazar una app existente.",
   "9853cee011da8603": "En el Mac del servidor, abre Xcode → Open Developer Tool → Simulator. Si falta Xcode o el iPhone simulado, pide al propietario que lo configure.",
   "d82256aa66becdf3": "En el equipo servidor, abre Android Studio → Device Manager. Pulsa Play junto a un teléfono virtual. Si falta Android Studio o el teléfono virtual, pide al propietario que lo configure.",
@@ -15082,6 +15082,14 @@
   "109fc2227fc475ab": "No informado",
   "fdaf1d1de0dbf627": "Crítica",
   "55472f2558f17c5d": ["Al menos ", ["amount"]],
+  "c675d7a475ce62ad": "Sin paso de compilación. Factory abre index.html tal como está.",
+  "f1ee948886477fc5": ["Se omite 1 archivo porque no es un archivo web: ", ["names"]],
+  "fbd3908ef57ea458": [
+    "Se omiten ",
+    ["count"],
+    " archivos porque no son archivos web: ",
+    ["names"]
+  ],
   "182f18ad3199fecd": "Cargando las comprobaciones del proyecto…",
   "520c4f656152a42b": "No se pudieron cargar las comprobaciones del proyecto.",
   "23de93225f356396": "Añade un script test, check, lint, build o typecheck a package.json. Guarda ese archivo y package-lock.json en un commit en la rama base y actualiza la vista.",
@@ -15417,7 +15425,10 @@
   "b35171d2d9085741": "Selecciona un comando de compilación",
   "391ef7ebc9d0e00b": "URL de vista previa web",
   "21bb171cc8206042": "Aprobar y activar",
+  "1afcb54c1c5d884d": "Sin paso de compilación",
   "31a7288f7a649b43": "Las compilaciones ya verificadas pero aún no aprobadas tendrán que usar Verificar de nuevo. Las compilaciones aprobadas no se ven afectadas.",
+  "9a8ae2d3fe480dac": "Este proyecto ahora tiene un script de compilación, así que ya no funciona abrir sus archivos tal como están.",
+  "12506e97af2ffa45": ["Usar este comando de compilación: ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Cambiar los ajustes de la comprobación en el navegador",
   "964c27130714a806": "Desactivar la comprobación en el navegador",
@@ -26102,6 +26113,31 @@
   "bdc1c7c8e6934481": "Carpeta para vistas previas de la app",
   "7bdc34fe15c09a83": "Dirección web de vista previa",
   "c1e5ed099ca7ca22": "Equipo para ejecutar compilaciones",
+  "f3cfb2c50f279ba1": "Tu proyecto tiene un package.json sin script de compilación. Añade un script “build” o elimina el archivo si la página funciona sin él. Haz commit del cambio y actualiza la vista.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " necesita un programa en el servidor web. Factory solo puede comprobar páginas que funcionan sin uno."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " debe compilarse primero. Añade un script de compilación a package.json o un archivo build.mjs, haz commit y actualiza la vista."
+  ],
+  "afe4e2a6d513d649": [
+    "La página de inicio está en la carpeta ",
+    ["file"],
+    ". Sin un paso de compilación, index.html debe estar en la raíz del proyecto. Mueve allí el sitio web, haz commit y actualiza la vista."
+  ],
+  "20df0192ded522b1": "Añade un script de compilación a package.json, un archivo build.mjs o un archivo index.html en la raíz del proyecto. Haz commit y actualiza la vista.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " es un enlace o un submódulo. Haz commit de los propios archivos y actualiza la vista."
+  ],
+  "ba2aa8552f3236f7": [
+    "Dos nombres del commit solo se diferencian en mayúsculas y minúsculas o en cómo se guarda un acento: ",
+    ["file"],
+    ". Cambia el nombre de uno, haz commit y actualiza la vista."
+  ],
+  "4d90d04c9bceb653": "El sitio web tiene más de 4096 archivos o 128 MB. Sin un paso de compilación, es más de lo que puede conservar la comprobación en el navegador.",
   "2f82ee9006e63632": "Sin definir",
   "f3ab6794664cd5f0": ["Introduce 0 o más. Se mantuvo ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "sin definir",

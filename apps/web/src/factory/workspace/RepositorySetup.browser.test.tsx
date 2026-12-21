@@ -614,6 +614,30 @@ it("confirms the repository and web verification in one action when a build comm
   expect(screen.getByRole("alert").query()).toBeNull();
 });
 
+it("says how a website without a build step is checked and what is left out", async () => {
+  prepare();
+  await using screen = await render(
+    <RepositorySetup
+      {...props}
+      simplified
+      webBuildCommand="static"
+      plainSite={{ leftOut: 4, leftOutNames: ["a.docx", "b.docx", "c.docx"] }}
+    />,
+  );
+  await expect
+    .element(screen.getByText(/No build step\. Factory opens index\.html as it is\./))
+    .toBeVisible();
+  await expect
+    .element(
+      screen.getByText(
+        "4 files are left out because they aren’t web files: a.docx, b.docx, c.docx, …",
+      ),
+    )
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Use this folder and check builds" }));
+  expect(state.save.mock.calls[1]?.[2]).toMatchObject({ config: webPreset("static") });
+});
+
 it("publishes the recommended workflow with the repository and browser check in one action", async () => {
   prepare();
   await using screen = await render(

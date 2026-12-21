@@ -1379,6 +1379,31 @@ it.effect(
       assert.strictEqual(stale.observations[0]?.verdict, "blocked");
       assert.strictEqual(stale.observations[0]?.blockedCause, "head_mismatch");
       assert.strictEqual(staged.length, verifiedCount);
+
+      git([
+        "rm",
+        "-q",
+        "--cached",
+        "--ignore-unmatch",
+        "build.mjs",
+        "package.json",
+        "package-lock.json",
+      ]);
+      NodeFS.writeFileSync(NodePath.join(tmpRoot, "index.html"), "<h1>FreshBuild</h1>");
+      NodeFS.writeFileSync(NodePath.join(tmpRoot, "notes.docx"), "");
+      git(["add", "index.html", "notes.docx"]);
+      git(["commit", "-m", "Need no build step"]);
+      const plain = TrimmedNonEmptyString.make(git(["rev-parse", "HEAD"]));
+      const opened = yield* verify(
+        "static",
+        plain,
+        TrimmedNonEmptyString.make(`build:${plain.slice(0, 12)}:deadbeef1234`),
+      );
+      assert.strictEqual(opened.observations[0]?.verdict, "pass");
+      assert.include(
+        opened.observations[0]!.observed,
+        "No build step: the files were opened as committed. 1 file was left out",
+      );
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -1508,6 +1533,106 @@ it.effect("a preset build at a revision is blocked when it cannot be judged", ()
         assert.strictEqual(result.status, "blocked", command);
         assert.include(result.status === "passed" ? "" : result.detail, expected);
       }
+    }),
+  ),
+);
+
+it.effect("opens a website without a build step from its committed files only", () =>
+  withBuildFixture(({ root }) =>
+    Effect.gen(function* () {
+      const git = (args: ReadonlyArray<string>, input?: string) =>
+        NodeChildProcess.execFileSync("git", [...args], {
+          cwd: root,
+          encoding: "utf8",
+          ...(input === undefined ? {} : { input }),
+        }).trim();
+      const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+      type Entry = string | { readonly link: string };
+      // Written straight to Git: this disk may not hold two names that differ only in case.
+      const commit = (files: Readonly<Record<string, Entry>>) => {
+        git(["read-tree", "--empty"]);
+        git(
+          ["-c", "core.ignorecase=false", "update-index", "--index-info"],
+          Object.entries(files)
+            .map(([name, body]) => {
+              const link = typeof body !== "string";
+              const blob = git(["hash-object", "-w", "--stdin"], link ? body.link : body);
+              return `${link ? "120000" : "100644"} ${blob}\t${name}\n`;
+            })
+            .join(""),
+        );
+        const revision = git([...identity, "commit-tree", "-m", "site", git(["write-tree"])]);
+        git(["update-ref", "refs/heads/main", revision]);
+        return revision;
+      };
+      const open = Effect.fn(function* (files: Readonly<Record<string, Entry>>) {
+        const copied: Record<string, string> = {};
+        const result = yield* runPresetBuildAtRevision(
+          root,
+          commit(files),
+          "static",
+          "dist",
+          (dir) =>
+            Effect.sync(() => {
+              for (const name of NodeFS.readdirSync(dir, { recursive: true, encoding: "utf8" }))
+                if (NodeFS.statSync(NodePath.join(dir, name)).isFile())
+                  copied[name] = NodeFS.readFileSync(NodePath.join(dir, name), "utf8");
+            }),
+        );
+        return { copied, detail: result.status === "passed" ? undefined : result.detail };
+      });
+
+      NodeFS.writeFileSync(NodePath.join(root, "index.html"), "not committed");
+      const site = { "index.html": "start", "img/Photo.PNG": "picture" };
+      const launch = vi.spyOn(Isolation, "runIsolated");
+      const good = yield* open({
+        ...site,
+        "notes.docx": "private",
+        LICENSE: "text",
+        ".env": "secret",
+        ".github/build.py": "secret",
+        ".linked": { link: "/etc/hosts" },
+      });
+      assert.strictEqual(launch.mock.calls.length, 0);
+      launch.mockRestore();
+      assert.deepStrictEqual(good, { copied: site, detail: undefined });
+
+      const refused: ReadonlyArray<readonly [Readonly<Record<string, Entry>>, string]> = [
+        [{ "outside.html": { link: "/etc/hosts" } }, '"outside.html" is a link'],
+        [{ assets: { link: "/etc" } }, '"assets" is a link'],
+        [{ "img/photo.png": "other" }, "differ only in upper and lower case"],
+        [{ "IMG/second.png": "other" }, "differ only in upper and lower case"],
+        [{ "caf\u00e9.html": "a", "cafe\u0301.html": "b" }, "how an accent is stored"],
+        [{ "package.json": { link: "/etc/hosts" } }, '"package.json" is a link'],
+        [{ "package.json": "{}" }, "package.json but no build script"],
+        [{ "package.json": '{"scripts":{"build":"vite"}}' }, "A project owner has to choose"],
+        [{ "build.mjs": "" }, "A project owner has to choose"],
+        [{ "contact.PHP": "" }, '"contact.PHP" needs a program on the web server'],
+        [{ "src/app.tsx": "" }, '"src/app.tsx" has to be built first'],
+        [{ ".anduril-site/index.html": "" }, "unused output directory"],
+      ];
+      for (const [files, expected] of refused) {
+        const { copied, detail } = yield* open({ ...site, ...files });
+        assert.include(detail ?? "opened", expected);
+        assert.deepStrictEqual(copied, {});
+      }
+      assert.include(
+        (yield* open({ "public/index.html": "" })).detail,
+        'start page is in "public"',
+      );
+      assert.include((yield* open({ "readme.txt": "" })).detail, "no index.html");
+    }),
+  ),
+);
+
+it.effect("does not open a website without a build step when the OS sandbox cannot run", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      const probe = vi.spyOn(Isolation, "isolationAvailable").mockResolvedValue(false);
+      const result = yield* runPresetBuildAtRevision(root, head, "static", "dist").pipe(
+        Effect.ensuring(Effect.sync(() => probe.mockRestore())),
+      );
+      assert.deepStrictEqual(result, { status: "blocked", detail: Isolation.isolationProblem });
     }),
   ),
 );

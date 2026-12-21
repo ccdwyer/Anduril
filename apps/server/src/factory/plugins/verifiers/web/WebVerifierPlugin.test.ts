@@ -967,6 +967,7 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
       const clear = '<button onclick="clearList()">Clear finished</button>';
       res.end(`<h1>Shopping list</h1>
         ${path === "/frame" ? `<iframe src="${other}/child"></iframe>` : ""}
+        ${path === "/dead-font" ? '<link rel="stylesheet" href="https://fonts.invalid/x.css?key=private">' : ""}
         ${path === "/missing" ? "" : '<button id="save" onclick="saveItem()">Save</button>'}
         <p>Unsaved changes</p>
         <label for="item">Item</label><input id="item" ${path === "/password" ? 'type="password" role="textbox"' : ""}>
@@ -1077,6 +1078,12 @@ it.live("proves web steps against a single server-backed list and blocks uncerta
           ["/cancel", save, "pass", "Saved"],
           ["/validate", 'Type "Milk" in "Item". ' + save, "pass", "Saved"],
           ["/load-error", save, "fail", "Could not open list"],
+          [
+            "/dead-font",
+            save,
+            "fail",
+            "Couldn't load a file from fonts.invalid: net::ERR_NAME_NOT_RESOLVED",
+          ],
           ["/frame", legacy, "pass", "Saved"],
           ["/login", legacy, "pass", "Saved"],
           ["/login", save, "pass", "Saved"],

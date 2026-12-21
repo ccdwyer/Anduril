@@ -5107,7 +5107,7 @@
   "13e4b34470c4952d": "Pokaż aplikację na Androida",
   "c3eab686a68c1feb": "Zbuduj ponownie i otwórz",
   "b8858b2b50e824bb": "Otwórz tę wersję",
-  "c20dfbe5108ed8da": "Otwiera się na serwerze. Strony zewnętrzne są zablokowane, więc może brakować niektórych obrazów lub usług.",
+  "0e38ffdc6e70ae85": "Otwiera się na komputerze serwera. To okno nie ma dostępu do internetu. Brakuje tu stylów, czcionek, obrazów i usług z innych stron.",
   "1b5d712b9c9be94c": "Użyj urządzenia testowego bez danych osobistych. Instalacja może zastąpić istniejącą aplikację.",
   "9853cee011da8603": "Na Macu pełniącym rolę serwera otwórz Xcode → Open Developer Tool → Simulator. Jeśli brakuje Xcode lub symulowanego iPhone’a, poproś właściciela o konfigurację.",
   "d82256aa66becdf3": "Na serwerze otwórz Android Studio → Device Manager. Naciśnij Play obok wirtualnego telefonu. Jeśli brakuje Android Studio lub telefonu, poproś właściciela o konfigurację.",
@@ -16186,6 +16186,14 @@
   "109fc2227fc475ab": "Niezgłoszone",
   "fdaf1d1de0dbf627": "Krytyczny",
   "55472f2558f17c5d": ["Co najmniej ", ["amount"]],
+  "c675d7a475ce62ad": "Bez kompilacji. Factory otwiera index.html bez zmian.",
+  "f1ee948886477fc5": ["Pominięto 1 plik, ponieważ nie jest plikiem internetowym: ", ["names"]],
+  "fbd3908ef57ea458": [
+    "Liczba plików pominiętych, ponieważ nie są plikami internetowymi: ",
+    ["count"],
+    ". ",
+    ["names"]
+  ],
   "182f18ad3199fecd": "Wczytywanie kontroli projektu…",
   "520c4f656152a42b": "Nie udało się wczytać kontroli projektu.",
   "23de93225f356396": "Dodaj skrypt test, check, lint, build lub typecheck do package.json. Zatwierdź ten plik i package-lock.json w gałęzi bazowej, a następnie odśwież widok.",
@@ -16522,7 +16530,10 @@
   "b35171d2d9085741": "Wybierz polecenie kompilacji",
   "391ef7ebc9d0e00b": "Adres URL podglądu WWW",
   "21bb171cc8206042": "Zatwierdź i włącz",
+  "1afcb54c1c5d884d": "Bez kompilacji",
   "31a7288f7a649b43": "Kompilacje już zweryfikowane, ale jeszcze niezatwierdzone, trzeba będzie zweryfikować ponownie. Zatwierdzone kompilacje nie są objęte zmianą.",
+  "9a8ae2d3fe480dac": "Ten projekt ma teraz skrypt kompilacji, więc otwieranie jego plików bez zmian już nie działa.",
+  "12506e97af2ffa45": ["Użyj tego polecenia kompilacji: ", ["command"]],
   "0f2209fa38e2e3fb": "Restore previous command",
   "cb20c46b9cc9962a": "Zmień ustawienia sprawdzenia w przeglądarce",
   "964c27130714a806": "Wyłącz sprawdzenie w przeglądarce",
@@ -27751,6 +27762,31 @@
   "bdc1c7c8e6934481": "Folder na podglądy aplikacji",
   "7bdc34fe15c09a83": "Adres internetowy podglądu",
   "c1e5ed099ca7ca22": "Komputer do kompilacji",
+  "f3cfb2c50f279ba1": "Twój projekt ma plik package.json bez skryptu kompilacji. Dodaj do niego skrypt „build” albo usuń plik, jeśli strona działa bez niego. Zatwierdź zmianę w Git, a następnie odśwież widok.",
+  "ecaa9d1c3df0a162": [
+    ["file"],
+    " wymaga programu na serwerze WWW. Factory może sprawdzać tylko strony, które działają bez niego."
+  ],
+  "09a353aadbf9cc85": [
+    ["file"],
+    " trzeba najpierw skompilować. Dodaj skrypt kompilacji do package.json lub plik build.mjs, zatwierdź zmianę w Git, a następnie odśwież widok."
+  ],
+  "afe4e2a6d513d649": [
+    "Strona startowa jest w folderze ",
+    ["file"],
+    ". Bez kompilacji plik index.html musi być w katalogu głównym projektu. Przenieś tam witrynę, zatwierdź zmianę w Git, a następnie odśwież widok."
+  ],
+  "20df0192ded522b1": "Dodaj skrypt kompilacji do package.json, plik build.mjs lub plik index.html w katalogu głównym projektu. Zatwierdź zmianę w Git, a następnie odśwież widok.",
+  "39ffc8c397c4c2f4": [
+    ["file"],
+    " to dowiązanie lub podmoduł. Zatwierdź w Git same pliki, a następnie odśwież widok."
+  ],
+  "ba2aa8552f3236f7": [
+    "Dwie nazwy zatwierdzone w Git różnią się tylko wielkością liter lub sposobem zapisu znaku diakrytycznego: ",
+    ["file"],
+    ". Zmień jedną z nich, zatwierdź zmianę, a następnie odśwież widok."
+  ],
+  "4d90d04c9bceb653": "Witryna ma ponad 4096 plików lub 128 MB. Bez kompilacji to więcej, niż może przechować sprawdzanie w przeglądarce.",
   "2f82ee9006e63632": "Nie ustawiono",
   "f3ab6794664cd5f0": ["Wpisz 0 lub więcej. Zachowano ", ["_gt_1"], "."],
   "c41fb93eabebcdac": "nie ustawiono",
