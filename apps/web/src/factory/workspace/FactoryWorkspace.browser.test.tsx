@@ -2096,7 +2096,7 @@ it("lets an owner switch builds once the server allows them, and does both for a
   const row = () => screen.container.querySelector("#factory-execution")!;
   await expect.element(screen.getByRole("switch")).toBeVisible();
   expect(row().textContent).toContain(
-    "When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.",
+    "When builds are on, AI agents run and edit code in this project's working copies. Turning them off stops new builds and checks, and refuses further messages in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Work that already started may finish.",
   );
   expect(row().textContent).not.toContain("ANDURIL_FACTORY_EXECUTION_ENABLED");
   await userEvent.click(screen.getByRole("switch"));

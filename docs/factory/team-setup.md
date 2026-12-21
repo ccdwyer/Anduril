@@ -118,7 +118,7 @@ A project owner chooses the AI model new builds use under **Default model**, the
 
 Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Build switch**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is audited: a project's switch in that project's audit log, and the server's permission in the server-wide audit log.
 
-Turning builds off starts no new AI turns or checks, and work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
+Turning builds off stops new builds and checks, and refuses further messages in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
 
 A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again.
 
