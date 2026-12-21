@@ -4,7 +4,7 @@ import {
   type FactoryEvidenceGetRunReportResult,
   type VerificationArtifact,
   type FactoryExecutionGetCandidateManifestResult,
-  type FactorySlaState,
+  type FactorySlaReading,
   type FactoryCheckComparison,
   type FactoryFeatureProgress,
   type FactoryIntakeListWorkItemsResult,
@@ -861,27 +861,23 @@ export function statusText(
   }
 }
 
-export function slaLabel(state: FactorySlaState, gt: Translate) {
-  switch (state) {
-    case "overdue":
-      return gt`Overdue`;
-    case "due_soon":
-      return gt`Due soon`;
-    case "on_track":
-      return gt`On track`;
-    case "unknown":
-      return gt`Unknown`;
-  }
-}
-
-export function waited(ageMs: number | null, gt: Translate) {
-  if (ageMs === null) return null;
+/** How long a request has waited. `long` once the server's deadlines for a first look have passed. */
+export function waitText({ state, ageMs }: FactorySlaReading, gt: Translate) {
+  if (ageMs === null) return { long: false, text: gt`Waiting time unknown` };
   const minutes = Math.floor(ageMs / 60_000);
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
-  if (days > 0) return gt`${{ days }}d ago`;
-  if (hours > 0) return gt`${{ hours }}h ago`;
-  return minutes > 0 ? gt`${{ minutes }}m ago` : gt`Just now`;
+  return {
+    long: state === "due_soon" || state === "overdue",
+    text:
+      days > 0
+        ? gt`Waiting ${{ days }}d`
+        : hours > 0
+          ? gt`Waiting ${{ hours }}h`
+          : minutes > 0
+            ? gt`Waiting ${{ minutes }}m`
+            : gt`Just now`,
+  };
 }
 
 export function skippedTicketReview(gt: Translate) {

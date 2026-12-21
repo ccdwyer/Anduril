@@ -2,23 +2,20 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type FactoryNeedsYou,
-  type FactoryNeedsYouRole,
-  type FactoryProjectRole,
   type FactoryRequestId,
-  type FactorySlaState,
   type ProjectId,
   type ProjectPrincipal,
 } from "@t3tools/contracts";
 import { InboxBadge, useInboxRows } from "./InboxBadge";
 import {
   checkPauseText,
-  slaLabel,
-  waited,
+  waitText,
   inboxTitle,
   inboxQueue,
   PAGE,
   type Row,
 } from "@t3tools/shared/factoryInbox";
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { useGT } from "gt-react";
 
 import { Badge } from "../../components/ui/badge";
@@ -26,9 +23,9 @@ import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
-import { RerunCheck } from "../intake/RerunCheck";
+import { RerunCheck, rerunOffer } from "../intake/RerunCheck";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
-import { memberDisplayName, memberName } from "../org/memberName";
+import { memberDisplayName, waitingOnMember, waitingOnRole } from "../org/memberName";
 import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
 import {
   budgetNextStep,
@@ -38,7 +35,6 @@ import {
 import { BUDGETS_HASH } from "../workspace/factoryLocation";
 import { requestCost } from "../workspace/operationsModel";
 
-type Translate = ReturnType<typeof useGT>;
 export interface NeedsYouInboxProps {
   hideEmpty?: boolean;
   environmentId: EnvironmentId;
@@ -48,76 +44,31 @@ export interface NeedsYouInboxProps {
   onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId, hash?: string) => void;
 }
 
-const slaVariant = {
-  overdue: "error",
-  due_soon: "warning",
-  on_track: "secondary",
-  unknown: "outline",
-} as const;
-
-function roleLabel(role: FactoryNeedsYouRole | undefined, gt: Translate) {
-  switch (role) {
-    case "project_owner":
-      return gt`Project owner`;
-    case "operator":
-      return gt`Operator`;
-    case "server_administrator":
-      return gt`Server administrator`;
-    case "project_manager":
-      return gt`Project manager`;
-    case "approver":
-      return gt`Approver`;
-    case "assignee":
-      return gt`Assignee`;
-    case "requester":
-      return gt`Requester`;
-    case undefined:
-      return gt`Unassigned`;
-  }
-}
-
-function gateRoleLabel(role: FactoryProjectRole, gt: Translate) {
-  switch (role) {
-    case "pm":
-      return gt`Project manager`;
-    case "developer":
-      return gt`Developer`;
-    case "workflow_admin":
-      return gt`Workflow admin`;
-    case "operator":
-      return gt`Operator`;
-    case "gate_approver":
-      return gt`Gate approver`;
-    case "owner":
-      return gt`Project owner`;
-  }
-}
-
 function Owner({
   environmentId,
   projectId,
-  needsYou: { owner: actorId, role, deciders, deciderRole },
+  principal,
+  needsYou,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  principal: ProjectPrincipal;
   needsYou: FactoryNeedsYou;
 }) {
   const gt = useGT();
+  const { owner: actorId, role, deciders, deciderRole } = needsYou;
   const roster = useEnvironmentQuery(
     actorId || deciders
       ? factoryRolesEnvironment.listProjectMembers({ environmentId, input: { projectId } })
       : null,
   );
   const members = roster.error ? undefined : roster.data?.members;
-  const waiting = (label: string) => (
-    <span>
-      {gt`Waiting on`} {label}
-    </span>
-  );
-  const named = (id: string) => {
-    const member = members?.find((m) => m.projectId === projectId && m.actorId === id);
-    return member ? memberName(member, gt) : undefined;
-  };
+  // A global operator can act for anyone, but the wait is on whoever it names.
+  if (
+    (deciders?.length ?? 1) === 1 &&
+    personalWait(needsYou, { ...principal, globalOperator: false }, projectId)
+  )
+    return <span>{gt`Waiting on you`}</span>;
   // A gate waits on its role; only people still in the project's roster are named.
   if (deciders && deciderRole) {
     const eligible =
@@ -135,10 +86,11 @@ function Owner({
         </span>
       );
     }
-    const label = gateRoleLabel(deciderRole, gt);
-    return waiting(names.length ? `${label}: ${names.join(", ")}` : label);
+    const label = waitingOnRole(deciderRole, gt);
+    return <span>{names.length ? `${label}: ${names.join(", ")}` : label}</span>;
   }
-  return waiting(actorId ? (named(actorId) ?? actorId) : roleLabel(role, gt));
+  const member = members?.find((m) => m.projectId === projectId && m.actorId === actorId);
+  return <span>{actorId ? waitingOnMember(member, role, gt) : waitingOnRole(role, gt)}</span>;
 }
 
 /** M5-1: everything across projects that waits on a person, longest wait first. */
@@ -160,8 +112,6 @@ export function NeedsYouInbox({
   const { query, rows, total } = useInboxRows(environmentId, principal);
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
-  const slaCount = (state: FactorySlaState) =>
-    rows.filter((row) => !isHeld(row) && row.needsYou.sla.state === state).length;
   const held = rows.filter(isHeld).length;
   // Holds, decisions, budget and reconcile waits are read before quiet work, so only more than a page
   // of them leaves one out; other blocked builds are found only within the page the server read.
@@ -175,17 +125,11 @@ export function NeedsYouInbox({
           {gt`Needs you`}
           <InboxBadge total={total} />
         </h2>
-        {rows.length > 0 && (
-          <span className="text-muted-foreground">
-            {slaCount("overdue")} {gt`Overdue`} · {slaCount("due_soon")} {gt`Due soon`} ·{" "}
-            {held > 0 && (
-              <>
-                {held} {gt`Held`} ·{" "}
-              </>
-            )}
-            {gt`Oldest first`}
-          </span>
-        )}
+        <span className="text-muted-foreground empty:hidden">
+          {[held > 0 && `${held} ${gt`Held`}`, rows.length > 1 && gt`Oldest first`]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
       </header>
       {rows.some(
         ({ item, operation, needsYou }) =>
@@ -214,6 +158,9 @@ export function NeedsYouInbox({
             const requestId = op?.requestId ?? item.requestId;
             const title = inboxTitle(row, gt);
             const queue = inboxQueue(row, gt);
+            const wait = waitText(needsYou.sla, gt);
+            // A question's real deadline is in its own line, so the wait stays quiet beside it.
+            const flagged = wait.long && !op?.question;
             const failed = needsYou.reason === "failed" ? op?.restartable : null;
             const raiseLimit =
               op?.chatId &&
@@ -228,9 +175,7 @@ export function NeedsYouInbox({
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={slaVariant[needsYou.sla.state]}>
-                      {slaLabel(needsYou.sla.state, gt)}
-                    </Badge>
+                    {flagged && <Badge variant="warning">{wait.text}</Badge>}
                     {isHeld(row) && (
                       <Badge variant="outline">
                         {gt`Held`} · {gt`Quiet hours`}
@@ -243,7 +188,7 @@ export function NeedsYouInbox({
                   </div>
                   <p className="line-clamp-2 wrap-anywhere">{item.redactedSummary}</p>
                   {op?.question && (
-                    <p>
+                    <p className="font-medium text-warning-foreground empty:hidden">
                       <AnswerDeadline environmentId={environmentId} question={op.question} />
                     </p>
                   )}
@@ -263,12 +208,11 @@ export function NeedsYouInbox({
                       <Owner
                         environmentId={environmentId}
                         projectId={item.projectId}
+                        principal={principal}
                         needsYou={needsYou}
                       />
                     </span>
-                    {waited(needsYou.sla.ageMs, gt) && (
-                      <span>{waited(needsYou.sla.ageMs, gt)}</span>
-                    )}
+                    {!flagged && <span>{wait.text}</span>}
                     {queue && queue !== title && !op?.question && <span>{queue}</span>}
                     {op?.spendUsd != null && (
                       <span>
@@ -317,9 +261,7 @@ export function NeedsYouInbox({
                       <Button
                         size="compact"
                         variant={
-                          op?.question || raiseLimit || op?.checkPause?.canRerun
-                            ? "outline"
-                            : "default"
+                          op?.question || raiseLimit || rerunOffer(op) ? "outline" : "default"
                         }
                         onClick={() => onOpenChat(requestId, item.projectId)}
                       >
