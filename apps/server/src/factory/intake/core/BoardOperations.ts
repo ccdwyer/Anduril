@@ -1034,7 +1034,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           if (remote && !op.buildNotice) op.buildNotice = remote;
           if (receiptPending) op.finishing = true;
           const question = questions.get(spendKey([op.projectId, op.requestId]));
-          if (question && lane === "active") op.question = asked(question);
+          if (question && lane === "active")
+            op.question = {
+              ...asked(question),
+              ...(question.remindAtMs !== null &&
+                mode !== "freeze" && { remindAtMs: question.remindAtMs }),
+            };
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

@@ -12,6 +12,9 @@ import {
   turnSpanColumns,
 } from "../execution/TurnTimeLimit.ts";
 
+/** Long enough to notice the reminder, open the app and answer. */
+const REMIND_BEFORE_MS = 10 * 60_000;
+
 export interface OpenQuestion {
   readonly projectId: ProjectId;
   /** The request whose builder asked: for a feature, the ticket's own request. */
@@ -21,6 +24,8 @@ export interface OpenQuestion {
   readonly askedAtMs: number;
   /** Null when nothing stops the turn at a known time. */
   readonly answerByMs: number | null;
+  /** Null when the first alert is recent enough, or when the server restarted since. */
+  readonly remindAtMs: number | null;
 }
 
 /**
@@ -40,7 +45,7 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
   if (installed.length < 8) return [];
   // A finished turn stays 'dispatched', so the status index would walk every turn ever run.
   const rows = yield* sql<
-    Omit<OpenQuestion, "answerByMs"> & {
+    Omit<OpenQuestion, "answerByMs" | "remindAtMs"> & {
       readonly turnStartedAtMs: number;
       readonly limitMs: number | null;
     } & Parameters<typeof decodeTurnSpans>[0]
@@ -82,6 +87,12 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
         questionId,
         askedAtMs,
         answerByMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
+        remindAtMs:
+          Number.isFinite(deadlineMs) &&
+          askedAtMs >= serverStartedAtMs &&
+          deadlineMs - askedAtMs >= 2 * REMIND_BEFORE_MS
+            ? deadlineMs - REMIND_BEFORE_MS
+            : null,
       };
     },
   );

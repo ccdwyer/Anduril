@@ -1471,10 +1471,16 @@ it.effect("shows the builder's open question and when its turn runs out of time"
     );
     const asked = { threadId: "builder", askedAtMs: Date.parse("2096-10-02T07:07:00.000Z") };
     const answerByMs = asked.askedAtMs + ANSWER_LIMIT_MS;
+    const remindAtMs = answerByMs - 10 * 60_000;
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs, remindAtMs });
+    const setMode = (mode: string) => sql`INSERT INTO factory_steering_control_changes
+      (mode,previous_mode,set_by,role,reason,set_at) VALUES (${mode},'open','owner','owner','test','now')`;
+    yield* setMode("freeze");
     assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    yield* setMode("open");
     // Older than this server process: a restart ended the working limit, not the answer limit.
     yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1`;
-    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs, remindAtMs });
     // A question the builder works past ends with the turn, so a continued turn promises no time.
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET payload_json=
       '{"responseCapability":{"type":"message"},"nativeRequestRef":{"nativeId":"async:q"}}' WHERE kind='user_input'`;

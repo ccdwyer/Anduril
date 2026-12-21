@@ -692,7 +692,7 @@ it("offers the answer to a builder's question only to people who may answer", as
   );
   await using screen = await render(strip("pm-chat"));
   expect(screen.container.textContent).toMatch(
-    /^The builder has a question · Answer · Answer by .*8:17.* or this build stops\.$/,
+    /^The builder has a question · Answer · Answer by .*8:17.*\. After that, this build stops if it still waits for the answer\.$/,
   );
   expect(screen.getByRole("link", { name: "Answer" }).element().getAttribute("href")).toBe(
     "/env/builder",
@@ -709,7 +709,9 @@ it("offers the answer to a builder's question only to people who may answer", as
   expect(screen.container.textContent).toBe("");
   state.allowed = true;
   await screen.rerender(<div>{behind}</div>);
-  expect(screen.container.textContent).toMatch(/^ Answer by .*8:17.* or “Sky” stops\. Answer$/);
+  expect(screen.container.textContent).toMatch(
+    /^ Answer by .*8:17.*\. After that, “Sky” stops if .* answer\. Answer$/,
+  );
 });
 
 it("links a lost builder in chat to settlement for that request", async () => {

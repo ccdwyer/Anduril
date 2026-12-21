@@ -12,10 +12,10 @@ it("gives the server's deadline only to people who may answer", async () => {
   const time = (atMs: number) => `T${atMs}`;
   expect(answerDeadlineText({ ...question, answerByMs: 5 }, false, gt, time)).toBeNull();
   expect(answerDeadlineText({ ...question, answerByMs: 5 }, true, gt, time)).toBe(
-    "Answer by T5 or this build stops.",
+    "Answer by T5. After that, this build stops if it still waits for the answer.",
   );
   expect(answerDeadlineText(question, true, gt, time)).toBe(
-    "The build waits for the answer and stops if it takes too long.",
+    "Answer while the builder is still working. After that the question closes.",
   );
 });
 

@@ -11320,9 +11320,19 @@
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
   "ea9110feed1fe2c3": "Factory board",
-  "4c0cef8cc8a229d9": ["Answer by ", ["time"], " or “", ["title"], "” stops."],
-  "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
-  "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
+  "a5b99c718d949f88": [
+    "Answer by ",
+    ["time"],
+    ". After that, “",
+    ["title"],
+    "” stops if it still waits for the answer."
+  ],
+  "c12de0e071dcf317": "Answer while the builder is still working. After that the question closes.",
+  "cbd2cb4971af0921": [
+    "Answer by ",
+    ["time"],
+    ". After that, this build stops if it still waits for the answer."
+  ],
   "5c8b555bec069929": "Answer",
   "11cccede51709dd6": "This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.",
   "053322d31afcd8d2": "Opening in file viewer...",

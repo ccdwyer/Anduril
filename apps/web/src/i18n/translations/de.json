@@ -4477,10 +4477,20 @@
   "88c21478c28ded33": "Jede Prüfung führt KI-Code in einer temporären Kopie aus. Die Einrichtung kann Pakete herunterladen. Die Sandbox schützt deine Projektdateien und sperrt während der Prüfung den Netzwerkzugriff. Ohne Sandbox stoppt die Prüfung.",
   "af9f3bea09ed6d21": "Befehle kopieren",
   "1399ce853bac3be0": "Markiere die Befehle oben und kopiere sie von Hand.",
+  "a5b99c718d949f88": [
+    "Antworte bis ",
+    ["time"],
+    ". Danach stoppt „",
+    ["title"],
+    "“, wenn der Build noch auf die Antwort wartet."
+  ],
+  "c12de0e071dcf317": "Antworte, solange der Builder noch arbeitet. Danach schließt die Frage.",
+  "cbd2cb4971af0921": [
+    "Antworte bis ",
+    ["time"],
+    ". Danach stoppt dieser Build, wenn er noch auf die Antwort wartet."
+  ],
   "5c8b555bec069929": "Antworten",
-  "4c0cef8cc8a229d9": ["Antworte bis ", ["time"], ", sonst stoppt „", ["title"], "“."],
-  "4adbe7d6f1ade387": "Der Build wartet auf die Antwort und stoppt, wenn es zu lange dauert.",
-  "a0ec2d5a4a081763": ["Antworte bis ", ["time"], ", sonst stoppt dieser Build."],
   "11cccede51709dd6": "Dieser Build wurde gestoppt, bevor die Frage des Builders beantwortet war. Hier zu antworten ist zu spät: Eine Nachricht erreicht den Build jetzt nicht mehr. Öffne das Factory-Board, um den Build erneut zu starten.",
   "eb4338e823bacf4c": "Fortsetzung nicht bestätigt",
   "1f3abd9ae2170073": [
@@ -15034,7 +15044,10 @@
   "93da8d85caa86e26": "Turn hat sein Ausreißer-Limit erreicht",
   "de460dca26ea15e3": "Builder-Lektion markiert",
   "f3ab122854d248f8": "Der Agent hat eine Frage gestellt",
+  "6030e264a592f543": "Nur noch wenig Zeit zum Antworten",
   "25bcfc6cfc85beab": "Eine Prüfung konnte nicht laufen",
+  "084a68fa504c8200": ["Die Frage des Builders schließt um ", ["time"]],
+  "ffe0532160547771": "Danach stoppt der Build, wenn er noch auf die Antwort wartet. Ein Neustart kostet eine weitere Runde.",
   "5fd3e9d8430ef53c": "In Warteschlange",
   "c68d50bb8456ebf9": "Ausführung nicht möglich",
   "3296f834984e55a2": "Dieser Build hat seine eigenen Prüfungen geändert",
@@ -20311,9 +20324,12 @@
     }
   ],
   "d8e7bb0afbffbb41": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange Anduril geöffnet ist.",
-  "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
-  "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
-  "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
+  "988e73647d3fe2c4": "Wenn keine Benachrichtigungen erscheinen, prüfe, ob die Einstellungen deines Computers sie für Anduril erlauben.",
+  "485bb80c2ee32954": "Dein Browser blockiert Benachrichtigungen von Anduril, daher werden keine angezeigt. Stelle in den Browsereinstellungen für diese Website „Benachrichtigungen“ auf „Zulassen“. In den meisten Browsern öffnest du sie über das Symbol neben der Webadresse.",
+  "eb332e76e44b38d1": "Benachrichtigungen brauchen eine sichere Adresse, die mit https:// beginnt. Die Adresse dieser Seite tut das nicht, daher werden keine angezeigt. Öffne Anduril über eine sichere Adresse oder in der Desktop-App.",
+  "2ee9a7deab08f785": "Dieser Browser kann hier keine Benachrichtigungen anzeigen. Nutze einen anderen Browser oder die Desktop-App.",
+  "dd3ce5f9451a733f": "Dein Browser hat Benachrichtigungen von Anduril noch nicht erlaubt, daher werden keine angezeigt.",
+  "62a827437ac8f8f7": "Benachrichtigungen erlauben",
   "492e983fffbd2d95": "Thread-Benachrichtigungen",
   "6fecb28c9edcca49": [
     "Die Anfrage für das Lizenzmanifest ist mit Status ",

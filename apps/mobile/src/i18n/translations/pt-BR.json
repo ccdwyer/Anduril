@@ -11509,9 +11509,19 @@
   "9f5803fbf9c4c9f2": "Tente carregar a visualização do diff novamente.",
   "6303d25312581389": "Tentar o diff novamente",
   "ea9110feed1fe2c3": "Quadro do Factory",
-  "4c0cef8cc8a229d9": ["Responda até ", ["time"], " ou “", ["title"], "” será interrompido."],
-  "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
-  "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
+  "a5b99c718d949f88": [
+    "Responda até ",
+    ["time"],
+    ". Depois disso, “",
+    ["title"],
+    "” será interrompido se ainda estiver aguardando a resposta."
+  ],
+  "c12de0e071dcf317": "Responda enquanto o builder ainda estiver trabalhando. Depois disso, a pergunta é encerrada.",
+  "cbd2cb4971af0921": [
+    "Responda até ",
+    ["time"],
+    ". Depois disso, este build será interrompido se ainda estiver aguardando a resposta."
+  ],
   "5c8b555bec069929": "Responder",
   "11cccede51709dd6": "Este build parou antes de a pergunta do builder ser respondida. É tarde demais para responder aqui: uma mensagem enviada agora não chega ao build. Abra o quadro do Factory para iniciar o build novamente.",
   "053322d31afcd8d2": "Abrindo no visualizador de arquivos...",
