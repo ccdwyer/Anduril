@@ -86,7 +86,7 @@ it("tells everyone a stop is in force, who set it and who can lift it, read-only
   await expect.poll(() => status.element().textContent).toContain("Factory frozen");
   const text = status.element().textContent;
   expect(text).toContain(
-    "New builds wait. After a restart, a running build may start another paid turn.",
+    "New builds, workflows and tasks due on a schedule wait. Chats you start during a freeze still run and cost money. Chats from before wait. After a restart, a running build may start another paid turn.",
   );
   expect(text).toContain("Set by Olu Operator");
   expect(text).toContain("Bad deploy");
@@ -119,7 +119,7 @@ it("lets a global operator freeze with a reason after a confirmation that says w
   const dialog = page.getByRole("alertdialog");
   const consequence = dialog.element().textContent;
   expect(consequence).toContain(
-    "New builds wait. After a restart, a running build may start another paid turn.",
+    "New builds, workflows and tasks due on a schedule wait. Chats you start during a freeze still run and cost money. Chats from before wait. After a restart, a running build may start another paid turn.",
   );
   expect(consequence).toContain(
     "A chat started while Factory is stopped can never be queued, even after you resume.",

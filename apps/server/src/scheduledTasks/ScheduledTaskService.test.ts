@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -308,6 +309,74 @@ it.effect(
       assert.equal(byId.get("due-bad-date")?.last_run_status, "never");
       assert.equal(byId.get("due-bad-date")?.run_count, 0);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a freeze holds due tasks as they are, and each runs at most once when it ends", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const dueAt = "2026-09-09T12:00:00.000Z";
+    const setMode = (mode: "open" | "freeze") => sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+    const launches = yield* Ref.make(0);
+    const serve = <A, E, R>(factory: boolean, use: Effect.Effect<A, E, R>) =>
+      Layer.build(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: () =>
+              Effect.andThen(
+                Ref.update(launches, (count) => count + 1),
+                Effect.die(new Error("test launch failure")),
+              ),
+          }),
+        }),
+      ).pipe(
+        Effect.andThen(use),
+        Effect.scoped,
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: factory }),
+        ),
+      );
+    const rows = sql`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count
+      FROM scheduled_tasks ORDER BY task_id`;
+
+    yield* TestClock.setTime(Date.parse(dueAt));
+    yield* setMode("freeze");
+    // Without Factory the same record means nothing.
+    yield* insertRow(sql, { id: "stock", next: dueAt, enabled: 1, status: "never" }, dueAt);
+    yield* serve(false, TestClock.adjust("6 seconds"));
+    assert.equal(yield* Ref.get(launches), 1);
+    yield* sql`DELETE FROM scheduled_tasks`;
+
+    for (const [id, scheduleJson] of [
+      ["daily", '{"type":"fixed_time","timeOfDay":"12:00"}'],
+      ["hourly", '{"type":"interval","everyMs":3600000}'],
+    ] as const)
+      yield* insertRow(sql, { id, next: dueAt, enabled: 1, status: "never", scheduleJson }, dueAt);
+    yield* serve(
+      true,
+      Effect.gen(function* () {
+        const before = yield* rows;
+        yield* TestClock.adjust("210 minutes");
+        // A mode that cannot be read holds them as well.
+        yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+        yield* TestClock.adjust("1 minute");
+        assert.deepStrictEqual(yield* rows, before);
+        assert.equal(yield* Ref.get(launches), 1);
+        yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+        yield* setMode("open");
+        yield* TestClock.adjust("1 minute");
+        assert.equal(yield* Ref.get(launches), 2);
+      }),
+    );
+    const [daily, hourly] = yield* rows;
+    assert.include(daily, { run_count: 0, last_run_status: "failed" });
+    assert.include(String(daily?.last_run_error), "or the factory was frozen");
+    assert.include(hourly, { run_count: 1, last_run_status: "failed" });
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 const restartAfterInterruptedRun = (

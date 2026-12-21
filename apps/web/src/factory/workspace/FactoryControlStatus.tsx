@@ -50,7 +50,7 @@ export function FactoryControlStatus({
 
   const stops = {
     drain: gt`No new request can start. Requests already running continue.`,
-    freeze: gt`New builds wait. After a restart, a running build may start another paid turn.`,
+    freeze: gt`New builds, workflows and tasks due on a schedule wait. Chats you start during a freeze still run and cost money. Chats from before wait. After a restart, a running build may start another paid turn.`,
   };
   const title = {
     open: gt`Factory open`,

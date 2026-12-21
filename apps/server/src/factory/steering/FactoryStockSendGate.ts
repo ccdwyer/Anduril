@@ -11,12 +11,11 @@ import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import {
   buildsRefusal,
-  CONTROLS_UNREADABLE,
   STOCK_SEND_DEFERRED,
   STOCK_SEND_SETTLED,
   STOCK_SEND_STOPPED,
 } from "./chatTurns.ts";
-import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
+import { CONTROLS_UNREADABLE, FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { begunByPerson, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";

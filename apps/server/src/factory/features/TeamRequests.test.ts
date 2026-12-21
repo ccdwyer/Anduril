@@ -463,6 +463,36 @@ it.effect("keeps asking a sleeping computer, resumes after a restart and can sti
   }).pipe(Effect.provide(services), enabled),
 );
 
+it.effect("a freeze refuses a new request unsaved, and one whose agents have not started yet", () =>
+  Effect.gen(function* () {
+    const { execute, start, launches, permissions, bothLaunching } = yield* setup;
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactorySteeringMigrations();
+    const setMode = (mode: "open" | "drain" | "freeze") => sql`INSERT INTO
+      factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+    const refusedWith = (error: string) =>
+      Effect.gen(function* () {
+        assert.strictEqual((yield* execute(start, member)).error, error);
+        assert.lengthOf((yield* execute(history, member)).requests ?? [], 0);
+        assert.lengthOf(launches, 0);
+      });
+    for (const mode of ["freeze", "drain"] as const) {
+      yield* setMode(mode);
+      yield* refusedWith("disabled");
+    }
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    yield* refusedWith("disabled");
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+    yield* setMode("open");
+    assert.isUndefined((yield* execute(start, member)).error);
+    yield* Deferred.await(bothLaunching);
+    assert.deepStrictEqual(yield* Effect.all(permissions), [true, true]);
+    yield* setMode("freeze");
+    assert.deepStrictEqual(yield* Effect.all(permissions), [false, false]);
+  }).pipe(Effect.provide(services), enabled),
+);
+
 it.effect("says why no agent starts: frozen, draining, not readable or builds off", () =>
   Effect.gen(function* () {
     const { execute, start, launches } = yield* setup;
