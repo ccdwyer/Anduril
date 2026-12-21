@@ -73,9 +73,12 @@ export const inboxAccessAtom = Atom.make(
     ),
 );
 
-const { perServer, homeInboxCountAtom } = createInboxLists(connectionAtomRuntime, inboxAccessAtom);
+const { perServer, homeInboxCountAtom, waitingChatsAtom } = createInboxLists(
+  connectionAtomRuntime,
+  inboxAccessAtom,
+);
 
-export { homeInboxCountAtom };
+export { homeInboxCountAtom, waitingChatsAtom };
 
 export const inboxAtom = Atom.make((get) => {
   const servers = [...get(environmentPresentations.presentationsAtom)].flatMap(

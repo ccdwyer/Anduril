@@ -1,14 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
 import type { AnyRouter } from "@tanstack/react-router";
-import {
-  FACTORY_ROLES_WS_METHODS,
-  type EnvironmentId,
-  type ProjectPrincipal,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectPrincipal, type ThreadId } from "@t3tools/contracts";
 import { inboxRows, type Row } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -16,10 +9,8 @@ import { getMessages, msg } from "gt-react";
 import { CircleAlertIcon, ShieldQuestionIcon } from "lucide-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { connectionAtomRuntime } from "../../connection/runtime";
 import { getClientSettings, subscribeClientSettings } from "../../hooks/useSettings";
 import { environmentSummaries } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
@@ -29,24 +20,8 @@ import {
   threadNotificationTag,
 } from "../../threadNotifications";
 import { factoryLocation, isFactoryRoot, REVIEW_BUILD_HASH } from "../workspace/factoryLocation";
-import { inboxQuery } from "./InboxBadge";
 import { factoryInboxEnvironment } from "./inboxRpc";
-
-/**
- * Who this person is here. The app stays open for days, also where nobody uses Factory, so this
- * asks once for each connection and again when a build starts or goes, never on a timer.
- */
-const identityQuery = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:factory:wait-notifications-identity",
-  tag: FACTORY_ROLES_WS_METHODS.whoami,
-  refreshTrigger: ({ environmentId }) =>
-    Atom.make(
-      (get) =>
-        get(environmentThreadShells.environmentThreadRefsAtom(environmentId)).filter((ref) =>
-          isBuilderThread(ref.threadId),
-        ).length,
-    ),
-});
+import { personalInboxAtom } from "./waitingChats";
 
 const requestOf = ({ item, operation }: Row) => operation?.requestId ?? item.requestId ?? undefined;
 
@@ -213,19 +188,8 @@ export function startWaitNotifications(
 
   const watch = (environmentId: EnvironmentId) => {
     const waits = Atom.make((get) => {
-      // Absent on servers without Factory's calls.
-      const config = get(serverEnvironment.configValueAtom(environmentId));
-      if (config?.environment.minimumFactoryClientVersion === undefined) return null;
-      const identity = get(identityQuery({ environmentId, input: {} }));
-      const principal = AsyncResult.getOrElse(identity, () => null)?.principal;
-      if (
-        !principal ||
-        !(
-          principal.globalOperator ||
-          Object.values(principal.rolesByProject).some((roles) => roles.length > 0)
-        )
-      )
-        return null;
+      const inbox = get(personalInboxAtom(environmentId));
+      if (!inbox) return null;
       const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
       // While chats are hidden by tag, a request whose chat isn't known here can't be judged.
       const known = get(environmentThreadShells.anyEnvironmentHidingAtom)
@@ -241,11 +205,10 @@ export function startWaitNotifications(
         () => null,
       );
       return {
-        principal,
+        ...inbox,
         isHidden,
         // Only the message that starts the stream comes without changes.
         startedAtMs: tick?.changes ? undefined : tick?.serverNow,
-        list: get(inboxQuery(environmentId, principal.actorId)),
       };
     });
     return registry.subscribe(

@@ -1,5 +1,5 @@
 import { useAtomSet } from "@effect/atom-react";
-import { PositiveInt, type EnvironmentId, type ProjectPrincipal } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectPrincipal } from "@t3tools/contracts";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import { inboxCount, personalWait, type InboxTotal } from "@t3tools/shared/factoryInboxCount";
 import { useGT } from "gt-react";
@@ -7,18 +7,8 @@ import { useEffect } from "react";
 import { Badge } from "../../components/ui/badge";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { factoryInboxEnvironment } from "./inboxRpc";
 import { factoryInboxTitleAtom } from "./inboxTitle";
-
-/** One read for the badge, the list and the notifications. */
-export const inboxQuery = (
-  environmentId: EnvironmentId,
-  inboxActorId: ProjectPrincipal["actorId"],
-) =>
-  factoryInboxEnvironment.list({
-    environmentId,
-    input: { inboxActorId, includeOperations: true, limit: PositiveInt.make(PAGE + 1) },
-  });
+import { inboxQuery } from "./waitingChats";
 
 export function useInboxRows(environmentId: EnvironmentId, principal: ProjectPrincipal) {
   const connected = useConnectedEnvironmentIds().includes(environmentId);

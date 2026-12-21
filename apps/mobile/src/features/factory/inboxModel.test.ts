@@ -1,4 +1,4 @@
-import { personalWait } from "@t3tools/shared/factoryInboxCount";
+import { personalWait, requestsWaitingFor } from "@t3tools/shared/factoryInboxCount";
 import {
   CommandId,
   SteeringDecisionId,
@@ -646,6 +646,23 @@ describe("phone inbox", () => {
         row.item.projectId,
       ),
     ).toBe(false);
+  });
+  it("calls only the person a request waits for", () => {
+    const { principal, row } = review();
+    const waiting = (needsYou: object, person: object = principal) =>
+      requestsWaitingFor(
+        [{ ...row, needsYou: { ...row.needsYou, ...needsYou } }],
+        person as typeof principal,
+      );
+    expect(waiting({})).toEqual(["request"]);
+    expect(waiting({ deciders: ["someone-else"] })).toEqual([]);
+    // An operator could act for the other person, but the wait is not theirs.
+    expect(waiting({ deciders: ["someone-else"] }, { ...principal, globalOperator: true })).toEqual(
+      [],
+    );
+    // An app that is too old to read the wait, or the person, says nothing.
+    expect(waiting({ factoryUpdateRequired: "" })).toEqual([]);
+    expect(waiting({}, { ...principal, factoryUpdateRequired: "" })).toEqual([]);
   });
   it("shows an already-passing check and refuses comparisons from a different build", () => {
     const r = review();

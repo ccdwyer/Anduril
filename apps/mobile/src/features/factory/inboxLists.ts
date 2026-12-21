@@ -1,5 +1,8 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { createFactoryWorkQueries } from "@t3tools/client-runtime/state/factory-work";
+import {
+  createFactoryWorkQueries,
+  createWaitingChats,
+} from "@t3tools/client-runtime/state/factory-work";
 import { type EnvironmentId, PositiveInt, type ProjectPrincipal } from "@t3tools/contracts";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
@@ -48,7 +51,18 @@ export function createInboxLists<R, E>(
   const homeServer = serverInbox(homeList);
 
   const inactive = Atom.make(null);
+  const { chatListShownAtom, waitingChatsAtom } = createWaitingChats((get) =>
+    [...get(access)].flatMap(([environmentId, principal]) => {
+      const answer = get(homeServer(environmentId));
+      return typeof principal === "string" || typeof answer === "string"
+        ? []
+        : [{ environmentId, principal, rows: answer.rows }];
+    }),
+  );
+
   const homeCount = Atom.make((get) => {
+    // Chats are marked only while Home reads its count, so that adds no read of its own.
+    get(chatListShownAtom);
     const answers = [...get(access).keys()].map((id) => get(homeServer(id)));
     return homeInboxCount(answers.filter((answer) => answer !== "hidden"));
   });
@@ -57,5 +71,5 @@ export function createInboxLists<R, E>(
     return focused && foreground ? homeCount : inactive;
   }
 
-  return { perServer, homeInboxCountAtom };
+  return { perServer, homeInboxCountAtom, waitingChatsAtom };
 }
