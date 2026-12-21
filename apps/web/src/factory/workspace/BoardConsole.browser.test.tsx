@@ -156,7 +156,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   expect(guidance.element().textContent).toContain("project owner or operator");
   await userEvent.click(screen.getByRole("option", { name: /After approval/ }));
   expect.soft(guidance.query()?.textContent ?? "").toContain("Request cap · Turn limit reached");
-  expect.soft(guidance.query()?.textContent ?? "").toContain("same run resumes automatically");
+  expect.soft(guidance.query()?.textContent ?? "").toContain("The build then goes ahead by itself");
   await userEvent.click(screen.getByRole("option", { name: /Mobile/ }));
   expect.soft(guidance.query()?.textContent ?? "").toContain("enable the iOS verifier");
   await userEvent.click(screen.getByRole("option", { name: /Waiting/ }));

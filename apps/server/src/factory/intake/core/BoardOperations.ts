@@ -336,6 +336,32 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       AND json_array_length(d.card_json,'$.permittedActions')>0
       AND (w.project_id,${requiredRole}) IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
     END`;
+  // The builds SendBack.reviewTarget accepts, for viewers who may decide. A feature's build also
+  // needs a ticket to rebuild, so its own ticket actions lead there.
+  const reviewable = sql`CASE WHEN r.status='waiting_approval' AND c.status IN ('running','waiting_approval')
+    AND c.intent_revision=${revision} AND c.pr_number IS NULL AND c.local_delivery IS NULL
+    AND c.pending_delivery IS NULL AND c.merge_commit_sha IS NULL AND w.source='manual'
+    AND o.status='dispatched' AND s.status IN ('pending','running') AND NOT ${featureParent}
+    AND m.base_sha=c.base_sha AND j.status IN ('failed','verified','blocked','project_checks_passed')
+    THEN EXISTS (SELECT 1 FROM factory_steering_decisions d
+      WHERE d.decision_id=r.pending_decision_id AND d.decision_id GLOB 'gate:*' AND d.state='open'
+        AND d.superseded_by IS NULL AND d.request_id=c.request_id
+        AND CASE WHEN json_valid(d.card_json) THEN json_extract(d.card_json,'$.projectId')=w.project_id
+          AND json_extract(d.card_json,'$.binding.intentRevision')=c.intent_revision
+          AND json_extract(d.card_json,'$.binding.headRevision')=m.head_sha
+          AND json_extract(d.card_json,'$.binding.build')=m.build_id
+          AND json_extract(d.card_json,'$.stepId')='step:' || r.current_node_id
+          AND EXISTS (SELECT 1 FROM json_each(d.card_json,'$.permittedActions') a WHERE a.value='reject')
+          AND (w.project_id,${requiredRole}) IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+        END) END`;
+  const ownerViews = sql`(w.project_id,'owner') IN
+    (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))`;
+  const rejected = sql`FROM factory_steering_decisions d WHERE d.request_id=c.request_id
+    AND r.status='failed' AND d.state='closed' AND d.action='reject' AND d.superseded_by IS NULL
+    AND instr(d.decision_id,'gate:' || r.run_id || ':')=1`;
+  const rejection = sql`EXISTS (SELECT 1 ${rejected})`;
+  const rejectionNote = sql`(SELECT CASE WHEN json_valid(d.decide_json)
+    THEN json_extract(d.decide_json,'$.rationale') END ${rejected} ORDER BY d.decided_at DESC LIMIT 1)`;
   const rows = yield* sql<
     Omit<
       FactoryWorkItemOperation,
@@ -355,6 +381,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       restartLimit: number;
       receiptPending: number | null;
       correction: number | null;
+      costSettled: number | null;
+      reviewable: number | null;
+      rejected: number | null;
+      rejectNote: string | null;
       waitingForTickets: number | null;
       undone: number | null;
       workerPaused: number | null;
@@ -392,8 +422,19 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
               OR (s.error_message IS NULL AND o.last_error IS NULL AND (${previousLease} OR ${mode}='freeze'))))
       END AS collected,
       CASE WHEN json_valid(o.payload_json) THEN
-        json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
-        AND json_extract(o.payload_json,'$.reviewCorrection.version')>=2 END AS correction,
+        CASE WHEN json_type(o.payload_json,'$.reviewCorrection.version') IN ('integer','real')
+        THEN CAST(json_extract(o.payload_json,'$.reviewCorrection.version') AS INTEGER) END END AS correction,
+      CASE WHEN o.status='claimed' AND s.status='pending' AND c.intent_revision=${revision}
+        THEN EXISTS(SELECT 1 FROM factory_dispatch_outbox d
+          JOIN factory_dispatch_resolutions x ON x.dispatch_id=d.dispatch_id AND x.outcome='settled_estimate'
+          WHERE d.correlation_id=c.correlation_id AND d.project_id=c.project_id AND d.request_id=c.request_id
+            AND d.attempt_id IN (r.run_id || ':' || d.node_id,r.run_id || ':' || d.node_id || ':repair')
+            AND d.settled_at_ms IS NOT NULL AND d.debit_pending=0
+            AND instr(s.error_message,'Outcome and cost for ' || d.dispatch_id || ' are unconfirmed.')>0)
+      END AS costSettled,
+      ${reviewable} AS reviewable,
+      ${rejection} AS rejected,
+      CASE WHEN ${ownerViews} THEN ${rejectionNote} END AS rejectNote,
       (COALESCE(o.last_error,s.error_message)=${FEATURE_WAIT} AND
         (s.error_message IS NULL OR s.error_message=${FEATURE_WAIT})) AS waitingForTickets,
       ${progress} AS featureJson, c.workflow_digest AS workflowDigest,c.workflow_version AS workflowVersion,
@@ -732,6 +773,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       previousLease,
       collected,
       correction,
+      costSettled,
+      reviewable,
+      rejected,
+      rejectNote,
       waitingForTickets,
       refused,
       workflowDigest,
@@ -765,7 +810,16 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       }
       if (previousLease && !op.pendingApprovals && !op.checkingResult && !op.verification)
         op.resuming = true;
-      if (correction) op.revising = true;
+      if (correction && correction >= 2) {
+        op.revising = true;
+        op.fixesRequested = correction - 1;
+      }
+      if (costSettled && op.intake === "retry_pending" && !op.dispatchHold) {
+        op.costAccepted = true;
+        op.startError = null;
+      }
+      if (reviewable) op.reviewOpen = true;
+      if (rejected) op.reviewStopped = { note: rejectNote?.trim() || null };
       if (undone === 1) op.deliveryUndone = true;
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));

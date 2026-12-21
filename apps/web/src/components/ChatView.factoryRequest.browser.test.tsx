@@ -84,7 +84,7 @@ const blockedRequests = (
     [{ webVerifierHold: "server" }, "Verification blocked", "#factory-web-verifier"],
     [{ controlHold: "drain" }, "New requests paused", "section=board"],
     [{ workerPaused: true }, "Paused on this server", "section=connections"],
-    [{ budgetHold: "max_cost_usd" }, "Request cap · Cost limit reached", "Budgets & Outcomes"],
+    [{ budgetHold: "max_cost_usd" }, "Request spending limit reached", "Budgets & Outcomes"],
   ] as const
 ).map(([fields, label, destination], index) => {
   const thread = threadWithHistory("blocked-" + index, 0);
@@ -429,6 +429,22 @@ it.each([
   } finally {
     await page.viewport(innerWidth, innerHeight);
   }
+});
+
+it.each([
+  ["factory-review-build", builderThread.id, "factory-review-build"],
+  ["factory-budgets", builderThread.id, "factory-org-operator-panels"],
+])("opens the panel a Board link names (%s)", async (hash, requestId, panel) => {
+  using _environment = ownerEnvironment();
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}#${hash}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect
+    .element(page.getByRole("button", { name: "More factory tools" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(page.getByTestId(panel)).toBeVisible();
 });
 
 it.each([

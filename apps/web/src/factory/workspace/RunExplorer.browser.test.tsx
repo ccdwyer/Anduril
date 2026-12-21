@@ -295,9 +295,7 @@ describe("Factory run explorer", () => {
     };
     await screen.rerender(<RunExplorer {...props} />);
     expect(screen.container.textContent).toContain("disp:unknown");
-    expect(screen.container.textContent).toContain(
-      "A provider turn has no confirmed outcome or cost.",
-    );
+    expect(screen.container.textContent).toContain("The result and cost of this turn are unknown.");
     expect(screen.container.textContent).not.toContain("disp:unposted");
     state.trace = trace;
     await screen.rerender(<RunExplorer {...props} />);
@@ -401,14 +399,14 @@ describe("Factory run explorer", () => {
       await using screen = await render(<RunExplorer {...props} />);
       const text = () => screen.container.textContent;
       expect(text()).toContain(
-        "A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate).",
+        "The result and cost of this turn are unknown. It may already have been charged. Accepting the estimated cost lets this build be started again, which can cost a second time.",
       );
       expect(text()).toContain("Estimated charge: $0.37.");
-      await userEvent.click(screen.getByRole("button", { name: "Settle unresolved turn" }));
+      await userEvent.click(screen.getByRole("button", { name: "Accept estimated cost" }));
       expect(text()).toContain(
         "This charges $0.37 to the request. The amount is an estimate from the pinned price, not a provider receipt.",
       );
-      const confirm = screen.getByRole("button", { name: "Settle at $0.37 (estimate)" });
+      const confirm = screen.getByRole("button", { name: "Accept $0.37 (estimate)" });
       await expect.element(confirm).toBeDisabled();
       await userEvent.fill(
         screen.getByRole("textbox", { name: "Reason" }),
@@ -475,7 +473,7 @@ describe("Factory run explorer", () => {
       await vi.waitFor(() => expect(text()).toContain("Settled by Olga Owner"));
       expect(text()).toContain("at an estimated $0.37");
       expect(text()).not.toContain("A provider turn has no confirmed outcome");
-      expect(screen.getByRole("button", { name: "Settle unresolved turn" }).query()).toBeNull();
+      expect(screen.getByRole("button", { name: "Accept estimated cost" }).query()).toBeNull();
     });
     it("says a reserved turn may be released for nothing, and reports the release", async () => {
       state.roles = ["owner"];
@@ -483,7 +481,7 @@ describe("Factory run explorer", () => {
       state.trace = unresolved({ status: "reserved", estimatedCostUsd: 0.37 });
       await using screen = await render(<RunExplorer {...props} />);
       expect(screen.container.textContent).toContain("Estimated charge: up to $0.37.");
-      await userEvent.click(screen.getByRole("button", { name: "Settle unresolved turn" }));
+      await userEvent.click(screen.getByRole("button", { name: "Accept estimated cost" }));
       expect(screen.container.textContent).toContain(
         "This charges up to $0.37 to the request, or nothing if the provider confirms it never received the turn.",
       );
@@ -503,7 +501,7 @@ describe("Factory run explorer", () => {
           },
         }),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Settle at $0.37 (estimate)" }));
+      await userEvent.click(screen.getByRole("button", { name: "Accept $0.37 (estimate)" }));
       state.trace = trace;
       await screen.rerender(<RunExplorer {...props} />);
       await vi.waitFor(() =>
@@ -520,7 +518,7 @@ describe("Factory run explorer", () => {
       expect(screen.container.textContent).toContain(
         "No price estimate is set for this model, so the turn cannot be settled at an estimate. Ask the server administrator to add a tariff for it.",
       );
-      expect(screen.getByRole("button", { name: "Settle unresolved turn" }).query()).toBeNull();
+      expect(screen.getByRole("button", { name: "Accept estimated cost" }).query()).toBeNull();
       expect(state.settle).not.toHaveBeenCalled();
     });
     it("offers settlement while the step shows Running and leaves the refusal to the server", async () => {
@@ -533,10 +531,10 @@ describe("Factory run explorer", () => {
       };
       await using screen = await render(<RunExplorer {...props} />);
       expect(screen.container.textContent).toContain("Estimated charge: $0.37.");
-      await userEvent.click(screen.getByRole("button", { name: "Settle unresolved turn" }));
+      await userEvent.click(screen.getByRole("button", { name: "Accept estimated cost" }));
       await userEvent.fill(screen.getByRole("textbox", { name: "Reason" }), "Worker crashed");
       state.settle.mockResolvedValueOnce(refused("active"));
-      await userEvent.click(screen.getByRole("button", { name: "Settle at $0.37 (estimate)" }));
+      await userEvent.click(screen.getByRole("button", { name: "Accept $0.37 (estimate)" }));
       await vi.waitFor(() =>
         expect(screen.container.textContent).toContain("Still running on this server."),
       );
@@ -547,7 +545,9 @@ describe("Factory run explorer", () => {
       state.trace = unresolved({ estimatedCostUsd: 0.37 });
       await using screen = await render(<RunExplorer {...props} />);
       await vi.waitFor(() =>
-        expect(screen.container.textContent).toContain("Only a project owner can settle it."),
+        expect(screen.container.textContent).toContain(
+          "Only a project owner can accept the estimated cost.",
+        ),
       );
       expect(screen.container.textContent).not.toContain("Project owner.");
     });
@@ -558,10 +558,10 @@ describe("Factory run explorer", () => {
       await using screen = await render(<RunExplorer {...props} />);
       await vi.waitFor(() =>
         expect(screen.container.textContent).toContain(
-          "Only a project owner can settle it: Olga Owner.",
+          "Only a project owner can accept the estimated cost: Olga Owner.",
         ),
       );
-      expect(screen.getByRole("button", { name: "Settle unresolved turn" }).query()).toBeNull();
+      expect(screen.getByRole("button", { name: "Accept estimated cost" }).query()).toBeNull();
     });
   });
 });

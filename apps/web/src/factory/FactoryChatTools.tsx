@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   buildNoticeText,
   remoteOutcome,
@@ -29,7 +29,7 @@ import {
 } from "./activity/FactoryActivityPanel";
 import { requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { FeatureTickets, TicketStop } from "./workspace/FeatureTickets";
-import { factoryLocation } from "./workspace/factoryLocation";
+import { BUDGETS_HASH, factoryLocation, REVIEW_BUILD_HASH } from "./workspace/factoryLocation";
 import { projectTickets, sourceLink } from "./workspace/operationsModel";
 import { factoryIntakeEnvironment } from "./intake/intakeRpc";
 import { FactoryB2Slot } from "./b2/FactoryB2Slot";
@@ -100,6 +100,9 @@ export function FactoryChatTools(props: Props) {
   const roles = principal.rolesByProject[projectId] ?? [];
   const owner = roles.includes("owner");
   const canPlan = owner || roles.includes("pm");
+  // The server's rule for changing a spending limit.
+  const canRaiseLimit =
+    writable && (owner || roles.includes("operator") || principal.globalOperator);
   const activity = useFactoryRequestActivity({ environmentId, requestId, waitForBinding: true });
   const projection = activity.error ? null : activity.data?.projection;
   const snapshot =
@@ -264,6 +267,16 @@ export function FactoryChatTools(props: Props) {
       } else element.scrollIntoView({ block: "nearest" });
     });
   };
+  const hash = useLocation({ select: (location) => location.hash });
+  const openLinked = useEffectEvent((target: string) => {
+    if (target === REVIEW_BUILD_HASH) show('[data-testid="factory-review-build"]');
+    if (target === BUDGETS_HASH) show('[data-testid="factory-org-toggle-panels"]');
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A Board link names the panel to open; the panels exist only after this mounts.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => openLinked(hash));
+    return () => cancelAnimationFrame(frame);
+  }, [hash]);
   const retryLink =
     operation?.restartable === "run" && writable ? (
       <button
@@ -306,7 +319,7 @@ export function FactoryChatTools(props: Props) {
             className="text-info underline"
           >{gt`Connections`}</Link>
         );
-      if (ticket?.reason === "budget" && owner && writable)
+      if (ticket?.reason === "budget" && canRaiseLimit)
         return action(gt`Budgets & Outcomes`, '[data-testid="factory-org-toggle-panels"]');
       const verifier = operation?.mobileVerifierHold
         ? operation.mobileVerifierPlatform
@@ -420,7 +433,8 @@ export function FactoryChatTools(props: Props) {
       action(gt`Rebuild ticket`, '[data-testid="factory-rebuild-ticket"]')
     ) : progress === "startFailed" ? (
       <>
-        {gt`Failed to start`} · {action(gt`View progress`, '[data-testid="approved-work-receipt"]')}
+        {notice ?? gt`Failed to start`} ·{" "}
+        {action(gt`View progress`, '[data-testid="approved-work-receipt"]')}
       </>
     ) : stopped && writable && (owner || (!limit && roles.includes("pm"))) ? (
       <>
@@ -535,7 +549,12 @@ export function FactoryChatTools(props: Props) {
       <div id={id} ref={panel} hidden={!open} className="space-y-2 pb-2">
         <FactoryEntry {...scope} />
         <FactoryActivityPanel
-          notice={notice}
+          notice={
+            notice ??
+            (ticket?.reason === "verificationFailed" && progress === "blocked"
+              ? statusText(ticket, gt)
+              : null)
+          }
           progress={progress}
           environmentId={environmentId}
           requestId={requestId}

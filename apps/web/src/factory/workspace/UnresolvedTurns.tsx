@@ -171,7 +171,7 @@ function Unresolved({
           : refusal
             ? refusalText(refusal, gt)
             : isExecutionError(failure) && failure.reason === "not_permitted"
-              ? gt`Only a project owner can settle it.`
+              ? gt`Only a project owner can accept the estimated cost.`
               : gt`Could not settle this turn. Refresh and try again.`,
       );
     } finally {
@@ -180,7 +180,7 @@ function Unresolved({
   }
   return (
     <div role="status" className="space-y-2 text-warning">
-      <p>{gt`A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate).`}</p>
+      <p>{gt`The result and cost of this turn are unknown. It may already have been charged. Accepting the estimated cost lets this build be started again, which can cost a second time.`}</p>
       <p className="break-all font-mono text-2xs">{dispatchId}</p>
       {amount && (
         <p>
@@ -192,8 +192,8 @@ function Unresolved({
       {!owner ? (
         <p className="text-muted-foreground">
           {owners?.length
-            ? gt`Only a project owner can settle it: ${{ names: owners.join(", ") }}.`
-            : gt`Only a project owner can settle it.`}
+            ? gt`Only a project owner can accept the estimated cost: ${{ names: owners.join(", ") }}.`
+            : gt`Only a project owner can accept the estimated cost.`}
         </p>
       ) : estimate === null ? (
         <p className="text-muted-foreground">{refusalText("pricing_unknown", gt)}</p>
@@ -206,7 +206,7 @@ function Unresolved({
           disabled={!allowed}
           onClick={() => setConfirming(true)}
         >
-          {gt`Settle unresolved turn`}
+          {gt`Accept estimated cost`}
         </Button>
       ) : (
         <div className="space-y-2 rounded-md border bg-background p-2 text-foreground">
@@ -224,7 +224,7 @@ function Unresolved({
           />
           <div className="flex flex-wrap gap-2">
             <Button size="compact" disabled={!allowed || busy || !reason.trim()} onClick={settle}>
-              {gt`Settle at ${{ amount }} (estimate)`}
+              {gt`Accept ${{ amount }} (estimate)`}
             </Button>
             <Button size="compact" variant="outline" onClick={() => setConfirming(false)}>
               {gt`Cancel`}

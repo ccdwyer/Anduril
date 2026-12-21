@@ -191,10 +191,9 @@ describe("Factory ticket classification", () => {
     const gt = await getGT();
     const lost = ticket({ buildNotice: "remote_unknown", dispatchHold: "outcome_unknown" });
     const stop = deliveryStop(lost, gt);
-    expect(stop?.label).toBe("Provider result unconfirmed");
-    expect(stop?.action).toContain("Work may already have run.");
-    expect(stop?.action).toContain(
-      "A project owner must settle the turn at the estimated price in Run detail",
+    expect(stop?.label).toBe("Build result unknown");
+    expect(stop?.action).toBe(
+      "The computer building this lost contact, so the result is unknown. It may already have been charged. Nothing new was started, and reconnecting won’t continue it. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
     );
     expect(runProgress(lost, gt)).toBe(stop?.action);
   });

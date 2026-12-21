@@ -1352,6 +1352,19 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.candidate = { ...candidate, manifest: { ...candidate.manifest, runId: "old" } };
     await screen.rerender(panel());
     expect(screen.getByText(opinion).query()).toBeNull();
+    fixture.correlation = {
+      correlation: { ...identity, interpretedRunId: "old", intentRevision: 2, baseBranch: "main" },
+    };
+    await screen.rerender(panel());
+    await expect
+      .element(
+        screen.getByText(
+          "The checks shown are from another run of this request. Refresh to see this build’s checks before deciding.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    fixture.correlation = initialCorrelation;
     const projectOnly = {
       ...candidate,
       verification: { status: "project_checks_passed" },

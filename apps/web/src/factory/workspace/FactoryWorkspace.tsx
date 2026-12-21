@@ -215,13 +215,17 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
       }) ?? Promise.resolve(false))),
     enableBeforeUnload: () => dirty,
   });
-  const openChat = (id: FactoryRequestId, targetProject = projectId) => {
+  const openChat = (id: FactoryRequestId, targetProject = projectId, hash?: string) => {
     const ref = scopeThreadRef(environmentId, id);
     if (!ready || !isFactoryRoot(readThreadShell(ref), environmentId, targetProject, id)) {
       setUnavailableChat(id);
       return;
     }
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(ref),
+      ...(hash ? { hash } : {}),
+    });
   };
   const inspect = (id: FactoryRequestId, targetProject = projectId) =>
     void navigate(factoryLocation(environmentId, targetProject, "run", id));

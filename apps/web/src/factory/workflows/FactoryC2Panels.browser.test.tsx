@@ -592,7 +592,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panels());
       expect(cancelHeld.query()).not.toBeNull();
       expect(screen.getByTestId("work-item-current").element().textContent).toContain(
-        "same run resumes automatically",
+        "The build then goes ahead by itself",
       );
       mock.responses.set("workItems", {
         ...heldQueue,
@@ -605,7 +605,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       expect(frozen).toContain("Factory frozen");
       expect(frozen).toContain("Project budget");
       expect(frozen).toContain("Turn limit reached");
-      expect(frozen).not.toContain("same run resumes automatically");
+      expect(frozen).not.toContain("The build then goes ahead by itself");
       mock.cancel.mockResolvedValueOnce({
         _tag: "Success",
         value: { cancelledRunIds: [held.budgetHoldRunId] },
@@ -638,7 +638,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
         ],
         [
           { verification: "failed" },
-          "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
+          "A check failed. Your project wasn’t changed. Open Review build to see what’s wrong.",
         ],
         [{ verification: "superseded" }, "Find the latest request revision"],
       ] as const) {

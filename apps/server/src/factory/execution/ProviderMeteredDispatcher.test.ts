@@ -1692,7 +1692,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         assert.strictEqual(retried.reason, "provider_failed");
         assert.strictEqual(
           retried.message,
-          'A project owner settled this turn at its estimated cost of $0.27 because its result could not be confirmed ("Thread was archived."). It is charged once. Start again when you are ready.',
+          'A project owner accepted the estimated cost of $0.27 for this turn because its result could not be confirmed ("Thread was archived."). Starting again can cost a second time.',
         );
         assert.strictEqual(launches, 1);
         assert.deepStrictEqual(yield* spent(), [1, 0.27]);
@@ -5075,7 +5075,7 @@ it.effect("passes a transport's plain reason for an unknown outcome to the owner
   const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   const reason =
-    "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can settle it at its estimated cost in the Run explorer (Settle unresolved turn), then start again.";
+    "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can accept its estimated cost in Run detail, then start again. Starting again can cost a second time.";
   const lost = new ProviderMeteredDispatcher.AgentTurnTransportError({
     reason: "provider_error",
     message: reason,

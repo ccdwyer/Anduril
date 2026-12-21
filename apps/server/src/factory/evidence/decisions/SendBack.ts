@@ -88,8 +88,8 @@ export const reviewTarget = Effect.fn("SendBack.reviewTarget")(function* (
     ? "A previous charge is still unconfirmed. Resolve it before requesting a fix."
     : !limit.allowed
       ? limit.scopeKind === "project"
-        ? "This project has reached its budget limit. Ask the owner to raise the limit before requesting a fix."
-        : "This request has reached its budget limit. Ask the owner to raise the limit before requesting a fix."
+        ? "This project has reached its spending limit. A project owner or operator can raise it in Budgets & Outcomes. Then you can ask for a fix."
+        : "This request has reached its spending limit. A project owner or operator can raise it in Budgets & Outcomes. Then you can ask for a fix."
       : ((yield* featureCapHold(sql, budget, projectId, card.requestId)) ??
         ((yield* buildsDecision(sql, projectId)) !== null ||
         (yield* readInstalledControlMode(sql)) !== "open"
