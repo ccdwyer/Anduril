@@ -1013,6 +1013,6 @@ export function reviewDecisionText(gt: Translate) {
     stop: gt`Stop here`,
     approve: gt`Approve this build`,
     cost: gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`,
-    end: gt`Stop here ends this request without delivering the build or starting another one.`,
+    end: gt`Stop here ends this request. Nothing is added to your project and no new build starts.`,
   };
 }

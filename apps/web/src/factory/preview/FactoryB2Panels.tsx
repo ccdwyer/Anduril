@@ -9,7 +9,6 @@ import {
   chatReleaseDecisionId,
   CommandId,
   type CriterionId,
-  type DecisionRecordView,
   waiverCommandId,
   type EnvironmentId,
   type FactoryRequestId,
@@ -106,6 +105,8 @@ export interface FactoryB2PanelsProps {
   readonly reviewOpen?: boolean;
   readonly runId?: FactoryRunId | null;
   readonly projectId?: ProjectId | null;
+  /** The request in the person's own words. */
+  readonly request?: string | null | undefined;
   readonly onRequestRevision?: (context: PreviewRevisionContext, prefix: string) => void;
   readonly renderScreenshotAnnotator?: (
     artifact: VerificationArtifact,
@@ -138,9 +139,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
   const waiverRequests = useRef(new Map<string, CommandId>());
-  const fillCorrection = useRef<
-    ((decision: DecisionRecordView, note: string, ticket?: string) => void) | null
-  >(null);
+  const fillCorrection = useRef<((note: string, ticket?: string) => void) | null>(null);
   const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
   const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -984,7 +983,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         )
       : undefined;
   const askForFix = target
-    ? (note: string, ticket?: string) => fillCorrection.current?.(target, note, ticket)
+    ? (note: string, ticket?: string) => fillCorrection.current?.(note, ticket)
     : undefined;
 
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
@@ -1010,18 +1009,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (v) => v.verdict === "fail" || v.verdict === "blocked",
   );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
-  const withOpinion =
-    (content: ReactNode | ((approved: boolean) => ReactNode)) => (approved: boolean) => {
-      const checks = typeof content === "function" ? content(approved) : content;
-      return reviews ? (
-        <>
-          {checks}
-          <SecondReview reviews={reviews} />
-        </>
-      ) : (
-        checks
-      );
-    };
   const trialCard =
     currentReview &&
     verifiedReport &&
@@ -1055,7 +1042,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
     />
   );
-  const renderEvidence = (approved = false) => (
+  const alerts = (
     <>
       {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
@@ -1066,8 +1053,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             onClick={() => previewsQuery.refresh()}
           >{gt`Retry`}</Button>
         </div>
-      ) : !readOnly && otherCards.length > 0 ? (
-        renderPreviews(otherCards)
       ) : null}
 
       {evidenceFailure ? (
@@ -1081,7 +1066,44 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           >{gt`Retry`}</Button>
         </div>
       ) : null}
-
+    </>
+  );
+  const otherPreviews =
+    !previewsQuery.error && !readOnly && otherCards.length > 0 ? renderPreviews(otherCards) : null;
+  const showsReport =
+    shownReport !== null &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !temporary &&
+    (!readOnly || stoppedCandidate) &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate) &&
+    progress !== "startFailed" &&
+    progress !== "rebuild" &&
+    !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
+    (!updating ||
+      (progress !== null &&
+        !shownReport.acceptance.accepted &&
+        (previousFailure ||
+          (shownReport.accounting.blocked > 0 &&
+            shownReport.verdicts.length < shownReport.criteria.length))));
+  const showsArtifacts =
+    artifacts.length > 0 &&
+    !wrongRun &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate);
+  const captures =
+    snapshots !== null ? (
+      <AmbientSnapshotsStrip
+        key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
+        snapshots={snapshots.snapshots}
+        usage={snapshots.usage}
+        config={snapshots.config}
+        {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
+      />
+    ) : null;
+  const renderEvidence = (approved = false) => (
+    <>
       {earlierReviews.map((decision) => {
         const earlier = history.error
           ? []
@@ -1107,21 +1129,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           </details>
         );
       })}
-      {shownReport !== null &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !temporary &&
-      (!readOnly || stoppedCandidate) &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) &&
-      progress !== "startFailed" &&
-      progress !== "rebuild" &&
-      !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
-      (!updating ||
-        (progress !== null &&
-          !shownReport.acceptance.accepted &&
-          (previousFailure ||
-            (shownReport.accounting.blocked > 0 &&
-              shownReport.verdicts.length < shownReport.criteria.length)))) ? (
+      {showsReport ? (
         <VerdictSummaryTable
           earlierSettings={earlierSettings && !approved}
           waitsForCheck={waitsForCheck}
@@ -1140,11 +1148,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : null}
 
-      {artifacts.length > 0 &&
-      !wrongRun &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) ? (
+      {showsArtifacts ? (
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
@@ -1174,18 +1178,26 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             : {})}
         />
       ) : null}
-
-      {snapshots !== null ? (
-        <AmbientSnapshotsStrip
-          key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
-          snapshots={snapshots.snapshots}
-          usage={snapshots.usage}
-          config={snapshots.config}
-          {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
-        />
-      ) : null}
     </>
   );
+
+  // The review shows proof on request; a failed or blocked check opens it.
+  const renderCheckDetails = (approved: boolean, open: boolean) =>
+    showsReport || showsArtifacts || earlierReviews.length > 0 || captures ? (
+      <details open={open} data-testid="check-details" className="text-xs">
+        <summary className="cursor-pointer font-medium">{gt`Check details`}</summary>
+        <div className="space-y-2 pt-2">
+          {renderEvidence(approved)}
+          {captures && (
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">{gt`Screen captures from the build`}</summary>
+              {captures}
+            </details>
+          )}
+        </div>
+      </details>
+    ) : null;
+  const opinion = reviews && <SecondReview reviews={reviews} />;
 
   return (
     <div
@@ -1226,7 +1238,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               >{gt`Refresh`}</Button>
             </div>
           )}
-          {renderEvidence()}
+          {alerts}
+          {renderCheckDetails(false, !!previousFailure)}
+          {otherPreviews}
           {!waiting && visibleDecisions.length > 0 && (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           )}
@@ -1240,7 +1254,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           environmentId={environmentId}
           projectId={projectId}
           requestId={requestId}
-          drawer={{ ...drawer, fillCorrection }}
+          request={props.request}
+          drawer={drawer}
+          fillCorrection={fillCorrection}
+          waived={report?.acceptance.accepted ? report.accounting.excepted : 0}
+          alerts={alerts}
+          previews={otherPreviews}
+          opinion={opinion}
           visibleDecisions={visibleDecisions}
           tryBuild={
             !readOnly &&
@@ -1261,7 +1281,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               />
             ) : null
           }
-          evidence={withOpinion(
+          renderEvidence={(approved, open) =>
             judgment ? (
               <section
                 className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
@@ -1312,15 +1332,19 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     )}
                   </details>
                 )}
-                {judgment.confirmed ? (
+              </section>
+            ) : (
+              renderCheckDetails(approved, open || (!approved && updating && !!previousFailure))
+            )
+          }
+          confirmations={
+            judgment && (
+              <>
+                {judgment.confirmed && (
                   <p>
                     {gt`A person judged each criterion.`} · <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
                     {new Date(judgment.confirmed.atMs).toLocaleString()}
                   </p>
-                ) : (
-                  projectPassed && (
-                    <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
-                  )
                 )}
                 {judgment.criteria.map(({ id, title, expectation }) => (
                   <label key={id} className="flex items-start gap-2 border-t pt-2">
@@ -1351,11 +1375,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     </span>
                   </label>
                 ))}
-              </section>
-            ) : (
-              renderEvidence
-            ),
-          )}
+              </>
+            )
+          }
           readOnly={readOnly}
           building={building}
           progress={progress}
@@ -1449,7 +1471,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : (
         <>
+          {otherPreviews}
+          {alerts}
           {renderEvidence()}
+          {captures}
           {visibleDecisions.length ? (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           ) : null}

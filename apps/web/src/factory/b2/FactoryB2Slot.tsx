@@ -34,6 +34,11 @@ export interface FactoryB2SlotProps {
   readonly waitsForCheck?: boolean | undefined;
   /** A checked build waits for this person, so "Review build" is the next step. */
   readonly decidable?: boolean | undefined;
+  /** The request in the person's own words. */
+  readonly request?: string | null | undefined;
+  /** Shows only the "Review build" button until the review is open. */
+  readonly buttonOnly?: boolean | undefined;
+  readonly onReviewToggle?: ((open: boolean) => void) | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -203,9 +208,13 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
         variant={props.decidable && !reviewOpen ? "default" : "outline"}
         aria-expanded={reviewOpen}
         data-testid="factory-review-build"
-        onClick={() => setReviewRequest(reviewOpen ? null : requestId)}
+        onClick={() => {
+          setReviewRequest(reviewOpen ? null : requestId);
+          props.onReviewToggle?.(!reviewOpen);
+        }}
       >{gt`Review build`}</Button>
     ) : null;
+  if (!reviewOpen && props.buttonOnly) return toggle;
   if (!reviewOpen && !hasActivity && !hasFactoryComposerActivity(composerConnection)) {
     return toggle;
   }
@@ -226,6 +235,7 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
       {toggle}
       <FactoryReviewPanels
         key={requestId}
+        request={props.request}
         notice={props.notice}
         waitsForCheck={props.waitsForCheck}
         progress={props.progress ?? null}

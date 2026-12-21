@@ -365,11 +365,14 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await text("Review this build for delivery?").waitFor({ timeout: 60_000 });
           await text("Review build").click();
           await text("Verified").waitFor({ timeout: 60_000 });
-          await text("Passed: 1").waitFor();
           const review = page.getByTestId("candidate-review");
+          NodeAssert.equal(await text("Passed: 1").isVisible(), false);
+          await text("Check details").click();
+          await text("Passed: 1").waitFor();
+          await text("Check details").click();
           const approve = review.getByRole("button", { name: "Approve this build", exact: true });
           await approve.waitFor();
-          const details = review.getByText("Technical details", { exact: true }).first();
+          const details = review.getByText("Technical details", { exact: true }).last();
           await details.click();
           const approvedHead = await review
             .locator("p")
@@ -382,9 +385,12 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await page.setViewportSize({ width: 390, height: 844 });
           NodeAssert.equal(await text("No messages yet").count(), 0);
           NodeAssert.ok(await approve.isEnabled());
+          const sendBack = review.getByRole("button", { name: "Send back", exact: true });
+          await sendBack.click();
           NodeAssert.ok(
-            await page.getByRole("button", { name: "Stop here", exact: true }).isDisabled(),
+            await review.getByRole("button", { name: "Stop here", exact: true }).isDisabled(),
           );
+          await sendBack.click();
           NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
           git("diff", "--exit-code", "HEAD");
           enter("Approve and add the checked build from the phone");

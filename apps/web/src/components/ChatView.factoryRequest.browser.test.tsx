@@ -514,19 +514,32 @@ it.each([
 });
 
 it.each([
-  ["factory-review-build", builderThread.id, "factory-review-build"],
-  ["factory-budgets", builderThread.id, "factory-org-operator-panels"],
-])("opens the panel a Board link names (%s)", async (hash, requestId, panel) => {
+  ["factory-review-build", "factory-review-build", "false"],
+  ["factory-budgets", "factory-org-operator-panels", "true"],
+])("opens the panel a Board link names (%s)", async (hash, panel, allTools) => {
   using _environment = ownerEnvironment();
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${requestId}#${hash}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${builderThread.id}#${hash}`] }),
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect
-    .element(page.getByRole("button", { name: "More factory tools" }))
-    .toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByTestId(panel)).toBeVisible();
+  const toggle = page.getByRole("button", { name: "More factory tools" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", allTools);
+  if (allTools === "true") return;
+
+  // The review stands alone, and the other tools open below it.
+  const review = page.getByTestId("factory-review-build");
+  await expect.element(review).toHaveAttribute("aria-expanded", "true");
+  const tools = page.getByTestId("factory-org-operator-panels");
+  await expect.element(tools).not.toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(tools).toBeVisible();
+  await userEvent.click(toggle);
+  await expect.element(review).toBeVisible();
+  await userEvent.click(review);
+  await expect.element(review).not.toBeVisible();
+  await expect.element(toggle).toHaveFocus();
 });
 
 it.each([
