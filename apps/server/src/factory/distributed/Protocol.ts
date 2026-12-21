@@ -97,6 +97,7 @@ export const CheckNotRunReason = Schema.Literals([
   "check_changed",
   "source_unavailable",
   "source_refused",
+  "worker_problem",
   "check_not_started",
   "check_tool_missing",
 ]);

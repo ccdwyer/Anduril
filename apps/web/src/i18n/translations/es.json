@@ -15070,7 +15070,8 @@
   "7c0c54fa345474f0": "Cargar las 100 siguientes",
   "30f266862820cb60": "El archivo de la comprobación en este trabajador falta, ha cambiado o no se puede leer. Restáuralo, o elimina el trabajador y vuelve a añadirlo.",
   "38eb78b537ce1061": "Este trabajador no pudo obtener esta versión del proyecto. Revisa su Git, su acceso al repositorio y su espacio libre en disco.",
-  "1806dfde8e515865": "Este cambio contiene un enlace que apunta fuera del proyecto o un archivo especial. Un trabajador no los ejecuta. Quítalo del cambio.",
+  "31aff6abb3c516ef": "Esta versión del proyecto contiene un archivo especial o un enlace que no lleva a nada dentro del proyecto. Un trabajador no los ejecuta. Quítalo del proyecto.",
+  "2cdaba2915f9b250": "Este trabajador no pudo preparar la comprobación. Revisa su espacio libre en disco y sus permisos. También puede que haya tardado demasiado.",
   "0cd9e89ad13892be": [
     "Este trabajador no pudo iniciar la comprobación. Puede que falte allí el programa que indica su primera línea, «",
     ["program"],

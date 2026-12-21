@@ -15151,7 +15151,8 @@
   "7c0c54fa345474f0": "Nächste 100 laden",
   "30f266862820cb60": "Die Datei der Prüfung auf diesem Worker fehlt, wurde geändert oder ist nicht lesbar. Stelle sie wieder her oder entferne den Worker und füge ihn neu hinzu.",
   "38eb78b537ce1061": "Dieser Worker konnte diese Version des Projekts nicht abrufen. Prüfe sein Git, seinen Zugriff auf das Repository und seinen freien Speicherplatz.",
-  "1806dfde8e515865": "Diese Änderung enthält einen Link, der aus dem Projekt hinausführt, oder eine Spezialdatei. Ein Worker führt so etwas nicht aus. Entferne sie aus der Änderung.",
+  "31aff6abb3c516ef": "Diese Version des Projekts enthält eine Spezialdatei oder einen Link, der nicht zu etwas innerhalb des Projekts führt. Ein Worker führt so etwas nicht aus. Entferne das aus dem Projekt.",
+  "2cdaba2915f9b250": "Dieser Worker konnte die Prüfung nicht vorbereiten. Prüfe seinen freien Speicherplatz und seine Berechtigungen. Möglicherweise hat es auch zu lange gedauert.",
   "0cd9e89ad13892be": [
     "Dieser Worker konnte die Prüfung nicht starten. Das in ihrer ersten Zeile genannte Programm „",
     ["program"],

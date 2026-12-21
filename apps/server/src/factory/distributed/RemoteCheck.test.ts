@@ -678,6 +678,11 @@ it.live.each([
     "Check “test” did not run on mac-1.local: that computer could not start it. The program its first line names may be missing there, or the check’s file is for another kind of computer." +
       advice,
   ],
+  [
+    { reason: "worker_problem", program: undefined },
+    "Check “test” did not run on mac-1.local: that computer could not prepare the check. Check its free disk space and permissions. It may also have taken too long." +
+      advice,
+  ],
   [{ exitCode: 1 }, "Check “test” failed on mac-1.local with exit code 1."],
   [
     { exitCode: 127 },
@@ -686,7 +691,7 @@ it.live.each([
   ],
   [
     { exitCode: null },
-    "Check “test” failed on mac-1.local. It started, but was stopped before it finished: it ran too long, printed too much or was ended by the computer." +
+    "Check “test” failed on mac-1.local. It gave no exit code. It may have been stopped because it ran too long or printed too much, or it may have crashed." +
       older,
   ],
 ] as const)("stops the run and says whether the check ran for %o", ([result, message]) =>

@@ -14936,7 +14936,8 @@
   "7c0c54fa345474f0": "Läs in nästa 100",
   "30f266862820cb60": "Kontrollens fil på den här arbetsnoden saknas, har ändrats eller kan inte läsas. Återställ den, eller ta bort arbetsnoden och lägg till den igen.",
   "38eb78b537ce1061": "Den här arbetsnoden kunde inte hämta den här versionen av projektet. Kontrollera dess Git, dess åtkomst till repot och dess lediga diskutrymme.",
-  "1806dfde8e515865": "Ändringen innehåller en länk som leder utanför projektet eller en specialfil. En arbetsnod kör inte sådana. Ta bort den från ändringen.",
+  "31aff6abb3c516ef": "Den här versionen av projektet innehåller en specialfil eller en länk som inte leder till något inuti projektet. En arbetsnod kör inte sådana. Ta bort den från projektet.",
+  "2cdaba2915f9b250": "Den här arbetsnoden kunde inte förbereda kontrollen. Kontrollera dess lediga diskutrymme och behörigheter. Det kan också ha tagit för lång tid.",
   "0cd9e89ad13892be": [
     "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad, ”",
     ["program"],

@@ -193,7 +193,9 @@ const notRunReasons = {
   source_unavailable: () =>
     "that computer could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
   source_refused: () =>
-    "this change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.",
+    "this version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.",
+  worker_problem: () =>
+    "that computer could not prepare the check. Check its free disk space and permissions. It may also have taken too long.",
   check_not_started: (program?: string) =>
     `that computer could not start it. ${program ? `The program its first line names, “${program}”,` : "The program its first line names"} may be missing there, or the check’s file is for another kind of computer.`,
   check_tool_missing: (program?: string) =>
@@ -516,7 +518,7 @@ export const makeRemoteCheckHandler =
             reason: "store",
             message: `Check “${pin.actionId}” failed on ${yield* hostName(options.stateSql, workerId)}${
               exitCode === null
-                ? `. It started, but was stopped before it finished: it ran too long, printed too much or was ended by the computer. ${older}`
+                ? `. It gave no exit code. It may have been stopped because it ran too long or printed too much, or it may have crashed. ${older}`
                 : ` with exit code ${exitCode}.${exitCode === 126 || exitCode === 127 ? ` That usually means a program is missing. ${older}` : ""}`
             }`,
           });

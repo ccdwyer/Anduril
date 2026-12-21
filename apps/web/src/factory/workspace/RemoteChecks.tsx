@@ -49,7 +49,9 @@ function notRunText(
     case "source_unavailable":
       return gt`This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.`;
     case "source_refused":
-      return gt`This change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.`;
+      return gt`This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.`;
+    case "worker_problem":
+      return gt`This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.`;
     case "check_not_started":
       return program
         ? gt`This worker could not start the check. The program its first line names, “${{ program }}”, may be missing there, or the check’s file is for another kind of computer.`

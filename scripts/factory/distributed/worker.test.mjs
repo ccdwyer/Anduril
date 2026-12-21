@@ -1901,7 +1901,9 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     ]) {
       expect(await runCheck(config, job, signal(), input)).toEqual(failed);
     }
-    await expect(runCheck(f.config, f.job, signal(), review)).rejects.toThrow("did not run");
+    await expect(runCheck(f.config, f.job, signal(), review)).rejects.toMatchObject({
+      report: { reason: "worker_problem" },
+    });
     await NodeFSP.appendFile(f.executable, "# replaced");
     expect(await runCheck(config, job, signal(), review)).toEqual(failed);
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1932,18 +1934,20 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     const f = await fixture(t, "exit 0");
     await NodeFSP.symlink(f.executable, NodePath.join(f.repository, "escape"));
     const bad = f.commit("escape");
-    for (const patch of [
-      { projectId: "other" },
-      { version: 2 },
-      { revision: "HEAD" },
-      { revision: bad },
+    for (const [patch, reason] of [
+      [{ projectId: "other" }, "check_changed"],
+      [{ version: 2 }, "check_changed"],
+      [{ revision: "HEAD" }, "worker_problem"],
+      [{ revision: bad }, "source_refused"],
     ]) {
-      await expect(runCheck(f.config, { ...f.job, ...patch }, signal())).rejects.toThrow(
-        "did not run",
-      );
+      await expect(runCheck(f.config, { ...f.job, ...patch }, signal())).rejects.toMatchObject({
+        report: { reason },
+      });
     }
     await NodeFSP.appendFile(f.executable, "# changed");
-    await expect(runCheck(f.config, f.job, signal())).rejects.toThrow("did not run");
+    await expect(runCheck(f.config, f.job, signal())).rejects.toMatchObject({
+      report: { reason: "check_changed" },
+    });
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("interrupts a running check on renewal denial without finishing", async (t) => {
@@ -1998,6 +2002,25 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
       (f) => replaceCheck(f, "#!/bin/sh\n'<b>tool'\n"),
     ],
     [
+      "a line about a file came before the exit code",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\ncat settings.json\nexit 127\n"),
+    ],
+    [
+      "the missing program was not named last",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\nno-such-tool\necho giving up >&2\nexit 127\n"),
+    ],
+    [
+      "its last line is very long",
+      { reason: "check_tool_missing" },
+      (f) =>
+        replaceCheck(
+          f,
+          "#!/bin/sh\nprintf 'sh: %060000d: no-such-tool: command not found' 0 >&2\nexit 127\n",
+        ),
+    ],
+    [
       "its file changed after approval",
       { reason: "check_changed" },
       (f) => NodeFSP.appendFile(f.executable, "# changed"),
@@ -2015,6 +2038,19 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
         f.job.revision = f.commit("escape");
       },
     ],
+    [
+      "the project has a link that leads nowhere",
+      { reason: "source_refused" },
+      async (f) => {
+        await NodeFSP.symlink("gone", NodePath.join(f.repository, "dangling"));
+        f.job.revision = f.commit("dangling");
+      },
+    ],
+    [
+      "its time is up before it can start",
+      { reason: "worker_problem" },
+      (f) => Object.assign(f.job, { timeoutMs: 1 }),
+    ],
   ])("gives a check back without a verdict when %s", async ([, report, arrange], t) => {
     const f = await fixture(t, "exit 0");
     await arrange(f);
@@ -2022,6 +2058,18 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     expect(await once(config, signal())).toBe(true);
     expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon"]);
     expect(calls.at(-1).body).toEqual({ jobId: "job", leaseToken: "lease", ...report });
+  });
+  it("does not call a check failed when its time ends just before the start", async (t) => {
+    const f = await fixture(t, "exit 0");
+    const stop = new AbortController();
+    const lastLook = () => {
+      stop.abort();
+      return 1;
+    };
+    await expect(
+      runCheck(f.config, f.job, stop.signal, undefined, undefined, lastLook),
+    ).rejects.toMatchObject({ report: { reason: "worker_problem" } });
+    await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it.for([
     ["exit 1", 1],

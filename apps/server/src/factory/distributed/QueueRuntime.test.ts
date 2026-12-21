@@ -388,13 +388,17 @@ it.skipIf(!url)(
         assert.strictEqual((yield* Jobs.status("queued").pipe(remote))?.state, "queued");
       }).pipe(Effect.provide(Sqlite.layer({ filename: ":memory:" })));
 
-      // A first cutover copies a stored reason and starts the queue at v3.
+      // A first cutover copies stored reasons and starts the queue at v3.
       yield* Effect.gen(function* () {
         yield* runFactoryMigrations();
         const db = yield* SqlClient.SqlClient;
         yield* Jobs.enqueue(job("given-back"));
         const claim = yield* Jobs.claim(offer);
         yield* Jobs.abandon("w", "given-back", claim!.leaseToken, "snapshot_missing");
+        yield* Jobs.enqueue(job("not-run"));
+        const unrun = yield* Jobs.claim(offer);
+        const missing = ["check_tool_missing", "bwrap"] as const;
+        yield* Jobs.reportNotRun("w", "not-run", unrun!.leaseToken, ...missing);
         yield* pg`SET search_path TO ${pg(fresh)}`;
         yield* activateQueue(db, pg);
         assert.deepStrictEqual(yield* version, [{ version: 3 }]);
@@ -402,6 +406,10 @@ it.skipIf(!url)(
           (yield* Jobs.status("given-back").pipe(remote))?.indeterminateReason,
           "snapshot_missing",
         );
+        assert.deepInclude(yield* Jobs.status("not-run").pipe(remote), {
+          state: "indeterminate",
+          checkNotRun: { reason: "check_tool_missing", program: "bwrap" },
+        });
       }).pipe(Effect.provide(Sqlite.layer({ filename: ":memory:" })));
     }).pipe(Effect.scoped, Effect.provide(pgLayer), Effect.runPromise);
   },

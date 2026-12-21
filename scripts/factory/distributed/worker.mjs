@@ -229,7 +229,9 @@ const checkAdvice = {
   source_unavailable:
     "This computer could not get that version of the project. Check Git, access to the repository and free disk space.",
   source_refused:
-    "That version of the project contains a link that leads outside it, or a special file. A worker does not run those.",
+    "That version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those.",
+  worker_problem:
+    "This computer could not prepare it. Check free disk space and permissions. It may also have taken too long.",
   check_not_started:
     "This computer could not start it. The program its first line names may be missing, or the file is for another kind of computer.",
   check_tool_missing:
@@ -260,16 +262,20 @@ async function interpreterOf(file) {
     await handle.close();
   }
 }
-// How sh, bash, dash, zsh and env name the program behind exit code 126 or 127.
+// How sh, bash, dash, zsh and env name the program behind exit code 126 or 127. Tools print
+// similar lines about files, so only a shell's own last line counts.
 function missingProgram(stderr) {
-  for (const line of stderr.toString("utf8").trimEnd().split("\n").reverse().slice(0, 20)) {
-    const name =
+  const line = stderr.toString("utf8").trimEnd().split("\n").at(-1);
+  if (line.length > 300) return;
+  return programName(
+    (
       /command not found: (\S+)$/.exec(line) ??
-      /: [‘'"]?([^\s:‘’'"]+)[’'"]?: (?:command not found|not found|No such file or directory|Permission denied|cannot execute.*)$/.exec(
+      /: ([^\s:]+): command not found$/.exec(line) ??
+      /^(?:env|.+: (?:line )?\d+): [‘'"]?([^\s:‘’'"]+)[’'"]?: (?:not found|No such file or directory|Permission denied|cannot execute.*)$/.exec(
         line,
-      );
-    if (name) return programName(name[1]);
-  }
+      )
+    )?.[1],
+  );
 }
 const maxPackBytes = 16 * 1024 * 1024;
 // 16x the transfer cap: room for ordinary source compression at the 16 MiB limit,
@@ -472,15 +478,21 @@ function checkoutBytes(repo, revision, env, signal, fold, gitPath) {
 }
 
 // Checks have no write access to the source tree by default. Their scratch area is separate.
+class SourceRefused extends Error {}
+const deadLink = ["ENOENT", "ENOTDIR", "ELOOP"];
 async function readOnlyTree(dir, root, signal) {
   for (const entry of await NodeFSP.readdir(dir, { withFileTypes: true })) {
     signal.throwIfAborted();
     const file = NodePath.join(dir, entry.name);
     if (entry.isDirectory()) await readOnlyTree(file, root, signal);
     else if (entry.isSymbolicLink()) {
-      requireValid((await NodeFSP.realpath(file)).startsWith(root + NodePath.sep));
+      const target = await NodeFSP.realpath(file).catch((error) => {
+        if (deadLink.includes(error.code)) throw new SourceRefused();
+        throw error;
+      });
+      if (!target.startsWith(root + NodePath.sep)) throw new SourceRefused();
     } else {
-      requireValid(entry.isFile());
+      if (!entry.isFile()) throw new SourceRefused();
       await NodeFSP.chmod(file, (await NodeFSP.stat(file)).mode & 0o111 ? 0o500 : 0o400);
     }
   }
@@ -648,11 +660,13 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       await NodeFSP.realpath(config.scratchDirectory ?? NodeOS.tmpdir()),
       "factory-check-",
     ),
-  );
+  ).catch((error) => {
+    throw isAgent(job) ? error : new CheckNotRun("worker_problem", job.actionId);
+  });
   // Why a check has no verdict, until it is running. Agents always report a failure instead:
   // the coordinator would take a missing verdict to mean that nothing was charged.
-  let notRun = "check_changed";
-  let program;
+  let notRun = "worker_problem";
+  let deadline;
   try {
     if (isAgent(job)) {
       requireValid(
@@ -663,16 +677,14 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       );
     } else requireValid(review === undefined);
     const action = config.installed.get(JSON.stringify(pin(job, review?.model)));
+    if (!action) notRun = "check_changed";
     requireValid(
       action &&
         typeof job.revision === "string" &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.revision),
     );
     requireValid(Number.isSafeInteger(job.timeoutMs) && job.timeoutMs > 0);
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(Math.min(job.timeoutMs, 900000)),
-    ]);
+    deadline = AbortSignal.any([signal, AbortSignal.timeout(Math.min(job.timeoutMs, 900000))]);
     const home = NodePath.join(scratch, "home");
     const repo = NodePath.join(scratch, "checkout");
     const check = NodePath.join(
@@ -680,7 +692,11 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       action.codexHome ? "codex" : windows ? "check.exe" : "check",
     );
     await NodeFSP.mkdir(home, { mode: 0o700 });
-    await stageExecutable(action, check, deadline);
+    await stageExecutable(action, check, deadline).catch((error) => {
+      // Any other system error is about the copy, such as a full disk.
+      if (!error.syscall || error.path === action.executable) notRun = "check_changed";
+      throw error;
+    });
     notRun = "source_unavailable";
     const env = environment(home);
     const gitPath = workerGit(env);
@@ -756,7 +772,7 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
     const collect = builder
       ? await prepareBuilder(repo, scratch, env, job.revision, deadline, gitPath)
       : null;
-    notRun = "source_refused";
+    notRun = "worker_problem";
     if (!builder) await readOnlyTree(repo, repo, deadline);
     if (remaining?.() <= 0) throw new LeaseExpired();
     if (action.codexHome) {
@@ -775,33 +791,44 @@ export async function runCheck(config, job, signal, review, owner, remaining) {
       if (!receipt.ok || !collect) return receipt;
       return { ...receipt, review: { ...receipt.review, patch: await collect() } };
     }
+    deadline.throwIfAborted();
     notRun = undefined;
-    try {
-      if (windows) return await execute(check, [], repo, env, deadline);
-      const { code, stdout, stderr } = await supervisedTool({
-        file: check,
-        args: [],
-        cwd: repo,
-        env,
-        signal: deadline,
-        limit: 65536,
-        guard: config.guard,
-      });
-      if (code !== 126 && code !== 127)
-        return { ok: code === 0, exitCode: code, outputSha256: hash(stdout) };
-      notRun = "check_tool_missing";
-      program = missingProgram(stderr);
-    } catch (error) {
-      if (error instanceof ToolNotStarted || error.syscall?.startsWith("spawn")) {
-        notRun = "check_not_started";
-        program = await interpreterOf(check);
-      }
+    const run = windows
+      ? execute(check, [], repo, env, deadline)
+      : supervisedTool({
+          file: check,
+          args: [],
+          cwd: repo,
+          env,
+          signal: deadline,
+          limit: 65536,
+          guard: config.guard,
+        }).then(({ code, stdout, stderr }) => ({
+          ok: code === 0,
+          exitCode: code,
+          outputSha256: hash(stdout),
+          program: code === 126 || code === 127 ? missingProgram(stderr) : undefined,
+        }));
+    const { program, ...receipt } = await run.catch(async (error) => {
+      if (error instanceof ToolNotStarted || error.syscall?.startsWith("spawn"))
+        throw new CheckNotRun("check_not_started", job.actionId, await interpreterOf(check));
       throw error;
-    }
-    throw new Error("Tool missing");
+    });
+    if (receipt.exitCode === 126 || receipt.exitCode === 127)
+      throw new CheckNotRun("check_tool_missing", job.actionId, program);
+    return receipt;
   } catch (error) {
-    if (error instanceof Revoked || error instanceof SnapshotUnavailable) throw error;
-    if (notRun && !isAgent(job)) throw new CheckNotRun(notRun, job.actionId, program);
+    if (
+      error instanceof Revoked ||
+      error instanceof SnapshotUnavailable ||
+      error instanceof CheckNotRun
+    )
+      throw error;
+    if (notRun && !isAgent(job)) {
+      if (error instanceof SourceRefused) notRun = "source_refused";
+      else if (deadline?.aborted) notRun = "worker_problem";
+      throw new CheckNotRun(notRun, job.actionId);
+    }
     return { ok: false, exitCode: null, outputSha256: hash("") };
   } finally {
     // A failed wipe must never produce a successful receipt or reuse this worker.

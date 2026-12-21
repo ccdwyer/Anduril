@@ -15115,7 +15115,8 @@
   "7c0c54fa345474f0": "Charger les 100 suivantes",
   "30f266862820cb60": "Le fichier de la vérification sur ce worker est absent, modifié ou illisible. Restaurez-le, ou retirez le worker et ajoutez-le à nouveau.",
   "38eb78b537ce1061": "Ce worker n’a pas pu récupérer cette version du projet. Vérifiez son Git, son accès au dépôt et son espace disque libre.",
-  "1806dfde8e515865": "Cette modification contient un lien qui mène hors du projet, ou un fichier spécial. Un worker ne les exécute pas. Retirez-le de la modification.",
+  "31aff6abb3c516ef": "Cette version du projet contient un fichier spécial, ou un lien qui ne mène à rien à l’intérieur du projet. Un worker ne les exécute pas. Retirez-le du projet.",
+  "2cdaba2915f9b250": "Ce worker n’a pas pu préparer la vérification. Vérifiez son espace disque libre et ses autorisations. La préparation a peut-être aussi pris trop de temps.",
   "0cd9e89ad13892be": [
     "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne, « ",
     ["program"],

@@ -379,17 +379,17 @@ it.effect(
       assert.strictEqual(yield* refusal("worker", "done", done, ...report), "lease");
       assert.strictEqual((yield* Store.status("done"))?.state, "failed");
 
-      const build = { ...job, jobId: "build", stepId: "build", actionId: "build.codex" };
-      yield* Store.enqueueReview(build, { model: "m", prompt: "p", workerId: "worker" });
-      const agent = yield* Store.claim({
-        ...offer,
-        actions: [{ ...pin, actionId: "build.codex", model: "m" }],
-      });
-      assert.strictEqual(
-        yield* refusal("worker", "build", agent!.leaseToken, "check_not_started"),
-        "conflict",
-      );
-      assert.strictEqual((yield* Store.status("build"))?.state, "running");
+      for (const actionId of ["build.codex", "review.codex"]) {
+        const agentJob = { ...job, jobId: actionId, stepId: actionId, actionId };
+        yield* Store.enqueueReview(agentJob, { model: "m", prompt: "p", workerId: "worker" });
+        const agent = yield* Store.claim({ ...offer, actions: [{ ...pin, actionId, model: "m" }] });
+        assert.strictEqual(
+          yield* refusal("worker", actionId, agent!.leaseToken, "check_not_started"),
+          "conflict",
+        );
+        assert.strictEqual((yield* Store.status(actionId))?.state, "running");
+        yield* Store.cancel(actionId);
+      }
     }).pipe(Effect.provide(db)),
 );
 

@@ -14776,7 +14776,8 @@
   "7c0c54fa345474f0": "Load next 100",
   "30f266862820cb60": "The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.",
   "38eb78b537ce1061": "This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
-  "1806dfde8e515865": "This change contains a link that leads outside the project, or a special file. A worker does not run those. Remove it from the change.",
+  "31aff6abb3c516ef": "This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.",
+  "2cdaba2915f9b250": "This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.",
   "0cd9e89ad13892be": [
     "This worker could not start the check. The program its first line names, “",
     ["program"],

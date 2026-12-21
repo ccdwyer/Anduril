@@ -15098,7 +15098,8 @@
   "7c0c54fa345474f0": "Carregar as próximas 100",
   "30f266862820cb60": "O arquivo da verificação neste worker está ausente, foi alterado ou não pode ser lido. Restaure-o ou remova o worker e adicione-o novamente.",
   "38eb78b537ce1061": "Este worker não conseguiu obter esta versão do projeto. Verifique o Git, o acesso ao repositório e o espaço livre em disco dele.",
-  "1806dfde8e515865": "Esta alteração contém um link que leva para fora do projeto ou um arquivo especial. Um worker não executa isso. Remova-o da alteração.",
+  "31aff6abb3c516ef": "Esta versão do projeto contém um arquivo especial ou um link que não leva a nada dentro do projeto. Um worker não executa isso. Remova-o do projeto.",
+  "2cdaba2915f9b250": "Este worker não conseguiu preparar a verificação. Verifique o espaço livre em disco e as permissões dele. Também pode ter demorado demais.",
   "0cd9e89ad13892be": [
     "Este worker não conseguiu iniciar a verificação. O programa indicado na primeira linha, “",
     ["program"],
