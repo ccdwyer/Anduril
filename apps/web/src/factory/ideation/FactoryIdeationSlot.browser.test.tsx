@@ -3,15 +3,15 @@ import { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render as renderInTab } from "../../../test/render";
+import { act, render as renderInTab } from "../../../test/render";
 import { PmQuestionsCard } from "./PmQuestionsCard";
 import { FactoryIdeationSlot } from "./FactoryIdeationSlot";
-import { unsentByChat } from "./unsentInput";
+import { clearUnsentInputEnvironment, unsentKey } from "./unsentInput";
 import { useNewRequestPage } from "./useNewRequestPage";
 
 // Each render is a fresh tab: unsent text typed in one case must not appear in the next.
 const render: typeof renderInTab = (...args) => {
-  unsentByChat.clear();
+  clearUnsentInputEnvironment(EnvironmentId.make("local"));
   return renderInTab(...args);
 };
 
@@ -263,6 +263,7 @@ vi.mock("../../state/query", () => ({
     };
   },
 }));
+const originalBrief = fixture.brief;
 const slot = () => (
   <div className="max-w-md bg-background p-3 text-foreground">
     <FactoryIdeationSlot
@@ -332,6 +333,164 @@ it("keeps a member's unsent answer across leaving the chat, never for another ac
   } finally {
     fixture.unanswered = false;
     fixture.actor = "alice";
+  }
+});
+
+const savedText = "t3code:factory-unsent-input:v1:" + unsentKey("local", "chat", "alice");
+/** The page goes away and a new one starts with only what the browser stored. */
+const reload = (change = (item: string) => item) => {
+  window.dispatchEvent(new Event("pagehide"));
+  const item = localStorage.getItem(savedText);
+  clearUnsentInputEnvironment(EnvironmentId.make("local"));
+  if (item !== null) localStorage.setItem(savedText, change(item));
+};
+const otherTab = (change: () => void) => {
+  change();
+  window.dispatchEvent(new StorageEvent("storage", { key: savedText }));
+};
+
+it("keeps a first brief across a reload, for this person only, until it is sent", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "not_found";
+  const brief = () => page.getByTestId("factory-ideation-brief");
+  try {
+    {
+      await using _screen = await render(slot());
+      await brief().fill("Show Free shipping");
+      await page.getByRole("radio", { name: "Android" }).click();
+    }
+    reload();
+    fixture.actor = "bob";
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("");
+    }
+    fixture.actor = "alice";
+    {
+      fixture.failure = "pending";
+      await using screen = await renderInTab(slot());
+      expect(brief().query()).toBeNull();
+      fixture.failure = "not_found";
+      await screen.rerender(slot());
+      await expect.element(brief()).toHaveValue("Show Free shipping");
+      await expect.element(page.getByRole("radio", { name: "Android" })).toBeChecked();
+      await brief().fill("x".repeat(2049));
+    }
+    reload();
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("x".repeat(2049));
+      await expect.element(page.getByText(/^Shorten the brief to 2,048 characters/)).toBeVisible();
+      await expect.element(page.getByTestId("factory-ideation-start-btn")).toBeDisabled();
+      await brief().fill("x".repeat(100_001));
+      window.dispatchEvent(new Event("pagehide"));
+      expect(localStorage.getItem(savedText)).toBeNull();
+      await expect.element(brief()).toHaveValue("x".repeat(100_001));
+      await brief().fill("Show Free shipping");
+    }
+    reload();
+    {
+      await using screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("Show Free shipping");
+      fixture.brief = "Show Free shipping";
+      fixture.platform = "android";
+      fixture.failure = "";
+      await screen.rerender(slot());
+      await vi.waitFor(() => expect(localStorage.getItem(savedText)).toBeNull());
+    }
+  } finally {
+    fixture.brief = originalBrief;
+    fixture.platform = "web";
+    fixture.failure = "";
+    fixture.actor = "alice";
+  }
+});
+
+it("follows the tab that typed last and clears a sent brief in both", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "not_found";
+  const brief = () => page.getByTestId("factory-ideation-brief");
+  try {
+    await using _screen = await render(slot());
+    await brief().fill("First tab");
+    reload();
+    const item = localStorage.getItem(savedText) ?? "";
+    await act(async () =>
+      otherTab(() => localStorage.setItem(savedText, item.replace("First tab", "Second tab"))),
+    );
+    await expect.element(brief()).toHaveValue("Second tab");
+    await brief().fill("First tab again");
+    // Typed here after the other tab, so its older text does not replace this.
+    await act(async () => otherTab(() => localStorage.setItem(savedText, item)));
+    await expect.element(brief()).toHaveValue("First tab again");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.getItem(savedText)).toContain("First tab again");
+    fixture.refresh.mockClear();
+    await act(async () => otherTab(() => localStorage.removeItem(savedText)));
+    await expect.element(brief()).toHaveValue("");
+    expect(fixture.refresh).toHaveBeenCalledOnce();
+  } finally {
+    fixture.failure = "";
+  }
+});
+
+it("brings answers back after a reload only while the same questions are open", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  const answer = () => page.getByTestId(`question-input-visible-web-${fixture.revision}`);
+  try {
+    {
+      await using _screen = await render(slot());
+      await answer().fill("Welcome back");
+    }
+    reload();
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(answer()).toHaveValue("Welcome back");
+    }
+    reload();
+    fixture.revision = 2;
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(answer()).toHaveValue("");
+    }
+    expect(localStorage.getItem(savedText)).toBeNull();
+  } finally {
+    fixture.revision = 1;
+  }
+});
+
+it("drops text saved over 30 days ago and still works when the browser blocks storage", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "not_found";
+  const brief = () => page.getByTestId("factory-ideation-brief");
+  try {
+    {
+      await using _screen = await render(slot());
+      await brief().fill("An old idea");
+    }
+    reload((item) =>
+      item.replace(/"savedAt":(\d+)/, (_, at) => `"savedAt":${Number(at) - 31 * 86_400_000}`),
+    );
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("");
+      expect(localStorage.getItem(savedText)).toBeNull();
+    }
+    using _blocked = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+    {
+      await using _screen = await renderInTab(slot());
+      await brief().fill("Only in this tab");
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("Only in this tab");
+    }
+  } finally {
+    fixture.failure = "";
   }
 });
 

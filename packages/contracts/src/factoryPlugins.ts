@@ -8,7 +8,13 @@ import {
   FactoryRunId,
   FactoryStepId,
 } from "./factory.ts";
-import { ArtifactId, BlockedCause, CriterionId, CriterionSpec } from "./factoryEvidence.ts";
+import {
+  ArtifactId,
+  BlockedCause,
+  CriterionId,
+  CriterionSpec,
+  Sha256Hex,
+} from "./factoryEvidence.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
 /**
@@ -391,6 +397,8 @@ export const FACTORY_PLUGIN_WS_METHODS = {
   setEnabled: "factory.plugins.setEnabled",
   setModelPrice: "factory.plugins.setModelPrice",
   setBuilds: "factory.plugins.setBuilds",
+  firstVersion: "factory.plugins.firstVersion",
+  saveFirstVersion: "factory.plugins.saveFirstVersion",
 } as const;
 
 export const FactoryPluginsListInput = Schema.Struct({
@@ -484,6 +492,63 @@ export const FactoryRepositorySetup = Schema.Union([
   }),
 ]);
 export type FactoryRepositorySetup = typeof FactoryRepositorySetup.Type;
+
+export const FactoryFirstVersionInput = Schema.Struct({ projectId: ProjectId });
+export type FactoryFirstVersionInput = typeof FactoryFirstVersionInput.Type;
+export const FactoryFirstVersionFile = Schema.Struct({
+  path: Schema.String,
+  bytes: NonNegativeInt,
+  /** Why it starts unticked. A person may tick a likely secret, never a file that is too large. */
+  hold: Schema.optionalKey(Schema.Literals(["secret", "too_large"])),
+  /** The folder's own `.gitignore` asks Git to keep this likely secret, which wins over leaving it out. */
+  keptByIgnore: Schema.optionalKey(Schema.Literal(true)),
+});
+export type FactoryFirstVersionFile = typeof FactoryFirstVersionFile.Type;
+/**
+ * Nothing can be saved: a repository around or inside the folder, too much in it, or staged content
+ * that the folder does not hold and a save would drop.
+ */
+const FactoryFirstVersionRefused = Schema.Struct({
+  status: Schema.Literal("refused"),
+  reason: Schema.Literals([
+    "inside_repository",
+    "contains_repository",
+    "too_many",
+    "too_big",
+    "staged",
+  ]),
+  folders: Schema.Array(Schema.String),
+});
+export const FactoryFirstVersion = Schema.Union([
+  FactoryFirstVersionRefused,
+  Schema.Struct({
+    status: Schema.Literal("ready"),
+    /** Covers every listed path and its content, so a save can tell that nothing changed. */
+    fingerprint: Sha256Hex,
+    files: Schema.Array(FactoryFirstVersionFile),
+    /** Dependency, build and cache folders, and links that lead outside the folder. */
+    leftOut: Schema.Array(Schema.String),
+    /** How many more there are than `leftOut` names. */
+    moreLeftOut: Schema.optionalKey(NonNegativeInt),
+    /** The listed `.gitignore` is a suggestion that is not in the folder yet. */
+    suggestedIgnore: Schema.Boolean,
+    /** Git knows no name for this person on this computer. */
+    needsName: Schema.Boolean,
+  }),
+]);
+export type FactoryFirstVersion = typeof FactoryFirstVersion.Type;
+export const FactorySaveFirstVersionInput = Schema.Struct({
+  projectId: ProjectId,
+  fingerprint: Sha256Hex,
+  paths: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(2001)),
+  name: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
+});
+export type FactorySaveFirstVersionInput = typeof FactorySaveFirstVersionInput.Type;
+export const FactorySaveFirstVersionResult = Schema.Union([
+  FactoryFirstVersionRefused,
+  Schema.Struct({ status: Schema.Literals(["saved", "changed"]) }),
+]);
+export type FactorySaveFirstVersionResult = typeof FactorySaveFirstVersionResult.Type;
 
 /**
  * A secret a verifier's manifest declares, as one project binds it. Never the value: only the
@@ -609,6 +674,8 @@ export class FactoryPluginError extends Schema.TaggedError<FactoryPluginError>()
     repositoryIssue: Schema.optional(
       Schema.Literals(["checkout", "branch", "worktree", "origin", "managed"]),
     ),
+    /** The repository this folder is a part of, when that is what is wrong with it. */
+    outerFolder: Schema.optional(Schema.String),
     reason: Schema.Literals([
       "not_found",
       "not_permitted",

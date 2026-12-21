@@ -5054,6 +5054,7 @@
   "c3af8bb8022b12cf": "Demandez au propriétaire du projet d’installer le navigateur dans Configuration de l’ordinateur.",
   "ed9d5ce04402a177": "Seul un propriétaire du projet peut modifier les réglages de la vérification dans le navigateur.",
   "54ce0dab8e53ae30": "Activer la vérification dans le navigateur",
+  "f9911ff624aaf6b8": "Factory ne peut pas encore créer de builds sous Windows. Vous pouvez tout de même discuter ici avec des agents. Pour les builds, exécutez Anduril sur un Mac ou un ordinateur Linux.",
   "67edc1a9181fa3ba": "Confirmez d’abord que vous devenez propriétaire.",
   "315790cf67ebd396": "Mettre une compilation en file d’attente",
   "1cc155b7a36851b7": "Publier un aperçu",
@@ -5112,6 +5113,7 @@
   "be96d7f7d8689bc5": "Publier le workflow recommandé dans le concepteur",
   "2bee80adb3908c9b": "Un ordinateur avec un emplacement libre qui exécute les builds.",
   "f1e1a553d7dd463f": "En attente d’un créneau de compilation",
+  "89d45e899aa05b3d": "Les builds nécessitent un ordinateur Mac ou Linux.",
   "9342c8f7d77c11e7": "Workers pour les vérifications à distance",
   "d6bb6e3092093af2": "Le compte d’IA sur lequel tes builds tournent et sont facturés.",
   "644bbf6984efe5e2": "Connecter un compte d’IA",
@@ -9045,6 +9047,15 @@
   "c65de112b48a66ed": "Ajouter un lien d’appairage",
   "bc8ab792af1d656f": "Exécutez sur votre ordinateur :",
   "0ba14e4e920cfa00": "Ou téléchargez l’app desktop",
+  "724f725d2ad0418e": [
+    "Commencez par ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "compiler Anduril à partir du code source"
+    },
+    ". Exécutez ensuite :"
+  ],
   "0e79b7a6508a6286": "Puis",
   "b323b2c8fdb3736c": [
     "Ignorez l’installation si vous avez déjà ",
@@ -15095,6 +15106,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Aucun worker attribué",
   "cf66ca041da12a41": "SHA-256 de la sortie",
+  "c8ff0cef3182cf7a": "Le code n’a pas été évalué. Corrigez ce problème, ou mettez ce worker en pause dans Connexions → Workers pour qu’un autre prenne la vérification. Démarrez ensuite une nouvelle exécution.",
   "142d6940669c9686": "Rien n’a été exécuté : l’instantané du projet a échoué au contrôle d’intégrité. Le propriétaire du serveur doit vérifier la copie de cette révision sur le serveur, ainsi que Git et l’espace disque libre du worker. Relancer cette étape ne servira à rien. Démarrez une nouvelle exécution.",
   "56ef97d848f5e89d": "Rien n’a été exécuté : l’instantané du projet extrairait plus de 256 Mio. Cette vérification ne peut pas réussir avec cette configuration, donc ni relancer ni démarrer une nouvelle exécution ne servira. Le propriétaire du serveur doit utiliser un dépôt provisionné ou réduire l’arborescence.",
   "5768cb49b6b81546": "Rien n’a été exécuté : le coordinateur n’a préparé aucun instantané pour cette tâche, car sa route n’en envoie pas alors que l’action du worker en attend un. Le propriétaire du serveur peut activer « Envoyer l’instantané de chaque révision de ce serveur » pour cette vérification dans Connexions → Workers, ou retirer syncFrom du manifeste du worker. Relancer cette étape ne servira à rien. Démarrez ensuite une nouvelle exécution.",
@@ -15115,6 +15127,23 @@
   "61a284211b9eee68": "Aucune transition de job pour l’instant.",
   "d8b0bbfb77d272d0": "Historique des nouvelles tentatives",
   "7c0c54fa345474f0": "Charger les 100 suivantes",
+  "30f266862820cb60": "Le fichier de la vérification sur ce worker est absent, modifié ou illisible. Restaurez-le, ou retirez le worker et ajoutez-le à nouveau.",
+  "38eb78b537ce1061": "Ce worker n’a pas pu récupérer cette version du projet. Vérifiez son Git, son accès au dépôt et son espace disque libre.",
+  "31aff6abb3c516ef": "Cette version du projet contient un fichier spécial, ou un lien qui ne mène à rien à l’intérieur du projet. Un worker ne les exécute pas. Retirez-le du projet.",
+  "2cdaba2915f9b250": "Ce worker n’a pas pu préparer la vérification. Vérifiez son espace disque libre et ses autorisations. La préparation a peut-être aussi pris trop de temps.",
+  "0cd9e89ad13892be": [
+    "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne, « ",
+    ["program"],
+    " », y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur."
+  ],
+  "c4a526f2f9b9481c": "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur.",
+  "ffcc51d65ea7f6cb": [
+    "La vérification s’est arrêtée car « ",
+    ["program"],
+    " » est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet."
+  ],
+  "33c9f85adf5441df": "La vérification s’est arrêtée car un programme dont elle a besoin est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet.",
+  "a70574060b1ba3fd": "Ce worker n’a pas pu exécuter la vérification.",
   "be3c38104ac9dff9": ["Dossier enregistré : ", ["folder"]],
   "a2b6a9bf7a33afb7": "Changer le dossier du projet",
   "b7c1f38432a9bb7b": "Vérification du dépôt…",
@@ -15125,10 +15154,53 @@
   "8ca1e0084af944ae": "L’administrateur du serveur gère l’association à ce dépôt.",
   "ed5b74230605f7c2": "Choisir un autre dossier",
   "4697ad64a101b39a": "Demandez à l’administrateur le droit de modifier le dépôt, puis actualisez la page.",
-  "23fe393e3c366f16": "Initialiser Git",
-  "febb8a539ec75f8a": "Impossible de confirmer l’initialisation de Git. Actualisez la page pour vérifier le dossier avant de réessayer.",
+  "d70bbb06fcb511a1": "Enregistrer une première version",
+  "f1ad5ccb4f51da4b": "Première version",
+  "4032da560f536adb": "Choisissez les fichiers à enregistrer",
+  "d4d3f6a41d093816": [["selected"], " fichiers sur ", ["total"]],
+  "3c2b2d78ef3264c3": "Les fichiers non cochés susceptibles de contenir un mot de passe et les fichiers de plus de 10 Mo restent aussi en dehors des versions suivantes. Aucun de vos fichiers n’est modifié.",
+  "05bc15645bad7941": "« .gitignore » est un nouveau fichier. Il garde les dossiers qui peuvent être recréés et les fichiers « .env » en dehors des versions suivantes.",
+  "39df15763b6d1f61": ["Non inclus : ", ["folders"], " et ", ["count"], " de plus"],
+  "b27fe1f72b955135": ["Non inclus : ", ["folders"]],
+  "c9921b2260e629fa": "Chaque version indique qui l’a enregistrée. Le nom est utilisé pour ce projet uniquement.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enregistrer ", ["count"], " fichier"],
+        "many": ["Enregistrer ", ["count"], " fichiers"],
+        "other": ["Enregistrer ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Peut contenir un mot de passe",
+  "8edca143bfc250fa": "Plus de 10 Mo",
+  "766cff40d6ed286f": "Peut contenir un mot de passe. Votre fichier « .gitignore » le conserve ; une version suivante peut donc l’inclure.",
+  "e80e4e8cd5815f9e": ["Ce dossier fait partie d’un projet plus grand : ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "Ce dossier contient un autre projet avec ses propres versions enregistrées : ",
+    ["folders"],
+    ". Choisissez un dossier contenant un seul projet."
+  ],
+  "2f4993ec32c5feec": [
+    "Il y a plus de 2 000 fichiers ici, la plupart dans : ",
+    ["folders"],
+    ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git contient une copie indexée différente de : ",
+    ["folders"],
+    ". Faites vous-même le premier commit avec Git pour ne pas perdre cette copie."
+  ],
+  "a6d630fd77c5e03a": [
+    "Ces fichiers dépassent 200 Mo au total, pour la plupart dans : ",
+    ["folders"],
+    ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
+  ],
+  "c40243920b89562f": "Utilisez le dossier du projet entier ou un dossier en dehors de celui-ci.",
+  "54391d6d5fa9c866": ["Ouvrir ", ["project"]],
   "76952972b672cc31": "Dépôt enregistré. La vérification dans le navigateur n’est pas encore activée. Active-la sous Vérification dans le navigateur.",
-  "9dcdc65ff049253b": "Créez le premier commit dans ce dossier, puis actualisez la page.",
   "d27a0fbd784120dc": "Utiliser ce dossier et vérifier les builds",
   "aa04e51f972501d1": ["Utiliser ce dépôt et vérifier les builds web avec ", ["command"]],
   "00eec2afbfeff281": "Utiliser ce dépôt",
@@ -15145,6 +15217,10 @@
   "31e83b96a3b07799": "Aucune observation enregistrée.",
   "3fec8407d59d72df": ["Cette vérification reprend des étapes de ", ["names"], "."],
   "2b80626e54790dcc": "Choisissez un ticket à reconstruire.",
+  "042a78149fb38967": "Impossible de lire ce dossier. Actualisez et réessayez.",
+  "43ff3478639b2c6d": "Impossible de confirmer la première version. Actualisez pour vérifier le dossier avant de réessayer.",
+  "293001d9b41826d1": "Quelque chose a changé dans ce dossier. Vérifiez la nouvelle liste et enregistrez à nouveau.",
+  "fce20df752fd6f57": "Ce dossier n’a pas encore de version enregistrée. Chaque build part d’une version, alors enregistrez-en une d’abord. Vous choisissez les fichiers et rien n’est envoyé.",
   "d992ea261c767c2b": [
     "Les builds s’exécutent sur ce serveur. ",
     ["computer"],
@@ -15248,6 +15324,9 @@
   "ac74882bc491df69": "Non confirmé",
   "06b5b2cd4513d5ae": "Aucune demande pour le moment.",
   "2c9c07e2ed475f36": "Arrêter les agents",
+  "29ddd2c875e003b2": "Factory est gelé, aucun agent ne peut donc démarrer. Réessayez une fois le gel levé.",
+  "88b81d31c41a5bc8": "Factory en vidange. Les agents déjà lancés continuent, mais aucun nouvel agent ne peut démarrer. Réessayez une fois que Factory aura repris.",
+  "36a5cd5b7df767ae": "Anduril n’a pas pu vérifier si les agents sont autorisés à démarrer. Aucun ne peut donc démarrer pour le moment. Réessayez. Si le problème persiste, contactez un administrateur du serveur.",
   "c26ebf6faeb9afc2": [
     "Réglé par ",
     ["who"],
@@ -23434,7 +23513,7 @@
   "8b1f3e04b036f01a": "Nom d’hôte",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (React-Web uniquement)",
-  "f9dce2cceb5ee909": "Windows (navigateur interactif)",
+  "0df1d5b6e4cba08a": "Les PC Windows ne peuvent pas encore effectuer le travail de Factory. Utilisez un Mac ou un ordinateur Linux.",
   "a94fc5cea7b7c96d": "Emplacements interactifs",
   "b430193849d8735b": "Emplacements sans interface",
   "ba6ceb0ade4176c8": "Capacités (séparées par des virgules)",
@@ -23710,7 +23789,6 @@
     ["action"],
     " » en haut pour décrire une modification et vérifier le plan avant le début du travail."
   ],
-  "644bbf6984efe5e2": "Connecter un compte d’IA",
   "2c8c9a1ce8afccb3": "Aucun compte d’IA n’est prêt pour de nouvelles demandes.",
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",

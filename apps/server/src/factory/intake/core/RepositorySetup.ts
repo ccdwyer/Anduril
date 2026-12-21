@@ -93,6 +93,15 @@ const folder = Effect.fn("RepositorySetup.folder")(function* (
   return repoPath;
 });
 
+/** The folder a first version may be saved in: never one the administrator manages. */
+export const firstVersionFolder = Effect.fn("RepositorySetup.firstVersionFolder")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+) {
+  if (yield* readAdminProjectRepository(projectId)) return yield* refuse("managed");
+  return yield* folder(sql, projectId);
+});
+
 const gitHost = Config.String("GH_HOST").pipe(
   Config.withDefault("github.com"),
   Effect.map((host) => host || "github.com"),
@@ -187,7 +196,14 @@ export const readRepositorySetup = Effect.fn("RepositorySetup.read")(function* (
       ...(managed ? { managed: true as const } : {}),
     };
   }
-  if (top.stdout.trimEnd() !== real) return yield* refuse("checkout");
+  const found = top.stdout.trimEnd();
+  if (found !== real)
+    return yield* new FactoryPluginError({
+      reason: "invalid_config",
+      repositoryIssue: "checkout",
+      ...(real.startsWith(found + path.sep) ? { outerFolder: found } : {}),
+      message: reasons.checkout,
+    });
   const effective = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
   const configured = !!saved && !!effective;
   // A disabled binding can prefill a review, but never authorize dispatch or follow a folder move.

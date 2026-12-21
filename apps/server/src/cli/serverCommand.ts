@@ -1,4 +1,5 @@
-import { terminalChecks, webChecksSetup } from "./webChecks.ts";
+import { terminalChecks } from "./savedChecks.ts";
+import { webChecksSetup } from "./webChecks.ts";
 import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";

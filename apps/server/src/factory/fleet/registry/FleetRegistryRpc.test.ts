@@ -55,7 +55,10 @@ import { runFleetMigrations } from "./FleetMigrations.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
-import { distributedReasonMigration } from "../../distributed/ReasonMigration.ts";
+import {
+  checkNotRunMigration,
+  distributedReasonMigration,
+} from "../../distributed/ReasonMigration.ts";
 import { reviewMigration } from "../../distributed/ReviewMigration.ts";
 import * as FleetRegistryRpc from "./FleetRegistryRpc.ts";
 import * as WorkerRegistry from "./WorkerRegistry.ts";
@@ -155,6 +158,9 @@ it.effect("returns only a temporary setup code to a permitted project operator",
         rpc.enrollWorker({ ...request, allowedProjectIds: [ProjectId.make("other")] }, session),
       ),
     );
+    const windows = rpc.enrollWorker({ ...request, os: "windows" }, session);
+    assert.include((yield* Effect.flip(windows)).message, "Windows PCs can't run Factory work yet");
+    assert.lengthOf((yield* rpc.listWorkers({ projectId }, session)).workers, 0);
     const result = yield* encodeEnrollment(yield* rpc.enrollWorker(request, session));
     assert.notProperty(result, "localWorkerScript");
     assert.isTrue(result.enrollmentToken.startsWith("fws1_"));
@@ -495,6 +501,7 @@ it.effect("ends a removed worker's remote jobs at once instead of waiting for th
     yield* distributedMigration;
     yield* reviewMigration;
     yield* distributedReasonMigration;
+    yield* checkNotRunMigration;
     const roles = yield* ProjectRoleStore.ProjectRoleStore;
     const rpc = yield* FleetRegistryRpc.FleetRegistryRpc;
     const actorId = SteeringAuthorId.make("op");
@@ -693,6 +700,7 @@ it.effect("says which paused worker holds queued remote jobs and until when", ()
     yield* distributedMigration;
     yield* reviewMigration;
     yield* distributedReasonMigration;
+    yield* checkNotRunMigration;
     const sql = yield* SqlClient.SqlClient;
     const roles = yield* ProjectRoleStore.ProjectRoleStore;
     const rpc = yield* FleetRegistryRpc.FleetRegistryRpc;

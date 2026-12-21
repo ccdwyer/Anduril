@@ -51,11 +51,16 @@ const target = Schema.Struct({
   ready: Schema.Boolean,
   selected: Schema.Boolean,
 });
+/** Why Factory starts no agents although builds are on. "unreadable" means it could not be checked. */
+export const FactoryTeamPause = Schema.Literals(["freeze", "drain", "unreadable"]);
+export type FactoryTeamPause = typeof FactoryTeamPause.Type;
+
 export const FactoryTeamCatalog = Schema.Struct({
   revision: NonNegativeInt,
   admin: Schema.Boolean,
   canStart: Schema.Boolean,
   buildsEnabled: Schema.Boolean,
+  paused: Schema.optionalKey(FactoryTeamPause),
   targets: Schema.Array(target),
 });
 export type FactoryTeamCatalog = typeof FactoryTeamCatalog.Type;
@@ -97,6 +102,8 @@ export const FactoryTeamResponse = Schema.Struct({
   error: Schema.optionalKey(
     Schema.Literals(["denied", "changed", "offline", "disabled", "invalid", "unavailable"]),
   ),
+  // Sent beside "disabled", so a page from before this field still reads the refusal.
+  paused: Schema.optionalKey(FactoryTeamPause),
   catalog: Schema.optionalKey(FactoryTeamCatalog),
   plan: Schema.optionalKey(
     Schema.Struct({

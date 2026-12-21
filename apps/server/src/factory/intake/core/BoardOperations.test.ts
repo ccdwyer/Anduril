@@ -188,6 +188,8 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.strictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
     yield* sql`UPDATE factory_distributed_jobs SET indeterminate_reason='snapshot_missing' WHERE job_id='c'`;
     assert.notStrictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
+    yield* sql`UPDATE factory_distributed_jobs SET indeterminate_reason=NULL,check_not_run_reason='check_changed' WHERE job_id='c'`;
+    assert.notStrictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
     yield* sql`DELETE FROM factory_distributed_jobs`;
     yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
     yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)

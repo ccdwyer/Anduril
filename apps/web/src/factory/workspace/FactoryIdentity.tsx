@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { fetchFactoryHttp } from "../factoryHttp";
+import { clearUnsentInputEnvironment } from "../ideation/unsentInput";
 
 const cancelled = Symbol("cancelled");
 const status = Schema.Struct({
@@ -190,7 +191,12 @@ export function FactoryIdentity({
         }
         next = await submit({ action: "finish", state, code: proof.code });
       } else if (identity?.authenticated) {
-        next = await submit({ action: "logout" });
+        // Without a reply the sign-out may still have happened, so the text goes then too.
+        next = await submit({ action: "logout" }).catch((cause: unknown) => {
+          clearUnsentInputEnvironment(environmentId);
+          throw cause;
+        });
+        if (!next.authenticated) clearUnsentInputEnvironment(environmentId);
       } else {
         next = decodeStatus(await send(environmentId, { action: "status" }, signal));
       }

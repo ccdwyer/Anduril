@@ -5066,6 +5066,7 @@
   "c3af8bb8022b12cf": "Pide al propietario del proyecto que instale el navegador en Configuración del equipo.",
   "ed9d5ce04402a177": "Solo un propietario del proyecto puede cambiar los ajustes de la comprobación en el navegador.",
   "54ce0dab8e53ae30": "Activar la comprobación en el navegador",
+  "f9911ff624aaf6b8": "Factory todavía no puede compilar en Windows. Aun así, puedes chatear aquí con los agentes. Para las compilaciones, ejecuta Anduril en un Mac o en un equipo con Linux.",
   "67edc1a9181fa3ba": "Primero confirma que asumes la propiedad del proyecto.",
   "315790cf67ebd396": "Poner una compilación en cola",
   "1cc155b7a36851b7": "Publicar una vista previa",
@@ -5124,6 +5125,7 @@
   "be96d7f7d8689bc5": "Publicar el flujo de trabajo recomendado en el diseñador",
   "2bee80adb3908c9b": "Un ordenador con un hueco libre que ejecuta las compilaciones.",
   "f1e1a553d7dd463f": "Esperando un espacio para compilar",
+  "89d45e899aa05b3d": "Las compilaciones necesitan un equipo Mac o Linux.",
   "9342c8f7d77c11e7": "Trabajadores para comprobaciones remotas",
   "d6bb6e3092093af2": "La cuenta de IA con la que se ejecutan y facturan tus compilaciones.",
   "644bbf6984efe5e2": "Conectar una cuenta de IA",
@@ -9039,6 +9041,15 @@
   "c65de112b48a66ed": "Añadir enlace de emparejamiento",
   "bc8ab792af1d656f": "Ejecuta en tu equipo:",
   "0ba14e4e920cfa00": "O descarga la app de escritorio",
+  "724f725d2ad0418e": [
+    "Primero, ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "compila Anduril desde el código fuente"
+    },
+    ". Después, ejecuta:"
+  ],
   "0e79b7a6508a6286": "Después",
   "b323b2c8fdb3736c": [
     "Omite la instalación si ya tienes ",
@@ -15050,6 +15061,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Ningún worker asignado",
   "cf66ca041da12a41": "SHA-256 de la salida",
+  "c8ff0cef3182cf7a": "No se evaluó el código. Corrige esto o pausa este trabajador en Conexiones → Trabajadores para que otro se encargue de la comprobación. Después, inicia una nueva ejecución.",
   "142d6940669c9686": "No se ejecutó nada: la instantánea del proyecto no superó la comprobación de integridad. El propietario del servidor debe revisar la copia de esta revisión en el servidor, así como Git y el espacio libre en disco del worker. Reintentar este paso no servirá. Inicia una nueva ejecución.",
   "56ef97d848f5e89d": "No se ejecutó nada: la instantánea del proyecto extraería más de 256 MiB. Esta comprobación no puede superarse con esta configuración, así que ni reintentar ni iniciar una nueva ejecución servirá. El propietario del servidor debe usar un repositorio aprovisionado o reducir el árbol.",
   "5768cb49b6b81546": "No se ejecutó nada: el coordinador no preparó ninguna instantánea para este trabajo porque su ruta no envía ninguna, mientras que la acción del worker espera una. El propietario del servidor puede activar «Enviar la instantánea de cada revisión de este servidor» para esta comprobación en Conexiones → Trabajadores, o quitar syncFrom del manifiesto del worker. Reintentar este paso no servirá. Después, inicia una nueva ejecución.",
@@ -15070,6 +15082,23 @@
   "61a284211b9eee68": "Todavía no hay transiciones del trabajo.",
   "d8b0bbfb77d272d0": "Historial de reintentos",
   "7c0c54fa345474f0": "Cargar las 100 siguientes",
+  "30f266862820cb60": "El archivo de la comprobación en este trabajador falta, ha cambiado o no se puede leer. Restáuralo, o elimina el trabajador y vuelve a añadirlo.",
+  "38eb78b537ce1061": "Este trabajador no pudo obtener esta versión del proyecto. Revisa su Git, su acceso al repositorio y su espacio libre en disco.",
+  "31aff6abb3c516ef": "Esta versión del proyecto contiene un archivo especial o un enlace que no lleva a nada dentro del proyecto. Un trabajador no los ejecuta. Quítalo del proyecto.",
+  "2cdaba2915f9b250": "Este trabajador no pudo preparar la comprobación. Revisa su espacio libre en disco y sus permisos. También puede que haya tardado demasiado.",
+  "0cd9e89ad13892be": [
+    "Este trabajador no pudo iniciar la comprobación. Puede que falte allí el programa que indica su primera línea, «",
+    ["program"],
+    "», o que el archivo de la comprobación sea para otro tipo de equipo."
+  ],
+  "c4a526f2f9b9481c": "Este trabajador no pudo iniciar la comprobación. Puede que falte allí el programa que indica su primera línea, o que el archivo de la comprobación sea para otro tipo de equipo.",
+  "ffcc51d65ea7f6cb": [
+    "La comprobación se detuvo porque no se encontró «",
+    ["program"],
+    "» o no se pudo ejecutar. Puede que falte en este trabajador o que este cambio lo haya quitado del proyecto."
+  ],
+  "33c9f85adf5441df": "La comprobación se detuvo porque no se encontró un programa que necesita o no se pudo ejecutar. Puede que falte en este trabajador o que este cambio lo haya quitado del proyecto.",
+  "a70574060b1ba3fd": "Este trabajador no pudo ejecutar la comprobación.",
   "be3c38104ac9dff9": ["Carpeta registrada: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Cambiar carpeta del proyecto",
   "b7c1f38432a9bb7b": "Comprobando el repositorio…",
@@ -15080,10 +15109,53 @@
   "8ca1e0084af944ae": "El administrador del servidor gestiona la vinculación del repositorio.",
   "ed5b74230605f7c2": "Elegir otra carpeta",
   "4697ad64a101b39a": "Pide permiso al administrador para modificar el control de versiones y luego actualiza la vista.",
-  "23fe393e3c366f16": "Inicializar Git",
-  "febb8a539ec75f8a": "No se pudo confirmar la inicialización de Git. Actualiza la vista para comprobar la carpeta antes de volver a intentarlo.",
+  "d70bbb06fcb511a1": "Guardar una primera versión",
+  "f1ad5ccb4f51da4b": "Primera versión",
+  "4032da560f536adb": "Elige los archivos que quieres guardar",
+  "d4d3f6a41d093816": [["selected"], " de ", ["total"], " archivos"],
+  "3c2b2d78ef3264c3": "Los archivos sin marcar que pueden contener una contraseña y los de más de 10 MB también quedan fuera de las versiones posteriores. No se modifica ninguno de tus archivos.",
+  "05bc15645bad7941": "«.gitignore» es un archivo nuevo. Deja fuera de las versiones posteriores las carpetas que se pueden volver a generar y los archivos «.env».",
+  "39df15763b6d1f61": ["No incluido: ", ["folders"], " y ", ["count"], " más"],
+  "b27fe1f72b955135": ["No incluido: ", ["folders"]],
+  "c9921b2260e629fa": "Cada versión muestra quién la guardó. El nombre se usa solo en este proyecto.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardar ", ["count"], " archivo"],
+        "many": ["Guardar ", ["count"], " archivos"],
+        "other": ["Guardar ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Puede contener una contraseña",
+  "8edca143bfc250fa": "Más de 10 MB",
+  "766cff40d6ed286f": "Puede contener una contraseña. Tu archivo «.gitignore» lo conserva, así que una versión posterior puede incluirlo.",
+  "e80e4e8cd5815f9e": ["Esta carpeta forma parte de un proyecto más grande: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "En esta carpeta hay otro proyecto con sus propias versiones guardadas: ",
+    ["folders"],
+    ". Elige una carpeta con un solo proyecto."
+  ],
+  "2f4993ec32c5feec": [
+    "Aquí hay más de 2000 archivos, la mayoría en: ",
+    ["folders"],
+    ". Indica lo que no necesitas en un archivo «.gitignore» e inténtalo de nuevo."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git tiene una copia distinta, ya preparada, de: ",
+    ["folders"],
+    ". Haz tú el primer commit con Git para que esa copia no se pierda."
+  ],
+  "a6d630fd77c5e03a": [
+    "Estos archivos suman más de 200 MB, la mayor parte en: ",
+    ["folders"],
+    ". Indica lo que no necesitas en un archivo «.gitignore» e inténtalo de nuevo."
+  ],
+  "c40243920b89562f": "Usa la carpeta del proyecto completo o una carpeta fuera de él.",
+  "54391d6d5fa9c866": ["Abrir ", ["project"]],
   "76952972b672cc31": "Repositorio guardado. La comprobación en el navegador aún no está activada. Actívala en Comprobación en el navegador.",
-  "9dcdc65ff049253b": "Crea el primer commit en esta carpeta y actualiza la vista.",
   "d27a0fbd784120dc": "Usar esta carpeta y comprobar las compilaciones",
   "aa04e51f972501d1": ["Usar este repositorio y verificar las compilaciones web con ", ["command"]],
   "00eec2afbfeff281": "Usar este repositorio",
@@ -15100,6 +15172,10 @@
   "31e83b96a3b07799": "No hay ninguna observación registrada.",
   "3fec8407d59d72df": ["Esta comprobación usa pasos de ", ["names"], "."],
   "2b80626e54790dcc": "Elige un ticket para volver a compilarlo.",
+  "042a78149fb38967": "No se pudo leer esta carpeta. Actualiza e inténtalo de nuevo.",
+  "43ff3478639b2c6d": "No se pudo confirmar la primera versión. Actualiza para comprobar la carpeta antes de volver a intentarlo.",
+  "293001d9b41826d1": "Algo cambió en esta carpeta. Revisa la nueva lista y guarda de nuevo.",
+  "fce20df752fd6f57": "Esta carpeta aún no tiene ninguna versión guardada. Cada compilación parte de una, así que guarda una primero. Tú eliges los archivos y no se sube nada.",
   "d992ea261c767c2b": [
     "Las compilaciones se ejecutan en este servidor. ",
     ["computer"],
@@ -15203,6 +15279,9 @@
   "ac74882bc491df69": "Sin confirmar",
   "06b5b2cd4513d5ae": "Aún no hay solicitudes.",
   "2c9c07e2ed475f36": "Detener agentes",
+  "29ddd2c875e003b2": "Factory está en pausa, así que ningún agente puede empezar. Inténtalo de nuevo cuando se levante la pausa.",
+  "88b81d31c41a5bc8": "Factory en vaciado. Los agentes que ya están en marcha continúan, pero no pueden empezar otros nuevos. Inténtalo de nuevo cuando Factory se reanude.",
+  "36a5cd5b7df767ae": "Anduril no pudo comprobar si los agentes pueden empezar, así que ninguno puede hacerlo ahora. Inténtalo de nuevo. Si el problema continúa, consulta a un administrador del servidor.",
   "c26ebf6faeb9afc2": [
     "Liquidado por ",
     ["who"],
@@ -23348,7 +23427,7 @@
   "8b1f3e04b036f01a": "Nombre del host",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (solo React-Web)",
-  "f9dce2cceb5ee909": "Windows (navegador interactivo)",
+  "0df1d5b6e4cba08a": "Los PC con Windows todavía no pueden hacer trabajo de Factory. Usa un Mac o un equipo con Linux.",
   "a94fc5cea7b7c96d": "Ranuras interactivas",
   "b430193849d8735b": "Ranuras sin interfaz",
   "ba6ceb0ade4176c8": "Capacidades (separadas por comas)",
@@ -23625,7 +23704,6 @@
     ["action"],
     "» arriba para describir un cambio y revisar el plan antes de iniciar el trabajo."
   ],
-  "644bbf6984efe5e2": "Conectar una cuenta de IA",
   "2c8c9a1ce8afccb3": "No hay ninguna cuenta de IA lista para nuevas solicitudes.",
   "e1e1a83c18186492": "No hay ningún modelo de chat disponible para nuevas solicitudes. Pide al administrador del servidor que active uno.",
   "c452b16de2206e9c": "Esta conexión no puede iniciar chats. Pide al administrador permiso para operar.",

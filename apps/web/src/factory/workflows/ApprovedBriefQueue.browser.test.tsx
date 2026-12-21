@@ -19,11 +19,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { fakeTimers, render as renderInTab } from "../../../test/render";
 import { FactoryC2Slot } from "../c2/FactoryC2Slot";
 import { FactoryIdeationSlot } from "../ideation/FactoryIdeationSlot";
-import { unsentByChat } from "../ideation/unsentInput";
+import { clearUnsentInputEnvironment } from "../ideation/unsentInput";
 
 // Each render is a fresh tab: unsent text typed in one case must not appear in the next.
 const render: typeof renderInTab = (...args) => {
-  unsentByChat.clear();
+  clearUnsentInputEnvironment(EnvironmentId.make("local"));
   return renderInTab(...args);
 };
 
@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
   brief: null as string | null,
   create: vi.fn(),
   chatId: "chat",
+  openChat: null as string | null,
   sessionId: "ideation:chat",
   access: "allowed",
   role: "pm",
@@ -71,6 +72,8 @@ vi.mock(import("../../state/use-orchestration-command"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useServerConfigs: (() => new Map([["local", { settings: DEFAULT_SERVER_SETTINGS }]])) as never,
+  readThreadShell: ({ threadId }) =>
+    threadId === state.openChat ? ({ archivedAt: null } as never) : null,
 }));
 vi.mock("../activity/state", () => ({
   factoryActivityEnvironment: { activity: () => "activity" },
@@ -1317,6 +1320,43 @@ it("lets an owner start a failed build again from the receipt, once per click", 
     "A project owner can see why on the project board and start it again.",
   );
   expect(again.query()).toBeNull();
+});
+
+it("opens the chat with an unsent first brief again from New request, until the chat is gone", async () => {
+  prepare();
+  const project = {
+    ...OrchestrationProjectShell.make({
+      id: chat.projectId,
+      title: "Checkout",
+      workspaceRoot: "/work/checkout",
+      defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
+      scripts: [],
+      createdAt: "2026-12-12T00:00:00.000Z",
+      updatedAt: "2026-12-12T00:00:00.000Z",
+    }),
+    environmentId: chat.environmentId,
+  };
+  const start = (actorId: string) => <StartFactoryRequest project={project} actorId={actorId} />;
+  await using screen = await render(<FactoryIdeationSlot {...chat} defaultOpen />);
+  await screen.getByTestId("factory-ideation-brief").fill("Half a sentence");
+  try {
+    state.openChat = chat.requestId;
+    await screen.rerender(start("alice"));
+    await screen.getByRole("button", { name: "New request" }).click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.href).toBe("/local/chat#factory-plan-change"),
+    );
+    expect(state.create).not.toHaveBeenCalled();
+    await screen.rerender(start("bob"));
+    await screen.getByRole("button", { name: "New request" }).click();
+    expect(state.create).toHaveBeenCalledTimes(1);
+    state.openChat = null;
+    await screen.rerender(start("alice"));
+    await screen.getByRole("button", { name: "New request" }).click();
+    expect(state.create).toHaveBeenCalledTimes(2);
+  } finally {
+    state.openChat = null;
+  }
 });
 
 it("directs a PM with an excluded chat to New request in the same project", async () => {

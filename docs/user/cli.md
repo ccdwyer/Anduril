@@ -20,7 +20,7 @@ The `anduril` command runs and manages Anduril servers, background services, rem
 
 Choose **Turn on building and web checks** on the welcome page or in **Computer setup**. If building is already on, choose **Turn on web checks**. The choice applies to all projects on this server. It does not install a browser, enable phone checks or authorize paid builds.
 
-Wait for running agent turns to finish before changing the setting. The background service restarts automatically. For a terminal server, stop it and start it again with the same command. Leave the page open. Setup checks for the server automatically. If it keeps waiting, check the server address and choose **Check again**.
+Wait for running agent turns to finish before changing the setting. The background service restarts automatically. For a terminal server, stop it and start it again with the same command. Leave the page open. Setup checks for the server automatically. If it keeps waiting, check the server address and choose **Check again**. A background service you install later starts with the choice you made for the terminal server.
 
 You can also use the command line.
 
