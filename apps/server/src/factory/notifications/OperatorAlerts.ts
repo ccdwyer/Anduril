@@ -4,22 +4,25 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { targetsFor } from "./WorkflowNotifications.ts";
+import { isPersonWait, type PersonWaitKind, readPersonWaits } from "./PersonWaits.ts";
+import { mayDeliver, targetsFor } from "./WorkflowNotifications.ts";
 
 /**
  * Things only a person can resolve. They reach the destinations of every enabled, unfiltered
  * "blocked" rule: a rule scoped to one workflow or step was not asked about the whole project.
+ * A build that waits for a person goes to the "waiting" rules instead, which have no filters.
  */
 export type OperatorAlertKind =
   | "budget_breached"
   | "verify_blocked"
   | "turn_runaway"
-  | "lesson_flagged";
+  | "lesson_flagged"
+  | PersonWaitKind;
 
 export interface OperatorAlertInput {
   readonly projectId: string;
   readonly kind: OperatorAlertKind;
-  /** The candidate, or the budget scope, the alert is about. */
+  /** The candidate, the budget scope or the key of the wait the alert is about. */
   readonly subject: string;
   readonly reason: string;
   readonly requestId: string | null;
@@ -31,10 +34,15 @@ export type OperatorAlertDelivery = "queued" | "no_channel" | "repeat_suppressed
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const recentMs = 7 * 24 * 60 * 60_000;
 
-const unfilteredBlockedRules = (sql: SqlClient.SqlClient, projectId: string, usable: string) => sql`
+const unfilteredRules = (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  usable: string,
+  trigger: "blocked" | "waiting" = "blocked",
+) => sql`
   FROM factory_notification_policies p JOIN json_each(p.rules_json) rule
   WHERE p.seq=(SELECT MAX(seq) FROM factory_notification_policies WHERE project_id=${projectId})
-    AND p.enabled=1 AND rule.value->>'enabled'=1 AND rule.value->>'trigger'='blocked'
+    AND p.enabled=1 AND rule.value->>'enabled'=1 AND rule.value->>'trigger'=${trigger}
     AND rule.value->>'workflowId' IS NULL AND rule.value->>'nodeId' IS NULL
     AND EXISTS (SELECT 1 FROM json_each(${usable}) t
       WHERE t.value->>0=rule.value->>'target' AND t.value->>1=rule.value->>'fingerprint')
@@ -50,7 +58,8 @@ const usableTargets = Effect.fn("OperatorAlerts.usableTargets")(function* (proje
 /**
  * Records the alert and queues it on the workflow notification queue, which tracks delivery.
  * A blocked verification that repeats the same reason for the same candidate, or a second runaway
- * alert for the same run, is sent once more, marked repeated, and then only recorded. Nothing here starts a rerun.
+ * alert for the same run, is sent once more, marked repeated, and then only recorded. One wait for a
+ * person is one alert, however long it lasts. Nothing here starts a rerun.
  */
 export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   input: OperatorAlertInput,
@@ -58,14 +67,18 @@ export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
   const usable = yield* usableTargets(input.projectId);
+  const wait = isPersonWait(input.kind);
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       // A runaway run's counts keep climbing, so its repeats match on the run alone.
-      const sameReason = input.kind === "turn_runaway" ? sql`1=1` : sql`reason=${input.reason}`;
-      const [prior] = yield* sql<{ count: number }>`
-        SELECT COUNT(*) AS count FROM factory_operator_alerts
+      const sameReason =
+        wait || input.kind === "turn_runaway" ? sql`1=1` : sql`reason=${input.reason}`;
+      const [prior] = yield* sql<{ count: number; seq: number | null }>`
+        SELECT COUNT(*) AS count,MAX(seq) AS seq FROM factory_operator_alerts
         WHERE project_id=${input.projectId} AND kind=${input.kind}
           AND subject=${input.subject} AND ${sameReason}`;
+      if (wait && prior?.seq != null)
+        return { seq: prior.seq, delivery: "repeat_suppressed" as const, repeated: true };
       const suppressesRepeats = input.kind === "verify_blocked" || input.kind === "turn_runaway";
       const repeats = suppressesRepeats ? (prior?.count ?? 0) : 0;
       const [alert] = yield* sql<{ seq: number }>`
@@ -82,7 +95,7 @@ export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
             (policy_seq,project_id,run_id,workflow_id,node_id,target,fingerprint,event,checkpoint,at_ms)
           SELECT p.seq,${input.projectId},${input.runId ?? input.requestId ?? input.subject},
             'operator',NULL,rule.value->>'target',rule.value->>'fingerprint',${input.kind},${-seq},${now}
-          ${unfilteredBlockedRules(sql, input.projectId, usable)}
+          ${unfilteredRules(sql, input.projectId, usable, wait ? "waiting" : "blocked")}
           RETURNING seq`;
         delivery = queued.length > 0 ? "queued" : "no_channel";
       }
@@ -115,6 +128,39 @@ export const raiseOperatorAlertLogged = (input: OperatorAlertInput) =>
     ),
   );
 
+const waitReason: Record<PersonWaitKind, string> = {
+  question_asked: "The builder asked a question.",
+  check_paused: "A check could not run.",
+};
+
+/**
+ * Alerts about builds that wait for a person, in the projects with a rule for them. It reads what is
+ * open now, so a restart or a freeze loses nothing: what still waits afterwards is sent then.
+ */
+export const queueWaitAlerts = Effect.fn("OperatorAlerts.queueWaits")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  if (!(yield* mayDeliver(sql))) return;
+  const projects = yield* sql<{ projectId: string }>`SELECT b.project_id AS projectId
+    FROM factory_plugin_project_bindings b JOIN factory_notification_policies p ON p.seq=(
+      SELECT MAX(seq) FROM factory_notification_policies WHERE project_id=b.project_id)
+    WHERE b.plugin_name=${FACTORY_NOTIFICATIONS_PLUGIN} AND b.enabled=1 AND b.requires_review=0
+      AND p.enabled=1 AND EXISTS (SELECT 1 FROM json_each(p.rules_json) rule
+        WHERE rule.value->>'enabled'=1 AND rule.value->>'trigger'='waiting')`;
+  const waits = yield* readPersonWaits(
+    sql,
+    projects.map((row) => row.projectId),
+  );
+  for (const { projectId, kind, key, requestId, runId } of waits)
+    yield* raiseOperatorAlertLogged({
+      projectId,
+      kind,
+      subject: key,
+      reason: waitReason[kind],
+      requestId,
+      runId,
+    });
+});
+
 /** Whether alerts for this project reach anyone, and how many recent ones did not. */
 export const readAlertChannel = Effect.fn("OperatorAlerts.readAlertChannel")(function* (
   sql: SqlClient.SqlClient,
@@ -123,7 +169,7 @@ export const readAlertChannel = Effect.fn("OperatorAlerts.readAlertChannel")(fun
   const usable = yield* usableTargets(projectId);
   const since = (yield* Clock.currentTimeMillis) - recentMs;
   const [channel] = yield* sql<{ configured: number; undelivered: number; approved: number }>`
-    SELECT EXISTS (SELECT 1 ${unfilteredBlockedRules(sql, projectId, usable)}) AS configured,
+    SELECT EXISTS (SELECT 1 ${unfilteredRules(sql, projectId, usable)}) AS configured,
       EXISTS (SELECT 1 FROM factory_steering_decisions d
         WHERE d.state='closed' AND d.action='approve' AND d.decision_id GLOB 'gate:*'
           AND CASE WHEN json_valid(d.card_json) THEN

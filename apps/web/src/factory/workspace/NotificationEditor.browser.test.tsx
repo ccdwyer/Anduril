@@ -112,3 +112,52 @@ it("locks a failed draft when a refresh finds newer rules and recovers on discar
   await expect.element(workflow).toBeEnabled();
   expect(save).toHaveBeenCalledTimes(1);
 });
+
+it("offers a rule for builds that wait for a person, and says what such a message holds", async () => {
+  const projectId = ProjectId.make("alpha");
+  const save = vi.fn().mockRejectedValue(new Error("not saved"));
+  const view = (hasAppUrl?: boolean) => (
+    <NotificationEditor
+      projectId={projectId}
+      canEdit
+      onSave={save}
+      binding={{
+        projectId,
+        pluginName: FACTORY_NOTIFICATIONS_PLUGIN,
+        enabled: true,
+        updatedAtMs: 1,
+        secretBindings: {},
+        config: { rules: [{ target: "team", trigger: "blocked", enabled: true, nodeId: "gate" }] },
+      }}
+      data={{
+        plugins: [],
+        bindings: [],
+        notificationTargets: [
+          { id: "team", format: "slack", ...(hasAppUrl !== undefined && { hasAppUrl }) },
+        ],
+      }}
+    />
+  );
+  // A server that doesn't know the trigger yet would refuse to save it.
+  await using screen = await render(view());
+  const panel = screen.getByTestId("notification-rules");
+  expect(panel.element().textContent).not.toMatch(/Someone has to act|are not sent|appUrl/);
+
+  await screen.rerender(view(false));
+  expect(panel.element().textContent).toContain(
+    "can’t link to the request, because the server has no appUrl for them: team.",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Send them too" }));
+  expect(panel.element().textContent).not.toContain("are not sent");
+  expect(panel.element().textContent).toContain("but not the question or its answers");
+  expect(panel.element().textContent).toContain("the time to answer can run out before they end");
+  // The first rule loses its step filter when it changes to a trigger for the whole project.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "When" }).first(), "waiting");
+  expect(screen.getByLabelText("Step ID").query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  const rule = { trigger: "waiting", target: "team", enabled: true };
+  expect(save.mock.calls[0]?.[0].config).toEqual({ rules: [rule, rule] });
+
+  await screen.rerender(view(true));
+  expect(panel.element().textContent).not.toContain("appUrl");
+});

@@ -412,7 +412,7 @@ export const FACTORY_NOTIFICATIONS_PLUGIN = TrimmedNonEmptyString.make(
   "factory.action.notifications",
 );
 export const NotificationRule = Schema.Struct({
-  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered"]),
+  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered", "waiting"]),
   target: TrimmedNonEmptyString,
   workflowId: Schema.optional(TrimmedNonEmptyString),
   nodeId: Schema.optional(TrimmedNonEmptyString),
@@ -593,6 +593,9 @@ export const FactoryPluginsListResult = Schema.Struct({
       Schema.Struct({
         id: Schema.String,
         format: Schema.Literals(["generic", "slack"]),
+        /** False when messages to it hold a path instead of a link. Absent on servers without
+         * `appUrl` and the "waiting" trigger. */
+        hasAppUrl: Schema.optionalKey(Schema.Boolean),
       }),
     ),
   ),

@@ -22,6 +22,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import type { OperatorAlertKind } from "./OperatorAlerts.ts";
+import {
+  isPersonWait,
+  type PersonWait,
+  type PersonWaitKind,
+  readPersonWaits,
+  readRequestTitle,
+} from "./PersonWaits.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 
 export const notificationManifest: PluginManifest = {
@@ -80,6 +87,19 @@ function quietNow(value: unknown, now: number) {
   }
 }
 
+/** Where this destination's readers open the app. Null when the setting can't be used. */
+function appOrigin(value: unknown) {
+  if (value === undefined) return undefined;
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  // The app only runs at the root of its address.
+  return url &&
+    url.protocol === "https:" &&
+    url.href === `${url.origin}/` &&
+    !/[?#@\s\\]/.test(url.href + value)
+    ? url.origin
+    : null;
+}
+
 const targetId = {
   projectId: ProjectId,
   id: Schema.String.check(Schema.isPattern(alias)),
@@ -90,6 +110,7 @@ const targetSchema = Schema.Struct({
   format: Schema.Literals(["generic", "slack"]),
   url: Schema.String,
   quietHours: Schema.optionalKey(Schema.Unknown),
+  appUrl: Schema.optionalKey(Schema.Unknown),
 });
 const isTarget = Schema.is(targetSchema);
 const isProjectId = Schema.is(ProjectId);
@@ -116,7 +137,8 @@ export const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function
   return [...targets.values()].flatMap((t) => {
     if (!t) return [];
     const quiet = quietNow(t.quietHours, now);
-    if (quiet === null) return [];
+    const app = appOrigin(t.appUrl);
+    if (quiet === null || app === null) return [];
     const url = URL.parse(t.url);
     if (
       !url ||
@@ -132,6 +154,7 @@ export const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function
       {
         ...t,
         quiet,
+        app,
         fingerprint: NodeCrypto.createHash("sha256")
           .update(t.format + "\n" + t.url)
           .digest("hex"),
@@ -186,7 +209,11 @@ export const readNotificationSummary = Effect.fn("WorkflowNotifications.readSumm
     FROM factory_notification_events q WHERE project_id=${projectId} ORDER BY seq DESC LIMIT 12
   `;
   return {
-    notificationTargets: targets.map(({ id, format }) => ({ id, format })),
+    notificationTargets: targets.map(({ id, format, app }) => ({
+      id,
+      format,
+      hasAppUrl: app !== undefined,
+    })),
     notificationReceipts: receipts.map(({ fingerprint, ...receipt }) =>
       receipt.status === "pending" &&
       targets.some((t) => t.id === receipt.target && t.fingerprint === fingerprint && t.quiet)
@@ -211,6 +238,13 @@ export const recordPolicy = Effect.fn("WorkflowNotifications.recordPolicy")(func
       reason: "invalid_config",
       message:
         "Choose up to 32 valid notification rules. An active policy requires an enabled rule.",
+    });
+  }
+  if (rules.some((rule) => rule.trigger === "waiting" && (rule.workflowId || rule.nodeId))) {
+    return yield* new FactoryPluginError({
+      reason: "invalid_config",
+      message:
+        "A rule for questions and checks that couldn’t run covers the whole project. Remove its workflow and step.",
     });
   }
   const pinned = [];
@@ -255,12 +289,44 @@ const alertTitle: Record<OperatorAlertKind, string> = {
   verify_blocked: "Verification blocked",
   turn_runaway: "Turn hit its runaway limit",
   lesson_flagged: "Builder lesson flagged",
+  question_asked: "The agent asked a question",
+  check_paused: "A check couldn’t run",
 };
 
-// The server knows no public origin, so the link is a path on the operator's own Anduril host.
+const utcTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+// Nobody knows the reader's time zone here. The question and the check's output may hold code or
+// secrets, so the message only says what to do and until when.
+const waitText: Record<PersonWaitKind, (time: string | null) => string> = {
+  question_asked: (time) =>
+    time === null
+      ? "The build waits for the answer and stops if it takes too long."
+      : `Answer by ${time} UTC or the build stops.`,
+  check_paused: (time) => `Run the check again by ${time} UTC or the build ends.`,
+};
+
+/** Titles can come from anyone who can open an issue. One line, without hidden characters. */
+export function plainTitle(title: string) {
+  const line = title
+    .replace(/[\p{Cc}\p{Z}]+/gu, " ")
+    .replace(/[\p{Cf}\p{Cs}]/gu, "")
+    .trim();
+  const letters = Array.from(line);
+  return letters.length > 120 ? letters.slice(0, 119).join("").trimEnd() + "…" : line;
+}
+
+// Without an address for the destination, the link is a path on the operator's own Anduril host.
 const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
   sql: SqlClient.SqlClient,
   seq: number,
+  app: string | undefined,
+  wait: PersonWait | undefined,
 ) {
   const [row] = yield* sql<{
     kind: string;
@@ -278,14 +344,30 @@ const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
     factoryProject: row.project_id,
     ...(row.request_id ? { section: "run", request: row.request_id } : {}),
   });
+  const title = wait && (yield* readRequestTitle(sql, wait.projectId, wait.requestId));
   return {
     kind: row.kind,
-    subject: row.subject,
-    reason: row.reason,
+    subject: wait ? plainTitle(title ?? "") || wait.requestId : row.subject,
+    reason: wait
+      ? waitText[wait.kind](wait.dueAtMs === null ? null : utcTime.format(wait.dueAtMs))
+      : row.reason,
+    ...(wait?.dueAtMs != null && { dueAtMs: wait.dueAtMs }),
     requestId: row.request_id,
     repeated: row.repeated === 1,
-    link: `/workflows?${search}`,
+    link: `${app ?? ""}/workflows?${search}`,
   };
+});
+
+/** The wait behind a queued alert, or null once a person acted or the build ended. */
+const openWait = Effect.fn("WorkflowNotifications.openWait")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  seq: number,
+) {
+  const [alert] = yield* sql<{ kind: string; subject: string }>`
+    SELECT kind,subject FROM factory_operator_alerts WHERE seq=${seq}`;
+  const waits = yield* readPersonWaits(sql, [projectId]);
+  return waits.find((wait) => wait.kind === alert?.kind && wait.key === alert.subject) ?? null;
 });
 
 type Post = (
@@ -313,6 +395,64 @@ const post: Post = Effect.fn("WorkflowNotifications.post")((url, body, key) =>
   ),
 );
 
+// Slack reads <…> as mentions and links. Look-alikes keep the text readable without that meaning.
+const inert = (text: string) =>
+  text.replace(/[<>&]/g, (sign) => (sign === "<" ? "‹" : sign === ">" ? "›" : "＆"));
+
+function slackBody(
+  alert: Effect.Success<ReturnType<typeof readAlert>>,
+  event: Pick<Delivery, "event" | "project_id" | "workflow_id" | "run_id">,
+) {
+  const options = { mrkdwn: false, unfurl_links: false, unfurl_media: false };
+  if (!alert)
+    return {
+      text: inert(`Factory · ${event.event} · ${event.workflow_id} · ${event.run_id}`),
+      ...options,
+    };
+  const heading = `Factory · ${alertTitle[alert.kind as OperatorAlertKind] ?? alert.kind}${alert.repeated ? " (repeated)" : ""}`;
+  const project = plainTitle(event.project_id);
+  const link = alert.link.replaceAll("&", "&amp;");
+  const line = (...parts: string[]) => [...parts.map(inert), link].join(" · ");
+  if (!isPersonWait(alert.kind)) {
+    const subject = alert.kind === "verify_blocked" ? `candidate ${alert.subject}` : alert.subject;
+    return { text: line(heading, project, subject, alert.reason), ...options };
+  }
+  // A title can hold an address or an @name, which Slack makes clickable in `text`. It shows
+  // plain_text as typed, so the title is only there. `text` is the preview in a notification.
+  return {
+    text: line(heading, project, alert.reason),
+    ...options,
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "plain_text",
+          emoji: false,
+          text: [heading, inert(`${alert.subject} · ${project}`), alert.reason].join("\n"),
+        },
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          verbatim: true,
+          text: alert.link.startsWith("/") ? link : `<${link}|Open the request>`,
+        },
+      },
+    ],
+  };
+}
+
+/** Nothing leaves during a freeze or while a restored copy is being checked. */
+export const mayDeliver = Effect.fn("WorkflowNotifications.mayDeliver")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  if ((yield* readControlMode(sql)) === "freeze") return false;
+  const [recovery] = yield* sql<{ mode: string }>`
+    SELECT mode FROM factory_restore_recovery_state WHERE singleton_id=1`;
+  return !recovery || recovery.mode === "normal";
+});
+
 // A crash after claiming is ambiguous. Never replay it as a new external post.
 export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(function* (
   send: Post = post,
@@ -322,10 +462,7 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
   const now = yield* Clock.currentTimeMillis;
   const next = yield* sql.withTransaction(
     Effect.gen(function* () {
-      if ((yield* readControlMode(sql)) === "freeze") return;
-      const [recovery] = yield* sql<{ mode: string }>`
-        SELECT mode FROM factory_restore_recovery_state WHERE singleton_id=1`;
-      if (recovery && recovery.mode !== "normal") return;
+      if (!(yield* mayDeliver(sql))) return;
       yield* sql`UPDATE factory_notification_events SET state='unknown' WHERE state='sending' AND attempted_ms < ${now - claimLifetimeMs}`;
       const candidate = (excludeQuiet = sql`TRUE`) =>
         sql<Delivery & { actor: string; advanced: number; enabled: number }>`
@@ -362,7 +499,10 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
         if (!eligible) return;
         event = eligible;
       }
-      if (event.advanced) {
+      const wait = isPersonWait(event.event)
+        ? yield* openWait(sql, event.project_id, -event.checkpoint)
+        : undefined;
+      if (event.advanced || wait === null) {
         yield* sql`UPDATE factory_notification_events SET state='run_advanced' WHERE seq=${event.seq}`;
         return;
       }
@@ -400,30 +540,17 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
         return;
       }
       yield* sql`UPDATE factory_notification_events SET state='sending',attempted_ms=${now} WHERE seq=${event.seq}`;
-      return { event, target };
+      return { event, target, wait };
     }),
   );
   if (!next) return;
-  const { event, target } = next;
+  const { event, target, wait } = next;
   const key = "factory-" + event.seq + "-" + event.checkpoint + "-" + event.run_id;
-  const alert = event.checkpoint < 0 ? yield* readAlert(sql, -event.checkpoint) : undefined;
+  const alert =
+    event.checkpoint < 0 ? yield* readAlert(sql, -event.checkpoint, target.app, wait) : undefined;
   const body =
     target.format === "slack"
-      ? {
-          text: (alert
-            ? [
-                `Factory · ${alertTitle[alert.kind as OperatorAlertKind] ?? alert.kind}${alert.repeated ? " (repeated)" : ""}`,
-                event.project_id,
-                alert.kind === "verify_blocked" ? `candidate ${alert.subject}` : alert.subject,
-                alert.reason,
-                alert.link,
-              ].join(" · ")
-            : `Factory · ${event.event} · ${event.workflow_id} · ${event.run_id}`
-          ).replace(/[<>&]/g, ""),
-          mrkdwn: false,
-          unfurl_links: false,
-          unfurl_media: false,
-        }
+      ? slackBody(alert, event)
       : {
           id: key,
           event: event.event,

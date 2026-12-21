@@ -13,7 +13,13 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import { runFactoryMigrations } from "../FactoryMigrations.ts";
+import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
+import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
+import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRoleError, ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -27,10 +33,16 @@ import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts"
 import {
   dispatchNext,
   notificationManifest,
+  plainTitle,
   readNotificationSummary,
   recordPolicy,
 } from "./WorkflowNotifications.ts";
-import { raiseOperatorAlert, readAlertChannel, readUndeliveredAlerts } from "./OperatorAlerts.ts";
+import {
+  queueWaitAlerts,
+  raiseOperatorAlert,
+  readAlertChannel,
+  readUndeliveredAlerts,
+} from "./OperatorAlerts.ts";
 
 const projectId = ProjectId.make("alpha");
 const actorId = SteeringAuthorId.make("owner");
@@ -96,8 +108,8 @@ it.effect(
       assert.notInclude(invalid.message, "private");
       const summary = () => rpc.listPlugins({ projectId, kind: "action" }, session);
       assert.deepStrictEqual((yield* summary()).notificationTargets, [
-        { id: "ops", format: "generic" },
-        { id: "slack", format: "slack" },
+        { id: "ops", format: "generic", hasAppUrl: false },
+        { id: "slack", format: "slack", hasAppUrl: false },
       ]);
       yield* sql`INSERT INTO factory_interpreter_runs (
     run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
@@ -134,7 +146,9 @@ it.effect(
       const visible = yield* summary().pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, partial),
       );
-      assert.deepStrictEqual(visible.notificationTargets, [{ id: "ops", format: "generic" }]);
+      assert.deepStrictEqual(visible.notificationTargets, [
+        { id: "ops", format: "generic", hasAppUrl: false },
+      ]);
       assert.strictEqual(
         yield* dispatchNext(send).pipe(
           Effect.provideService(ConfigProvider.ConfigProvider, partial),
@@ -710,4 +724,318 @@ it.effect(
       Effect.provideService(ConfigProvider.ConfigProvider, config),
     );
   },
+);
+
+/** Alpha's builder waits for an answer and its other build for a check. Beta has the same two waits. */
+const seedPersonWaits = Effect.fn("test.seedPersonWaits")(function* () {
+  yield* runFactoryMigrations();
+  yield* runIntakeMigrations();
+  yield* runWorkflowCompositionMigrations();
+  yield* runInterpreterMigrations();
+  yield* runFactoryExecutionMigrations();
+  yield* runFactorySteeringMigrations();
+  yield* runFactoryFeatureMigrations();
+  yield* runComplianceMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT,
+    kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
+  for (const project of ["alpha", "beta"]) {
+    for (const run of ["asks", "checks"]) {
+      const id = `${project}-${run}`;
+      yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+        template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+        current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES (${id},${project},'wf',1,${"a".repeat(64)},'[]','["build"]','{}','{}',${id},'running','build','[]','{}',1,1,1)`;
+      yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+        interpreted_run_id,status,created_at_ms,updated_at_ms)
+        VALUES (${id},${project},${`req-${id}`},${`outer-${id}`},${id},'running',1,1)`;
+    }
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,thread_id,turn_id,created_at_ms,updated_at_ms)
+      VALUES (${project},${`${project}-asks`},'build','step',${`${project}-asks:build`},'codex','m','dispatched',
+        ${project},${`req-${project}-asks`},${`thread-${project}`},'turn',1,1)`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+      (${`question-${project}`},${`thread-${project}`},'user_input','pending','2096-10-02T07:07:00.000Z',NULL,
+        '{"questions":["the secret question"],"responseCapability":{"type":"live"}}')`;
+    yield* sql`INSERT INTO factory_paused_checks(run_id,node_id,project_id,request_id,action_id,revision,attempt,
+      reason,program,host_name,message,paused_at_ms,ends_at_ms)
+      VALUES (${`${project}-checks`},'verify',${project},${`req-${project}-checks`},'action','rev',1,'tool_missing',
+        'the-program','the-computer','the check output',1,${Date.parse("2096-10-09T14:30:00.000Z")})`;
+  }
+  return sql;
+});
+
+const setTitle = Effect.fn("test.setTitle")(function* (requestId: string, title: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+    idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+    last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+    VALUES (${requestId},'alpha','manual',${requestId},'first','manual',${requestId},${title},${"a".repeat(64)},0,
+      'high',1,1,1,${requestId},1,1)`;
+});
+
+const personWaitTest = <E>(
+  name: string,
+  test: (
+    dispatch: Effect.Effect<
+      Record<string, any> | null,
+      Effect.Error<ReturnType<typeof dispatchNext>>,
+      SqlClient.SqlClient
+    >,
+  ) => Effect.Effect<void, E, SqlClient.SqlClient | PluginHostPort>,
+  targets: readonly object[] = [
+    { id: "ops", format: "generic", url: "https://example.invalid/private" },
+    {
+      id: "slack",
+      format: "slack",
+      url: "https://hooks.slack.com/services/test",
+      appUrl: "https://factory.example.invalid",
+    },
+  ],
+) =>
+  it.effect(name, () => {
+    const roles = makeFakeProjectRoleStore();
+    let body: string | undefined;
+    const dispatch = Effect.suspend(() => {
+      body = undefined;
+      return dispatchNext((_url, text) => {
+        body = text;
+        return Effect.succeed({ status: 200 });
+      });
+    }).pipe(
+      Effect.map(() => (body === undefined ? null : JSON.parse(body))),
+      Effect.provideService(ProjectRolePort, roles.service),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2096-10-02T07:10:00.000Z"));
+      yield* roles.service.setRole({ projectId, actorId, role: "owner" });
+      yield* test(dispatch);
+    }).pipe(
+      Effect.provide(
+        PluginRegistry.layer.pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
+      ),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON: JSON.stringify(
+            targets.map((target) => ({ projectId, ...target })),
+          ),
+        }),
+      ),
+    );
+  });
+
+const waitingRule = (target: string) => ({ trigger: "waiting", target, enabled: true }) as const;
+
+personWaitTest(
+  "tells each destination of a waiting rule once about a question and a check that couldn't run",
+  (dispatch) =>
+    Effect.gen(function* () {
+      const sql = yield* seedPersonWaits();
+      yield* setTitle("req-alpha-asks", "Sort the wine list");
+      const alerts = sql`SELECT project_id,kind,subject FROM factory_operator_alerts ORDER BY seq`;
+
+      // A rule made before this trigger existed keeps sending only what it was made for.
+      yield* installPolicy({ rules: [{ trigger: "blocked", target: "ops", enabled: true }] });
+      yield* queueWaitAlerts();
+      assert.isEmpty(yield* alerts);
+
+      const refused = yield* Effect.flip(
+        installPolicy({ rules: [{ ...waitingRule("ops"), nodeId: "build" }] }),
+      );
+      assert.include(String(refused), "covers the whole project");
+
+      yield* installPolicy({ rules: [waitingRule("ops"), waitingRule("slack")] });
+      yield* sql`INSERT INTO factory_steering_control_changes(mode,previous_mode,set_by,role,reason,set_at) VALUES ('freeze','open','owner','owner','test','now')`;
+      yield* queueWaitAlerts();
+      assert.isEmpty(yield* alerts);
+      // What is still open when the freeze ends goes out then.
+      yield* sql`INSERT INTO factory_steering_control_changes(mode,previous_mode,set_by,role,reason,set_at) VALUES ('open','freeze','owner','owner','test','now')`;
+      yield* queueWaitAlerts();
+      yield* queueWaitAlerts();
+      assert.deepStrictEqual((yield* alerts) as unknown, [
+        { project_id: "alpha", kind: "question_asked", subject: "question-alpha" },
+        { project_id: "alpha", kind: "check_paused", subject: "alpha-checks:verify" },
+      ]);
+
+      const sent = [yield* dispatch, yield* dispatch, yield* dispatch, yield* dispatch];
+      assert.isNull(yield* dispatch);
+      assert.deepStrictEqual(sent[0]?.alert, {
+        kind: "question_asked",
+        subject: "Sort the wine list",
+        reason: "Answer by 2 Oct 2096, 07:37 UTC or the build stops.",
+        dueAtMs: Date.parse("2096-10-02T07:37:00.000Z"),
+        requestId: "req-alpha-asks",
+        repeated: false,
+        link: "/workflows?factoryProject=alpha&section=run&request=req-alpha-asks",
+      });
+      assert.deepStrictEqual(sent[2]?.alert, {
+        kind: "check_paused",
+        subject: "req-alpha-checks",
+        reason: "Run the check again by 9 Oct 2096, 14:30 UTC or the build ends.",
+        dueAtMs: Date.parse("2096-10-09T14:30:00.000Z"),
+        requestId: "req-alpha-checks",
+        repeated: false,
+        link: "/workflows?factoryProject=alpha&section=run&request=req-alpha-checks",
+      });
+      assert.deepStrictEqual(
+        sent[1]?.blocks.map((block: any) => block.text.text),
+        [
+          "Factory · The agent asked a question\nSort the wine list · alpha\nAnswer by 2 Oct 2096, 07:37 UTC or the build stops.",
+          "<https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks|Open the request>",
+        ],
+      );
+      assert.notMatch(
+        JSON.stringify(sent),
+        /secret question|the-program|the-computer|check output/,
+      );
+
+      // Pressed, and it could not run again: the same wait.
+      yield* sql`UPDATE factory_paused_checks SET paused_at_ms=9,presses=1,attempt=2`;
+      yield* queueWaitAlerts();
+      assert.lengthOf(yield* alerts, 2);
+      assert.deepStrictEqual(yield* readAlertChannel(sql, projectId), {
+        configured: false,
+        undeliveredAlerts: 0,
+      });
+    }),
+);
+
+personWaitTest("drops an alert when a person acted before it was sent", (dispatch) =>
+  Effect.gen(function* () {
+    const sql = yield* seedPersonWaits();
+    yield* installPolicy({ rules: [waitingRule("ops")] });
+    yield* queueWaitAlerts();
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
+    yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL,presses=1`;
+    assert.isNull(yield* dispatch);
+    assert.isNull(yield* dispatch);
+    const { notificationReceipts } = yield* readNotificationSummary(sql, projectId);
+    assert.deepStrictEqual(
+      notificationReceipts.map((receipt) => receipt.status),
+      ["run_advanced", "run_advanced"],
+    );
+    assert.strictEqual((yield* readAlertChannel(sql, projectId)).undeliveredAlerts, 0);
+  }),
+);
+
+personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =>
+  Effect.gen(function* () {
+    const sql = yield* seedPersonWaits();
+    yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL`;
+    // A ticket of a feature has no card of its own, so it shows the feature's title.
+    yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected)
+      VALUES ('feature','alpha','feature-root','[]','feature-run','base',1)`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,created_at_ms,updated_at_ms)
+      VALUES ('child','feature','alpha','one',1,0,'req-alpha-asks','build',${"a".repeat(64)},'[]','{}','dispatched','outer',1,1)`;
+    const hostile =
+      "<!channel> <@U123>\r\n<https://evil.invalid|Open> & https://evil.invalid @here \u202Egnp\u200B\u0007 end";
+    yield* setTitle("feature-root", hostile);
+    yield* installPolicy({ rules: [waitingRule("slack"), waitingRule("ops")] });
+    yield* queueWaitAlerts();
+    const slack = yield* dispatch;
+    assert.deepStrictEqual(slack, {
+      text: "Factory · The agent asked a question · alpha · Answer by 2 Oct 2096, 07:37 UTC or the build stops. · https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks",
+      mrkdwn: false,
+      unfurl_links: false,
+      unfurl_media: false,
+      blocks: [
+        {
+          type: "section",
+          text: {
+            type: "plain_text",
+            emoji: false,
+            text: "Factory · The agent asked a question\n‹!channel› ‹@U123› ‹https://evil.invalid|Open› ＆ https://evil.invalid @here gnp end · alpha\nAnswer by 2 Oct 2096, 07:37 UTC or the build stops.",
+          },
+        },
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            verbatim: true,
+            text: "<https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks|Open the request>",
+          },
+        },
+      ],
+    });
+    assert.strictEqual(
+      (yield* dispatch)?.alert.subject,
+      "<!channel> <@U123> <https://evil.invalid|Open> & https://evil.invalid @here gnp end",
+    );
+    assert.strictEqual(plainTitle("é".repeat(120)), "é".repeat(120));
+    assert.strictEqual(plainTitle("😀".repeat(121)), `${"😀".repeat(119)}…`);
+  }),
+);
+
+const appUrls = {
+  good: "https://factory.example.invalid:8443/",
+  http: "http://factory.example.invalid",
+  user: "https://user@factory.example.invalid",
+  token: "https://factory.example.invalid/?token=1",
+  query: "https://factory.example.invalid/?",
+  fragment: "https://factory.example.invalid/#pair",
+  path: "https://factory.example.invalid/app",
+  other: 7,
+};
+personWaitTest(
+  "takes only a plain https address as a destination's appUrl",
+  () =>
+    Effect.gen(function* () {
+      yield* runInterpreterMigrations();
+      yield* runFactorySteeringMigrations();
+      yield* installPolicy({ rules: [{ trigger: "blocked", target: "good", enabled: true }] });
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual((yield* readNotificationSummary(sql, projectId)).notificationTargets, [
+        { id: "none", format: "generic", hasAppUrl: false },
+        { id: "good", format: "generic", hasAppUrl: true },
+      ]);
+    }),
+  [
+    { id: "none", format: "generic", url: "https://example.invalid/none" },
+    ...Object.entries(appUrls).map(([id, appUrl]) => ({
+      id,
+      format: "generic",
+      url: `https://example.invalid/${id}`,
+      appUrl,
+    })),
+  ],
+);
+
+personWaitTest("looks for waits through indexes, only in projects with a waiting rule", () =>
+  Effect.gen(function* () {
+    const sql = yield* seedPersonWaits();
+    const plans: string[] = [];
+    const look = Effect.gen(function* () {
+      const statements: Statement.Statement<unknown>[] = [];
+      yield* queueWaitAlerts().pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement);
+          return Effect.succeed(statement);
+        }),
+      );
+      plans.length = 0;
+      for (const statement of statements) {
+        const [text] = statement.compile();
+        if (!/FROM factory_(dispatch|interpreter|plugin)/.test(text)) continue;
+        const rows = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statement}`;
+        plans.push(...rows.map((row) => row.detail));
+      }
+    });
+    yield* installPolicy({ rules: [{ trigger: "blocked", target: "ops", enabled: true }] });
+    yield* look;
+    assert.isFalse(plans.some((plan) => /factory_paused_checks|dispatch_pending/.test(plan)));
+    yield* installPolicy({ rules: [waitingRule("ops")] });
+    yield* look;
+    const read = plans.join("\n");
+    assert.match(read, /factory_dispatch_pending_by_project \(project_id=/);
+    assert.match(read, /factory_interpreter_runs_by_status \(status=/);
+    assert.match(read, /SEARCH p USING PRIMARY KEY \(run_id=/);
+    assert.notMatch(read, /SCAN (d|r|p|c)\b/);
+  }),
 );
