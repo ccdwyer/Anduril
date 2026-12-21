@@ -90,8 +90,6 @@ import {
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
   FACTORY_IDEATION_WS_METHODS,
-  FACTORY_IDEATION_ROUND_WS_METHODS,
-  FactoryIdeationRoundError,
   FACTORY_MOBILE_DELIVERY_WS_METHODS,
   FactoryMobileDeliveryError,
   FACTORY_IMPROVEMENT_WS_METHODS,
@@ -214,7 +212,6 @@ import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
 import * as FGateways from "./factory/improvement/ImprovementGateways.ts";
 import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
-import * as IdeationRoundRunner from "./factory/ideation/IdeationRoundRunner.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as MobileDeliveryRuntime from "./factory/mobileDelivery/MobileDeliveryRuntime.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -3863,7 +3860,6 @@ export const layerFactoryExecutionIdeationWsRpc = (
     Effect.gen(function* () {
       const executionRpc = yield* ExecutionRuntime.ExecutionRpcGateway;
       const ideationRpc = yield* IdeationRuntime.IdeationRpcGateway;
-      const ideationRounds = yield* Effect.serviceOption(IdeationRoundRunner.IdeationRoundRunner);
       return FactoryExecutionIdeationWsRpcGroup.of({
         [FACTORY_EXECUTION_WS_METHODS.getRunTrace]: (input) =>
           executionRpc.getRunTrace(input, currentSession),
@@ -3915,15 +3911,6 @@ export const layerFactoryExecutionIdeationWsRpc = (
           ideationRpc.setYeet(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: (input) =>
           ideationRpc.submitScreenshotAnnotations(input, currentSession),
-        [FACTORY_IDEATION_ROUND_WS_METHODS.runRound]: (input) =>
-          Option.isSome(ideationRounds)
-            ? ideationRounds.value.runRound(input, currentSession)
-            : Effect.fail(
-                new FactoryIdeationRoundError({
-                  reason: "unimplemented",
-                  message: "Refinement rounds are not available on this server.",
-                }),
-              ),
       });
     }),
   );

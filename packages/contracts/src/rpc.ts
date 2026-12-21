@@ -391,12 +391,6 @@ import {
   FactoryErrorWatchListResult,
 } from "./factoryErrorWatch.ts";
 import {
-  FACTORY_IDEATION_ROUND_WS_METHODS,
-  FactoryIdeationRoundError,
-  FactoryIdeationRunRoundInput,
-  FactoryIdeationRunRoundResult,
-} from "./factoryIdeationRound.ts";
-import {
   FACTORY_MOBILE_DELIVERY_WS_METHODS,
   FactoryMobileDeliveryError,
   FactoryMobileDeliveryRecordReceiptInput,
@@ -4119,11 +4113,6 @@ const WsFactoryIdeationSubmitScreenshotAnnotationsRpc = Rpc.make(
     error: factoryIdeationError,
   },
 );
-const WsFactoryIdeationRunRoundRpc = Rpc.make(FACTORY_IDEATION_ROUND_WS_METHODS.runRound, {
-  payload: FactoryIdeationRunRoundInput,
-  success: FactoryIdeationRunRoundResult,
-  error: Schema.Union([FactoryIdeationRoundError, EnvironmentAuthorizationError]),
-});
 // Error watch (M7-1): every method is owner-only, checked by the handler through the role store.
 const factoryErrorWatchError = Schema.Union([
   FactoryErrorWatchError,
@@ -4620,7 +4609,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryIdeationSetYoloRpc,
   WsFactoryIdeationSetYeetRpc,
   WsFactoryIdeationSubmitScreenshotAnnotationsRpc,
-  WsFactoryIdeationRunRoundRpc,
   // Mobile delivery receipts (the device is the caller's session)
   WsFactoryMobileDeliveryRecordReceiptRpc,
   WsFactoryMobileDeliveryStatusRpc,

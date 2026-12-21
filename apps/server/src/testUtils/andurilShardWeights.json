@@ -91,7 +91,6 @@
   "src/factory/features/FeatureScheduler.test.ts": 1,
   "src/factory/fleet/FleetIntegration.test.ts": 5,
   "src/factory/fleet/scheduler/FleetScheduler.test.ts": 1,
-  "src/factory/ideation/IdeationRoundRunner.test.ts": 3,
   "src/factory/improvement/ImprovementIntegration.test.ts": 4,
   "src/factory/improvement/lessons/FactoryLessonsTools.test.ts": 21,
   "src/factory/inbox/InboxChanges.test.ts": 1,

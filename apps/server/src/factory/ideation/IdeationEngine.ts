@@ -230,7 +230,6 @@ export interface RecordRoundOutputInput {
   readonly questions?: ReadonlyArray<IdeationQuestionInput>;
   readonly engineerNotes?: ReadonlyArray<{ readonly noteId?: string; readonly text: string }>;
   readonly shortPathOffer?: { readonly offer: boolean; readonly reason?: string };
-  readonly needsPlan?: { readonly needed: boolean; readonly reason?: string };
   readonly revisionReason?: string;
   readonly nowMs?: number;
 }
@@ -240,8 +239,6 @@ export interface RecordRoundOutputResult {
   readonly versionNumber: number | null;
   readonly contentSha256: string | null;
   readonly shortPathOffered: boolean;
-  readonly escalatedToPlan: boolean;
-  readonly escalationReason: string | null;
 }
 
 export interface SubmitHumanAnswersInput {
@@ -952,66 +949,13 @@ const make = Effect.gen(function* () {
       input.content !== null &&
       Object.keys(input.content).length > 0;
 
-    // Handle short-path `needs_plan` escalation cleanly on `draft` stage
-    if (input.needsPlan?.needed === true) {
-      if (input.stage !== "draft" || session.short_path_selected !== 1) {
-        return yield* new IdeationError({
-          reason: "invalid_state",
-          message: "needs_plan is only allowed on the short path during the draft stage.",
-        });
-      }
-      const reason = (input.needsPlan.reason ?? "").trim();
-      if (reason.length === 0) {
-        return yield* new IdeationError({
-          reason: "invalid_input",
-          message: "needs_plan requires a non-empty reason.",
-        });
-      }
-      const openNow = yield* countOpenQuestions(input.sessionId);
-      if (
-        hasContent ||
-        (input.questions?.length ?? 0) > 0 ||
-        (input.engineerNotes?.length ?? 0) > 0 ||
-        openNow > 0
-      ) {
-        return yield* new IdeationError({
-          reason: "invalid_input",
-          message:
-            "When needs_plan is true, drafts, engineer notes, and open/new questions must all be empty.",
-        });
-      }
-
-      yield* sql`
-        UPDATE factory_ideation_sessions
-        SET
-          stage = 'plan',
-          current_version = 0,
-          short_path_selected = 0,
-          short_path_offered_version = NULL,
-          short_path_reason = ${reason},
-          updated_at_ms = ${nowMs}
-        WHERE session_id = ${input.sessionId}
-      `.pipe(Effect.mapError(mapSqlError));
-
-      const hydrated = yield* hydrateSession(yield* loadSessionRow(input.sessionId));
-      return {
-        session: hydrated,
-        versionNumber: null,
-        contentSha256: null,
-        shortPathOffered: false,
-        escalatedToPlan: true,
-        escalationReason: reason,
-      };
-    }
-
     // Validate short-path draft constraint (exactly 1 draft and 0 engineer notes)
     if (input.stage === "draft" && session.short_path_selected === 1 && hasContent) {
       const drafts = Array.isArray(input.content?.drafts) ? input.content.drafts : [];
       if (drafts.length !== 1 || (input.engineerNotes?.length ?? 0) > 0) {
         return yield* new IdeationError({
           reason: "invalid_input",
-          message:
-            "Short path draft stage must produce exactly one draft and zero engineer notes; otherwise return needsPlan.needed = true.",
+          message: "Short path draft stage must produce exactly one draft and zero engineer notes.",
         });
       }
     }
@@ -1104,8 +1048,6 @@ const make = Effect.gen(function* () {
       versionNumber,
       contentSha256,
       shortPathOffered: shortPathOfferedVersion !== null,
-      escalatedToPlan: false,
-      escalationReason: null,
     };
   });
 

@@ -111,7 +111,6 @@ export * from "./factoryCollaboration.ts";
 export * from "./factoryExecution.ts";
 export * from "./factoryIdeation.ts";
 export * from "./factoryErrorWatch.ts";
-export * from "./factoryIdeationRound.ts";
 export * from "./factoryMobileDelivery.ts";
 
 export * from "./readAloud.ts";

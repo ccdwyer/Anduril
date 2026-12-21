@@ -31,8 +31,6 @@ import * as ProviderMeteredDispatcher from "../factory/execution/ProviderMetered
 import * as WorktreeSessionCoordinator from "../factory/execution/WorktreeSessionCoordinator.ts";
 import * as FRuntime from "../factory/improvement/ImprovementRuntime.ts";
 import * as IdeationRuntime from "../factory/ideation/IdeationRuntime.ts";
-import * as IdeationRoundRunner from "../factory/ideation/IdeationRoundRunner.ts";
-import * as IdeationScratchWorkspaces from "../factory/ideation/IdeationScratchWorkspaces.ts";
 import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
 import * as MobileDeliveryRuntime from "../factory/mobileDelivery/MobileDeliveryRuntime.ts";
 import * as TrustedActionRegistry from "../factory/authoring/registry/TrustedActionRegistry.ts";
@@ -703,22 +701,6 @@ const layerFactoryExecutionDispatchers = Layer.mergeAll(
   ),
   FactoryTrustedScriptExecutor.layer.pipe(Layer.provide(layerFactoryTrustedActions)),
 );
-// Composed after the dispatchers: the worktree coordinator they need already depends on ideation.
-const layerFactoryIdeationRounds = Layer.mergeAll(
-  IdeationRoundRunner.layer,
-  IdeationScratchWorkspaces.layerWithSweeps,
-).pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerFactoryIdeation,
-      layerFactoryExecutionDispatchers,
-      layerFactoryExecutionLedger,
-      layerFactoryC1,
-      layerFactoryWorktreeCoordinator,
-      layerFactoryB2,
-    ),
-  ),
-);
 const layerFactoryD = DRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -840,7 +822,6 @@ export const layerProduction = Layer.mergeAll(
       Layer.provide(Layer.mergeAll(layerFactoryC1Guards, layerFactoryAuditLog)),
     ),
     layerFactoryIdeation,
-    layerFactoryIdeationRounds,
     layerFactorySenderRegistry,
     layerFactoryOutboundDispatcher,
     MobileDeliveryRuntime.layer,

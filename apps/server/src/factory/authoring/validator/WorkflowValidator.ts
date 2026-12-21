@@ -303,7 +303,7 @@ const makeWorkflowValidator = Effect.gen(function* () {
           message: `Node "${node.nodeId}" uses an unsupported instruction. Choose a supported workflow node.`,
         });
       }
-      // A node id is its step's workspace lease key; ideation sessions lease under this prefix.
+      // A node id is its step's workspace lease key, and planning session ids use this prefix.
       if (node.nodeId.startsWith("ideation:")) {
         issues.push({
           severity: "error",

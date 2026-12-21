@@ -5060,10 +5060,12 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
     );
     assert.include(limit.message, "Starting again costs another turn.");
     mode = "bad output";
+    const charged = state.recorded.length;
     const malformed = yield* Effect.flip(
       dispatcher.dispatchStep(step("four", { outputSchema: OutputSchema })),
     );
     assert.strictEqual(malformed.reason, "output_contract_failed");
+    assert.strictEqual(state.recorded.length, charged + 2);
     assert.match(
       malformed.message,
       /^The agent's answer still did not match the step's required format after one correction \(.+\)\. Both turns are charged\. Start again; if it keeps happening, make the step's output instructions clearer\.$/,

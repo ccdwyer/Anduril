@@ -39,7 +39,7 @@ import {
   ProviderSessionId,
   RunId,
   FACTORY_ERROR_WATCH_WS_METHODS,
-  FACTORY_IDEATION_ROUND_WS_METHODS,
+  FACTORY_IDEATION_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -134,8 +134,6 @@ import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
 import * as ErrorWatchFixture from "./factory/errorwatch/ErrorWatchRpc.testSupport.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
 import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
-import * as IdeationRoundRunner from "./factory/ideation/IdeationRoundRunner.ts";
-import * as RoundFixture from "./factory/ideation/IdeationRoundRunner.testSupport.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -1673,72 +1671,124 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+/** An open socket to the real /ws route on a loopback port. */
+const openWsRoute = Effect.fn("test.openWsRoute")(function* (
+  subject: string,
+  startRpcServer: Parameters<typeof Ws.makeWsRoute<never, never>>[0] = () =>
+    RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS),
+) {
+  const services = Layer.mergeAll(
+    overrideService(EnvironmentAuth.EnvironmentAuth, {
+      authenticateWebSocketUpgrade: () =>
+        Effect.succeed({
+          sessionId: AuthSessionId.make("compression-test"),
+          subject,
+          method: "bearer-access-token",
+          scopes: [],
+        }),
+    }),
+    overrideService(SessionStore.SessionStore, {
+      markConnected: () => Effect.void,
+      markDisconnected: () => Effect.void,
+      awaitInvalidation: () => Effect.never,
+    }),
+    AnalyticsService.layer.pipe(
+      Layer.provide(
+        ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Test",
+          limits: { telemetry: false },
+        }),
+      ),
+      Layer.provide(FetchHttpClient.layer),
+    ),
+  ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
+  const route = Ws.makeWsRoute(startRpcServer);
+  const context = yield* Layer.build(
+    HttpRouter.serve(route, { disableListenLog: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(NodeHttp.createServer, {
+          host: "127.0.0.1",
+          port: 0,
+          websocket: { perMessageDeflate: true },
+        }),
+      ),
+      Layer.provide(services),
+    ),
+  );
+  const server = Context.get(context, HttpServer.HttpServer);
+  const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(
+      () =>
+        new WebSocket(
+          `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+          {
+            origin: "t3code://app",
+          },
+        ),
+    ),
+    (socket) => Effect.sync(() => socket.terminate()),
+  );
+  yield* Effect.promise(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      }),
+  );
+  return socket;
+});
+
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
   { subject: "one-time-token", extensions: "permessage-deflate" },
 ])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
   Effect.gen(function* () {
-    const services = Layer.mergeAll(
-      overrideService(EnvironmentAuth.EnvironmentAuth, {
-        authenticateWebSocketUpgrade: () =>
-          Effect.succeed({
-            sessionId: AuthSessionId.make("compression-test"),
-            subject,
-            method: "bearer-access-token",
-            scopes: [],
-          }),
-      }),
-      overrideService(SessionStore.SessionStore, {
-        markConnected: () => Effect.void,
-        markDisconnected: () => Effect.void,
-        awaitInvalidation: () => Effect.never,
-      }),
-      AnalyticsService.layer.pipe(
-        Layer.provide(
-          ManagedPolicy.layerTest({
-            schemaVersion: 1,
-            organization: "Test",
-            limits: { telemetry: false },
-          }),
-        ),
-        Layer.provide(FetchHttpClient.layer),
-      ),
-    ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
-    const context = yield* Layer.build(
-      HttpRouter.serve(route, { disableListenLog: true }).pipe(
-        Layer.provideMerge(
-          NodeHttpServer.layer(NodeHttp.createServer, {
-            host: "127.0.0.1",
-            port: 0,
-            websocket: { perMessageDeflate: true },
-          }),
-        ),
-        Layer.provide(services),
-      ),
-    );
-    const server = Context.get(context, HttpServer.HttpServer);
-    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const socket = yield* Effect.acquireRelease(
-      Effect.sync(
-        () =>
-          new WebSocket(
-            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
-            {
-              origin: "t3code://app",
-            },
-          ),
-      ),
-      (socket) => Effect.sync(() => socket.terminate()),
-    );
-    yield* Effect.promise(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          socket.once("open", resolve);
-          socket.once("error", reject);
-        }),
-    );
+    const socket = yield* openWsRoute(subject);
     assert.equal(socket.extensions, extensions);
+  }).pipe(Effect.scoped),
+);
+
+it.live("answers a method this server no longer has and keeps the connection open", () =>
+  Effect.gen(function* () {
+    const group = pickWsRpcs(
+      [...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Extract<typeof tag, `factory.ideation.${string}`> =>
+          tag.startsWith("factory.ideation."),
+      ),
+    );
+    const socket = yield* openWsRoute("one-time-token", (connection) =>
+      RpcServer.make(group, WS_RPC_SERVER_OPTIONS).pipe(
+        Effect.provide(
+          Ws.layerFactoryExecutionIdeationWsRpc(connection.session).pipe(
+            Layer.provide(
+              Layer.mergeAll(ExecutionRuntime.layerRpcStub, IdeationRuntime.layerRpcStub),
+            ),
+            Layer.merge(
+              RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+            ),
+          ),
+        ),
+      ),
+    );
+    const ask = (id: string, tag: string, payload: object) =>
+      Effect.promise(
+        () =>
+          new Promise<unknown>((resolve, reject) => {
+            socket.once("close", reject);
+            socket.once("message", (data) => resolve(JSON.parse(String(data))));
+            socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
+          }),
+      );
+    // Agent planning rounds, removed with no client ever calling them.
+    const gone = yield* ask("1", "factory.ideation.runRound", { sessionId: "s", roundKey: "r" });
+    assert.deepNestedInclude(gone, { _tag: "Exit", requestId: "1", "exit._tag": "Failure" });
+    assert.include(JSON.stringify(gone), "Unknown request tag: factory.ideation.runRound");
+    const next = yield* ask("2", FACTORY_IDEATION_WS_METHODS.getSession, { sessionId: "s" });
+    assert.deepNestedInclude(next, { _tag: "Exit", requestId: "2" });
+    assert.include(JSON.stringify(next), "FactoryIdeationError");
+    assert.strictEqual(socket.readyState, WebSocket.OPEN);
   }).pipe(Effect.scoped),
 );
 
@@ -5302,66 +5352,6 @@ const factorySession = (
   subject,
   method: "browser-session-cookie",
   scopes: [...scopes],
-});
-
-const roundRpcs = pickWsRpcs([FACTORY_IDEATION_ROUND_WS_METHODS.runRound]);
-
-/** A runRound client for `subject`, served by the factory ws layer over the round runner. */
-const makeRoundClient = Effect.fn("test.makeRoundClient")(function* (
-  subject: string,
-  scopes: ReadonlyArray<AuthEnvironmentScope>,
-) {
-  const runner = yield* IdeationRoundRunner.IdeationRoundRunner;
-  return yield* RpcTest.makeClient(roundRpcs).pipe(
-    Effect.provide(
-      Ws.layerFactoryExecutionIdeationWsRpc(factorySession("round", subject, scopes)).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ExecutionRuntime.layerRpcStub,
-            IdeationRuntime.layerRpcStub,
-            Layer.succeed(IdeationRoundRunner.IdeationRoundRunner, runner),
-          ),
-        ),
-        Layer.merge(RpcAuthorization.layer(scopes)),
-      ),
-    ),
-  );
-});
-
-it.effect("runs a metered ideation round over the RPC and checks the caller there", () => {
-  const rounds = RoundFixture.harness();
-  return Effect.gen(function* () {
-    yield* RoundFixture.seed;
-    yield* RoundFixture.setProjectCap({ maxCostUsd: 5 });
-    const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
-    const input = { sessionId: RoundFixture.SESSION_ID, roundKey: "rpc-1", brief: "Rename Save." };
-
-    const readOnly = yield* makeRoundClient("subj-alice", [AuthOrchestrationReadScope]);
-    const scopeRefusal = yield* readOnly[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input).pipe(
-      Effect.flip,
-    );
-    assert.strictEqual(scopeRefusal._tag, "EnvironmentAuthorizationError");
-    const stranger = yield* makeRoundClient("subj-mallory", operate);
-    const roleRefusal = yield* stranger[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input).pipe(
-      Effect.flip,
-    );
-    assert.strictEqual(
-      roleRefusal._tag === "FactoryIdeationRoundError" ? roleRefusal.reason : roleRefusal._tag,
-      "not_permitted",
-    );
-    assert.lengthOf(yield* RoundFixture.outboxRows, 0);
-
-    rounds.transport.queue.push({ text: RoundFixture.json(RoundFixture.DISCUSS_BOUNDED) });
-    const owner = yield* makeRoundClient("subj-alice", operate);
-    const result = yield* owner[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input);
-    assert.strictEqual(result.round.status, "recorded");
-    assert.strictEqual(result.round.versionNumber, 1);
-    assert.strictEqual(result.session.shortPathOfferedVersion, 1);
-    const resent = yield* owner[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input);
-    assert.deepStrictEqual(resent.round, result.round);
-    assert.lengthOf(yield* RoundFixture.outboxRows, 1);
-    assert.strictEqual((yield* RoundFixture.projectSpend).turns, 1);
-  }).pipe(Effect.provide(rounds.layer), Effect.scoped);
 });
 
 const errorWatchRpcs = pickWsRpcs(Object.values(FACTORY_ERROR_WATCH_WS_METHODS));
