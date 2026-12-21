@@ -104,8 +104,18 @@ export class ServerConfig extends Context.Service<
       readonly managed: boolean;
       readonly enabled: boolean;
       readonly building: boolean;
-      readonly read: Effect.Effect<boolean, "unavailable">;
-      readonly save: (enabled: boolean) => Effect.Effect<void, "unavailable">;
+      /** The choice this server started with. Another saved one waits for a restart. */
+      readonly started: "web" | "building" | undefined;
+      /** Building comes from the saved choice alone, so the choice can turn it off. */
+      readonly canTurnOff: boolean;
+      /** The last start with a new choice failed, so this one runs without it. */
+      readonly failed: boolean;
+      /** Saving a choice restarts this server without help from a person. */
+      readonly restarts: boolean;
+      /** Run once the browser's reply is ready. A saved choice restarts a terminal server from here. */
+      readonly replied: Effect.Effect<void>;
+      readonly read: Effect.Effect<"web" | "building" | undefined, "unavailable">;
+      readonly save: (choice: "web" | "building" | undefined) => Effect.Effect<void, "unavailable">;
     };
     readonly phoneChecksCommands?: { readonly android?: string; readonly ios?: string };
     readonly desktopBootstrapToken: string | undefined;

@@ -4,6 +4,7 @@ import {
   AuthAdministrativeClientScopes,
   type ComputerSetupResponse,
   ProjectId,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -119,6 +120,11 @@ it.layer(
             enabled: false,
             building: false,
             managed: false,
+            started: undefined,
+            canTurnOff: false,
+            failed: false,
+            restarts: true,
+            replied: Effect.void,
             read: Effect.die("unexpected settings read"),
             save: () => Effect.die("unexpected save"),
           },
@@ -146,18 +152,54 @@ it.layer(
               () => result,
             ),
           ).toEqual({ webChecksOptIn: true });
-          expect(
-            yield* checkServerSetup(
-              { action: "web-checks", enabled: true },
-              session,
-              server,
-              () => result,
-            ),
-          ).toEqual({
-            error: "denied",
-          });
+          for (const command of [
+            { action: "web-checks", enabled: true },
+            { action: "building-off" },
+          ] as const)
+            expect(yield* checkServerSetup(command, session, server, () => result)).toEqual({
+              error: "denied",
+            });
         }
       }),
+  );
+
+  it.effect("turns building off only when the saved choice alone turned it on", () =>
+    Effect.gen(function* () {
+      const { environment } = yield* fixture;
+      const saved: Array<string | undefined> = [];
+      const turnOff = (canTurnOff: boolean) =>
+        checkServerSetup(
+          { action: "building-off" },
+          { subject: "owner", scopes: AuthAdministrativeClientScopes },
+          {
+            mode: "web",
+            webChecksSetup: {
+              enabled: true,
+              building: true,
+              managed: false,
+              started: "web",
+              canTurnOff,
+              failed: false,
+              restarts: true,
+              replied: Effect.void,
+              read: Effect.sync(() => (saved.length ? saved.at(-1) : "web") as "web" | undefined),
+              save: (choice) => Effect.sync(() => void saved.push(choice)),
+            },
+          },
+          () =>
+            Effect.succeedSome({
+              actorId: SteeringAuthorId.make("owner"),
+              displayName: "Owner",
+              globalOperator: true,
+              rolesByProject: {},
+            }),
+        ).pipe(environment);
+      expect(yield* turnOff(false)).toEqual({ error: "invalid" });
+      expect(saved).toEqual([]);
+      const reply: ComputerSetupResponse = yield* turnOff(true);
+      expect(saved).toEqual([undefined]);
+      expect(reply.webChecks).toMatchObject({ saved: false, restarting: true });
+    }),
   );
 
   it.effect("waits for web evidence before recommending a web verifier restart", () =>

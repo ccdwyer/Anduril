@@ -88,8 +88,14 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
   if (cmd.action === "web-checks") {
     if (!setup || !canManage) return { error: "denied" } as const;
     if (cmd.enabled === setup.enabled) return { error: "invalid" } as const;
-    yield* setup.save(cmd.enabled);
+    yield* setup.save(cmd.enabled ? "web" : "building");
   }
+  if (cmd.action === "building-off") {
+    if (!setup || !canManage) return { error: "denied" } as const;
+    if (!setup.canTurnOff) return { error: "invalid" } as const;
+    yield* setup.save(undefined);
+  }
+  const saved = setup && canManage ? yield* setup.read : undefined;
   const control =
     setup && canManage
       ? {
@@ -98,7 +104,11 @@ export const checkServerSetup = Effect.fn("ComputerSetup.server")(function* (
             managed: setup.managed,
             enabled: setup.enabled,
             building: setup.building,
-            saved: yield* setup.read,
+            saved: saved === "web",
+            restarting: saved !== setup.started,
+            ...(setup.restarts ? { restarts: true } : {}),
+            ...(setup.canTurnOff ? { canTurnOff: true } : {}),
+            ...(setup.failed ? { failed: true } : {}),
           },
         }
       : server?.mode === "desktop" && setup && !setup.enabled
@@ -209,15 +219,22 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     );
     if (command.action === "check") return action;
     const key =
-      command.action === "web-checks" || command.action === "worker-address"
-        ? command.action
-        : command.action === "install-git" || command.action === "install-browser"
-          ? "installer"
-          : "project:" + command.projectId;
+      command.action === "web-checks" || command.action === "building-off"
+        ? "checks"
+        : command.action === "worker-address"
+          ? command.action
+          : command.action === "install-git" || command.action === "install-browser"
+            ? "installer"
+            : "project:" + command.projectId;
     return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
       if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
       changing.add(key);
-      return action.pipe(Effect.ensuring(Effect.sync(() => changing.delete(key))));
+      return action.pipe(
+        Effect.ensuring(Effect.sync(() => changing.delete(key))),
+        key === "checks" && server?.webChecksSetup
+          ? Effect.ensuring(server.webChecksSetup.replied)
+          : (self) => self,
+      );
     });
   };
 });

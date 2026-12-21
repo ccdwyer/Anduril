@@ -20,7 +20,7 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { ServerConfig } from "../config.ts";
-import { terminalChecks } from "./savedChecks.ts";
+import { type ChecksChoice, terminalChecks } from "./savedChecks.ts";
 import { webChecksSetup } from "./webChecks.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
@@ -491,6 +491,14 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
     const config = yield* ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     const file = config.baseDir + "/web-checks";
+    const plain = {
+      managed: true,
+      started: undefined,
+      building: false,
+      canTurnOff: false,
+      failed: false,
+      restart: undefined,
+    };
     const terminal = yield* terminalChecks(config.baseDir);
     expect(yield* terminal.read).toBeUndefined();
     yield* fs.writeFileString(file, "web extra");
@@ -499,17 +507,35 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
     yield* fs.makeDirectory(file);
     expect(yield* terminal.read).toBeUndefined();
     yield* fs.remove(file);
-    yield* terminal.save(true);
+    yield* terminal.save("web");
     expect(yield* terminal.read).toBe("web");
-    yield* terminal.save(false);
+    yield* terminal.save("building");
     expect(yield* terminal.read).toBe("building");
-    const desktop = yield* webChecksSetup({ ...config, mode: "desktop" }, false, false, false);
-    expect(yield* desktop.read).toBe(false);
-    yield* desktop.save(true);
-    expect(yield* desktop.read).toBe(true);
+    const desktop = yield* webChecksSetup(
+      { ...config, mode: "desktop" },
+      { ...plain, managed: false },
+    );
+    expect(yield* desktop.read).toBeUndefined();
+    yield* desktop.save("web");
+    expect(yield* desktop.read).toBe("web");
     expect(yield* terminal.read).toBe("building");
-    yield* desktop.save(false);
-    expect(yield* desktop.read).toBe(false);
+    yield* desktop.save("building");
+    expect(yield* desktop.read).toBe("building");
+    yield* desktop.save(undefined);
+    expect(yield* desktop.read).toBeUndefined();
+    // The restart must find the new choice already saved.
+    let found: string | undefined;
+    const restarting = yield* webChecksSetup(config, {
+      ...plain,
+      managed: false,
+      restart: Effect.flatMap(terminal.read, (value) => Effect.sync(() => (found = value))),
+    });
+    yield* restarting.replied;
+    yield* restarting.save("web");
+    expect(found).toBeUndefined();
+    yield* restarting.replied;
+    expect(found).toBe("web");
+    yield* terminal.save("building");
     const serviceFile = config.baseDir + "/service.env";
     const before = "T3CODE_LAN=true\nT3CODE_SERVICE_IOS_CHECKS=false\n";
     yield* fs.writeFileString(serviceFile, before);
@@ -521,26 +547,29 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
       withStopped: (operation) => operation,
       restart: Effect.sync(() => (++restarts === 1 ? ("skipped" as const) : ("queued" as const))),
     });
-    const setup = (enabled: boolean) =>
-      webChecksSetup(config, true, enabled, enabled).pipe(
+    const setup = (started: ChecksChoice) =>
+      webChecksSetup(config, { ...plain, started }).pipe(
         Effect.provideService(BootService.BootService, service),
       );
-    const off = yield* setup(false);
-    expect(yield* Effect.flip(off.save(true))).toBe("unavailable");
+    const off = yield* setup(undefined);
+    expect(yield* Effect.flip(off.save("web"))).toBe("unavailable");
     expect(yield* fs.readFileString(serviceFile)).toBe(before);
-    yield* off.save(true);
-    expect(yield* off.read).toBe(true);
-    expect(yield* Effect.flip(off.save(true))).toBe("unavailable");
-    const on = yield* setup(true);
-    yield* on.save(false);
-    expect(yield* on.read).toBe(false);
+    yield* off.save("web");
+    expect(yield* off.read).toBe("web");
+    expect(yield* Effect.flip(off.save("web"))).toBe("unavailable");
+    const on = yield* setup("web");
+    yield* on.save("building");
+    expect(yield* on.read).toBe("building");
     expect(yield* fs.readFileString(serviceFile)).toBe(before + "T3CODE_SERVICE_BUILDING=true\n");
     expect(yield* terminal.read).toBe("building");
     expect(restarts).toBe(3);
+    yield* (yield* setup("building")).save(undefined);
+    expect(yield* fs.readFileString(serviceFile)).toBe(before);
+    expect(restarts).toBe(4);
 
     // Shutdown interrupts the request before the manager reports that it queued the restart.
     let handedOff = false;
-    const interrupted = yield* webChecksSetup(config, true, false, true).pipe(
+    const interrupted = yield* webChecksSetup(config, plain).pipe(
       Effect.provideService(BootService.BootService, {
         ...service,
         restart: Effect.gen(function* () {
@@ -552,9 +581,9 @@ it.effect("saves only explicit terminal choices and keeps service changes in ser
         }),
       }),
     );
-    const request = yield* interrupted.save(true).pipe(Effect.forkChild);
+    const request = yield* interrupted.save("web").pipe(Effect.forkChild);
     expect(Exit.hasInterrupts(yield* Fiber.await(request))).toBe(true);
-    expect(yield* interrupted.read).toBe(true);
+    expect(yield* interrupted.read).toBe("web");
     expect(handedOff).toBe(true);
   }).pipe(
     Effect.provide(

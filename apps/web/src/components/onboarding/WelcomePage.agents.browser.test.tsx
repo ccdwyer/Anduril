@@ -43,6 +43,7 @@ const state = vi.hoisted(() => ({
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
   openExternal: vi.fn(),
+  threads: [] as unknown[],
 }));
 
 vi.mock(import("./computerSetupApi"), () => ({ computerSetup: state.checkComputer }));
@@ -64,6 +65,10 @@ vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentIdentities: (() => [{ environmentId: "primary", label: "primary" }]) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useVisibleThreadShells: (() => state.threads) as never,
 }));
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
@@ -128,6 +133,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 
 import { createLocalApi } from "../../localApi";
+import { dispatchCommandPalette, useCommandPaletteStore } from "../../commandPaletteStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { TeamProjectSetup } from "./TeamProjectSetup";
 import { ComputerSetupButton } from "./ComputerSetupHost";
@@ -1065,6 +1071,102 @@ it("keeps checking a manual restart through an outage without repeating the swit
   expect(state.checkComputer.mock.calls.filter(([, cmd]) => cmd.action !== "check")).toHaveLength(
     1,
   );
+});
+
+it("follows the server's own restart and opens the folder list once", async () => {
+  setup([], {}, permissions);
+  const tools = { git: "2.54.0" };
+  const webChecks = {
+    enabled: false,
+    building: false,
+    managed: false,
+    saved: false,
+    restarting: false,
+    restarts: true,
+  };
+  const on = { ...webChecks, enabled: true, building: true, saved: true, canTurnOff: true };
+  const chat = (environmentId: string, activeRunId: string | null) => ({
+    environmentId,
+    source: { activeRunId },
+  });
+  state.threads = [chat("primary", "run"), chat("primary", null), chat("elsewhere", "run")];
+  state.checkComputer
+    .mockReset()
+    .mockResolvedValueOnce({ tools, webChecks })
+    .mockResolvedValueOnce({ tools, webChecks: { ...webChecks, saved: true, restarting: true } })
+    .mockResolvedValue({ error: "unavailable" });
+  const setupCard = () =>
+    render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <TeamProjectSetup environmentId={primaryId} />
+      </RegistryContext.Provider>,
+    );
+  const palette = () => useCommandPaletteStore.getState();
+  {
+    await using screen = await setupCard();
+    await expect.element(screen.getByText(/ordinary chats on this server/)).toBeVisible();
+    await expect.element(screen.getByText(/1 chat is working now/)).toBeVisible();
+    using _timers = fakeTimers();
+    await click("Turn on and choose a folder");
+    expect(pageText()).toContain("The server is restarting by itself.");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(state.checkComputer).toHaveBeenCalledTimes(5);
+    expect(palette().open).toBe(false);
+    state.checkComputer.mockResolvedValue({ tools, webChecks: on });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(palette()).toMatchObject({ open: true, openIntent: { environmentId: primaryId } });
+    await act(async () => dispatchCommandPalette({ _tag: "SetOpen", open: false }));
+    expect(pageText()).not.toContain("ordinary chats on this server.");
+    await click("Turn off building");
+    expect(state.checkComputer).toHaveBeenLastCalledWith(
+      primaryId,
+      { action: "building-off" },
+      expect.anything(),
+    );
+    expect(palette().open).toBe(false);
+  }
+  await using screen = await setupCard();
+  await expect.element(screen.getByText("Turn off building")).toBeVisible();
+  expect(palette().open).toBe(false);
+  state.threads = [];
+});
+
+it("says that building could not be turned on and does not go on to the folder", async () => {
+  setup([], {}, permissions);
+  const tools = { git: "2.54.0" };
+  const webChecks = {
+    enabled: false,
+    building: false,
+    managed: false,
+    saved: false,
+    restarting: false,
+    restarts: true,
+  };
+  state.checkComputer
+    .mockReset()
+    .mockResolvedValueOnce({ tools, webChecks })
+    .mockResolvedValueOnce({ tools, webChecks: { ...webChecks, saved: true, restarting: true } })
+    .mockResolvedValue({ tools, webChecks: { ...webChecks, failed: true } });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <TeamProjectSetup environmentId={primaryId} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Turn on and choose a folder")).toBeVisible();
+  using _timers = fakeTimers();
+  await click("Turn on and choose a folder");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(screen.getByRole("alert").query()?.textContent).toContain(
+    "Building could not be turned on.",
+  );
+  expect(useCommandPaletteStore.getState().open).toBe(false);
+  expect(button("Turn on and choose a folder").disabled).toBe(false);
 });
 
 it.each([

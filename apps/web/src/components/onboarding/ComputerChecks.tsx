@@ -9,6 +9,7 @@ import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { ensureLocalApi } from "../../localApi";
+import { useVisibleThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { useCanSetUpComputer } from "./ComputerSetupHost";
 import { computerSetup } from "./computerSetupApi";
@@ -24,7 +25,8 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
   const [installer, setInstaller] = useState<ComputerSetupResponse["installer"]>();
   const active = useRef<AbortController | null>(null);
   const checks = info?.webChecks;
-  const restarting = !!checks && checks.saved !== checks.enabled;
+  const restarting = !!checks && (checks.restarting ?? checks.saved !== checks.enabled);
+  const automatic = checks?.restarts === true;
   const run = async (command: ComputerSetupCommand) => {
     if (active.current) return;
     const controller = new AbortController();
@@ -77,13 +79,24 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
     };
   }, [environmentId, projectId]);
   const recheck = useEffectEvent(check);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the saved setting across a manual restart at the Board readiness cadence.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the saved setting across a restart: closely when the server does it itself, else at the Board readiness cadence.
   useEffect(() => {
     if (!restarting) return;
-    const timer = window.setInterval(() => void recheck(), 10_000);
+    const timer = window.setInterval(() => void recheck(), automatic ? 1000 : 10_000);
     return () => window.clearInterval(timer);
-  }, [restarting]);
-  return { restarting, projectId, info, check, run, busy, error, installer, canSetUp };
+  }, [restarting, automatic]);
+  return {
+    environmentId,
+    restarting,
+    projectId,
+    info,
+    check,
+    run,
+    busy,
+    error,
+    installer,
+    canSetUp,
+  };
 }
 type Check = ReturnType<typeof useComputerCheck>;
 
@@ -183,12 +196,18 @@ export function WebToolProblem({ tool }: { tool: string }) {
 function WebChecksSwitch({
   state,
   checks,
+  onTurnOn,
 }: {
   state: Check;
+  onTurnOn: (() => void) | undefined;
   checks: NonNullable<ComputerSetupResponse["webChecks"]>;
 }) {
   const gt = useGT();
   const [delayed, setDelayed] = useState(false);
+  const working = useVisibleThreadShells().filter(
+    (thread) => thread.environmentId === state.environmentId && thread.source.activeRunId !== null,
+  ).length;
+  const project = state.projectId ? { projectId: state.projectId } : {};
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Offer troubleshooting if the server stays offline.
   useEffect(() => {
     if (!state.restarting) return;
@@ -206,7 +225,9 @@ function WebChecksSwitch({
             ? gt`Restart requested. The service will reconnect automatically.`
             : checks.desktop
               ? gt`Saved. Quit and reopen the desktop app to apply the change.`
-              : gt`Saved. Stop the server and start it again the way you did before. Leave this page open.`}
+              : checks.restarts
+                ? gt`Saved. The server is restarting by itself. Leave this page open.`
+                : gt`Saved. Stop the server and start it again the way you did before. Leave this page open.`}
         </p>
         <p role="status">{gt`Waiting for the server to come back`}</p>
         {delayed && (
@@ -216,6 +237,13 @@ function WebChecksSwitch({
     );
   return (
     <div className="space-y-2">
+      {checks.failed && (
+        <p role="alert" className="text-sm text-destructive">
+          {checks.building
+            ? gt`The server could not start with the change, so it kept the old setting. The reason is in its terminal.`
+            : gt`Building could not be turned on. The reason is in the server’s terminal.`}
+        </p>
+      )}
       {!checks.enabled && <p className="font-medium">{gt`1. Set up web builds`}</p>}
       <p className="text-sm text-muted-foreground">
         {checks.enabled
@@ -224,37 +252,76 @@ function WebChecksSwitch({
             ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
             : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
       </p>
-
+      {!checks.building && (
+        <p className="text-sm text-muted-foreground">
+          <strong className="font-medium text-foreground">
+            {gt`This also changes ordinary chats on this server.`}
+          </strong>{" "}
+          {gt`Agents will work only with Codex or Claude, will not read your own instructions such as AGENTS.md or CLAUDE.md, and cannot push to Git.`}{" "}
+          {checks.desktop ? null : gt`You can turn it off again in Computer setup.`}
+        </p>
+      )}
       <p className="text-xs">
         {checks.managed
           ? gt`The service will restart now. Running agent turns will stop.`
           : checks.desktop
             ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
-            : gt`You’ll need to restart the server. Running agent turns will stop.`}
+            : checks.restarts
+              ? gt`The server will restart now. Running agent turns will stop.`
+              : gt`You’ll need to restart the server. Running agent turns will stop.`}
+        {working > 0 && (
+          <strong className="block font-medium">
+            {working === 1
+              ? gt`1 chat is working now. It will be interrupted.`
+              : gt`${{ count: working }} chats are working now. They will be interrupted.`}
+          </strong>
+        )}
       </p>
       <Button
         size="compact"
         variant={checks.enabled ? "outline" : "default"}
         disabled={!!state.busy}
-        onClick={() =>
-          void state.run({
-            action: "web-checks",
-            enabled: !checks.enabled,
-            ...(state.projectId ? { projectId: state.projectId } : {}),
-          })
-        }
+        onClick={() => {
+          if (!checks.enabled) onTurnOn?.();
+          void state.run({ action: "web-checks", enabled: !checks.enabled, ...project });
+        }}
       >
         {checks.enabled
           ? gt`Turn off web checks`
           : checks.building
             ? gt`Turn on web checks`
-            : gt`Turn on building and web checks`}
+            : onTurnOn && checks.restarts
+              ? gt`Turn on and choose a folder`
+              : gt`Turn on building and web checks`}
       </Button>
+      {checks.canTurnOff && (
+        <div className="space-y-2 border-t pt-2">
+          <p className="text-sm text-muted-foreground">
+            {gt`Turning off building stops all Factory work on this server and returns ordinary chats to your own settings.`}
+          </p>
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!!state.busy}
+            onClick={() => void state.run({ action: "building-off", ...project })}
+          >
+            {gt`Turn off building`}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
-export function ToolCheck({ state, claiming = false }: { state: Check; claiming?: boolean }) {
+export function ToolCheck({
+  state,
+  claiming = false,
+  onTurnOn,
+}: {
+  state: Check;
+  claiming?: boolean;
+  onTurnOn?: () => void;
+}) {
   const gt = useGT();
   const { info, installer, busy, run, error } = state;
   const git = info?.tools?.git;
@@ -306,7 +373,12 @@ export function ToolCheck({ state, claiming = false }: { state: Check; claiming?
       {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
       {info?.webChecks ? (
-        <WebChecksSwitch key={String(state.restarting)} state={state} checks={info.webChecks} />
+        <WebChecksSwitch
+          key={String(state.restarting)}
+          state={state}
+          checks={info.webChecks}
+          onTurnOn={onTurnOn}
+        />
       ) : info?.webChecksOptIn && !info.webChecksCommand ? (
         claiming ? null : (
           <p className="text-xs">{gt`Ask the server administrator to turn on web checks in Computer setup.`}</p>

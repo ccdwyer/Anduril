@@ -141,7 +141,14 @@ function serve(
       await closed;
       deadline.removeEventListener("abort", terminate);
     };
-    return { pairing, stop };
+    /** Resolves when the server prints a new link, as it does after restarting by itself. */
+    const again = () =>
+      new Promise<void>((resolve) =>
+        lines.on("line", (line) => {
+          if (line.startsWith("Pairing URL: ")) resolve();
+        }),
+      );
+    return { pairing, stop, again };
   };
 }
 
@@ -238,18 +245,11 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await reused.goto(pairing);
           await reused.getByText(/ask the owner for a new link/).waitFor();
           await reused.close();
-          enter("Turn on building and web checks without changing the launch command");
-          await text("Turn on building and web checks").click();
-          await page.getByText(/Stop the server and start it again/).waitFor();
+          enter("Turn on building while the server restarts by itself");
+          await text("Turn on and choose a folder").click();
           await text("Waiting for the server to come back").waitFor();
-          await running.stop();
-          running = start();
-          await running.pairing;
-          enter("Resume setup without refreshing the page");
-          await text("Turn off web checks").waitFor();
-          enter("Choose the Shop folder");
-          await text("Choose folder").click();
-          await text("Shop").click();
+          enter("Choose the Shop folder without refreshing the page");
+          await text("Shop").click({ timeout: 90_000 });
           await text("Use folder").click();
           await text("Continue to ownership").waitFor();
           NodeAssert.equal(await text("Install browser").count(), 0);
@@ -397,6 +397,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           NodeAssert.equal(git("rev-parse", "main^{tree}"), git("rev-parse", base + "^{tree}"));
           git("diff", "--exit-code", "HEAD");
           enter("Turn off web checks and keep the owner and project settings");
+          const restarted = running.again();
           const disabled = await changeChecks(page);
           NodeAssert.equal(disabled.status(), 200);
           NodeAssert.deepEqual((await disabled.json()).webChecks, {
@@ -404,10 +405,11 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
             saved: false,
             building: true,
             managed: false,
+            restarting: true,
+            restarts: true,
+            canTurnOff: true,
           });
-          await running.stop();
-          running = start();
-          await running.pairing;
+          await restarted;
           await page.goto(board.href);
           const setup = page.locator("summary").filter({ hasText: "Project setup" });
           await setup.waitFor();
@@ -439,6 +441,8 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
             "Checking the browser…",
             "Ask a project owner for an invitation",
             "New thread",
+            "Turn on and choose a folder",
+            "Waiting for the server to come back",
             "Turn on the browser check",
             "Publish recommended workflow",
             "Model to price",
@@ -473,6 +477,53 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await running.stop();
         }
       } finally {
+        await browser.close();
+      }
+    },
+  );
+
+  NodeTest.test(
+    "a server that cannot start with building on goes back and can be asked again",
+    { skip: HostProcess.Platform.defaultValue() === "win32", timeout: 200_000 },
+    async (t) => {
+      const fixture = shop(t);
+      const { home, env } = fixture;
+      const preload = NodePath.join(home, "fail-once.mjs");
+      // The first restart finds its address in use. The port search uses a plain net server.
+      NodeFS.writeFileSync(
+        preload,
+        `import fs from "node:fs";
+      import http from "node:http";
+      const failed = process.env.HOME + "/failed";
+      if (process.env.ANDURIL_RESTART && !fs.existsSync(failed)) {
+        fs.writeFileSync(failed, "");
+        http.Server.prototype.listen = function () {
+          setImmediate(() => this.emit("error", Object.assign(new Error("in use"), { code: "EADDRINUSE" })));
+          return this;
+        };
+      }`,
+      );
+      const running = serve(t, fixture, await freePort(), ["--import", preload])();
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({ locale: "en-US" });
+        page.setDefaultTimeout(90_000);
+        await page.goto(await running.pairing);
+        const turnOn = page.getByText("Turn on and choose a folder", { exact: true });
+        await turnOn.click();
+        await page.getByText(/^Building could not be turned on\./).waitFor();
+        NodeAssert.equal(NodeFS.readdirSync(env.HOME).includes("failed"), true);
+        await turnOn.click();
+        await page.getByText("Shop", { exact: true }).first().waitFor();
+      } catch (error) {
+        // Playwright call logs can hold the pairing URL.
+        NodeAssert.fail(
+          error instanceof Error && error.name === "TimeoutError"
+            ? "timed out"
+            : "unexpected result",
+        );
+      } finally {
+        await running.stop();
         await browser.close();
       }
     },
@@ -523,8 +574,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
         { mode: 0o755 },
       );
       const port = await freePort();
-      const start = serve(t, fixture, port);
-      let running = start();
+      const running = serve(t, fixture, port)();
       let worker: NodeChildProcess.ChildProcess | undefined;
       t.after(() => worker?.kill("SIGKILL"));
       const browser = await chromium.launch();
@@ -546,14 +596,9 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
         const text = (value: string) => page.getByText(value, { exact: true }).first();
         enter("Pair and turn on building");
         await page.goto(await running.pairing);
-        await text("Turn on building and web checks").click();
-        await text("Waiting for the server to come back").waitFor();
-        await running.stop();
-        running = start();
-        await running.pairing;
+        await text("Turn on and choose a folder").click();
         enter("Choose the folder and become the first owner");
-        await text("Choose folder").click();
-        await text("Shop").click();
+        await text("Shop").click({ timeout: 90_000 });
         await text("Use folder").click();
         await text("Continue to ownership").click();
         await text("Become the first owner of this project").click();

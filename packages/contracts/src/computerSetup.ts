@@ -51,6 +51,10 @@ export const ComputerSetupCommand = Schema.Union([
     enabled: Schema.Boolean,
     projectId: Schema.optionalKey(ProjectId),
   }),
+  Schema.Struct({
+    action: Schema.Literal("building-off"),
+    projectId: Schema.optionalKey(ProjectId),
+  }),
   Schema.Struct({ action: Schema.Literal("install-browser"), projectId: ProjectId }),
   Schema.Struct({
     action: Schema.Literal("prepare"),
@@ -71,6 +75,10 @@ export const ComputerSetupResponse = Schema.Struct({
       enabled: Schema.Boolean,
       building: Schema.Boolean,
       saved: Schema.Boolean,
+      restarting: Schema.optionalKey(Schema.Boolean),
+      restarts: Schema.optionalKey(Schema.Boolean),
+      canTurnOff: Schema.optionalKey(Schema.Boolean),
+      failed: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   webChecksOptIn: Schema.optionalKey(Schema.Boolean),
