@@ -108,7 +108,7 @@ function workflowColumns(tickets: Ticket[], unassigned: string, idle: string) {
 
 export interface OperationsBoardProps {
   linked?: boolean;
-  renderNotices?: (empty: boolean, quiet: boolean) => ReactNode;
+  notices?: ReactNode;
   environmentId: EnvironmentId;
   projectId: ProjectId;
   actorId?: SteeringAuthorId | undefined;
@@ -798,7 +798,7 @@ function ProjectBoard({
   startRequestId,
   projectNames,
   linked,
-  renderNotices,
+  notices,
   onInspect,
   onOpenChat,
 }: OperationsBoardProps) {
@@ -845,7 +845,6 @@ function ProjectBoard({
     query.data && !query.error ? projectTickets(query.data, inbox ? undefined : projectId) : [];
   const [toolsOpen, setToolsOpen] = useLocalStorage("factory.board.tools", false, Schema.Boolean);
   const toolsId = useId();
-  const [toggleFocused, setToggleFocused] = useState(false);
   const empty = query.isSuccess && !inbox && tickets.length === 0;
   const quiet =
     empty && !linked && !selected && !focus && !search && !source && !severity && mode === "board";
@@ -940,7 +939,7 @@ function ProjectBoard({
   const columns =
     mode === "steps"
       ? workflowColumns(visible, gt`Awaiting assignment`, gt`No current step`)
-      : focus
+      : focus || !toolsOpen
         ? populated
         : lanes.filter(({ key, rows }) => key !== "unknown" || rows.length > 0);
   const renderTicket = (ticket: Ticket) => {
@@ -1034,25 +1033,8 @@ function ProjectBoard({
       aria-label={gt`Project operations`}
       className={`flex min-h-0 min-w-0 flex-col gap-3 text-sm ${collapsed ? "" : "h-full flex-1"}`}
     >
-      {(quiet || toggleFocused) && (
-        <Button
-          className="-ms-2 self-start"
-          variant="ghost"
-          size="xs"
-          aria-expanded={!collapsed}
-          aria-controls={toolsId}
-          aria-disabled={!quiet}
-          onFocus={() => setToggleFocused(true)}
-          onBlur={() => setToggleFocused(false)}
-          onClick={() => {
-            if (quiet) setToolsOpen(!toolsOpen);
-          }}
-        >
-          {gt`Board tools`} <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-        </Button>
-      )}
       <FactoryControlStatus environmentId={environmentId} hideOpen={collapsed} />
-      <div id={toolsId} hidden={collapsed} className="flex flex-wrap items-center gap-2">
+      <div hidden={collapsed} className="flex flex-wrap items-center gap-2">
         {actorId && (
           <Button
             size="sm"
@@ -1105,8 +1087,33 @@ function ProjectBoard({
             onChange={(e) => setSearch(e.currentTarget.value)}
           />
         </div>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Refresh board`}
+          disabled={query.isPending}
+          onClick={query.refresh}
+        >
+          <RefreshCwIcon className={query.isPending ? "animate-spin" : ""} />
+        </Button>
+      </div>
+      <Button
+        className="-ms-2 self-start"
+        variant="ghost"
+        size="xs"
+        aria-expanded={toolsOpen}
+        aria-controls={toolsId}
+        onClick={() => setToolsOpen(!toolsOpen)}
+      >
+        {gt`Board tools`} <span aria-hidden="true">{toolsOpen ? "▾" : "▸"}</span>
+        {!toolsOpen && (source || severity) && (
+          <span>{[source, severity].filter(Boolean).join(" · ")}</span>
+        )}
+      </Button>
+      <div id={toolsId} hidden={!toolsOpen} className="flex flex-wrap items-center gap-2">
         <select
-          className={`${selectClass} ${folded}`}
+          className={selectClass}
           aria-label={gt`Filter by source`}
           value={source}
           onChange={(e) => setSource(e.target.value)}
@@ -1119,7 +1126,7 @@ function ProjectBoard({
           ))}
         </select>
         <select
-          className={`${selectClass} ${folded}`}
+          className={selectClass}
           aria-label={gt`Filter by severity`}
           value={severity}
           onChange={(e) => setSeverity(e.target.value)}
@@ -1174,16 +1181,6 @@ function ProjectBoard({
             <span className="max-sm:sr-only">{gt`Console`}</span>
           </Button>
         </div>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={gt`Refresh board`}
-          disabled={query.isPending}
-          onClick={query.refresh}
-        >
-          <RefreshCwIcon className={query.isPending ? "animate-spin" : ""} />
-        </Button>
       </div>
       {!query.error && query.data?.queueUnavailable ? (
         <QueueWarning problem={query.data.queueUnavailable} />
@@ -1413,7 +1410,7 @@ function ProjectBoard({
   );
   return (
     <>
-      {renderNotices?.(empty, quiet)}
+      {notices}
       {board}
     </>
   );

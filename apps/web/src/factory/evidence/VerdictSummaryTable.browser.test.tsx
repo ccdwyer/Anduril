@@ -101,7 +101,8 @@ describe("VerdictSummaryTable (B2-3)", () => {
         verdict: "pass",
         executed: true,
         expectedSummary: "Heading displays Dashboard",
-        observedSummary: "Found <h1>Dashboard</h1>",
+        observedSummary:
+          '"Dashboard" was shown. Verified at http://127.0.0.1:1234/ (visible text, HTTP 200, 0 console/network/layout errors, title="Shop"). Not covered: words inside images.',
         blockedCause: null,
         waiver: null,
         artifactIds: [ArtifactId.make("art:1")],
@@ -122,7 +123,8 @@ describe("VerdictSummaryTable (B2-3)", () => {
         verdict: "fail",
         executed: true,
         expectedSummary: "Rejects malformed email",
-        observedSummary: "Form submitted invalid email",
+        observedSummary:
+          "Observed failure at http://127.0.0.1:1234/: Form submitted invalid email. Build: sandbox-exec, network off.",
         blockedCause: null,
         waiver: null,
         artifactIds: [ArtifactId.make("art:2")],
@@ -218,6 +220,12 @@ describe("VerdictSummaryTable (B2-3)", () => {
       />,
     );
 
+    const passed = screen.getByTestId("verdict-row-c:pass");
+    await expect.element(passed.getByText('"Dashboard" was shown.', { exact: true })).toBeVisible();
+    const diagnostic = passed.getByText(/Verified at http/);
+    await expect.element(diagnostic).not.toBeVisible();
+    await userEvent.click(passed.getByText("Technical details"));
+    await expect.element(diagnostic).toBeVisible();
     const bannerText = screen.getByTestId("verdict-acceptance-banner").element().textContent;
     expect(bannerText).toContain("Run not accepted");
 
@@ -256,7 +264,11 @@ describe("VerdictSummaryTable (B2-3)", () => {
     );
     expect(text.indexOf("Ask for a fix")).toBeLessThan(text.indexOf("Grant exception waiver"));
     await userEvent.click(failed.getByRole("button", { name: "Ask for a fix" }));
-    expect(onAskForFix).toHaveBeenCalledWith("Form submitted invalid email");
+    expect(onAskForFix).toHaveBeenCalledWith(verdicts[1]!.observedSummary);
+    await expect
+      .element(failed.getByText("Form submitted invalid email.", { exact: true }))
+      .toBeVisible();
+    await expect.element(failed.getByText(/sandbox-exec/)).not.toBeVisible();
     onGrantException.mockRejectedValueOnce(new Error("private diagnostics"));
     // Exercise revision-bound exception waiver submission on the failed criterion.
     await userEvent.click(screen.getByTestId("grant-exception-button-c:fail"));
@@ -336,7 +348,8 @@ describe("VerdictSummaryTable (B2-3)", () => {
             verdict: "pass",
             executed: true,
             expectedSummary: "Page renders",
-            observedSummary: "Rendered cleanly",
+            observedSummary:
+              "Rendered cleanly. Verified at https://example.test/ using a new check.",
             blockedCause: null,
             waiver: null,
             artifactIds: [ArtifactId.make("art:ok")],
@@ -351,6 +364,13 @@ describe("VerdictSummaryTable (B2-3)", () => {
       />,
     );
 
+    await expect
+      .element(
+        screen.getByText("Rendered cleanly. Verified at https://example.test/ using a new check.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
       "Run accepted",
     );
