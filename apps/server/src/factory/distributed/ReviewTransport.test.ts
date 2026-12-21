@@ -605,6 +605,31 @@ it.live(
         },
       });
       assert.isNull(yield* Jobs.claim(back));
+
+      // Removing the chosen computer says to choose again, also when read back after a restart.
+      yield* sql`INSERT INTO factory_builder_choices VALUES('demo','worker','Workshop',${pin})`;
+      const pending = yield* Deferred.make<readonly [string, string]>();
+      const removed = yield* transport
+        .dispatchTurn({
+          ...build,
+          dispatchId: "removed",
+          preparationKey: {},
+          onAccepted: (thread, turn) =>
+            Deferred.succeed(pending, [thread, turn] as const).pipe(Effect.asVoid),
+        })
+        .pipe(trusted, Effect.forkChild);
+      const [thread, turn] = yield* Deferred.await(pending).pipe(Effect.timeout("3 seconds"));
+      yield* sql`UPDATE factory_fleet_workers SET status='revoked'`;
+      yield* Jobs.endForRemovedWorker(route.workerId);
+      const advice =
+        "Remote build did not start: its worker Workshop was removed. Choose where builds run in Connections → Workers, then start again. Nothing was charged.";
+      assert.equal((yield* Fiber.join(removed)).errorMessage, advice);
+      const restarted = yield* routeReviews(local, sql, sql).pipe(trusted);
+      assert.equal(
+        (yield* restarted.readAcceptedTurn!(route.projectId, thread, turn).pipe(trusted))
+          ?.errorMessage,
+        advice,
+      );
     }).pipe(Effect.scoped, Effect.provide(db)),
 );
 

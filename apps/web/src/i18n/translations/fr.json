@@ -23464,6 +23464,8 @@
   "c08417b1c9741e80": "L’ordinateur reçoit les fichiers du projet. Connectez-vous une fois à Codex sur cet ordinateur.",
   "3344e3f27ad04784": "Confirmez le dépôt sur le tableau. Dans Tableau → Configuration du projet → Modèle par défaut, choisissez ensuite un modèle Codex avec l’effort par défaut.",
   "64ac3bd203d46f97": "Où lancer les builds ?",
+  "2488bbfb84657b41": "Seul un propriétaire de ce projet peut envoyer ses fichiers à un autre ordinateur. Demandez à l’un d’eux de vous ajouter.",
+  "a185ad33d55adaeb": "Demandez au propriétaire du serveur de faire ce choix.",
   "696fd68faa5169e0": "L’administrateur du serveur a imposé l’emplacement des builds.",
   "aeb1b0ab160ae519": "Modifier ce choix arrête les builds qu’aucun ordinateur n’a encore pris en charge. Rien n’est facturé et un propriétaire du projet peut les relancer. Les builds déjà pris en charge restent où ils sont.",
   "a33c74ab851a7dcd": [

@@ -23378,6 +23378,8 @@
   "c08417b1c9741e80": "El equipo recibe los archivos del proyecto. Inicia sesión en Codex una vez en ese equipo.",
   "3344e3f27ad04784": "Confirma el repositorio en el tablero. Luego elige un modelo de Codex con el esfuerzo predeterminado en Tablero → Configuración del proyecto → Modelo predeterminado.",
   "64ac3bd203d46f97": "¿Dónde quieres compilar?",
+  "2488bbfb84657b41": "Solo un propietario de este proyecto puede enviar sus archivos a otro equipo. Pide a uno que te añada.",
+  "a185ad33d55adaeb": "Pide al propietario del servidor que elija esto.",
   "696fd68faa5169e0": "El administrador del servidor ha fijado dónde se compila.",
   "aeb1b0ab160ae519": "Al cambiar esto se detienen las compilaciones que ningún equipo ha recogido todavía. No se cobra nada y un propietario del proyecto puede volver a iniciarlas. Las que ya se han recogido se quedan donde están.",
   "a33c74ab851a7dcd": [

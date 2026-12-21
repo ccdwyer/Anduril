@@ -34,6 +34,7 @@ import {
   type ProjectPrincipal,
   type SteeringAuthorId,
   TrimmedNonEmptyString,
+  canChooseBuilder,
 } from "@t3tools/contracts";
 import { builderOptions, chooseBuilder } from "../../distributed/BuilderChoice.ts";
 import { getWorkerRegistryAdmin } from "./WorkerRegistry.ts";
@@ -357,7 +358,7 @@ const make = Effect.gen(function* () {
       const binding = yield* resolveServerProjectWorkspaceBinding(input.projectId, sql).pipe(
         Effect.orElseSucceed(() => null),
       );
-      const builder = !callerPrincipal?.globalOperator
+      const builder = !(callerPrincipal && canChooseBuilder(callerPrincipal, input.projectId))
         ? undefined
         : yield* builderOptions(
             sql.value,
@@ -849,6 +850,25 @@ const make = Effect.gen(function* () {
     return principal.value.actorId;
   });
 
+  const requireBuilderChooser = Effect.fn("FleetRegistryRpc.requireBuilderChooser")(function* (
+    session: C1RpcSession,
+    projectId: ProjectId,
+  ) {
+    yield* requireNonMcpSession(session);
+    const refused = (message: string) =>
+      Effect.fail(new FactoryFleetError({ reason: "not_permitted", message }));
+    const projectRoles = yield* resolveProjectRoles();
+    const principal = Option.isNone(projectRoles)
+      ? Option.none<ProjectPrincipal>()
+      : yield* projectRoles.value.resolveActor(session).pipe(policyFailure);
+    if (Option.isNone(principal) || !principal.value.globalOperator)
+      return yield* refused("Ask the server owner to choose this.");
+    if (!canChooseBuilder(principal.value, projectId))
+      return yield* refused(
+        "Only an owner of this project can send its files to another computer. Ask one to add you.",
+      );
+  });
+
   // Runs inside the change's transaction, so a route change that cannot be recorded is not made.
   const auditRoute = Effect.fn("FleetRegistryRpc.auditRoute")(function* (
     actorId: SteeringAuthorId,
@@ -938,7 +958,7 @@ const make = Effect.gen(function* () {
   const setBuilder: FleetRegistryRpc["Service"]["setBuilder"] = Effect.fn(
     "FleetRegistryRpc.setBuilder",
   )(function* (input, session) {
-    yield* requireServerOwner(session);
+    yield* requireBuilderChooser(session, input.projectId);
     const sql = yield* resolveSql();
     if (Option.isNone(sql))
       return yield* new FactoryFleetError({

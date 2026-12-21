@@ -159,6 +159,19 @@ it.effect(
           "not_permitted",
         );
       }
+      // Sending a project's files to another computer also takes an owner of that project.
+      const refusal = (caller: C1RpcSession) =>
+        Effect.map(
+          Effect.flip(rpc.setBuilder({ projectId, workerId: null }, caller)),
+          (e) => e.message,
+        );
+      assert.equal(yield* refusal(owner), "Ask the server owner to choose this.");
+      assert.equal(
+        yield* refusal(admin),
+        "Only an owner of this project can send its files to another computer. Ask one to add you.",
+      );
+      assert.isUndefined((yield* rpc.listWorkers({ projectId }, admin)).builder);
+      yield* roles.setRole({ projectId, actorId: SteeringAuthorId.make("admin"), role: "owner" });
       assert.deepStrictEqual((yield* rpc.listWorkers({ projectId }, admin)).builder, {
         choices: [],
         fixed: false,
@@ -660,6 +673,7 @@ esac
           displayName: "Owner",
           globalOperator: true,
         });
+        yield* roles.setRole({ projectId, actorId: SteeringAuthorId.make(subject), role: "owner" });
         const rpc = yield* FleetRegistryRpc.FleetRegistryRpc;
         const options = rpc.listWorkers({ projectId }, admin).pipe(Effect.map((r) => r.builder));
         const first = yield* options;

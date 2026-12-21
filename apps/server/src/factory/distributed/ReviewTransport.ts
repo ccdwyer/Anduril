@@ -19,7 +19,7 @@ import * as Jobs from "./JobStore.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec, ReviewInput, type JobView } from "./Protocol.ts";
 
-import { BUILDER_CHANGED } from "./BuilderChoice.ts";
+import { BUILDER_CHANGED, chosenWorker } from "./BuilderChoice.ts";
 import { ReviewRoute } from "./AgentRoutes.ts";
 export type { ReviewRoute } from "./AgentRoutes.ts";
 
@@ -78,7 +78,12 @@ const revisionOf = (cwd: string) =>
   });
 
 // Names the one worker a pinned turn could run on and what the owner changes.
-const notStarted = (stateSql: SqlClient.SqlClient, view: JobView, workerId: string) =>
+const notStarted = (
+  stateSql: SqlClient.SqlClient,
+  view: JobView,
+  workerId: string,
+  chosenInApp: boolean,
+) =>
   stateSql<{ readonly host_name: string; readonly status: string }>`
     SELECT host_name, status FROM factory_fleet_workers WHERE worker_id=${workerId}`.pipe(
     Effect.map(([worker]) => {
@@ -87,7 +92,9 @@ const notStarted = (stateSql: SqlClient.SqlClient, view: JobView, workerId: stri
         worker?.status === "draining"
           ? "is paused. Resume it in Connections → Workers, then start again."
           : worker === undefined || worker.status === "revoked"
-            ? `was removed. Add a worker for this project and set ${APP_ENV_PREFIX}FACTORY_REMOTE_${builder ? "BUILDERS" : "REVIEWS"} to it on the server, then start again.`
+            ? builder && chosenInApp
+              ? "was removed. Choose where builds run in Connections → Workers, then start again."
+              : `was removed. Add a worker for this project and set ${APP_ENV_PREFIX}FACTORY_REMOTE_${builder ? "BUILDERS" : "REVIEWS"} to it on the server, then start again.`
             : "did not take it in time. Check that the worker is running, then start again.";
       return `Remote ${builder ? "build" : "review"} did not start: its worker ${worker?.host_name ?? workerId} ${why} Nothing was charged.`;
     }),
@@ -116,7 +123,11 @@ const removedWorker = (stateSql: SqlClient.SqlClient, view: JobView, workerId: s
 
 const observed = Effect.fn("ReviewTransport.observed")(function* (
   view: JobView,
-  pinned?: { readonly stateSql: SqlClient.SqlClient; readonly workerId: string | undefined },
+  pinned?: {
+    readonly stateSql: SqlClient.SqlClient;
+    readonly workerId: string | undefined;
+    readonly chosenInApp: boolean;
+  },
 ): Effect.fn.Return<AgentTurnDispatchResult | null, AgentTurnTransportError, SqlClient.SqlClient> {
   const identity = { ...ids(view.job.jobId), completedAtMs: view.updatedAtMs };
   if (view.state === "queued" || view.state === "running") return null;
@@ -130,7 +141,7 @@ const observed = Effect.fn("ReviewTransport.observed")(function* (
           ? yield* stoppedReason(pinned.stateSql, view)
           : undefined) ??
         (pinned?.workerId
-          ? yield* notStarted(pinned.stateSql, view, pinned.workerId)
+          ? yield* notStarted(pinned.stateSql, view, pinned.workerId, pinned.chosenInApp)
           : undefined) ??
         "Remote turn cancelled before pickup.",
       usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cancelledBeforePickup: true },
@@ -179,13 +190,19 @@ export function makeReviewTransport(
 ): Transport {
   const db = Effect.provideService(SqlClient.SqlClient, sql);
   // A job's input is cleared once it ends, so its worker comes from the current route.
-  const pinned = (view: JobView) =>
-    stateSql && {
-      stateSql,
-      workerId: (view.job.actionId === "build.codex" ? builders : routes).find(
-        (route) => route.projectId === view.job.projectId,
-      )?.workerId,
-    };
+  const chosenInApp = resolveBuilder !== undefined;
+  const pinned = Effect.fn("ReviewTransport.pinned")(function* (view: JobView) {
+    if (!stateSql) return undefined;
+    const builder = view.job.actionId === "build.codex";
+    const workerId =
+      builder && chosenInApp
+        ? yield* chosenWorker(stateSql, view.job.projectId, view.job.contentSha256).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
+        : (builder ? builders : routes).find((route) => route.projectId === view.job.projectId)
+            ?.workerId;
+    return { stateSql, workerId, chosenInApp };
+  });
   const lookup = Effect.fn("ReviewTransport.lookup")(
     function* (jobId: string) {
       const [row] = yield* sql`SELECT 1 FROM factory_distributed_jobs WHERE job_id=${jobId}`;
@@ -340,7 +357,7 @@ export function makeReviewTransport(
               view.job.runId !== expected.correlationId))
         )
           return yield* unavailable();
-        return yield* observed(view, pinned(view)).pipe(db);
+        return yield* observed(view, yield* pinned(view)).pipe(db);
       },
     ),
     ...(local.stopAcceptedTurn ? { stopAcceptedTurn: local.stopAcceptedTurn } : {}),
@@ -395,7 +412,7 @@ export function makeReviewTransport(
       while (true) {
         const outcome = yield* observed(
           view,
-          stateSql && { stateSql, workerId: input.workerId },
+          stateSql && { stateSql, workerId: input.workerId, chosenInApp },
         ).pipe(db);
         if (outcome) return outcome;
         yield* Effect.sleep(500);
