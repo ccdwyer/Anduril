@@ -14802,17 +14802,17 @@
     ["check"],
     "» empieza cuando quede libre un equipo que pueda ejecutarla."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "La comprobación «",
     ["check"],
     "» no pudo ejecutarse en ",
     ["computer"],
-    ", así que tu código aún no se ha comprobado."
+    ", así que aún no ha comprobado tu código."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "La comprobación «",
     ["check"],
-    "» no pudo ejecutarse, así que tu código aún no se ha comprobado."
+    "» no pudo ejecutarse, así que aún no ha comprobado tu código."
   ],
   "38b471b9d3539140": "Ese fue el último intento, así que la compilación termina.",
   "431355f5fc2c85a0": "Un propietario del proyecto puede solucionarlo y volver a ejecutar la comprobación.",
@@ -14864,11 +14864,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Esperando envío",
   "4b01ea58ff8e0431": "Aplazado hasta que alguien lo reanude.",
   "af5b5ebf88ac87e3": ["Aplazado hasta ", ["time"], ". Entonces se iniciará solo."],
   "5f7c4c2352f9b670": "Compilación apartada",
-  "a8f758902a174e85": "Esperando en el control de aprobación",
   "e121151a772965f8": "Reemplazado por una ejecución posterior",
   "2faec29ad09e6a3e": "Compilación verificada",
   "fea36988a8a851a5": "Pull request abierta",
@@ -14882,7 +14880,7 @@
   "3ce55987c48d072a": "Aprobado · aún no se ha añadido a tu proyecto",
   "c3f1af1fc7c04c01": "Aprobado · aún no se ha fusionado en GitHub",
   "b18e3e588eda37c4": "Aprobada",
-  "f5da396e26d1216b": "Flujo de trabajo completado",
+  "76bb5f63b60dc7d5": "Terminado",
   "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
   "fa893ecb5e400c12": [
     "«",
@@ -14909,6 +14907,7 @@
   "fad06dc39bd4844c": "La reversión requiere atención",
   "0e7cdc18a4ce6591": "Pide a un operador que verifique la rama de destino y el resultado de la reversión antes de volver a intentarlo.",
   "fb8c71d09b0d04b1": "El builder tiene una pregunta",
+  "26690e6582440adc": "Esperando para empezar",
   "0347f2bc84664da0": "Límite del miembro",
   "9928aa240bc43636": "Presupuesto del proyecto",
   "d941bf007666c0ed": "Límite por solicitud",
@@ -14977,12 +14976,11 @@
   "dbd1df6ba1f7b7fa": "Compilando",
   "68502bac879512df": "Verificando la compilación",
   "e9c26e96842600df": "Revisando la especificación",
-  "f1ae2de1e76193fe": "Flujo de trabajo en ejecución",
+  "8d1b980fb4314aeb": "En ello",
   "78ce700222a80783": "Verificación en cola",
   "bd7e6dbacf4ad276": "Comprobando la compilación",
   "ceb3f4b4aa94aff9": "Repositorio y rama base",
   "f1cf76747ec54fcd": "Actividad en pausa",
-  "669cf578ca294636": "Iniciando flujo de trabajo",
   "f4e3b4237c09fc4b": "Compilación reemplazada",
   "bb9a1455e8f58215": "Flujo de trabajo fallido",
   "2e56cae9de7c5ebc": "Presupuesto alcanzado",

@@ -1,4 +1,4 @@
-import { remoteProofText } from "@t3tools/shared/factoryInbox";
+import { earlierChecksPassedText, remoteProofText } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
@@ -28,6 +28,8 @@ export interface GrantExceptionDraft {
 export interface VerdictSummaryTableProps {
   readonly progress?: RequestProgress;
   readonly earlierSettings?: boolean;
+  /** A later check of this run still has to run, so the run is not accepted yet. */
+  readonly waitsForCheck?: boolean | undefined;
   readonly operation?: FactoryWorkItemOperation | undefined;
   readonly criteria: ReadonlyArray<CriterionSpec>;
   readonly verdicts: ReadonlyArray<VerdictRecord>;
@@ -210,7 +212,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         <div
           data-testid="verdict-acceptance-banner"
           className={`rounded-md border px-3 py-2 ${
-            props.earlierSettings
+            props.earlierSettings || (props.waitsForCheck && acceptance.accepted)
               ? "border-border bg-muted text-muted-foreground"
               : acceptance.accepted
                 ? "border-success/35 bg-success/10 text-success"
@@ -232,7 +234,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                           other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
                         },
                       )}`
-                    : gt`Run accepted`}
+                    : props.waitsForCheck
+                      ? earlierChecksPassedText(gt)
+                      : gt`Run accepted`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">

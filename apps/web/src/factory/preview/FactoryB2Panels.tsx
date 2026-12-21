@@ -178,6 +178,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const progress = props.progress ?? null;
   const wrongRun =
     !!props.expectedRunId && matchesRequest && props.expectedRunId !== correlation.interpretedRunId;
+  const waitsForCheck = !wrongRun && props.waitsForCheck;
   const readOnly =
     progress === "stopped" ||
     (!wrongRun &&
@@ -1123,6 +1124,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               shownReport.verdicts.length < shownReport.criteria.length)))) ? (
         <VerdictSummaryTable
           earlierSettings={earlierSettings && !approved}
+          waitsForCheck={waitsForCheck}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
@@ -1233,6 +1235,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         <CandidateReview
           location={location}
           notice={wrongRun ? null : props.notice}
+          waitsForCheck={waitsForCheck}
           key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}
           projectId={projectId}

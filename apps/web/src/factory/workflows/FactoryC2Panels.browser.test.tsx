@@ -618,7 +618,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       });
       mock.responses.set("tree", tree);
       for (const [state, message] of [
-        [{ run: "completed" }, "Workflow completed"],
+        [{ run: "completed" }, "Finished"],
         [{ execution: "merged" }, "Merged"],
         [{ run: "waiting_approval", pendingApprovals: 1, approver: "role:owner" }, "role:owner"],
         [{ run: "waiting_approval", pendingApprovals: 0 }, "No decision is listed for you"],

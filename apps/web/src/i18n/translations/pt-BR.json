@@ -3673,7 +3673,7 @@
   "dbd1df6ba1f7b7fa": "Compilando",
   "68502bac879512df": "Verificando o build",
   "e9c26e96842600df": "Revisando a especificação",
-  "f1ae2de1e76193fe": "Fluxo de trabalho em execução",
+  "8d1b980fb4314aeb": "Trabalhando nisso",
   "78ce700222a80783": "Verificação na fila",
   "bd7e6dbacf4ad276": "Verificando o build",
   "2faec29ad09e6a3e": "Build verificado",
@@ -3684,7 +3684,6 @@
   "60551befe279013d": "Reversão em andamento",
   "3ce55987c48d072a": "Aprovado · ainda não adicionado ao seu projeto",
   "c3f1af1fc7c04c01": "Aprovado · ainda não mesclado no GitHub",
-  "f5da396e26d1216b": "Fluxo de trabalho concluído",
   "6255f8bf0fadaffd": "Um operador global retoma o Factory para todos os projetos deste servidor. Este trabalho então começa sozinho. Você não precisa enviar de novo.",
   "7b2e56b4290e9c21": "Cobrança no orçamento pendente",
   "8a8c422bd691ad31": "Não foi possível retomar o trabalho após a revisão",
@@ -3745,17 +3744,17 @@
     ["check"],
     "” começa quando um computador capaz de executá-la estiver livre."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "A verificação “",
     ["check"],
     "” não pôde ser executada em ",
     ["computer"],
-    ", então seu código ainda não foi verificado."
+    ", então ela ainda não verificou seu código."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "A verificação “",
     ["check"],
-    "” não pôde ser executada, então seu código ainda não foi verificado."
+    "” não pôde ser executada, então ela ainda não verificou seu código."
   ],
   "38b471b9d3539140": "Essa foi a última tentativa, então o build termina.",
   "431355f5fc2c85a0": "Um proprietário do projeto pode corrigir isso e executar a verificação novamente.",
@@ -3796,7 +3795,6 @@
   "cd2e898735821557": "Não foi possível carregar os fluxos publicados. Atualize a página para tentar novamente.",
   "4766f19033d97a41": "Atualize o quadro. Se o status continuar indisponível, peça a um operador do projeto para verificar esta solicitação no quadro.",
   "5bac37a60d216a04": "O trabalho remoto fica suspenso até que este servidor seja reiniciado. Os resultados das tarefas em andamento podem ser desconhecidos.",
-  "a8f758902a174e85": "Aguardando na etapa de aprovação",
   "b482e172faf4bd88": "Não há nenhuma decisão pendente para você. Peça a um proprietário do projeto para verificar quem pode revisar esta execução.",
   "d0dc7f36e5b880d2": "Abra “Revisar compilação” para ver por que a verificação parou e o que fazer em seguida.",
   "94dc0748f4e9bfe2": "Verificação bloqueada",
@@ -15164,10 +15162,8 @@
   "2b7df57e7ab8f7dd": "O aplicativo móvel não será verificado.",
   "da6a35b5b8b69d2e": "Entendo que o Factory não abrirá nem testará o projeto em si. Ele executa as verificações do próprio projeto. Uma pessoa deve confirmar cada resultado antes de aprovar.",
   "496183f264fe9734": "Não foi possível confirmar sua escolha. Atualize as configurações do projeto e tente novamente.",
-  "8a1b4ff65170ebf0": "Aguardando envio",
   "af5b5ebf88ac87e3": ["Adiado até ", ["time"], ". Então ele começa sozinho."],
   "4b01ea58ff8e0431": "Adiado até que alguém o retome.",
-  "669cf578ca294636": "Iniciando fluxo de trabalho",
   "421034deb2b9c06e": "Falha ao iniciar, nova tentativa pendente",
   "434454a0d31e8eab": "Falha ao iniciar",
   "59edaa5e2bd5c4ec": "Verificações remotas de fluxo de trabalho",
@@ -15341,7 +15337,7 @@
   "fe4e0f5ac42a1099": "Ver decisão pendente",
   "5b0a554718245884": "Verifique os limites do projeto e da solicitação antes de iniciar outra tentativa.",
   "00ebadb1fb3a0d8d": "Esta etapa parou. Inspecione a atividade e as evidências antes de tentar novamente pelo chat.",
-  "9649292ea1e29877": "Esta verificação não pôde ser executada, então seu código ainda não foi verificado. O quadro e o chat mostram como corrigir isso.",
+  "068afdccc3bda298": "Esta verificação não pôde ser executada, então ela ainda não verificou seu código. O quadro e o chat mostram como corrigir isso.",
   "6cd2333cf1811a0e": "As entradas das ramificações mostram o próprio progresso. A junção confirma que todas as ramificações terminaram.",
   "226b9a39db13b99c": " · Custo desconhecido",
   "3b6c6200b0393926": " (estimativa)",
@@ -25989,6 +25985,7 @@
   "b134f0b607456aad": "Atividade recente",
   "912406d43ab5e5f1": "Alta prioridade",
   "b18e3e588eda37c4": "Aprovado",
+  "76bb5f63b60dc7d5": "Terminou",
   "73817aabe8802800": "Insira uma condição. Deixar este campo vazio restaura a última expressão.",
   "b3081c5079ca60d9": "Use no máximo 4096 caracteres por expressão.",
   "f017b3cf2a9bc469": "Feche o valor entre aspas com a aspa correspondente.",
@@ -26919,6 +26916,7 @@
   "c6bada71bd146587": "Um aprovador do projeto precisa entregar este build.",
   "641abc6d6aaf8e16": "Alteração desfeita no projeto",
   "fb8c71d09b0d04b1": "O builder tem uma pergunta",
+  "26690e6582440adc": "Aguardando para começar",
   "ca40fc0b2ea325b8": "A aprovação está suspensa. Conclua a revisão pendente para continuar.",
   "48206698327a38b9": "Aguardando a aprovação desta compilação pelo proprietário do projeto.",
   "2a84586a41d145c7": "Aguardando a aprovação desta compilação por um aprovador do projeto.",
@@ -27011,6 +27009,7 @@
   "374268e5cc4865ef": "Passou nesta compilação",
   "f7440da0a9251920": "Falhou nesta compilação",
   "09daca09cffcb128": "Aprovado. Agora abra um pull request no GitHub.",
+  "80ea8602711c7e36": "O build passou nas próprias verificações. Uma verificação posterior ainda não foi executada.",
   "b4907f95d108ebbb": "O Factory só solicitará um merge com squash se a revisão do GitHub e as verificações de CI forem aprovadas.",
   "dd89eeb1de6f4f36": "Isso criará ou reutilizará um pull request e solicitará um squash merge depois que a revisão do GitHub e a CI forem aprovadas.",
   "423bf0fb5c489b8d": "Confirmar",

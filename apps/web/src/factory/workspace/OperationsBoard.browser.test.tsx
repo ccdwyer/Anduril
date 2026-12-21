@@ -1313,7 +1313,7 @@ describe("Factory operations board", () => {
       expect(ticket.getByRole("button", { name: "Reopen build" }).query()).toBeNull();
       state.queued = { intake: "claimed", settlementRevision: null };
       await screen.rerender(view());
-      await expect.element(ticket.getByText("Starting workflow")).toBeVisible();
+      await expect.element(ticket.getByText("Starting", { exact: true })).toBeVisible();
       expect(ticket.getByRole("button", { name: /Settle build|Reopen build/ }).query()).toBeNull();
     } finally {
       state.queued = null;
@@ -1667,7 +1667,7 @@ describe("Factory operations board", () => {
       );
       await using screen = await render(board());
       const card = screen.getByTestId("board-item-checkout");
-      expect(card.element().textContent).toContain("Waiting at gate");
+      expect(card.element().textContent).toContain("Waiting for approval");
       await userEvent.click(card);
       const ticket = page.getByTestId("board-ticket");
       expect(ticket.element().textContent).toContain(
@@ -1822,6 +1822,11 @@ describe("Factory operations board", () => {
         await userEvent.click(screen.getByTestId("board-item-checkout"));
         const ticket = page.getByTestId("board-ticket");
         await expect.element(ticket).toMatchTextContent(words);
+        // The build's own proof came first. It is not the result of the check that waits.
+        expect(ticket.element().textContent).toContain(
+          "VerificationThe build’s own checks passed. A later check has not run yet.",
+        );
+        expect(ticket.element().textContent).not.toContain("Verified build");
         const button = ticket.getByRole("button", { name: "Run the check again" });
         expect(button.all()).toHaveLength(offered ? 1 : 0);
         if (offered) await userEvent.click(button);
@@ -2762,7 +2767,7 @@ describe("Factory operations board", () => {
       await expect
         .element(lane.getByText(`Deferred until ${when}. It starts by itself then.`))
         .toBeVisible();
-      expect(lane.element().textContent).not.toContain("Awaiting dispatch");
+      expect(lane.element().textContent).not.toContain("Waiting to start");
       state.queued = { intake: "pending", settlementRevision: 0, deferral: { untilMs: null } };
       await screen.rerender(
         <OperationsBoard

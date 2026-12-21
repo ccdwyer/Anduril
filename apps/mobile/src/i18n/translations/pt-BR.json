@@ -14782,17 +14782,17 @@
     ["check"],
     "” começa quando um computador capaz de executá-la estiver livre."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "A verificação “",
     ["check"],
     "” não pôde ser executada em ",
     ["computer"],
-    ", então seu código ainda não foi verificado."
+    ", então ela ainda não verificou seu código."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "A verificação “",
     ["check"],
-    "” não pôde ser executada, então seu código ainda não foi verificado."
+    "” não pôde ser executada, então ela ainda não verificou seu código."
   ],
   "38b471b9d3539140": "Essa foi a última tentativa, então o build termina.",
   "431355f5fc2c85a0": "Um proprietário do projeto pode corrigir isso e executar a verificação novamente.",
@@ -14844,11 +14844,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Aguardando envio",
   "4b01ea58ff8e0431": "Adiado até que alguém o retome.",
   "af5b5ebf88ac87e3": ["Adiado até ", ["time"], ". Então ele começa sozinho."],
   "5f7c4c2352f9b670": "Compilação suspensa",
-  "a8f758902a174e85": "Aguardando na etapa de aprovação",
   "e121151a772965f8": "Substituído por uma execução posterior",
   "2faec29ad09e6a3e": "Build verificado",
   "fea36988a8a851a5": "Pull request aberto",
@@ -14859,7 +14857,7 @@
   "3ce55987c48d072a": "Aprovado · ainda não adicionado ao seu projeto",
   "c3f1af1fc7c04c01": "Aprovado · ainda não mesclado no GitHub",
   "b18e3e588eda37c4": "Aprovado",
-  "f5da396e26d1216b": "Fluxo de trabalho concluído",
+  "76bb5f63b60dc7d5": "Terminou",
   "641abc6d6aaf8e16": "Alteração desfeita no projeto",
   "fa893ecb5e400c12": [
     "“",
@@ -14886,6 +14884,7 @@
   "fad06dc39bd4844c": "A reversão precisa de atenção",
   "0e7cdc18a4ce6591": "Peça a um operador para verificar a branch de destino e o resultado da reversão antes de tentar novamente.",
   "fb8c71d09b0d04b1": "O builder tem uma pergunta",
+  "26690e6582440adc": "Aguardando para começar",
   "0347f2bc84664da0": "Limite do membro",
   "9928aa240bc43636": "Orçamento do projeto",
   "d941bf007666c0ed": "Limite da solicitação",
@@ -14953,12 +14952,11 @@
   "dbd1df6ba1f7b7fa": "Compilando",
   "68502bac879512df": "Verificando o build",
   "e9c26e96842600df": "Revisando a especificação",
-  "f1ae2de1e76193fe": "Fluxo de trabalho em execução",
+  "8d1b980fb4314aeb": "Trabalhando nisso",
   "78ce700222a80783": "Verificação na fila",
   "bd7e6dbacf4ad276": "Verificando o build",
   "ceb3f4b4aa94aff9": "Repositório e branch base",
   "f1cf76747ec54fcd": "Atividade pausada",
-  "669cf578ca294636": "Iniciando fluxo de trabalho",
   "f4e3b4237c09fc4b": "Build substituído",
   "bb9a1455e8f58215": "Falha no fluxo de trabalho",
   "2e56cae9de7c5ebc": "Orçamento atingido",
