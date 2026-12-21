@@ -1,6 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 
+/** Links into a request's chat that open one of its Factory panels. */
+export const REVIEW_BUILD_HASH = "factory-review-build";
+export const BUDGETS_HASH = "factory-budgets";
+
 export type FactorySection = "board" | "designer" | "run" | "connections" | "team" | "lessons";
 export interface FactoryLocation {
   readonly factoryProject?: string | undefined;

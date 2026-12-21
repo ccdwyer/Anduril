@@ -1197,7 +1197,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     : record.status === "timed_out"
                       ? "The provider turn did not finish within the step's time limit. Its recorded usage is kept. Start again, or ask for a longer time limit if it keeps happening."
                       : record.errorMessage?.startsWith(OWNER_SETTLED)
-                        ? `A project owner settled this turn at its estimated cost of $${record.costUsd ?? 0} because its result could not be confirmed ("${record.errorMessage.slice(record.errorMessage.indexOf(": ") + 2)}"). It is charged once. Start again when you are ready.`
+                        ? `A project owner accepted the estimated cost of $${record.costUsd ?? 0} for this turn because its result could not be confirmed ("${record.errorMessage.slice(record.errorMessage.indexOf(": ") + 2)}"). Starting again can cost a second time.`
                         : record.status === "failed"
                           ? `The provider turn failed after it was sent: ${(record.errorMessage ?? "no reason given").replace(/\.$/, "")}. It may have been charged; its recorded usage is kept. If the error was temporary, such as a rate limit or outage, try starting again. Otherwise check the provider in Settings → Providers, then start again.`
                           : `Dispatch ${record.dispatchId} is ${record.status}. Review the provider receipt before starting another attempt.`,

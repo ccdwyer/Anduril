@@ -1,4 +1,10 @@
-import { buildNoticeText, remoteOutcome, statusText } from "@t3tools/shared/factoryInbox";
+import {
+  buildNoticeText,
+  buildReadyText,
+  checkFailedText,
+  remoteOutcome,
+  statusText,
+} from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
 import { FeatureTickets } from "./FeatureTickets";
@@ -29,7 +35,7 @@ import {
   SquareTerminalIcon,
 } from "lucide-react";
 import { BoardConsole, HoldNotice } from "./BoardConsole";
-import { factoryLocation } from "./factoryLocation";
+import { factoryLocation, REVIEW_BUILD_HASH } from "./factoryLocation";
 import { type ReactNode, useId, useState } from "react";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -116,7 +122,7 @@ export interface OperationsBoardProps {
   startRequestId?: string | undefined;
   projectNames?: ReadonlyMap<ProjectId, string>;
   onInspect: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
-  onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
+  onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId, hash?: string) => void;
 }
 
 const dot = {
@@ -297,7 +303,7 @@ function nextStep(ticket: Ticket, gt: Translate) {
     case "unknown":
       return gt`Refresh the board. If status stays unavailable, give the ticket ID to a project operator.`;
     case "approval":
-      return gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`;
+      return buildReadyText(ticket.operation, gt);
     case "waiting":
       return gt`No decision is listed for you. Ask a project owner to check who can review this run.`;
     case "budget":
@@ -315,13 +321,14 @@ function nextStep(ticket: Ticket, gt: Translate) {
       );
     case "verificationFailed":
       if (ticket.operation?.feature) return null;
-      return gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`;
+      return checkFailedText(ticket.operation, gt);
     case "failed":
       return failedRunNextStep(ticket.operation, gt);
     case "stale":
       return gt`Find the latest request revision and check its build before reviewing.`;
     case "retry":
     case "intake":
+      if (ticket.operation?.costAccepted) return null;
       return ticket.operation ? startFailureNextStep(ticket.operation, gt) : null;
     default:
       return deliveryStop(ticket, gt)?.action ?? null;
@@ -377,7 +384,7 @@ function QueueAction({
     <>
       <Button
         size="sm"
-        variant={finished ? "outline" : "default"}
+        variant={change.action === "settle" ? "outline" : "default"}
         disabled={pending}
         onClick={() => void submit()}
       >
@@ -431,6 +438,7 @@ function TicketPanel({
   const name = useActorNames(environmentId, item.projectId);
   const request = op?.requestId;
   const chat = op?.chatId === request ? op?.chatId : null;
+  const reviewChat = op?.reviewOpen ? chat : null;
   const url = sourceLink(item.sourceRecordUrl);
   const pr = sourceLink(op?.prUrl ?? null);
   // The server parks a rollback whose pull request address does not match the source repository.
@@ -604,6 +612,18 @@ function TicketPanel({
               onOpen={close}
             />
           )}
+          {reviewChat && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                close();
+                onOpenChat(reviewChat, item.projectId, REVIEW_BUILD_HASH);
+              }}
+            >
+              {gt`Review build`}
+            </Button>
+          )}
           {verifier && (
             <Link
               {...factoryLocation(environmentId, item.projectId, "board")}
@@ -658,7 +678,7 @@ function TicketPanel({
             <Button
               type="button"
               size="sm"
-              variant={op.question ? "outline" : "default"}
+              variant={op.question || reviewChat ? "outline" : "default"}
               onClick={() => {
                 close();
                 onInspect(request);
@@ -1415,7 +1435,9 @@ function ProjectBoard({
               close={() => setSelected(null)}
               onInspect={inbox ? (id) => onInspect(id, selectedTicket.item.projectId) : onInspect}
               onOpenChat={
-                inbox ? (id) => onOpenChat(id, selectedTicket.item.projectId) : onOpenChat
+                inbox
+                  ? (id, _project, hash) => onOpenChat(id, selectedTicket.item.projectId, hash)
+                  : onOpenChat
               }
             />
           ) : null}

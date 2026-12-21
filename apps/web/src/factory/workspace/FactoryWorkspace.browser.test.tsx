@@ -709,8 +709,8 @@ it("links a lost builder in chat to settlement for that request", async () => {
       operation={{ buildNotice: "remote_unknown", dispatchHold: "outcome_unknown", spendUsd: null }}
     />,
   );
-  expect(screen.container.textContent).toContain("Result unknown. Work may already have run.");
-  expect(screen.container.textContent).toContain("A project owner must settle");
+  expect(screen.container.textContent).toContain("It may already have been charged.");
+  expect(screen.container.textContent).toContain("Starting again can cost a second time.");
   expect(screen.getByRole("link", { name: "Run detail" }).element().getAttribute("href")).toBe(
     "/workflows?env=env&factoryProject=alpha&section=run&request=req",
   );

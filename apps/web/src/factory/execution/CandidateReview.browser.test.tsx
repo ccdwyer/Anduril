@@ -860,7 +860,8 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(state.addLocal).not.toHaveBeenCalled();
     await userEvent.click(undo);
-    const message = "A later change touched these files. Ask the owner to combine the edits.";
+    const message =
+      "Nothing was changed. A later change edited the same files, so this one can't be undone automatically.";
     state.addLocal.mockResolvedValueOnce(
       AsyncResult.failure(
         Cause.fail(new FactoryExecutionError({ reason: "execution_failed", message })),

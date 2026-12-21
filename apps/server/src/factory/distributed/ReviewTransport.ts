@@ -116,7 +116,7 @@ const removedWorker = (stateSql: SqlClient.SqlClient, view: JobView, workerId: s
     Effect.map(([worker]) =>
       worker !== undefined && worker.status !== "revoked"
         ? undefined
-        : `Remote ${view.job.actionId === "build.codex" ? "build" : "review"} stopped: its worker ${worker?.host_name ?? workerId} was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can settle it at its estimated cost in the Run explorer (Settle unresolved turn), then start again.`,
+        : `Remote ${view.job.actionId === "build.codex" ? "build" : "review"} stopped: its worker ${worker?.host_name ?? workerId} was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can accept its estimated cost in Run detail, then start again. Starting again can cost a second time.`,
     ),
     Effect.orElseSucceed(() => undefined),
   );

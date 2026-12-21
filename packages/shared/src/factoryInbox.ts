@@ -15,7 +15,7 @@ import {
 import { needsUpdate, updateDetail } from "./factoryInboxCount.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
-import { type GT as Translate } from "gt-i18n";
+import { part, plural, type GT as Translate } from "gt-i18n";
 import {
   restoredApproval,
   type BoardLane,
@@ -195,7 +195,7 @@ export function inboxTitle(row: Row, gt: Translate) {
     case "reconcile":
       return deliveryStop({ ...row, reason: "reconcile" }, gt)?.label ?? gt`Reconcile`;
     case "budget":
-      return gt`Budget hold`;
+      return row.operation?.budgetHold ? budgetStopLabel(row.operation, gt) : gt`Budget reached`;
     case "status":
       return statusText(row, gt);
     case "charge":
@@ -318,6 +318,10 @@ export function budgetStopLabel(operation: FactoryWorkItemOperation, gt: Transla
         ? gt`Project budget`
         : gt`Request cap`;
   if (operation.budgetHold === "owner_required") return gt`Request owner required`;
+  if (operation.budgetHold === "max_cost_usd" && operation.budgetHoldScope !== "member")
+    return operation.budgetHoldScope === "project"
+      ? gt`Project spending limit reached`
+      : gt`Request spending limit reached`;
   if (operation.budgetHold === "settlement_pending")
     return scope + " · " + gt`Budget charge pending`;
   if (operation.budgetHold === "reserved") return scope + " · " + gt`Budget reserved`;
@@ -377,11 +381,11 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
           ticket.operation?.dispatchHold === "debit_pending"
             ? gt`Budget charge pending`
             : ticket.operation?.dispatchHold === "outcome_unknown"
-              ? gt`Provider result unconfirmed`
+              ? gt`Build result unknown`
               : gt`Could not resume after review`,
         action:
           ticket.operation?.dispatchHold === "outcome_unknown"
-            ? gt`A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate) in Run detail.`
+            ? gt`Factory lost contact with the provider, so the result is unknown. It may already have been charged. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.`
             : gt`Ask a project operator to check the run and provider receipts before retrying.`,
       };
     case "prChanges":
@@ -456,8 +460,8 @@ export function remoteOutcome(
   return op.dispatchHold === "outcome_unknown"
     ? {
         settle: true,
-        label: gt`Provider result unconfirmed`,
-        action: gt`Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.`,
+        label: gt`Build result unknown`,
+        action: gt`The computer building this lost contact, so the result is unknown. It may already have been charged. Nothing new was started, and reconnecting won’t continue it. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.`,
       }
     : { settle: false, label: gt`Result unknown`, action: remoteUnknownText(gt) };
 }
@@ -495,11 +499,41 @@ export function builderMismatchText(
   return gt`This project requires ${{ requiredModel }}. ${{ computer }} uses Codex with ${{ builderModel }} and default effort. Match these settings under Board → Project setup → Default model, or choose another computer in Connections → Workers.`;
 }
 
+/** The server limits this to builds it would accept a review of; the project has none of them yet. */
+export function checkFailedText(op: FactoryWorkItemOperation | null | undefined, gt: Translate) {
+  const count = op?.fixesRequested ?? 0;
+  return [
+    count
+      ? gt`${plural({ count }, { one: part`A check failed after ${{ count }} requested fix.`, other: part`A check failed after ${{ count }} requested fixes.` })}`
+      : gt`A check failed.`,
+    gt`Your project wasn’t changed.`,
+    !op?.reviewOpen
+      ? gt`Open Review build to see what’s wrong.`
+      : count
+        ? gt`Open Review build to see what’s wrong and ask for another fix.`
+        : gt`Open Review build to see what’s wrong and ask for a fix.`,
+  ].join(" ");
+}
+
+export function buildReadyText(op: FactoryWorkItemOperation | null | undefined, gt: Translate) {
+  if (!op?.reviewOpen)
+    return gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`;
+  return op.fixesRequested
+    ? gt`The updated build is ready. Open Review build, try it, then approve it or send it back with a note.`
+    : gt`The build is ready. Open Review build, try it, then approve it or send it back with a note.`;
+}
+
 export function buildNoticeText(
   op:
     | Pick<
         FactoryWorkItemOperation,
-        "buildNotice" | "dispatchHold" | "finishing" | "spendUsd" | "waitingForBuilder"
+        | "buildNotice"
+        | "costAccepted"
+        | "dispatchHold"
+        | "finishing"
+        | "reviewStopped"
+        | "spendUsd"
+        | "waitingForBuilder"
       >
     | null
     | undefined,
@@ -523,6 +557,9 @@ export function buildNoticeText(
     }
     default: {
       if (op?.finishing) return gt`Finishing up…`;
+      if (op?.costAccepted)
+        return gt`Cost accepted. A project owner can start this again in a moment.`;
+      if (op?.reviewStopped) return gt`Stopped after review`;
       const wait = op?.waitingForBuilder;
       if (!wait) return null;
       const computer = wait.name;

@@ -2136,6 +2136,106 @@ describe("C2-3 IntakeRpc", () => {
     );
   });
 
+  it.effect("lists a request's latest failed build for people who can start it again", () => {
+    const { sqlite, roles, rolesLayer, storeLayer, manualLayer, pollerLayer, rpcLayer } =
+      restartLayers();
+    const day = 24 * 60 * 60_000;
+    const now = 1_765_540_800_000;
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      yield* runInterpreterMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactorySteeringMigrations();
+      yield* runOrgPolicyMigrations();
+      yield* runFactoryFeatureMigrations();
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT, archived_at TEXT)`;
+      const session = (role: "owner" | "operator") => {
+        const actorId = SteeringAuthorId.make(`${role}-actor`);
+        const value = { ...PM_ALICE_SESSION, subject: `user:${role}` };
+        roles.registerPrincipal({ subject: value.subject, actorId, displayName: role });
+        return Effect.as(roles.service.setRole({ projectId: PROJECT_ALPHA, actorId, role }), {
+          actorId,
+          session: value,
+        });
+      };
+      const owner = yield* session("owner");
+      const operator = yield* session("operator");
+      const build = (id: string, endedAtMs = now - day, projectId = PROJECT_ALPHA) =>
+        Effect.all([
+          sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+            idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+            last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+            VALUES (${id},${projectId},'manual',${id},'first','manual',${`key-${id}`},'summary',
+              ${"a".repeat(64)},0,'high',1,1,1,${`req-${id}`},1,1)`,
+          sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,workflow_name,
+            workflow_version,payload_json,status,attempts,dispatched_run_id,created_at_ms,updated_at_ms)
+            VALUES (${`out-${id}`},${id},${projectId},${`key-${id}`},'build',1,'{}','dispatched',1,${`run-${id}`},1,1)`,
+          sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,
+            status,error_message,started_at_ms,ended_at_ms)
+            VALUES (${`run-${id}`},'build',1,${`key-${id}`},${projectId},'failed','Stopped.',1,${endedAtMs})`,
+          sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+            interpreted_run_id,status,created_at_ms,updated_at_ms)
+            VALUES (${`corr-${id}`},${projectId},${`req-${id}`},${`run-${id}`},${`inner-${id}`},'failed',1,1)`,
+          sql`INSERT INTO orchestration_v2_projection_threads VALUES (${`req-${id}`},${projectId},'{}',NULL,NULL)`,
+        ]);
+      for (const id of [
+        "failed",
+        "settled",
+        "archived",
+        "deleted",
+        "opened-pr",
+        "again",
+        "rejected",
+      ])
+        yield* build(id);
+      yield* build("old", now - 15 * day);
+      yield* build("other-project", now - day, PROJECT_BETA);
+      yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+        VALUES ('out-settled',1,'settle','owner-actor',1)`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at='2026-12-01' WHERE thread_id='req-archived'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='2026-12-01' WHERE thread_id='req-deleted'`;
+      yield* sql`UPDATE factory_execution_correlations SET pr_number=7 WHERE correlation_id='corr-opened-pr'`;
+      // Someone already started this one again: its earlier failure is history.
+      yield* sql`UPDATE factory_work_items SET idempotency_key='key-again#restart-1' WHERE work_item_id='again'`;
+      yield* sql`UPDATE factory_intake_outbox SET idempotency_key='key-again#restart-1',dispatched_run_id='run-again-2'
+        WHERE work_item_id='again'`;
+      yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,
+        status,started_at_ms,ended_at_ms)
+        VALUES ('run-again-2','build',1,'key-again#restart-1',${PROJECT_ALPHA},'completed',2,3)`;
+      yield* TestClock.setTime(now);
+      const rpc = yield* IntakeRpc;
+      const listed = (viewer: typeof owner) =>
+        rpc
+          .listWorkItems({ includeOperations: true, inboxActorId: viewer.actorId }, viewer.session)
+          .pipe(Effect.map(({ operations }) => operations ?? []));
+      const shown = (yield* listed(owner)).find((op) => op.workItemId === "failed");
+      assert.strictEqual(shown?.restartable, "run");
+      assert.isNotNull(shown?.needsYou);
+      assert.sameMembers(
+        (yield* listed(owner)).map((op) => op.workItemId as string),
+        ["failed", "rejected"],
+      );
+      yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+        template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+        current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES ('inner-rejected',${PROJECT_ALPHA},'build',1,${"a".repeat(64)},'[]','["review"]','{}','{}','k',
+          'failed','review','[]','{}',1,1,1)`;
+      yield* sql`INSERT INTO factory_steering_decisions(decision_id,request_id,card_json,state,action,decide_json,opened_at,decided_at)
+        VALUES ('gate:inner-rejected:review:release','req-rejected','{}','closed','reject','{"rationale":"Not now."}','2026-12-11','2026-12-11')`;
+      assert.deepStrictEqual(
+        (yield* listed(owner)).map((op) => op.workItemId as string),
+        ["failed"],
+      );
+      assert.deepStrictEqual(yield* listed(operator), []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(sqlite, rolesLayer, storeLayer, manualLayer, pollerLayer, rpcLayer),
+      ),
+    );
+  });
+
   // M5-1: the operator finds the oldest blocked request across projects, with one owner and SLA.
   it.effect(
     "puts the oldest blocked request first across projects, with one owner and its SLA",

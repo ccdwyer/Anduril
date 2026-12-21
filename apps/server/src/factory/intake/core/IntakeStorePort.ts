@@ -136,6 +136,8 @@ export interface ListWorkItemsFilter {
   readonly historySearch?: string;
   /** Leave out work whose outer run, interpreted run or execution has ended. Needs the run tables. */
   readonly openOnly?: boolean;
+  /** Work items `openOnly` keeps although their run has ended. */
+  readonly endedIds?: readonly WorkItemId[];
   /** Apply before limiting. An empty list grants no projects. */
   readonly allowedProjectIds?: readonly ProjectId[];
   readonly projectId?: ProjectId;
