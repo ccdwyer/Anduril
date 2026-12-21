@@ -26,20 +26,25 @@ export const STOCK_SEND_DEFERRED =
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 
+/** Who asks for the turn. A scheduled task's message counts as an agent's. */
+type TurnSender = "person" | "agent" | "server";
+
 /**
- * Why builds being off holds back another turn of this chat. A turn a person typed in their own
- * chat spends as its first message did, so where nobody owns the project it needs no Build switch.
+ * Why builds being off holds back another turn of this chat. Where nobody owns the project nobody
+ * can turn builds on, so there the switch holds back neither what a person typed in their own chat
+ * nor an agent's message.
  */
 export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
   threadId: string,
   projectId: string,
-  typed: boolean,
+  sender: TurnSender,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const off = yield* buildsDecision(sql, projectId);
   if (off === null) return null;
   // An unknown project may have an owner.
-  if (typed && projectId !== "" && (yield* isPersonsOwn(threadId))) {
+  const mayPass = sender === "person" ? yield* isPersonsOwn(threadId) : sender !== "server";
+  if (mayPass && projectId !== "") {
     const owners = yield* sql`SELECT 1 FROM factory_project_memberships
       WHERE project_id = ${projectId} AND role = 'owner' LIMIT 1`;
     if (owners.length === 0) return null;
@@ -60,7 +65,7 @@ const chatPause = Effect.fn("Factory.chatPause")(function* (
   const pause = yield* requestPause(sql, request.requestId);
   if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
   if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
-  return yield* buildsRefusal(threadId, projectId, typed);
+  return yield* buildsRefusal(threadId, projectId, typed ? "person" : "server");
 });
 
 /**

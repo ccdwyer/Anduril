@@ -5182,7 +5182,7 @@
   "270cccb273fa8ebd": "Jemand kann Arbeit einreichen",
   "df6ecb01e01de1a1": "Mindestens eine Person muss Anfragen an Factory senden dürfen.",
   "bf4b4f047e597dcc": "Noch niemand kann Arbeit einreichen.",
-  "19b914968ee04ba4": "Wenn Builds eingeschaltet sind, führen KI-Agenten Code in den Arbeitskopien dieses Projekts aus und bearbeiten ihn. Beim Ausschalten starten keine neuen Builds und Prüfungen, und weitere Nachrichten, die du in Chats der Factory-Arbeit dieses Projekts schreibst, werden abgelehnt. Der erste Durchlauf eines Chats oder eines Workflows läuft trotzdem. Bereits begonnene Arbeit kann zu Ende laufen.",
+  "c8c1ba7c51cb65c1": "Wenn Builds eingeschaltet sind, führen KI-Agenten Code in den Arbeitskopien dieses Projekts aus und bearbeiten ihn. Beim Ausschalten starten keine neuen Builds und Prüfungen, und weitere Nachrichten von Personen, Agenten und geplanten Aufgaben in Chats der Factory-Arbeit dieses Projekts werden abgelehnt. Der erste Durchlauf eines Chats oder eines Workflows läuft trotzdem. Bereits begonnene Arbeit kann zu Ende laufen.",
   "44dd1fbb365d2266": "Wo Factory die Screenshots und Logs aufbewahrt, die zeigen, dass jeder Build funktioniert hat.",
   "46d0a9146c44cfe2": "Wo Factory die App jedes Builds ablegt, damit du sie ausprobieren kannst.",
   "ac2df8787b1c1e4e": "Bitte die Serveradministration, ein Verzeichnis mit Schreibzugriff für den Server auszuwählen. Prüfe den Pfad auf Dateien oder defekte Verknüpfungen.",
