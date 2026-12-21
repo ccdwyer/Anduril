@@ -4919,6 +4919,141 @@ it.effect(
     ),
 );
 
+it.effect("a typed message asks Factory again when its turn comes, and a person resumes it", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("typed-waiting");
+    const threadId = ThreadId.make("typed-waiting:chat");
+    yield* projects.create({
+      commandId: CommandId.make("typed-waiting:project"),
+      projectId,
+      title: "Typed while the agent works",
+      workspaceRoot: "/tmp/typed-waiting",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("typed-waiting:create"),
+      threadId,
+      projectId,
+      title: "Chat",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    const say = (text: string, steerFollowUpOfRunId?: RunId) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`typed-waiting:${text}:${steerFollowUpOfRunId ?? ""}`),
+        threadId,
+        messageId: MessageId.make(`typed-waiting:${text}`),
+        text,
+        attachments: [],
+        modelSelection,
+        ...(steerFollowUpOfRunId === undefined ? {} : { steerFollowUpOfRunId }),
+        dispatchMode: { type: "queue_after_active" },
+      });
+    const last = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+      runs.toSorted((left, right) => left.ordinal - right.ordinal).at(-1)!,
+    );
+    const finish = Effect.fn(function* () {
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const run = runs.find(({ status }) => status !== "queued" && status !== "completed")!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${run.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: run.requestedAt,
+            payload: { ...run, status: "completed", completedAt: run.requestedAt },
+          },
+        ],
+      });
+      return run.id;
+    });
+    const setMode = (mode: string) => sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+    const builds = (on: number) => sql`
+      INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, ${on}, 'owner', 1)
+      ON CONFLICT (scope) DO UPDATE SET enabled = excluded.enabled`;
+    const shared = (column: string) => sql`INSERT INTO factory_collab_shared
+      (project, request, ${sql(column)}) VALUES (${projectId}, ${threadId}, 1)`;
+    const reopen = sql`DELETE FROM factory_collab_shared`;
+    const own = sql`INSERT INTO factory_project_memberships
+      (project_id, actor_id, role, updated_at_ms) VALUES (${projectId}, 'person', 'owner', 1)`;
+    // How the queue goes on after a turn, and after the server starts again.
+    const goOn = orchestrator.resumeQueuedRuns;
+    const isPaused = Effect.fn(function* (why: string, reason: string) {
+      yield* goOn;
+      const run = yield* last;
+      assert.deepEqual(
+        [run.status, run.queueHeld, run.queueHeldReason],
+        ["queued", true, reason],
+        why,
+      );
+    });
+    const resume = Effect.fn(function* (why: string, reason: string) {
+      yield* isPaused(`${why}, over`, reason);
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`typed-waiting:resume:${why}`),
+        threadId,
+      });
+      const run = yield* last;
+      assert.deepEqual([run.status, run.queueHeldReason], ["starting", undefined], why);
+    });
+
+    yield* say("first");
+    assert.equal((yield* last).status, "starting");
+    // Builds are off, which holds nothing where nobody owns the project.
+    yield* say("second");
+    yield* finish();
+    yield* goOn;
+    assert.equal((yield* last).status, "starting");
+
+    for (const [why, reason, begin, end] of [
+      ["frozen", "frozen", setMode("freeze"), setMode("open")],
+      ["settled", "settled", shared("settled_through"), reopen],
+      ["deferred", "deferred", shared("deferred_at_ms"), reopen],
+      [
+        "unread",
+        "unchecked",
+        sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`,
+        sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`,
+      ],
+      ["an owner came", "builds_off", own, builds(1)],
+    ] as const) {
+      yield* say(why);
+      yield* begin;
+      yield* finish();
+      yield* isPaused(why, reason);
+      yield* end;
+      yield* resume(why, reason);
+    }
+
+    // One the running turn did not take in becomes a turn of its own.
+    yield* setMode("freeze");
+    yield* say("an owner came", yield* finish());
+    yield* isPaused("not taken in", "frozen");
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(layerSharedApplicationDataPlaneTest).pipe(Layer.provideMerge(layerWithFactory)),
+    ),
+  ),
+);
+
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {
   it.effect("a first prompt stopped before provider start keeps a thread-start checkpoint", () =>
     Effect.gen(function* () {

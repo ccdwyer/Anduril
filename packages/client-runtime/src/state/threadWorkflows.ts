@@ -253,6 +253,28 @@ export function deriveThreadQueueWorkflowState(
   };
 }
 
+const QUEUE_HELD_TEXT = {
+  frozen: msg("Paused because Factory was frozen. Select Resume to send."),
+  settled: msg("Paused because this request was settled. Select Resume to send."),
+  deferred: msg("Paused because this request was deferred. Select Resume to send."),
+  builds_off: msg("Paused because builds were off. Select Resume to send."),
+  unchecked: msg("Paused because Factory's settings couldn't be checked. Select Resume to send."),
+} satisfies Record<NonNullable<Run["queueHeldReason"]>, string>;
+
+/** The line above paused messages. It tells the past: a reason may be over while they still wait. */
+export function queuePause(
+  workflow: Pick<ThreadQueueWorkflowState, "isHeld" | "queuedRuns">,
+  resolve: M = mSource,
+) {
+  if (!workflow.isHeld || workflow.queuedRuns.length === 0) return null;
+  const reason = workflow.queuedRuns.find(({ run }) => run.queueHeldReason !== undefined)?.run
+    .queueHeldReason;
+  return {
+    text: resolve(reason === undefined ? msg("Queue paused") : QUEUE_HELD_TEXT[reason]),
+    byFactory: reason !== undefined,
+  };
+}
+
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
 export function queuedRunMoves(
   queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,

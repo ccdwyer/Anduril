@@ -8522,6 +8522,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "En pause parce que Factory était gelé. Sélectionnez Reprendre pour envoyer.",
+  "af8dacef95e39487": "En pause parce que cette demande était close. Sélectionnez Reprendre pour envoyer.",
+  "7aac0160c2bddaed": "En pause parce que cette demande était reportée. Sélectionnez Reprendre pour envoyer.",
+  "d8d42ab82b1809ed": "En pause parce que les builds étaient désactivés. Sélectionnez Reprendre pour envoyer.",
+  "be7bb078fd34f60d": "En pause parce que les réglages de Factory n’ont pas pu être vérifiés. Sélectionnez Reprendre pour envoyer.",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
   "716d2957c562c136": "L’historique de travail a changé. Réessayez de le charger.",
@@ -13132,7 +13137,6 @@
   "4fb2612d7b539d95": "Impossible de reprendre la file d’attente",
   "88fd7892a67d9bac": "Ouvre ce message dans la zone de saisie pour le modifier",
   "b5e9dcc6e500bf20": ["Envoyer maintenant le message en file d’attente ", ["number"]],
-  "2ef0a0cae25e2ffd": "File d’attente en pause",
   "62180f6d3648fd2f": "Aucun message en attente dans cette file.",
   "d506b798402041ab": "Envoyer maintenant",
   "93588122692ad0be": "Ouverture du fil…",
