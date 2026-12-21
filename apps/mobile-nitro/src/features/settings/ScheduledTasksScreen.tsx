@@ -30,7 +30,10 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { scheduledTaskPause } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  scheduledTaskPause,
+  scheduledTaskToggleLabel,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   AuthOrchestrationOperateScope,
@@ -275,7 +278,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                   : []),
                 {
                   id: "toggle",
-                  title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+                  title: scheduledTaskToggleLabel(task, m),
                   disabled: !canOperate,
                 },
                 ...(task.schedule.type === "webhook"

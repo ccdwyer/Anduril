@@ -23246,6 +23246,7 @@
   "984ea9784f9af416": "Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.",
   "9eec459476425905": "Download the Anduril source code on the worker, open its folder in a terminal and run this command.",
   "201d23b39a70d0df": "Resume",
+  "bde386df45224a5e": "Resume schedule",
   "434e56cd74e98446": "Pause",
   "43d4267bd43faa49": ["Dispatch: ", ["_gt_1"], ". Changing dispatch requires a new enrollment."],
   "162ed838cf7fc4bf": "Show a new command",

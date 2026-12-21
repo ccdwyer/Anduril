@@ -23583,6 +23583,7 @@
   "984ea9784f9af416": "Windows requiere una descarga aparte. Descarga el código fuente de Anduril en el trabajador, abre su carpeta en PowerShell y ejecuta este comando.",
   "9eec459476425905": "Descarga el código fuente de Anduril en el trabajador, abre su carpeta en una terminal y ejecuta este comando.",
   "201d23b39a70d0df": "Reanudar",
+  "bde386df45224a5e": "Reanudar la programación",
   "434e56cd74e98446": "Pausar",
   "43d4267bd43faa49": ["Asignación: ", ["_gt_1"], ". Para cambiarla, repite el registro."],
   "162ed838cf7fc4bf": "Mostrar un comando nuevo",

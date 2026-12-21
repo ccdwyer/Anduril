@@ -73,7 +73,10 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { scheduledTaskPause } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  scheduledTaskPause,
+  scheduledTaskToggleLabel,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -1825,7 +1828,7 @@ function EnvironmentTasks({
                     : []),
                   {
                     id: "toggle",
-                    title: task.enabled ? gt`Pause` : gt`Resume`,
+                    title: scheduledTaskToggleLabel(task, m),
                     attributes: { disabled: !canOperate },
                   },
                   ...(task.schedule.type === "webhook"

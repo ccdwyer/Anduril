@@ -326,6 +326,15 @@ export function scheduledTaskPause(
   return { threadId: waiting.threadId, text: sentences.join(" ") };
 }
 
+/** Names the schedule where Resume queue is offered too: turning it on starts further runs. */
+export function scheduledTaskToggleLabel(
+  task: Pick<ScheduledTask, "enabled" | "lastRunWaiting">,
+  resolve: M = mSource,
+) {
+  if (task.enabled) return resolve(msg("Pause"));
+  return resolve(task.lastRunWaiting === undefined ? msg("Resume") : msg("Resume schedule"));
+}
+
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
 export function queuedRunMoves(
   queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,

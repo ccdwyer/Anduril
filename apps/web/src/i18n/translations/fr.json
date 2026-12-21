@@ -23674,6 +23674,7 @@
   "984ea9784f9af416": "Windows nécessite un téléchargement séparé. Téléchargez le code source d’Anduril sur le worker, ouvrez son dossier dans PowerShell et exécutez cette commande.",
   "9eec459476425905": "Téléchargez le code source d’Anduril sur le worker, ouvrez son dossier dans un terminal et exécutez cette commande.",
   "201d23b39a70d0df": "Reprendre",
+  "bde386df45224a5e": "Reprendre la planification",
   "434e56cd74e98446": "Mettre en pause",
   "43d4267bd43faa49": ["Affectation : ", ["_gt_1"], ". Réinscrivez le worker pour la modifier."],
   "162ed838cf7fc4bf": "Afficher une nouvelle commande",

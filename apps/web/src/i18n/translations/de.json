@@ -23609,6 +23609,7 @@
   "984ea9784f9af416": "Windows benötigt einen separaten Download. Lade den Anduril-Quellcode auf den Worker herunter, öffne den Ordner in PowerShell und führe diesen Befehl aus.",
   "9eec459476425905": "Lade den Anduril-Quellcode auf den Worker herunter, öffne den Ordner im Terminal und führe diesen Befehl aus.",
   "201d23b39a70d0df": "Fortsetzen",
+  "bde386df45224a5e": "Zeitplan fortsetzen",
   "434e56cd74e98446": "Pausieren",
   "43d4267bd43faa49": ["Zuweisung: ", ["_gt_1"], ". Zum Ändern neu registrieren."],
   "162ed838cf7fc4bf": "Neuen Befehl anzeigen",

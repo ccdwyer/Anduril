@@ -23598,6 +23598,7 @@
   "984ea9784f9af416": "O Windows exige um download separado. Baixe o código-fonte do Anduril no worker, abra a pasta no PowerShell e execute este comando.",
   "9eec459476425905": "Baixe o código-fonte do Anduril no worker, abra a pasta no terminal e execute este comando.",
   "201d23b39a70d0df": "Retomar",
+  "bde386df45224a5e": "Retomar agendamento",
   "434e56cd74e98446": "Pausar",
   "43d4267bd43faa49": ["Atribuição: ", ["_gt_1"], ". Para mudar, registre o worker novamente."],
   "162ed838cf7fc4bf": "Mostrar um novo comando",

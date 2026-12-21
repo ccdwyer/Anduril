@@ -6,6 +6,7 @@ import {
   deriveThreadQueueWorkflowState,
   queuePause,
   scheduledTaskPause,
+  scheduledTaskToggleLabel,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -374,6 +375,13 @@ describe("thread workflows", () => {
       { threadId: null },
     ])
       expect(text({}, task)).toBe(frozen);
+  });
+
+  it("offers no second plain Resume beside Resume queue", () => {
+    const lastRunWaiting = { threadId: "chat", reason: "frozen", otherQueued: 0 } as never;
+    expect(scheduledTaskToggleLabel({ enabled: false, lastRunWaiting })).toBe("Resume schedule");
+    expect(scheduledTaskToggleLabel({ enabled: false })).toBe("Resume");
+    expect(scheduledTaskToggleLabel({ enabled: true, lastRunWaiting })).toBe("Pause");
   });
 
   it("hides automatic completion delivery from the visible queue", () => {
