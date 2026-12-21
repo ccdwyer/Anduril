@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { readUnsentInput, saveUnsentInput, unsentKey } from "../ideation/unsentInput";
 import { authorizationTarget, FactoryIdentity } from "./FactoryIdentity";
 
 const http = vi.hoisted(() => vi.fn<typeof import("../factoryHttp").fetchFactoryHttp>());
@@ -79,8 +80,20 @@ it.each([false, true])(
         code: "one-time",
       });
       expect(close).toHaveBeenCalledOnce();
+      const unsent = unsentKey("local", "chat", "Alice");
+      saveUnsentInput(unsent, {
+        projectId: "alpha",
+        input: { text: "Not sent yet", fromApproval: false },
+        editingVersion: undefined,
+        wording: undefined,
+        platform: undefined,
+        answers: undefined,
+        base: null,
+        previous: null,
+      });
       await userEvent.click(screen.getByText("Sign out"));
       await expect.element(screen.getByText("Sign in with SSO")).toBeVisible();
+      expect(readUnsentInput(unsent)).toBeUndefined();
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(actions()).toEqual([
         "status",
