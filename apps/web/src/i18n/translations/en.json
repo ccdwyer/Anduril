@@ -27998,6 +27998,7 @@
   "7d5f3147ea86bbcf": "Check results will appear here automatically.",
   "9a846ab3fcde34c3": "Not checked yet",
   "fb07fdb9bde3d245": "Earlier result",
+  "5f9b186ebaf8ac4d": "This result is from an earlier attempt, not from this build.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "Not all checks passed",
   "dd34c1e866688727": ["Checks passed, ", ["waived"], " waived"],

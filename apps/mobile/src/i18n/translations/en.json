@@ -14689,6 +14689,7 @@
   "c6bada71bd146587": "A project approver must deliver this build.",
   "90ccec40604a0e75": "Passed",
   "a6110244f92326d1": "Exception",
+  "fb07fdb9bde3d245": "Earlier result",
   "3779c4b14fb2aed3": "Changed check files",
   "f4c0dd3f8a95fbb6": "The commands run files from this build, so changed tests or scripts can change the result.",
   "996b872fa0ea25ab": "Second model’s opinion",

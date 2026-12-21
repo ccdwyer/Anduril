@@ -27273,6 +27273,7 @@
   "7d5f3147ea86bbcf": "チェック結果はここに自動で表示されます。",
   "9a846ab3fcde34c3": "未チェック",
   "fb07fdb9bde3d245": "以前の結果",
+  "5f9b186ebaf8ac4d": "この結果は以前の試行のもので、このビルドのものではありません。",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "合格していないチェックがあります",
   "dd34c1e866688727": ["チェックに合格（免除 ", ["waived"], " 件）"],

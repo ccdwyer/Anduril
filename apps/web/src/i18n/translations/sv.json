@@ -28192,6 +28192,7 @@
   "7d5f3147ea86bbcf": "Kontrollresultaten visas här automatiskt.",
   "9a846ab3fcde34c3": "Inte kontrollerad än",
   "fb07fdb9bde3d245": "Tidigare resultat",
+  "5f9b186ebaf8ac4d": "Det här resultatet kommer från ett tidigare försök, inte från det här bygget.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "Alla kontroller godkändes inte",
   "dd34c1e866688727": ["Kontroller godkända, ", ["waived"], " undantagna"],
