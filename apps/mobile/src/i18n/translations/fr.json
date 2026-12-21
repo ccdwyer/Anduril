@@ -14897,6 +14897,7 @@
   "956329bd07a56d00": "Build terminé. Factory récupérera le résultat à la réouverture.",
   "8fec585293bd9bb3": "Build terminé. Les vérifications attendent la réouverture de Factory.",
   "da7db804ae8a9b09": "Les vérifications interrompues redémarreront automatiquement.",
+  "554877cc74698688": "Finalisation…",
   "b2f06e85b0bb0889": [
     "Factory a redémarré trop souvent et a cessé de tenter de reprendre. Coût estimé à ce jour : ",
     ["cost"],

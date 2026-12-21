@@ -73,6 +73,8 @@ const state = vi.hoisted(() => ({
     spendAtLeastUsd?: number;
     settlementMayStop?: boolean;
     restartable?: string;
+    runError?: string;
+    finishing?: boolean;
     deliveryKind?: string;
     execution?: string;
     prNumber?: number;
@@ -1117,6 +1119,20 @@ describe("Factory operations board", () => {
       const ticket = page.getByTestId("board-ticket");
       expect(ticket.element().textContent).toContain("Undo this change");
       expect(ticket.element().textContent).not.toContain("Settling stops");
+      // The run failed before its starter saved the receipt that a restart needs.
+      state.queued = {
+        intake: "claimed",
+        settlementRevision: null,
+        run: "failed",
+        execution: "failed",
+        runError: 'Step "build" stopped.',
+        finishing: true,
+      };
+      await screen.rerender(view());
+      await expect
+        .element(ticket.getByText('Reason: Step "build" stopped. Finishing up…'))
+        .toBeVisible();
+      expect(ticket.getByRole("button", { name: "Try starting again" }).query()).toBeNull();
       state.queued = {
         intake: "dispatched",
         settlementRevision: 2,

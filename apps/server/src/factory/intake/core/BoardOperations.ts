@@ -181,6 +181,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     sql`w.project_id`,
     sql`w.request_id`,
   );
+  // The interpreter commits a failure before its starter saves the receipt that restarts read.
+  const receiptPending = sql`r.status='failed' AND s.status IN ('pending','running') AND s.run_id=c.outer_run_id`;
   const controlHold =
     mode === "open"
       ? sql`NULL`
@@ -350,6 +352,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       collected: number;
       oldCheck: number;
       restartLimit: number;
+      receiptPending: number | null;
       correction: number | null;
       waitingForTickets: number | null;
       undone: number | null;
@@ -375,7 +378,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             AND d.attempt_id IN (r.run_id || ':' || d.node_id,r.run_id || ':' || d.node_id || ':repair')
             AND d.node_id=r.current_node_id AND d.status='interrupted' AND d.error_message=${RESTART_LIMIT}
             AND d.settled_at_ms IS NOT NULL) END AS restartLimit,
-      s.status AS starterStatus, ${previousLease} AS previousLease,
+      s.status AS starterStatus, ${previousLease} AS previousLease, ${receiptPending} AS receiptPending,
       CASE WHEN o.status='claimed' AND s.status='pending' AND c.intent_revision=${revision}
         AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')
         THEN EXISTS(SELECT 1 FROM factory_dispatch_outbox d
@@ -436,9 +439,10 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)})) THEN 1 END
         AS kindEditable,
-      CASE WHEN o.status='dispatched' AND s.status='failed' AND (w.project_id,'owner') IN
+      CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
-        THEN s.error_message END AS runError,
+        THEN CASE WHEN o.status='dispatched' AND s.status='failed' THEN s.error_message
+          WHEN ${receiptPending} THEN r.failure_reason END END AS runError,
       CASE WHEN o.status='dispatched' AND s.status='failed' AND c.intent_revision=${revision}
         AND instr(s.error_message,'Candidate finalization failed after step "' || r.current_node_id || '" (no_commit_advance): ') = 1
         AND (w.project_id,'owner') IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
@@ -861,6 +865,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         ({
           oldCheck,
           restartLimit,
+          receiptPending,
           workerPaused,
           stepsLeftAfterPr,
           deferred,
@@ -892,6 +897,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           }
           const remote = notices.get(op.workItemId);
           if (remote && !op.buildNotice) op.buildNotice = remote;
+          if (receiptPending) op.finishing = true;
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold

@@ -14694,6 +14694,7 @@
   "956329bd07a56d00": "Bygget är klart. Factory hämtar resultatet när det öppnar igen.",
   "8fec585293bd9bb3": "Bygget är klart. Kontrollerna väntar tills Factory öppnar igen.",
   "da7db804ae8a9b09": "Kontrollerna avbröts. De startar om automatiskt.",
+  "554877cc74698688": "Slutför…",
   "b2f06e85b0bb0889": [
     "Factory har startats om för ofta och har slutat försöka fortsätta. Beräknad kostnad hittills: ",
     ["cost"],

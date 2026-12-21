@@ -14884,6 +14884,7 @@
   "956329bd07a56d00": "Build fertig. Factory übernimmt das Ergebnis nach der Freigabe.",
   "8fec585293bd9bb3": "Build fertig. Die Prüfungen warten auf die Freigabe von Factory.",
   "da7db804ae8a9b09": "Die Prüfungen wurden unterbrochen und starten automatisch neu.",
+  "554877cc74698688": "Wird abgeschlossen…",
   "b2f06e85b0bb0889": [
     "Factory wurde zu oft neu gestartet und versucht nicht mehr, fortzufahren. Bisherige geschätzte Kosten: ",
     ["cost"],

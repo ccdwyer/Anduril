@@ -499,7 +499,7 @@ export function buildNoticeText(
   op:
     | Pick<
         FactoryWorkItemOperation,
-        "buildNotice" | "dispatchHold" | "spendUsd" | "waitingForBuilder"
+        "buildNotice" | "dispatchHold" | "finishing" | "spendUsd" | "waitingForBuilder"
       >
     | null
     | undefined,
@@ -522,6 +522,7 @@ export function buildNoticeText(
       return gt`Factory restarted too often and stopped trying to continue. Estimated cost so far: ${{ cost }}. Starting again costs another turn.`;
     }
     default: {
+      if (op?.finishing) return gt`Finishing up…`;
       const wait = op?.waitingForBuilder;
       if (!wait) return null;
       const computer = wait.name;

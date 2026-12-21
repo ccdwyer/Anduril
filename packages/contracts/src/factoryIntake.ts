@@ -342,6 +342,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   restartable: Schema.optionalKey(Schema.NullOr(Schema.Literals(["start", "run", "pull_request"]))),
   /** Why the latest run failed. Sent to project owners only. */
   runError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The run failed and Factory is still saving the result a restart needs. */
+  finishing: Schema.optionalKey(Schema.Boolean),
   run: Schema.NullOr(Schema.String),
   deliveryTarget: Schema.optionalKey(Schema.NullOr(Schema.Literals(["local", "github"]))),
   deliveryKind: Schema.optional(Schema.NullOr(Schema.Literal("local"))),
