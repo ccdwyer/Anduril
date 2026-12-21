@@ -5119,7 +5119,7 @@
   "270cccb273fa8ebd": "Une personne peut soumettre du travail",
   "df6ecb01e01de1a1": "Au moins une personne doit pouvoir envoyer des demandes à Factory.",
   "bf4b4f047e597dcc": "Personne ne peut encore soumettre de travail.",
-  "4cc73f5ee45a5554": "Quand les builds sont activés, des agents IA exécutent et modifient du code dans les copies de travail de ce projet. Les désactiver arrête les nouveaux builds et les nouvelles vérifications, et refuse tout nouveau message dans les chats qui font partie du travail Factory de ce projet. Le premier tour d’un chat ou d’un workflow s’exécute quand même. Le travail déjà commencé peut se terminer.",
+  "19b914968ee04ba4": "Quand les builds sont activés, des agents IA exécutent et modifient du code dans les copies de travail de ce projet. Les désactiver arrête les nouveaux builds et les nouvelles vérifications, et refuse tout nouveau message que vous écrivez dans les chats qui font partie du travail Factory de ce projet. Le premier tour d’un chat ou d’un workflow s’exécute quand même. Le travail déjà commencé peut se terminer.",
   "44dd1fbb365d2266": "L’endroit où Factory garde les captures d’écran et les journaux qui montrent que chaque build a fonctionné.",
   "46d0a9146c44cfe2": "L’endroit où Factory place l’app de chaque build pour que tu puisses l’essayer.",
   "ac2df8787b1c1e4e": "Demandez à l’administrateur du serveur de choisir un répertoire accessible en écriture par le serveur. Vérifiez que le chemin ne contient ni fichiers ni liens rompus.",

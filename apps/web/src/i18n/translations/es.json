@@ -5131,7 +5131,7 @@
   "270cccb273fa8ebd": "Alguien puede enviar trabajo",
   "df6ecb01e01de1a1": "Al menos una persona debe poder enviar solicitudes a Factory.",
   "bf4b4f047e597dcc": "Nadie puede enviar trabajo todavía.",
-  "4cc73f5ee45a5554": "Con las compilaciones activadas, los agentes de IA ejecutan y editan código en las copias de trabajo de este proyecto. Al desactivarlas no se inician nuevas compilaciones ni comprobaciones, y se rechazan más mensajes en los chats que pertenecen al trabajo de Factory de este proyecto. El primer turno de un chat o de un flujo de trabajo se ejecuta igualmente. El trabajo ya iniciado puede terminar.",
+  "19b914968ee04ba4": "Con las compilaciones activadas, los agentes de IA ejecutan y editan código en las copias de trabajo de este proyecto. Al desactivarlas no se inician nuevas compilaciones ni comprobaciones, y se rechazan los mensajes que sigas escribiendo en los chats que pertenecen al trabajo de Factory de este proyecto. El primer turno de un chat o de un flujo de trabajo se ejecuta igualmente. El trabajo ya iniciado puede terminar.",
   "44dd1fbb365d2266": "Dónde guarda Factory las capturas y registros que demuestran que cada compilación funcionó.",
   "46d0a9146c44cfe2": "Dónde pone Factory la app de cada compilación para que puedas probarla.",
   "ac2df8787b1c1e4e": "Pide al administrador del servidor que elija un directorio en el que el servidor pueda escribir. Comprueba que la ruta no contenga archivos ni enlaces rotos.",
