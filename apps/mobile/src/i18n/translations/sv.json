@@ -8132,6 +8132,8 @@
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
   "7648cd8201317d85": "Misslyckades",
+  "62e389fb8589b644": "Kontrollen kunde inte köras. Kör den igen från Factory-tavlan på en dator.",
+  "a39d1717eed5df03": "Kontrollen kunde inte köras",
   "6d7d7fdff36841d6": "Behöver åtgärdas på datorn",
   "34c3fe619d8dfc0c": "Kontrollerar bygget",
   "2da5f5afe1b35d20": "Pull request väntar på granskning",
@@ -11791,6 +11793,24 @@
   "0ebc3a7fd7185e43": "Kontroller väntar",
   "094c3250d2163d3e": "Datorn som byggde detta tappade kontakten, så resultatet är okänt. Det kan redan ha debiterats. Inget nytt startades, och bygget fortsätter inte om datorn ansluts igen. En projektägare kan öppna Körningsdetaljer, godta den uppskattade kostnaden och sedan starta igen. Att starta igen kan kosta en andra gång.",
   "72933a17c88bf617": "Okänt resultat. Arbetet kan redan ha utförts. Be serverägaren kontrollera vad som hände innan du startar igen.",
+  "30f266862820cb60": "Kontrollens fil på den här arbetsnoden saknas, har ändrats eller kan inte läsas. Återställ den, eller ta bort arbetsnoden och lägg till den igen.",
+  "38eb78b537ce1061": "Den här arbetsnoden kunde inte hämta den här versionen av projektet. Kontrollera dess Git, dess åtkomst till repot och dess lediga diskutrymme.",
+  "31aff6abb3c516ef": "Den här versionen av projektet innehåller en specialfil eller en länk som inte leder till något inuti projektet. En arbetsnod kör inte sådana. Ta bort den från projektet.",
+  "2cdaba2915f9b250": "Den här arbetsnoden kunde inte förbereda kontrollen. Kontrollera dess lediga diskutrymme och behörigheter. Det kan också ha tagit för lång tid.",
+  "0cd9e89ad13892be": [
+    "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad, ”",
+    ["program"],
+    "”, kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator."
+  ],
+  "c4a526f2f9b9481c": "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator.",
+  "ffcc51d65ea7f6cb": [
+    "Kontrollen avbröts eftersom ”",
+    ["program"],
+    "” inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet."
+  ],
+  "33c9f85adf5441df": "Kontrollen avbröts eftersom ett program som den behöver inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet.",
+  "a70574060b1ba3fd": "Den här arbetsnoden kunde inte köra kontrollen.",
+  "646f1ed251d83a4f": "Det finns inget att godkänna än. Godkännandet öppnas när den här kontrollen är godkänd.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14611,6 +14631,25 @@
   "b7a6a8d6c37949f6": ["Flytta ", ["name"], " till en annan dator"],
   "cbce45c044c91933": "En korrigering har redan publicerats. Hantera återkopplingen på det här bygget eller skapa en ny begäran för fler ändringar.",
   "2a93b313a4e77c40": "Okänt resultat",
+  "2ba596d0cf9cfcbb": "Väntar på en dator som kan köra kontrollen igen",
+  "94fd09da495471a1": [
+    "Kontrollen ”",
+    ["check"],
+    "” startar när en dator som kan köra den är ledig."
+  ],
+  "f0106c0cb2d910dd": [
+    "Kontrollen ”",
+    ["check"],
+    "” kördes inte på ",
+    ["computer"],
+    ", så inget bedömdes."
+  ],
+  "57939eac5286ab58": ["Kontrollen ”", ["check"], "” kördes inte, så inget bedömdes."],
+  "19bf6632ec007178": ["Det senaste försöket startade inte: ", ["note"]],
+  "153f31441707d869": "En projektägare kan köra den igen på samma bygge.",
+  "f51cf1b7a59775a0": "Åtgärda detta och kör sedan kontrollen igen. Den använder samma bygge och kostar inget.",
+  "eec7b06ff699cc54": "Den kan inte köras igen: alla försök är förbrukade. Pausa bygget på tavlan eller låt det avslutas.",
+  "46b80005ef41d892": ["Bygget väntar till ", ["time"], " och avslutas sedan."],
   "3f661cf6f276edfa": "Håll ned",
   "f0e1a3c479431623": "Blockerat kommando",
   "5d683d82779e7fbb": "Arbetet återupptogs efter stopp",

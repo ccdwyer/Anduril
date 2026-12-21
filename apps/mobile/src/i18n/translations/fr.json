@@ -8248,6 +8248,8 @@
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
   "7648cd8201317d85": "Échec",
+  "62e389fb8589b644": "La vérification n’a pas pu s’exécuter. Relancez-la depuis le tableau Factory sur un ordinateur.",
+  "a39d1717eed5df03": "La vérification n’a pas pu s’exécuter",
   "6d7d7fdff36841d6": "Demande une intervention sur l’ordinateur",
   "34c3fe619d8dfc0c": "Vérification de la compilation",
   "2da5f5afe1b35d20": "Pull request en attente de revue",
@@ -11945,6 +11947,24 @@
   "0ebc3a7fd7185e43": "Vérifications en attente",
   "094c3250d2163d3e": "L’ordinateur qui réalisait ce build a perdu le contact, le résultat est donc inconnu. Il a peut-être déjà été facturé. Rien de nouveau n’a été lancé, et le reconnecter ne le fera pas reprendre. Un propriétaire du projet peut ouvrir Détails de l’exécution, accepter le coût estimé, puis relancer. Relancer peut coûter une deuxième fois.",
   "72933a17c88bf617": "Résultat inconnu. Le travail a peut-être déjà été effectué. Demandez au propriétaire du serveur de vérifier ce qui s’est passé avant de relancer.",
+  "30f266862820cb60": "Le fichier de la vérification sur ce worker est absent, modifié ou illisible. Restaurez-le, ou retirez le worker et ajoutez-le à nouveau.",
+  "38eb78b537ce1061": "Ce worker n’a pas pu récupérer cette version du projet. Vérifiez son Git, son accès au dépôt et son espace disque libre.",
+  "31aff6abb3c516ef": "Cette version du projet contient un fichier spécial, ou un lien qui ne mène à rien à l’intérieur du projet. Un worker ne les exécute pas. Retirez-le du projet.",
+  "2cdaba2915f9b250": "Ce worker n’a pas pu préparer la vérification. Vérifiez son espace disque libre et ses autorisations. La préparation a peut-être aussi pris trop de temps.",
+  "0cd9e89ad13892be": [
+    "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne, « ",
+    ["program"],
+    " », y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur."
+  ],
+  "c4a526f2f9b9481c": "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur.",
+  "ffcc51d65ea7f6cb": [
+    "La vérification s’est arrêtée car « ",
+    ["program"],
+    " » est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet."
+  ],
+  "33c9f85adf5441df": "La vérification s’est arrêtée car un programme dont elle a besoin est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet.",
+  "a70574060b1ba3fd": "Ce worker n’a pas pu exécuter la vérification.",
+  "646f1ed251d83a4f": "Il n’y a encore rien à approuver. L’approbation s’ouvre une fois cette vérification réussie.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14814,6 +14834,29 @@
   "b7a6a8d6c37949f6": ["Déplacer ", ["name"], " vers une autre machine"],
   "cbce45c044c91933": "Une correction a déjà été publiée. Traitez les retours sur cette version ou créez une nouvelle demande pour apporter d’autres modifications.",
   "2a93b313a4e77c40": "Résultat inconnu",
+  "2ba596d0cf9cfcbb": "En attente d’un ordinateur pour relancer la vérification",
+  "94fd09da495471a1": [
+    "La vérification « ",
+    ["check"],
+    " » démarre dès qu’un ordinateur capable de l’exécuter est libre."
+  ],
+  "f0106c0cb2d910dd": [
+    "La vérification « ",
+    ["check"],
+    " » ne s’est pas exécutée sur ",
+    ["computer"],
+    ", donc rien n’a été évalué."
+  ],
+  "57939eac5286ab58": [
+    "La vérification « ",
+    ["check"],
+    " » ne s’est pas exécutée, donc rien n’a été évalué."
+  ],
+  "19bf6632ec007178": ["Le dernier essai n’a pas démarré : ", ["note"]],
+  "153f31441707d869": "Un propriétaire du projet peut la relancer sur le même build.",
+  "f51cf1b7a59775a0": "Corrigez cela, puis relancez la vérification. Elle utilise le même build et ne coûte rien.",
+  "eec7b06ff699cc54": "Impossible de la relancer : tous les essais sont épuisés. Suspendez ce build sur le tableau ou laissez-le se terminer.",
+  "46b80005ef41d892": ["Le build attend jusqu’au ", ["time"], ", puis se termine."],
   "3f661cf6f276edfa": "Appui long",
   "f0e1a3c479431623": "Commande bloquée",
   "5d683d82779e7fbb": "Le travail a repris après l’arrêt",

@@ -8213,6 +8213,8 @@
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",
   "7648cd8201317d85": "Fehlgeschlagen",
+  "62e389fb8589b644": "Prüfung konnte nicht ausgeführt werden. Führe sie an einem Computer über das Factory-Board erneut aus.",
+  "a39d1717eed5df03": "Prüfung konnte nicht ausgeführt werden",
   "6d7d7fdff36841d6": "Erfordert Aufmerksamkeit am Computer",
   "34c3fe619d8dfc0c": "Build wird geprüft",
   "2da5f5afe1b35d20": "Pull Request wartet auf Review",
@@ -11919,6 +11921,24 @@
   "0ebc3a7fd7185e43": "Checks ausstehend",
   "094c3250d2163d3e": "Der Computer, auf dem dies gebaut wird, hat den Kontakt verloren, daher ist das Ergebnis unbekannt. Möglicherweise wurde bereits etwas berechnet. Es wurde nichts Neues gestartet, und eine neue Verbindung setzt den Build nicht fort. Ein Projektinhaber kann die Laufdetails öffnen, die geschätzten Kosten akzeptieren und dann erneut starten. Ein erneuter Start kann ein zweites Mal kosten.",
   "72933a17c88bf617": "Ergebnis unbekannt. Die Arbeit könnte bereits ausgeführt worden sein. Bitte den Serverinhaber, vor einem Neustart zu prüfen, was passiert ist.",
+  "30f266862820cb60": "Die Datei der Prüfung auf diesem Worker fehlt, wurde geändert oder ist nicht lesbar. Stelle sie wieder her oder entferne den Worker und füge ihn neu hinzu.",
+  "38eb78b537ce1061": "Dieser Worker konnte diese Version des Projekts nicht abrufen. Prüfe sein Git, seinen Zugriff auf das Repository und seinen freien Speicherplatz.",
+  "31aff6abb3c516ef": "Diese Version des Projekts enthält eine Spezialdatei oder einen Link, der nicht zu etwas innerhalb des Projekts führt. Ein Worker führt so etwas nicht aus. Entferne das aus dem Projekt.",
+  "2cdaba2915f9b250": "Dieser Worker konnte die Prüfung nicht vorbereiten. Prüfe seinen freien Speicherplatz und seine Berechtigungen. Möglicherweise hat es auch zu lange gedauert.",
+  "0cd9e89ad13892be": [
+    "Dieser Worker konnte die Prüfung nicht starten. Das in ihrer ersten Zeile genannte Programm „",
+    ["program"],
+    "“ fehlt dort möglicherweise, oder die Datei der Prüfung ist für eine andere Art von Computer."
+  ],
+  "c4a526f2f9b9481c": "Dieser Worker konnte die Prüfung nicht starten. Das in ihrer ersten Zeile genannte Programm fehlt dort möglicherweise, oder die Datei der Prüfung ist für eine andere Art von Computer.",
+  "ffcc51d65ea7f6cb": [
+    "Die Prüfung brach ab, weil „",
+    ["program"],
+    "“ nicht gefunden wurde oder nicht ausgeführt werden konnte. Möglicherweise fehlt es auf diesem Worker, oder diese Änderung hat es aus dem Projekt entfernt."
+  ],
+  "33c9f85adf5441df": "Die Prüfung brach ab, weil ein benötigtes Programm nicht gefunden wurde oder nicht ausgeführt werden konnte. Möglicherweise fehlt es auf diesem Worker, oder diese Änderung hat es aus dem Projekt entfernt.",
+  "a70574060b1ba3fd": "Dieser Worker konnte die Prüfung nicht ausführen.",
+  "646f1ed251d83a4f": "Es gibt noch nichts zu genehmigen. Die Genehmigung öffnet sich, sobald diese Prüfung bestanden ist.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14801,6 +14821,25 @@
   "b7a6a8d6c37949f6": [["name"], " auf einen anderen Rechner verschieben"],
   "cbce45c044c91933": "Eine Korrektur wurde bereits veröffentlicht. Kläre die Rückmeldungen zu diesem Build oder starte für weitere Änderungen eine neue Anfrage.",
   "2a93b313a4e77c40": "Ergebnis unbekannt",
+  "2ba596d0cf9cfcbb": "Wartet auf einen Computer, der die Prüfung erneut ausführt",
+  "94fd09da495471a1": [
+    "Die Prüfung „",
+    ["check"],
+    "“ startet, sobald ein passender Computer frei ist."
+  ],
+  "f0106c0cb2d910dd": [
+    "Die Prüfung „",
+    ["check"],
+    "“ lief auf ",
+    ["computer"],
+    " nicht, daher wurde nichts beurteilt."
+  ],
+  "57939eac5286ab58": ["Die Prüfung „", ["check"], "“ lief nicht, daher wurde nichts beurteilt."],
+  "19bf6632ec007178": ["Der letzte Versuch wurde nicht gestartet: ", ["note"]],
+  "153f31441707d869": "Ein Projektinhaber kann sie für denselben Build erneut ausführen.",
+  "f51cf1b7a59775a0": "Behebe das und führe die Prüfung dann erneut aus. Sie nutzt denselben Build und kostet nichts.",
+  "eec7b06ff699cc54": "Sie kann nicht erneut ausgeführt werden: Alle Versuche sind verbraucht. Stelle diesen Build auf dem Board zurück oder lass ihn enden.",
+  "46b80005ef41d892": ["Der Build wartet bis ", ["time"], " und endet dann."],
   "3f661cf6f276edfa": "Gedrückt halten",
   "f0e1a3c479431623": "Blockierter Befehl",
   "5d683d82779e7fbb": "Arbeit nach Stopp wieder aufgenommen",

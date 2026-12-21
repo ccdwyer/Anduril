@@ -91,6 +91,8 @@ export const FactoryExecutionGetRunTraceResult = Schema.Struct({
     }),
   ),
   completed: Schema.Array(Schema.String),
+  /** The run is stopped at this worker check, which did not run and can run again. */
+  pausedCheck: Schema.optionalKey(Schema.String),
   checkpoints: Schema.Array(
     Schema.Struct({
       seq: Schema.Number,

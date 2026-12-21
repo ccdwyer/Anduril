@@ -453,7 +453,8 @@ export const makeRemoteCheckHandler =
       if (!pin) {
         const previous =
           yield* options.sql`SELECT 1 FROM factory_distributed_jobs WHERE job_id=${jobId}`;
-        if (previous.length)
+        // A press can name a job that was never queued. Its first try still went to a worker.
+        if (again || previous.length)
           return yield* refuse("A prior remote check requires its original pin.");
         return yield* options.local(context);
       }

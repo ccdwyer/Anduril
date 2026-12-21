@@ -8950,6 +8950,8 @@
   "8f87dd57633cf866": "Wymaga zatwierdzenia",
   "775c4a4f12684201": "Wymaga Twojego wkładu",
   "7648cd8201317d85": "Nieudane",
+  "62e389fb8589b644": "Nie udało się uruchomić sprawdzenia. Uruchom je ponownie z tablicy Factory na komputerze.",
+  "a39d1717eed5df03": "Nie udało się uruchomić sprawdzenia",
   "6d7d7fdff36841d6": "Wymaga uwagi na komputerze",
   "34c3fe619d8dfc0c": "Sprawdzanie kompilacji",
   "2da5f5afe1b35d20": "Pull request czeka na przegląd",
@@ -12896,6 +12898,24 @@
   "0ebc3a7fd7185e43": "Kontrole oczekują",
   "094c3250d2163d3e": "Komputer wykonujący tę kompilację stracił kontakt, więc wynik jest nieznany. Koszt mógł już zostać naliczony. Nic nowego nie uruchomiono, a ponowne połączenie jej nie wznowi. Właściciel projektu może otworzyć Szczegóły uruchomienia, zaakceptować szacowany koszt, a potem uruchomić ponownie. Ponowne uruchomienie może kosztować drugi raz.",
   "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
+  "30f266862820cb60": "Plik sprawdzenia na tym agencie roboczym nie istnieje, został zmieniony albo nie można go odczytać. Przywróć go albo usuń agent roboczy i dodaj go ponownie.",
+  "38eb78b537ce1061": "Ten agent roboczy nie mógł pobrać tej wersji projektu. Sprawdź jego Gita, dostęp do repozytorium i wolne miejsce na dysku.",
+  "31aff6abb3c516ef": "Ta wersja projektu zawiera plik specjalny albo link, który nie prowadzi do niczego wewnątrz projektu. Agent roboczy ich nie uruchamia. Usuń to z projektu.",
+  "2cdaba2915f9b250": "Ten agent roboczy nie mógł przygotować sprawdzenia. Sprawdź jego wolne miejsce na dysku i uprawnienia. Mogło to też trwać zbyt długo.",
+  "0cd9e89ad13892be": [
+    "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza, „",
+    ["program"],
+    "”, albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera."
+  ],
+  "c4a526f2f9b9481c": "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera.",
+  "ffcc51d65ea7f6cb": [
+    "Sprawdzenie zostało przerwane, ponieważ nie znaleziono programu „",
+    ["program"],
+    "” lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu."
+  ],
+  "33c9f85adf5441df": "Sprawdzenie zostało przerwane, ponieważ nie znaleziono potrzebnego programu lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu.",
+  "a70574060b1ba3fd": "Ten agent roboczy nie mógł uruchomić sprawdzenia.",
+  "646f1ed251d83a4f": "Nie ma jeszcze nic do zatwierdzenia. Zatwierdzenie otworzy się, gdy to sprawdzenie zakończy się powodzeniem.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -15887,6 +15907,29 @@
   "b7a6a8d6c37949f6": ["Przenieś ", ["name"], " na inną maszynę"],
   "cbce45c044c91933": "Opublikowano już jedną poprawkę. Uwzględnij uwagi do tej kompilacji lub utwórz nowe zgłoszenie, jeśli potrzebne są kolejne zmiany.",
   "2a93b313a4e77c40": "Wynik nieznany",
+  "2ba596d0cf9cfcbb": "Oczekiwanie na komputer, który ponownie uruchomi sprawdzenie",
+  "94fd09da495471a1": [
+    "Sprawdzenie „",
+    ["check"],
+    "” rozpocznie się, gdy zwolni się komputer, który może je uruchomić."
+  ],
+  "f0106c0cb2d910dd": [
+    "Sprawdzenie „",
+    ["check"],
+    "” nie uruchomiło się na komputerze ",
+    ["computer"],
+    ", więc nic nie zostało ocenione."
+  ],
+  "57939eac5286ab58": [
+    "Sprawdzenie „",
+    ["check"],
+    "” nie uruchomiło się, więc nic nie zostało ocenione."
+  ],
+  "19bf6632ec007178": ["Ostatnia próba się nie rozpoczęła: ", ["note"]],
+  "153f31441707d869": "Właściciel projektu może uruchomić je ponownie na tej samej kompilacji.",
+  "f51cf1b7a59775a0": "Napraw to, a potem uruchom sprawdzenie ponownie. Używa tej samej kompilacji i nic nie kosztuje.",
+  "eec7b06ff699cc54": "Nie można uruchomić go ponownie: wykorzystano wszystkie próby. Wstrzymaj tę kompilację na tablicy albo pozwól jej się zakończyć.",
+  "46b80005ef41d892": ["Kompilacja czeka do ", ["time"], ", a potem się kończy."],
   "3f661cf6f276edfa": "Przytrzymanie",
   "f0e1a3c479431623": "Zablokowane polecenie",
   "5d683d82779e7fbb": "Praca została wznowiona po zatrzymaniu",

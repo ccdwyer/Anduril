@@ -48,6 +48,10 @@ export function requestStatusText(status: RequestStatus, m: MessageResolver): st
       return m(msg("Stopped: over its budget"));
     case "failed":
       return m(msg("Failed"));
+    case "checkNotRun":
+      return status.waiting
+        ? m(msg("Check couldn’t run. Run it again from the Factory board on a computer."))
+        : m(msg("Check couldn’t run"));
     case "stuck":
       return m(msg("Needs attention on the computer"));
     case "verifying":

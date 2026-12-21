@@ -8201,6 +8201,8 @@
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
   "7648cd8201317d85": "Falhou",
+  "62e389fb8589b644": "Não foi possível executar a verificação. Execute-a novamente pelo quadro do Factory em um computador.",
+  "a39d1717eed5df03": "Não foi possível executar a verificação",
   "6d7d7fdff36841d6": "Precisa de atenção no computador",
   "34c3fe619d8dfc0c": "Verificando a compilação",
   "2da5f5afe1b35d20": "Pull request aguardando revisão",
@@ -11882,6 +11884,24 @@
   "0ebc3a7fd7185e43": "Verificações pendentes",
   "094c3250d2163d3e": "O computador que fazia este build perdeu o contato, então o resultado é desconhecido. Talvez já tenha sido cobrado. Nada de novo foi iniciado, e reconectar não vai continuá-lo. Um proprietário do projeto pode abrir Detalhes da execução, aceitar o custo estimado e iniciar de novo. Iniciar de novo pode custar uma segunda vez.",
   "72933a17c88bf617": "Resultado desconhecido. O trabalho pode já ter sido executado. Peça ao proprietário do servidor que confira o que aconteceu antes de iniciar novamente.",
+  "30f266862820cb60": "O arquivo da verificação neste worker está ausente, foi alterado ou não pode ser lido. Restaure-o ou remova o worker e adicione-o novamente.",
+  "38eb78b537ce1061": "Este worker não conseguiu obter esta versão do projeto. Verifique o Git, o acesso ao repositório e o espaço livre em disco dele.",
+  "31aff6abb3c516ef": "Esta versão do projeto contém um arquivo especial ou um link que não leva a nada dentro do projeto. Um worker não executa isso. Remova-o do projeto.",
+  "2cdaba2915f9b250": "Este worker não conseguiu preparar a verificação. Verifique o espaço livre em disco e as permissões dele. Também pode ter demorado demais.",
+  "0cd9e89ad13892be": [
+    "Este worker não conseguiu iniciar a verificação. O programa indicado na primeira linha, “",
+    ["program"],
+    "”, pode não existir nele, ou o arquivo da verificação é para outro tipo de computador."
+  ],
+  "c4a526f2f9b9481c": "Este worker não conseguiu iniciar a verificação. O programa indicado na primeira linha pode não existir nele, ou o arquivo da verificação é para outro tipo de computador.",
+  "ffcc51d65ea7f6cb": [
+    "A verificação parou porque “",
+    ["program"],
+    "” não foi encontrado ou não pôde ser executado. Ele pode não existir neste worker, ou esta alteração pode tê-lo removido do projeto."
+  ],
+  "33c9f85adf5441df": "A verificação parou porque um programa necessário não foi encontrado ou não pôde ser executado. Ele pode não existir neste worker, ou esta alteração pode tê-lo removido do projeto.",
+  "a70574060b1ba3fd": "Este worker não conseguiu executar a verificação.",
+  "646f1ed251d83a4f": "Ainda não há nada para aprovar. A aprovação abre depois que esta verificação for aprovada.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14753,6 +14773,29 @@
   "b7a6a8d6c37949f6": ["Mover ", ["name"], " para outra máquina"],
   "cbce45c044c91933": "Uma correção já foi publicada. Resolva os comentários sobre esta compilação ou abra uma nova solicitação para fazer outras alterações.",
   "2a93b313a4e77c40": "Resultado desconhecido",
+  "2ba596d0cf9cfcbb": "Aguardando um computador para executar a verificação novamente",
+  "94fd09da495471a1": [
+    "A verificação “",
+    ["check"],
+    "” começa quando um computador capaz de executá-la estiver livre."
+  ],
+  "f0106c0cb2d910dd": [
+    "A verificação “",
+    ["check"],
+    "” não foi executada em ",
+    ["computer"],
+    ", então nada foi avaliado."
+  ],
+  "57939eac5286ab58": [
+    "A verificação “",
+    ["check"],
+    "” não foi executada, então nada foi avaliado."
+  ],
+  "19bf6632ec007178": ["A última tentativa não começou: ", ["note"]],
+  "153f31441707d869": "Um proprietário do projeto pode executá-la novamente no mesmo build.",
+  "f51cf1b7a59775a0": "Corrija isso e execute a verificação novamente. Ela usa o mesmo build e não custa nada.",
+  "eec7b06ff699cc54": "Não é possível executá-la novamente: todas as tentativas foram usadas. Suspenda este build no quadro ou deixe-o terminar.",
+  "46b80005ef41d892": ["O build aguarda até ", ["time"], " e depois termina."],
   "3f661cf6f276edfa": "Manter pressionado",
   "f0e1a3c479431623": "Comando bloqueado",
   "5d683d82779e7fbb": "O trabalho foi retomado após a parada",

@@ -4,7 +4,7 @@ import {
   RemoteCheckCursor,
   SteeringAuthorId,
 } from "@t3tools/contracts";
-import { remoteUnknownText, remoteCheckText } from "@t3tools/shared/factoryInbox";
+import { checkNotRunText, remoteUnknownText, remoteCheckText } from "@t3tools/shared/factoryInbox";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -39,31 +39,6 @@ const decodeEvents = Schema.decodeUnknownSync(
     ).check(Schema.isMaxLength(pageSize)),
   }),
 );
-function notRunText(
-  { reason, program }: { readonly reason: string; readonly program?: string },
-  gt: ReturnType<typeof useGT>,
-) {
-  switch (reason) {
-    case "check_changed":
-      return gt`The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.`;
-    case "source_unavailable":
-      return gt`This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.`;
-    case "source_refused":
-      return gt`This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.`;
-    case "worker_problem":
-      return gt`This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.`;
-    case "check_not_started":
-      return program
-        ? gt`This worker could not start the check. The program its first line names, “${{ program }}”, may be missing there, or the check’s file is for another kind of computer.`
-        : gt`This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.`;
-    case "check_tool_missing":
-      return program
-        ? gt`The check stopped because “${{ program }}” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`
-        : gt`The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`;
-    default:
-      return gt`This worker could not run the check.`;
-  }
-}
 const checkView = Schema.Struct({
   job: Schema.Struct({
     jobId: Schema.NonEmptyString,
@@ -342,8 +317,8 @@ function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 
                 )}
                 {checkNotRun && (
                   <p className="break-normal">
-                    {notRunText(checkNotRun, gt)}{" "}
-                    {gt`The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. Then start a new run.`}
+                    {checkNotRunText(checkNotRun, gt)}{" "}
+                    {gt`The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. If the request still waits for this check, run it again there. Otherwise start a new run.`}
                   </p>
                 )}
                 {state === "indeterminate" && !checkNotRun && (

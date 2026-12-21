@@ -147,7 +147,7 @@ The native CLI gets workspace write access to its disposable checkout. The coord
 
 ## When a check couldn't run
 
-A worker that can't run a check says so instead of failing it. The run stops without a verdict and never reaches approval. Factory doesn't retry it or send it to another worker. The Board and **Remote workflow checks** name the computer and the reason:
+A worker that can't run a check says so instead of failing it. Nothing was judged, so the build waits at that check and doesn't reach approval. The Board, the request's chat and **Needs you** show **Check couldn’t run** with the computer and the reason:
 
 - The check's file on the worker is missing or changed.
 - The worker couldn't get that version of the project.
@@ -156,7 +156,22 @@ A worker that can't run a check says so instead of failing it. The run stops wit
 - The check couldn't start, for example because the program in its first line isn't installed.
 - The check started, but a program it needs was not found or could not be run (exit code 126 or 127). Look at the change too. It may have removed that program from the project.
 
-Fix the cause, or pause that worker so another one takes the check. Then start a new run. A check that started and then ran too long, printed too much or crashed still counts as failed.
+Fix the cause, or pause that worker so another one takes the check. Then a project owner chooses **Run the check again**. The check runs on the same build, no agent starts and nothing is charged. If no computer can take it, the build goes on waiting and says so. After the check passes, the build continues as usual.
+
+- The build waits for 7 days, and the check can be run again 10 times. Then the build ends with the same reason.
+- To stop waiting, choose **Settle build** on the Board. Switching builds off for the project also ends the wait. While Factory is frozen, the build waits and the button starts nothing.
+- The button refuses when the build's branch or the check itself changed after the build started.
+- Other builds in the project go on while one waits.
+- A build with an approval in another branch of its workflow opens that approval only after the check has passed.
+
+Some builds don't wait. They end, and you start a new run:
+
+- A ticket of a larger feature, and a workflow that another workflow started.
+- A version of the project with a special file or an unsafe link, because it can't run on any worker.
+
+Known limit: Factory shows a waiting check in the app only. It sends no webhook until the build ends, so look at the Board if webhooks are your only alerts.
+
+A check that started and then ran too long, printed too much or crashed still counts as failed.
 
 A worker set up with an earlier version reports all of these as failed. To update it, remove the worker and add it again.
 

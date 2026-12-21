@@ -24,6 +24,7 @@ import {
   buildNoticeText,
   buildReadyText,
   budgetStopLabel,
+  checkDidNotRunLabel,
   checkFailedText,
   workerPausedStop,
   queueWaitText,
@@ -258,7 +259,8 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
         );
       return (
         <>
-          {gt`Workflow failed`} · {failedRunNextStep(ticket.operation, gt, noProvider)}
+          {ticket.operation?.checkNotRun ? checkDidNotRunLabel(gt) : gt`Workflow failed`} ·{" "}
+          {failedRunNextStep(ticket.operation, gt, noProvider)}
         </>
       );
     default: {

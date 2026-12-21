@@ -349,6 +349,8 @@ export function deliveryStop(ticket: Ticket, gt: Translate) {
   if (remote) return remote;
   switch (ticket.reason) {
     case "paused": {
+      if (ticket.operation?.checkPause?.waiting)
+        return checkPauseText(ticket.operation.checkPause, gt);
       if (!ticket.operation?.controlHold && ticket.operation?.workerPaused)
         return workerPausedStop(gt);
       const label =
@@ -468,6 +470,74 @@ export function remoteOutcome(
 
 export function remoteUnknownText(gt: Translate) {
   return gt`Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`;
+}
+
+/** Why a worker could not run a check. `reason` is what the worker reported. */
+export function checkNotRunText(
+  { reason, program }: { readonly reason: string; readonly program?: string },
+  gt: Translate,
+) {
+  switch (reason) {
+    case "check_changed":
+      return gt`The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.`;
+    case "source_unavailable":
+      return gt`This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.`;
+    case "source_refused":
+      return gt`This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.`;
+    case "worker_problem":
+      return gt`This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.`;
+    case "check_not_started":
+      return program
+        ? gt`This worker could not start the check. The program its first line names, “${{ program }}”, may be missing there, or the check’s file is for another kind of computer.`
+        : gt`This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.`;
+    case "check_tool_missing":
+      return program
+        ? gt`The check stopped because “${{ program }}” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`
+        : gt`The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`;
+    default:
+      return gt`This worker could not run the check.`;
+  }
+}
+
+type CheckPause = NonNullable<FactoryWorkItemOperation["checkPause"]>;
+export const checkDidNotRunLabel = (gt: Translate) => gt`Check couldn’t run`;
+export const checkApprovalWaitsText = (gt: Translate) =>
+  gt`There is nothing to approve yet. The approval opens after this check has passed.`;
+
+/** No approval of a run can be given while a check of that run has not run. */
+export const approvalWaitsForCheck = (
+  waiting: boolean,
+  decision: Pick<DecisionRecordView, "decisionId" | "state">,
+) => waiting && decision.state === "open" && decision.decisionId.startsWith("gate:");
+
+/** A build that waits because a worker could not run its check, or runs that check again. */
+export function checkPauseText(pause: CheckPause, gt: Translate) {
+  const { check, hostName, reason, program, note } = pause;
+  if (!pause.waiting)
+    return {
+      label: gt`Waiting for a computer to run the check again`,
+      action: gt`The check “${{ check }}” starts when a computer that can run it is free.`,
+    };
+  const until = DateTime.toDateUtc(DateTime.makeUnsafe(pause.endsAtMs)).toLocaleString();
+  return {
+    label: checkDidNotRunLabel(gt),
+    action: [
+      hostName
+        ? gt`The check “${{ check }}” did not run on ${{ computer: hostName }}, so nothing was judged.`
+        : gt`The check “${{ check }}” did not run, so nothing was judged.`,
+      reason ? checkNotRunText({ reason, ...(program ? { program } : {}) }, gt) : null,
+      note ? gt`The last try did not start: ${{ note }}` : null,
+      pause.approvalWaiting ? checkApprovalWaitsText(gt) : null,
+      !pause.canRerun
+        ? gt`A project owner can run it again on the same build.`
+        : pause.pressesLeft > 0
+          ? gt`Fix this, then run the check again. It uses the same build and costs nothing.`
+          : gt`It can’t be run again: every try is used up. Settle this build on the Board, or let it end.`,
+      gt`The build waits until ${{ time: until }} and then ends.`,
+    ]
+      .filter((text) => text !== null)
+      .join(" "),
+  };
 }
 
 export function remoteCheckText(
@@ -598,6 +668,8 @@ export function runProgress(
     case "ticketBlocked":
       return ticket.operation?.feature ? featureProgress(ticket.operation.feature, gt) : null;
     case "running":
+      if (ticket.operation?.checkPause)
+        return checkPauseText(ticket.operation.checkPause, gt).label;
       // Step ids are workflow-authored; only the bundled ones have a worded state.
       switch (ticket.operation?.currentNode) {
         case "build":
@@ -742,7 +814,7 @@ export function statusText(
     case "stale":
       return gt`Build superseded`;
     case "failed":
-      return gt`Workflow failed`;
+      return ticket.operation?.checkNotRun ? checkDidNotRunLabel(gt) : gt`Workflow failed`;
     case "budget":
       return ticket.operation?.budgetHold
         ? budgetStopLabel(ticket.operation, gt)

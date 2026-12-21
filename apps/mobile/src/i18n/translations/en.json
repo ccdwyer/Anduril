@@ -8051,6 +8051,8 @@
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
   "7648cd8201317d85": "Failed",
+  "62e389fb8589b644": "Check couldn’t run. Run it again from the Factory board on a computer.",
+  "a39d1717eed5df03": "Check couldn’t run",
   "6d7d7fdff36841d6": "Needs attention on the computer",
   "34c3fe619d8dfc0c": "Checking the build",
   "2da5f5afe1b35d20": "Pull request waiting for review",
@@ -11696,6 +11698,24 @@
   "0ebc3a7fd7185e43": "Checks pending",
   "094c3250d2163d3e": "The computer building this lost contact, so the result is unknown. It may already have been charged. Nothing new was started, and reconnecting won’t continue it. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
   "72933a17c88bf617": "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
+  "30f266862820cb60": "The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.",
+  "38eb78b537ce1061": "This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
+  "31aff6abb3c516ef": "This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.",
+  "2cdaba2915f9b250": "This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.",
+  "0cd9e89ad13892be": [
+    "This worker could not start the check. The program its first line names, “",
+    ["program"],
+    "”, may be missing there, or the check’s file is for another kind of computer."
+  ],
+  "c4a526f2f9b9481c": "This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.",
+  "ffcc51d65ea7f6cb": [
+    "The check stopped because “",
+    ["program"],
+    "” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project."
+  ],
+  "33c9f85adf5441df": "The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.",
+  "a70574060b1ba3fd": "This worker could not run the check.",
+  "646f1ed251d83a4f": "There is nothing to approve yet. The approval opens after this check has passed.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14528,6 +14548,25 @@
   "b7a6a8d6c37949f6": ["Move ", ["name"], " to another machine"],
   "cbce45c044c91933": "One correction has already been published. Resolve the feedback on this build or start a new request for further changes.",
   "2a93b313a4e77c40": "Result unknown",
+  "2ba596d0cf9cfcbb": "Waiting for a computer to run the check again",
+  "94fd09da495471a1": [
+    "The check “",
+    ["check"],
+    "” starts when a computer that can run it is free."
+  ],
+  "f0106c0cb2d910dd": [
+    "The check “",
+    ["check"],
+    "” did not run on ",
+    ["computer"],
+    ", so nothing was judged."
+  ],
+  "57939eac5286ab58": ["The check “", ["check"], "” did not run, so nothing was judged."],
+  "19bf6632ec007178": ["The last try did not start: ", ["note"]],
+  "153f31441707d869": "A project owner can run it again on the same build.",
+  "f51cf1b7a59775a0": "Fix this, then run the check again. It uses the same build and costs nothing.",
+  "eec7b06ff699cc54": "It can’t be run again: every try is used up. Settle this build on the Board, or let it end.",
+  "46b80005ef41d892": ["The build waits until ", ["time"], " and then ends."],
   "3f661cf6f276edfa": "Hold",
   "f0e1a3c479431623": "Blocked command",
   "5d683d82779e7fbb": "Work restarted after Stop",

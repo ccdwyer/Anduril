@@ -21,6 +21,7 @@ import {
   StepForwardIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { checkDidNotRunLabel } from "@t3tools/shared/factoryInbox";
 import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
@@ -47,7 +48,7 @@ interface RunExplorerProps {
 }
 
 type Frame = RunTrace["checkpoints"][number];
-type NodeState = Frame["status"] | "pending" | "skipped";
+type NodeState = Frame["status"] | "pending" | "skipped" | "not_run";
 
 function StepStatus({ state }: { state: NodeState }) {
   const gt = useGT();
@@ -59,6 +60,7 @@ function StepStatus({ state }: { state: NodeState }) {
       budget_exceeded: [CircleXIcon, gt`Budget exceeded`, "text-destructive"],
       failed: [CircleXIcon, gt`Failed`, "text-destructive"],
       cancelled: [CircleXIcon, gt`Cancelled`, "text-muted-foreground"],
+      not_run: [CirclePauseIcon, checkDidNotRunLabel(gt), "text-warning"],
       pending: [CircleIcon, gt`Pending`, "text-muted-foreground"],
       skipped: [CircleIcon, gt`Not confirmed`, "text-muted-foreground"],
     } as const satisfies Record<NodeState, readonly [typeof CircleIcon, string, string]>
@@ -355,14 +357,19 @@ function LiveRun({
       </div>
     );
   const completed = new Set(model.completed.slice(0, frame.completedCount));
+  // The checkpoint of a paused check still says running.
+  const pausedCheck = replay ? undefined : model.pausedCheck;
+  const runState = (status: Frame["status"]) => (pausedCheck ? "not_run" : status);
   const stateOf = (id: string): NodeState =>
-    frame.nodeId === id
-      ? frame.status
-      : completed.has(id)
-        ? "completed"
-        : frame.status === "running" || frame.status === "waiting_approval"
-          ? "pending"
-          : "skipped";
+    id === pausedCheck
+      ? "not_run"
+      : frame.nodeId === id
+        ? frame.status
+        : completed.has(id)
+          ? "completed"
+          : frame.status === "running" || frame.status === "waiting_approval"
+            ? "pending"
+            : "skipped";
   const active = selected ?? frame.nodeId ?? model.completed[frame.completedCount - 1];
   const node = model.nodes.find((n) => n.nodeId === active) ?? model.nodes[0];
   const names = new Map(model.nodes.map((n) => [n.nodeId, n.label]));
@@ -395,7 +402,7 @@ function LiveRun({
             <span className="rounded border bg-muted/50 px-1.5 font-mono text-muted-foreground">
               v{model.version}
             </span>
-            <StepStatus state={frame.status} />
+            <StepStatus state={runState(frame.status)} />
           </div>
           <p className="break-all font-mono text-2xs text-muted-foreground">{model.runId}</p>
           {(model.runs?.length ?? 0) > 1 && (
@@ -409,7 +416,9 @@ function LiveRun({
                   <time className="tabular-nums text-muted-foreground">
                     {checkpointTime.format(run.startedAtMs)}
                   </time>
-                  <StepStatus state={run.status} />
+                  <StepStatus
+                    state={run.runId === model.runId ? runState(run.status) : run.status}
+                  />
                   <span className="break-all font-mono text-2xs">{run.runId}</span>
                   {run.runId === model.runId && <span>{gt`Current run`}</span>}
                 </li>
@@ -613,6 +622,7 @@ function LiveRun({
           activeThreadId={trace.requestId}
           composerConnection={null}
           reviewOpen
+          waitsForCheck={!!pausedCheck}
           onRequestRevision={(context) => {
             const target = scopeThreadRef(environmentId, trace.requestId);
             if (!readComposerDraftPrompt(target)) {
@@ -664,6 +674,9 @@ function LiveRun({
                         : gt`This step stopped. Inspect the activity and evidence before retrying from chat.`}
                     </p>
                   )}
+                {node.nodeId === pausedCheck && (
+                  <p className="text-warning">{gt`This check did not run, so nothing was judged. Run it again from the Board or the chat.`}</p>
+                )}
                 {node.kind === "fanout" && (
                   <p className="text-muted-foreground">{gt`Branch entries show their own progress. The join confirms that all branches finished.`}</p>
                 )}
