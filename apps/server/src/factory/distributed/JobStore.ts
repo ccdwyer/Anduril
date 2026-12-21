@@ -413,6 +413,17 @@ export const cancelQueuedForProject = Effect.fn("JobStore.cancelQueuedForProject
   atomic,
   sanitize,
 );
+// The run ended, so a check it queued has nobody to answer to.
+export const cancelQueuedForRuns = Effect.fn("JobStore.cancelQueuedForRuns")(
+  function* (runIds: ReadonlyArray<string>) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE factory_distributed_jobs
+ SET state='cancelled',lease_digest=NULL,updated_at_ms=${yield* queueTime}
+ WHERE state='queued' AND run_id IN ${sql.in(runIds)}`;
+  },
+  atomic,
+  sanitize,
+);
 // Snapshot identity while the switch write is serialized. Queue clocks can differ from the server's.
 export const queuedBuildIds = Effect.fn("JobStore.queuedBuildIds")(function* (
   projectId: string | null,

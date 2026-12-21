@@ -24,7 +24,8 @@ import {
 } from "../execution/BuildsSwitch.ts";
 import { MAX_SERVED_FILE_BYTES, readRegularFile } from "./RegularFile.ts";
 import { packRevision } from "./Snapshot.ts";
-import { JobSpec } from "./Protocol.ts";
+import { type PausedCheckRow, readPausedCheck, tryStep } from "./PausedChecks.ts";
+import { CheckNotRunReason, JobSpec } from "./Protocol.ts";
 
 const { projectId, actionId, version, contentSha256, capability } = JobSpec.fields;
 const isRevision = Schema.is(JobSpec.fields.revision);
@@ -206,7 +207,12 @@ const dispatch = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ dispatch: Schema.optionalKey(Schema.String) })),
 );
 // Names the workers a project's check could have gone to, so the owner knows what to change.
-const unclaimedReason = (stateSql: SqlClient.SqlClient, projectId: string, capability: string) =>
+const unclaimedReason = (
+  stateSql: SqlClient.SqlClient,
+  projectId: string,
+  capability: string,
+  next: string,
+) =>
   stateSql<{
     readonly host_name: string;
     readonly status: string;
@@ -226,10 +232,10 @@ const unclaimedReason = (stateSql: SqlClient.SqlClient, projectId: string, capab
       );
       const ready = able.filter((row) => row.status === "active");
       if (!able.length)
-        return `no worker for this project offers the “${capability}” capability. Add one in Connections → Workers, then start a new run.`;
+        return `no worker for this project offers the “${capability}” capability. Add one in Connections → Workers, then ${next}.`;
       if (!ready.length)
-        return `${able.map((row) => `${row.host_name} is ${row.status === "draining" ? "paused" : row.status}`).join(", ")}. Resume a worker or add one in Connections → Workers, then start a new run.`;
-      return `${ready.map((row) => row.host_name).join(", ")} did not take it. Check that the worker is running and that its approved checks include this one, then start a new run.`;
+        return `${able.map((row) => `${row.host_name} is ${row.status === "draining" ? "paused" : row.status}`).join(", ")}. Resume a worker or add one in Connections → Workers, then ${next}.`;
+      return `${ready.map((row) => row.host_name).join(", ")} did not take it. Check that the worker is running and that its approved checks include this one, then ${next}.`;
     }),
   );
 const hostName = (stateSql: SqlClient.SqlClient, workerId: string | null) =>
@@ -248,7 +254,22 @@ const lostReason = (stateSql: SqlClient.SqlClient, workerId: string) =>
     ),
   );
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const jobKey = (runId: string, nodeId: string) => JSON.stringify([runId, nodeId]);
+/** The job of one try. The first keeps the id and step every earlier version used. */
+export const checkJob = (runId: string, nodeId: string, attempt: number) => ({
+  jobId: sha256(JSON.stringify(attempt === 1 ? [runId, nodeId] : [runId, nodeId, attempt])),
+  stepId: tryStep(nodeId, attempt),
+});
+
+/** Nothing ran, so nothing was judged. Only a worker check can say this, and only of its own job. */
+export class CheckDidNotRun extends StepFailed.extend<CheckDidNotRun>("CheckDidNotRun")({
+  revision: Schema.String,
+  hostName: Schema.NullOr(Schema.String),
+  /** Why no computer took a check that was run again. The message says it for a build that ended. */
+  note: Schema.NullOr(Schema.String),
+  notRun: Schema.NullOr(
+    Schema.Struct({ reason: CheckNotRunReason, program: Schema.optionalKey(Schema.String) }),
+  ),
+}) {}
 const sha256 = (value: string | Buffer) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 
@@ -326,6 +347,9 @@ export const offeredScript = Effect.fn("RemoteCheck.offeredScript")(function* (
   return yield* registeredBytes(check.workspaceDir, check.scriptRelPath, check.contentSha256);
 });
 
+const BUILD_CHANGED =
+  "The request’s branch or files changed after this build, so the check can’t run again on the same version.";
+
 const committedRevision = (workspace: Workspace, script: string, digest: string) =>
   Effect.tryPromise({
     try: async (signal) => {
@@ -348,7 +372,14 @@ const committedRevision = (workspace: Workspace, script: string, digest: string)
         (await git("rev-parse", "--verify", "HEAD^{commit}")).toString().trim();
       const revision = await head();
       if (!isRevision(workspace.baseSha)) return null;
-      await git("merge-base", "--is-ancestor", workspace.baseSha, revision);
+      const descends = await git("merge-base", "--is-ancestor", workspace.baseSha, revision).then(
+        () => true,
+        (error: { readonly code?: unknown }) => {
+          if (error.code === 1) return false;
+          throw error;
+        },
+      );
+      if (!descends) return null;
       const entry = (await git("ls-tree", "-z", revision, "--", script)).toString();
       const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(entry)?.[1];
       if (!blob || sha256(await git("cat-file", "blob", blob)) !== digest) return null;
@@ -362,6 +393,54 @@ const committedRevision = (workspace: Workspace, script: string, digest: string)
     },
     catch: () => refuse("Remote check could not verify the leased Git revision."),
   });
+
+/** Why a paused check can't run again on the build it belongs to, before anything is queued. */
+export const rerunRefusal = Effect.fn("RemoteCheck.rerunRefusal")(function* (
+  stateSql: SqlClient.SqlClient,
+  check: PausedCheckRow,
+) {
+  const [step] = yield* stateSql<{
+    readonly version: number;
+    readonly content_sha256: string;
+    readonly script: string | null;
+    readonly workspace_path: string | null;
+    readonly base_sha: string | null;
+  }>`SELECT json_extract(n.value,'$.trustedAction.version') AS version,
+      json_extract(n.value,'$.trustedAction.contentSha256') AS content_sha256,
+      a.script_rel_path AS script,c.workspace_path,c.base_sha
+    FROM factory_interpreter_runs r JOIN json_each(r.definition_snapshot_json,'$.nodes') n
+    JOIN factory_execution_correlations c ON c.interpreted_run_id=r.run_id
+    LEFT JOIN factory_trusted_actions a ON a.action_id=json_extract(n.value,'$.trustedAction.actionId')
+      AND a.content_sha256=json_extract(n.value,'$.trustedAction.contentSha256')
+      AND a.version=json_extract(n.value,'$.trustedAction.version')
+    WHERE r.run_id=${check.run_id} AND json_extract(n.value,'$.nodeId')=${check.node_id}`;
+  const routes = yield* pins(stateSql);
+  if (!routes) return "unavailable" as const;
+  // The check may go to other workers than before. Only the check itself must be the same.
+  const pin = routes.find(
+    (route) => route.projectId === check.project_id && route.actionId === check.action_id,
+  );
+  if (!step || !pin || pin.version !== step.version || pin.contentSha256 !== step.content_sha256)
+    return "check_changed" as const;
+  const moved = yield* registeredCheckRefusal(
+    stateSql,
+    check.project_id,
+    check.action_id,
+    step.content_sha256,
+  );
+  if (moved || !step.script) return "check_changed" as const;
+  if (!step.workspace_path || !step.base_sha) return "build_changed" as const;
+  return yield* committedRevision(
+    { workspacePath: step.workspace_path, baseSha: step.base_sha, requestId: check.request_id },
+    step.script,
+    step.content_sha256,
+  ).pipe(
+    Effect.match({
+      onFailure: () => "unavailable" as const,
+      onSuccess: (revision) => (revision === check.revision ? null : ("build_changed" as const)),
+    }),
+  );
+});
 
 export const makeRemoteCheckHandler =
   (options: {
@@ -385,11 +464,14 @@ export const makeRemoteCheckHandler =
         (p) => p.projectId === definition.projectId && p.actionId === action.actionId,
       );
       // A restart can change routing. Never repeat an already dispatched check locally.
-      const jobId = sha256(jobKey(runId, node.nodeId));
+      const again = yield* readPausedCheck(options.stateSql, runId, node.nodeId);
+      const attempt = again?.attempt ?? 1;
+      const { jobId, stepId } = checkJob(runId, node.nodeId, attempt);
       if (!pin) {
         const previous =
           yield* options.sql`SELECT 1 FROM factory_distributed_jobs WHERE job_id=${jobId}`;
-        if (previous.length)
+        // A press can name a job that was never queued. Its first try still went to a worker.
+        if (again || previous.length)
           return yield* refuse("A prior remote check requires its original pin.");
         return yield* options.local(context);
       }
@@ -428,6 +510,7 @@ export const makeRemoteCheckHandler =
       );
       if (!revision)
         return yield* refuse("Remote check requires a clean commit with the approved script.");
+      if (again && again.revision !== revision) return yield* refuse(BUILD_CHANGED);
       const timeoutMs = node.budget?.maxDurationMs ?? 120_000;
       const { syncFromCoordinator, ...identity } = pin;
       const spec = {
@@ -435,7 +518,7 @@ export const makeRemoteCheckHandler =
         jobId,
         requestId: workspace.requestId,
         runId,
-        stepId: node.nodeId,
+        stepId,
         revision,
         timeoutMs,
       };
@@ -505,9 +588,14 @@ export const makeRemoteCheckHandler =
         const workerId = view.workerId;
         if (view.checkNotRun) {
           const { reason, program } = view.checkNotRun;
-          return yield* new StepFailed({
+          const host = yield* hostName(options.stateSql, workerId);
+          return yield* new CheckDidNotRun({
             reason: "store",
-            message: `Check “${pin.actionId}” did not run on ${yield* hostName(options.stateSql, workerId)}: ${notRunReasons[reason](program)} The code was not judged. Fix this, or pause that worker in Connections → Workers so another one takes the check. Then start a new run.`,
+            revision,
+            hostName: host,
+            notRun: view.checkNotRun,
+            note: null,
+            message: `Check “${pin.actionId}” did not run on ${host}: ${notRunReasons[reason](program)} The code was not judged. Fix this, or pause that worker in Connections → Workers so another one takes the check. Then start a new run.`,
           });
         }
         if (view.state === "failed" && view.receipt) {
@@ -523,24 +611,36 @@ export const makeRemoteCheckHandler =
             }`,
           });
         }
+        const unclaimed = (next: string) =>
+          buildsDecision(options.stateSql, definition.projectId).pipe(
+            Effect.flatMap((off) =>
+              off
+                ? Effect.succeed(buildsOffMessage(off))
+                : unclaimedReason(options.stateSql, definition.projectId, pin.capability, next),
+            ),
+            Effect.map((why) => `was not picked up in time: ${why}`),
+            Effect.orElseSucceed(() => "was cancelled before a computer took it."),
+          );
+        // A person asked for this try and no computer took it, so the check still did not run.
+        if (attempt > 1 && view.state === "cancelled" && workerId === null)
+          return yield* new CheckDidNotRun({
+            reason: "store",
+            revision,
+            hostName: null,
+            notRun: null,
+            note: `Check “${pin.actionId}” ${yield* unclaimed("run the check again")}`,
+            message: `Check “${pin.actionId}” ${yield* unclaimed("start a new run")}`,
+          });
         const explained =
           view.state === "cancelled" && workerId === null
-            ? yield* buildsDecision(options.stateSql, definition.projectId).pipe(
-                Effect.flatMap((off) =>
-                  off
-                    ? Effect.succeed(buildsOffMessage(off))
-                    : unclaimedReason(options.stateSql, definition.projectId, pin.capability),
-                ),
-                Effect.map((why) => `Remote check ${jobId} was not picked up in time: ${why}`),
-                Effect.option,
-              )
+            ? Option.some(`Remote check ${jobId} ${yield* unclaimed("start a new run")}`)
             : view.state === "indeterminate" && !view.indeterminateReason && workerId !== null
               ? yield* lostReason(options.stateSql, workerId).pipe(
                   Effect.map((why) => `Remote check ${jobId} has no result: ${why}`),
                   Effect.option,
                 )
               : Option.none<string>();
-        // The job id is fixed per run and node, so a retry rereads this finished job.
+        // The job id is fixed per try, so a retry rereads this finished job.
         return yield* new StepFailed({
           reason: "store",
           message: view.indeterminateReason

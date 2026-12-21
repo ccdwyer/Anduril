@@ -1049,6 +1049,99 @@ it.effect("shows a build held by a paused server to every viewer, without a star
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+it.effect("tells a check that never ran apart from one that ran again and failed", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* runFleetMigrations();
+    yield* sql`INSERT INTO factory_fleet_workers(worker_id,host_name,os,labels_json,allowed_project_ids_json,capabilities_json,interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms)
+      VALUES ('worker:1','Studio','macos','{}','["alpha"]','[]',0,1,'active','os_user_and_exclusive_slot',1)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'outer','root',1,1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','root','outer','run','failed',1,1)`;
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('run','alpha','build',1,${"a".repeat(64)},'[]','["check","review"]','{}','{}','key',
+        'failed','check','[]','{}',1,1,1)`;
+    yield* sql`INSERT INTO factory_paused_checks(run_id,node_id,project_id,request_id,action_id,revision,
+      attempt,presses,reason,program,message,paused_at_ms,ends_at_ms)
+      VALUES ('run','check','alpha','root','lint','rev',2,1,'check_tool_missing','pnpm','did not run',1,99)`;
+    yield* sql`INSERT INTO factory_distributed_jobs(job_id,project_id,request_id,run_id,step_id,action_id,content_sha256,
+      revision,capability,version,timeout_ms,state,worker_id,deadline_ms,check_not_run_reason,created_at_ms,updated_at_ms)
+      VALUES ('1','alpha','root','run','check','lint','hash','rev','node',1,30000,'indeterminate','worker:1',30000,'check_tool_missing',1,1),
+        ('2','alpha','root','run','check#2','lint','hash','rev','node',1,30000,'indeterminate','worker:1',30000,'check_tool_missing',2,2)`;
+    yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,run_id,step_id,
+      attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,workspace_path,build_id,build_digest,
+      changed_paths_json,status,created_at_ms) VALUES ('id','corr','alpha','root','run','step','run:build','worker','lease',
+      1,'base','head','branch','path','build','digest','[]','committed',10)`;
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* runRolesMigrations();
+    yield* sql`INSERT INTO factory_request_project_map VALUES ('root','alpha',1)`;
+    const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
+    const board = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("alice"), [
+      [item.projectId, "owner"],
+    ]).pipe(Effect.map(([operation]) => operation));
+
+    // Its time or its tries ran out while it waited.
+    assert.isTrue((yield* board)?.checkNotRun);
+
+    // Builds went off while it waited, which clears the mark.
+    yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL`;
+    assert.isUndefined((yield* board)?.checkNotRun);
+
+    yield* sql`UPDATE factory_distributed_jobs SET state='failed',check_not_run_reason=NULL,ok=0,
+      output_sha256='hash' WHERE job_id='2'`;
+    assert.isUndefined(
+      (yield* board)?.checkNotRun,
+      "A real failure reads as a check that never ran",
+    );
+
+    // The second try passed, and a later step failed.
+    yield* sql`UPDATE factory_distributed_jobs SET state='passed',ok=1 WHERE job_id='2'`;
+    yield* sql`UPDATE factory_interpreter_runs SET current_node_id='review',completed_node_ids_json='["check"]'`;
+    assert.isUndefined((yield* board)?.checkNotRun);
+
+    // While the check waits or runs again, an approval opened beside it can't be answered.
+    yield* sql`UPDATE factory_interpreter_runs SET status='running',current_node_id='check',
+      completed_node_ids_json='[]',pending_decision_id='gate:run:review:release'`;
+    yield* sql`UPDATE factory_execution_correlations SET status='running'`;
+    yield* sql`INSERT INTO factory_steering_decisions(decision_id,request_id,card_json,state,opened_at)
+      VALUES ('gate:run:review:release','root',${JSON.stringify({
+        decisionId: "gate:run:review:release",
+        projectId: "alpha",
+        requestId: "root",
+        sourceThreadId: "root",
+        stepId: "step:review",
+        owner: "role:owner",
+        permittedActions: ["approve", "reject"],
+        binding: { intentRevision: 0, headRevision: "head", build: "build" },
+      })},'open','2026-12-11')`;
+    for (const pausedAt of [1, null]) {
+      yield* sql`UPDATE factory_paused_checks SET paused_at_ms=${pausedAt}`;
+      const shown = yield* board;
+      assert.strictEqual(shown?.pendingApprovals, 0);
+      assert.isUndefined(shown?.checkNotRun);
+      assert.deepInclude(shown?.checkPause, { waiting: pausedAt !== null, approvalWaiting: true });
+    }
+    yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval',current_node_id='review',
+      completed_node_ids_json='["check"]'`;
+    const review = yield* board;
+    assert.strictEqual(review?.pendingApprovals, 1);
+    assert.isUndefined(review?.checkPause);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("counts feature usage once across rebuilds and delivery in one batch for the board", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

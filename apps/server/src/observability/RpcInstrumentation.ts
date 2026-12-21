@@ -465,6 +465,7 @@ const RPC_AGGREGATES = {
   [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.retryProjectCheck]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.rerunWorkerCheck]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.verifyHead]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.getVerifyHead]: "factory",

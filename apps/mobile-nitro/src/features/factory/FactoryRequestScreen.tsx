@@ -12,7 +12,11 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { needsDecisionNote, remoteProofText } from "@t3tools/shared/factoryInbox";
+import {
+  approvalWaitsForCheck,
+  needsDecisionNote,
+  remoteProofText,
+} from "@t3tools/shared/factoryInbox";
 import { msg, t } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -286,9 +290,9 @@ export function FactoryRequestScreen() {
   const settled = !update && operation?.intake === "settled";
   const viewer =
     !update && workResult._tag === "Success" && access.kind === "member" ? access.principal : null;
-  const decisions = decisionsResult.value.decisions.toSorted(
-    (left, right) => right.openedAtMs - left.openedAtMs,
-  );
+  const decisions = decisionsResult.value.decisions
+    .filter((decision) => !approvalWaitsForCheck(operation?.checkPause !== undefined, decision))
+    .toSorted((left, right) => right.openedAtMs - left.openedAtMs);
   return (
     <ScrollPage
       gap={12}

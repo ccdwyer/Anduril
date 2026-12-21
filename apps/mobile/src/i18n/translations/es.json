@@ -8205,6 +8205,8 @@
   "8f87dd57633cf866": "Necesita aprobación",
   "775c4a4f12684201": "Necesita tu respuesta",
   "7648cd8201317d85": "Falló",
+  "62e389fb8589b644": "No se pudo ejecutar la comprobación. Vuelve a ejecutarla desde el tablero de Factory en un equipo.",
+  "a39d1717eed5df03": "No se pudo ejecutar la comprobación",
   "6d7d7fdff36841d6": "Requiere atención en el ordenador",
   "34c3fe619d8dfc0c": "Comprobando la compilación",
   "2da5f5afe1b35d20": "Pull request pendiente de revisión",
@@ -11899,6 +11901,27 @@
   "0ebc3a7fd7185e43": "Comprobaciones pendientes",
   "094c3250d2163d3e": "El ordenador que compilaba esto perdió el contacto, así que el resultado se desconoce. Es posible que ya se haya cobrado. No se inició nada nuevo y volver a conectarlo no lo reanudará. Un propietario del proyecto puede abrir Detalles de ejecución, aceptar el coste estimado y volver a empezar. Volver a empezar puede costar una segunda vez.",
   "72933a17c88bf617": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Pide al propietario del servidor que compruebe qué ocurrió antes de volver a empezar.",
+  "e99796ef18f22598": "El archivo de la comprobación en ese equipo falta, ha cambiado o no se puede leer.",
+  "ede21f366deda66a": "Restáuralo, o elimina ese trabajador en Conexiones → Trabajadores y vuelve a añadirlo. Después, vuelve a ejecutar la comprobación.",
+  "56a6e676163bbac0": "Ese equipo no pudo obtener esta versión del proyecto.",
+  "82157a7b88e9f66e": "Revisa su Git, su acceso al repositorio y su espacio libre en disco, y vuelve a ejecutar la comprobación.",
+  "a20356061f790908": [
+    "El programa que inicia la comprobación, «",
+    ["program"],
+    "», falta en ese equipo o no se puede iniciar, o el archivo de la comprobación es para otro tipo de equipo."
+  ],
+  "940837a76cb29fef": "El programa que inicia la comprobación falta en ese equipo o no se puede iniciar, o el archivo de la comprobación es para otro tipo de equipo.",
+  "c81ee5698135e25b": "Instálalo o repáralo allí, o pausa ese trabajador en Conexiones → Trabajadores para que otro equipo se encargue de la comprobación. Después, vuelve a ejecutar la comprobación.",
+  "00b63aed8f408897": [
+    "El programa «",
+    ["program"],
+    "» falta en ese equipo o no se puede iniciar."
+  ],
+  "5d874bde9d84ce9e": "Un programa que necesita la comprobación falta en ese equipo o no se puede iniciar.",
+  "eaa2737d1aed1481": "Instálalo o repáralo allí y vuelve a ejecutar la comprobación.",
+  "464a6b978464ac12": "Ese equipo no pudo preparar la comprobación o tardó demasiado.",
+  "a28f6986c7a2148b": "Revisa su espacio libre en disco y sus permisos, y vuelve a ejecutar la comprobación.",
+  "646f1ed251d83a4f": "Todavía no hay nada que aprobar. La aprobación se abre cuando esta comprobación se supere.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -14773,6 +14796,31 @@
   "b7a6a8d6c37949f6": ["Mover ", ["name"], " a otra máquina"],
   "cbce45c044c91933": "Ya se publicó una corrección. Resuelve los comentarios sobre esta compilación o inicia una nueva solicitud para hacer más cambios.",
   "2a93b313a4e77c40": "Resultado desconocido",
+  "2ba596d0cf9cfcbb": "Esperando un equipo que vuelva a ejecutar la comprobación",
+  "94fd09da495471a1": [
+    "La comprobación «",
+    ["check"],
+    "» empieza cuando quede libre un equipo que pueda ejecutarla."
+  ],
+  "1e3fa0bc87a147ce": [
+    "La comprobación «",
+    ["check"],
+    "» no pudo ejecutarse en ",
+    ["computer"],
+    ", así que tu código aún no se ha comprobado."
+  ],
+  "0bda10d6102471c1": [
+    "La comprobación «",
+    ["check"],
+    "» no pudo ejecutarse, así que tu código aún no se ha comprobado."
+  ],
+  "38b471b9d3539140": "Ese fue el último intento, así que la compilación termina.",
+  "431355f5fc2c85a0": "Un propietario del proyecto puede solucionarlo y volver a ejecutar la comprobación.",
+  "529ed00a124dc5f7": "Usa la misma compilación y no cuesta nada.",
+  "19bf6632ec007178": ["El último intento no empezó: ", ["note"]],
+  "f5a3b835b438d55a": ["Reintentos: ", ["count"], " de ", ["max"], "."],
+  "46b80005ef41d892": ["La compilación espera hasta ", ["time"], " y después termina."],
+  "96305d548d25bbde": "Si esta solicitud quitó el programa del proyecto, eso no servirá: aparta esta compilación e inicia una nueva.",
   "3f661cf6f276edfa": "Mantener pulsado",
   "f0e1a3c479431623": "Comando bloqueado",
   "5d683d82779e7fbb": "El trabajo se reanudó después de detenerlo",

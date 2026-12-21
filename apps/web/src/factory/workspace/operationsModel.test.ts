@@ -197,6 +197,56 @@ describe("Factory ticket classification", () => {
     );
     expect(runProgress(lost, gt)).toBe(stop?.action);
   });
+  it("sends nobody to a paid run they don’t need while a check waits", async () => {
+    const gt = await getGT();
+    const pause = {
+      runId: "run",
+      nodeId: "check",
+      check: "checkout.check",
+      waiting: true,
+      presses: 0,
+      pressesLeft: 10,
+      endsAtMs: 1_800_000_015_000,
+      hostName: "build-mac-2",
+      approvalWaiting: false,
+      canRerun: true,
+    };
+    const reasons = [
+      { reason: "check_changed" },
+      { reason: "source_unavailable" },
+      { reason: "worker_problem" },
+      { reason: "check_not_started" },
+      { reason: "check_not_started", program: "python3" },
+      { reason: "check_tool_missing" },
+      { reason: "check_tool_missing", program: "bwrap" },
+      { reason: "a_later_reason" },
+      { reason: null },
+    ];
+    const text = (fields: object) =>
+      deliveryStop(ticket({ run: "running", checkPause: { ...pause, ...fields } }), gt)?.action ??
+      "";
+    for (const why of reasons) {
+      const [main, exception, ...more] = text(why).split("\n");
+      expect(main).toMatch(
+        /^The check “checkout\.check” could not run on build-mac-2, so your code has not been checked yet\. .*[Tt]hen run the check again\. It uses the same build and costs nothing\. The build waits until \S+, \d+:\d\d\s[AP]M and then ends\.$/,
+      );
+      expect(main).not.toMatch(/new (run|build|one)/);
+      // Only a program that this request removed needs a new build.
+      expect(exception).toBe(
+        why.reason === "check_tool_missing"
+          ? "If this request removed the program from the project, that won’t help: settle this build and start a new one."
+          : undefined,
+      );
+      expect(more).toEqual([]);
+      for (const other of [{ canRerun: false }, { presses: 10, pressesLeft: 0 }])
+        expect(text({ ...why, ...other })).not.toMatch(
+          /then run the check again|new (run|build|one)/i,
+        );
+    }
+    expect(text({ ...reasons[6], presses: 10, pressesLeft: 0 })).toMatch(
+      /That was the last try, so the build ends\. Tried again: 10 of 10\.$/,
+    );
+  });
   it("keeps one-computer reviews quiet and names the builder, verifier and extra checks", async () => {
     const gt = await getGT();
     expect(remoteProofText(undefined, gt)).toBeNull();

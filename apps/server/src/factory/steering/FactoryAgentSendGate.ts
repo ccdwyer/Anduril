@@ -20,7 +20,7 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
-import { workflowTurnRefusal } from "./chatTurns.ts";
+import { buildsRefusal, workflowTurnRefusal } from "./chatTurns.ts";
 import { FACTORY_STEP_ENDED, LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -77,6 +77,15 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
     "This factory request is deferred, so scheduled messages, agent sends and delegations are refused until its time comes or someone resumes it.",
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
+
+/** The Build switch's refusal says which switch is off, so it carries its own text. */
+interface BuildsOff {
+  readonly buildsOff: string;
+}
+const codeOf = (refusal: Refusal | BuildsOff) =>
+  typeof refusal === "string" ? refusal : "builds_off";
+const textOf = (refusal: Refusal | "unrecorded" | BuildsOff) =>
+  typeof refusal === "string" ? REFUSALS[refusal] : refusal.buildsOff;
 
 /** A restart continuation runs on the original turn's dispatch, so only the dollar cap bounds it. */
 const CONTINUATION_OVER_BUDGET =
@@ -223,6 +232,20 @@ export const layer = Layer.effect(
       return request === null ? null : yield* requestPause(sql, request.requestId);
     });
 
+    /** Builds off refuse another turn of an idle chat. A chat's first turn still runs. */
+    const buildsOffFor = Effect.fn("FactoryAgentSendGate.buildsOffFor")(function* (
+      threadId: string,
+    ) {
+      const begun = yield* sql`
+        SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} LIMIT 1`;
+      if (begun.length === 0) return null;
+      const projectId = (yield* projectOf(threadId)) ?? "";
+      const buildsOff = yield* buildsRefusal(threadId, projectId, "agent").pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      return buildsOff === null ? null : { buildsOff };
+    });
+
     const carriedRefusal = Effect.fn("FactoryAgentSendGate.carriedRefusal")(function* (
       threadId: string,
       attemptId: string,
@@ -340,8 +363,9 @@ export const layer = Layer.effect(
       ) {
         return "not_author" as const;
       }
-      if (command.type === "queued-run.cancel" || !request.running || sender === target)
-        return null;
+      if (command.type === "queued-run.cancel") return null;
+      if (!request.running) return yield* buildsOffFor(target);
+      if (sender === target) return null;
       if (sender === null) return "outside_request" as const;
       if (yield* isDescendant(target, sender)) return null;
       const senderRequest = yield* requestOf(sender);
@@ -458,7 +482,7 @@ export const layer = Layer.effect(
         ) VALUES (
           ${command.commandId}, ${command.type}, ${request.requestId}, ${target},
           ${revision.targetStepId}, ${subject.messageId}, ${sender},
-          ${refusal === null ? "allowed" : "refused"}, ${refusal}, ${subject.itemAuthor},
+          ${refusal === null ? "allowed" : "refused"}, ${refusal && codeOf(refusal)}, ${subject.itemAuthor},
           ${subject.answerKind}, ${revision.senderRevision}, ${revision.currentRevision},
           ${revision.stale ? 1 : 0}, ${now}
         )
@@ -518,13 +542,16 @@ export const layer = Layer.effect(
                 ? "request_running"
                 : request !== null && (yield* readControlMode(sql)) === "freeze"
                   ? "frozen"
-                  : null;
+                  : request !== null
+                    ? yield* buildsOffFor(target)
+                    : null;
       if (reason === null) return null;
       const refusedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO factory_steering_schedule_refusals (
           command_id, scheduled_task_id, thread_id, reason, refused_at
-        ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${reason}, ${refusedAt})
+        ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${typeof reason === "string" ? reason : "builds_off"},
+          ${refusedAt})
         ON CONFLICT (command_id) DO NOTHING
       `;
       return reason === "request_running" ? ("schedule_running" as const) : reason;
@@ -543,7 +570,7 @@ export const layer = Layer.effect(
           return yield* new OrchestratorCommandRejectedError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: REFUSALS[refusal],
+            cause: textOf(refusal),
           });
         }
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -666,7 +693,7 @@ export const layer = Layer.effect(
           return yield* new OrchestratorCommandRejectedError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: REFUSALS[refusal],
+            cause: textOf(refusal),
           });
         }
         return yield* dispatch;

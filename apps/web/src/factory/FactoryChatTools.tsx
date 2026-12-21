@@ -1,6 +1,10 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import {
+  approvalWaitsForCheck,
   buildNoticeText,
+  checkApprovalWaitsText,
+  checkDidNotRunLabel,
+  checkPauseText,
   remoteOutcome,
   settledBuildText,
   requestProgressText,
@@ -138,8 +142,16 @@ export function FactoryChatTools(props: Props) {
   const question = props.offline ? undefined : operation?.question;
   const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
   const progress = current === "rebuild" && !writable ? "blocked" : current;
+  const checkPause = operation?.checkPause;
   const notice =
-    ticket?.reason === "settled" ? settledBuildText(gt) : buildNoticeText(operation, gt);
+    ticket?.reason === "settled"
+      ? settledBuildText(gt)
+      : (buildNoticeText(operation, gt) ??
+        (checkPause
+          ? checkPauseText(checkPause, gt).label
+          : operation?.checkNotRun
+            ? checkDidNotRunLabel(gt)
+            : null));
   const decisions = useEnvironmentQuery(
     work ? factoryDecisionEnvironment.listForRequest(input) : null,
   );
@@ -189,6 +201,7 @@ export function FactoryChatTools(props: Props) {
           d.state === "open" &&
           d.project === projectId &&
           d.requestId === requestId &&
+          !approvalWaitsForCheck(!!checkPause, d) &&
           ((!d.build && !isChatReleaseDecisionId(d.decisionId)) ||
             (progress === "approval" &&
               operation?.pendingApprovals &&
@@ -314,6 +327,11 @@ export function FactoryChatTools(props: Props) {
             target="_blank"
             rel="noreferrer"
           >{gt`Pull request`}</a>
+        );
+      if (checkPause?.waiting)
+        return action(
+          checkPause.canRerun && writable ? gt`See how to fix it` : gt`View progress`,
+          '[data-testid="approved-work-receipt"]',
         );
       if (ticket?.reason === "paused" && operation?.workerPaused && !operation.controlHold)
         return (
@@ -585,7 +603,9 @@ export function FactoryChatTools(props: Props) {
               />
             </details>
           )}
+          {checkPause?.approvalWaiting && <p>{checkApprovalWaitsText(gt)}</p>}
           <FactoryB2Slot
+            waitsForCheck={!!checkPause}
             notice={notice}
             progress={progress}
             offline={props.offline}

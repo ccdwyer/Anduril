@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
+import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
@@ -558,6 +559,104 @@ it("says what to do about a spending limit and a failed build", async () => {
         .getByTestId("needs-you-broken")
         .getByText("Reason: The builder ran out of time.", { exact: true }),
     )
+    .toBeVisible();
+});
+
+it("runs a waiting check again once per offer and shows each answer without a reload", async () => {
+  using _environment = installFakeEnvironment([]);
+  // Its own registry: the app's keeps the change stream an earlier test opened.
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const alpha = ProjectId.make("alpha");
+  const paused = waiting("paused", alpha, t0, "olga");
+  const pause = {
+    runId: "run",
+    nodeId: "check",
+    check: "lint",
+    waiting: true,
+    presses: 2,
+    pressesLeft: 8,
+    endsAtMs: t0,
+    hostName: "Studio",
+    reason: "check_tool_missing",
+    program: "pnpm",
+    approvalWaiting: true,
+    canRerun: true,
+  };
+  let checkPause = pause;
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
+    Effect.succeed({
+      workItems: [paused.item],
+      operations: [
+        {
+          ...paused.operation,
+          intake: "dispatched",
+          run: "running",
+          checkPause,
+          needsYou: { ...paused.operation.needsYou, kind: "status", reason: "paused" },
+        },
+      ],
+    }),
+  );
+  const answers = vi
+    .fn<(input: unknown) => Effect.Effect<{ readonly refused?: string }>>()
+    .mockReturnValueOnce(Effect.succeed({ refused: "frozen" }))
+    .mockReturnValueOnce(Effect.succeed({}));
+  let ticks!: Queue.Enqueue<FactoryInboxChange>;
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+      }),
+    ),
+  );
+  const serverSends = (next: typeof checkPause) =>
+    act(() => {
+      checkPause = next;
+      Queue.offerUnsafe(ticks, {
+        serverNow: next.presses,
+        changes: [{ projectId: alpha, requestId: paused.item.requestId }],
+      });
+    });
+  using _rerun = answerRpc(FACTORY_EXECUTION_WS_METHODS.rerunWorkerCheck, answers);
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <NeedsYouInbox
+        principal={principal("olga")}
+        environmentId={ENVIRONMENT_ID}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    </RegistryContext.Provider>,
+  );
+  const row = screen.getByTestId("needs-you-paused");
+  await expect.element(row.getByText("Check couldn’t run", { exact: true })).toBeVisible();
+  await expect
+    .element(row.getByText(/could not run on Studio, so your code.*“pnpm”/))
+    .toBeVisible();
+  await expect.element(row.getByText(/There is nothing to approve yet\./)).toBeVisible();
+  const button = row.getByRole("button", { name: "Run the check again" });
+  await userEvent.click(button);
+  await expect
+    .element(row.getByRole("alert"))
+    .toMatchTextContent(/^Factory is frozen, so nothing was started\./);
+  await expect.element(button).toBeEnabled();
+
+  await userEvent.click(button);
+  expect(answers.mock.calls.map(([input]) => input)).toEqual(
+    Array.from({ length: 2 }, () => ({ runId: "run", nodeId: "check", presses: 2 })),
+  );
+  // The offer was taken. The list still shows the old one until the server sends the next.
+  await expect.element(button).toBeDisabled();
+  expect(row.getByRole("alert").query()).toBeNull();
+  await serverSends({ ...pause, waiting: false, presses: 3, pressesLeft: 7 });
+  await expect.element(button).not.toBeInTheDocument();
+  await serverSends({ ...pause, presses: 3, pressesLeft: 7 });
+  await expect.element(button).toBeEnabled();
+  await serverSends({ ...pause, presses: 3, pressesLeft: 7, canRerun: false });
+  await expect.element(button).not.toBeInTheDocument();
+  await expect
+    .element(row.getByText(/A project owner can fix this and run the check again/))
     .toBeVisible();
 });
 

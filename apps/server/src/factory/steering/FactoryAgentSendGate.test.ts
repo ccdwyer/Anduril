@@ -634,6 +634,94 @@ it.effect("refuses a scheduled task's message into a running request (Sol S2, Fa
   }).pipe(Effect.provide(layerWith())),
 );
 
+it.effect("holds an agent's and a schedule's message to the Build switch, as a typed one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // A person's chat, and one an agent opened for itself.
+    yield* thread("chat");
+    yield* thread("agents-chat", undefined, { createdBy: "agent", creationSource: "mcp" });
+    yield* thread("sender");
+    const chats = ["chat", "agents-chat"];
+    const pin = (value: string) =>
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: value }),
+      );
+    /** Both senders meet the same answer in both chats: null starts the turn. */
+    const answer = Effect.gen(function* () {
+      const answers = new Set<string | null>();
+      for (const chat of chats) {
+        const message = send(chat);
+        const scheduled = { ...send(chat), scheduledTaskId: "schedule-1" };
+        const refusals = [
+          yield* sendAs("sender", message).pipe(Effect.flip, Effect.option),
+          yield* sendAs(undefined, send(chat)).pipe(Effect.flip, Effect.option),
+          yield* Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+            gate.guard(scheduled)(Effect.void),
+          ).pipe(Effect.flip, Effect.option),
+        ].map((refusal) => (refusal._tag === "Some" ? String(refusal.value.cause) : null));
+        refusals.forEach((refusal) => answers.add(refusal));
+        const refused = refusals[0] !== null;
+        assert.deepInclude(yield* recordOf(message), {
+          outcome: refused ? "refused" : "allowed",
+          refusal: refused ? "builds_off" : null,
+        });
+        assert.deepEqual(
+          yield* scheduleRefusalOf(scheduled.commandId),
+          refused ? [{ reason: "builds_off", thread_id: chat }] : [],
+        );
+      }
+      assert.lengthOf([...answers], 1);
+      return [...answers][0] ?? null;
+    });
+    const says = (reason: string) =>
+      Effect.map(answer, (refusal) => assert.include(refusal ?? "started", reason));
+    const starts = Effect.map(answer, (refusal) => assert.isNull(refusal));
+    const builds = (server: number, project: number) => sql`
+      INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', ${server}, 'owner', 1), ('project:project', ${project}, 'owner', 1)
+      ON CONFLICT (scope) DO UPDATE SET enabled = excluded.enabled`;
+    const own = (projectId: string) => sql`
+      INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+
+    yield* own("project");
+    // The first turn of a chat runs, as when a person opens it.
+    yield* starts;
+    for (const chat of chats) yield* run(chat, "completed");
+    yield* says("Builds are not allowed on this server");
+    yield* builds(1, 0);
+    yield* says("Builds are switched off for this project");
+    yield* pin("0")(says("Builds are switched off for every project"));
+    yield* builds(1, 1);
+    yield* starts;
+    yield* builds(0, 0);
+    yield* pin("1")(starts);
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unread`;
+    yield* says("could not be checked");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN unread TO enabled`;
+
+    // A turn that is running may finish, with what its own agent sends into it.
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE thread_id = 'chat'`;
+    assert.isTrue(yield* allowed("chat", send("chat")));
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+
+    // Nobody can turn builds on where nobody owns the project.
+    yield* sql`UPDATE factory_project_memberships SET project_id = 'another-project'`;
+    yield* starts;
+    yield* pin("0")(starts);
+    // An unknown project may have an owner, and an unread owner is no missing one.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = ''`;
+    yield* says("Builds are not allowed on this server");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = 'project'`;
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN role TO unread`;
+    for (const chat of chats) {
+      assert.isFalse(yield* allowed("sender", send(chat)));
+      assert.isTrue(Exit.isFailure(yield* fire({ ...send(chat), scheduledTaskId: "schedule-1" })));
+    }
+  }).pipe(Effect.provide(layerWith())),
+);
+
 it.effect("lets only the Factory start another turn on a step that has ended", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
