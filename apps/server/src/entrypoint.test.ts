@@ -122,4 +122,23 @@ describe("t3 CLI", () => {
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("still reads the settings it keeps from the programs it starts", () => {
+    const dir = makeTempDir();
+    try {
+      const baseDir = NodePath.join(dir, "not-a-directory");
+      NodeFS.writeFileSync(baseDir, "");
+
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        [binPath, "serve", "--dev-url", "http://127.0.0.1:1", "--base-dir", baseDir],
+        { encoding: "utf8", env: { ...process.env, ANDURIL_DEV_AUTH_TOKEN: "too short" } },
+      );
+
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(result.stderr).toContain("ANDURIL_DEV_AUTH_TOKEN must contain at least 32 characters");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
