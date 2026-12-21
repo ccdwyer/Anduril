@@ -14,9 +14,15 @@ declare module "vite-plus/test/browser" {
 
 // Files in one browser session share an origin, so storage a previous file persisted (a collapsed
 // sidebar folder, say, or a cached server config) would seed this file's stores when they load.
+// GT keeps the language in a cookie, so a file that ends in Spanish would start the next one in it.
 // Setup runs before those imports.
 localStorage.clear();
 sessionStorage.clear();
+await Promise.all(
+  (await cookieStore.getAll()).map(async ({ name }) => {
+    if (name !== undefined) await cookieStore.delete(name);
+  }),
+);
 await Promise.all(
   (await indexedDB.databases()).map(
     ({ name }) =>
