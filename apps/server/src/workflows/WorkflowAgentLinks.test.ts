@@ -424,19 +424,30 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
+const RESTART_NOTICE = "turn-item:run:turn-1:signal:server-recovery";
 it.effect.each([
-  ["failed", "error", "failed"],
-  ["cancelled", "system_notice", "stopped"],
-] as const)("a turn that %s there reports why, not only its status", ([status, type, ending]) =>
+  ["failed", "error", "item-error", "failed", /^failed: .*Codex exited with code 1/],
+  ["cancelled", "system_notice", RESTART_NOTICE, "stopped", /^cancelled: .*Codex exited/],
+  // Only what the restart itself wrote is the reason; anything else may be private.
+  ["cancelled", "system_notice", "item-other", "stopped", /^cancelled$/],
+  ["cancelled", "error", "item-error", "stopped", /^cancelled$/],
+] as const)("a turn that %s there says why by its %s %s", ([status, type, itemId, ending, says]) =>
   Effect.gen(function* () {
     const failure = {
       ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
-      itemId: "item-error",
+      itemId,
       creationSource: "server",
       type,
       status: status === "failed" ? "failed" : "completed",
     };
-    const page = readPage({ recentRuns: [threadRun("turn-1", status)], items: [failure] });
+    const later = {
+      ...failure,
+      position: 3,
+      itemId: "item-later",
+      type: "system_notice",
+      text: "Signed in to another service",
+    };
+    const page = readPage({ recentRuns: [threadRun("turn-1", status)], items: [failure, later] });
     const there = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
       t3_thread_read: [page, page, page],
@@ -448,10 +459,7 @@ it.effect.each([
       there.layer,
     );
     assert.equal(result.ending, ending);
-    assert.match(
-      result.detail,
-      /^(failed|cancelled): .*Codex exited with code 1: connection reset/,
-    );
+    assert.match(result.detail, says);
 
     // The error comes with the status read: ending the step costs no extra call.
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);

@@ -21,6 +21,7 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2Run,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
@@ -209,6 +210,11 @@ describe("orchestration V2 contracts", () => {
     const [run] = snapshot.projection.runs;
     expect([run?.id, run?.queueHeld, run?.queueHeldReason]).toEqual(["run-1", true, undefined]);
     expect(pausedEvent).toMatchObject({ kind: "event", event: { payload: run } });
+    const runCodec = Schema.toCodecJson(OrchestrationV2Run);
+    for (const reason of ["frozen", "settled", "deferred", "builds_off", "unchecked"]) {
+      const known = Schema.decodeSync(runCodec)({ ...paused, queueHeldReason: reason });
+      expect(Schema.encodeSync(runCodec)(known)).toMatchObject({ queueHeldReason: reason });
+    }
     expect(snapshot.projection.turnItems.map((turnItem) => turnItem.id)).toEqual(["item-known"]);
     expect(snapshot.projection.visibleTurnItems.map((row) => row.item.id)).toEqual(["item-known"]);
     // The same snapshot with an ID table: refs resolve before unknown items are skipped.

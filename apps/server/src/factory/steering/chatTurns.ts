@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
-import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
+import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
@@ -144,6 +144,37 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   return yield* chatPause(threadId, projectId, "person");
 });
 
+/**
+ * Whether a workflow run, here or on a linked computer, opened this chat or the one it is a
+ * subagent of. A fork is no step, though it keeps the step's root.
+ */
+const inWorkflowStep = Effect.fn("Factory.inWorkflowStep")(function* (threadId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const steps = yield* sql`
+    WITH RECURSIVE up (thread_id, payload_json) AS (
+      SELECT thread_id, payload_json
+      FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      UNION
+      SELECT t.thread_id, t.payload_json
+      FROM orchestration_v2_projection_threads t JOIN up
+        ON t.thread_id = json_extract(up.payload_json, '$.lineage.parentThreadId')
+      WHERE json_extract(up.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+    )
+    SELECT 1 FROM up WHERE json_extract(payload_json, '$.workflowRun') IS NOT NULL LIMIT 1`;
+  return steps.length > 0;
+});
+
+/**
+ * Why a step's turn in a chat outside Factory, such as one a linked computer opened under a drain,
+ * may not start or go on now. It was accepted before, so only a freeze holds it.
+ */
+export const stepFreezeRefusal = Effect.fn("Factory.stepFreezeRefusal")(function* (
+  threadId: string,
+) {
+  if (!(yield* inWorkflowStep(threadId))) return null;
+  return (yield* readControlMode(yield* SqlClient.SqlClient)) === "freeze" ? FACTORY_FROZEN : null;
+});
+
 /** A paused queue. After someone's Stop it has no reason, like the pause a Stop makes itself. */
 type QueuePause = Pick<OrchestrationV2Run, "queueHeld" | "queueHeldReason">;
 
@@ -155,16 +186,19 @@ export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(func
   message: TurnMessage,
   projectId: string,
 ) {
-  const refusal = yield* chatPause(message.threadId, projectId, senderOf(message));
+  const refusal = (yield* isBuilderThread(message.threadId))
+    ? yield* chatPause(message.threadId, projectId, senderOf(message))
+    : BUILDER_UNMETERED_TURN;
   const pause = (queueHeldReason?: QueuePause["queueHeldReason"]): QueuePause => ({
     queueHeld: true,
     queueHeldReason,
   });
   switch (refusal) {
     case null:
-    // Outside a Factory request nothing here holds a message.
-    case BUILDER_UNMETERED_TURN:
       return null;
+    // Outside a Factory request only a workflow's step is held.
+    case BUILDER_UNMETERED_TURN:
+      return (yield* stepFreezeRefusal(message.threadId)) === null ? null : pause("frozen");
     case STOCK_SEND_STOPPED:
       return pause();
     case STOCK_SEND_SETTLED:
@@ -185,28 +219,15 @@ export const QUEUED_BY_FACTORY =
 /** The pause when the look itself failed. */
 export const UNCHECKED_PAUSE: QueuePause = { queueHeld: true, queueHeldReason: "unchecked" };
 
-/** Whether a workflow run, here or on a linked computer, opened this chat or the one it is a subagent of. */
-const inWorkflowStep = Effect.fn("Factory.inWorkflowStep")(function* (threadId: string) {
-  const sql = yield* SqlClient.SqlClient;
-  const steps = yield* sql`
-    SELECT 1 FROM orchestration_v2_projection_threads t
-    JOIN orchestration_v2_projection_threads root
-      ON root.thread_id = json_extract(t.payload_json, '$.lineage.rootThreadId')
-    WHERE t.thread_id = ${threadId}
-      AND json_extract(root.payload_json, '$.workflowRun') IS NOT NULL`;
-  return steps.length > 0;
-});
-
-/**
- * Why a restart may not go on with a step's turn in a chat outside Factory, such as one a linked
- * computer opened under a drain. The turn was accepted before, so only a freeze holds it.
- */
-export const stepRestartRefusal = Effect.fn("Factory.stepRestartRefusal")(function* (
-  threadId: string,
-) {
-  if (!(yield* inWorkflowStep(threadId))) return null;
-  return (yield* readControlMode(yield* SqlClient.SqlClient)) === "freeze" ? FACTORY_FROZEN : null;
-});
+/** Kept in the chat, so it tells the past: the reason may be over when somebody reads it. */
+const ENDED_BECAUSE = {
+  stopped: "someone had stopped this step",
+  settled: "its request was settled",
+  deferred: "its request was deferred",
+  frozen: "Factory was frozen",
+  builds_off: "builds were off",
+  unchecked: "Factory's settings couldn't be checked",
+} satisfies Record<NonNullable<QueuePause["queueHeldReason"]> | "stopped", string>;
 
 type RestartedMessageHold =
   | (QueuePause & { readonly ended?: undefined })
@@ -228,18 +249,8 @@ export const restartedMessageHold = Effect.fn("Factory.restartedMessageHold")(
     const pause = yield* waitingMessagePause({ ...message, messageId: message.id }, projectId).pipe(
       Effect.orElseSucceed(() => UNCHECKED_PAUSE),
     );
-    if (!(yield* inWorkflowStep(id))) return pause;
-    const refusal = yield* stepRestartRefusal(id).pipe(
-      Effect.orElseSucceed(() => CONTROLS_UNREADABLE),
-    );
-    if (refusal === null && pause === null) return null;
-    // Kept in the chat, so it tells the past: the freeze may be over when somebody reads it.
-    const why =
-      refusal === FACTORY_FROZEN
-        ? "Factory was frozen"
-        : refusal === null
-          ? "Factory held new turns in this chat"
-          : "Factory's settings couldn't be checked";
+    if (pause === null || !(yield* inWorkflowStep(id))) return pause;
+    const why = ENDED_BECAUSE[pause.queueHeldReason ?? "stopped"];
     return { ended: `Not sent again after a restart, because ${why}.` };
   },
   Effect.orElseSucceed((): RestartedMessageHold => UNCHECKED_PAUSE),

@@ -224,7 +224,7 @@ import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuar
 import {
   chatTurnRefusal,
   isPassingWorkflowRefusal,
-  stepRestartRefusal,
+  stepFreezeRefusal,
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
   QUEUED_BY_FACTORY,
@@ -1999,7 +1999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (!(yield* isBuilderThread(command.threadId)))
         return command.restartContinuationOfRunId === undefined
           ? null
-          : yield* stepRestartRefusal(command.threadId);
+          : yield* stepFreezeRefusal(command.threadId);
       // A steer joins the open turn its dispatch already priced; one that cannot is refused later.
       if (isFactorySteerMessage(command.messageId) && command.dispatchMode.type === "steer_active")
         return null;
@@ -2038,7 +2038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // It only replays what the CLI already wrote.
       if (isBufferedProviderNotification(message)) return null;
-      if (!(yield* factoryOn) || !(yield* isBuilderThread(id))) return null;
+      if (!(yield* factoryOn)) return null;
       // Factory holds its own priced turns itself, and nobody could resume one.
       if (yield* isMeteredRun(factoryDatabase, projectId, id, runId)) return null;
       return yield* waitingMessagePause({ ...message, messageId: message.id }, projectId);

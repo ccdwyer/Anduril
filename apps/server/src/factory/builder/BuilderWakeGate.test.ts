@@ -27,6 +27,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -530,9 +531,11 @@ interface Chat {
   readonly spawner?: string;
   /** Named by the workflow it is a step of. */
   readonly workflow?: string;
-  /** It names a workflow, but its lineage does not call it a step. */
+  /** Its workflow run; steps of one run count as one request. */
+  readonly workflowRun?: string;
   /** Opened under a drain, so outside Factory. */
   readonly stock?: boolean;
+  /** It names a workflow, but its lineage does not call it a step. */
   readonly unmarked?: true;
   /** Who sent the message its cut-off run answers; by default whoever made the chat. */
   readonly startedBy?: {
@@ -572,9 +575,8 @@ const openChat = (chat: Chat) =>
             lineage: {
               parentThreadId: parentThreadId === null ? null : ThreadId.make(parentThreadId),
               relationshipToParent,
-              rootThreadId: ThreadId.make(
-                relationshipToParent === "subagent" ? parentThreadId! : chat.id,
-              ),
+              // A fork keeps its source's root too.
+              rootThreadId: ThreadId.make(parentThreadId ?? chat.id),
               ...(chat.workflow === undefined || chat.unmarked ? {} : { workflowStep: true }),
             },
             ...(chat.workflow === undefined
@@ -582,7 +584,7 @@ const openChat = (chat: Chat) =>
               : {
                   workflowRun: {
                     environmentId: EnvironmentId.make("environment"),
-                    runId: chat.stock ? `${chat.id}-run` : "workflow-run",
+                    runId: chat.workflowRun ?? (chat.stock ? `${chat.id}-run` : "workflow-run"),
                     workflow: chat.workflow,
                     step: "draft",
                   },
@@ -623,6 +625,49 @@ const openBuild = Effect.gen(function* () {
   yield* openChat({ id: STEP, made: serverMade });
   yield* sql`UPDATE factory_dispatch_outbox SET thread_id = ${STEP}, turn_id = 'run:other', status = 'completed'`;
 });
+
+/** Every way a chat can be held after its message was accepted. */
+const loseControls = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql`ALTER TABLE factory_steering_control_changes RENAME TO lost`,
+);
+const restoreControls = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const lost = yield* sql`SELECT 1 FROM sqlite_master WHERE name = 'lost'`;
+  if (lost.length > 0) yield* sql`ALTER TABLE lost RENAME TO factory_steering_control_changes`;
+});
+const stopStep = (chat: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_threads (thread_id, request_id, step_id, label)
+      VALUES (${chat}, ${chat}, ${`step:${chat}`}, ${chat})`;
+    yield* sql`INSERT INTO factory_steering_stops (command_id, payload_json, request_id, attempt_id, state, received_at)
+      VALUES (${`stop:${chat}`}, '{}', ${chat}, ${`attempt:${chat}`}, 'delivered', '0')`;
+    yield* sql`INSERT INTO factory_steering_stop_holds (command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state)
+      VALUES (${`stop:${chat}`}, ${chat}, ${`step:${chat}`}, '0', ${`attempt:${chat}`}, 1, 'holding')`;
+  });
+const releaseSteps = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql`UPDATE factory_steering_stop_holds SET state = 'released'`,
+);
+const pauseRequest = (request: string, column: "settled_through" | "deferred_at_ms") =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)})
+      VALUES ('project', ${request}, 1)`,
+  );
+const reopenRequests = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql`DELETE FROM factory_collab_shared`,
+);
+/** Off counts only where somebody owns the project, who could turn builds on again. */
+const switchBuilds = (enabled: 0 | 1) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES ('project', 'owner', 'owner', 0) ON CONFLICT DO NOTHING`;
+    yield* sql`UPDATE factory_builds_switches SET enabled = ${enabled} WHERE scope = 'project:project'`;
+  });
 
 /** The question as recovery leaves it on an ordinary chat: open, answered by a message. */
 const askQuestion = (chat: string, key = "question") =>
@@ -1213,7 +1258,7 @@ it.effect(
 );
 
 it.effect(
-  "asks again for a message that waited, whoever sent it: a freeze pauses it, a drain does not",
+  "asks again for a message that waited, whoever sent it: every hold but a drain pauses it",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1237,6 +1282,22 @@ it.effect(
         ...from,
       });
       const step = { made: serverMade, workflow: "review" };
+      const outside = { ...step, stock: true };
+      // Each answers why the message waits under it, and takes the hold away again.
+      type Hold = readonly [
+        reason: string | null,
+        begin: (chat: string) => Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+        end: Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+      ];
+      const holds = {
+        freeze: ["frozen", () => setDrain("freeze"), setDrain("open")],
+        drain: [null, () => setDrain("drain"), setDrain("open")],
+        unreadable: ["unchecked", () => loseControls, restoreControls],
+        stopped: ["no reason", stopStep, releaseSteps],
+        settled: ["settled", (chat) => pauseRequest(chat, "settled_through"), reopenRequests],
+        deferred: ["deferred", (chat) => pauseRequest(chat, "deferred_at_ms"), reopenRequests],
+        "builds off": ["builds_off", () => switchBuilds(0), switchBuilds(1)],
+      } satisfies Record<string, Hold>;
       const senders: Record<string, readonly [Partial<Chat>, (chat: string) => Unpriced]> = {
         answer: [{}, (chat) => answerBy(chat, "user")],
         engine: [
@@ -1256,15 +1317,46 @@ it.effect(
               scheduledTaskId: ScheduledTaskId.make("nightly"),
             }),
         ],
-        priced: [step, (chat) => waiting(chat, { ...serverMade, messageId: MessageId.make(STEP) })],
+        // Opened under a drain, where only a workflow's step meets Factory's holds.
+        "engine-outside": [
+          outside,
+          (chat) => ({
+            ...waiting(chat, serverMade),
+            messageId: MessageId.make(`${WORKFLOW_TURN_ID}${chat}`),
+          }),
+        ],
+        "finished-outside": [
+          outside,
+          (chat) =>
+            waiting(chat, {
+              createdBy: "agent",
+              creationSource: "server",
+              notification: {
+                source: { kind: "delegated_task", taskIds: [] },
+                outcome: "completed",
+                summary: "Done",
+              },
+            }),
+        ],
+        "agent-outside": [{ stock: true }, (chat) => waiting(chat, {})],
+        // It keeps the step's root, but is a chat of its own.
+        "fork-outside": [
+          { stock: true, parent: ["engine-outside-freeze", "fork"] },
+          (chat) => waiting(chat, { createdBy: "user", creationSource: "web" }),
+        ],
+        priced: [{}, (chat) => waiting(chat, { ...serverMade, messageId: MessageId.make(STEP) })],
       };
       for (const [sender, [chatOf, make]] of Object.entries(senders))
-        // The freeze first: steps of one workflow count as one request, and one at work refuses Resume.
-        for (const mode of ["freeze", "drain"] as const) {
-          const chat = `${sender}-${mode}`;
+        for (const [mode, [reason, begin, end]] of Object.entries<Hold>(holds)) {
+          // The other holds are a request's, so one sender in a Factory chat stands for all.
+          if (!["freeze", "drain", "unreadable"].includes(mode) && sender !== "agent") continue;
+          // A build has one chat a step, and Factory prices its turns there alone.
+          if (sender === "priced" && mode !== "freeze") continue;
+          const chat = sender === "priced" ? STEP : `${sender}-${mode}`;
           const threadId = ThreadId.make(chat);
-          const pauses = mode === "freeze" && sender !== "priced";
-          yield* openChat({ id: chat, ...chatOf });
+          const pauses =
+            reason !== null && !["agent-outside", "fork-outside", "priced"].includes(sender);
+          if (sender !== "priced") yield* openChat({ id: chat, ...chatOf, workflowRun: chat });
           yield* orchestrator.dispatch(
             message(threadId, "first", { createdBy: "user", creationSource: "web" }),
           );
@@ -1280,9 +1372,10 @@ it.effect(
           if (sender === "priced")
             yield* sql`UPDATE factory_dispatch_outbox
               SET thread_id = ${chat}, turn_id = ${queued.id}, status = 'dispatched'`;
-          yield* setDrain(mode);
+          yield* begin(chat);
 
-          // Joining the running turn is judged the same way.
+          // Joining the running turn is judged the same way. It has not begun, so the message is
+          // marked to join it.
           const joined = yield* orchestrator
             .dispatch({
               type: "queued-message.promote-to-steer",
@@ -1292,12 +1385,24 @@ it.effect(
               targetRunId: first.id,
             })
             .pipe(Effect.exit);
-          assert.strictEqual(
-            Exit.isFailure(joined) && Cause.pretty(joined.cause).includes(QUEUED_BY_FACTORY),
-            pauses,
-            chat,
-          );
+          // An automatic message never joins, and says so itself.
+          if (sender !== "finished-outside")
+            assert.deepEqual(
+              [
+                (yield* lastRun(chat)).steerWhenReadyRunId,
+                Exit.isFailure(joined)
+                  ? Cause.pretty(joined.cause).includes(QUEUED_BY_FACTORY)
+                  : "",
+              ],
+              pauses ? [undefined, true] : [first.id, ""],
+              chat,
+            );
 
+          const state = Effect.map(lastRun(chat), (run) => [
+            run.id,
+            run.status,
+            run.queueHeld === true ? (run.queueHeldReason ?? "no reason") : "not held",
+          ]);
           const resume = (key: string) => {
             const command = {
               type: "queue.resume" as const,
@@ -1321,19 +1426,19 @@ it.effect(
             ],
           });
           yield* orchestrator.resumeQueuedRuns;
-          const next = yield* lastRun(chat);
-          assert.deepEqual(
-            [next.id, next.status, next.queueHeldReason],
-            pauses ? [queued.id, "queued", "frozen"] : [queued.id, "starting", undefined],
-            chat,
-          );
+          const held = [queued.id, "queued", reason];
+          const started = [queued.id, "starting", "not held"];
+          assert.deepEqual(yield* state, pauses ? held : started, chat);
           if (pauses) {
-            assert.isFalse(yield* resume("frozen"), chat);
-            yield* setDrain("open");
-            assert.isTrue(yield* resume("open"), chat);
-            assert.strictEqual((yield* lastRun(chat)).status, "starting", chat);
+            // Nothing refuses Resume in a chat outside Factory, but it pauses again.
+            assert.strictEqual(yield* resume("held"), chatOf.stock === true, chat);
+            assert.deepEqual(yield* state, held, chat);
+            yield* end;
+            assert.deepEqual(yield* state, held, chat);
+            assert.isTrue(yield* resume("over"), chat);
+            assert.deepEqual(yield* state, started, chat);
           }
-          yield* setDrain("open");
+          yield* end;
         }
 
       // Only Factory starts another turn in a build's own chat, so nobody resumes a queue there.
@@ -1379,7 +1484,16 @@ it.effect(
 );
 
 // A restart sends an agent's or a schedule's message again when no provider had taken it.
-it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)(
+it.effect.each([
+  "open",
+  "drain",
+  "freeze",
+  "unreadable",
+  "stopped",
+  "settled",
+  "deferred",
+  "builds off",
+] as const)(
   "after a restart with Factory %s, holds an unsent message as every other sender's",
   (mode) =>
     Effect.gen(function* () {
@@ -1401,6 +1515,10 @@ it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)
         "linked-team": [{ ...linked, workflow: TEAM_REQUEST_WORKFLOW }, agentMade],
         "linked-subagent": [{ made: agentMade, parent: ["linked", "subagent"] }, agentMade],
         "linked-under-a-drain": [{ ...linked, stock: true }, agentMade],
+        "linked-without-its-root": [linked, agentMade],
+        // A fork is a chat of its own, though it keeps the step's root.
+        "linked-fork": [{ made: agentMade, parent: ["linked", "fork"] }, agentMade],
+        "before-factory": [{}, agentMade],
         "build-subagent": [{ made: agentMade, parent: [STEP, "subagent"] }, agentMade],
       };
       for (const [id, [chat, from]] of Object.entries(chats)) {
@@ -1412,17 +1530,22 @@ it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)
           ...from,
         });
       }
+      yield* sql`DROP TRIGGER factory_thread_roles_no_delete`;
+      yield* sql`DELETE FROM factory_thread_roles WHERE thread_id = 'before-factory'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.rootThreadId', 'gone')
+        WHERE thread_id = 'linked-without-its-root'`;
       // Stopped as planned while Factory was open; the hold comes while the server is down.
       yield* recovery.prepareForShutdown;
       yield* recovery.reconcile("shutdown");
-      if (mode === "unreadable")
-        yield* sql`ALTER TABLE factory_steering_control_changes RENAME TO lost`;
-      else if (mode === "builds off")
-        yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = 'project:project'`;
+      if (mode === "unreadable") yield* loseControls;
+      else if (mode === "builds off") yield* switchBuilds(0);
+      else if (mode === "stopped")
+        yield* Effect.forEach(["agent", "schedule", "linked", "linked-team"], stopStep);
+      else if (mode === "settled" || mode === "deferred")
+        for (const request of ["agent", "schedule", "workflow:workflow-run"])
+          yield* pauseRequest(request, mode === "settled" ? "settled_through" : "deferred_at_ms");
       else yield* setDrain(mode);
-      if (mode === "builds off")
-        yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
-          VALUES ('project', 'owner', 'owner', 0)`;
       yield* recovery.recover;
 
       const after = (id: string) =>
@@ -1436,7 +1559,12 @@ it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)
             CommandId.make(`command:restart-resend:${run.id}`),
           );
           const sent = resends.filter(({ status }) => status === "pending").length;
-          const notice = turnItems.find((item) => item.type === "system_notice");
+          // The computer that started the step reads the reason by this id.
+          const noticeId = IdAllocator.derive.runSignalTurnItem({
+            runId: run.id,
+            signal: "server-recovery",
+          });
+          const notice = turnItems.find((item) => item.id === noticeId);
           return run.status === "queued"
             ? `waits: ${run.queueHeld === true ? (run.queueHeldReason ?? "no reason") : "not held"}`
             : run.status === "cancelled"
@@ -1461,9 +1589,22 @@ it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)
         ],
         "builds off": [
           "waits: builds_off",
-          "ends: Not sent again after a restart, because Factory held new turns in this chat.",
+          "ends: Not sent again after a restart, because builds were off.",
+        ],
+        stopped: [
+          "waits: no reason",
+          "ends: Not sent again after a restart, because someone had stopped this step.",
+        ],
+        settled: [
+          "waits: settled",
+          "ends: Not sent again after a restart, because its request was settled.",
+        ],
+        deferred: [
+          "waits: deferred",
+          "ends: Not sent again after a restart, because its request was deferred.",
         ],
       }[mode] as [string, string];
+      const outside = mode === "freeze" || mode === "unreadable" ? ends : "sent 1";
       assert.deepEqual(result, {
         agent: waits,
         schedule: waits,
@@ -1472,9 +1613,13 @@ it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)
         "outside-factory": "sent 1",
         linked: ends,
         "linked-team": ends,
-        "linked-subagent": ends,
-        // Builds off hold nothing in a chat outside Factory.
-        "linked-under-a-drain": mode === "builds off" ? "sent 1" : ends,
+        // A Stop holds the step it was made on.
+        "linked-subagent": mode === "stopped" ? "sent 1" : ends,
+        // Only a freeze holds a step outside Factory.
+        "linked-under-a-drain": outside,
+        "linked-without-its-root": mode === "stopped" ? "sent 1" : ends,
+        "linked-fork": ["stopped", "settled", "deferred"].includes(mode) ? "sent 1" : waits,
+        "before-factory": "sent 1",
         "build-subagent": "sent 1",
       });
       if (mode !== "freeze") return;
