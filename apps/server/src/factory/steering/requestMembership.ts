@@ -75,7 +75,11 @@ export const partOfBuild = Effect.fn("FactoryRequestMembership.partOfBuild")(fun
 
 /** The message that began a run, through the restart continuations in between. By key only too. */
 export const runStarterQuery = (sql: SqlClient.SqlClient, threadId: string, runId: string) =>
-  sql<{ readonly created_by: string; readonly sender: string | null }>`
+  sql<{
+    readonly created_by: string | null;
+    readonly sender: string | null;
+    readonly scheduled: string | null;
+  }>`
   WITH RECURSIVE chain (message_id, continued_id) AS (
     SELECT json_extract(payload_json, '$.userMessageId'),
       json_extract(payload_json, '$.restartContinuationOfRunId')
@@ -87,7 +91,8 @@ export const runStarterQuery = (sql: SqlClient.SqlClient, threadId: string, runI
       ON r.run_id = chain.continued_id AND r.thread_id = ${threadId}
   )
   SELECT json_extract(m.payload_json, '$.createdBy') AS created_by,
-    json_extract(m.payload_json, '$.senderThreadId') AS sender
+    json_extract(m.payload_json, '$.senderThreadId') AS sender,
+    json_extract(m.payload_json, '$.scheduledTaskId') AS scheduled
   FROM chain JOIN orchestration_v2_projection_messages m
     ON m.message_id = chain.message_id AND m.thread_id = ${threadId}
   WHERE chain.continued_id IS NULL
@@ -100,8 +105,10 @@ export const begunOutsideBuild = Effect.fn("FactoryRequestMembership.begunOutsid
 ) {
   const sql = yield* SqlClient.SqlClient;
   const [starter] = yield* runStarterQuery(sql, threadId, runId);
-  if (starter?.created_by === "user") return true;
-  if (starter === undefined || starter.sender === null) return false;
+  // A schedule's message carries its owner's stamp, though nobody was there.
+  if (starter === undefined || starter.scheduled !== null) return false;
+  if (starter.created_by === "user") return true;
+  if (starter.created_by !== "agent" || starter.sender === null) return false;
   const [sender] = yield* lineageQuery(sql, starter.sender);
   return sender?.own === 1;
 });

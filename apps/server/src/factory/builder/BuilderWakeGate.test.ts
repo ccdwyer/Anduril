@@ -21,6 +21,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -524,6 +525,7 @@ interface Chat {
   readonly startedBy?: {
     readonly createdBy: "user" | "agent" | "system";
     readonly senderThreadId?: string;
+    readonly scheduledTaskId?: string;
   };
 }
 const agentMade = { createdBy: "agent", creationSource: "mcp" } as const;
@@ -539,9 +541,10 @@ const openChat = (chat: Chat) =>
     if (chat.spawner !== undefined) yield* recordThreadSpawner(chat.id, chat.spawner);
     const [parentThreadId, relationshipToParent] = chat.parent ?? [null, null];
     const maker = parentThreadId ?? chat.spawner;
-    const { createdBy, senderThreadId } = chat.startedBy ?? {
+    const { createdBy, senderThreadId, scheduledTaskId } = chat.startedBy ?? {
       createdBy: chat.made?.createdBy ?? "user",
       senderThreadId: chat.made === undefined ? undefined : maker,
+      scheduledTaskId: undefined,
     };
     const run = makeRun(threadId, runId, now, { status: "cancelled", completedAt: now });
     yield* sink.write({
@@ -580,6 +583,9 @@ const openChat = (chat: Chat) =>
             ...(senderThreadId === undefined
               ? {}
               : { senderThreadId: ThreadId.make(senderThreadId) }),
+            ...(scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: ScheduledTaskId.make(scheduledTaskId) }),
           }),
         ),
         runEvent(`run:${chat.id}`, "run.created", run),
@@ -877,7 +883,7 @@ it.effect(
 );
 
 it.effect(
-  "continues a person's chat only when a build's agent did not begin the cut-off turn",
+  "continues a person's chat only when a person, or an agent of their own chat, began the cut-off turn",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -902,6 +908,10 @@ it.effect(
         ["unnamed-agent", byAgentOf(), "refused"],
         ["unknown-thread", byAgentOf("deleted"), "refused"],
         ["server", { createdBy: "system" }, "refused"],
+        ["server-for-a-chat", { createdBy: "system", senderThreadId: "helper" }, "refused"],
+        ["no-actor", byAgentOf("helper"), "refused"],
+        ["persons-schedule", { createdBy: "user", scheduledTaskId: "nightly" }, "refused"],
+        ["agents-schedule", { ...byAgentOf("helper"), scheduledTaskId: "nightly" }, "refused"],
         ["lost-message", { createdBy: "user" }, "refused"],
       ];
       for (const [name, startedBy, expected] of starters) {
@@ -909,6 +919,9 @@ it.effect(
         yield* openChat({ id, startedBy });
         if (name === "lost-message")
           yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${id}`;
+        if (name === "no-actor")
+          yield* sql`UPDATE orchestration_v2_projection_messages
+            SET payload_json = json_remove(payload_json, '$.createdBy') WHERE thread_id = ${id}`;
         // A second restart cuts off the continuation, whose own message names no one.
         const threadId = ThreadId.make(id);
         const again = makeRun(threadId, RunId.make(`again:${id}`), now, {
