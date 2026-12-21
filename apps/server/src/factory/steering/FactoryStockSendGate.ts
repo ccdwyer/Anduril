@@ -150,7 +150,9 @@ export const layer = Layer.effect(
         if (!request.running) return null;
         if (
           command.type !== "delegated_task.request" &&
-          (yield* takesTypedMessage(threadId, yield* projectOf(threadId), request.working))
+          // A paused queue is no work: like an idle chat, it takes a message or Resume.
+          ((!request.working && !request.factoryStep) ||
+            (yield* takesTypedMessage(threadId, yield* projectOf(threadId))))
         )
           return null;
         return request.factoryStep ? STOCK_SEND_REFUSED : AGENT_STILL_WORKING;

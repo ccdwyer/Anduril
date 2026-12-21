@@ -512,7 +512,27 @@ it.effect("a person types while the agent works where nobody owns the project", 
       SET status = 'queued', payload_json = '{"queueHeld":true}'`;
     yield* says("sent");
     yield* buildsOff(says("Builds are switched off"));
-    assert.deepEqual(yield* answer("agents"), [working]);
+    assert.deepEqual(yield* answer("own", ["delegated_task.request"]), [working]);
+    // So can anyone in a chat an agent or a workflow began, where nobody else could.
+    const paused = ["queue.resume", "queued-run.edit", "queued-run.start", "prepared-run.retry"];
+    yield* thread("step", { workflowRunId: "review" });
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES ('waiting', 'step', 1, 'codex', 'queued', '0', '{"queueHeld":true}')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.projectId', 'project') WHERE thread_id = 'step'`;
+    for (const chat of ["agents", "step"]) {
+      assert.deepEqual(yield* answer(chat), ["sent"], chat);
+      assert.deepEqual(yield* answer(chat, paused), ["sent"], chat);
+      // The holds themselves count there as anywhere.
+      const [off, ...others] = yield* buildsOff(answer(chat, paused));
+      assert.include(off, "Builds are switched off", chat);
+      yield* setMode("freeze");
+      const [frozen, ...rest] = yield* answer(chat, paused);
+      assert.include(frozen, "The factory is frozen", chat);
+      assert.deepEqual([...others, ...rest], [], chat);
+      yield* setMode("open");
+    }
   }).pipe(Effect.provide(layerWith())),
 );
 

@@ -28,6 +28,7 @@ import {
   MessageId,
   EnvironmentId,
   NodeId,
+  ForwardCompatibleOptional,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
@@ -964,8 +965,11 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
-  /** Set when Factory paused the queue at a waiting message's turn. Any other pause has none. */
-  queueHeldReason: Schema.optional(
+  /**
+   * Set when Factory paused the queue at a waiting message's turn. Any other pause has none, and a
+   * reason only a newer server knows reads as none.
+   */
+  queueHeldReason: ForwardCompatibleOptional(
     Schema.Literals(["frozen", "settled", "deferred", "builds_off", "unchecked"]),
   ),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
