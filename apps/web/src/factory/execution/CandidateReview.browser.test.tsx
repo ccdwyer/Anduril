@@ -1772,7 +1772,7 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByTestId("factory-review-build"));
     expect(screen.container.textContent).toContain("The build is still running");
     expect(screen.container.textContent).not.toMatch(
-      /Candidate manifest not found|Run not accepted|Blocked/i,
+      /Candidate manifest not found|Not all checks passed|Blocked/i,
     );
     expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
   });
@@ -1786,7 +1786,7 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByTestId("factory-review-build"));
     expect(screen.container.textContent).toContain("The build is still running");
     expect(screen.container.textContent).not.toMatch(
-      /Candidate manifest not found|Run not accepted|Blocked/i,
+      /Candidate manifest not found|Not all checks passed|Blocked/i,
     );
     await screen.rerender(reviewSlot(null, "startFailed"));
     expect(screen.container.textContent).toContain("Failed to start");
@@ -2901,14 +2901,14 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await expect.element(screen.getByText("Queued for verification")).toBeVisible();
     expect(screen.container.textContent).not.toMatch(
-      /Run not accepted|Blocked|access to this build’s proof/,
+      /Not all checks passed|Blocked|access to this build’s proof/,
     );
     state.refresh.mockClear();
     state.status = "verified";
     state.unreadProof = false;
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    await expect.element(screen.getByText("Run accepted")).toBeVisible();
+    await expect.element(screen.getByText("Checks passed")).toBeVisible();
     expect(state.refresh).toHaveBeenCalled();
     expect(screen.container.textContent).toContain("Verified");
   });
@@ -2949,7 +2949,7 @@ describe("Candidate review from chat", () => {
     state.proofRefreshing = false;
     state.unreadProof = false;
     await screen.rerender(reviewSlot());
-    await expect.element(screen.getByText("Run accepted")).toBeVisible();
+    await expect.element(screen.getByText("Checks passed")).toBeVisible();
   });
   it.each(["settings_changed", "verifier_off"] as const)(
     "keeps an approved build deliverable after its verifier is %s",

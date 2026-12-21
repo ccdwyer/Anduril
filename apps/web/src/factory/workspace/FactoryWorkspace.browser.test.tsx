@@ -2028,6 +2028,9 @@ it("starts a first model choice on a recommended priced model and says whose acc
   await expect
     .element(screen.getByText("Builds are charged to the Codex account on this server."))
     .toBeVisible();
+  await expect
+    .element(screen.getByText("We recommend GPT-5 Codex. Use it, or choose another one."))
+    .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Use this model" }));
   expect(state.save.mock.calls[0]?.[2].config).toEqual({
     providerFamily: "codex",

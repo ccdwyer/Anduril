@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 
 import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { useCanSetUpComputer } from "./ComputerSetupHost";
-import { ToolCheck, useComputerCheck } from "./ComputerChecks";
+import { ToolCheck, TurnOffChecks, useComputerCheck } from "./ComputerChecks";
 import { Button } from "../ui/button";
 
 export function TeamProjectSetup({
@@ -68,7 +68,7 @@ function ProjectSteps({
           </p>
         </div>
         <Button
-          variant={checks?.enabled ? "default" : "outline"}
+          variant={checks?.enabled && state.info?.tools?.git ? "default" : "outline"}
           disabled={disabled || state.restarting}
           onClick={() => dispatchCommandPalette({ _tag: "OpenTeamProject", environmentId })}
         >
@@ -76,6 +76,11 @@ function ProjectSteps({
           <T>Choose folder</T>
         </Button>
       </div>
+      {checks && (
+        <div className="mt-3">
+          <TurnOffChecks state={state} />
+        </div>
+      )}
     </section>
   );
 }

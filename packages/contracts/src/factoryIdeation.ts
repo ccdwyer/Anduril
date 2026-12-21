@@ -575,6 +575,38 @@ export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null 
   return { text, action: { button, reload: reload === "reload" } };
 }
 
+const outerQuotes = [
+  '""',
+  "\u201c\u201d",
+  "\u201d\u201d",
+  "\u201e\u201c",
+  "\u201e\u201d",
+  "\u00ab\u00bb",
+  "\u00bb\u00ab",
+  "\u300c\u300d",
+];
+
+/** Takes one pair of quotes off the exact words of a typed answer. Quotes that belong to two spans stay. */
+export function withoutOuterQuotes(answer: string) {
+  const trim = (text: string) => {
+    const words = text.trim();
+    const inner = words.slice(1, -1);
+    const quoted = outerQuotes.some(
+      ([open, close]) =>
+        words.length > 2 &&
+        words.startsWith(open!) &&
+        words.endsWith(close!) &&
+        !inner.includes(open!) &&
+        !inner.includes(close!),
+    );
+    return quoted ? inner.trim() : words;
+  };
+  const draft = webCheckDraft(answer);
+  if (draft) return encodeVisibleAnswer({ ...draft, text: trim(draft.text) });
+  const [text = "", ...rest] = answer.split("\n");
+  return [trim(text), ...rest].join("\n");
+}
+
 export function featureCheckPlan(checks: readonly FactoryVisibleCheck[]) {
   const actions = checks.filter((check) => check.action || check.sequence);
   const last = actions.at(-1);

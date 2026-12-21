@@ -226,6 +226,11 @@ export function FactoryChatTools(props: Props) {
       ((!d.build && !isChatReleaseDecisionId(d.decisionId)) || approve) &&
       canDecide(principal, d),
   );
+  // Only a checked build that waits for this person, not one routed to somebody else.
+  const decidable =
+    progress === "approval" &&
+    operation?.verification === "verified" &&
+    mine.some((d) => !!d.build && (d.owner.startsWith("role:") || d.owner === principal.actorId));
   const blocked = Object.values(projection?.blocked ?? {});
   const waiting = progress ? [] : Object.values(projection?.needsYou ?? {});
   const sameRun = !operation || (!!operation.runId && operation.runId === run?.interpretedRunId);
@@ -579,7 +584,9 @@ export function FactoryChatTools(props: Props) {
               notice ??
               (ticket?.reason === "verificationFailed" && progress === "blocked"
                 ? statusText(ticket, gt)
-                : null)
+                : decidable
+                  ? gt`Your change is built and passed its checks. Try it, then approve it or send it back.`
+                  : null)
             }
             progress={progress}
             environmentId={environmentId}
@@ -606,6 +613,7 @@ export function FactoryChatTools(props: Props) {
           {checkPause?.approvalWaiting && <p>{checkApprovalWaitsText(gt)}</p>}
           <FactoryB2Slot
             waitsForCheck={!!checkPause}
+            decidable={decidable}
             notice={notice}
             progress={progress}
             offline={props.offline}

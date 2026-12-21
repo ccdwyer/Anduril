@@ -4411,6 +4411,7 @@
     ]
   ],
   "6759fba8b9afeca6": "Więcej narzędzi Factory",
+  "f6ee25ee0bdfadfe": "Twoja zmiana jest skompilowana i przeszła sprawdzenia. Wypróbuj ją, a potem zatwierdź lub odeślij.",
   "7f3a13d788af05d3": "Zespół i ustawienia",
   "8107a9dde7704f75": "Wynik kompilacji nieznany",
   "094c3250d2163d3e": "Komputer wykonujący tę kompilację stracił kontakt, więc wynik jest nieznany. Koszt mógł już zostać naliczony. Nic nowego nie uruchomiono, a ponowne połączenie jej nie wznowi. Właściciel projektu może otworzyć Szczegóły uruchomienia, zaakceptować szacowany koszt, a potem uruchomić ponownie. Ponowne uruchomienie może kosztować drugi raz.",
@@ -5725,6 +5726,7 @@
   "f250c082e3abc867": "Zapisz ze wstrzymaniem",
   "dc8d89d0bc97ad42": ["Teraz: ", ["model"], " (", ["provider"], ")"],
   "76f8a77bc531753a": "ustawione przez serwer",
+  "5b5e8eeb6741f795": ["Polecamy ", ["model"], ". Użyj go lub wybierz inny."],
   "eda69b8defba2f8e": "Nie wybrano jeszcze modelu.",
   "d1922e7731a23fc4": [
     "Cena za milion tokenów w USD, do śledzenia kosztów kompilacji: wejście ",
@@ -15953,6 +15955,9 @@
   "c3fa3a8a429c4fe2": "Włącz testy internetowe",
   "bcf8b8453fcd7634": "Włącz i wybierz folder",
   "8abae1c65c69e02c": "Włącz kompilacje i testy internetowe",
+  "dae5d24785055223": "Kompilacje są włączone",
+  "a9b569b3ab3b72fd": "Kompilacje i testy internetowe są włączone",
+  "7e74defcc392a249": "Testy internetowe są włączone",
   "db3e9ec18c5ecd16": "Wyłączenie kompilacji przywraca zwykłym czatom Twoje własne ustawienia. Trwające kompilacje zostaną przerwane. Oczekująca praca Factory jest wstrzymana, dopóki nie włączysz ich ponownie.",
   "a64f707d1b5781ef": "Wyłącz kompilacje",
   "3cf07a7c669ef60f": [
@@ -16001,11 +16006,10 @@
     ") jest niedostępna. Poproś właściciela projektu o pomoc."
   ],
   "bc9fbd81f5ee05c2": "Nie udało się zweryfikować plików projektu. Sprawdź, czy masz dostęp do tego folderu.",
+  "1a728061621a2f67": "Ten folder nie ma jeszcze zapisanej wersji. W następnym kroku tablica może zapisać pierwszą.",
   "01f7b9c38e212066": "Ten folder zawiera historię zmian zapisaną w Git.",
-  "ddd2a892e7594eb1": "Utwórz pierwszy commit w aplikacji do obsługi Git i sprawdź ponownie.",
   "252e66a18b87b593": "Zapisz w Git zmiany w plikach pakietów i sprawdź ponownie.",
   "99879b64a3f2c01e": "Git ignoruje jeden z plików pakietów tego projektu, więc nie będzie go w kopiach agentów. Zapytaj właściciela projektu, jak skonfigurować ten projekt.",
-  "c6c5ea69ebae6dc6": "Aby uruchamiać tu agentów, wybierz folder ze sklonowanym repozytorium Git. Jeśli folder służy tylko do obsługi tablicy zespołu, możesz pominąć ten krok.",
   "84802fa067694a4b": "Żaden z obsługiwanych pakietów nie wymaga instalacji.",
   "89af3cf6ba8fd72f": "Kontynuuj tylko wtedy, gdy ufasz temu projektowi. Anduril przygotuje tutaj jego pakiety i skopiuje je do nowych obszarów roboczych agentów na tym komputerze.",
   "e950a7d5416aa1ef": "Użyj zainstalowanych pakietów",
@@ -16019,7 +16023,7 @@
   ],
   "1172051990d3746e": "Sprawdź narzędzia i agentów na tym komputerze.",
   "b5fc2a5cedd95aab": "4. Confirm ownership on the Board",
-  "2e824af2697b8b3d": "Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.",
+  "c18581470fcc7f60": "Sprawdź, co może robić pierwszy właściciel, a potem potwierdź repozytorium. Następnie tablica pokaże kolejny krok.",
   "e879de5a6a364b13": "Continue to ownership",
   "e0e378506725072b": "Dodaj folder projektu, aby sprawdzić jego zależności.",
   "7ef4a8cdca97975e": "Ten komputer jest gotowy do pracy nad tym projektem.",
@@ -16280,6 +16284,7 @@
   "d2a7061242932401": "Nie udało się potwierdzić repozytorium. Sprawdź dostęp do projektu i odśwież widok.",
   "427142dbde21162f": "Ten folder nie jest kopią roboczą Git.",
   "8ca1e0084af944ae": "Powiązaniem tego repozytorium zarządza administrator serwera.",
+  "6faa9ff361c2d56b": "Pierwsza wersja zapisana.",
   "ed5b74230605f7c2": "Wybierz inny folder",
   "4697ad64a101b39a": "Poproś administratora o uprawnienia do wprowadzania zmian w systemie kontroli wersji, a następnie odśwież widok.",
   "d70bbb06fcb511a1": "Zapisz pierwszą wersję",
@@ -25149,6 +25154,7 @@
     ", które za nią płaci."
   ],
   "aeb6a0fa7edee0cd": ["Kompiluj na ", ["computer"]],
+  "cd727b859ec14af6": "Koszt zależy od tego, ile model AI przeczyta i napisze, więc będzie znany dopiero po kompilacji.",
   "b1432771612bf0cb": "Najpierw podłącz drugi komputer poniżej.",
   "3603a3df4e5d14e1": "Dodaj pracownika kompilacji i skopiuj polecenie",
   "4c4c727f8bad2288": "Sprawdzanie, czy są pytania bez odpowiedzi…",
@@ -25162,8 +25168,8 @@
   "35f476e1d5249cbb": "Poproś autora zgłoszenia lub kierownika projektu o kontynuowanie pracy na pierwotnym czacie.",
   "ad2333e1c37d8e07": "Odśwież, aby zweryfikować opis.",
   "e9d3186b85d5e4fc": "Skróć opis do maksymalnie 2048 znaków.",
-  "8ce64dd6d5b3a67f": "Ujmij w cudzysłów dokładne słowa, które chcesz zobaczyć, a nie będziesz musiał wpisywać ich ponownie na następnym ekranie. Przy kolejnych zmianach wybierz „Dodaj zgłoszenie” dla każdej z nich.",
-  "d998b5b596c1bf8d": "Wybierz platformę. Ujmij w cudzysłów dokładne słowa, które chcesz zobaczyć, a nie będziesz musiał wpisywać ich ponownie na następnym ekranie. Przy kolejnych zmianach wybierz „Dodaj zgłoszenie” dla każdej z nich.",
+  "3c0a203a90f6c9f0": "Ujmij w cudzysłów dokładne słowa, które chcesz zobaczyć. Dzięki temu nie trzeba będzie wpisywać ich ponownie na następnej stronie. Przy kolejnych zmianach wybierz „Dodaj zgłoszenie” dla każdej z nich.",
+  "bb43b4cf296071c8": "Wybierz platformę. Ujmij w cudzysłów dokładne słowa, które chcesz zobaczyć. Dzięki temu nie trzeba będzie wpisywać ich ponownie na następnej stronie. Przy kolejnych zmianach wybierz „Dodaj zgłoszenie” dla każdej z nich.",
   "601f908a1d9b5dd6": "Opisz poprawkę",
   "867dadf05189c61a": "Opisz zmianę",
   "6f4cf5e3a9be55a2": "Opisz pierwszą zmianę tekstu na ekranie startowym",
@@ -25229,10 +25235,10 @@
   "14b012dc42b03eeb": "Brak pytań w tej rundzie.",
   "6db0dc0107efb125": "Jaki wynik należy sprawdzić w tej kompilacji?",
   "3219a68cdd427d91": "Jakiego tekstu szukać po ostatnim kroku?",
-  "6b49cc86972b7764": [
-    "Jaki dokładnie tekst ma się pojawić na ekranie startowym (",
+  "d8a1f2ea46ddd603": [
+    "Jakie dokładnie słowa mają się pojawić na ekranie startowym (",
     ["platform"],
-    ")? Wpisz go bez cudzysłowu."
+    ")?"
   ],
   "a27f4299d30f4fd2": "Wymaga odpowiedzi",
   "8add4081e25298b3": "Z odpowiedzią",
@@ -25249,6 +25255,7 @@
   "f342dbbc862537d1": "Oczekiwanie na autora zgłoszenia.",
   "73623be934ca54f3": "Dokładny tekst",
   "28920a262ae27efa": "Wpisz odpowiedź…",
+  "30e6179e000e7745": "Jeden wiersz, do 256 znaków. Całość może być w cudzysłowie. W środku nie może być podwójnych cudzysłowów ani ukośników odwrotnych.",
   "854a8a8053bd5a62": "Etykieta przycisku",
   "3d2301d36eff7684": ["Etykieta kroku ", ["number"]],
   "4c4f4382c900fbda": "Etykieta przycisku, dokładnie tak, jak jest wyświetlana",
@@ -25260,7 +25267,6 @@
   "aac70bab90f34fd8": "Tekst znika",
   "64b6d56a41238b30": "Nadal niewidoczny po odświeżeniu",
   "59792b19c79cf797": "Nadal widoczny po przeładowaniu",
-  "ce6722340563ba18": "Użyj jednego wiersza do 256 znaków, bez podwójnych cudzysłowów i ukośników odwrotnych.",
   "4dde6e227a015639": ["Odpowiedź: ", ["who"]],
   "ab4f7fc8fb374eb9": "Nadpisz odpowiedź",
   "d7cfde9331d32b39": "Tylko PM odpowiedzialny za zlecenie może nadpisywać odpowiedzi YEET i produktowe.",
@@ -28417,20 +28423,6 @@
   "c74b300f2cab62dd": "Dodaj ramkę",
   "df5659c530aeb93c": "Klawisze strzałek przesuwają zaznaczone oznaczenie. Przytrzymaj Shift, aby przesunąć o 10 pikseli, lub Alt, aby zmienić rozmiar ramki. Enter edytuje komentarz. Delete usuwa oznaczenie.",
   "2bea9681168f2677": "Werdykty weryfikacji",
-  "0467469446981c8f": "Uruchomienie nie zostało zaakceptowane",
-  "2eeb2191b5b9580d": [
-    [
-      "waived",
-      "plural",
-      {
-        "few": ["Przebieg zaakceptowany z ", ["waived"], " uchylonymi kryteriami"],
-        "many": ["Przebieg zaakceptowany z ", ["waived"], " uchylonymi kryteriami"],
-        "one": ["Przebieg zaakceptowany z ", ["waived"], " uchylonym kryterium"],
-        "other": ["Przebieg zaakceptowany z ", ["waived"], " uchylonymi kryteriami"]
-      }
-    ]
-  ],
-  "c03566be9c75d0e7": "Uruchomienie zaakceptowane",
   "f3c38718a1467cda": ["Wersja zgłoszenia ", ["rev"]],
   "3387f376971405ad": "Zobacz szczegóły weryfikacji",
   "53493be3e4aab7b2": ["Łącznie: ", ["count"]],
@@ -30138,10 +30130,10 @@
   "2b0caebdd2af36f3": "Poproś właściciela o skonfigurowanie testu przeglądarki dla tego projektu.",
   "2d8a76196f6e5ef1": "Aktualizowanie kompilacji zgodnie z uwagą z przeglądu",
   "d5f6734ba7387218": [["spent"], " wydano z ", ["limit"]],
-  "2565ca9b02c2ef2e": "Wydatki i limit są niedostępne.",
+  "122728faa4937834": "Nie udało się wczytać wydatków.",
+  "df57764f3f60b9cf": "Dla tego projektu nie ustawiono limitu wydatków.",
   "729bdff2488e6046": "Factory działa",
   "50aef7f113003b89": "Agenci ·",
-  "6aefed9c4168420b": "Koszt tej kompilacji nie jest jeszcze znany.",
   "e659122878d50ad0": "Możesz napisać je teraz. Kompilacja rozpocznie się po zakończeniu konfiguracji.",
   "a03de85e71a1e1cd": "Wznawianie pracy może potrwać do 5 minut.",
   "b487f69759ed704b": "Oczekiwanie na przegląd",
@@ -30151,6 +30143,9 @@
   "9a846ab3fcde34c3": "Jeszcze nie sprawdzono",
   "fb07fdb9bde3d245": "Wcześniejszy wynik",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "0d07dc7391a6d86e": "Nie wszystkie sprawdzenia zakończyły się pomyślnie",
+  "dd34c1e866688727": ["Sprawdzenia zakończone pomyślnie, uchylone: ", ["waived"]],
+  "f932f388907dace5": "Sprawdzenia zakończone pomyślnie",
   "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
   "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
   "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",

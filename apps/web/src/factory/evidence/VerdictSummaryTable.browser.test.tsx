@@ -67,13 +67,15 @@ describe("VerdictSummaryTable (B2-3)", () => {
       );
       const text = screen.container.textContent;
       if (progress === "finished") {
-        expect(text).toContain("Run not accepted");
+        expect(text).toContain("Not all checks passed");
         expect(text).toContain("Blocked: 1");
         expect(text).toContain("Run verification for this criterion.");
       } else {
         expect(text).toContain("Not checked yet");
         expect(text).toContain("Check results will appear here automatically.");
-        expect(text).not.toMatch(/Run not accepted|Blocked: 1|Run verification for this criterion/);
+        expect(text).not.toMatch(
+          /Not all checks passed|Blocked: 1|Run verification for this criterion/,
+        );
         expect(screen.getByTestId("verdict-badge-c:waiting").element().textContent).not.toContain(
           "blocked",
         );
@@ -227,7 +229,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
     await userEvent.click(passed.getByText("Technical details"));
     await expect.element(diagnostic).toBeVisible();
     const bannerText = screen.getByTestId("verdict-acceptance-banner").element().textContent;
-    expect(bannerText).toContain("Run not accepted");
+    expect(bannerText).toContain("Not all checks passed");
 
     const accountingText = screen.getByTestId("verdict-suite-accounting").element().textContent;
     expect(accountingText).toContain("Total: 4");
@@ -314,7 +316,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
     await expect.element(screen.getByTestId("waiver-rationale-c:fail")).toHaveValue("");
   });
 
-  it("renders Run accepted banner when all criteria pass", async () => {
+  it("renders Checks passed banner when all criteria pass", async () => {
     const cPass = makeCriterion("c:ok", "Loads fast", "web");
     const accounting: SuiteAccounting = {
       total: 1,
@@ -372,7 +374,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
       )
       .toBeVisible();
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
-      "Run accepted",
+      "Checks passed",
     );
   });
 
@@ -404,9 +406,9 @@ describe("VerdictSummaryTable (B2-3)", () => {
     await using screen = await render(table(2));
     const banner = screen.getByTestId("verdict-acceptance-banner");
     await expect.element(banner).toBeVisible();
-    expect(banner.element().textContent).toContain("Run accepted with 2 waived criteria");
+    expect(banner.element().textContent).toContain("Checks passed, 2 waived");
     await screen.rerender(table(1));
-    expect(banner.element().textContent).toContain("Run accepted with 1 waived criterion");
+    expect(banner.element().textContent).toContain("Checks passed, 1 waived");
     await screen.rerender(table(0));
     expect(banner.element().textContent).not.toContain("waived");
   });

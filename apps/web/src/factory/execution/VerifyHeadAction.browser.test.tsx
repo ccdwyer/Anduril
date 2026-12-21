@@ -109,7 +109,7 @@ it("starts a verification with the chosen platform and shows its verdicts", asyn
     <VerifyHeadRunView run={run} error={null} warnings={started.warnings} />,
   );
   await expect.element(result.getByRole("status")).toHaveTextContent("A check failed");
-  await expect.element(result.getByText("Run not accepted")).toBeVisible();
+  await expect.element(result.getByText("Not all checks passed")).toBeVisible();
   await expect.element(result.getByText('Showed "Payment declined"')).toBeVisible();
   await expect
     .element(result.getByText('Line 2 is outside the criteria grammar: "Fast"'))

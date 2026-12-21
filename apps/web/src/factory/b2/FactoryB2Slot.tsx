@@ -32,6 +32,8 @@ export interface FactoryB2SlotProps {
   readonly expectedRunId?: string | null | undefined;
   readonly notice?: string | null | undefined;
   readonly waitsForCheck?: boolean | undefined;
+  /** A checked build waits for this person, so "Review build" is the next step. */
+  readonly decidable?: boolean | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -198,7 +200,7 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
     projectId !== undefined ? (
       <Button
         size="compact"
-        variant="outline"
+        variant={props.decidable && !reviewOpen ? "default" : "outline"}
         aria-expanded={reviewOpen}
         data-testid="factory-review-build"
         onClick={() => setReviewRequest(reviewOpen ? null : requestId)}

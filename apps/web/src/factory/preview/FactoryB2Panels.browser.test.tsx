@@ -1528,7 +1528,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const earlier = screen.getByTestId("verdict-acceptance-banner").element();
     expect(earlier.textContent).toContain("Earlier result");
     expect(earlier.textContent).toContain("settings changed");
-    expect(earlier.textContent).not.toContain("Run accepted");
+    expect(earlier.textContent).not.toContain("Checks passed");
     expect(
       screen.getByTestId("verdict-summary-table").element().querySelector(".text-success"),
     ).toBeNull();
@@ -1822,13 +1822,13 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const acceptance = screen.getByTestId("verdict-acceptance-banner");
     const review = screen.getByTestId("candidate-review");
     expect(review.element().textContent).toContain("Verified");
-    expect(acceptance.element().textContent).toContain("Run accepted");
+    expect(acceptance.element().textContent).toContain("Checks passed");
     // The build's own proof is not the result of a workflow check that still has to run.
     await screen.rerender(panel(undefined, undefined, undefined, true, true));
     for (const place of [review.getByRole("status").first(), acceptance]) {
       const text = place.element().textContent;
       expect(text).toContain("The build’s own checks passed. A later check has not run yet.");
-      expect(text).not.toMatch(/Verified|Run accepted/);
+      expect(text).not.toMatch(/Verified|Checks passed/);
     }
     await screen.rerender(panel());
     const publish = screen.getByRole("button", { name: "Publish preview" });
@@ -1845,7 +1845,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
       expect(publish.query()).toBeNull();
-      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(acceptance.element().textContent).toContain("Not all checks passed");
       await expect
         .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
         .toBeVisible();
@@ -1867,7 +1867,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(approve.query()).toBeNull();
     expect(publish.query()).toBeNull();
     expect(link.query()).toBeNull();
-    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(acceptance.element().textContent).toContain("Not all checks passed");
     expect(screen.getByTestId("verdict-suite-accounting").element().textContent).toContain(
       "Excepted: 0",
     );
@@ -1898,14 +1898,14 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.correlationError = "Could not load the current run";
     fixture.previews = { cards: [workerPreview] };
     await screen.rerender(panel());
-    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(acceptance.element().textContent).toContain("Not all checks passed");
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
     fixture.correlationError = null;
     await screen.rerender(panel());
     await expect.element(link).toBeVisible();
-    expect(acceptance.element().textContent).toContain("Run accepted");
+    expect(acceptance.element().textContent).toContain("Checks passed");
     fixture.previews = { cards: [preview] };
     for (const change of [
       { ...candidate, verification: { status: "blocked" } },
@@ -1921,7 +1921,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(screen.getByTestId("verdict-badge-checkout").element().textContent).not.toBe("pass");
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
-      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(acceptance.element().textContent).toContain("Not all checks passed");
       await expect
         .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
         .toBeVisible();
@@ -1954,7 +1954,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panel());
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
-      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(acceptance.element().textContent).toContain("Not all checks passed");
       expect(screen.getByTestId("verdict-badge-checkout").element().textContent).toBe("blocked");
       const counts = screen.getByTestId("verdict-suite-accounting").element().textContent;
       expect(counts).toContain("Passed: 0");
@@ -2011,7 +2011,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panel());
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
-      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(acceptance.element().textContent).toContain("Not all checks passed");
       await expect
         .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
         .toBeVisible();
@@ -2041,7 +2041,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     };
     await screen.rerender(panel());
     expect(approve.query()).toBeNull();
-    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(acceptance.element().textContent).toContain("Not all checks passed");
     expect(review.element().textContent).toContain("Blocked");
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
     expect(screen.container.textContent).toContain("access to this build’s proof");
@@ -2052,7 +2052,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await screen.rerender(panel());
     await expect.element(approve).toBeVisible();
     expect(verifyAgain.query()).toBeNull();
-    expect(acceptance.element().textContent).toContain("Run accepted");
+    expect(acceptance.element().textContent).toContain("Checks passed");
     expect(review.element().textContent).toContain("Verified");
     fixture.previews = { cards: [] };
     const failed = report(false, "current");
@@ -2148,7 +2148,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(review.element().textContent).toContain("Added to your project");
     expect(openBuild.query()).toBeNull();
     expect(review.element().textContent).toContain("Verified");
-    expect(acceptance.element().textContent).toContain("Run accepted");
+    expect(acceptance.element().textContent).toContain("Checks passed");
     for (const artifacts of [
       [],
       [{ ...capture, binding: { ...capture.binding, headRevision: "another" } }],
@@ -2158,7 +2158,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       await screen.rerender(panel());
       expect(review.element().textContent).toContain("Added to your project");
       expect(review.element().textContent).toContain("Blocked");
-      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(acceptance.element().textContent).toContain("Not all checks passed");
     }
     fixture.artifacts = { artifacts: [capture] };
     fixture.previews = { cards: [preview] };
@@ -2425,7 +2425,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     };
     await screen.rerender(<FactoryB2Panels {...props} />);
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
-      "Run accepted",
+      "Checks passed",
     );
     fixture.error = "Review access was revoked";
     await screen.rerender(<FactoryB2Panels {...props} />);

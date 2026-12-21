@@ -1,6 +1,7 @@
 import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import {
   decodeVisibleAnswer,
+  withoutOuterQuotes,
   FACTORY_IDEATION_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
@@ -171,6 +172,14 @@ export async function queueFrozen(
     : { _tag: "NotQueued", session: input.session, error: queued.error };
 }
 
+const exactAnswer = <Answer extends { readonly questionId: string; readonly answerText: string }>(
+  session: FactoryIdeationSessionView,
+  answer: Answer,
+): Answer =>
+  answer.questionId === visibleQuestion(session)?.questionId
+    ? { ...answer, answerText: withoutOuterQuotes(answer.answerText) }
+    : answer;
+
 /**
  * Sends one answer. For a guided visible change it also accepts and freezes in the same step,
  * then queues only what was frozen and only when the person may queue work.
@@ -186,17 +195,18 @@ export async function answerAndAccept(
   },
 ): Promise<FactoryAnswerOutcome> {
   const criterion = oneStepCriterion(input.session);
+  const answer = exactAnswer(input.session, input.answer);
   const sent = await deps.submitAnswers({
     sessionId: input.session.sessionId,
-    answers: [input.answer],
+    answers: [answer],
   });
   if (!sent.ok) return { _tag: "NotSent", error: sent.error };
-  const check = decodeVisibleAnswer(input.answer.answerText);
+  const check = decodeVisibleAnswer(answer.answerText);
   if (
     needsUpdate(sent.value.session) ||
     !criterion ||
     !check ||
-    input.answer.questionId !== visibleQuestion(input.session)?.questionId
+    answer.questionId !== visibleQuestion(input.session)?.questionId
   )
     return { _tag: "Answered", session: sent.value.session };
   const accepted = await deps.acceptVersion({
@@ -223,7 +233,7 @@ export async function answerOnly(
 ): Promise<Extract<FactoryAnswerOutcome, { readonly _tag: "NotSent" | "Answered" }>> {
   const sent = await deps.submitAnswers({
     sessionId: input.session.sessionId,
-    answers: [input.answer],
+    answers: [exactAnswer(input.session, input.answer)],
   });
   return sent.ok
     ? { _tag: "Answered", session: sent.value.session }
