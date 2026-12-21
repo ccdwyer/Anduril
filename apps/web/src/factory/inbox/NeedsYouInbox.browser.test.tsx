@@ -373,11 +373,16 @@ it("puts the oldest blocked request first and clears it on every client after on
     expect(subscribers.length).toBeGreaterThan(0);
   });
   const text = (locator: typeof inboxes) => locator.element().textContent ?? "";
-  expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).toContain("Due soon");
+  await expect
+    .element(inboxes.first().getByTestId("needs-you-b-oldest").getByText("Waiting 12m"))
+    .toHaveAttribute("data-slot", "badge");
+  // Each reader sees whether the wait is theirs.
+  expect(text(inboxes.last().getByTestId("needs-you-b-oldest"))).toContain("Waiting on you");
+  expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).not.toContain("Waiting on you");
   expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).not.toContain("Held");
   expect(text(inboxes.first().getByTestId("needs-you-a-newer"))).toContain("Held · Quiet hours");
   expect(text(inboxes.first())).toContain("Open chat to review the build and approve it.");
-  expect(text(inboxes.first())).toContain("1 Due soon · 1 Held");
+  expect(text(inboxes.first())).toContain("1 Held · Oldest first");
   expect(text(inboxes.last())).toContain("1 request needs you");
 
   const navigation = screen.getByRole("navigation");
@@ -396,6 +401,7 @@ it("puts the oldest blocked request first and clears it on every client after on
   });
   expect(text(inboxes.last())).not.toContain("request needs you");
   expect(text(inboxes.first())).not.toContain("Open chat to review the build and approve it.");
+  expect(text(inboxes.first())).not.toContain("Oldest first");
   expect(text(inboxes.first())).toContain("1 request needs you");
   expect(text(navigation)).toBe("");
   expect(appAtomRegistry.get(factoryInboxTitleAtom)).toBeNull();
@@ -484,7 +490,12 @@ it("lists a builder's question with the way to answer it", async () => {
   );
   const row = screen.getByTestId("needs-you-asked");
   await expect.element(row.getByText("The builder has a question")).toBeVisible();
-  await expect.element(row.getByText(/^Answer by .* or this build stops\.$/)).toBeVisible();
+  const deadline = row.getByText(/^Answer by .* or this build stops\.$/);
+  await expect.element(deadline).toBeVisible();
+  // The deadline is what counts, so the time already waited does not compete with it.
+  expect(deadline.element()).toHaveClass("text-warning-foreground", "font-medium");
+  expect(row.element().textContent).toContain("Waiting 12m");
+  expect(row.element().querySelector("[data-slot=badge]")).toBeNull();
   expect(row.getByRole("link", { name: "Answer" }).element().getAttribute("href")).toBe(
     `/${ENVIRONMENT_ID}/builder`,
   );
@@ -796,7 +807,7 @@ it("names a blocked build in the board's words, and is empty only when every req
   const inboxes = screen.getByTestId("needs-you-inbox");
   const row = inboxes.nth(0).getByTestId("needs-you-failed");
   await expect.element(row.getByText("Workflow failed")).toBeVisible();
-  await expect.element(row.getByText("Waiting on Project manager")).toBeVisible();
+  await expect.element(row.getByText("Waiting on a project manager")).toBeVisible();
   const mobile = inboxes.nth(0).getByTestId("needs-you-android");
   await expect.element(mobile.getByText("Verification blocked")).toBeVisible();
   await expect
@@ -806,12 +817,12 @@ it("names a blocked build in the board's words, and is empty only when every req
       ),
     )
     .toBeVisible();
-  await expect.element(mobile.getByText("Waiting on Server administrator")).toBeVisible();
+  await expect.element(mobile.getByText("Waiting on a server administrator")).toBeVisible();
   // A gate waits on everyone who can decide it now, by name; a departed account is never shown.
   const gateRow = inboxes.nth(0).getByTestId("needs-you-gate");
   await expect
     .poll(() => gateRow.element().textContent, { timeout: 10_000 })
-    .toContain("Waiting on Gate approver: Dave, Zed");
+    .toContain("Waiting on an approver: Dave, Zed");
   await expect
     .element(inboxes.nth(0).getByTestId("needs-you-owners").getByText("Any of 3 project owners"))
     .toBeVisible();

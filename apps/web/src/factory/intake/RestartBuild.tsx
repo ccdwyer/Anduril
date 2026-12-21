@@ -26,11 +26,14 @@ export function RestartBuild({
   operation,
   refresh,
   size = "compact",
+  primary = true,
 }: {
   environmentId: EnvironmentId;
   operation: FactoryWorkItemOperation | null | undefined;
   refresh: () => void;
   size?: "compact" | "sm";
+  /** False when another button is the next step. */
+  primary?: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -119,7 +122,7 @@ export function RestartBuild({
       <Button
         type="button"
         size={size}
-        variant={unchanged ? "outline" : "default"}
+        variant={unchanged || !primary ? "outline" : "default"}
         disabled={pending}
         onClick={() => (unknown && !confirming ? setConfirmedRun(operation.runId) : void restart())}
       >

@@ -3,6 +3,7 @@ import { resolveGit, gitEnvironment } from "../verification/TrustedTools.ts";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
@@ -429,7 +430,9 @@ export const rerunRefusal = Effect.fn("RemoteCheck.rerunRefusal")(function* (
     step.content_sha256,
   );
   if (moved || !step.script) return "check_changed" as const;
-  if (!step.workspace_path || !step.base_sha) return "build_changed" as const;
+  // Trying again helps only while the folder is there.
+  if (!step.workspace_path || !step.base_sha || !NodeFS.existsSync(step.workspace_path))
+    return "build_changed" as const;
   return yield* committedRevision(
     { workspacePath: step.workspace_path, baseSha: step.base_sha, requestId: check.request_id },
     step.script,

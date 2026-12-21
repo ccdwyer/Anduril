@@ -5,13 +5,7 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import {
-  slaLabel,
-  waited,
-  inboxTitle,
-  inboxQueue,
-  requestCost,
-} from "@t3tools/shared/factoryInbox";
+import { waitText, inboxTitle, inboxQueue, requestCost } from "@t3tools/shared/factoryInbox";
 import { factoryUpdateMessage } from "@t3tools/client-runtime/connection";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
@@ -148,8 +142,7 @@ export function FactoryInboxScreen() {
           updateDetail(needsYou) ?? (queue !== title && !operation?.question ? queue : null),
           label,
           row.projectName,
-          slaLabel(needsYou.sla.state, gt),
-          waited(needsYou.sla.ageMs, gt),
+          waitText(needsYou.sla, gt).text,
           needsYou.heldUntilMs !== undefined ? gt`Quiet hours` : null,
           operation?.spendUsd != null ? requestCost.format(operation.spendUsd) : null,
         ]
