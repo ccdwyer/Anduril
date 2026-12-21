@@ -1020,19 +1020,23 @@ it("lets an administrator connect an AI account from the Board and refreshes the
       </>,
       { router: "/#factory-default-model" },
     );
-    const agent = screen.getByRole("link", { name: "Set up an agent" });
-    await expect.element(agent).toBeVisible();
+    const connect = screen.getByRole("button", { name: "Connect an AI account" });
+    const step = () => {
+      const model = screen.container.querySelector("#factory-default-model")!;
+      return connect.elements().filter((button) => model.contains(button));
+    };
+    await expect.poll(() => step().length).toBe(1);
+    await expect.element(step()[0]!).toBeVisible();
     const control = screen.container.querySelector("#factory-new-request")!;
     expect(control.textContent).toContain("No AI account is ready");
     expect(control.textContent).not.toContain("Ask the server administrator");
     expect(control.querySelector("a")).toBeNull();
-    const connect = screen.getByRole("button", { name: "Connect an AI account" }).elements();
-    await userEvent.click(connect.find((button) => control.contains(button))!);
+    await userEvent.click(connect.elements().find((button) => control.contains(button))!);
     state.modelChoices = [
       { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
     ];
     await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
-    await expect.element(agent).not.toBeInTheDocument();
+    await expect.poll(() => step().length).toBe(0);
   } finally {
     state.noChatModel = false;
   }

@@ -4,7 +4,6 @@ import {
   FACTORY_BUILDER_MODEL_PLUGIN,
   type EnvironmentId,
   type FactoryRolesListProjectMembersResult,
-  type ProjectId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,11 +12,9 @@ import { publishSecondReview } from "../authoring/IntakeStarter";
 import { factoryLocation } from "./factoryLocation";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useId, useState } from "react";
-import {
-  openComputerSetup,
-  useCanSetUpComputer,
-} from "../../components/onboarding/ComputerSetupHost";
+import { useCanSetUpComputer } from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
+import { ConnectAiAccount } from "./ConnectAiAccount";
 import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
 import { environmentProvidersIgnoringCheckedAtAtom } from "../../state/server";
@@ -36,25 +33,6 @@ const PROVIDER_NAMES: Record<Choice["providerFamily"], string> = {
 
 const keyOf = (choice: Pick<Choice, "providerFamily" | "model">) =>
   `${choice.providerFamily}:${choice.model}`;
-
-/** Opens the computer setup on its agents. Offer it only to someone who may set up the computer. */
-export function ConnectAiAccount({
-  environmentId,
-  projectId,
-  refresh,
-}: {
-  environmentId: EnvironmentId;
-  projectId: ProjectId;
-  refresh: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <Button
-      size="sm"
-      onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
-    >{gt`Connect an AI account`}</Button>
-  );
-}
 
 /** The project's default builder model, picked from the models its connected providers offer. */
 export function DefaultModelSetup({
@@ -174,7 +152,7 @@ export function DefaultModelSetup({
             <ConnectAiAccount
               environmentId={environmentId}
               projectId={setup.projectId}
-              refresh={refresh}
+              onClose={refresh}
             />
           ) : (
             <Button size="sm" render={<Link to="/welcome" hash={`agents:${environmentId}`} />}>

@@ -56,7 +56,8 @@ import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { BuildsSetup } from "./BuildsSetup";
-import { ConnectAiAccount, DefaultModelSetup } from "./DefaultModelSetup";
+import { ConnectAiAccount } from "./ConnectAiAccount";
+import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
 import { IdleBuilderNotice } from "./IdleBuilderNotice";
 
@@ -1080,7 +1081,7 @@ function ProjectSetup({
           <ConnectAiAccount
             environmentId={environmentId}
             projectId={setup.projectId}
-            refresh={refresh}
+            onClose={refresh}
           />
         ) : (
           <>
