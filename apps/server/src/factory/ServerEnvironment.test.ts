@@ -85,9 +85,9 @@ it("classifies every setting the same under the name people set and the name the
         isFactoryServerOnlyKey(`T3CODE_${name}`) !== isFactoryServerOnlyKey(`ANDURIL_${name}`),
     ),
   ).toEqual([]);
-  // A Factory setting the server itself treats as secret must be on the rule.
+  // A setting the server itself treats as secret must be on the rule.
   const redacted = sources.flatMap((text) =>
-    Array.from(text.matchAll(/Redacted\("(\w*FACTORY_\w+)"/g), ([, name]) => name!),
+    Array.from(text.matchAll(/Redacted\("(\w+)"/g), ([, name]) => name!),
   );
   expect(redacted).toContain("T3CODE_FACTORY_REDIS_URL");
   expect(redacted.filter((name) => !isFactoryServerOnlyKey(name))).toEqual([]);

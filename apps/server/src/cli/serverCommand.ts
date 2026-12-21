@@ -178,7 +178,7 @@ const startServer = Effect.fnUntraced(function* (
   const { managed } = yield* resolveServiceLauncherMode();
   const env = yield* HostProcess.Environment;
   // Config resolution can launch helpers. Strip private values before they inherit the environment.
-  isolateFactoryEnvironment();
+  const isolated = isolateFactoryEnvironment();
   handedOn.environment = { ...process.env };
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
@@ -186,7 +186,11 @@ const startServer = Effect.fnUntraced(function* (
     ...options,
     selectAutomaticPort,
     preferredPort: restarted?.port,
-  });
+  }).pipe(
+    Effect.updateService(ConfigProvider.ConfigProvider, (current) =>
+      ConfigProvider.orElse(current, isolated),
+    ),
+  );
   const terminal = yield* terminalChecks(resolved.baseDir, resolved.mode);
   const started: ChecksChoice = !managed
     ? yield* terminal.read
