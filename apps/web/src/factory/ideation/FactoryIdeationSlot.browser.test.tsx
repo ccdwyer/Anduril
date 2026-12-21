@@ -37,9 +37,9 @@ const fixture = vi.hoisted(() => ({
   recommended: null as string | null,
   previousAnswer: {} as Record<string, unknown>,
   noteSession: "",
+  budget: "set" as "set" | "none" | "failed",
   brief: "Welcome returning customers above the sign-in button.",
-  question:
-    "What exact text should appear on the web start screen? Enter the visible text without quotation marks.",
+  question: "Which exact words should appear on the web start screen?",
   correcting: false,
   specQuestion: false,
   approved: false,
@@ -108,11 +108,12 @@ vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (key: string) => {
     const common = { refresh: fixture.refresh, isPending: false };
     if (key === "board") return { ...common, ...fixture.board };
+    if (key === "budget" && fixture.budget === "failed") return { ...common, error: "Offline" };
     if (key === "budget")
       return {
         ...common,
         data: {
-          projectBudget: {
+          projectBudget: fixture.budget === "set" && {
             projectId: "alpha",
             scopeKind: "project",
             budgetId: "limit",
@@ -870,7 +871,7 @@ it("keeps the PM's own wording intact while guiding a new request in the selecte
     fixture.failure = "";
     await screen.rerender(slot());
     const answer = screen.getByTestId("question-input-visible-web-1");
-    expect(answer.element().getAttribute("aria-label")).toContain("¿Qué texto exacto");
+    expect(answer.element().getAttribute("aria-label")).toContain("¿Qué palabras exactas");
     expect(screen.getByTestId("pm-questions-card").element().textContent).not.toContain("1 open");
     expect(screen.getByTestId("pm-questions-card").element().textContent).toContain(
       "256 caracteres",
@@ -925,7 +926,7 @@ it("resumes the current question, keeps unsent text across collapse and failure,
   const send = screen.getByTestId("submit-answers-btn");
   expect(screen.getByText("Previous wording").query()).toBeNull();
   expect(screen.getByTestId("accept-version-btn").query()).toBeNull();
-  await answer.fill('"Hello"');
+  await answer.fill('Say "Hello"');
   await expect.element(send).toBeDisabled();
   await answer.fill("Welcome back");
   await screen.getByTestId("factory-ideation-toggle").click();
@@ -1110,11 +1111,12 @@ it("accepts and queues in one action when the PM may submit work, never before t
     );
   try {
     await using screen = await render(slot());
-    await screen.getByTestId("question-input-visible-web-1").fill("Open 9 to 5");
+    // The page accepts the quotes that the page before it asks for, also the curly ones a phone types.
+    await screen.getByTestId("question-input-visible-web-1").fill("\u201cOpen 9 to 5\u201d");
     const send = screen.getByTestId("submit-answers-btn");
     await expect.element(send).toHaveTextContent("Accept and queue");
     expect(screen.container.textContent).toContain("$0.00015 spent of $10.00");
-    expect(screen.container.textContent).toContain("The cost of this build isn't known yet.");
+    expect(screen.container.textContent).toContain("so it's only known after the build.");
     // A refused freeze queues nothing.
     await send.click();
     await expect.element(screen.getByText(/Your wording was saved but not frozen\./)).toBeVisible();
@@ -1659,7 +1661,7 @@ it("approves the single derived ticket when the PM accepts the guided wording", 
     fixture.draft = { sessionId: "session", versionNumber: 2, drafts: [ticket] };
     await screen.rerender(slot());
     await expect.element(screen.getByTestId("approve-drafts-btn")).toBeEnabled();
-    expect(screen.container.textContent).toContain("The cost of this build isn't known yet.");
+    expect(screen.container.textContent).toContain("so it's only known after the build.");
   } finally {
     fixture.draft = null;
     fixture.accept.mockReset();
@@ -2266,8 +2268,7 @@ it("says in plain words which platforms the brief is checked on before and after
   fixture.actor = "alice";
   fixture.failure = "";
   fixture.platform = "ios";
-  fixture.question =
-    "What exact text should appear on the ios start screen? Enter the visible text without quotation marks.";
+  fixture.question = "Which exact words should appear on the ios start screen?";
   try {
     await using screen = await render(slot());
     await expect.element(screen.getByText("Planned checks on iOS only")).toBeVisible();
@@ -2284,10 +2285,32 @@ it("says in plain words which platforms the brief is checked on before and after
     fixture.displayOnly = false;
     fixture.platform = "web";
     fixture.approved = false;
-    fixture.question =
-      "What exact text should appear on the web start screen? Enter the visible text without quotation marks.";
+    fixture.question = "Which exact words should appear on the web start screen?";
   }
 });
+
+it.each([
+  ["none", "No spending limit is set for this project."],
+  ["failed", "Spending couldn't be loaded."],
+] as const)(
+  "says whether spending is unlimited or could not be loaded (%s)",
+  async (budget, text) => {
+    fixture.actor = "alice";
+    fixture.failure = "";
+    fixture.unanswered = true;
+    fixture.submitAccess = "allowed";
+    fixture.budget = budget;
+    try {
+      await using screen = await render(slot());
+      await screen.getByTestId("question-input-visible-web-1").fill("Open 9 to 5");
+      await expect.element(screen.getByText(text)).toBeVisible();
+    } finally {
+      fixture.budget = "set";
+      fixture.unanswered = false;
+      fixture.submitAccess = "role_required";
+    }
+  },
+);
 
 it("sends dependent tickets for review without queuing or approving them", async () => {
   fixture.actor = "alice";
@@ -2326,7 +2349,7 @@ it("sends dependent tickets for review without queuing or approving them", async
     await result.fill("Order");
     await expect.element(whole.getByRole("alert")).toBeVisible();
     await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
-    await result.fill("Order ready");
+    await result.fill('"Order ready"');
     await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
     await whole.getByRole("checkbox", { name: "Use this check for the whole feature" }).click();
     await screen.getByTestId("submit-answers-btn").click();

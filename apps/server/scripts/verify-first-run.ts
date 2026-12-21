@@ -263,7 +263,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await text("Turn on and choose a folder").click();
           await text("Waiting for the server to come back").waitFor();
           enter("Choose the Shop folder without refreshing the page");
-          await text("Turn off web checks").waitFor({ timeout: 90_000 });
+          await text("Building and web checks are on").waitFor({ timeout: 90_000 });
           await text("Shop").click();
           await text("Use folder").click();
           await text("Continue to ownership").waitFor();
@@ -476,7 +476,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
             "Approve this build",
             "Add to my project",
             "Added to your project",
-            "Run not accepted",
+            "Not all checks passed",
             "Setup required",
             "Sign in",
             "Check again",

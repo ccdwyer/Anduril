@@ -193,6 +193,42 @@ export function WebToolProblem({ tool }: { tool: string }) {
   return <p role="status">{webToolProblemMessage(tool, gt)}</p>;
 }
 
+type WebChecks = NonNullable<ComputerSetupResponse["webChecks"]>;
+
+/** The one step that gets the filled button. */
+export function nextStep({ info, restarting }: Check, claiming = false) {
+  if (!info?.tools) return null;
+  if (!info.tools.git) return "git";
+  if (restarting || info.webChecks?.enabled === false) return "checks";
+  if (claiming) return "owner";
+  return info.browserReady === false && info.canInstallBrowser ? "browser" : "packages";
+}
+
+function RestartNote({ state, checks }: { state: Check; checks: WebChecks }) {
+  const gt = useGT();
+  const working = useVisibleThreadShells().filter(
+    (thread) => thread.environmentId === state.environmentId && thread.source.activeRunId !== null,
+  ).length;
+  return (
+    <p className="text-xs">
+      {checks.managed
+        ? gt`The service will restart now. Running agent turns will stop.`
+        : checks.desktop
+          ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
+          : checks.restarts
+            ? gt`The server will restart now. Running agent turns will stop.`
+            : gt`You’ll need to restart the server. Running agent turns will stop.`}
+      {working > 0 && (
+        <strong className="block font-medium">
+          {working === 1
+            ? gt`1 chat is working now. It will be interrupted.`
+            : gt`${{ count: working }} chats are working now. They will be interrupted.`}
+        </strong>
+      )}
+    </p>
+  );
+}
+
 function WebChecksSwitch({
   state,
   checks,
@@ -200,13 +236,10 @@ function WebChecksSwitch({
 }: {
   state: Check;
   onTurnOn: (() => void) | undefined;
-  checks: NonNullable<ComputerSetupResponse["webChecks"]>;
+  checks: WebChecks;
 }) {
   const gt = useGT();
   const [delayed, setDelayed] = useState(false);
-  const working = useVisibleThreadShells().filter(
-    (thread) => thread.environmentId === state.environmentId && thread.source.activeRunId !== null,
-  ).length;
   const project = state.projectId ? { projectId: state.projectId } : {};
   const choosesFolder = !checks.building && !!onTurnOn && checks.restarts === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Offer troubleshooting if the server stays offline.
@@ -238,22 +271,22 @@ function WebChecksSwitch({
         )}
       </div>
     );
+  const failed = checks.failed && (
+    <p role="alert" className="text-sm text-destructive">
+      {checks.building
+        ? gt`The server could not start with the change, so it kept the old setting. The reason is in its terminal.`
+        : gt`Building could not be turned on. The reason is in the server’s terminal.`}
+    </p>
+  );
+  if (checks.enabled) return failed;
   return (
     <div className="space-y-2">
-      {checks.failed && (
-        <p role="alert" className="text-sm text-destructive">
-          {checks.building
-            ? gt`The server could not start with the change, so it kept the old setting. The reason is in its terminal.`
-            : gt`Building could not be turned on. The reason is in the server’s terminal.`}
-        </p>
-      )}
-      {!checks.enabled && <p className="font-medium">{gt`1. Set up web builds`}</p>}
+      {failed}
+      <p className="font-medium">{gt`1. Set up web builds`}</p>
       <p className="text-sm text-muted-foreground">
-        {checks.enabled
-          ? gt`Web checks are on for this server. Turning them off holds builds that need them.`
-          : checks.building
-            ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
-            : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
+        {checks.building
+          ? gt`Check web builds in a browser before approval. This applies to all projects and does not authorize spending.`
+          : gt`Let agents build changes on this server and check web pages in a browser before you approve them. This applies to all projects and does not authorize spending.`}
       </p>
       {!checks.building && (
         <p className="text-sm text-muted-foreground">
@@ -264,55 +297,76 @@ function WebChecksSwitch({
           {checks.desktop ? null : gt`You can turn it off again in Computer setup.`}
         </p>
       )}
-      <p className="text-xs">
-        {checks.managed
-          ? gt`The service will restart now. Running agent turns will stop.`
-          : checks.desktop
-            ? gt`You’ll need to quit and reopen the desktop app. Running agent turns will stop.`
-            : checks.restarts
-              ? gt`The server will restart now. Running agent turns will stop.`
-              : gt`You’ll need to restart the server. Running agent turns will stop.`}
-        {working > 0 && (
-          <strong className="block font-medium">
-            {working === 1
-              ? gt`1 chat is working now. It will be interrupted.`
-              : gt`${{ count: working }} chats are working now. They will be interrupted.`}
-          </strong>
-        )}
-      </p>
+      <RestartNote state={state} checks={checks} />
       <Button
         size="compact"
-        variant={checks.enabled ? "outline" : "default"}
+        variant={nextStep(state) === "checks" ? "default" : "outline"}
         disabled={!!state.busy}
         onClick={() => {
           if (choosesFolder) onTurnOn();
-          void state.run({ action: "web-checks", enabled: !checks.enabled, ...project });
+          void state.run({ action: "web-checks", enabled: true, ...project });
         }}
       >
-        {checks.enabled
-          ? gt`Turn off web checks`
-          : checks.building
-            ? gt`Turn on web checks`
-            : choosesFolder
-              ? gt`Turn on and choose a folder`
-              : gt`Turn on building and web checks`}
+        {checks.building
+          ? gt`Turn on web checks`
+          : choosesFolder
+            ? gt`Turn on and choose a folder`
+            : gt`Turn on building and web checks`}
       </Button>
-      {checks.canTurnOff && (
-        <div className="space-y-2 border-t pt-2">
-          <p className="text-sm text-muted-foreground">
-            {gt`Turning off building returns ordinary chats to your own settings. Builds running now are interrupted. Waiting Factory work is held until you turn building on again.`}
-          </p>
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={!!state.busy}
-            onClick={() => void state.run({ action: "building-off", ...project })}
-          >
-            {gt`Turn off building`}
-          </Button>
-        </div>
-      )}
     </div>
+  );
+}
+
+/** Closed and last: turning things off is never the next step. */
+export function TurnOffChecks({ state }: { state: Check }) {
+  const gt = useGT();
+  const checks = state.info?.webChecks;
+  if (!checks || state.restarting || !(checks.enabled || checks.canTurnOff)) return null;
+  const project = state.projectId ? { projectId: state.projectId } : {};
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-muted-foreground">
+        {!checks.enabled
+          ? gt`Building is on`
+          : checks.building
+            ? gt`Building and web checks are on`
+            : gt`Web checks are on`}
+      </summary>
+      <div className="mt-2 space-y-2">
+        {checks.enabled && (
+          <>
+            <p className="text-muted-foreground">
+              {gt`Web checks are on for this server. Turning them off holds builds that need them.`}
+            </p>
+            <RestartNote state={state} checks={checks} />
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={!!state.busy}
+              onClick={() => void state.run({ action: "web-checks", enabled: false, ...project })}
+            >
+              {gt`Turn off web checks`}
+            </Button>
+          </>
+        )}
+        {checks.canTurnOff && (
+          <div className={checks.enabled ? "space-y-2 border-t pt-2" : "space-y-2"}>
+            <p className="text-muted-foreground">
+              {gt`Turning off building returns ordinary chats to your own settings. Builds running now are interrupted. Waiting Factory work is held until you turn building on again.`}
+            </p>
+            {!checks.enabled && <RestartNote state={state} checks={checks} />}
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={!!state.busy}
+              onClick={() => void state.run({ action: "building-off", ...project })}
+            >
+              {gt`Turn off building`}
+            </Button>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -401,6 +455,7 @@ export function ToolCheck({
           {state.canSetUp && info.canInstallBrowser ? (
             <Button
               size="compact"
+              variant={nextStep(state, claiming) === "browser" ? "default" : "outline"}
               disabled={!!busy}
               onClick={() => {
                 if (info.project)
@@ -478,7 +533,15 @@ function DependencyRow({
   );
 }
 
-export function ProjectChecks({ project, state }: { project: ProjectCheck; state: Check }) {
+export function ProjectChecks({
+  project,
+  state,
+  claiming = false,
+}: {
+  project: ProjectCheck;
+  state: Check;
+  claiming?: boolean;
+}) {
   const gt = useGT();
   const { busy, run } = state;
   const { dependencies, approved, repository, projectId, fingerprint } = project;
@@ -486,19 +549,20 @@ export function ProjectChecks({ project, state }: { project: ProjectCheck; state
   const supported = dependencies.every((item) => item.kind === "ready" || item.kind === "missing");
   return (
     <div className="space-y-3">
-      {repository !== "no-git" && (
+      {(repository === "not-repository" || repository === "no-commit") && (
+        <p className="text-sm text-muted-foreground">
+          {gt`This folder has no saved version yet. The Board can save a first one in the next step.`}
+        </p>
+      )}
+      {!["no-git", "not-repository", "no-commit"].includes(repository) && (
         <Status ok={repository === "ready"}>
           {repository === "ready"
             ? gt`This folder has a saved Git history.`
-            : repository === "no-commit"
-              ? gt`Save a first commit in your Git app, then check again.`
-              : repository === "unsaved"
-                ? gt`Save your package file changes in Git, then check again.`
-                : repository === "ignored"
-                  ? gt`Git ignores one of this project’s package files, so agents’ copies won’t have it. Ask the project owner how to set up this project.`
-                  : repository === "unchecked"
-                    ? gt`Could not verify the project files. Check that this folder is accessible.`
-                    : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
+            : repository === "unsaved"
+              ? gt`Save your package file changes in Git, then check again.`
+              : repository === "ignored"
+                ? gt`Git ignores one of this project’s package files, so agents’ copies won’t have it. Ask the project owner how to set up this project.`
+                : gt`Could not verify the project files. Check that this folder is accessible.`}
         </Status>
       )}
       {dependencies.length === 0 ? (
@@ -514,6 +578,7 @@ export function ProjectChecks({ project, state }: { project: ProjectCheck; state
           <Button
             disabled={!!busy}
             size="sm"
+            variant={nextStep(state, claiming) === "packages" ? "default" : "outline"}
             onClick={() => void run({ action: "prepare", projectId, fingerprint })}
           >
             {ready ? gt`Use installed packages` : gt`Install dependencies`}

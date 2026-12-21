@@ -3735,6 +3735,7 @@
     ]
   ],
   "6759fba8b9afeca6": "Más herramientas de Factory",
+  "f6ee25ee0bdfadfe": "Tu cambio está compilado y ha superado sus comprobaciones. Pruébalo y luego apruébalo o devuélvelo.",
   "7f3a13d788af05d3": "Equipo y ajustes",
   "8107a9dde7704f75": "Resultado de la compilación desconocido",
   "094c3250d2163d3e": "El ordenador que compilaba esto perdió el contacto, así que el resultado se desconoce. Es posible que ya se haya cobrado. No se inició nada nuevo y volver a conectarlo no lo reanudará. Un propietario del proyecto puede abrir Detalles de ejecución, aceptar el coste estimado y volver a empezar. Volver a empezar puede costar una segunda vez.",
@@ -5058,6 +5059,7 @@
   "f250c082e3abc867": "Guardar en pausa",
   "dc8d89d0bc97ad42": ["Ahora: ", ["model"], " (", ["provider"], ")"],
   "76f8a77bc531753a": "definido por el servidor",
+  "5b5e8eeb6741f795": ["Recomendamos ", ["model"], ". Úsalo o elige otro."],
   "eda69b8defba2f8e": "Aún no se ha elegido ningún modelo.",
   "d1922e7731a23fc4": [
     "Precio por millón de tokens en USD, para controlar el coste de las compilaciones: entrada ",
@@ -14894,6 +14896,9 @@
   "c3fa3a8a429c4fe2": "Activar comprobaciones web",
   "bcf8b8453fcd7634": "Activar y elegir una carpeta",
   "8abae1c65c69e02c": "Activar compilaciones y controles web",
+  "dae5d24785055223": "Las compilaciones están activadas",
+  "a9b569b3ab3b72fd": "Las compilaciones y las comprobaciones web están activadas",
+  "7e74defcc392a249": "Las comprobaciones web están activadas",
   "db3e9ec18c5ecd16": "Al desactivar las compilaciones, los chats normales vuelven a usar tu propia configuración. Las compilaciones en curso se interrumpen. El trabajo de Factory en espera queda retenido hasta que vuelvas a activarlas.",
   "a64f707d1b5781ef": "Desactivar compilaciones",
   "3cf07a7c669ef60f": [
@@ -14942,11 +14947,10 @@
     ". Pide ayuda al propietario del proyecto."
   ],
   "bc9fbd81f5ee05c2": "No se pudieron verificar los archivos del proyecto. Comprueba que tengas acceso a esta carpeta.",
+  "1a728061621a2f67": "Esta carpeta aún no tiene ninguna versión guardada. El tablero puede guardar la primera en el siguiente paso.",
   "01f7b9c38e212066": "Esta carpeta tiene un historial de Git guardado.",
-  "ddd2a892e7594eb1": "Crea el primer commit en tu aplicación de Git y vuelve a comprobarlo.",
   "252e66a18b87b593": "Guarda en Git los cambios de los archivos de paquetes y vuelve a comprobarlo.",
   "99879b64a3f2c01e": "Git ignora uno de los archivos de paquetes de este proyecto, así que las copias de los agentes no lo incluirán. Pregunta al propietario del proyecto cómo configurarlo.",
-  "c6c5ea69ebae6dc6": "Para ejecutar agentes aquí, elige una carpeta que hayas clonado con Git. Si solo usas la carpeta para el Tablero del equipo, puedes omitir este paso.",
   "84802fa067694a4b": "No hay archivos de paquetes compatibles que requieran instalación.",
   "89af3cf6ba8fd72f": "Continúa solo si confías en este proyecto. Anduril preparará los paquetes aquí y los copiará en los nuevos espacios de trabajo de los agentes en este equipo.",
   "e950a7d5416aa1ef": "Usar paquetes instalados",
@@ -14956,7 +14960,7 @@
   "b8d2dce0dc267d5a": ["Comprueba qué necesita ", ["computer"], " para trabajar en tu proyecto."],
   "1172051990d3746e": "Comprueba las herramientas y los agentes de este equipo.",
   "b5fc2a5cedd95aab": "4. Confirm ownership on the Board",
-  "2e824af2697b8b3d": "Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.",
+  "c18581470fcc7f60": "Revisa lo que puede hacer el primer propietario y confirma el repositorio. Después, el tablero muestra el siguiente paso.",
   "e879de5a6a364b13": "Continue to ownership",
   "e0e378506725072b": "Añade una carpeta de proyecto para comprobar sus dependencias.",
   "7ef4a8cdca97975e": "Este equipo está listo para trabajar en este proyecto.",
@@ -15202,6 +15206,7 @@
   "d2a7061242932401": "No se pudo confirmar el repositorio. Comprueba el acceso al proyecto y actualiza la vista.",
   "427142dbde21162f": "Esta carpeta no es una copia de trabajo de Git.",
   "8ca1e0084af944ae": "El administrador del servidor gestiona la vinculación del repositorio.",
+  "6faa9ff361c2d56b": "Primera versión guardada.",
   "ed5b74230605f7c2": "Elegir otra carpeta",
   "4697ad64a101b39a": "Pide permiso al administrador para modificar el control de versiones y luego actualiza la vista.",
   "d70bbb06fcb511a1": "Guardar una primera versión",
@@ -23656,6 +23661,7 @@
     ", que la paga."
   ],
   "aeb6a0fa7edee0cd": ["Compilar en ", ["computer"]],
+  "cd727b859ec14af6": "El coste depende de cuánto lea y escriba el modelo de IA, así que solo se conoce después de la compilación.",
   "b1432771612bf0cb": "Conecta primero el otro equipo abajo.",
   "3603a3df4e5d14e1": "Añadir trabajador de compilación y copiar comando",
   "4c4c727f8bad2288": "Buscando preguntas sin responder…",
@@ -23669,8 +23675,8 @@
   "35f476e1d5249cbb": "Pide a quien creó la solicitud o a un responsable del proyecto que continúe en el chat original.",
   "ad2333e1c37d8e07": "Actualiza para verificar el resumen.",
   "e9d3186b85d5e4fc": "Acorta la descripción a un máximo de 2048 caracteres.",
-  "8ce64dd6d5b3a67f": "Escribe entre comillas las palabras exactas que quieres ver y no tendrás que volver a escribirlas en la siguiente pantalla. Para más cambios, elige «Añadir ticket» para cada uno.",
-  "d998b5b596c1bf8d": "Elige una plataforma. Escribe entre comillas las palabras exactas que quieres ver y no tendrás que volver a escribirlas en la siguiente pantalla. Para más cambios, elige «Añadir ticket» para cada uno.",
+  "3c0a203a90f6c9f0": "Escribe entre comillas las palabras exactas que quieres ver. Así no tendrás que volver a escribirlas en la página siguiente. Para más cambios, elige «Añadir ticket» para cada uno.",
+  "bb43b4cf296071c8": "Elige una plataforma. Escribe entre comillas las palabras exactas que quieres ver. Así no tendrás que volver a escribirlas en la página siguiente. Para más cambios, elige «Añadir ticket» para cada uno.",
   "601f908a1d9b5dd6": "Describe la corrección",
   "867dadf05189c61a": "Describe el cambio",
   "6f4cf5e3a9be55a2": "Describe el primer cambio de texto en la pantalla de inicio",
@@ -23736,10 +23742,10 @@
   "14b012dc42b03eeb": "No hay preguntas en esta ronda.",
   "6db0dc0107efb125": "¿Qué resultado debería buscar una persona en esta compilación?",
   "3219a68cdd427d91": "¿Qué texto buscamos después del último paso?",
-  "6b49cc86972b7764": [
-    "¿Qué texto exacto debe aparecer en la pantalla de inicio de ",
+  "d8a1f2ea46ddd603": [
+    "¿Qué palabras exactas deben aparecer en la pantalla de inicio de ",
     ["platform"],
-    "? Escríbelo sin comillas."
+    "?"
   ],
   "a27f4299d30f4fd2": "Necesita una respuesta",
   "8add4081e25298b3": "Respondida",
@@ -23756,6 +23762,7 @@
   "f342dbbc862537d1": "Esperando a quien creó la solicitud.",
   "73623be934ca54f3": "Texto exacto",
   "28920a262ae27efa": "Escribe tu respuesta…",
+  "30e6179e000e7745": "Una sola línea, hasta 256 caracteres. Puedes ponerla entre comillas. Dentro no puede haber comillas dobles ni barras invertidas.",
   "854a8a8053bd5a62": "Etiqueta del botón",
   "3d2301d36eff7684": ["Etiqueta del paso ", ["number"]],
   "4c4f4382c900fbda": "Etiqueta del botón, exactamente como aparece",
@@ -23767,7 +23774,6 @@
   "aac70bab90f34fd8": "El texto desaparece",
   "64b6d56a41238b30": "Sigue sin aparecer al recargar",
   "59792b19c79cf797": "Se sigue mostrando tras recargar",
-  "ce6722340563ba18": "Usa una sola línea de hasta 256 caracteres, sin comillas dobles ni barras invertidas.",
   "4dde6e227a015639": ["Respondida por ", ["who"]],
   "ab4f7fc8fb374eb9": "Anular la respuesta",
   "d7cfde9331d32b39": "Solo el PM a cargo de la solicitud puede anular las respuestas de YEET o de producto.",
@@ -26808,18 +26814,6 @@
   "c74b300f2cab62dd": "Añadir recuadro",
   "df5659c530aeb93c": "Las flechas mueven la marca enfocada. Mantén Mayús para mover 10 píxeles o Alt para cambiar el tamaño de un recuadro. Intro edita el comentario. Suprimir elimina la marca.",
   "2bea9681168f2677": "Veredictos de verificación",
-  "0467469446981c8f": "Ejecución no aceptada",
-  "2eeb2191b5b9580d": [
-    [
-      "waived",
-      "plural",
-      {
-        "one": ["Ejecución aceptada con ", ["waived"], " criterio exceptuado"],
-        "other": ["Ejecución aceptada con ", ["waived"], " criterios exceptuados"]
-      }
-    ]
-  ],
-  "c03566be9c75d0e7": "Ejecución aceptada",
   "f3c38718a1467cda": ["Revisión de la solicitud ", ["rev"]],
   "3387f376971405ad": "Ver los detalles de la verificación",
   "53493be3e4aab7b2": ["Total: ", ["count"]],
@@ -28520,10 +28514,10 @@
   "2b0caebdd2af36f3": "Pide a un propietario que configure la comprobación del navegador para este proyecto.",
   "2d8a76196f6e5ef1": "Actualizando la compilación según el comentario de la revisión",
   "d5f6734ba7387218": [["spent"], " gastados de ", ["limit"]],
-  "2565ca9b02c2ef2e": "Gasto y límite no disponibles.",
+  "122728faa4937834": "No se pudo cargar el gasto.",
+  "df57764f3f60b9cf": "Este proyecto no tiene límite de gasto.",
   "729bdff2488e6046": "Factory abierta",
   "50aef7f113003b89": "Agentes ·",
-  "6aefed9c4168420b": "Aún no se conoce el coste de esta compilación.",
   "e659122878d50ad0": "Puedes escribirla ahora. La compilación empezará al terminar la configuración.",
   "a03de85e71a1e1cd": "Retomando el trabajo. Puede tardar hasta 5 minutos.",
   "b487f69759ed704b": "En espera de revisión",
@@ -28533,6 +28527,9 @@
   "9a846ab3fcde34c3": "Aún sin comprobar",
   "fb07fdb9bde3d245": "Resultado anterior",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "0d07dc7391a6d86e": "No se superaron todas las comprobaciones",
+  "dd34c1e866688727": ["Comprobaciones superadas, ", ["waived"], " con excepción"],
+  "f932f388907dace5": "Comprobaciones superadas",
   "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
   "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
   "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",

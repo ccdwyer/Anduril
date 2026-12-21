@@ -2222,7 +2222,7 @@ const make = Effect.gen(function* () {
           ownerDecides: true,
           text: manual
             ? projectCriterionQuestion
-            : `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
+            : `Which exact words should appear on the ${platform} start screen?`,
           recommended: manual ? null : quotedVisibleText(brief),
           whyItMatters: brief,
         },

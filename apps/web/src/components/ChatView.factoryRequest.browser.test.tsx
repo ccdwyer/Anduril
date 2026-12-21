@@ -582,6 +582,17 @@ it.each([
   const compact = toggle.element().parentElement!;
   await expect.poll(() => compact.textContent).toContain(label);
   expect(compact.querySelector("button")?.textContent).toBe(action);
+  if (status === "running") {
+    await userEvent.click(toggle);
+    await expect
+      .element(
+        page.getByText(
+          "Your change is built and passed its checks. Try it, then approve it or send it back.",
+        ),
+      )
+      .toBeVisible();
+    await userEvent.click(toggle);
+  }
   if (status === "budget_exceeded") {
     const more = page.getByRole("button", { name: /^\d+ more$/ });
     await userEvent.click(more);

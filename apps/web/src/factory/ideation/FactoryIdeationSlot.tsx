@@ -111,7 +111,7 @@ function BuildCost({
   ];
   return (
     <div className="space-y-1 text-xs wrap-anywhere">
-      <p>{gt`The cost of this build isn't known yet.`}</p>
+      <p>{gt`The cost depends on how much the AI model reads and writes, so it's only known after the build.`}</p>
       {budgets.map(
         (budget) =>
           budget && (
@@ -121,7 +121,13 @@ function BuildCost({
             </p>
           ),
       )}
-      {!budgets.some(Boolean) && <p>{gt`Spending and limit unavailable.`}</p>}
+      {usage.error || (project && !budgets[0]) || (request && !budgets[1]) ? (
+        <p>{gt`Spending couldn't be loaded.`}</p>
+      ) : (
+        usage.data &&
+        !project &&
+        !request && <p>{gt`No spending limit is set for this project.`}</p>
+      )}
     </div>
   );
 }
@@ -693,8 +699,8 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             {manual
               ? gt`Factory runs the project’s commands. A person judges the criteria.`
               : website
-                ? gt`Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`
-                : gt`Choose a platform. Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`}
+                ? gt`Put the exact words you want to see in quotes. Then you don't have to type them again on the next page. For more changes, choose “Add ticket” for each one.`
+                : gt`Choose a platform. Put the exact words you want to see in quotes. Then you don't have to type them again on the next page. For more changes, choose “Add ticket” for each one.`}
           </p>
         ) : null}
         <label className="block space-y-1">

@@ -128,7 +128,11 @@ export function DefaultModelSetup({
           {current.source === "server" && <> · {gt`set by the server`}</>}
         </span>
       ) : (
-        <span>{gt`No model chosen yet.`}</span>
+        <span>
+          {recommended
+            ? gt`We recommend ${{ model: recommended.label }}. Use it, or choose another one.`
+            : gt`No model chosen yet.`}
+        </span>
       )}
       {pricing && (
         <span className="text-muted-foreground">
@@ -241,7 +245,7 @@ export function DefaultModelSetup({
           )}
           <Button
             size="xs"
-            variant="outline"
+            variant={current ? "outline" : "default"}
             disabled={!changed || status === "saving"}
             onClick={save}
           >

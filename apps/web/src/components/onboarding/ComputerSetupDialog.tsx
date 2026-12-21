@@ -21,7 +21,13 @@ import {
   DialogDescription,
 } from "../ui/dialog";
 import { ComputerAgents } from "./WelcomePage";
-import { ProjectChecks, ToolCheck, useComputerCheck } from "./ComputerChecks";
+import {
+  nextStep,
+  ProjectChecks,
+  ToolCheck,
+  TurnOffChecks,
+  useComputerCheck,
+} from "./ComputerChecks";
 
 const isRolesError = Schema.is(FactoryRolesError);
 
@@ -141,6 +147,25 @@ export function Checklist({
     if (finished) close();
   }, [finished, close]);
   if (!shown) return null;
+  const ownerNext = nextStep(state, claiming) === "owner";
+  const ownership = claiming && !state.restarting && (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">{gt`4. Confirm ownership on the Board`}</p>
+      <p>{gt`Review what the first owner can do, then confirm the repository. The Board then shows the next step.`}</p>
+      <Button
+        size="sm"
+        variant={ownerNext ? "default" : "outline"}
+        disabled={!!busy}
+        onClick={async () => {
+          await navigate({
+            ...factoryLocation(environmentId, current),
+            hash: "finish-computer-setup",
+          });
+          close();
+        }}
+      >{gt`Continue to ownership`}</Button>
+    </div>
+  );
   return (
     <Dialog
       open
@@ -159,24 +184,9 @@ export function Checklist({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
+            {ownerNext && ownership}
             <ToolCheck state={state} claiming={claiming} />
-            {claiming && !state.restarting && (
-              <div className="space-y-2 text-sm">
-                <p className="font-medium">{gt`4. Confirm ownership on the Board`}</p>
-                <p>{gt`Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.`}</p>
-                <Button
-                  size="sm"
-                  disabled={!!busy}
-                  onClick={async () => {
-                    await navigate({
-                      ...factoryLocation(environmentId, current),
-                      hash: "finish-computer-setup",
-                    });
-                    close();
-                  }}
-                >{gt`Continue to ownership`}</Button>
-              </div>
-            )}
+            {!ownerNext && ownership}
             <div className="space-y-3 border-y py-4">
               {projects.length > 0 ? (
                 <label className="flex min-w-0 items-center gap-2 text-sm font-medium">
@@ -202,7 +212,7 @@ export function Checklist({
               ) : (
                 <p className="text-sm">{gt`Add a project folder to check its dependencies.`}</p>
               )}
-              {project && <ProjectChecks state={state} project={project} />}
+              {project && <ProjectChecks state={state} project={project} claiming={claiming} />}
             </div>
             <ComputerAgents
               environmentId={environmentId}
@@ -217,6 +227,7 @@ export function Checklist({
                 className="text-sm font-medium text-success-foreground"
               >{gt`This computer is ready for this project.`}</p>
             )}
+            <TurnOffChecks state={state} />
           </div>
         </DialogPanel>
         <DialogFooter>

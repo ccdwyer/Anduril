@@ -946,6 +946,8 @@ it("checks Git and prepares only the selected project with consent, then recheck
   await click("Check again");
   await expect.element(page.getByText("Git 2.54.0 is installed")).toBeVisible();
   for (const [repository, message] of [
+    ["not-repository", /no saved version yet\. The Board can save a first one/],
+    ["no-commit", /no saved version yet\. The Board can save a first one/],
     ["ignored", /Git ignores one of this project’s package files/],
     ["unchecked", /Could not verify the project files/],
   ] as const) {
@@ -1026,6 +1028,13 @@ it.each([true, false])(
     const claim = screen.getByText("Continue to ownership");
     const ask = screen.getByText(/Ask the project owner to install it/);
     await expect.element(eligible ? claim : ask).toBeVisible();
+    if (eligible) {
+      // The step that is next comes first, before the checks that wait for it.
+      const order = claim
+        .element()
+        .compareDocumentPosition(screen.getByText(/is installed/).element());
+      expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
     expect((eligible ? ask : claim).query()).toBeNull();
     expect(screen.getByText("Install browser").query()).toBeNull();
   },
@@ -1124,6 +1133,11 @@ it("follows the server's own restart and opens the folder list once", async () =
     expect(palette()).toMatchObject({ open: true, openIntent: { environmentId: primaryId } });
     await act(async () => dispatchCommandPalette({ _tag: "SetOpen", open: false }));
     expect(pageText()).not.toContain("ordinary chats on this server.");
+    const off = page.getByText("Turn off building").element() as HTMLElement;
+    expect(off.checkVisibility()).toBe(false);
+    const closed = page.getByText("Building and web checks are on").element() as HTMLElement;
+    await act(async () => closed.click());
+    expect(off.checkVisibility()).toBe(true);
     await click("Turn off building");
     expect(state.checkComputer).toHaveBeenLastCalledWith(
       primaryId,
@@ -1133,7 +1147,7 @@ it("follows the server's own restart and opens the folder list once", async () =
     expect(palette().open).toBe(false);
   }
   await using screen = await setupCard();
-  await expect.element(screen.getByText("Turn off building")).toBeVisible();
+  await expect.element(screen.getByText("Building and web checks are on")).toBeVisible();
   expect(palette().open).toBe(false);
   state.threads = [];
 });
@@ -1184,7 +1198,7 @@ it("turns on web checks alone without going on to a folder", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
-  expect(pageText()).toContain("Turn off web checks");
+  expect(pageText()).toContain("Building and web checks are on");
   expect(useCommandPaletteStore.getState().open).toBe(false);
 });
 

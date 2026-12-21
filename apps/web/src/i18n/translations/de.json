@@ -3763,6 +3763,7 @@
     ]
   ],
   "6759fba8b9afeca6": "Weitere Factory-Tools",
+  "f6ee25ee0bdfadfe": "Deine Änderung ist gebaut und hat ihre Checks bestanden. Probiere sie aus, dann genehmige sie oder schicke sie zurück.",
   "7f3a13d788af05d3": "Team und Einstellungen",
   "8107a9dde7704f75": "Build-Ergebnis unbekannt",
   "094c3250d2163d3e": "Der Computer, auf dem dies gebaut wird, hat den Kontakt verloren, daher ist das Ergebnis unbekannt. Möglicherweise wurde bereits etwas berechnet. Es wurde nichts Neues gestartet, und eine neue Verbindung setzt den Build nicht fort. Ein Projektinhaber kann die Laufdetails öffnen, die geschätzten Kosten akzeptieren und dann erneut starten. Ein erneuter Start kann ein zweites Mal kosten.",
@@ -5055,6 +5056,7 @@
   "f250c082e3abc867": "Pausiert speichern",
   "dc8d89d0bc97ad42": ["Aktuell: ", ["model"], " (", ["provider"], ")"],
   "76f8a77bc531753a": "vom Server festgelegt",
+  "5b5e8eeb6741f795": ["Wir empfehlen ", ["model"], ". Verwende es oder wähle ein anderes."],
   "eda69b8defba2f8e": "Noch kein Modell ausgewählt.",
   "d1922e7731a23fc4": [
     "Preis pro Million Tokens in USD, zur Erfassung der Build-Kosten: Eingabe ",
@@ -14975,6 +14977,9 @@
   "c3fa3a8a429c4fe2": "Webprüfungen einschalten",
   "bcf8b8453fcd7634": "Einschalten und Ordner auswählen",
   "8abae1c65c69e02c": "Builds und Webprüfungen einschalten",
+  "dae5d24785055223": "Builds sind an",
+  "a9b569b3ab3b72fd": "Builds und Webprüfungen sind an",
+  "7e74defcc392a249": "Webprüfungen sind an",
   "db3e9ec18c5ecd16": "Wenn du Builds ausschaltest, nutzen gewöhnliche Chats wieder deine eigenen Einstellungen. Laufende Builds werden abgebrochen. Wartende Factory-Arbeit bleibt angehalten, bis du Builds wieder einschaltest.",
   "a64f707d1b5781ef": "Builds ausschalten",
   "3cf07a7c669ef60f": [
@@ -15023,11 +15028,10 @@
     " nicht verfügbar. Bitte den Projektinhaber um Hilfe."
   ],
   "bc9fbd81f5ee05c2": "Die Projektdateien konnten nicht geprüft werden. Prüfe, ob du auf diesen Ordner zugreifen kannst.",
+  "1a728061621a2f67": "Dieser Ordner hat noch keine gespeicherte Version. Das Board kann im nächsten Schritt eine erste speichern.",
   "01f7b9c38e212066": "Für diesen Ordner ist ein Git-Verlauf gespeichert.",
-  "ddd2a892e7594eb1": "Erstelle in deiner Git-App den ersten Commit und prüfe dann erneut.",
   "252e66a18b87b593": "Speichere deine Änderungen an den Paketdateien in Git und prüfe dann erneut.",
   "99879b64a3f2c01e": "Git ignoriert eine der Paketdateien dieses Projekts. Sie fehlt deshalb in den Kopien der Agenten. Frage den Projektinhaber, wie dieses Projekt eingerichtet werden soll.",
-  "c6c5ea69ebae6dc6": "Wähle einen mit Git geklonten Ordner aus, um hier Agenten auszuführen. Wenn du den Ordner nur für das Team-Board verwendest, kannst du diesen Schritt überspringen.",
   "84802fa067694a4b": "Für die unterstützten Paketdateien ist keine Installation nötig.",
   "89af3cf6ba8fd72f": "Fahre nur fort, wenn du diesem Projekt vertraust. Anduril bereitet die Pakete hier vor und kopiert sie auf diesem Computer in neue Arbeitsbereiche für Agenten.",
   "e950a7d5416aa1ef": "Installierte Pakete verwenden",
@@ -15037,7 +15041,7 @@
   "b8d2dce0dc267d5a": ["Prüfe, was ", ["computer"], " für die Arbeit an deinem Projekt braucht."],
   "1172051990d3746e": "Prüfe die Tools und Agenten auf diesem Computer.",
   "b5fc2a5cedd95aab": "4. Confirm ownership on the Board",
-  "2e824af2697b8b3d": "Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.",
+  "c18581470fcc7f60": "Sieh dir an, was der erste Besitzer tun kann, und bestätige dann das Repository. Danach zeigt das Board den nächsten Schritt.",
   "e879de5a6a364b13": "Continue to ownership",
   "e0e378506725072b": "Füge einen Projektordner hinzu, um seine Abhängigkeiten zu prüfen.",
   "7ef4a8cdca97975e": "Dieser Computer ist für das Projekt bereit.",
@@ -15282,6 +15286,7 @@
   "d2a7061242932401": "Das Repository konnte nicht bestätigt werden. Prüfe den Projektzugriff und aktualisiere die Ansicht.",
   "427142dbde21162f": "Dieser Ordner ist kein Git-Checkout.",
   "8ca1e0084af944ae": "Der Serveradministrator verwaltet diese Repository-Zuordnung.",
+  "6faa9ff361c2d56b": "Erste Version gespeichert.",
   "ed5b74230605f7c2": "Anderen Ordner auswählen",
   "4697ad64a101b39a": "Bitte den Administrator um Schreibzugriff auf die Versionsverwaltung und aktualisiere dann die Ansicht.",
   "d70bbb06fcb511a1": "Erste Version speichern",
@@ -23678,6 +23683,7 @@
     ", über die er bezahlt wird."
   ],
   "aeb6a0fa7edee0cd": ["Auf ", ["computer"], " bauen"],
+  "cd727b859ec14af6": "Die Kosten hängen davon ab, wie viel das KI-Modell liest und schreibt. Deshalb stehen sie erst nach dem Build fest.",
   "b1432771612bf0cb": "Zuerst unten den anderen Computer verbinden.",
   "3603a3df4e5d14e1": "Build-Worker hinzufügen und Befehl kopieren",
   "4c4c727f8bad2288": "Suche nach unbeantworteten Fragen…",
@@ -23691,8 +23697,8 @@
   "35f476e1d5249cbb": "Bitte die Person, die die Anfrage gestellt hat, oder die Projektleitung, im ursprünglichen Chat fortzufahren.",
   "ad2333e1c37d8e07": "Aktualisiere die Ansicht, um die Beschreibung zu überprüfen.",
   "e9d3186b85d5e4fc": "Kürze die Beschreibung auf höchstens 2.048 Zeichen.",
-  "8ce64dd6d5b3a67f": "Setze die genauen Wörter, die du sehen willst, in Anführungszeichen, dann musst du sie auf dem nächsten Bildschirm nicht erneut eingeben. Für weitere Änderungen wähle für jede „Ticket hinzufügen“.",
-  "d998b5b596c1bf8d": "Wähle eine Plattform. Setze die genauen Wörter, die du sehen willst, in Anführungszeichen, dann musst du sie auf dem nächsten Bildschirm nicht erneut eingeben. Für weitere Änderungen wähle für jede „Ticket hinzufügen“.",
+  "3c0a203a90f6c9f0": "Setze die genauen Wörter, die du sehen willst, in Anführungszeichen. Dann musst du sie auf der nächsten Seite nicht noch einmal eingeben. Für weitere Änderungen wähle für jede „Ticket hinzufügen“.",
+  "bb43b4cf296071c8": "Wähle eine Plattform. Setze die genauen Wörter, die du sehen willst, in Anführungszeichen. Dann musst du sie auf der nächsten Seite nicht noch einmal eingeben. Für weitere Änderungen wähle für jede „Ticket hinzufügen“.",
   "601f908a1d9b5dd6": "Beschreibe die Korrektur",
   "867dadf05189c61a": "Beschreibe die Änderung",
   "6f4cf5e3a9be55a2": "Beschreibe die erste Textänderung auf dem Startbildschirm",
@@ -23758,10 +23764,10 @@
   "14b012dc42b03eeb": "Keine Fragen in dieser Runde.",
   "6db0dc0107efb125": "Welches Ergebnis soll eine Person in diesem Build prüfen?",
   "3219a68cdd427d91": "Nach welchem Text sollen wir nach dem letzten Schritt suchen?",
-  "6b49cc86972b7764": [
-    "Welcher Text soll auf dem Startbildschirm (",
+  "d8a1f2ea46ddd603": [
+    "Welche Wörter genau sollen auf dem Startbildschirm (",
     ["platform"],
-    ") genau zu sehen sein? Gib ihn ohne Anführungszeichen ein."
+    ") stehen?"
   ],
   "a27f4299d30f4fd2": "Antwort nötig",
   "8add4081e25298b3": "Beantwortet",
@@ -23778,6 +23784,7 @@
   "f342dbbc862537d1": "Warte auf die Person, die die Anfrage gestellt hat.",
   "73623be934ca54f3": "Genauer Text",
   "28920a262ae27efa": "Gib deine Antwort ein…",
+  "30e6179e000e7745": "Eine Zeile, höchstens 256 Zeichen. Anführungszeichen außen herum sind in Ordnung. Doppelte Anführungszeichen oder umgekehrte Schrägstriche im Text nicht.",
   "854a8a8053bd5a62": "Beschriftung der Schaltfläche",
   "3d2301d36eff7684": ["Beschriftung für Schritt ", ["number"]],
   "4c4f4382c900fbda": "Beschriftung der Schaltfläche, genau wie angezeigt",
@@ -23789,7 +23796,6 @@
   "aac70bab90f34fd8": "Text ist verschwunden",
   "64b6d56a41238b30": "Auch nach dem Neuladen verschwunden",
   "59792b19c79cf797": "Bleibt nach dem Neuladen sichtbar",
-  "ce6722340563ba18": "Verwende eine Zeile mit höchstens 256 Zeichen ohne doppelte Anführungszeichen oder umgekehrte Schrägstriche.",
   "4dde6e227a015639": ["Beantwortet von ", ["who"]],
   "ab4f7fc8fb374eb9": "Antwort überschreiben",
   "d7cfde9331d32b39": "Nur die zuständige Projektleitung kann YEET-/Produktantworten überschreiben.",
@@ -26835,18 +26841,6 @@
   "c74b300f2cab62dd": "Rahmen hinzufügen",
   "df5659c530aeb93c": "Pfeiltasten verschieben eine fokussierte Markierung. Halte Umschalt für 10 Pixel oder Alt, um die Größe eines Rahmens zu ändern. Eingabe bearbeitet den Kommentar. Entf entfernt die Markierung.",
   "2bea9681168f2677": "Prüfurteile",
-  "0467469446981c8f": "Lauf nicht akzeptiert",
-  "2eeb2191b5b9580d": [
-    [
-      "waived",
-      "plural",
-      {
-        "one": ["Lauf akzeptiert mit ", ["waived"], " ausgenommenen Kriterium"],
-        "other": ["Lauf akzeptiert mit ", ["waived"], " ausgenommenen Kriterien"]
-      }
-    ]
-  ],
-  "c03566be9c75d0e7": "Lauf akzeptiert",
   "f3c38718a1467cda": ["Anfrageversion ", ["rev"]],
   "3387f376971405ad": "Prüfdetails anzeigen",
   "53493be3e4aab7b2": ["Gesamt: ", ["count"]],
@@ -28530,10 +28524,10 @@
   "2b0caebdd2af36f3": "Bitte einen Projektinhaber, die Browserprüfung für dieses Projekt einzurichten.",
   "2d8a76196f6e5ef1": "Build wird anhand des Review-Kommentars aktualisiert",
   "d5f6734ba7387218": [["spent"], " ausgegeben von ", ["limit"]],
-  "2565ca9b02c2ef2e": "Ausgaben und Limit nicht verfügbar.",
+  "122728faa4937834": "Die Ausgaben konnten nicht geladen werden.",
+  "df57764f3f60b9cf": "Für dieses Projekt ist kein Ausgabenlimit festgelegt.",
   "729bdff2488e6046": "Factory geöffnet",
   "50aef7f113003b89": "Agents ·",
-  "6aefed9c4168420b": "Die Kosten für diesen Build stehen noch nicht fest.",
   "e659122878d50ad0": "Du kannst die Anfrage jetzt schreiben. Der Build startet nach der Einrichtung.",
   "a03de85e71a1e1cd": "Wird fortgesetzt. Das kann bis zu 5 Minuten dauern.",
   "b487f69759ed704b": "Warten auf Prüfung",
@@ -28543,6 +28537,9 @@
   "9a846ab3fcde34c3": "Noch nicht geprüft",
   "fb07fdb9bde3d245": "Früheres Ergebnis",
   "0aad0f0a003a51b2": "Die Prüfeinstellungen haben sich seit diesem Ergebnis geändert. Prüfe den Build vor der Freigabe erneut.",
+  "0d07dc7391a6d86e": "Nicht alle Checks bestanden",
+  "dd34c1e866688727": ["Checks bestanden, ", ["waived"], " ausgenommen"],
+  "f932f388907dace5": "Checks bestanden",
   "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
   "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
   "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
