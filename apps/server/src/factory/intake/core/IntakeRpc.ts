@@ -35,7 +35,7 @@ import {
   type FactoryIntakeSetWorkItemKindResult,
   type FactoryWorkItemOperation,
   type ProjectAccessAction,
-  type ProjectId,
+  ProjectId,
   type WorkItemId,
   type ProjectPrincipal,
   SteeringAuthorId,
@@ -54,6 +54,7 @@ import { readBoardOperations } from "./BoardOperations.ts";
 import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
 import { fullWorkerSlots, readBuildHolds, readBuildOccupancy } from "./IntakeStore.ts";
 import { attachNeedsYou } from "../../inbox/NeedsYouInbox.ts";
+import { readFailedBuilds } from "../../inbox/FailedBuilds.ts";
 import { readWaitingRequestIds } from "../../inbox/NeedsYouRead.ts";
 import { bugTicketReason, readBugTicketSignals } from "../../verification/BugfixProof.ts";
 
@@ -238,6 +239,24 @@ const make = Effect.gen(function* () {
     return [...allowed];
   });
 
+  const restartableFailures = Effect.fn("IntakeRpc.restartableFailures")(function* (
+    principal: ProjectPrincipal,
+    session: C2RpcSession,
+  ) {
+    if (Option.isNone(sql) || !session.scopes.includes(AuthOrchestrationOperateScope)) return [];
+    const owned = principal.globalOperator
+      ? undefined
+      : Object.entries(principal.rolesByProject).flatMap(([id, roles]) =>
+          roles.includes("owner") ? [ProjectId.make(id)] : [],
+        );
+    return yield* readFailedBuilds(sql.value, owned).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("factory.intake.failed-builds-load-failed", { cause }),
+      ),
+      Effect.orElseSucceed((): readonly never[] => []),
+    );
+  });
+
   const lostRole = (before: ProjectPrincipal, after: ProjectPrincipal, id: ProjectId) =>
     !after.globalOperator &&
     (before.globalOperator ||
@@ -309,11 +328,15 @@ const make = Effect.gen(function* () {
         inbox && Option.isSome(sql)
           ? yield* readWaitingRequestIds(sql.value).pipe(Effect.orElseSucceed(() => []))
           : [];
-      const workItems = yield* store
+      const failedBuilds = new Set(
+        inbox && principal ? yield* restartableFailures(principal, session) : [],
+      );
+      const found = yield* store
         .listWorkItems({
           ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
           oldestFirst: inbox,
           openOnly: inbox,
+          ...(failedBuilds.size ? { endedIds: [...failedBuilds] } : {}),
           ...(input.historySearch ? { historySearch: input.historySearch } : {}),
           ...(firstRequestIds.length ? { firstRequestIds } : {}),
           ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
@@ -328,7 +351,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(mapStoreError));
 
-      const projects = new Set(workItems.map((item) => item.projectId));
+      const projects = new Set(found.map((item) => item.projectId));
       if (input.projectId) projects.add(input.projectId);
       if (input.includeOperations && Option.isSome(sql)) {
         const roles = yield* resolveProjectRoles();
@@ -376,16 +399,26 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        const { operations: history, queueUnavailable } = yield* readBoardOperations(
+        const read = yield* readBoardOperations(
           sql.value,
           input.projectId,
-          workItems,
+          found,
           principal?.actorId,
           approvalRoles,
           Option.getOrUndefined(bridge)?.getDelegate()?.resolveEffectiveVersion,
           Option.getOrUndefined(bridge)?.getDelegate()?.getVersion,
           Option.getOrUndefined(constructedQueue),
         );
+        const { queueUnavailable } = read;
+        // A failed build waits for someone the server would let start it again, unless a reviewer stopped it.
+        const listable = (op: FactoryWorkItemOperation) =>
+          !failedBuilds.has(op.workItemId) ||
+          (!op.reviewStopped && (op.restartable === "run" || op.restartable === "start"));
+        const history = read.operations.filter(listable);
+        const dropped = new Set(
+          read.operations.filter((op) => !listable(op)).map((op) => op.workItemId),
+        );
+        const workItems = found.filter((item) => !dropped.has(item.workItemId));
         // A failed start can still await an outbox acknowledgement after the run has ended.
         const finished = (op: FactoryWorkItemOperation) =>
           [op.execution, op.run].some((status) =>
@@ -634,7 +667,7 @@ const make = Effect.gen(function* () {
         };
       }
       yield* checkReadback(session, principal, projects);
-      return { workItems: [...workItems] };
+      return { workItems: [...found] };
     },
   );
 

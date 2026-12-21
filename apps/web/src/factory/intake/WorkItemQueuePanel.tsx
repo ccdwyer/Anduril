@@ -20,7 +20,9 @@ import { mobileVerifierFix } from "./MobileVerifierNotice";
 import { type ServerHealth, waitingForDispatch } from "./serverHealth";
 import {
   buildNoticeText,
+  buildReadyText,
   budgetStopLabel,
+  checkFailedText,
   workerPausedStop,
   queueWaitText,
   deliveryStop,
@@ -138,10 +140,10 @@ export function verifierFix(
 
 export function budgetNextStep(operation: FactoryWorkItemOperation, gt: Translate) {
   if (needsReconciliation(operation))
-    return gt`An earlier turn is holding this budget. Ask the project owner to open that build and choose Inspect run → Settle unresolved turn if its cost is unknown.`;
+    return gt`An earlier turn is holding this budget. Ask the project owner to open that build and choose Inspect run → Accept estimated cost if its cost is unknown.`;
   if (operation.budgetHold === "owner_required")
     return gt`Ask a project owner to confirm who requested this work before retrying.`;
-  return gt`Ask a project owner or operator to raise the limit above recorded usage. The same run resumes automatically.`;
+  return gt`A project owner or operator can raise the limit above what has been used. The build then goes ahead by itself, usually within a minute.`;
 }
 
 // Chat also shows the candidate review. Its checks can finish between queue polls.
@@ -183,8 +185,7 @@ export function approvalGuidance(operation: Ticket["operation"] | undefined, gt:
   if (!operation?.pendingApprovals) return null;
   return (
     <>
-      {gt`Approval needed`} · {operation.approver ?? gt`Owner`} ·{" "}
-      {gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`}
+      {gt`Approval needed`} · {operation.approver ?? gt`Owner`} · {buildReadyText(operation, gt)}
     </>
   );
 }
@@ -226,8 +227,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
     case "verificationFailed":
       return (
         <>
-          {gt`Verification failed`} ·{" "}
-          {gt`Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.`}
+          {gt`Verification failed`} · {checkFailedText(ticket.operation, gt)}
         </>
       );
     case "stale":
@@ -243,6 +243,12 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
     case "failed":
       if (ticket.operation?.buildNotice === "remote_unknown")
         return buildNoticeText(ticket.operation, gt);
+      if (ticket.operation?.reviewStopped && !ticket.operation.finishing)
+        return (
+          <>
+            {gt`Stopped after review`} · {failedRunNextStep(ticket.operation, gt)}
+          </>
+        );
       return (
         <>
           {gt`Workflow failed`} · {failedRunNextStep(ticket.operation, gt, noProvider)}
@@ -259,6 +265,10 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
   }
 }
 
+// Server reasons carry the step and error code for Run detail; the ticket shows the sentence.
+const plainReason = (error: string) =>
+  error.replace(/^Step "[^"]*" stopped: /, "").replace(/ \(code [a-z_]+\)$/, "");
+
 /** Owners read why the run failed and can start it again; everyone else learns who can. */
 export function failedRunNextStep(
   operation: FactoryWorkItemOperation | null | undefined,
@@ -266,10 +276,27 @@ export function failedRunNextStep(
   noProvider = false,
 ) {
   const notice = buildNoticeText(operation, gt);
-  if (notice && operation?.finishing && operation.runError)
+  const runError = operation?.runError ? plainReason(operation.runError) : null;
+  if (operation?.reviewStopped && !operation.finishing) {
+    const { note } = operation.reviewStopped;
     return (
       <>
-        {gt`Reason:`} {operation.runError} {notice}
+        {operation.prNumber == null
+          ? gt`A reviewer stopped this request. Your project wasn’t changed.`
+          : gt`A reviewer stopped this request.`}
+        {note && (
+          <>
+            {" "}
+            {gt`Note:`} <bdi>{note}</bdi>
+          </>
+        )}
+      </>
+    );
+  }
+  if (notice && operation?.finishing && runError)
+    return (
+      <>
+        {gt`Reason:`} {runError} {notice}
       </>
     );
   if (notice) return notice;
@@ -306,10 +333,10 @@ export function failedRunNextStep(
     );
   }
   // A run error already ends with its own next step, so it replaces the generic one.
-  if (operation?.runError && operation.restartable === "run")
+  if (runError && operation?.restartable === "run")
     return (
       <>
-        {gt`Reason:`} {operation.runError}
+        {gt`Reason:`} {runError}
       </>
     );
   // Only owners get the run error; without a provider no build can run, so say who can fix it.
@@ -317,9 +344,9 @@ export function failedRunNextStep(
     return gt`Builds can't run until the server administrator sets up a model provider for this project. Then a project owner can start it again.`;
   return (
     <>
-      {operation?.runError ? (
+      {runError ? (
         <>
-          {gt`Reason:`} {operation.runError}{" "}
+          {gt`Reason:`} {runError}{" "}
         </>
       ) : null}
       {operation?.restartable === "run"
@@ -422,6 +449,7 @@ export function admissionGuidance(
       );
     case "failed":
     case "retry_pending":
+      if (operation.costAccepted) return buildNoticeText(operation, gt);
       return (
         <>
           {operation.intake === "failed"

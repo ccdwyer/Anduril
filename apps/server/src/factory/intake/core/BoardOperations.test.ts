@@ -1280,6 +1280,51 @@ it.effect("shows why a run failed while its starter catches up, then offers the 
   ),
 );
 
+it.effect("says an unknown cost was accepted only once an owner accepted it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'root',1,1)`;
+    const error = "Outcome and cost for lost are unconfirmed. Ask the project owner.";
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,attempts,last_error,claimed_at_ms,created_at_ms,updated_at_ms)
+      VALUES ('out','ticket','alpha','key','build',1,'{}','claimed',1,${error},1,1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,error_message,started_at_ms)
+      VALUES ('outer','build',1,'key','alpha','pending',${error},1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','outer','run','running',1,1)`;
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('run','alpha','build',1,${"a".repeat(64)},'[]','["build"]','{}','{}','key','running','build','[]','{}',1,1,1)`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,debit_pending,created_at_ms,updated_at_ms)
+      VALUES('lost','corr','build','step','run:build','codex','m','dispatched','alpha','root',0,1,1)`;
+    const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
+    const shown = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("alice"), [
+      [item.projectId, "owner"],
+    ]).pipe(Effect.map(([op]) => op));
+    assert.isUndefined((yield* shown)?.costAccepted);
+    yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted',settled_at_ms=2`;
+    assert.isUndefined((yield* shown)?.costAccepted);
+    yield* sql`INSERT INTO factory_dispatch_resolutions(dispatch_id,project_id,request_id,actor_id,reason,outcome,cost_usd,created_at_ms)
+      VALUES ('lost','alpha','root','alice','Accepted.','settled_estimate',0.4,3)`;
+    const accepted = yield* shown;
+    assert.isTrue(accepted?.costAccepted);
+    assert.isNull(accepted?.startError);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("shows the builder's open question and when its turn runs out of time", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

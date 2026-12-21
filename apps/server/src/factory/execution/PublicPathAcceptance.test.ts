@@ -6106,6 +6106,12 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
     Effect.gen(function* () {
       const { server, admin, pm, requestId, submit } = yield* setup("local-delivery", task.meta);
       const { accepted } = yield* submit("Secure checkout", undefined, requestId, "web");
+      const ticket = (client: typeof admin) =>
+        client["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+          Effect.map(({ operations }) =>
+            operations?.find((op) => op.workItemId === accepted.workItem.workItemId),
+          ),
+        );
       const review = Effect.gen(function* () {
         yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
         const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
@@ -6119,6 +6125,10 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
         );
         assert.isDefined(gate);
         assert.isDefined(gate.sendBack);
+        const shown = yield* ticket(admin);
+        assert.isTrue(shown?.reviewOpen);
+        assert.strictEqual((shown?.fixesRequested ?? 0) + 1, gate.sendBack.version);
+        assert.isUndefined((yield* ticket(pm))?.reviewOpen);
         const command = {
           decisionId: gate.decisionId,
           seenBinding: {
@@ -6153,6 +6163,11 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
         const stop = { ...command, action, commandId: CommandId.make("stop") };
         const result = yield* admin["factory.decisions.decide"](stop);
         assert.strictEqual(result.decision.action, "reject");
+        yield* waitForCommit(server.home, "failedCorrection", accepted.workItem.workItemId);
+        const stopped = yield* ticket(admin);
+        assert.deepStrictEqual(stopped?.reviewStopped, { note: stop.rationale });
+        assert.isUndefined(stopped?.reviewOpen);
+        assert.deepStrictEqual((yield* ticket(pm))?.reviewStopped, { note: null });
         const { client } = yield* connect(yield* server.restart(), owner);
         assert.isTrue((yield* client["factory.decisions.decide"](stop)).duplicate);
         yield* Effect.flip(client["factory.decisions.decide"](fix));
@@ -6185,14 +6200,9 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
       assert.isFalse(sent.duplicate);
       // The phone still decodes the original decision fields and action literals.
       assert.strictEqual(sent.decision.sentBackNote, fix.rationale);
-      const afterNote = yield* pm["factory.intake.listWorkItems"]({
-        projectId,
-        includeOperations: true,
-      });
-      assert.isTrue(
-        afterNote.operations?.find((op) => op.workItemId === accepted.workItem.workItemId)
-          ?.revising,
-      );
+      const afterNote = yield* ticket(pm);
+      assert.isTrue(afterNote?.revising);
+      assert.strictEqual(afterNote?.fixesRequested, 1);
       assert.strictEqual(sent.decision.commandId, fix.commandId);
       assert.strictEqual(sent.decision.decidedBy, owner);
       const {

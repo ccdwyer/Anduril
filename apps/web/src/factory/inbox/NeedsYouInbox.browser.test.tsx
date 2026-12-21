@@ -22,6 +22,7 @@ import { AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
@@ -430,6 +431,78 @@ it("lists a builder's question with the way to answer it", async () => {
   expect(row.getByRole("link", { name: "Answer" }).element().getAttribute("href")).toBe(
     `/${ENVIRONMENT_ID}/builder`,
   );
+});
+
+it("says what to do about a spending limit and a failed build", async () => {
+  using _environment = installFakeEnvironment([]);
+  const alpha = ProjectId.make("alpha");
+  const held = waiting("held", alpha, t0, "kim");
+  const capped = {
+    ...held.operation,
+    budgetHold: "max_cost_usd",
+    budgetHoldScope: "project",
+    needsYou: { ...held.operation.needsYou, kind: "budget" },
+  };
+  const member = waiting("member", alpha, t0 + 1, "kim");
+  const broken = waiting("broken", alpha, t0 + 2, "kim");
+  const failed = {
+    ...broken.operation,
+    intake: "dispatched",
+    run: "failed",
+    restartable: "run",
+    runError: 'Step "build" stopped: The builder ran out of time. (code timed_out)',
+    needsYou: { ...broken.operation.needsYou, kind: "status", reason: "failed" },
+  };
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
+    Effect.succeed({
+      workItems: [held.item, member.item, broken.item],
+      operations: [
+        capped,
+        { ...capped, ...member.item, chatId: member.item.requestId, budgetHoldScope: "member" },
+        failed,
+      ],
+    }),
+  );
+  const openChat = vi.fn();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      {(["operator", "pm"] as const).map((role) => (
+        <NeedsYouInbox
+          key={role}
+          principal={{ ...principal(`kim-${role}`), rolesByProject: { [alpha]: [role] } }}
+          environmentId={ENVIRONMENT_ID}
+          onInspect={vi.fn()}
+          onOpenChat={openChat}
+        />
+      ))}
+    </AppAtomRegistryProvider>,
+  );
+  const [canRaise, cannot] = [0, 1].map((index) =>
+    screen.getByTestId("needs-you-inbox").nth(index),
+  ) as [ReturnType<typeof screen.getByTestId>, ReturnType<typeof screen.getByTestId>];
+  const row = canRaise.getByTestId("needs-you-held");
+  await expect.element(row.getByText("Project spending limit reached")).toBeVisible();
+  await expect
+    .element(
+      row.getByText(
+        "A project owner or operator can raise the limit above what has been used. The build then goes ahead by itself, usually within a minute.",
+      ),
+    )
+    .toBeVisible();
+  const budgets = { name: "Budgets & Outcomes" };
+  await userEvent.click(row.getByRole("button", budgets));
+  expect(openChat).toHaveBeenLastCalledWith("req-held", alpha, "factory-budgets");
+  await expect.element(cannot.getByText("Project spending limit reached")).toBeVisible();
+  // A person's own limit is not set there, and other roles cannot raise either.
+  expect(canRaise.getByRole("button", budgets).all()).toHaveLength(1);
+  expect(cannot.getByRole("button", budgets).all()).toHaveLength(0);
+  await expect
+    .element(
+      canRaise
+        .getByTestId("needs-you-broken")
+        .getByText("Reason: The builder ran out of time.", { exact: true }),
+    )
+    .toBeVisible();
 });
 
 it("names a blocked build in the board's words, and is empty only when every request was read", async () => {

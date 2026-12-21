@@ -858,7 +858,7 @@ it.live.each(["revoked", "active"] as const)(
         if (status === "revoked") {
           assert.strictEqual(
             failure.unresolvedReason,
-            "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can settle it at its estimated cost in the Run explorer (Settle unresolved turn), then start again.",
+            "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can accept its estimated cost in Run detail, then start again. Starting again can cost a second time.",
           );
         } else {
           assert.isUndefined(failure.unresolvedReason);

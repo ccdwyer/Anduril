@@ -193,7 +193,7 @@ describe("phone inbox", () => {
         await getGT(),
       ),
     ).toBe(
-      "Result unknown. Work may already have run. A project owner must settle the turn at the estimated price in Run detail before work can continue.",
+      "The computer building this lost contact, so the result is unknown. It may already have been charged. Nothing new was started, and reconnecting won’t continue it. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
     );
   });
   it("shows the same precaution on the phone after losing a worker", async () => {

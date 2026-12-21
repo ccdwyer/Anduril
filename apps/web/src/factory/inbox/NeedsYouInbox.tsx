@@ -1,12 +1,13 @@
-import type {
-  EnvironmentId,
-  FactoryNeedsYou,
-  FactoryNeedsYouRole,
-  FactoryProjectRole,
-  FactoryRequestId,
-  FactorySlaState,
-  ProjectId,
-  ProjectPrincipal,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type FactoryNeedsYou,
+  type FactoryNeedsYouRole,
+  type FactoryProjectRole,
+  type FactoryRequestId,
+  type FactorySlaState,
+  type ProjectId,
+  type ProjectPrincipal,
 } from "@t3tools/contracts";
 import { InboxBadge, useInboxRows } from "./InboxBadge";
 import {
@@ -22,10 +23,17 @@ import { useGT } from "gt-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { memberDisplayName, memberName } from "../org/memberName";
 import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
+import {
+  budgetNextStep,
+  failedRunNextStep,
+  startFailureNextStep,
+} from "../intake/WorkItemQueuePanel";
+import { BUDGETS_HASH } from "../workspace/factoryLocation";
 import { requestCost } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
@@ -35,7 +43,7 @@ export interface NeedsYouInboxProps {
   principal: ProjectPrincipal;
   projectNames?: ReadonlyMap<ProjectId, string>;
   onInspect: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
-  onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
+  onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId, hash?: string) => void;
 }
 
 const slaVariant = {
@@ -141,6 +149,12 @@ export function NeedsYouInbox({
   onOpenChat,
 }: NeedsYouInboxProps) {
   const gt = useGT();
+  const writable = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  // The server's rule for changing a spending limit.
+  const canRaiseLimit = (projectId: ProjectId) =>
+    writable &&
+    (principal.globalOperator ||
+      principal.rolesByProject[projectId]?.some((role) => role === "owner" || role === "operator"));
   const { query, rows, total } = useInboxRows(environmentId, principal);
   // Rows held for their owner's quiet hours still show; they just don't count as alerts yet.
   const isHeld = (row: Row) => row.needsYou.heldUntilMs !== undefined;
@@ -198,6 +212,12 @@ export function NeedsYouInbox({
             const requestId = op?.requestId ?? item.requestId;
             const title = inboxTitle(row, gt);
             const queue = inboxQueue(row, gt);
+            const failed = needsYou.reason === "failed" ? op?.restartable : null;
+            const raiseLimit =
+              op?.chatId &&
+              op.budgetHold === "max_cost_usd" &&
+              op.budgetHoldScope !== "member" &&
+              canRaiseLimit(item.projectId);
             return (
               <li
                 key={item.workItemId}
@@ -225,6 +245,9 @@ export function NeedsYouInbox({
                       <AnswerDeadline environmentId={environmentId} question={op.question} />
                     </p>
                   )}
+                  {needsYou.kind === "budget" && op?.budgetHold && <p>{budgetNextStep(op, gt)}</p>}
+                  {op && failed === "run" && <p>{failedRunNextStep(op, gt)}</p>}
+                  {op && failed === "start" && <p>{startFailureNextStep(op, gt)}</p>}
                   {op?.mobileVerifierPlatform && op.mobileVerifierHold && (
                     <p>{mobileVerifierFix(op.mobileVerifierPlatform, op.mobileVerifierHold, gt)}</p>
                   )}
@@ -262,6 +285,14 @@ export function NeedsYouInbox({
                           size="compact"
                         />
                       )}
+                      {raiseLimit && (
+                        <Button
+                          size="compact"
+                          onClick={() => onOpenChat(requestId, item.projectId, BUDGETS_HASH)}
+                        >
+                          {gt`Budgets & Outcomes`}
+                        </Button>
+                      )}
                       {(!op?.feature || op.runId) && (
                         <Button
                           size="compact"
@@ -273,7 +304,7 @@ export function NeedsYouInbox({
                       )}
                       <Button
                         size="compact"
-                        variant={op?.question ? "outline" : "default"}
+                        variant={op?.question || raiseLimit ? "outline" : "default"}
                         onClick={() => onOpenChat(requestId, item.projectId)}
                       >
                         {gt`Open chat`}

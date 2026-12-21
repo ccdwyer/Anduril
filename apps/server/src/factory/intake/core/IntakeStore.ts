@@ -1861,7 +1861,14 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         ...projectFilters(filter),
         ...(filter?.source === undefined ? [] : [sql`source = ${filter.source}`]),
         ...(filter?.severity === undefined ? [] : [sql`severity = ${filter.severity}`]),
-        ...(filter?.openOnly ? [openWorkItem] : []),
+        ...(filter?.openOnly
+          ? [
+              filter.endedIds?.length
+                ? sql`((${openWorkItem}) OR work_item_id IN
+                    (SELECT value FROM json_each(${encodeJsonValue([...filter.endedIds])})))`
+                : openWorkItem,
+            ]
+          : []),
       ])}
       ORDER BY ${
         terms?.length

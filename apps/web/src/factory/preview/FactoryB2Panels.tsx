@@ -1369,7 +1369,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           proofBlock={(candidate, revision) => {
             if (effectiveRunId !== candidate.runId)
               return {
-                detail: gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`,
+                detail: gt`The checks shown are from another run of this request. Refresh to see this build’s checks before deciding.`,
               };
             const checks = report?.verdicts.filter(
               (record) =>

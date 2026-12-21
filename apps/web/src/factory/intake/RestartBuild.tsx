@@ -104,7 +104,9 @@ export function RestartBuild({
         <p className="w-full text-xs">
           {restored
             ? gt`A new paid build is required.`
-            : gt`Starts a new run of the same approved request. This may incur charges.`}
+            : unknown
+              ? gt`The earlier run may already have been charged. A new run can cost a second time.`
+              : gt`Starts a new run of the same approved request. This may incur charges.`}
         </p>
       )}
       {operation.restartsOn !== undefined && (!unknown || confirming) && (

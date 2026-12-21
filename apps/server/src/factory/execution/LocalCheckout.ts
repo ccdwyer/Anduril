@@ -543,7 +543,7 @@ export async function applyLocalCheckout(target: LocalTarget, recover = false) {
 const missingDelivery =
   "The original change is no longer in this branch’s history. Ask the project owner to check the branch before making more changes.";
 const laterEdits =
-  "A later change touched these files. Ask the project owner to undo that change first or combine the edits by hand.";
+  "Nothing was changed. A later change edited the same files, so this one can't be undone automatically. To remove it, start a new request that says what to take out.";
 const rawDiff = [
   "diff",
   "--no-ext-diff",

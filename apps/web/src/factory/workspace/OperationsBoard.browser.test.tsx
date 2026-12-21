@@ -632,7 +632,7 @@ describe("Factory operations board", () => {
       expect(ticket.element().textContent).toContain("Hold escalated to you");
       expect(ticket.element().textContent).toContain(new Date(since).toLocaleString());
       await userEvent.click(page.getByRole("button", { name: "Open chat" }));
-      expect(chat).toHaveBeenCalledExactlyOnceWith(root, alpha);
+      expect(chat).toHaveBeenCalledExactlyOnceWith(root, alpha, undefined);
       state.queued = { ...running, blockedEscalationAtMs: since, stopEscalationAtMs: due };
       await screen.rerender(view());
       expect(row.query()?.textContent ?? "").toContain("Blocked command");
@@ -750,15 +750,14 @@ describe("Factory operations board", () => {
       expect(ticket.element().textContent).toContain("Turn limit reached");
       expect(ticket.element().textContent).toContain("pinned");
       expect(ticket.element().textContent).toContain("outer-budget-run");
-      expect(ticket.element().textContent).toContain("same run resumes automatically");
+      expect(ticket.element().textContent).toContain("The build then goes ahead by itself");
       state.queued = { ...state.queued, intake: "dispatched", run: "waiting_approval" };
       await screen.rerender(view());
       expect(ticket.element().textContent).toContain("Project budget");
-      expect(ticket.element().textContent).toContain("same run resumes automatically");
+      expect(ticket.element().textContent).toContain("The build then goes ahead by itself");
       state.queued = { ...running, budgetHold: "max_cost_usd", budgetHoldScope: "request" };
       await screen.rerender(view());
-      expect(ticket.element().textContent).toContain("Request cap");
-      expect(ticket.element().textContent).toContain("Cost limit reached");
+      expect(ticket.element().textContent).toContain("Request spending limit reached");
       expect(ticket.element().textContent).not.toContain("Project budget");
       state.queued = { ...running, budgetHold: "max_cost_usd", budgetHoldScope: "member" };
       await screen.rerender(view());
@@ -771,7 +770,7 @@ describe("Factory operations board", () => {
         state.queued = { ...running, budgetHold: hold, budgetHoldScope: scope };
         await screen.rerender(view());
         expect.soft(row.element().textContent).toContain("Owner");
-        expect.soft(ticket.element().textContent).toContain("Inspect run → Settle unresolved turn");
+        expect.soft(ticket.element().textContent).toContain("Inspect run → Accept estimated cost");
         expect.soft(ticket.element().textContent).not.toContain("raise the limit");
       }
       state.queued = { ...running, budgetHold: "owner_required", budgetHoldScope: "member" };
@@ -1731,10 +1730,104 @@ describe("Factory operations board", () => {
       expect(card.element().textContent).toContain("Verification failed");
       await userEvent.click(card);
       expect(page.getByTestId("board-ticket").element().textContent).toContain(
-        "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
+        "A check failed. Your project wasn’t changed. Open Review build to see what’s wrong.",
       );
     } finally {
       checkout.verification = "verified";
+    }
+  });
+  it("says what happened to a stopped or waiting build and offers the one next step", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const saved = { ...checkout };
+    const chat = vi.fn();
+    state.restart.mockReset().mockResolvedValue(AsyncResult.success({}));
+    const failed = { run: "failed", intake: "dispatched", verification: null, pendingApprovals: 0 };
+    const stopped = { ...failed, restartable: "run", runError: "Rejected by olga: Not this one." };
+    const limits = { run: null, verification: null, pendingApprovals: 0, intake: "claimed" };
+    try {
+      for (const [fields, words, main] of [
+        [
+          { reviewOpen: true },
+          "The build is ready. Open Review build, try it, then approve it or send it back with a note.",
+          "Review build",
+        ],
+        [
+          { reviewOpen: true, fixesRequested: 1 },
+          "The updated build is ready. Open Review build, try it, then approve it or send it back with a note.",
+          "Review build",
+        ],
+        [
+          { reviewOpen: true, verification: "failed" },
+          "A check failed. Your project wasn’t changed. Open Review build to see what’s wrong and ask for a fix.",
+          "Review build",
+        ],
+        [
+          { reviewOpen: true, verification: "failed", fixesRequested: 1 },
+          "A check failed after 1 requested fix. Your project wasn’t changed. Open Review build to see what’s wrong and ask for another fix.",
+          "Review build",
+        ],
+        [
+          { verification: "failed", fixesRequested: 2 },
+          "A check failed after 2 requested fixes. Your project wasn’t changed. Open Review build to see what’s wrong.",
+          null,
+        ],
+        [
+          { ...stopped, reviewStopped: { note: "Not this one." } },
+          "A reviewer stopped this request. Your project wasn’t changed. Note: Not this one.",
+          "Try starting again",
+        ],
+        [
+          { ...failed, prNumber: 7, reviewStopped: { note: null } },
+          "A reviewer stopped this request.",
+          null,
+        ],
+        [
+          { ...limits, budgetHold: "max_cost_usd", budgetHoldScope: "project" },
+          "A project owner or operator can raise the limit above what has been used. The build then goes ahead by itself, usually within a minute.",
+          null,
+        ],
+        [
+          { ...limits, intake: "retry_pending", costAccepted: true },
+          "Cost accepted. A project owner can start this again in a moment.",
+          null,
+        ],
+        [
+          { ...failed, dispatchHold: "outcome_unknown" },
+          "Factory lost contact with the provider, so the result is unknown. It may already have been charged. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
+          null,
+        ],
+      ] as const) {
+        for (const key of Object.keys(checkout)) delete checkout[key];
+        Object.assign(checkout, saved, fields);
+        await using screen = await render(
+          <OperationsBoard
+            environmentId={env}
+            projectId={alpha}
+            onInspect={vi.fn()}
+            onOpenChat={chat}
+          />,
+        );
+        await userEvent.click(screen.getByTestId("board-item-checkout"));
+        const ticket = page.getByTestId("board-ticket");
+        await expect.element(ticket).toBeVisible();
+        const text = ticket.element().textContent ?? "";
+        expect.soft(text).toContain(words);
+        if (words === "A reviewer stopped this request.")
+          expect.soft(text).not.toContain("wasn’t changed");
+        expect
+          .soft(ticket.getByRole("button", { name: "Review build" }).all())
+          .toHaveLength(main === "Review build" ? 1 : 0);
+        if (main) await userEvent.click(ticket.getByRole("button", { name: main }));
+        if (main === "Review build")
+          expect.soft(chat).toHaveBeenLastCalledWith(root, alpha, "factory-review-build");
+      }
+      expect(chat).toHaveBeenCalledTimes(4);
+    } finally {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved);
     }
   });
   it("never shows a verified build the review would send back as verified", async () => {
@@ -1855,9 +1948,9 @@ describe("Factory operations board", () => {
       );
       await userEvent.click(screen.getByTestId("board-item-checkout"));
       const ticket = page.getByTestId("board-ticket");
-      expect(ticket.element().textContent).toContain("Provider result unconfirmed");
-      expect(ticket.element().textContent).toContain("Result unknown. Work may already have run.");
-      expect(ticket.element().textContent).toContain("A project owner must settle");
+      expect(ticket.element().textContent).toContain("Build result unknown");
+      expect(ticket.element().textContent).toContain("It may already have been charged.");
+      expect(ticket.element().textContent).toContain("Starting again can cost a second time.");
       expect(ticket.element().textContent).not.toContain("Review restart");
       await userEvent.click(ticket.getByRole("button", { name: "Inspect run" }));
       expect(inspect).toHaveBeenCalledWith(root);
@@ -1898,6 +1991,13 @@ describe("Factory operations board", () => {
       expect(ticket.element().textContent).not.toContain("Workflow failed");
       await userEvent.click(ticket.getByRole("button", { name: "Review restart" }));
       expect(state.restart).not.toHaveBeenCalled();
+      await expect
+        .element(
+          ticket.getByText(
+            "The earlier run may already have been charged. A new run can cost a second time.",
+          ),
+        )
+        .toBeVisible();
       await userEvent.click(ticket.getByRole("button", { name: "I checked. Start a new run" }));
       expect(state.restart).toHaveBeenCalledOnce();
     } finally {
@@ -1940,7 +2040,7 @@ describe("Factory operations board", () => {
         )
         .toBeVisible();
       expect(ticket.element().textContent).toContain(
-        'Reason: Step "build" stopped: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again. (code pricing_unknown)',
+        'Reason: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again.',
       );
       expect(ticket.element().textContent).not.toContain("Fix the cause");
       await userEvent.click(ticket.getByRole("button", { name: "Try starting again" }));
@@ -2065,7 +2165,7 @@ describe("Factory operations board", () => {
       await screen.rerender(view());
       for (const board of [boards.first(), boards.last()]) {
         const card = board.getByTestId("board-item-checkout");
-        expect(card.query()?.textContent).toContain("Provider result unconfirmed");
+        expect(card.query()?.textContent).toContain("Build result unknown");
         expect(card.element().textContent).toContain("Owner");
       }
       operations[0] = Object.assign({}, checkout, { approvalResumeFailedAtMs: 456 });

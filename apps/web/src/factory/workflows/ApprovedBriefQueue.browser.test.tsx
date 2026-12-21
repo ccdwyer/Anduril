@@ -821,8 +821,8 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
   for (const [dispatchHold, label, action] of [
     [
       "outcome_unknown",
-      "Provider result unconfirmed",
-      "A provider turn has no confirmed outcome or cost. A project owner can settle it at the estimated price (shown as an estimate) in Run detail.",
+      "Build result unknown",
+      "Factory lost contact with the provider, so the result is unknown. It may already have been charged. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
     ],
     ["debit_pending", "Budget charge pending", "check the run and provider receipts"],
   ] as const) {
@@ -887,7 +887,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     ],
     [
       { intake: "retry_pending", budgetHoldScope: "member", budgetHold: "settlement_pending" },
-      "Inspect run → Settle unresolved turn",
+      "Inspect run → Accept estimated cost",
     ],
     [
       { intake: "dispatched", budgetHoldScope: "request", budgetHold: "reserved" },
@@ -895,7 +895,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     ],
     [
       { intake: "retry_pending", budgetHoldScope: "project", budgetHold: "max_turns" },
-      "The same run resumes automatically",
+      "The build then goes ahead by itself",
     ],
     [
       {
@@ -904,7 +904,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
         budgetHoldScope: "project",
         budgetHold: "max_turns",
       },
-      "The same run resumes automatically",
+      "The build then goes ahead by itself",
     ],
     [
       { intake: "dispatched", verification: "blocked" },
@@ -912,7 +912,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     ],
     [
       { intake: "dispatched", verification: "failed" },
-      "Open Review build. Choose Ask for a fix beside the failed check, then Send back with a note in Decisions.",
+      "A check failed. Your project wasn’t changed. Open Review build to see what’s wrong.",
     ],
     [{ intake: "dispatched", verification: "superseded" }, "Find the latest request revision"],
     [{ intake: "dispatched", execution: "pr_changes_requested" }, "A reviewer requested changes"],
@@ -1230,7 +1230,7 @@ it("lets an owner start a failed build again from the receipt, once per click", 
   await screen.rerender(view());
   // The reason already says what to do next; the wrapper must not repeat it.
   expect(receipt.element().textContent).toContain(
-    'Workflow failed · Reason: Step "build" stopped: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again. (code pricing_unknown)',
+    'Workflow failed · Reason: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again.',
   );
   expect(receipt.element().textContent).not.toContain("Fix the cause");
   await expect
