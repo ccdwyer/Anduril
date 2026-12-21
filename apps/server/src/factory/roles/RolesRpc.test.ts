@@ -910,12 +910,13 @@ it.effect("offers a website without a build step from the committed files", () =
     assert.deepStrictEqual(yield* inspect(true), { ...configured, refusal });
     // An app from before a new reason still reads the rest of the setup.
     const wire = yield* encodeMembers(yield* answer(true));
+    const later = { reason: "from-a-later-server" };
     const { readiness } = yield* decodeMembers({
       ...wire,
-      readiness: { ...wire.readiness, plainSiteRefusal: { reason: "from-a-later-server" } },
+      readiness: { ...wire.readiness, plainSiteRefusal: later },
     });
     assert.strictEqual(readiness?.webBuild, "configured");
-    assert.isUndefined(readiness?.plainSiteRefusal);
+    assert.deepStrictEqual(readiness?.plainSiteRefusal, later);
   }).pipe(
     Effect.scoped,
     Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer))),

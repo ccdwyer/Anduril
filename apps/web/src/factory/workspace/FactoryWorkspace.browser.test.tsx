@@ -3140,6 +3140,10 @@ it("says why a website cannot be opened as it is, then offers it without a build
   state.refusal = { reason: "package" };
   await act(state.change);
   expect(row?.textContent).toContain("package.json without a build script");
+  // The server can be newer than this page.
+  state.refusal = { reason: "from-a-later-server" };
+  await act(state.change);
+  expect(row?.textContent).toContain("or an index.html file at the top of the project");
   state.refusal = undefined;
   state.bound = true;
   state.plainSite = { leftOut: 1, leftOutNames: ["notes.docx"] };

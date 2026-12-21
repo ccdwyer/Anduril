@@ -1,6 +1,7 @@
 import {
   PLAIN_SITE,
   type FactoryRolesListProjectMembersResult,
+  type PlainSiteReason,
   type PlainSiteRefusal,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -40,7 +41,7 @@ export function noWebBuildMessage(
   gt: ReturnType<typeof useGT>,
 ) {
   const file = refusal?.file ?? "";
-  switch (refusal?.reason) {
+  switch (refusal?.reason as PlainSiteReason | undefined) {
     case "build":
       return gt`Your project has a build script, so its files can’t be opened as they are. Refresh, then choose the build command.`;
     case "case":

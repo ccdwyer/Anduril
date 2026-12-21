@@ -422,22 +422,23 @@ export type NotificationRule = typeof NotificationRule.Type;
 export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.project.products");
 /** Saved in place of a build command for a website that needs none. */
 export const PLAIN_SITE = "static";
+export type PlainSiteReason =
+  | "build"
+  | "package"
+  | "server"
+  | "source"
+  | "folder"
+  | "missing"
+  | "link"
+  | "clash"
+  | "large"
+  | "case"
+  | "reserved"
+  | "name"
+  | "unread";
 export const PlainSiteRefusal = Schema.Struct({
-  reason: Schema.Literals([
-    "build",
-    "package",
-    "server",
-    "source",
-    "folder",
-    "missing",
-    "link",
-    "clash",
-    "large",
-    "case",
-    "reserved",
-    "name",
-    "unread",
-  ]),
+  /** A PlainSiteReason, but open: an app that does not know a newer one still reads the whole answer. */
+  reason: Schema.String,
   /** The committed file or folder that decided it. */
   file: Schema.optionalKey(Schema.String),
 });

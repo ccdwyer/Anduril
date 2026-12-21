@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { PLAIN_SITE, type PlainSiteRefusal } from "@t3tools/contracts";
+import { PLAIN_SITE, type PlainSiteReason, type PlainSiteRefusal } from "@t3tools/contracts";
 import { gitEnvironment, resolveGit } from "../../verification/TrustedTools.ts";
 
 /** Starts with a dot, so the copy never contains itself. */
@@ -44,6 +44,8 @@ export interface PlainSite {
   /** Committed files that are not copied, without the ones in dot folders. */
   readonly leftOut: ReadonlyArray<string>;
 }
+
+type Refusal = PlainSiteRefusal & { readonly reason: PlainSiteReason };
 
 async function runGit(
   repo: string,
@@ -115,7 +117,7 @@ async function readTop(
   repo: string,
   commit: string,
   signal?: AbortSignal,
-): Promise<{ readonly command: BuildCommand } | PlainSiteRefusal | undefined> {
+): Promise<{ readonly command: BuildCommand } | Refusal | undefined> {
   const top = await listTree(repo, commit, false, signal);
   const find = (name: string) => top.find((entry) => entry.file === name && isFile(entry));
   const manifest = find("package.json");
@@ -136,13 +138,13 @@ async function readTop(
 }
 
 /** When in doubt a project is not a plain site. */
-function readPlainSite(tree: ReadonlyArray<Entry>): PlainSite | PlainSiteRefusal {
+function readPlainSite(tree: ReadonlyArray<Entry>): PlainSite | Refusal {
   const files: Entry[] = [];
   const leftOut: string[] = [];
   const names = new Map<string, string>();
   const pages: string[] = [];
   let bytes = 0;
-  let refusal: PlainSiteRefusal | undefined;
+  let refusal: Refusal | undefined;
   for (const entry of tree) {
     const { file } = entry;
     const parts = file.split("/");
@@ -200,7 +202,7 @@ async function readWebsite(repo: string, commit: string, signal?: AbortSignal) {
 export type CommittedWebsite =
   | { readonly command: BuildCommand }
   | { readonly leftOut: number; readonly leftOutNames: ReadonlyArray<string> }
-  | PlainSiteRefusal;
+  | Refusal;
 
 const known = new Map<string, Promise<CommittedWebsite>>();
 const MAX_KNOWN = 64;
@@ -292,7 +294,7 @@ export const plainSiteNote = ({ leftOut }: PlainSite) =>
       ? ` ${leftOut.length} files were left out because they are not web files.`
       : "");
 
-export function plainSiteRefusal({ reason, file }: PlainSiteRefusal): string {
+export function plainSiteRefusal({ reason, file }: Refusal): string {
   switch (reason) {
     case "build":
       return "This version has a build script, and the browser check opens the page without a build step. A project owner has to choose the build command under Browser check. Then verify again.";

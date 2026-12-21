@@ -1,12 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import {
-  ForwardCompatibleOptional,
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionChoice } from "./model.ts";
 import {
   FactoryProducts,
@@ -278,8 +272,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       plainSite: Schema.optionalKey(
         Schema.Struct({ leftOut: NonNegativeInt, leftOutNames: Schema.Array(Schema.String) }),
       ),
-      // An app that does not know a newer reason still has to read the rest of this answer.
-      plainSiteRefusal: ForwardCompatibleOptional(PlainSiteRefusal),
+      plainSiteRefusal: Schema.optionalKey(PlainSiteRefusal),
       webPreview: Schema.Boolean,
       proofStorage: Schema.optionalKey(
         Schema.Literals(["protected", "permissions", "inaccessible", "unavailable"]),
