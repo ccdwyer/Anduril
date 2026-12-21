@@ -1,8 +1,7 @@
-import {
-  CommandId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -22,7 +21,6 @@ import {
 import {
   begunOutsideBuild,
   isPersonsOwn,
-  workBegunOutsideBuild,
   makeRequestOf,
   partOfBuild,
 } from "./requestMembership.ts";
@@ -227,7 +225,7 @@ export const typedByPerson = (message: Sender) => senderOf(message) === "person"
 
 /**
  * How a message nobody typed waits instead of starting an idle chat, or null if it may start. The
- * rest is refused before it gets here (a Factory chat's other messages, and the workflow engine's,
+ * rest is refused before it gets here (in a Factory chat, and the workflow engine's,
  * which sends its own again) or goes on with a turn that had begun (a restart, a usage limit).
  */
 export const idleMessagePause = Effect.fn("Factory.idleMessagePause")(function* (
@@ -240,7 +238,7 @@ export const idleMessagePause = Effect.fn("Factory.idleMessagePause")(function* 
     message.restartContinuationOfRunId !== undefined ||
     message.usageLimitContinuationOfRunId !== undefined ||
     message.idleCompaction !== undefined ||
-    (finishedWorkOf(message) === null && (yield* isBuilderThread(message.threadId)))
+    (yield* isBuilderThread(message.threadId))
   )
     return null;
   return yield* waitingMessagePause(message, projectId);
@@ -307,57 +305,16 @@ interface TurnMessage {
 
 /** What else tells the server's own messages apart. */
 interface ServerMessage extends TurnMessage {
-  readonly commandId: string;
-  readonly delegatedCompletion?: { readonly parentRunId: string } | undefined;
   readonly restartContinuationOfRunId?: string | undefined;
   readonly usageLimitContinuationOfRunId?: string | undefined;
   readonly idleCompaction?: unknown;
 }
-
-/** Names the send of a background command's result, which only its own chat's provider reports. */
-export const backgroundResultCommandId = (messageId: string) =>
-  CommandId.make(`provider-continuation:${messageId}`);
-
-/**
- * The turn whose finished work this message reports, `null` in it when the provider does not say
- * which; or null for any other message.
- */
-export const finishedWorkOf = (
-  message: ServerMessage,
-): { readonly runId: string | null } | null => {
-  if (message.createdBy !== "agent") return null;
-  if (message.delegatedCompletion !== undefined)
-    return message.creationSource === "server"
-      ? { runId: message.delegatedCompletion.parentRunId }
-      : null;
-  return (message.creationSource === "server" || message.creationSource === "provider") &&
-    message.commandId === backgroundResultCommandId(message.messageId)
-    ? { runId: null }
-    : null;
-};
 
 /** The server stamps an app's message `user` and a tool's `agent`, whatever they send. */
 const fromWorkflowEngine = (message: TurnMessage) =>
   message.createdBy === "system" &&
   message.creationSource === "server" &&
   message.messageId.startsWith(WORKFLOW_TURN_ID);
-
-/**
- * Why a server's or a provider's message may not start an unpriced turn in a Factory chat. A
- * person's own chat hears of work it began itself, a helper's or a background command's; whether
- * that starts a turn now or waits is `idleMessagePause`'s to say. The rest is the engine's.
- */
-export const serverTurnRefusal = Effect.fn("Factory.serverTurnRefusal")(function* (
-  message: ServerMessage,
-  projectId: string,
-) {
-  const work = finishedWorkOf(message);
-  if (work === null) return yield* workflowTurnRefusal(message, projectId);
-  return !(yield* partOfBuild(message.threadId)) &&
-    (yield* workBegunOutsideBuild(message.threadId, work.runId))
-    ? null
-    : BUILDER_UNMETERED_TURN;
-});
 
 /**
  * Why the workflow engine may not send a further unpriced turn to a chat it opened itself: to ask
@@ -382,20 +339,29 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
     : yield* chatPause(message.threadId, projectId, "server");
 });
 
-/** What a failed check answers. It refuses every turn, but some senders may send theirs again. */
-export const uncheckedTurnRefusal = (message: ServerMessage) =>
-  fromWorkflowEngine(message) || finishedWorkOf(message) !== null
-    ? CONTROLS_UNREADABLE
-    : BUILDER_UNMETERED_TURN;
+/** What a failed check answers. It refuses every turn, but the engine may send its own again. */
+export const uncheckedTurnRefusal = (message: TurnMessage) =>
+  fromWorkflowEngine(message) ? CONTROLS_UNREADABLE : BUILDER_UNMETERED_TURN;
 
 /**
- * Whether a refused result will be refused every time: a chat's origin and its turns' never change.
- * Any other failure, such as a check that could not be read, may pass later.
+ * Whether a helper's result will be refused every time, since a chat's role never changes. The
+ * gates refuse a chat whose role they cannot read the same way, and there it may pass later.
  */
-export const isLastingRefusal = (error: unknown) =>
-  Predicate.isTagged(error, "OrchestratorCommandRejectedError") &&
-  Predicate.hasProperty(error, "cause") &&
-  error.cause === BUILDER_UNMETERED_TURN;
+export const isLastingRefusal = Effect.fn("Factory.isLastingRefusal")(
+  function* (error: unknown, threadId: string) {
+    if (
+      !Predicate.isTagged(error, "OrchestratorCommandRejectedError") ||
+      !Predicate.hasProperty(error, "cause") ||
+      error.cause !== BUILDER_UNMETERED_TURN
+    )
+      return false;
+    const sql = yield* SqlClient.SqlClient;
+    const builder = yield* sql`
+      SELECT 1 FROM factory_thread_roles WHERE thread_id = ${threadId} AND role = 'builder'`;
+    return builder.length > 0;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /**
  * A pause or a failed read ends, and the engine then sends the same turn again, so that refusal

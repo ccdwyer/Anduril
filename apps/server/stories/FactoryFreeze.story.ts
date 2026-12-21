@@ -22,12 +22,6 @@ const waits = (threadId: ThreadId, reasons: ReadonlyArray<string | undefined>) =
     ),
   );
 
-/** A chat opened under a drain is an ordinary one: Factory does not run it. */
-const kinds = [
-  ["a person's own Factory chat", "open"],
-  ["an ordinary chat", "drain"],
-] as const;
-
 const commandFinished = {
   createdBy: "agent",
   creationSource: "server",
@@ -45,9 +39,8 @@ const twoHelpers = (parent: ThreadId, first: ThreadId, second: ThreadId) => [
 ];
 
 describe("Spec: a Factory freeze holds what nobody typed", () => {
-  it.effect("brings a finished helper's result to a person's own Factory chat, once", () => {
+  it.effect("refuses a finished helper's result in a person's own Factory chat", () => {
     const [parent, child] = [Thread.ref("own"), Thread.ref("own-child")];
-    const next = Thread.ref("own-next");
     return Story.make({ name: "own", factory: true })(
       Story.runningTurn(parent, "delegate"),
       Story.when(Thread.delegate(parent, "review diff", { as: child })),
@@ -55,28 +48,20 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
       Story.emit(Provider.turnCompleted(parent)),
       Story.emit(Provider.assistantMessage(child, "FOUND")),
       Story.emit(Provider.turnCompleted(child)),
-      Story.turnStarts(parent, /FOUND/),
-      // The turn a result starts may hand out work of its own.
-      Story.when(Thread.delegate(parent, "fix it", { as: next })),
-      Story.turnStarts(next, /fix it/),
-      Story.emit(Provider.turnCompleted(parent)),
-      Story.emit(Provider.assistantMessage(next, "FIXED")),
-      Story.emit(Provider.turnCompleted(next)),
-      Story.turnStarts(parent, /FIXED/),
-      Story.emit(Provider.turnCompleted(parent)),
       Story.reconcile("startup"),
       Story.advance("10 minutes"),
-      Story.runs(parent, ["completed", "completed", "completed"]),
+      Story.runs(parent, ["completed"]),
     );
   });
 
-  it.effect.each(kinds)(
-    "holds finished helpers in %s until Resume, which starts one turn for both",
-    ([, opened]) => {
+  it.effect(
+    "holds finished helpers in an ordinary chat until Resume, which starts one turn for both",
+    () => {
       const parent = Thread.ref("held");
       const [first, second] = [Thread.ref("held-first"), Thread.ref("held-second")];
       return Story.make({ name: "held", factory: true })(
-        mode(opened),
+        // A chat opened under a drain is an ordinary one: Factory does not run it.
+        mode("drain"),
         ...twoHelpers(parent, first, second),
         mode("freeze"),
         Story.emit(Provider.assistantMessage(first, "FOUND")),
@@ -200,7 +185,7 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
   it.effect("tries a result again after a failed check, but not after a lasting refusal", () => {
     const logged: Array<string> = [];
     const [parent, child] = [Thread.ref("build"), Thread.ref("build-child")];
-    const [own, helper] = [Thread.ref("unread"), Thread.ref("unread-child")];
+    const [ordinary, helper] = [Thread.ref("unread"), Thread.ref("unread-child")];
     const start = (chat: ThreadId, as: ThreadId) => [
       Story.runningTurn(chat, "delegate"),
       Story.when(Thread.delegate(chat, "review diff", { as })),
@@ -210,7 +195,8 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
     const linesOf = (kind: string) => logged.filter((line) => line.endsWith(kind)).length;
     return Story.make({ name: "refused", factory: true })(
       ...start(parent, child),
-      ...start(own, helper),
+      mode("drain"),
+      ...start(ordinary, helper),
       Story.database(
         "the first chat was started by a build",
         (sql) => sql`UPDATE orchestration_v2_projection_threads
@@ -224,24 +210,26 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
         assert.strictEqual(linesOf("dispatch-failed"), 0);
       }),
       Story.database(
-        "a chat's origin cannot be read",
-        (sql) => sql`ALTER TABLE factory_thread_spawners RENAME TO unreadable`,
+        "a chat's role cannot be read",
+        (sql) => sql`ALTER TABLE factory_thread_roles RENAME TO unreadable`,
       ),
       Story.emit(Provider.assistantMessage(helper, "FOUND")),
       Story.emit(Provider.turnCompleted(helper)),
       Story.advance("10 seconds"),
-      Story.runs(own, ["completed"]),
-      Story.projection(own, () => assert.isAbove(linesOf("dispatch-failed"), 1)),
+      Story.runs(ordinary, ["completed"]),
+      Story.projection(ordinary, () => assert.isAbove(linesOf("dispatch-failed"), 1)),
       Story.database(
         "it can be read again",
-        (sql) => sql`ALTER TABLE unreadable RENAME TO factory_thread_spawners`,
+        (sql) => sql`ALTER TABLE unreadable RENAME TO factory_thread_roles`,
       ),
       Story.advance("10 seconds"),
-      Story.turnStarts(own, /FOUND/),
-      Story.emit(Provider.turnCompleted(own)),
+      Story.turnStarts(ordinary, /FOUND/),
+      Story.emit(Provider.turnCompleted(ordinary)),
       Story.advance("10 minutes"),
-      Story.runs(own, ["completed", "completed"]),
-      Story.projection(own, () => assert.strictEqual(linesOf("delegated-completion-refused"), 1)),
+      Story.runs(ordinary, ["completed", "completed"]),
+      Story.projection(ordinary, () =>
+        assert.strictEqual(linesOf("delegated-completion-refused"), 1),
+      ),
     ).pipe(
       Effect.provide(
         Logger.layer([

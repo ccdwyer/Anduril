@@ -1,4 +1,5 @@
 import {
+  CommandId,
   type MessageId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
@@ -13,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { backgroundResultCommandId, isLastingRefusal } from "../factory/steering/chatTurns.ts";
+import { isLastingRefusal } from "../factory/steering/chatTurns.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -274,7 +275,7 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             ordinal: projection.messages.length + 1,
           }));
-        const commandId = backgroundResultCommandId(messageId);
+        const commandId = CommandId.make(`provider-continuation:${messageId}`);
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
@@ -334,7 +335,10 @@ export const layer = Layer.effectDiscard(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const completed = request.delegatedCompletion;
-              if (completed !== undefined && isLastingRefusal(Cause.squash(cause))) {
+              if (
+                completed !== undefined &&
+                (yield* isLastingRefusal(Cause.squash(cause), request.threadId))
+              ) {
                 const retryKey = delegatedCompletionRetryKey(request, completed);
                 refusedKeys.add(retryKey);
                 yield* clearRetryAttempt(retryKey);

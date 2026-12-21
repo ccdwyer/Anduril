@@ -71,8 +71,8 @@ import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
 import * as FactoryStockSendGate from "../steering/FactoryStockSendGate.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { CONTROLS_UNREADABLE, FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
-import { backgroundResultCommandId, QUEUED_BY_FACTORY } from "../steering/chatTurns.ts";
-import { lineageQuery, runStarterQuery, workStartersQuery } from "../steering/requestMembership.ts";
+import { QUEUED_BY_FACTORY } from "../steering/chatTurns.ts";
+import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { BUILDER_UNMETERED_TURN } from "./BuilderSessions.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
@@ -770,13 +770,13 @@ const continuation = (chat: string, attempt = "1"): Unpriced => ({
 });
 
 /** As ProviderContinuationService reports what a chat's own turn left running. */
-const helperResult = (chat: string, parentRun = `run:${chat}`): MessageDispatch => ({
+const helperResult = (chat: string): MessageDispatch => ({
   ...message(ThreadId.make(chat), "helper-result", {
     createdBy: "agent",
     creationSource: "server",
   }),
-  commandId: CommandId.make(`helper-result:${parentRun}`),
-  delegatedCompletion: { parentRunId: RunId.make(parentRun), generation: 1, taskIds: [] },
+  commandId: CommandId.make(`helper-result:${chat}`),
+  delegatedCompletion: { parentRunId: RunId.make(`run:${chat}`), generation: 1, taskIds: [] },
   dispatchMode: { type: "queue_after_active" },
 });
 const commandResult = (chat: string): MessageDispatch => {
@@ -784,7 +784,7 @@ const commandResult = (chat: string): MessageDispatch => {
     createdBy: "agent",
     creationSource: "server",
   });
-  return { ...result, commandId: backgroundResultCommandId(result.messageId) };
+  return { ...result, commandId: CommandId.make(`provider-continuation:${result.messageId}`) };
 };
 
 /** As the workflow engine asks again for a step's result, or sends a later step to the same chat. */
@@ -945,14 +945,9 @@ it.effect(
           }
           return started;
         });
-      const persons = [
-        "restart continuation",
-        "person's answer",
-        "own helper's result",
-        "own background command's result",
-      ];
+      const both = ["restart continuation", "person's answer"];
       for (const chat of ["request", ...own.map(({ id }) => id), "chain-64"])
-        assert.deepStrictEqual(yield* taken(chat), persons, chat);
+        assert.deepStrictEqual(yield* taken(chat), both, chat);
       assert.deepStrictEqual(yield* taken("workflow-chat"), ["workflow engine's turn"]);
       for (const chat of [STEP, ...[...builds, ...unknown].map(({ id }) => id), "chain-65"])
         assert.deepStrictEqual(yield* taken(chat), [], chat);
@@ -1052,7 +1047,7 @@ it.effect(
 );
 
 it.effect(
-  "continues a person's chat, and reports finished work to it, only when no build began that turn",
+  "continues a person's chat only when a person, or an agent of their own chat, began the cut-off turn",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -1098,7 +1093,6 @@ it.effect(
           status: "cancelled",
           completedAt: now,
           restartContinuationOfRunId: RunId.make(`run:${id}`),
-          ...helperFinished(id),
         });
         yield* sink.write({
           events: [
@@ -1119,40 +1113,7 @@ it.effect(
         } as Unpriced);
         if (expected === "started") assert.strictEqual(outcome, "started", name);
         else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
-        for (const result of [helperResult(id, again.id), commandResult(id)]) {
-          const delivered = yield* send(result);
-          const label = `${name}: ${result.commandId}`;
-          if (expected === "started") assert.strictEqual(delivered, "started", label);
-          else assert.include(delivered, BUILDER_UNMETERED_TURN, label);
-        }
       }
-
-      // A build's agent wrote to the chat later. A helper names its turn; a command does not.
-      yield* openChat({ id: "both" });
-      const both = ThreadId.make("both");
-      const later = makeRun(both, RunId.make("later:both"), now, {
-        ordinal: 2,
-        status: "cancelled",
-        completedAt: now,
-        ...helperFinished("both"),
-      });
-      yield* sink.write({
-        events: [
-          messageUpdatedEvent(
-            "later-asked:both",
-            makeMessage(both, later.userMessageId, now, {
-              role: "user",
-              createdBy: "agent",
-              senderThreadId: ThreadId.make(STEP),
-            }),
-          ),
-          runEvent("later:both", "run.created", later),
-        ],
-      });
-      assert.include(yield* send(helperResult("both", later.id)), BUILDER_UNMETERED_TURN);
-      assert.include(yield* send(commandResult("both")), BUILDER_UNMETERED_TURN);
-      assert.include(yield* send(helperResult("both", "run:elsewhere")), BUILDER_UNMETERED_TURN);
-      assert.strictEqual(yield* send(helperResult("both")), "started");
     }).pipe(Effect.provide(bothGates)),
 );
 
@@ -1584,7 +1545,6 @@ it.effect(
               scheduledTaskId: ScheduledTaskId.make("nightly"),
             }),
         ],
-        result: [{}, (chat) => waiting(chat, helperResult(chat))],
         // Opened under a drain, where only a freeze holds, and what nobody typed.
         "engine-outside": [
           outside,
@@ -1616,12 +1576,8 @@ it.effect(
       };
       for (const [sender, [chatOf, make]] of Object.entries(senders))
         for (const [mode, [reason, begin, end]] of Object.entries<Hold>(holds)) {
-          // The other holds are a request's, so two senders in a Factory chat stand for all.
-          if (
-            !["freeze", "drain", "unreadable"].includes(mode) &&
-            !["agent", "result"].includes(sender)
-          )
-            continue;
+          // The other holds are a request's, so one sender in a Factory chat stands for all.
+          if (!["freeze", "drain", "unreadable"].includes(mode) && sender !== "agent") continue;
           // A build has one chat a step, and Factory prices its turns there alone.
           if (sender === "priced" && mode !== "freeze") continue;
           const chat = sender === "priced" ? STEP : `${sender}-${mode}`;
@@ -1657,7 +1613,7 @@ it.effect(
             })
             .pipe(Effect.exit);
           // An automatic message never joins, and says so itself.
-          if (sender !== "finished-outside" && sender !== "result")
+          if (sender !== "finished-outside")
             assert.deepEqual(
               [
                 (yield* lastRun(chat)).steerWhenReadyRunId,
@@ -1961,15 +1917,9 @@ it.effect(
       EXPLAIN QUERY PLAN ${lineageQuery(sql, "chat")}`;
       const starter = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN ${runStarterQuery(sql, "chat", "run")}`;
-      const work = yield* sql<{ readonly detail: string }>`
-      EXPLAIN QUERY PLAN ${workStartersQuery(sql, "chat", "run")}`;
-      const everyWork = yield* sql<{ readonly detail: string }>`
-      EXPLAIN QUERY PLAN ${workStartersQuery(sql, "chat", null)}`;
       for (const [plan, searches] of [
         [lineage, 7],
         [starter, 3],
-        [work, 5],
-        [everyWork, 5],
       ] as const) {
         const steps = plan.map(({ detail }) => detail);
         assert.deepStrictEqual(steps.filter(unindexed), [], steps.join("\n"));

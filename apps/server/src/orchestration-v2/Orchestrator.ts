@@ -226,13 +226,13 @@ import {
   idleMessagePause,
   inheritedPause,
   isPassingWorkflowRefusal,
-  serverTurnRefusal,
   stepFreezeRefusal,
   typedByPerson,
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
   QUEUED_BY_FACTORY,
   waitingMessagePause,
+  workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -2032,7 +2032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
-        ? yield* serverTurnRefusal(command, projectId)
+        ? yield* workflowTurnRefusal(command, projectId)
         : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
     (effect, command) =>
