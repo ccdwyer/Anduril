@@ -20,6 +20,7 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
+import { workflowTurnRefusal } from "./chatTurns.ts";
 import { FACTORY_STEP_ENDED, LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -272,11 +273,13 @@ export const layer = Layer.effect(
       )
         return null;
       const projectId = yield* projectOf(threadId);
-      const reserved =
-        projectId === undefined || messageId === null
-          ? undefined
-          : yield* reservedDispatch(sql, projectId, messageId, threadId);
-      return reserved === undefined ? BUILDER_UNMETERED : null;
+      if (projectId === undefined || messageId === null) return BUILDER_UNMETERED;
+      if ((yield* reservedDispatch(sql, projectId, messageId, threadId)) !== undefined) return null;
+      const createdBy = field(command, "createdBy") ?? undefined;
+      return yield* workflowTurnRefusal(
+        { threadId, messageId, createdBy, creationSource: source ?? undefined },
+        projectId,
+      ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
     });
 
     const wroteQueuedItem = Effect.fn("FactoryAgentSendGate.wroteQueuedItem")(function* (

@@ -4,6 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
+import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { begunOutsideBuild, makeRequestOf, partOfBuild } from "./requestMembership.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
@@ -20,6 +21,19 @@ export const STOCK_SEND_DEFERRED =
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 
+/** What a typed message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
+const chatPause = Effect.fn("Factory.chatPause")(function* (threadId: string, projectId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
+  const request = yield* (yield* makeRequestOf)(threadId);
+  if (request === null) return BUILDER_UNMETERED_TURN;
+  const pause = yield* requestPause(sql, request.requestId);
+  if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
+  if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
+  const off = yield* buildsDecision(sql, projectId);
+  return off === null ? null : buildsOffMessage(off);
+});
+
 /**
  * Why a person's own chat may not take a turn Factory did not price: a restart continuation or
  * their late answer. No build may, and a chat meets what a typed message meets there. Asked
@@ -30,17 +44,49 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   projectId: string,
   continuedRunId: string | undefined,
 ) {
-  const sql = yield* SqlClient.SqlClient;
   if (yield* partOfBuild(threadId)) return BUILDER_UNMETERED_TURN;
   // A build's agent can message a person's chat; that work must not go on without a price.
   if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
     return BUILDER_UNMETERED_TURN;
-  if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
-  const request = yield* (yield* makeRequestOf)(threadId);
-  if (request === null) return BUILDER_UNMETERED_TURN;
-  const pause = yield* requestPause(sql, request.requestId);
-  if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
-  if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
-  const off = yield* buildsDecision(sql, projectId);
-  return off === null ? null : buildsOffMessage(off);
+  return yield* chatPause(threadId, projectId);
 });
+
+/** The parts of a message that show who sent it. */
+interface TurnMessage {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly createdBy?: string | undefined;
+  readonly creationSource?: string | undefined;
+}
+
+/** The server stamps an app's message `user` and a tool's `agent`, whatever they send. */
+const fromWorkflowEngine = (message: TurnMessage) =>
+  message.createdBy === "system" &&
+  message.creationSource === "server" &&
+  message.messageId.startsWith(WORKFLOW_TURN_ID);
+
+/**
+ * Why the workflow engine may not send a further unpriced turn to a chat it opened itself: to ask
+ * for a missing result, or for a later step. Its first turn there needs no price either, and each
+ * step limits its own turns. A Team request is Factory's own work, so it stays priced.
+ */
+export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(function* (
+  message: TurnMessage,
+  projectId: string,
+) {
+  if (!fromWorkflowEngine(message)) return BUILDER_UNMETERED_TURN;
+  const sql = yield* SqlClient.SqlClient;
+  const [chat] = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads t
+    JOIN factory_thread_roles role ON role.thread_id = t.thread_id
+    WHERE t.thread_id = ${message.threadId} AND role.creation_path = 'server/root'
+      AND json_extract(t.payload_json, '$.workflowRun.workflow') <> ${TEAM_REQUEST_WORKFLOW}
+      AND NOT EXISTS (SELECT 1 FROM factory_thread_spawners s WHERE s.thread_id = t.thread_id)`;
+  return chat === undefined
+    ? BUILDER_UNMETERED_TURN
+    : yield* chatPause(message.threadId, projectId);
+});
+
+/** A pause ends, and the engine then sends the same turn again, so its refusal must not be kept. */
+export const isWorkflowTurnPause = (message: TurnMessage, refusal: string) =>
+  refusal !== BUILDER_UNMETERED_TURN && fromWorkflowEngine(message);

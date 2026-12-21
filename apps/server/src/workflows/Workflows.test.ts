@@ -728,6 +728,9 @@ const fakeAgents = () => {
     refuseStops: (count: number) => {
       refusals = count;
     },
+    /** Every turn started so far, each once. */
+    startedKeys: () =>
+      [...turns].flatMap(([key, { started }]) => (Deferred.isDoneUnsafe(started) ? [key] : [])),
     /** The turn of `runId` with this key, once it has been started. */
     started: (runId: string, key: string) => Deferred.await(turn(`${runId}/${key}`).started),
     end: (runId: string, key: string, result: Partial<AgentResult>) =>
@@ -1686,6 +1689,54 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+// Factory lets the engine take these turns without a price, because nothing takes a seventh.
+it.effect("a step takes at most six turns by itself, however often the server restarts", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const died = { ending: "failed", detail: "died" } as const;
+    const turns: ReadonlyArray<readonly [string, Partial<AgentResult>]> = [
+      ["write/0", {}],
+      ["write/0/correct/0", {}],
+      ["write/0/correct/1", died],
+      ["write/1", {}],
+      ["write/1/correct/0", {}],
+      ["write/1/correct/1", died],
+    ];
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "6" });
+        yield* agents.started(runId, "write/0");
+        return runId;
+      }),
+    );
+    // Each turn ends under a server of its own.
+    for (const [index, [key, result]] of turns.entries())
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* agents.end(runId, key, result);
+          const next = turns[index + 1];
+          if (next !== undefined) yield* agents.started(runId, next[0]);
+          else yield* workflows.waitFor(runId, status("paused"));
+        }),
+      );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* TestClock.adjust("1 day");
+        yield* workflows.sweep;
+        const { run } = yield* workflows.get(runId);
+        assert.deepStrictEqual([run.status, run.resumesAt], ["paused", null]);
+      }),
+    );
+    assert.deepStrictEqual(
+      agents.startedKeys(),
+      turns.map(([key]) => `${runId}/${key}`),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(

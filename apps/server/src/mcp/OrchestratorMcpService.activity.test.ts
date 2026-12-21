@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -11,6 +12,7 @@ import {
   type OrchestrationV2TurnItem,
   OrchestratorMcpThreadReadResult,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
   RunId,
@@ -23,19 +25,26 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { BUILDER_UNMETERED_TURN } from "../factory/builder/BuilderSessions.ts";
+import { workflowTurnRefusal } from "../factory/steering/chatTurns.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { WORKFLOW_TURN_ID } from "../workflows/WorkflowAgents.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1550,3 +1559,77 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 });
+
+it.effect("a tool's message to a workflow's chat cannot pass for the workflow engine's", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const tools = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, 1, 'owner', 1)`;
+    const threadId = ThreadId.make("workflow-step");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("workflow-step"),
+      threadId,
+      projectId,
+      title: "report: write",
+      modelSelection: { instanceId: parentInstanceId, model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "system",
+      creationSource: "server",
+      workflowRun: { environmentId, runId: "run", workflow: "report", step: "write" },
+    });
+    const refusal = (createdBy: string, creationSource: string) =>
+      workflowTurnRefusal(
+        { threadId, messageId: `${WORKFLOW_TURN_ID}step`, createdBy, creationSource },
+        projectId,
+      );
+    expect(yield* refusal("system", "server")).toBeNull();
+
+    const sent = yield* tools.sendToThread(
+      {
+        ...makeScope(),
+        thread: undefined,
+        client: { sessionId: "cli", label: "Command line", access: "full-access" },
+      },
+      { threadId, message: "Go on.", clientRequestId: `${WORKFLOW_TURN_ID}step` },
+    );
+    const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+    const stored = messages.find(({ id }) => id === sent.messageId)!;
+    expect(stored.id.startsWith(WORKFLOW_TURN_ID)).toBe(false);
+    // Even with the engine's id and source, the stamped actor gives it away.
+    expect(yield* refusal(stored.createdBy, stored.creationSource)).toBe(BUILDER_UNMETERED_TURN);
+    expect(yield* refusal(stored.createdBy, "server")).toBe(BUILDER_UNMETERED_TURN);
+  }).pipe(
+    Effect.provide(
+      OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-mcp-workflow-stamp-",
+            environmentDescriptor,
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(
+              McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId: parentInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+                cwd: process.cwd(),
+                capabilities: CodexProviderCapabilities,
+                turns: [],
+              }),
+            ),
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.succeed(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+          ),
+        ),
+      ),
+    ),
+  ),
+);

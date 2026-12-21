@@ -21,6 +21,9 @@ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()
   }
 }
 
+/** Starts the message id of every turn the workflow engine asks for; Factory's gates look for it. */
+export const WORKFLOW_TURN_ID = "workflow:";
+
 /** The workflow name on threads started by a Factory Team request. */
 export const TEAM_REQUEST_WORKFLOW = "team-request";
 

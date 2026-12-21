@@ -221,7 +221,11 @@ import {
   openFactoryWorkOf,
 } from "../factory/execution/FactoryThreadGuards.ts";
 import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
-import { chatTurnRefusal } from "../factory/steering/chatTurns.ts";
+import {
+  chatTurnRefusal,
+  isWorkflowTurnPause,
+  workflowTurnRefusal,
+} from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -331,7 +335,13 @@ export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<Orc
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
-  { commandId: CommandId, commandType: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    commandId: CommandId,
+    commandType: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+    /** The same command may pass later, so its rejection is not recorded. */
+    retryable: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
     return `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`;
@@ -1969,7 +1979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Builder containment: a run the server or a provider starts on a builder thread is one Factory
   // reserved and priced, also when a command makes the message itself (a watch wake, an answer).
   // A person's own chat has the builder role too: there alone, a restart continuation and that
-  // person's answer may start unpriced.
+  // person's answer may start unpriced. So may the workflow engine's further turns in its own chats.
   const unmeteredTurnRefusal = Effect.fn("Orchestrator.unmeteredTurnRefusal")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -1998,7 +2008,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
-        ? BUILDER_UNMETERED_TURN
+        ? yield* workflowTurnRefusal(command, projectId)
         : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
     (effect) =>
@@ -8628,6 +8638,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: unmetered,
+        ...(isWorkflowTurnPause(command, unmetered) ? { retryable: true } : {}),
       });
     }
     const launchNotice = isLaunchCompletion(command);
@@ -19623,7 +19634,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            (cause._tag === "OrchestratorCommandRejectedError" && cause.retryable === true)
           ) {
             return yield* cause;
           }
