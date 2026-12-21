@@ -3822,6 +3822,7 @@
     ["reason"],
     " Titta igen innan du beslutar."
   ],
+  "4e81f1c24265bb8f": "Din kommentar (valfri om du godkänner)",
   "67054b57b644e471": "Varför, i en mening. Det sparas med ditt beslut.",
   "07e1ec06abd2c4fd": "Skicka",
   "e99e4f88c2647948": "Skicka eller avvisa väntande gästmeddelanden i tråden innan du skapar en ny länk.",
@@ -14832,6 +14833,7 @@
   "6efde225033848b8": ["Granskad av ", ["reviewer"]],
   "e431748811d66f0f": "Den andra granskningen slutfördes inte",
   "d195c7eea67b4856": ["Version ", ["version"], " efter din kommentar: ", ["note"]],
+  "2fd528aec7ef5929": "Allt utom att godkänna kräver först en kort kommentar.",
   "d6aebd4b4c352ac5": "Din kommentar: vad ska ändras eller varför godkänner eller stoppar du bygget?",
   "62be2daf8c01a23c": "Den andra granskningen kan ha debiterats. Kostnaden kontrolleras fortfarande.",
   "84fbf542252a3481": "En projektägare har reglerat turen till den uppskattade kostnaden.",

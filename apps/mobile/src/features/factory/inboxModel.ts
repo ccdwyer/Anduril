@@ -13,6 +13,7 @@ import {
   type FactoryPreviewListByRequestResult,
 } from "@t3tools/contracts";
 import {
+  needsDecisionNote,
   reviewTicket,
   checkReportedProof,
   matchesAcceptedChecks,
@@ -322,13 +323,21 @@ export function decisionAttempt(previous?: FactoryDecisionsDecideInput) {
     send: (input: FactoryDecisionsDecideInput) => Promise<boolean>,
     ticketId?: string,
   ) => {
-    if (busy || done || !note.trim() || (action === "send_back" && note.length > 1000))
+    const missingNote = (actions: ReturnType<typeof reviewActions>) =>
+      !note.trim() && (!actions || needsDecisionNote(actions.decision, action));
+    if (
+      busy ||
+      done ||
+      missingNote(reviewActions(opened)) ||
+      (action === "send_back" && note.length > 1000)
+    )
       return "ignored";
     busy = true;
     try {
       const fresh = await read();
       const actions = fresh && reviewActions(fresh);
-      if (!fresh || !actions || reviewKey(opened) !== reviewKey(fresh)) return "changed";
+      if (!fresh || !actions || missingNote(actions) || reviewKey(opened) !== reviewKey(fresh))
+        return "changed";
       const correction =
         action === "send_back" ? offeredCorrection(actions.sendBack, ticketId) : undefined;
       if (action === "send_back" ? !correction : !actions[action]) return "changed";

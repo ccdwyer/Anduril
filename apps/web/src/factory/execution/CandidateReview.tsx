@@ -1,9 +1,14 @@
 import { restoredBuildReason } from "@t3tools/shared/factoryBoardStatus";
-import { requestProgressText } from "@t3tools/shared/factoryInbox";
+import {
+  needsDecisionNote,
+  requestProgressText,
+  reviewDecisionText,
+} from "@t3tools/shared/factoryInbox";
 import { missingMergeDetails, type RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  APPROVED_WITHOUT_NOTE,
   CHAT_RELEASE_STEP_ID,
   chatReleaseDecisionId,
   decisionGateRole,
@@ -28,6 +33,7 @@ import { type ReactNode, useContext, useRef, useState } from "react";
 import {
   DecisionRecordDrawer,
   type DecisionRecordDrawerProps,
+  recordedReason,
 } from "../decisions/DecisionRecordDrawer";
 import { Button } from "../../components/ui/button";
 import { randomUUID } from "../../lib/utils";
@@ -85,6 +91,10 @@ interface CandidateReviewProps {
   proofRefreshing: boolean;
 }
 
+// The reason becomes the commit and pull request text, so an approval without one uses the title.
+const deliverySummary = ({ title, rationale }: DecisionRecordView) =>
+  rationale === APPROVED_WITHOUT_NOTE ? title : rationale?.trim() || title;
+
 export function CandidateReview({
   environmentId,
   projectId,
@@ -113,6 +123,8 @@ export function CandidateReview({
   const { decisions } = drawer;
   const visibleDecisions = visible ?? decisions;
   const focusReason = useRef<(id: SteeringDecisionId) => void>(null);
+  const approveBuild = useRef<(id: SteeringDecisionId) => Promise<void>>(null);
+  const [approving, setApproving] = useState(false);
   const localAction = useRef<HTMLButtonElement>(null);
   const renderDrawer = (nextStep?: DecisionRecordDrawerProps["nextStep"]) =>
     visibleDecisions.length ? (
@@ -120,6 +132,7 @@ export function CandidateReview({
         {...drawer}
         decisions={visibleDecisions}
         focusReason={focusReason}
+        approve={approveBuild}
         nextStep={nextStep}
       />
     ) : null;
@@ -583,6 +596,20 @@ export function CandidateReview({
       drawer.onDecide &&
       drawer.canDecide?.(d, "approve"),
   );
+  const approveHere =
+    pending && !needsDecisionNote(pending, "approve") ? (
+      <Button
+        size="compact"
+        disabled={approving}
+        onClick={async () => {
+          setApproving(true);
+          await approveBuild.current?.(pending.decisionId);
+          setApproving(false);
+        }}
+      >
+        {reviewDecisionText(gt).approve}
+      </Button>
+    ) : null;
   const approvalPrompt = localBuild
     ? gt`Approve this build in Decisions before adding it.`
     : gt`Approve this build in Decisions before merging.`;
@@ -591,6 +618,8 @@ export function CandidateReview({
       gt`Checking permissions…`
     ) : approvalAccess === "failed" ? (
       gt`Could not check approval access. Refresh to try again.`
+    ) : approveHere ? (
+      approveHere
     ) : pending ? (
       <Button
         size="sm-multiline"
@@ -799,7 +828,7 @@ export function CandidateReview({
         correlationId: run.correlationId,
         baseBranch: run.baseBranch,
         title: approval.title,
-        summary: approval.rationale?.trim() || approval.title,
+        summary: deliverySummary(approval),
         decisionId: approval.decisionId,
         expectedHeadSha: candidate.headSha,
         expectedBuildId: candidate.buildId,
@@ -856,7 +885,7 @@ export function CandidateReview({
         ...(prNumber != null ? { expectedPrNumber: prNumber } : {}),
         baseBranch,
         title: approval.title,
-        summary: approval.rationale?.trim() || approval.title,
+        summary: deliverySummary(approval),
         decisionId: approval.decisionId,
         expectedHeadSha: candidate.headSha,
         expectedBuildId: candidate.buildId,
@@ -1288,6 +1317,8 @@ export function CandidateReview({
                 onAdd={() => void addLocal()}
               />
             </>
+          ) : hold && hold === approveHere ? (
+            hold
           ) : hold ? (
             <p className="min-w-0 wrap-anywhere">
               {hold}
@@ -1322,7 +1353,7 @@ export function CandidateReview({
                 </p>
                 <p className="font-mono">{target}</p>
                 <p>
-                  {approval.title} · {approval.rationale}
+                  {approval.title} · {recordedReason(approval.rationale, gt)}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button size="compact" disabled={busy} onClick={() => deliver("confirm")}>

@@ -26086,6 +26086,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Your note (optional if you approve)",
   "714d205e12775737": "Stop here ends this request without delivering the build or starting another one.",
   "d6aebd4b4c352ac5": "Your note: what should change, or why you approve or stop",
   "93f9be41e2f5687a": "Decision rationale (required)",
@@ -26093,6 +26094,7 @@
   "f0132ea739145319": "Rejected alternatives (one per line)",
   "23b21c68bed5b585": "Alternative not taken",
   "760e2aaf4dde177f": "Recording decision…",
+  "2fd528aec7ef5929": "Anything other than approving needs a short note first.",
   "cf76c7aa33cde40a": "Write a short note first.",
   "b7991fc888de06db": "Approve this build",
   "4e4b070ee8414b3f": "Send back with a note",
@@ -26102,6 +26104,7 @@
   "54fd846b27575c7a": "Superseded",
   "7b0aa21dde485b57": "Open",
   "4c6b119476946c31": "Approved (stale)",
+  "e55df338d7aec912": "Approved without a note",
   "8da1ae2854366fac": "Ambient snapshots",
   "6ffcef4b540956a6": "Ambient snapshot: not proof",
   "37cd486c69d44377": "Capture ambient snapshots for this project",

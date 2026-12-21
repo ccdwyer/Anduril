@@ -17,6 +17,9 @@ import { FactoryProjectRole } from "./factoryProjectRole.ts";
  * rejection commands whose actor is stamped from the authenticated session on the server.
  */
 
+/** Recorded as the reason when somebody approves a build that passed every check without a note. */
+export const APPROVED_WITHOUT_NOTE = "Approved without a note";
+
 export const DecisionRecordView = Schema.Struct({
   decisionId: SteeringDecisionId,
   requestId: FactoryRequestId,
@@ -45,6 +48,8 @@ export const DecisionRecordView = Schema.Struct({
   /** The command id that settled the card. */
   commandId: Schema.optionalKey(Schema.NullOr(SteeringCommandId)),
   approvalValid: Schema.Boolean,
+  /** This card approves a build that passed every check, so approving it needs no note. */
+  approvalNoteOptional: Schema.optionalKey(Schema.Boolean),
   sentBackNote: Schema.optionalKey(Schema.String),
   sendBack: Schema.optionalKey(
     Schema.Struct({

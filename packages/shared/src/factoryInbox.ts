@@ -900,6 +900,12 @@ export function reviewTicket(fix: DecisionRecordView["sendBack"], selected?: str
     : fix?.tickets.find((ticket) => ticket.id === selected);
 }
 
+/** Only approving a build that passed every check works without a note; the server decides. */
+export const needsDecisionNote = (
+  decision: Pick<DecisionRecordView, "approvalNoteOptional">,
+  action: string,
+) => action !== "approve" || !decision.approvalNoteOptional;
+
 export function reviewDecisionText(gt: Translate) {
   return {
     sent: gt`Sent back`,

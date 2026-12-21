@@ -26511,6 +26511,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Sua nota (opcional se você aprovar)",
   "714d205e12775737": "Encerrar aqui finaliza a solicitação sem entregar a compilação nem iniciar outra.",
   "d6aebd4b4c352ac5": "Sua nota: o que deve mudar ou por que você aprova ou interrompe a compilação",
   "93f9be41e2f5687a": "Justificativa da decisão (obrigatória)",
@@ -26518,6 +26519,7 @@
   "f0132ea739145319": "Alternativas rejeitadas (uma por linha)",
   "23b21c68bed5b585": "Alternativa não adotada",
   "760e2aaf4dde177f": "Registrando decisão…",
+  "2fd528aec7ef5929": "Para qualquer ação que não seja aprovar, escreva antes uma nota curta.",
   "cf76c7aa33cde40a": "Escreva uma nota curta primeiro.",
   "b7991fc888de06db": "Aprovar esta compilação",
   "4e4b070ee8414b3f": "Devolver com uma nota",
@@ -26527,6 +26529,7 @@
   "54fd846b27575c7a": "Substituída",
   "7b0aa21dde485b57": "Abrir",
   "4c6b119476946c31": "Aprovado (desatualizado)",
+  "e55df338d7aec912": "Aprovado sem nota",
   "8da1ae2854366fac": "Snapshots em segundo plano",
   "6ffcef4b540956a6": "Snapshot em segundo plano: não é prova",
   "37cd486c69d44377": "Capturar snapshots em segundo plano para este projeto",

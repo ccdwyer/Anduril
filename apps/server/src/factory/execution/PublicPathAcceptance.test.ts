@@ -8476,6 +8476,15 @@ it.live.each([
       assert.isUndefined(stale.projectJudgment);
       yield* Effect.flip(judge(manifest.candidateId, confirmations));
       replaceHead.run(manifest.headSha, manifest.candidateId);
+      // A person judged these criteria instead of a check, so the approval needs its reason.
+      const unexplained = yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          ...approval,
+          rationale: "",
+          projectJudgment: { candidateId: manifest.candidateId, criterionIds: confirmations },
+        }),
+      );
+      assert.propertyVal(unexplained, "reason", "rationale_required");
       const judged = yield* judge(manifest.candidateId, confirmations);
       assert.strictEqual(judged.decision.decidedBy, owner);
       assert.isTrue((yield* judge(manifest.candidateId, confirmations)).duplicate);

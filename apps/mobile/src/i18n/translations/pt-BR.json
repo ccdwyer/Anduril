@@ -3846,6 +3846,7 @@
     ["reason"],
     " Revise novamente antes de decidir."
   ],
+  "4e81f1c24265bb8f": "Sua nota (opcional se você aprovar)",
   "67054b57b644e471": "Por quê, em uma frase. Fica registrado com sua decisão.",
   "07e1ec06abd2c4fd": "Enviar",
   "e99e4f88c2647948": "Envie ou dispense as mensagens pendentes do convidado na thread antes de criar um novo link.",
@@ -14982,6 +14983,7 @@
   "6efde225033848b8": ["Revisado por ", ["reviewer"]],
   "e431748811d66f0f": "A segunda revisão não foi concluída",
   "d195c7eea67b4856": ["Versão ", ["version"], " após sua observação: ", ["note"]],
+  "2fd528aec7ef5929": "Para qualquer ação que não seja aprovar, escreva antes uma nota curta.",
   "d6aebd4b4c352ac5": "Sua nota: o que deve mudar ou por que você aprova ou interrompe a compilação",
   "62be2daf8c01a23c": "A segunda revisão pode ter sido cobrada. O custo ainda está sendo verificado.",
   "84fbf542252a3481": "Um proprietário do projeto acertou o valor deste turno pelo custo estimado.",

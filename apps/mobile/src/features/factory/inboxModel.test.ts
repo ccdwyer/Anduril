@@ -789,6 +789,26 @@ describe("phone inbox", () => {
       ).status,
     ).toBe("elsewhere");
   });
+  it("sends an approval without a note only when the build passed every check", async () => {
+    const attempt = async (action: "approve" | "reject", approvalNoteOptional: boolean) => {
+      const opened = review();
+      const decisions = opened.decisions.map((d) => ({ ...d, approvalNoteOptional }));
+      const send = vi.fn(async (_: FactoryDecisionsDecideInput) => true);
+      const current = { ...opened, decisions };
+      const result = await decisionAttempt()(
+        current,
+        action,
+        " ",
+        async () => current,
+        () => CommandId.make("decide:test"),
+        send,
+      );
+      return [result, send.mock.calls[0]?.[0].rationale];
+    };
+    expect(await attempt("approve", true)).toEqual(["sent", ""]);
+    expect(await attempt("approve", false)).toEqual(["ignored", undefined]);
+    expect(await attempt("reject", true)).toEqual(["ignored", undefined]);
+  });
   it("locks before rereading and retries a lost reply with the identical bound command", async () => {
     const attempt = decisionAttempt();
     const make = vi.fn(() => CommandId.make("decide:test"));

@@ -351,7 +351,8 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await text("Verified").waitFor({ timeout: 60_000 });
           await text("Passed: 1").waitFor();
           const review = page.getByTestId("candidate-review");
-          await review.getByText(/Approve this build in Decisions before adding it/).waitFor();
+          const approve = review.getByRole("button", { name: "Approve this build", exact: true });
+          await approve.waitFor();
           const details = review.getByText("Technical details", { exact: true }).first();
           await details.click();
           const approvedHead = await review
@@ -364,16 +365,14 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           enter("Check phone approval controls and provider receipts");
           await page.setViewportSize({ width: 390, height: 844 });
           NodeAssert.equal(await text("No messages yet").count(), 0);
-          await page
-            .getByPlaceholder("For example: make the heading bigger")
-            .fill("Checked the new heading.");
+          NodeAssert.ok(await approve.isEnabled());
           NodeAssert.ok(
-            await page.getByRole("button", { name: "Approve this build", exact: true }).isEnabled(),
+            await page.getByRole("button", { name: "Stop here", exact: true }).isDisabled(),
           );
           NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
           git("diff", "--exit-code", "HEAD");
           enter("Approve and add the checked build from the phone");
-          await page.getByRole("button", { name: "Approve this build", exact: true }).click();
+          await approve.click();
           const add = review.getByRole("button", { name: "Add to my project" });
           await add.waitFor();
           NodeAssert.equal(git("rev-parse", "main"), base);

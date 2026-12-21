@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { remoteProofText } from "@t3tools/shared/factoryInbox";
+import { needsDecisionNote, remoteProofText } from "@t3tools/shared/factoryInbox";
 import { msg, t } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -56,8 +56,10 @@ function DecisionCard(props: {
   const { decision, state } = props;
   const [rationale, setRationale] = useState("");
   const [busy, setBusy] = useState(false);
+  const missingNote = (action: SteeringDecisionAction) =>
+    rationale.trim() === "" && needsDecisionNote(decision, action);
   const decide = async (action: SteeringDecisionAction) => {
-    if (busy || rationale.trim() === "" || props.actorId === null) return;
+    if (busy || missingNote(action) || props.actorId === null) return;
     setBusy(true);
     try {
       await factoryDecisionOutbox.submit({
@@ -138,7 +140,11 @@ function DecisionCard(props: {
           >
             <TextInput
               defaultValue={rationale}
-              placeholder={m(msg("Why, in a sentence. It is recorded with your decision."))}
+              placeholder={
+                state.actions.includes("approve") && !needsDecisionNote(decision, "approve")
+                  ? m(msg("Your note (optional if you approve)"))
+                  : m(msg("Why, in a sentence. It is recorded with your decision."))
+              }
               onTextChanged={(change) => setRationale(change.text)}
               layout={{ height: 44 }}
             />
@@ -149,7 +155,7 @@ function DecisionCard(props: {
               label={action === "approve" ? m(msg("Approve")) : m(msg("Request changes"))}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
-              disabled={busy || rationale.trim() === ""}
+              disabled={busy || missingNote(action)}
               onPress={() => void decide(action)}
             />
           ))}

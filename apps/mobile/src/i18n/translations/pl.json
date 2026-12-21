@@ -3975,6 +3975,7 @@
     ["reason"],
     " Sprawdź ponownie przed podjęciem decyzji."
   ],
+  "4e81f1c24265bb8f": "Twoja uwaga (opcjonalna, jeśli zatwierdzasz)",
   "67054b57b644e471": "Dlaczego, w jednym zdaniu. Zostanie zapisane z decyzją.",
   "07e1ec06abd2c4fd": "Wyślij",
   "e99e4f88c2647948": "Wyślij lub odrzuć oczekujące wiadomości gości w wątku przed utworzeniem nowego linku.",
@@ -16117,6 +16118,7 @@
   "6efde225033848b8": ["Model sprawdzający: ", ["reviewer"]],
   "e431748811d66f0f": "Druga weryfikacja nie została ukończona",
   "d195c7eea67b4856": ["Wersja ", ["version"], " po Twojej uwadze: ", ["note"]],
+  "2fd528aec7ef5929": "Wszystko poza zatwierdzeniem wymaga najpierw krótkiej uwagi.",
   "d6aebd4b4c352ac5": "Twoja uwaga: co zmienić lub dlaczego zatwierdzasz albo zatrzymujesz kompilację",
   "62be2daf8c01a23c": "Za drugą weryfikację mogła zostać naliczona opłata. Koszt jest nadal sprawdzany.",
   "84fbf542252a3481": "Właściciel projektu rozliczył tę turę według szacowanego kosztu.",

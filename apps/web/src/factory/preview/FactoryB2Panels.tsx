@@ -44,6 +44,7 @@ import {
   DecisionRecordDrawer,
   type DecisionActionDraft,
   type DecisionRecordDrawerProps,
+  recordedReason,
 } from "../decisions/DecisionRecordDrawer";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
@@ -1088,7 +1089,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         return (
           <details key={decision.decisionId}>
             <summary className="cursor-pointer text-muted-foreground">{gt`Earlier version, replaced`}</summary>
-            <p>{decision.sentBackNote ?? decision.rationale}</p>
+            <p>{decision.sentBackNote ?? recordedReason(decision.rationale, gt)}</p>
             {earlier?.length ? (
               <VerificationArtifactViewer
                 artifacts={earlier}
