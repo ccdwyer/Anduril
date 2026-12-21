@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  cliInstallCommand,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("installs this copy's CLI from its own repository in both shells", () => {
+    const script = "https://raw.githubusercontent.com/example/anduril/main/scripts/install";
+    expect(cliInstallCommand("sh", "1.2.3")).toBe(
+      `curl -fsSL ${script}.sh | ANDURIL_REPOSITORY=example/anduril ANDURIL_VERSION=1.2.3 sh`,
+    );
+    expect(cliInstallCommand("powershell")).toBe(
+      `$env:ANDURIL_REPOSITORY="example/anduril"; irm ${script}.ps1 | iex`,
+    );
+  });
+
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [

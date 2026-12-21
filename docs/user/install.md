@@ -108,7 +108,7 @@ Open the invitation in your phone’s browser or [connect to your own server](./
 
 Check [Anduril releases](https://github.com/ccdwyer/Anduril/releases) for a matching platform archive and `SHA256SUMS`. The [macOS and Linux installer](../../scripts/install.sh) expects a `.tar.gz` archive and the [Windows installer](../../scripts/install.ps1) expects a `.zip`. Both check the download against the published checksum.
 
-The default channel is stable. Set `ANDURIL_CHANNEL=nightly` for published nightly builds or `ANDURIL_VERSION` to pin an exact version. Preview builds are for release testing. For an installed CLI, use `anduril update` to update it. See the [CLI reference](./cli.md).
+The default channel is stable. Set `ANDURIL_CHANNEL=nightly` for published nightly builds or `ANDURIL_VERSION` to pin an exact version. To install someone else's build of Anduril, set `ANDURIL_REPOSITORY` to its GitHub repository, such as `owner/name`. Only use a repository you trust: the script checks the download against that repository's own checksums. Preview builds are for release testing. For an installed CLI, use `anduril update` to update it. See the [CLI reference](./cli.md).
 
 ## Providers
 
