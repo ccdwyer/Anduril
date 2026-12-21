@@ -40,7 +40,7 @@ const makeSweep = Effect.gen(function* () {
       : Effect.succeed(false);
   const due = DueHint.make();
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
     ),
   );

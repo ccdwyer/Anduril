@@ -6039,10 +6039,6 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " d."],
   "99176868269d7231": "Więcej",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
@@ -8561,42 +8557,6 @@
   "6201064c845571c1": "Połącz się ponownie ze środowiskiem i spróbuj ponownie.",
   "973ddef4f49f2163": "Urządzenie",
   "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "few": ["Dostawca odzyskany (", ["progress"], " ponowne próby)"],
-        "many": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"],
-        "one": ["Dostawca odzyskany (", ["progress"], " ponowna próba)"],
-        "other": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "few": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
-        "many": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
-        "one": ["Osiągnięto limit użycia po ", ["progress"], " ponownej próbie"],
-        "other": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "few": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
-        "many": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
-        "one": ["Błąd dostawcy po ", ["progress"], " ponownej próbie"],
-        "other": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"]
-      }
-    ]
-  ],
   "aa136a6a72e0aa8b": ["Zatrzymano ponawianie dostawcy (", ["progress"], ")"],
   "e30ed48a0b98a0ca": ["Ponawianie za ", ["delay"], "ms."],
   "6a566abbb26c0730": ["Ponawianie za ", ["delay"], "s."],
@@ -12385,7 +12345,6 @@
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
   "81709882b9996586": "Załącz pliki",
-  "4b560e8031503fc3": "Załącz pliki lub folder",
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
   "7f8baa751c911108": "Szczegóły informacji",
@@ -24790,13 +24749,7 @@
   "dd2e77252c30ab9d": "W tym środowisku nie skonfigurowano żadnych serwerów MCP.",
   "d2186474e9a34805": "Serwer",
   "e0f1789c4964d62c": "Adres lub polecenie",
-  "27e7ad8e58037a82": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
-  "19eb5d33bba23381": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
-  "412211be51fc42c1": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby korzystać tu z logowań.",
   "96a93da2b0cbb58c": "Otwórz Laboratorium",
-  "1513719fec2eab1c": "Zalogowane",
-  "09699211838572a5": "Wymagają logowania",
-  "4cfc9c05b5b568d7": "Inne serwery",
   "6d987123acf27897": "Agenci w Anduril przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "9fbf5c8bd5fd3731": "Anduril wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
@@ -27113,10 +27066,6 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Szybki",
   "b451c62a2d45932a": "Ultra szybki",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapuje ten model. Najpierw usuń go z „Zastosuj do” lub wyczyść jego mapowanie."
-  ],
   "bb2db27d3ed868e3": "Mapuj na inny model.",
   "71d97f138542bbf4": [["field"], " jest wymagane na ", ["target"], "."],
   "e54f751c41b4342b": "Używaj liczb nieujemnych dla cen.",
@@ -29274,24 +29223,9 @@
   "f86e7e678621647e": "Nie udało się dodać komputera",
   "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
+  "84095872bc9209aa": "Dodać maszynę do Anduril Connect?",
+  "57c0bf1421c14920": "Sprawdź",
   "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "37c2f3f55961ca1e": [
-    "Zgłoszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e68641b96cc3941d": [
     "Widziane z ",
     {
@@ -30276,5 +30210,229 @@
   ],
   "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
   "ddadb39f4b251309": [["count"], "+ plików"],
-  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "cbf47c59b0ae22c4": "Zalogowano",
+  "a41f942a5d5544d7": "Wymagają logowania",
+  "c7b3ae5f93e6f973": "Inne serwery",
+  "e68dd637d9cfef4e": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
+  "ebdbdde697bb064d": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
+  "8fe865d8891b046f": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby korzystać tu z logowań.",
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Dostawca odzyskany (", ["progress"], " ponowne próby)"],
+        "many": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"],
+        "one": ["Dostawca odzyskany (", ["progress"], " ponowna próba)"],
+        "other": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
+        "many": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
+        "one": ["Osiągnięto limit użycia po ", ["progress"], " ponownej próbie"],
+        "other": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
+        "many": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
+        "one": ["Błąd dostawcy po ", ["progress"], " ponownej próbie"],
+        "other": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"]
+      }
+    ]
+  ],
+  "b2df1f5aabfaddb7": "Dodaj do wiadomości",
+  "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
+  "cabc718fa1a5c436": "Wartość",
+  "34aabf4a37fed1e5": "Dodaj sekret",
+  "6b9a9acebe42c1e4": "Załącz",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
+  "faa1b39d65f7cb62": "Sekret…",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
+  "0d195977ad07402c": "Prośby o dołączenie do Anduril Connect",
+  "80a5a5cada75eaa6": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
+  "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie",
+  "49a7a4ee4cebf518": "Mapowania modeli nie mogą tworzyć cyklu.",
+  "479fd7841e2bcf7c": [["field"], " jest wymagane."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mapuje ten model. Najpierw usuń go z „Zastosuj do” lub wyczyść jego mapowanie."
+        ],
+        "few": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ],
+        "many": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ],
+        "other": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ]
+      }
+    ]
+  ],
+  "8d152cc8a5489b5d": "Wartość",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
+  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
+  "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
+  "01a419e11bbdf6df": "Dodaj maszynę",
+  "db97f5806fa2df30": "Zgłoszona nazwa",
+  "37c2f3f55961ca1e": [
+    "Zgłoszone: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ]
 }

@@ -32,7 +32,7 @@ import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { type ReactNode, type Ref, useContext, useRef, useState } from "react";
 
-import { BuildDecision } from "../decisions/BuildDecision";
+import { BuildDecision, type FillCorrection } from "../decisions/BuildDecision";
 import {
   DecisionRecordDrawer,
   type DecisionRecordDrawerProps,
@@ -67,7 +67,7 @@ interface CandidateReviewProps {
   /** The request in the person's own words. */
   request?: string | null | undefined;
   drawer: DecisionRecordDrawerProps;
-  fillCorrection: Ref<(note: string, ticket?: string) => void>;
+  fillCorrection: Ref<FillCorrection>;
   visibleDecisions?: DecisionRecordDrawerProps["decisions"];
   /** Checks waived for this build, once it is accepted. */
   waived: number;
@@ -654,6 +654,14 @@ export function CandidateReview({
   const otherDecisions = visibleDecisions.filter(
     (d) => isPending(d) && d !== main && d !== releaseGate,
   );
+  // One approval needs no name. With several steps, the same two buttons come back for the next one.
+  const severalSteps =
+    !!main &&
+    (main !== releaseGate ||
+      runGates.some((d) => d.stepId !== main.stepId) ||
+      otherDecisions.some(
+        (d) => d.headRevision === candidate.headSha && d.build === candidate.buildId,
+      ));
   const approvers =
     releaseGate && !roster.error
       ? (roster.data?.members ?? []).flatMap((member) => {
@@ -1510,7 +1518,9 @@ export function CandidateReview({
         <BuildDecision
           rules={drawer}
           decision={main ?? approval ?? answered}
+          title={severalSteps ? main.title : null}
           fillCorrection={fillCorrection}
+          goToDecision={(id) => focusDecision.current?.(id)}
           confirmations={confirmations}
           reason={reason}
           next={next || null}

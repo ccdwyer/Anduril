@@ -151,21 +151,18 @@ export const make = Effect.gen(function* () {
   const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
   const ingestKey = Option.getOrElse(telemetryConfig.ingestKey, () => "").trim();
   const ingestHost = Option.getOrElse(telemetryConfig.ingestHost, () => "").trim();
-  // Off unless explicitly switched on with both an ingest host and key configured. While the
-  // desktop shell is still being read, its login shell may supply the switch later.
+  // Off unless explicitly switched on with both an ingest host and key configured.
+  const ingestConfigured = ingestKey !== "" && ingestHost !== "";
   const enabledByDefault = false;
-  const enabledAtStartup =
-    ingestKey !== "" &&
-    ingestHost !== "" &&
-    Option.getOrElse(telemetryConfig.enabled, () => awaitingShellConsent);
+  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
-  // A cached PATH does not establish consent from the current login shell.
+  // The desktop's startup preference can come from the previous login shell's cache.
   const telemetryEnabled = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
+    if (!ingestConfigured || !policyAllows || isDoNotTrackSet(hostEnvironment))
       return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
+    if (!awaitingShellConsent) return Effect.succeed(enabledAtStartup);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;

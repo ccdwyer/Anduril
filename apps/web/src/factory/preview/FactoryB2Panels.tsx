@@ -51,6 +51,7 @@ import {
   type DecisionRecordDrawerProps,
   recordedReason,
 } from "../decisions/DecisionRecordDrawer";
+import type { FillCorrection } from "../decisions/BuildDecision";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { memberDisplayName } from "../org/memberName";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
@@ -121,12 +122,6 @@ export interface FactoryB2PanelsProps {
   ) => ReactNode;
 }
 
-/**
- * Composite Milestone B2 PM UI container dropped directly into Wave 2's `FactoryB2Slot.tsx`.
- * Connects `PreviewCardList`, `VerdictSummaryTable`, `VerificationArtifactViewer`,
- * `AmbientSnapshotsStrip`, and `DecisionRecordDrawer` to the Wave 0 WS RPCs and pre-populates
- * the existing `FactoryComposerSlot` draft when the PM clicks "Request revision".
- */
 /** A ticket reads "[web] words: checks". A check is titled with the person's own words. */
 const requested = (
   ticket: string | null | undefined,
@@ -136,6 +131,12 @@ const requested = (
   return checks?.find(({ title }) => title.trim() && text?.startsWith(`${title}: `))?.title ?? text;
 };
 
+/**
+ * Composite Milestone B2 PM UI container dropped directly into Wave 2's `FactoryB2Slot.tsx`.
+ * Connects `PreviewCardList`, `VerdictSummaryTable`, `VerificationArtifactViewer`,
+ * `AmbientSnapshotsStrip`, and `DecisionRecordDrawer` to the Wave 0 WS RPCs and pre-populates
+ * the existing `FactoryComposerSlot` draft when the PM clicks "Request revision".
+ */
 export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -154,7 +155,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
   const waiverRequests = useRef(new Map<string, CommandId>());
-  const fillCorrection = useRef<((note: string, ticket?: string) => void) | null>(null);
+  const fillCorrection = useRef<FillCorrection | null>(null);
   const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
   const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -1041,7 +1042,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         )
       : undefined;
   const askForFix = target
-    ? (note: string, ticket?: string) => fillCorrection.current?.(note, ticket)
+    ? (note: string, ticket?: string) => fillCorrection.current?.(target.decisionId, note, ticket)
     : undefined;
 
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.

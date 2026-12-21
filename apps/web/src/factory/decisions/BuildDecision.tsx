@@ -1,5 +1,5 @@
 import { needsDecisionNote, reviewDecisionText, reviewTicket } from "@t3tools/shared/factoryInbox";
-import type { DecisionRecordView } from "@t3tools/contracts";
+import type { DecisionRecordView, SteeringDecisionId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   type ReactNode,
@@ -21,11 +21,18 @@ import {
   useDecisionActions,
 } from "./DecisionRecordDrawer";
 
+/** Starts a note for one decision; a note never lands on another. */
+export type FillCorrection = (id: SteeringDecisionId, note: string, ticket?: string) => void;
+
 interface BuildDecisionProps {
   readonly rules: Pick<DecisionRecordDrawerProps, "approvalNote" | "canDecide" | "onDecide">;
   /** The open decision about this build, or its approval once given. */
   readonly decision: DecisionRecordView | undefined;
-  readonly fillCorrection: Ref<(note: string, ticket?: string) => void>;
+  /** Which step this is, when the build has more than one. */
+  readonly title: string | null;
+  readonly fillCorrection: Ref<FillCorrection>;
+  /** Leads to a decision that isn't the one shown here. */
+  readonly goToDecision: (id: SteeringDecisionId) => void;
   /** What a person confirms before approving. */
   readonly confirmations: ReactNode;
   /** Why the build can't be approved yet. */
@@ -65,7 +72,8 @@ export function BuildDecision(props: BuildDecisionProps) {
     if (note.current) note.current.focus();
     else focusNote.current = true;
   };
-  useImperativeHandle(props.fillCorrection, () => (value, ticket) => {
+  useImperativeHandle(props.fillCorrection, () => (id, value, ticket) => {
+    if (id !== decision?.decisionId) return props.goToDecision(id);
     setRationaleById((prev) => ({ ...prev, [key]: value.slice(0, 1000) }));
     setTicketById((prev) => ({ ...prev, [key]: ticket }));
     openBox("send");
@@ -103,6 +111,7 @@ export function BuildDecision(props: BuildDecisionProps) {
       )}
       {decision && (canApprove || canReject) && (
         <>
+          {props.title && <p className="font-medium">{props.title}</p>}
           {canApprove && props.rules.approvalNote?.(decision)}
           <div className="flex flex-wrap items-center gap-2">
             {canApprove && (

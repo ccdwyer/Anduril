@@ -14,7 +14,7 @@ import { type ComponentProps, createRef } from "react";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { BuildDecision } from "./BuildDecision";
+import { BuildDecision, type FillCorrection } from "./BuildDecision";
 import {
   DecisionDraftProvider,
   DecisionRecordDrawer,
@@ -340,7 +340,9 @@ describe("BuildDecision", () => {
     <BuildDecision
       decision={decision}
       rules={{ onDecide }}
+      title={null}
       fillCorrection={null}
+      goToDecision={vi.fn()}
       confirmations={null}
       reason={null}
       next={null}
@@ -374,17 +376,17 @@ describe("BuildDecision", () => {
   });
 
   it("clears the previous ticket when a general note replaces a linked fix", async () => {
-    const fill = createRef<(note: string, ticket?: string) => void>();
+    const fill = createRef<FillCorrection>();
     const decision = { ...openDecision, sendBack };
     const onDecide = vi.fn();
     await using screen = await render(place(decision, onDecide, { fillCorrection: fill }));
-    fill.current?.("Shorter list", "b");
+    fill.current?.(decision.decisionId, "Shorter list", "b");
     const fix = screen.getByRole("button", { name: "Send back with a note" });
     const list = screen.getByRole("radio", { name: "List" });
     await expect.element(list).toBeChecked();
     await expect.element(fix).toBeEnabled();
     await expect.element(screen.getByTestId("decision-rationale-input-dec:2")).toHaveFocus();
-    fill.current?.("More space");
+    fill.current?.(decision.decisionId, "More space");
     await expect.element(list).not.toBeChecked();
     await expect.element(fix).toBeDisabled();
     await screen.rerender(
@@ -399,6 +401,20 @@ describe("BuildDecision", () => {
     expect(onDecide).toHaveBeenCalledWith(
       expect.objectContaining({ correction: { candidateId: "build", ticketId: "a" } }),
     );
+  });
+
+  it("leads to the decision a note is meant for instead of writing it on another", async () => {
+    const fill = createRef<FillCorrection>();
+    const goToDecision = vi.fn();
+    const other = SteeringDecisionId.make("dec:other");
+    await using screen = await render(
+      place({ ...openDecision, sendBack }, vi.fn(), { fillCorrection: fill, goToDecision }),
+    );
+    fill.current?.(other, "Shorter list", "b");
+    expect(goToDecision).toHaveBeenCalledExactlyOnceWith(other);
+    await userEvent.click(screen.getByRole("button", { name: "Send back", exact: true }));
+    await expect.element(screen.getByTestId("decision-rationale-input-dec:2")).toHaveValue("");
+    await expect.element(screen.getByRole("radio", { name: "List" })).not.toBeChecked();
   });
 
   it("offers two buttons, and explains Stop here beside it once sending back is chosen", async () => {

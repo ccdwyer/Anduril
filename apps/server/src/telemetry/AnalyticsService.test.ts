@@ -164,9 +164,12 @@ const sendFor = (
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
-  it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
+  it.effect.each([true, false])("refreshes the cached desktop telemetry setting %s", (cached) =>
     Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const env: NodeJS.ProcessEnv = {
+        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        T3CODE_TELEMETRY_ENABLED: String(cached),
+      };
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
@@ -178,15 +181,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
+          delete env.T3CODE_TELEMETRY_ENABLED;
+          yield* analytics.record("test.preference-unset");
+          yield* analytics.flush;
           env.T3CODE_TELEMETRY_ENABLED = "true";
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
+        undefined,
+        {
+          T3CODE_TELEMETRY_ENABLED: cached,
+          T3CODE_TELEMETRY_HOST: "http://localhost",
+          T3CODE_TELEMETRY_KEY: "phc_test_key",
+        },
       ).pipe(Effect.provideService(HostProcess.Environment, env));
       assert.deepEqual(
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+    }),
+  );
+
+  it.effect.each([
+    ["host", { T3CODE_TELEMETRY_KEY: "phc_test_key" }],
+    ["key", { T3CODE_TELEMETRY_HOST: "http://localhost" }],
+    ["host and key", {}],
+  ] as const)("sends nothing from the desktop without an ingest %s", ([, ingest]) =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        T3CODE_TELEMETRY_ENABLED: "true",
+      };
+      const batches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+          assert.isFalse(yield* analytics.record("test.not-configured"));
+          yield* analytics.flush;
+        }),
+        undefined,
+        { T3CODE_TELEMETRY_ENABLED: true, ...ingest },
+      ).pipe(Effect.provideService(HostProcess.Environment, env));
+      assert.deepEqual(batches, []);
     }),
   );
 

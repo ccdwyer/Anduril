@@ -1257,6 +1257,112 @@ it.effect(
     ),
 );
 
+// A schedule's next fresh run passes the holds that a provider failure or an older message leaves
+// on the queue. It must still meet Factory's own.
+it.effect.each(
+  (["a provider failure", "a held queue and a restart"] as const).flatMap((path) =>
+    (
+      [
+        ["open", "starting", undefined],
+        ["frozen", "queued", "frozen"],
+        ["builds off", "queued", "builds_off"],
+        ["builds off where nobody owns the project", "starting", undefined],
+      ] as const
+    ).map((state) => [path, ...state] as const),
+  ),
+)("after %s, with Factory %s, leaves a schedule's next run %s", ([path, factory, status, reason]) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("nightly-chat");
+    const runs = Effect.map(store.getThreadRecords(threadId, ["runs"]), ({ runs }) => runs);
+    const runOf = (key: string) =>
+      Effect.map(runs, (all) => all.find((run) => run.userMessageId.endsWith(`:${key}`))!);
+    const typed = { createdBy: "user", creationSource: "web" } as const;
+    const occurrence = (key: string): MessageDispatch => ({
+      ...message(threadId, key, typed),
+      dispatchMode: { type: "queue_after_active" },
+      scheduledTaskId: ScheduledTaskId.make("nightly"),
+      freshContext: true,
+    });
+    yield* openBuild;
+    yield* openChat({ id: threadId });
+    yield* orchestrator.dispatch(occurrence("first"));
+    const first = yield* runOf("first");
+    if (path === "a held queue and a restart") {
+      yield* orchestrator.dispatch({
+        ...message(threadId, "typed", typed),
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* sink.write({
+        events: [runEvent("held", "run.updated", { ...(yield* runOf("typed")), queueHeld: true })],
+      });
+    }
+    yield* orchestrator.dispatch(occurrence("next"));
+    assert.isUndefined((yield* runOf("next")).queueHeld);
+
+    if (factory === "frozen") yield* setDrain("freeze");
+    if (factory.startsWith("builds off"))
+      yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = 'project:project'`;
+    if (factory === "builds off")
+      yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+        VALUES ('project', 'person', 'owner', 1)`;
+
+    const now = yield* DateTime.now;
+    if (path === "a provider failure") {
+      yield* sink.write({
+        events: [
+          turnItemUpdatedEvent("failure", {
+            id: TurnItemId.make("failure"),
+            threadId,
+            runId: first.id,
+            nodeId: first.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 99,
+            type: "error",
+            status: "failed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "provider_error",
+              message: "Overloaded",
+              code: null,
+              retryable: null,
+            },
+          }),
+          runEvent("ended", "run.updated", { ...first, status: "failed", completedAt: now }),
+        ],
+      });
+      // Looks at the queue as the end of the failed run does.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("look"),
+        threadId,
+        host: "github.com",
+        repository: "t3tools/t3code",
+        number: 9,
+        watching: false,
+      });
+    } else {
+      yield* sink.write({
+        events: [
+          runEvent("ended", "run.updated", { ...first, status: "completed", completedAt: now }),
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+    }
+    const next = yield* runOf("next");
+    assert.deepEqual([next.status, next.queueHeldReason], [status, reason]);
+  }).pipe(Effect.provide(bothGates)),
+);
+
 it.effect(
   "asks again for a message that waited, whoever sent it: every hold but a drain pauses it",
   () =>
