@@ -669,7 +669,7 @@ export const answerText = (gt: Translate) =>
   gt({ context: "verb, opens the builder's question to answer it" })`Answer`;
 
 /**
- * What the wait costs: the build's own time limit keeps running while the question is open.
+ * Working time stops while the question is open, but the wait for an answer has its own limit.
  * Null for people who may not answer; they get no Answer button either.
  */
 export function answerDeadlineText(
