@@ -643,7 +643,7 @@ it("runs a waiting check again once per offer and shows each answer without a re
   const row = screen.getByTestId("needs-you-paused");
   await expect.element(row.getByText("Check couldn’t run", { exact: true })).toBeVisible();
   await expect
-    .element(row.getByText(/could not run on Studio, so your code.*“pnpm”/))
+    .element(row.getByText(/could not run on Studio, so it has not checked your code.*“pnpm”/))
     .toBeVisible();
   await expect.element(row.getByText(/There is nothing to approve yet\./)).toBeVisible();
   const button = row.getByRole("button", { name: "Run the check again" });

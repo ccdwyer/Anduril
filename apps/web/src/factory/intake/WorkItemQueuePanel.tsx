@@ -211,7 +211,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
     case "waiting":
       return (
         <>
-          {gt`Waiting at gate`} ·{" "}
+          {gt`Waiting for approval`} ·{" "}
           {gt`No decision is listed for you. Ask a project owner to check who can review this run.`}
         </>
       );

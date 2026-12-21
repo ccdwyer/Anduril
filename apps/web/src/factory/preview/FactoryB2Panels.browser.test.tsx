@@ -984,7 +984,13 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       ],
     };
     fixture.decisions = initialDecisions;
-    const panel = (request = requestId, project = projectId, run = runId, reviewOpen = true) => (
+    const panel = (
+      request = requestId,
+      project = projectId,
+      run = runId,
+      reviewOpen = true,
+      waitsForCheck = false,
+    ) => (
       <FactoryB2Panels
         environmentId={EnvironmentId.make("env")}
         requestId={request}
@@ -993,6 +999,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         activeThreadId={ThreadId.make(request)}
         composerConnection={null}
         reviewOpen={reviewOpen}
+        waitsForCheck={waitsForCheck}
       />
     );
     const report = (accepted: boolean, buildId: string) => {
@@ -1816,6 +1823,14 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const review = screen.getByTestId("candidate-review");
     expect(review.element().textContent).toContain("Verified");
     expect(acceptance.element().textContent).toContain("Run accepted");
+    // The build's own proof is not the result of a workflow check that still has to run.
+    await screen.rerender(panel(undefined, undefined, undefined, true, true));
+    for (const place of [review.getByRole("status").first(), acceptance]) {
+      const text = place.element().textContent;
+      expect(text).toContain("The build’s own checks passed. A later check has not run yet.");
+      expect(text).not.toMatch(/Verified|Run accepted/);
+    }
+    await screen.rerender(panel());
     const publish = screen.getByRole("button", { name: "Publish preview" });
     await expect.element(publish).toBeVisible();
     for (const artifacts of [
