@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { compareWebChecks } from "../../verification/CompareWebChecks.ts";
 import { retainBuild } from "../../preview/BuildFiles.ts";
@@ -74,6 +75,7 @@ import {
   validateVerifierCandidateInput,
   type ProductionVerifierRunOutput,
 } from "./VerifierRunnerFactory.ts";
+import { readCommittedWebsite } from "./PlainSite.ts";
 import { WEB_VERIFIER_MANIFEST, WEB_VERIFIER_PLUGIN_NAME } from "./web/manifest.ts";
 import { makeFakeWebAccountProvider } from "./web/WebAccountProvider.ts";
 import { makeFakeWebBrowserDriver, MINIMAL_PNG_BYTES } from "./web/WebBrowserDriver.ts";
@@ -1540,26 +1542,44 @@ it.effect("a preset build at a revision is blocked when it cannot be judged", ()
 it.effect("opens a website without a build step from its committed files only", () =>
   withBuildFixture(({ root }) =>
     Effect.gen(function* () {
-      const git = (args: ReadonlyArray<string>, input?: string) =>
+      const git = (args: ReadonlyArray<string>, input?: Uint8Array) =>
         NodeChildProcess.execFileSync("git", [...args], {
           cwd: root,
           encoding: "utf8",
           ...(input === undefined ? {} : { input }),
         }).trim();
       const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
-      type Entry = string | { readonly link: string };
+      type Entry = string | Uint8Array | { readonly link: string } | { readonly module: string };
+      const blobs = new Map<string | Uint8Array, string>();
+      const hash = (body: string | Uint8Array) => {
+        const blob =
+          blobs.get(body) ??
+          String(
+            NodeChildProcess.execFileSync("git", ["hash-object", "-w", "--stdin"], {
+              cwd: root,
+              input: body,
+            }),
+          ).trim();
+        blobs.set(body, blob);
+        return blob;
+      };
       // Written straight to Git: this disk may not hold two names that differ only in case.
-      const commit = (files: Readonly<Record<string, Entry>>) => {
+      const commit = (files: Readonly<Record<string, Entry>>, names: BufferEncoding = "utf8") => {
         git(["read-tree", "--empty"]);
         git(
           ["-c", "core.ignorecase=false", "update-index", "--index-info"],
-          Object.entries(files)
-            .map(([name, body]) => {
-              const link = typeof body !== "string";
-              const blob = git(["hash-object", "-w", "--stdin"], link ? body.link : body);
-              return `${link ? "120000" : "100644"} ${blob}\t${name}\n`;
-            })
-            .join(""),
+          Buffer.from(
+            Object.entries(files)
+              .map(([name, body]) => {
+                if (typeof body === "string" || body instanceof Uint8Array)
+                  return `100644 ${hash(body)}\t${name}\n`;
+                return "link" in body
+                  ? `120000 ${hash(body.link)}\t${name}\n`
+                  : `160000 ${body.module}\t${name}\n`;
+              })
+              .join(""),
+            names,
+          ),
         );
         const revision = git([...identity, "commit-tree", "-m", "site", git(["write-tree"])]);
         git(["update-ref", "refs/heads/main", revision]);
@@ -1597,6 +1617,23 @@ it.effect("opens a website without a build step from its committed files only", 
       launch.mockRestore();
       assert.deepStrictEqual(good, { copied: site, detail: undefined });
 
+      // A checkout rewrites these two. The part in two pieces is more than one copy step holds.
+      const kept = {
+        "index.html": "<p>one</p>\n<p>$Id$</p>\n",
+        "film/a.mp4": "a".repeat(9 * 1024 * 1024),
+        "film/b.mp4": "b".repeat(9 * 1024 * 1024),
+        "leer zeichen/\u00fcber uns.html": "",
+      };
+      const attributes = "*.html text eol=crlf ident\n";
+      const exact = yield* open({ ...kept, ".gitattributes": attributes });
+      assert.isUndefined(exact.detail);
+      assert.isTrue(NodeUtil.isDeepStrictEqual(exact.copied, kept));
+
+      const many = (count: number) =>
+        Object.fromEntries(Array.from({ length: count }, (_, i) => [`p/${i}.txt`, "same"]));
+      const most = yield* open({ "index.html": "start", ...many(4095) });
+      assert.deepStrictEqual([most.detail, Object.keys(most.copied).length], [undefined, 4096]);
+
       const refused: ReadonlyArray<readonly [Readonly<Record<string, Entry>>, string]> = [
         [{ "outside.html": { link: "/etc/hosts" } }, '"outside.html" is a link'],
         [{ assets: { link: "/etc" } }, '"assets" is a link'],
@@ -1610,6 +1647,17 @@ it.effect("opens a website without a build step from its committed files only", 
         [{ "contact.PHP": "" }, '"contact.PHP" needs a program on the web server'],
         [{ "src/app.tsx": "" }, '"src/app.tsx" has to be built first'],
         [{ ".anduril-site/index.html": "" }, "unused output directory"],
+        [{ library: { module: "1".repeat(40) } }, '"library" is a link or a submodule'],
+        [{ "Package.json": "{}" }, '"Package.json" has to be named "package.json"'],
+        [{ "BUILD.mjs": "" }, '"BUILD.mjs" has to be named "build.mjs"'],
+        [{ "a\\..\\b.html": "" }, "has a backslash or characters"],
+        [many(4096), "more than 4,096 files or 128 MB"],
+        [
+          Object.fromEntries(
+            Array.from({ length: 15 }, (_, i) => [`${i}.mp4`, kept["film/a.mp4"]]),
+          ),
+          "more than 4,096 files or 128 MB",
+        ],
       ];
       for (const [files, expected] of refused) {
         const { copied, detail } = yield* open({ ...site, ...files });
@@ -1621,6 +1669,21 @@ it.effect("opens a website without a build step from its committed files only", 
         'start page is in "public"',
       );
       assert.include((yield* open({ "readme.txt": "" })).detail, "no index.html");
+      assert.include(
+        (yield* open({ "Index.html": "" })).detail,
+        '"Index.html" has to be named "index.html"',
+      );
+      // Setup says these before a checkout, which not every disk can hold.
+      const setup = (files: Readonly<Record<string, Entry>>, names?: BufferEncoding) =>
+        Effect.promise(() => readCommittedWebsite(root, commit({ ...site, ...files }, names)));
+      assert.deepStrictEqual(yield* setup({ ".Anduril-Site/a.html": "" }), {
+        reason: "reserved",
+        file: ".Anduril-Site",
+      });
+      assert.deepStrictEqual(yield* setup({ "caf\u00e9.html": "" }, "latin1"), {
+        reason: "name",
+        file: "caf\ufffd.html",
+      });
     }),
   ),
 );

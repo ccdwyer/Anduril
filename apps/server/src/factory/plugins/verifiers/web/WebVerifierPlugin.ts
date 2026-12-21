@@ -218,6 +218,24 @@ export const MIME_TYPES: Readonly<Record<string, string>> = {
   ".txt": "text/plain; charset=utf-8",
   ".wasm": "application/wasm",
   ".map": "application/json; charset=utf-8",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".apng": "image/apng",
+  ".bmp": "image/bmp",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".ogv": "video/ogg",
+  ".vtt": "text/vtt; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".xml": "application/xml",
+  ".webmanifest": "application/manifest+json",
 };
 
 export interface CandidateBuildFileEntry {
@@ -387,8 +405,11 @@ export const serveCandidateBuildDir: (
                 }
                 const rawUrl = req.url ?? "/";
                 let pathname: string;
+                let search: string;
                 try {
-                  pathname = decodeURIComponent(new URL(rawUrl, "http://127.0.0.1").pathname);
+                  const requested = new URL(rawUrl, "http://127.0.0.1");
+                  pathname = decodeURIComponent(requested.pathname);
+                  search = requested.search;
                 } catch {
                   res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
                   res.end("Bad Request");
@@ -457,6 +478,17 @@ export const serveCandidateBuildDir: (
                 const bytes = await NodeFSP.readFile(realTarget);
                 if (isActive && !(await isActive())) {
                   res.writeHead(410, { "Cache-Control": "no-store" });
+                  res.end();
+                  return;
+                }
+                if (targetFile !== candidatePath && !pathname.endsWith("/")) {
+                  // A page in a folder finds its files only below the folder's own address. Built
+                  // from the cleaned path, so it cannot start with "//" and leave this site.
+                  const folder = normalizedRel.split("/").map(encodeURIComponent).join("/");
+                  res.writeHead(302, {
+                    Location: `/${folder}/${search}`,
+                    "Cache-Control": "no-store",
+                  });
                   res.end();
                   return;
                 }

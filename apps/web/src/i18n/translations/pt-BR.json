@@ -15123,14 +15123,15 @@
   "88a0d387df50785a": "Solicitante",
   "109fc2227fc475ab": "Não informado",
   "fdaf1d1de0dbf627": "Crítica",
+  "0de9cd4a90228c7e": "Sem etapa de compilação. O Factory abre o index.html como está. A página também pode ler os outros arquivos web do projeto, como arquivos JSON, de texto e PDF.",
   "55472f2558f17c5d": ["Pelo menos ", ["amount"]],
-  "c675d7a475ce62ad": "Sem etapa de compilação. O Factory abre o index.html como está.",
   "f1ee948886477fc5": ["1 arquivo fica de fora porque não é um arquivo web: ", ["names"]],
   "fbd3908ef57ea458": [
     ["count"],
     " arquivos ficam de fora porque não são arquivos web: ",
     ["names"]
   ],
+  "cf0a6440759ecd7a": "A verificação do navegador não consegue mais abrir este projeto sem uma etapa de compilação.",
   "182f18ad3199fecd": "Carregando verificações do projeto…",
   "520c4f656152a42b": "Não foi possível carregar as verificações do projeto.",
   "23de93225f356396": "Adicione um script test, check, lint, build ou typecheck ao package.json. Faça commit dele e do package-lock.json na branch base e atualize a página.",
@@ -26126,7 +26127,6 @@
   "95512f188a6c4ff7": "Peça a um proprietário do projeto para escolher um comando do projeto.",
   "68ef4e14e85d00a4": "Antes de publicar, configure a verificação do app nas configurações do projeto.",
   "87b4ca3b9b599723": "Peça à administração do servidor para ativar a verificação no navegador e reiniciar o servidor.",
-  "fb849cf5c8436aa9": "Adicione um script de compilação ao package.json ou um arquivo build.mjs na raiz do projeto e atualize a página.",
   "db86cb917eb7d6b4": "Um proprietário do projeto precisa ativar a verificação no navegador na configuração do projeto.",
   "c43d8d65b94d558a": "Revise as configurações atualizadas da verificação no navegador na configuração do projeto antes de aprová-las.",
   "f27a077d1d0fe209": "Repare a predefinição da Web na configuração do projeto. Confira o comando de compilação e a URL de prévia.",
@@ -26135,6 +26135,24 @@
   "bdc1c7c8e6934481": "Pasta para prévias do app",
   "7bdc34fe15c09a83": "Endereço web da prévia",
   "c1e5ed099ca7ca22": "Máquina para executar builds",
+  "9415cb9835f29cd5": "Seu projeto tem um script de compilação, então os arquivos não podem ser abertos como estão. Atualize a página e escolha o comando de compilação.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " precisa se chamar ",
+    ["expected"],
+    ", em letras minúsculas. Renomeie o arquivo, faça commit e atualize a página."
+  ],
+  "a847ef4c10bdf9eb": [
+    "O Factory usa o nome ",
+    ["file"],
+    " para a própria cópia do site. Renomeie esse arquivo ou pasta, faça commit e atualize a página."
+  ],
+  "76e069e545b47633": [
+    "O nome ",
+    ["file"],
+    " tem uma barra invertida ou caracteres que não podem ser lidos como texto. Renomeie, faça commit e atualize a página."
+  ],
+  "38b888b306330b78": "O Git não conseguiu listar os arquivos deste projeto no commit, então o Factory ainda não sabe como abri-lo. Confira se “git status” funciona na pasta do projeto e atualize a página.",
   "f3cfb2c50f279ba1": "Seu projeto tem um package.json sem script de compilação. Adicione um script “build” ou remova o arquivo se a página funcionar sem ele. Faça commit da alteração e atualize a página.",
   "ecaa9d1c3df0a162": [
     ["file"],

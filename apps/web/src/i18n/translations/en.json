@@ -14802,10 +14802,11 @@
   "88a0d387df50785a": "Requester",
   "109fc2227fc475ab": "Unreported",
   "fdaf1d1de0dbf627": "Critical",
+  "0de9cd4a90228c7e": "No build step. Factory opens index.html as it is. The page can also read the project’s other web files, such as JSON, text and PDF files.",
   "55472f2558f17c5d": ["At least ", ["amount"]],
-  "c675d7a475ce62ad": "No build step. Factory opens index.html as it is.",
   "f1ee948886477fc5": ["1 file is left out because it isn’t a web file: ", ["names"]],
   "fbd3908ef57ea458": [["count"], " files are left out because they aren’t web files: ", ["names"]],
+  "cf0a6440759ecd7a": "The browser check can no longer open this project without a build step.",
   "182f18ad3199fecd": "Loading project checks…",
   "520c4f656152a42b": "Couldn’t load project checks.",
   "23de93225f356396": "Add a test, check, lint, build or typecheck script to package.json. Commit it and package-lock.json on the base branch, then refresh.",
@@ -25704,7 +25705,6 @@
   "95512f188a6c4ff7": "Ask a project owner to choose a project command.",
   "68ef4e14e85d00a4": "Set up the phone check in project setup before publishing.",
   "87b4ca3b9b599723": "Ask the server administrator to turn on the browser check and restart the server.",
-  "fb849cf5c8436aa9": "Add a build script to package.json or a build.mjs file at the project root, then refresh.",
   "db86cb917eb7d6b4": "A project owner must turn on the browser check in project setup.",
   "c43d8d65b94d558a": "Review the updated browser check settings in project setup before approving them.",
   "f27a077d1d0fe209": "Repair the web preset in project setup. Check the build command and preview URL.",
@@ -25713,6 +25713,24 @@
   "bdc1c7c8e6934481": "Folder for app previews",
   "7bdc34fe15c09a83": "Preview web address",
   "c1e5ed099ca7ca22": "Machine to run builds",
+  "9415cb9835f29cd5": "Your project has a build script, so its files can’t be opened as they are. Refresh, then choose the build command.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " has to be named ",
+    ["expected"],
+    ", in small letters. Rename it and commit it, then refresh."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory uses the name ",
+    ["file"],
+    " for its own copy of the website. Rename that file or folder and commit it, then refresh."
+  ],
+  "76e069e545b47633": [
+    "The name ",
+    ["file"],
+    " has a backslash or characters that can’t be read as text. Rename it and commit it, then refresh."
+  ],
+  "38b888b306330b78": "Git couldn’t list the committed files of this project, so Factory doesn’t know yet how to open it. Check that “git status” works in the project folder, then refresh.",
   "f3cfb2c50f279ba1": "Your project has a package.json without a build script. Add a “build” script to it, or remove the file if the page works without it. Commit the change, then refresh.",
   "ecaa9d1c3df0a162": [
     ["file"],

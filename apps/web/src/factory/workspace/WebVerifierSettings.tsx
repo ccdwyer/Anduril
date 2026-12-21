@@ -12,7 +12,7 @@ import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { VerifierSecretsStatus } from "./VerifierSecretsStatus";
-import { recipeLabel } from "./PlainWebsite";
+import { PlainWebsiteProblem, recipeLabel } from "./PlainWebsite";
 import { webRecipes } from "./WebVerifierRepair";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
@@ -144,8 +144,7 @@ function WebSettingsEditor({
     setStatus("failed");
     reload(false);
   };
-  const recipes = webRecipes(setup, savedCommand);
-  const savedRecipe = recipes.find((recipe) => recipe === savedCommand);
+  const savedRecipe = webRecipes.find((recipe) => recipe === savedCommand);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <span>
@@ -168,6 +167,7 @@ function WebSettingsEditor({
               </Button>
             </>
           )}
+          {savedCommand === PLAIN_SITE && <PlainWebsiteProblem refusal={setup.plainSiteRefusal} />}
           {buildScript && (
             <>
               <span className="basis-full">
@@ -206,7 +206,7 @@ function WebSettingsEditor({
               {!savedRecipe && savedCommand && (
                 <option value={savedCommand}>{gt`Custom build command`}</option>
               )}
-              {recipes.map((recipe) => (
+              {webRecipes.map((recipe) => (
                 <option key={recipe} value={recipe}>
                   {recipeLabel(recipe, gt)}
                 </option>

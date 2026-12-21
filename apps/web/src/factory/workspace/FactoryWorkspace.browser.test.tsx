@@ -3167,6 +3167,39 @@ it("moves a website without a build step to the build script it got later", asyn
   });
 });
 
+it("says why a website it opened as it is no longer works that way", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.savedCommand = "static";
+  state.command = "";
+  state.refusal = { reason: "case", file: "Index.html" };
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  await vi.waitFor(() =>
+    expect(row?.textContent).toContain(
+      "The browser check can no longer open this project without a build step. " +
+        "Index.html has to be named index.html, in small letters.",
+    ),
+  );
+  // Nobody knows yet whether it still works.
+  state.refusal = { reason: "unread" };
+  await act(state.change);
+  expect(row?.textContent).toContain("Git couldn’t list the committed files");
+  expect(row?.textContent).not.toContain("can no longer open");
+});
+
+it("goes back from a build script to a website without a build step", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.savedCommand = "npm run build";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  await userEvent.click(screen.getByRole("button", { name: "Change browser check settings" }));
+  await userEvent.selectOptions(row!.querySelector("select")!, "No build step");
+  await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(state.save.mock.calls[0]?.[2]).toMatchObject({ config: { buildCommand: "static" } });
+});
+
 it("sends a PM to the right person for repository and worktree setup", async () => {
   setup("pm");
   await using screen = await render(setupBoard(), { router: "/#factory-repository" });

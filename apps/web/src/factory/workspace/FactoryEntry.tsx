@@ -46,7 +46,12 @@ import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
 import { memberDisplayName, memberName, memberNameWithId } from "../org/memberName";
 import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
-import { noWebBuildMessage, offeredWebRecipe, PlainWebsiteNote } from "./PlainWebsite";
+import {
+  noWebBuildMessage,
+  offeredWebRecipe,
+  PlainWebsiteNote,
+  PlainWebsiteProblem,
+} from "./PlainWebsite";
 import { RepositorySetup } from "./RepositorySetup";
 import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
 import { WebVerifierSettings } from "./WebVerifierSettings";
@@ -442,6 +447,7 @@ function WebVerifierSetup({
       return (
         <>
           {gt`Configured`} {gt`Only a project owner can change the browser check settings.`}
+          <PlainWebsiteProblem refusal={setup.plainSiteRefusal} />
         </>
       );
     const status = {

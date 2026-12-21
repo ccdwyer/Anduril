@@ -14961,10 +14961,11 @@
   "88a0d387df50785a": "Beställare",
   "109fc2227fc475ab": "Ej rapporterad",
   "fdaf1d1de0dbf627": "Kritisk",
+  "0de9cd4a90228c7e": "Inget byggsteg. Factory öppnar index.html som den är. Sidan kan också läsa projektets andra webbfiler, till exempel JSON-, text- och PDF-filer.",
   "55472f2558f17c5d": ["Minst ", ["amount"]],
-  "c675d7a475ce62ad": "Inget byggsteg. Factory öppnar index.html som den är.",
   "f1ee948886477fc5": ["1 fil utelämnas eftersom den inte är en webbfil: ", ["names"]],
   "fbd3908ef57ea458": [["count"], " filer utelämnas eftersom de inte är webbfiler: ", ["names"]],
+  "cf0a6440759ecd7a": "Webbläsarkontrollen kan inte längre öppna det här projektet utan byggsteg.",
   "182f18ad3199fecd": "Läser in projektkontroller…",
   "520c4f656152a42b": "Det gick inte att läsa in projektkontrollerna.",
   "23de93225f356396": "Lägg till ett skript för test, check, lint, build eller typecheck i package.json. Gör en commit av filen och package-lock.json i basgrenen och uppdatera sedan sidan.",
@@ -25876,7 +25877,6 @@
   "95512f188a6c4ff7": "Be en projektägare att välja ett projektkommando.",
   "68ef4e14e85d00a4": "Ställ in mobilkontrollen i projektinställningarna innan du publicerar.",
   "87b4ca3b9b599723": "Be serveradministratören att slå på webbläsarkontrollen och starta om servern.",
-  "fb849cf5c8436aa9": "Lägg till ett byggskript i package.json eller en build.mjs-fil i projektets rot och uppdatera sedan vyn.",
   "db86cb917eb7d6b4": "En projektägare måste slå på webbläsarkontrollen i projektinställningen.",
   "c43d8d65b94d558a": "Granska de uppdaterade inställningarna för webbläsarkontrollen i projektinställningen innan du godkänner dem.",
   "f27a077d1d0fe209": "Reparera webbförinställningen i projektinställningarna. Kontrollera byggkommandot och förhandsvisningens webbadress.",
@@ -25885,6 +25885,24 @@
   "bdc1c7c8e6934481": "Mapp för appförhandsvisningar",
   "7bdc34fe15c09a83": "Webbadress för förhandsvisning",
   "c1e5ed099ca7ca22": "Dator som kör byggen",
+  "9415cb9835f29cd5": "Projektet har ett byggskript, så filerna kan inte öppnas som de är. Uppdatera vyn och välj sedan byggkommandot.",
+  "5225948233ee6ce5": [
+    ["file"],
+    " måste heta ",
+    ["expected"],
+    ", med små bokstäver. Byt namn, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "a847ef4c10bdf9eb": [
+    "Factory använder namnet ",
+    ["file"],
+    " för sin egen kopia av webbplatsen. Byt namn på filen eller mappen, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "76e069e545b47633": [
+    "Namnet ",
+    ["file"],
+    " innehåller ett omvänt snedstreck eller tecken som inte kan läsas som text. Byt namn, checka in ändringen och uppdatera sedan vyn."
+  ],
+  "38b888b306330b78": "Git kunde inte lista projektets incheckade filer, så Factory vet inte än hur det ska öppnas. Kontrollera att ”git status” fungerar i projektmappen och uppdatera sedan vyn.",
   "f3cfb2c50f279ba1": "Projektet har en package.json utan byggskript. Lägg till ett ”build”-skript i den, eller ta bort filen om sidan fungerar utan den. Checka in ändringen och uppdatera sedan vyn.",
   "ecaa9d1c3df0a162": [
     ["file"],

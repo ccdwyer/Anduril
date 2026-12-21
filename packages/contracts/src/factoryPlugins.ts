@@ -433,6 +433,10 @@ export const PlainSiteRefusal = Schema.Struct({
     "link",
     "clash",
     "large",
+    "case",
+    "reserved",
+    "name",
+    "unread",
   ]),
   /** The committed file or folder that decided it. */
   file: Schema.optionalKey(Schema.String),

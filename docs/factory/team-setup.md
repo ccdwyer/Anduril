@@ -157,9 +157,11 @@ For an invalid preset, select **Repair web preset**, check the suggested build c
 A website needs one of these at the top of the project, committed to Git:
 
 - A `package.json` with a `build` script, or a `build.mjs` file. Factory runs it and opens what it produces.
-- An `index.html` that works as it is, without a build step and without a program on the web server. Factory opens the files as they are committed. The setup step names files it leaves out because they aren’t web files, such as documents. Names that start with a dot are always left out.
+- An `index.html` that works as it is, without a build step and without a program on the web server. Factory opens the files exactly as they are committed. The setup step names files it leaves out because they aren’t web files, such as documents. Names that start with a dot are always left out. The page being checked can read every other web file of the project, including JSON, text and PDF files.
 
-If neither is there, **Browser check** says what is missing. Commit the change, then select **Refresh**. If a website without a build step gets a build script later, a project owner switches to it under **Browser check**.
+Write these names in small letters. `Index.html` or `Package.json` works on some computers and not on others, so setup asks you to rename it.
+
+If neither is there, **Browser check** says what is missing. Commit the change, then select **Refresh**. If a website without a build step stops working that way, **Browser check** says why. If it gets a build script, a project owner switches to it there, and can switch back under **Change browser check settings**.
 
 The browser check loads styles, fonts, images and scripts from other sites, and fails if one of them can’t be loaded. **Open this build** has no internet, so they are missing there. Keep such files in the project if the page needs them.
 

@@ -1563,7 +1563,8 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               const networkErrors: Array<string> = [];
               page.on("console", (msg) => {
                 if (msg.type() !== "error") return;
-                const from = `Couldn't load a file from ${URL.parse(msg.location().url)?.host}`;
+                const host = URL.parse(msg.location().url)?.host;
+                const from = "Couldn't load a file" + (host ? ` from ${host}` : "");
                 consoleErrors.push(
                   msg.text().replace(/^Failed to load resource(?=: net::)/, () => from),
                 );
