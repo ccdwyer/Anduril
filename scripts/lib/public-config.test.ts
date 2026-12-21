@@ -51,6 +51,24 @@ describe("loadRepoEnv", () => {
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
   });
+
+  it("takes the app's repository from the process, then the env files, then GitHub Actions", () => {
+    const repoRoot = makeTemporaryDirectory();
+    const repository = (baseEnv: Record<string, string>) =>
+      loadRepoEnv({ baseEnv, repoRoot }).T3CODE_DESKTOP_UPDATE_REPOSITORY;
+
+    expect(repository({})).toBeUndefined();
+    expect(repository({ GITHUB_REPOSITORY: "actions/fork" })).toBe("actions/fork");
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env.local"),
+      "T3CODE_DESKTOP_UPDATE_REPOSITORY=local/fork\n",
+    );
+    expect(repository({ GITHUB_REPOSITORY: "actions/fork" })).toBe("local/fork");
+    expect(repository({ T3CODE_DESKTOP_UPDATE_REPOSITORY: "process/fork" })).toBe("process/fork");
+    expect(() =>
+      repository({ T3CODE_DESKTOP_UPDATE_REPOSITORY: "https://github.com/process/fork" }),
+    ).toThrow(/written as owner\/name/);
+  });
 });
 
 function makeTemporaryDirectory() {

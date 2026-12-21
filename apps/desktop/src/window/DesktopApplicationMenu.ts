@@ -118,6 +118,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const downloadPage = desktopDownloadPage(updateState.channel);
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
@@ -127,13 +128,13 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
           "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
         ),
       ),
-      buttons: [m(msg("Open downloads")), m(msg("Later"))],
+      buttons: downloadPage ? [m(msg("Open downloads")), m(msg("Later"))] : [m(msg("OK"))],
       defaultId: 0,
-      cancelId: 1,
+      cancelId: downloadPage ? 1 : 0,
     });
-    if (response === 0) {
+    if (response === 0 && downloadPage) {
       const shell = yield* ElectronShell.ElectronShell;
-      yield* shell.openExternal(desktopDownloadPage(updateState.channel));
+      yield* shell.openExternal(downloadPage);
     }
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({

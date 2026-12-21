@@ -1,7 +1,7 @@
 import { payloadProblem } from "./cli-payload.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
+import { RELEASE_REPOSITORY } from "../lib/release-repository.ts";
 import { ALLOWED, isScannedPath, scanText } from "./upstream-endpoints.ts";
 
 describe("isScannedPath", () => {
@@ -57,8 +57,8 @@ describe("scanText", () => {
 
   it("reports our own repository written out instead of read from the constant", () => {
     const text = [
-      `const docs = "https://github.com/${APP_RELEASE_REPOSITORY}/blob/main/docs/user/restore.md";`,
-      `const api = "repos/${APP_RELEASE_REPOSITORY.toLowerCase()}/releases";`,
+      `const docs = "https://github.com/${RELEASE_REPOSITORY}/blob/main/docs/user/restore.md";`,
+      `const api = "repos/${RELEASE_REPOSITORY.toLowerCase()}/releases";`,
       "const docs = `${APP_REPOSITORY_URL}/blob/main/docs/user/restore.md`;",
     ].join("\n");
     expect(scanText("apps/web/src/example.ts", text).map((hit) => hit.line)).toEqual([1, 2]);

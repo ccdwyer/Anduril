@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -113,13 +113,37 @@ it.effect("points to source installation when no release exists", () =>
   }),
 );
 
+it.effect("looks nothing up in a copy built without a repository", () =>
+  Effect.gen(function* () {
+    vi.resetModules();
+    vi.stubGlobal("__T3CODE_BUILD_REPOSITORY__", "");
+    const { resolveNewestVersion } = yield* Effect.promise(() => import("./update.ts"));
+    const error = yield* resolveNewestVersion("stable").pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => Effect.die(`unexpected request to ${request.url}`)),
+      ),
+      Effect.flip,
+    );
+    assert.include(error.reason, "Updates are not set up in this copy.");
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }),
+    ),
+  ),
+);
+
 it.effect("authenticates each release page until the requested channel is found", () =>
   Effect.gen(function* () {
     const pages: string[] = [];
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/ccdwyer/Anduril/releases");
+      assert.equal(url.pathname, "/repos/example/anduril/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";

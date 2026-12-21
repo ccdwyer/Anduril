@@ -64,11 +64,10 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    const script = windows
-      ? `irm ${APP_INSTALL_PS1_URL} | iex`
-      : `curl -fsSL ${APP_INSTALL_SH_URL} | sh`;
+    const scriptUrl = windows ? APP_INSTALL_PS1_URL : APP_INSTALL_SH_URL;
+    const script = windows ? `irm ${scriptUrl} | iex` : `curl -fsSL ${scriptUrl} | sh`;
     return yield* new CliInstallError({
-      reason: `Only the standalone ${APP_CLI_NAME} can install itself. Use \`${script}\`, or Settings in the desktop app.`,
+      reason: `Only the standalone ${APP_CLI_NAME} can install itself. Use ${scriptUrl ? `\`${script}\`, or ` : ""}Settings in the desktop app.`,
     });
   }
   const { executable, versionsDir, runtimeDir } = runtime.value;

@@ -89,7 +89,9 @@ export function runServicePreflight(input: {
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
         `The installed service launcher speaks protocol ${launcherProtocol}, but ${APP_CLI_NAME}@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL ${APP_INSTALL_SH_URL} | ${appEnvName("T3CODE_VERSION")}=${version} sh\`.`,
+        APP_INSTALL_SH_URL
+          ? `On the server machine, install this exact CLI: \`curl -fsSL ${APP_INSTALL_SH_URL} | ${appEnvName("T3CODE_VERSION")}=${version} sh\`.`
+          : `On the server machine, install ${APP_CLI_NAME}@${version}.`,
         `Check that \`${APP_CLI_NAME} --version\` prints ${version} and that \`which -a ${APP_CLI_NAME}\` lists no older ${APP_CLI_NAME} (such as an npm or nvm install) first, then run \`~/.local/bin/${APP_CLI_NAME} service install\` (the installer's default path).`,
         `Updating the desktop app does not update this CLI, and \`${APP_CLI_NAME} service update\` only repairs the service with whichever CLI runs it.`,
       ].join(" "),

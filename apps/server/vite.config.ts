@@ -1,4 +1,4 @@
-import { APP_CLI_NAME, APP_REPOSITORY_URL } from "../../packages/contracts/src/appIdentity.ts";
+import { APP_CLI_NAME } from "../../packages/contracts/src/appIdentity.ts";
 import "vite-plus/test/config";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
@@ -24,6 +24,7 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+const buildRepository = repoEnv.T3CODE_DESKTOP_UPDATE_REPOSITORY ?? "";
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
@@ -114,7 +115,9 @@ export default mergeConfig(
             return {
               code: JSON.stringify({
                 ...packageJson,
-                repository: { ...packageJson.repository, url: APP_REPOSITORY_URL },
+                repository: buildRepository
+                  ? { ...packageJson.repository, url: `https://github.com/${buildRepository}` }
+                  : undefined,
                 version: buildVersion,
               }),
               moduleType: "json",
@@ -183,6 +186,7 @@ export default mergeConfig(
             }),
           ),
         ),
+        __T3CODE_BUILD_REPOSITORY__: JSON.stringify(buildRepository),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

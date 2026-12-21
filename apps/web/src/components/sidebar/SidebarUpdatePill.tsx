@@ -243,6 +243,7 @@ function ManualUpdateNotice({
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
+  const downloadPage = desktopDownloadPage(channel);
   return (
     <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
       <Popover>
@@ -264,12 +265,14 @@ function ManualUpdateNotice({
             <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
               <T>Dismiss</T>
             </Button>
-            <Button
-              size="sm"
-              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
-            >
-              <T>Open downloads</T>
-            </Button>
+            {downloadPage ? (
+              <Button
+                size="sm"
+                onClick={() => void ensureLocalApi().shell.openExternal(downloadPage)}
+              >
+                <T>Open downloads</T>
+              </Button>
+            ) : null}
           </div>
         </PopoverPopup>
       </Popover>

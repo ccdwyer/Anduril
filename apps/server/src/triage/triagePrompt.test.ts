@@ -3,7 +3,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
+import { APP_RELEASE_REPOSITORY } from "@t3tools/contracts/appIdentity";
 
+import { RELEASE_REPOSITORY } from "../../../../scripts/lib/release-repository.ts";
 import { buildTriageSeedPrompt, TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
 
 it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
@@ -12,7 +14,14 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     import.meta.dirname,
     "../../../../.github/triage/PLAYBOOK.md",
   );
-  assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
+  // The file names our repository; a build names the one it was given.
+  assert.equal(
+    TRIAGE_PLAYBOOK,
+    NodeFS.readFileSync(canonicalPath, "utf8").replaceAll(
+      RELEASE_REPOSITORY,
+      String(APP_RELEASE_REPOSITORY),
+    ),
+  );
 });
 
 it("keeps CLI triage on the local installation", () => {

@@ -864,7 +864,7 @@ const tryCheck = Command.make("try-check", {
   ),
 );
 
-const restoreGuide = `How to restore: ${appUserDocUrl("restore.md")}`;
+const restoreGuide = `How to restore: ${appUserDocUrl("restore.md") ?? "see docs/user/restore.md in the source code"}`;
 
 const backupLocation = Effect.fn("cli.factory.backupLocation")(function* (
   name: string,

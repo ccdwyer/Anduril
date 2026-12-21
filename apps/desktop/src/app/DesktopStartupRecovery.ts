@@ -1,4 +1,4 @@
-import { APP_RELEASE_REPOSITORY } from "@t3tools/contracts/appIdentity";
+import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
@@ -21,7 +21,6 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = `https://github.com/${APP_RELEASE_REPOSITORY}/releases`;
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -105,6 +104,9 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
         action: "",
       };
     case "Releases":
+      if (CLI_RELEASES_PAGE_URL === null) {
+        return { text: m(msg("Updates are not set up in this copy.")), action: "" };
+      }
       return {
         text: m(msg("Check the releases page for updates.")),
         action: actionLink("releases", m(msg("Open releases")), true),
@@ -227,7 +229,7 @@ export const listen: Effect.Effect<
         return;
       }
       case "releases":
-        yield* electronShell.openExternal(RELEASES_URL);
+        if (CLI_RELEASES_PAGE_URL) yield* electronShell.openExternal(CLI_RELEASES_PAGE_URL);
         return;
       case "copy": {
         const failure = yield* Ref.get(failureRef);

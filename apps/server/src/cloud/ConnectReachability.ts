@@ -220,12 +220,13 @@ export function classifyReachability(
 
 /** The loud diagnosis the CLI prints and the server logs. */
 export function formatReachabilityFailure(result: Unreachable): string {
+  const helpUrl = connectReachabilityHelpUrl(result.cause);
   return [
     "✕ Anduril Connect is NOT reachable from other devices",
     `  ${result.reason}`,
     ...(result.hint ? [`  ${result.hint}`] : []),
     `  Fix: ${result.fix}`,
-    `  More info: ${connectReachabilityHelpUrl(result.cause)}`,
+    ...(helpUrl ? [`  More info: ${helpUrl}`] : []),
   ].join("\n");
 }
 

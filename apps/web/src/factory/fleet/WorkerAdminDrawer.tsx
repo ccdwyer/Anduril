@@ -949,12 +949,14 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 {!builder && props.onChooseBuilder && props.projectId && (
                   <p className="text-muted-foreground">
                     {gt`Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.`}{" "}
-                    <a
-                      className="text-info underline"
-                      target="_blank"
-                      rel="noreferrer"
-                      href={`${APP_REPOSITORY_URL}/blob/main/docs/factory/distributed-checks.md#optional-codex-builders`}
-                    >{gt`Set up a builder`}</a>
+                    {APP_REPOSITORY_URL ? (
+                      <a
+                        className="text-info underline"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={`${APP_REPOSITORY_URL}/blob/main/docs/factory/distributed-checks.md#optional-codex-builders`}
+                      >{gt`Set up a builder`}</a>
+                    ) : null}
                   </p>
                 )}
                 <details>

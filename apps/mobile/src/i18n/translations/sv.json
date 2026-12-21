@@ -3400,6 +3400,7 @@
   "a51bc05af73b61af": ["Ange ", ["provider"], "-konfigurationsmappen som kontot är inloggat med."],
   "5b811fe10c8da6b8": "Inte tillgängligt än",
   "fc230b458d2e6847": ["Ingen ", ["channel"], "-version hittades."],
+  "ee7963c6080f3e64": "Uppdateringar är inte konfigurerade i den här kopian.",
   "eef2e73fa6620cea": "fäst av markdown-forken",
   "5da8957fc626070a": ["inkluderad i ", ["module"]],
   "eb98e651a49c646d": "bundled native library",

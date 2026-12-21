@@ -307,20 +307,21 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const downloadPage = desktopDownloadPage(updateState?.channel ?? "latest");
   const description =
     updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
       <>
         {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
         {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
+        {downloadPage ? (
+          <Button
+            size="xs"
+            variant="link"
+            onClick={() => void ensureLocalApi().shell.openExternal(downloadPage)}
+          >
+            <T>Open downloads</T>
+          </Button>
+        ) : null}
       </>
     ) : updateState?.enabled === false && disabledReason === null ? (
       messages(manualUpdateGuidance)

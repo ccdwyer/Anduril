@@ -25,3 +25,7 @@ if (process.env.T3CODE_TEST_KEEP_PROVIDER_ENV !== "1") {
     }
   }
 }
+
+// Links and update checks need a repository. An example one keeps tests off a real address and
+// the same for everyone, whatever the checkout or CI sets.
+process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY = "example/anduril";
