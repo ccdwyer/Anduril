@@ -19,13 +19,8 @@ import { attemptRunOf, meteredRequestOf, reservedDispatch } from "../execution/D
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
-import { CONTROLS_UNREADABLE, readControlMode } from "./FactoryDrainControl.ts";
-import {
-  buildsRefusal,
-  finishedWorkOf,
-  makeLinkedStartHold,
-  serverTurnRefusal,
-} from "./chatTurns.ts";
+import { readControlMode } from "./FactoryDrainControl.ts";
+import { buildsRefusal, makeLinkedStartHold, workflowTurnRefusal } from "./chatTurns.ts";
 import { FACTORY_STEP_ENDED, LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -143,10 +138,6 @@ const field = (
   const value: unknown = (command as unknown as Record<string, unknown>)[key];
   return typeof value === "string" ? value : null;
 };
-
-/** Only for a `message.dispatch`, which has these fields. */
-const asServerMessage = (command: DispatchedCommand) =>
-  command as unknown as Parameters<typeof serverTurnRefusal>[0];
 
 export interface UnrecordedAgentMessage {
   readonly threadId: string;
@@ -330,9 +321,11 @@ export const layer = Layer.effect(
       const projectId = yield* projectOf(threadId);
       if (projectId === undefined || messageId === null) return BUILDER_UNMETERED;
       if ((yield* reservedDispatch(sql, projectId, messageId, threadId)) !== undefined) return null;
-      return yield* serverTurnRefusal(asServerMessage(command), projectId).pipe(
-        Effect.provideService(SqlClient.SqlClient, sql),
-      );
+      const createdBy = field(command, "createdBy") ?? undefined;
+      return yield* workflowTurnRefusal(
+        { threadId, messageId, createdBy, creationSource: source ?? undefined },
+        projectId,
+      ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
     });
 
     const wroteQueuedItem = Effect.fn("FactoryAgentSendGate.wroteQueuedItem")(function* (
@@ -630,11 +623,7 @@ export const layer = Layer.effect(
           if (continued === null || continuedOn === null) {
             // A failed read refuses, like the gate's other checks.
             const unmetered = yield* unmeteredBuilderTurn(command).pipe(
-              Effect.orElseSucceed(() =>
-                finishedWorkOf(asServerMessage(command)) === null
-                  ? BUILDER_UNMETERED
-                  : CONTROLS_UNREADABLE,
-              ),
+              Effect.orElseSucceed(() => BUILDER_UNMETERED),
             );
             if (unmetered === null) return yield* dispatch;
             return yield* new OrchestratorCommandRejectedError({
