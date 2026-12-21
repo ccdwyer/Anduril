@@ -15030,7 +15030,7 @@
   "8227e4f46809a2de": "Enviar notificações de fluxo de trabalho",
   "7df20d143cb88f8d": "Adicionar regra",
   "b988b1e3f37ea673": "Nenhum destino utilizável. Peça ao administrador do servidor para verificar se ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON contém JSON válido, o ID do projeto, aliases únicos e URLs HTTPS e, depois, atualize.",
-  "af06a5787f7e715a": "Use apenas aliases gerenciados pelo servidor. As notificações compartilham os IDs do evento, do fluxo de trabalho e da execução. Os webhooks também incluem os IDs do projeto e da etapa. Deixe os filtros em branco para corresponder a todos os fluxos de trabalho e etapas. Estouros de orçamento e verificações bloqueadas vão para todas as regras ativas “Com falha ou acima do orçamento” sem filtros.",
+  "a4067b347b62ad3e": "Use apenas aliases gerenciados pelo servidor. As notificações compartilham os IDs do evento, do fluxo de trabalho e da execução, e o título da solicitação quando uma compilação espera por alguém. Os webhooks também incluem os IDs do projeto e da etapa. Deixe os filtros em branco para corresponder a todos os fluxos de trabalho e etapas. Estouros de orçamento e verificações bloqueadas vão para todas as regras ativas “Com falha ou acima do orçamento” sem filtros.",
   "037da3e7062cd983": "Alterações não salvas · As notificações serão ativadas após salvar.",
   "20006e27028fa997": "Alterações não salvas · As notificações serão pausadas após salvar.",
   "be07bbebfdc0ce1c": "Notificações ativadas",
@@ -15039,6 +15039,11 @@
     "As mensagens para estes destinos não podem ter um link para a solicitação, porque o servidor não tem uma appUrl para eles: ",
     ["_gt_1"],
     ". O administrador do servidor pode adicioná-la em ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
+  ],
+  "54a87ffe01f33106": [
+    "As mensagens para estes destinos não podem ter um link para a solicitação, porque a appUrl deles não pode ser usada: ",
+    ["_gt_1"],
+    ". Ela precisa ser um endereço HTTPS sem caminho. O administrador do servidor pode corrigi-la em ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
   ],
   "fc4f7303719f2170": "Perguntas e verificações que não puderam ser executadas não são enviadas.",
   "f1a359d36c7fc69e": "Enviar também",
@@ -15055,7 +15060,7 @@
   "039cd2fefe2f9e84": "Destino indisponível. Escolha outro, desative esta regra ou pause as notificações antes de salvar.",
   "1cafbf66755a6b90": "Destino inválido. Escolha um alias do servidor ou remova esta regra antes de salvar.",
   "967990caf9d7e7cf": "Regra ativa",
-  "2bbb73833145f766": "Salvar cancela todas as notificações na fila. Envios já em andamento podem ser concluídos. Somente eventos futuros seguem as novas regras.",
+  "da18e39302926f1c": "Salvar cancela todas as notificações na fila. Envios já em andamento podem ser concluídos. Eventos futuros seguem as novas regras, assim como perguntas e verificações que ainda esperam.",
   "b8744f0914457e9f": "Salvar regras",
   "dbe3de25f59ee405": "Regras salvas e ativadas.",
   "5733e352fdcba572": "Regras salvas. As notificações estão pausadas.",

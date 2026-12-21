@@ -4,8 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { isPersonWait, type PersonWaitKind, readPersonWaits } from "./PersonWaits.ts";
-import { mayDeliver, targetsFor } from "./WorkflowNotifications.ts";
+import { type PersonWait, type PersonWaitKind, readPersonWaits } from "./PersonWaits.ts";
+import { canOwnRules, mayDeliver, targetsFor } from "./WorkflowNotifications.ts";
 
 /**
  * Things only a person can resolve. They reach the destinations of every enabled, unfiltered
@@ -21,8 +21,8 @@ export type OperatorAlertKind =
 
 export interface OperatorAlertInput {
   readonly projectId: string;
-  readonly kind: OperatorAlertKind;
-  /** The candidate, the budget scope or the key of the wait the alert is about. */
+  readonly kind: Exclude<OperatorAlertKind, PersonWaitKind>;
+  /** The candidate, or the budget scope, the alert is about. */
   readonly subject: string;
   readonly reason: string;
   readonly requestId: string | null;
@@ -58,8 +58,7 @@ const usableTargets = Effect.fn("OperatorAlerts.usableTargets")(function* (proje
 /**
  * Records the alert and queues it on the workflow notification queue, which tracks delivery.
  * A blocked verification that repeats the same reason for the same candidate, or a second runaway
- * alert for the same run, is sent once more, marked repeated, and then only recorded. One wait for a
- * person is one alert, however long it lasts. Nothing here starts a rerun.
+ * alert for the same run, is sent once more, marked repeated, and then only recorded. Nothing here starts a rerun.
  */
 export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   input: OperatorAlertInput,
@@ -67,18 +66,14 @@ export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
   const usable = yield* usableTargets(input.projectId);
-  const wait = isPersonWait(input.kind);
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       // A runaway run's counts keep climbing, so its repeats match on the run alone.
-      const sameReason =
-        wait || input.kind === "turn_runaway" ? sql`1=1` : sql`reason=${input.reason}`;
-      const [prior] = yield* sql<{ count: number; seq: number | null }>`
-        SELECT COUNT(*) AS count,MAX(seq) AS seq FROM factory_operator_alerts
+      const sameReason = input.kind === "turn_runaway" ? sql`1=1` : sql`reason=${input.reason}`;
+      const [prior] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM factory_operator_alerts
         WHERE project_id=${input.projectId} AND kind=${input.kind}
           AND subject=${input.subject} AND ${sameReason}`;
-      if (wait && prior?.seq != null)
-        return { seq: prior.seq, delivery: "repeat_suppressed" as const, repeated: true };
       const suppressesRepeats = input.kind === "verify_blocked" || input.kind === "turn_runaway";
       const repeats = suppressesRepeats ? (prior?.count ?? 0) : 0;
       const [alert] = yield* sql<{ seq: number }>`
@@ -95,7 +90,7 @@ export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
             (policy_seq,project_id,run_id,workflow_id,node_id,target,fingerprint,event,checkpoint,at_ms)
           SELECT p.seq,${input.projectId},${input.runId ?? input.requestId ?? input.subject},
             'operator',NULL,rule.value->>'target',rule.value->>'fingerprint',${input.kind},${-seq},${now}
-          ${unfilteredRules(sql, input.projectId, usable, wait ? "waiting" : "blocked")}
+          ${unfilteredRules(sql, input.projectId, usable)}
           RETURNING seq`;
         delivery = queued.length > 0 ? "queued" : "no_channel";
       }
@@ -134,31 +129,85 @@ const waitReason: Record<PersonWaitKind, string> = {
 };
 
 /**
+ * One alert row for each wait, however long it lasts. Every pass queues it for the destinations that
+ * have not had it: also for one that was unusable before, or whose event was canceled unsent.
+ */
+const queueWait = Effect.fn("OperatorAlerts.queueWait")(function* (
+  sql: SqlClient.SqlClient,
+  { projectId, kind, key, requestId, runId }: PersonWait,
+  usable: string,
+  ownerHasAccess: boolean,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [prior] = yield* sql<{ seq: number }>`SELECT seq FROM factory_operator_alerts
+        WHERE project_id=${projectId} AND kind=${kind} AND subject=${key} ORDER BY seq LIMIT 1`;
+      const seq =
+        prior?.seq ??
+        (yield* sql<{ seq: number }>`INSERT INTO factory_operator_alerts
+          (project_id,kind,subject,reason,request_id,run_id,delivery,at_ms)
+          VALUES (${projectId},${kind},${key},${waitReason[kind]},${requestId},${runId},'no_channel',${now})
+          RETURNING seq`)[0]!.seq;
+      // Sending would hold it again at once while the rule's owner has no access.
+      const unsent = ownerHasAccess
+        ? sql`state IN ('superseded','run_advanced','held')`
+        : sql`state IN ('superseded','run_advanced')`;
+      // The same address keeps its rate limit.
+      const queued = yield* sql`
+        INSERT INTO factory_notification_events
+          (policy_seq,project_id,run_id,workflow_id,node_id,target,fingerprint,event,checkpoint,at_ms)
+        SELECT p.seq,${projectId},${runId ?? requestId},'operator',NULL,rule.value->>'target',
+          rule.value->>'fingerprint',${kind},${-seq},${now}
+        ${unfilteredRules(sql, projectId, usable, "waiting")}
+        ON CONFLICT(checkpoint,target,event) DO UPDATE SET state='pending',
+          policy_seq=excluded.policy_seq,at_ms=excluded.at_ms,fingerprint=excluded.fingerprint,
+          attempted_ms=CASE WHEN fingerprint=excluded.fingerprint THEN attempted_ms END
+        WHERE ${unsent}
+        RETURNING seq`;
+      if (queued.length)
+        yield* sql`UPDATE factory_operator_alerts SET delivery='queued' WHERE seq=${seq}`;
+      else if (!prior)
+        yield* Effect.logWarning("Factory operator alert has no notification destination", {
+          seq,
+          projectId,
+          kind,
+        });
+    }),
+  );
+});
+
+/**
  * Alerts about builds that wait for a person, in the projects with a rule for them. It reads what is
  * open now, so a restart or a freeze loses nothing: what still waits afterwards is sent then.
  */
 export const queueWaitAlerts = Effect.fn("OperatorAlerts.queueWaits")(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (!(yield* mayDeliver(sql))) return;
-  const projects = yield* sql<{ projectId: string }>`SELECT b.project_id AS projectId
+  const projects = yield* sql<{ projectId: string; actor: string }>`
+    SELECT b.project_id AS projectId,p.actor
     FROM factory_plugin_project_bindings b JOIN factory_notification_policies p ON p.seq=(
       SELECT MAX(seq) FROM factory_notification_policies WHERE project_id=b.project_id)
     WHERE b.plugin_name=${FACTORY_NOTIFICATIONS_PLUGIN} AND b.enabled=1 AND b.requires_review=0
       AND p.enabled=1 AND EXISTS (SELECT 1 FROM json_each(p.rules_json) rule
         WHERE rule.value->>'enabled'=1 AND rule.value->>'trigger'='waiting')`;
-  const waits = yield* readPersonWaits(
-    sql,
-    projects.map((row) => row.projectId),
-  );
-  for (const { projectId, kind, key, requestId, runId } of waits)
-    yield* raiseOperatorAlertLogged({
-      projectId,
-      kind,
-      subject: key,
-      reason: waitReason[kind],
-      requestId,
-      runId,
-    });
+  for (const { projectId, actor } of projects)
+    yield* Effect.gen(function* () {
+      const waits = yield* readPersonWaits(sql, projectId);
+      if (!waits.length) return;
+      const usable = yield* usableTargets(projectId);
+      const access = yield* Effect.result(canOwnRules(projectId, actor));
+      for (const wait of waits)
+        yield* queueWait(sql, wait, usable, access._tag === "Success" && access.success);
+    }).pipe(
+      // One project that can't be read must not keep the others from their alerts.
+      Effect.catchCause((cause) =>
+        Effect.logError("Factory could not look for builds that wait for a person", {
+          projectId,
+          cause,
+        }),
+      ),
+    );
 });
 
 /** Whether alerts for this project reach anyone, and how many recent ones did not. */

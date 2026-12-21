@@ -116,7 +116,7 @@ it("locks a failed draft when a refresh finds newer rules and recovers on discar
 it("offers a rule for builds that wait for a person, and says what such a message holds", async () => {
   const projectId = ProjectId.make("alpha");
   const save = vi.fn().mockRejectedValue(new Error("not saved"));
-  const view = (hasAppUrl?: boolean) => (
+  const view = (appUrl?: "set" | "missing" | "invalid", usable = true, trigger = "blocked") => (
     <NotificationEditor
       projectId={projectId}
       canEdit
@@ -127,14 +127,23 @@ it("offers a rule for builds that wait for a person, and says what such a messag
         enabled: true,
         updatedAtMs: 1,
         secretBindings: {},
-        config: { rules: [{ target: "team", trigger: "blocked", enabled: true, nodeId: "gate" }] },
+        config: {
+          rules: [
+            {
+              target: "team",
+              trigger,
+              enabled: true,
+              ...(trigger === "blocked" && { nodeId: "gate" }),
+            },
+          ],
+        },
       }}
       data={{
         plugins: [],
         bindings: [],
-        notificationTargets: [
-          { id: "team", format: "slack", ...(hasAppUrl !== undefined && { hasAppUrl }) },
-        ],
+        notificationTargets: usable
+          ? [{ id: "team", format: "slack", ...(appUrl && { appUrl }) }]
+          : [],
       }}
     />
   );
@@ -143,7 +152,7 @@ it("offers a rule for builds that wait for a person, and says what such a messag
   const panel = screen.getByTestId("notification-rules");
   expect(panel.element().textContent).not.toMatch(/Someone has to act|are not sent|appUrl/);
 
-  await screen.rerender(view(false));
+  await screen.rerender(view("missing"));
   expect(panel.element().textContent).toContain(
     "can’t link to the request, because the server has no appUrl for them: team.",
   );
@@ -158,6 +167,15 @@ it("offers a rule for builds that wait for a person, and says what such a messag
   const rule = { trigger: "waiting", target: "team", enabled: true };
   expect(save.mock.calls[0]?.[0].config).toEqual({ rules: [rule, rule] });
 
-  await screen.rerender(view(true));
+  await screen.rerender(view("set"));
   expect(panel.element().textContent).not.toContain("appUrl");
+  await screen.rerender(view("invalid"));
+  expect(panel.element().textContent).toContain("because their appUrl can’t be used: team.");
+
+  // A saved rule keeps its name while no destination works.
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  await screen.rerender(view(undefined, false, "waiting"));
+  await expect
+    .element(screen.getByRole("combobox", { name: "When" }))
+    .toHaveDisplayValue("Someone has to act");
 });

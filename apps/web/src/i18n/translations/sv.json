@@ -14868,7 +14868,7 @@
   "8227e4f46809a2de": "Skicka arbetsflödesaviseringar",
   "7df20d143cb88f8d": "Lägg till regel",
   "b988b1e3f37ea673": "Inga användbara destinationer. Be serveradministratören att kontrollera att ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON innehåller giltig JSON, projekt-ID:t, unika alias och HTTPS-URL:er, och uppdatera sedan.",
-  "af06a5787f7e715a": "Använd endast serverhanterade alias. Aviseringar delar händelse-, arbetsflödes- och körnings-ID:n. Webhooks innehåller även projekt- och steg-ID:n. Lämna filtren tomma för att matcha alla arbetsflöden och steg. Budgetöverskridanden och blockerade verifieringar skickas till varje aktiv regel ”Misslyckad eller över budget” utan filter.",
+  "a4067b347b62ad3e": "Använd endast serverhanterade alias. Aviseringar delar händelse-, arbetsflödes- och körnings-ID:n, och begärans titel när ett bygge väntar på någon. Webhooks innehåller även projekt- och steg-ID:n. Lämna filtren tomma för att matcha alla arbetsflöden och steg. Budgetöverskridanden och blockerade verifieringar skickas till varje aktiv regel ”Misslyckad eller över budget” utan filter.",
   "037da3e7062cd983": "Osparade ändringar · Aviseringar är på efter att du sparat.",
   "20006e27028fa997": "Osparade ändringar · Aviseringar pausas efter att du sparat.",
   "be07bbebfdc0ce1c": "Aviseringar aktiverade",
@@ -14877,6 +14877,11 @@
     "Meddelanden till dessa mål kan inte länka till begäran, eftersom servern saknar appUrl för dem: ",
     ["_gt_1"],
     ". Serveradministratören kan lägga till den i ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
+  ],
+  "54a87ffe01f33106": [
+    "Meddelanden till dessa mål kan inte länka till begäran, eftersom deras appUrl inte kan användas: ",
+    ["_gt_1"],
+    ". Den måste vara en HTTPS-adress utan sökväg. Serveradministratören kan rätta den i ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
   ],
   "fc4f7303719f2170": "Frågor och kontroller som inte kunde köras skickas inte.",
   "f1a359d36c7fc69e": "Skicka dem också",
@@ -14893,7 +14898,7 @@
   "039cd2fefe2f9e84": "Destinationen är inte tillgänglig. Välj en annan, inaktivera regeln eller pausa aviseringar innan du sparar.",
   "1cafbf66755a6b90": "Ogiltig destination. Välj ett serveralias eller ta bort regeln innan du sparar.",
   "967990caf9d7e7cf": "Aktiv regel",
-  "2bbb73833145f766": "Om du sparar avbryts alla köade aviseringar. Utskick som redan pågår kan slutföras. Endast framtida händelser följer de nya reglerna.",
+  "da18e39302926f1c": "Om du sparar avbryts alla köade aviseringar. Utskick som redan pågår kan slutföras. Framtida händelser följer de nya reglerna, liksom frågor och kontroller som fortfarande väntar.",
   "b8744f0914457e9f": "Spara regler",
   "dbe3de25f59ee405": "Reglerna sparades och aktiverades.",
   "5733e352fdcba572": "Reglerna sparades. Aviseringar är pausade.",

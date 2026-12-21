@@ -593,9 +593,9 @@ export const FactoryPluginsListResult = Schema.Struct({
       Schema.Struct({
         id: Schema.String,
         format: Schema.Literals(["generic", "slack"]),
-        /** False when messages to it hold a path instead of a link. Absent on servers without
-         * `appUrl` and the "waiting" trigger. */
-        hasAppUrl: Schema.optionalKey(Schema.Boolean),
+        /** Without a set `appUrl`, messages to it hold a path instead of a link. Absent on servers
+         * without this setting and the "waiting" trigger. */
+        appUrl: Schema.optionalKey(Schema.Literals(["set", "missing", "invalid"])),
       }),
     ),
   ),

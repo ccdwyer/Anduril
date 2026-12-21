@@ -87,7 +87,7 @@ function quietNow(value: unknown, now: number) {
   }
 }
 
-/** Where this destination's readers open the app. Null when the setting can't be used. */
+/** Where this destination's readers open the app. Null when the address can't be used as a link. */
 function appOrigin(value: unknown) {
   if (value === undefined) return undefined;
   const url = typeof value === "string" ? URL.parse(value) : null;
@@ -137,8 +137,7 @@ export const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function
   return [...targets.values()].flatMap((t) => {
     if (!t) return [];
     const quiet = quietNow(t.quietHours, now);
-    const app = appOrigin(t.appUrl);
-    if (quiet === null || app === null) return [];
+    if (quiet === null) return [];
     const url = URL.parse(t.url);
     if (
       !url ||
@@ -154,7 +153,7 @@ export const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function
       {
         ...t,
         quiet,
-        app,
+        app: appOrigin(t.appUrl),
         fingerprint: NodeCrypto.createHash("sha256")
           .update(t.format + "\n" + t.url)
           .digest("hex"),
@@ -212,7 +211,7 @@ export const readNotificationSummary = Effect.fn("WorkflowNotifications.readSumm
     notificationTargets: targets.map(({ id, format, app }) => ({
       id,
       format,
-      hasAppUrl: app !== undefined,
+      appUrl: app ? ("set" as const) : app === null ? ("invalid" as const) : ("missing" as const),
     })),
     notificationReceipts: receipts.map(({ fingerprint, ...receipt }) =>
       receipt.status === "pending" &&
@@ -311,12 +310,13 @@ const waitText: Record<PersonWaitKind, (time: string | null) => string> = {
   check_paused: (time) => `Run the check again by ${time} UTC or the build ends.`,
 };
 
-/** Titles can come from anyone who can open an issue. One line, without hidden characters. */
+/** Titles can come from anyone who can open an issue. One line, empty when nothing in it shows. */
 export function plainTitle(title: string) {
   const line = title
-    .replace(/[\p{Cc}\p{Z}]+/gu, " ")
-    .replace(/[\p{Cf}\p{Cs}]/gu, "")
+    .replace(/[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/[\p{Cc}\p{Z}\u2800]+/gu, " ")
     .trim();
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(line)) return "";
   const letters = Array.from(line);
   return letters.length > 120 ? letters.slice(0, 119).join("").trimEnd() + "…" : line;
 }
@@ -325,7 +325,7 @@ export function plainTitle(title: string) {
 const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
   sql: SqlClient.SqlClient,
   seq: number,
-  app: string | undefined,
+  app: string | null | undefined,
   wait: PersonWait | undefined,
 ) {
   const [row] = yield* sql<{
@@ -344,7 +344,12 @@ const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
     factoryProject: row.project_id,
     ...(row.request_id ? { section: "run", request: row.request_id } : {}),
   });
-  const title = wait && (yield* readRequestTitle(sql, wait.projectId, wait.requestId));
+  // The alert goes out without its title when that can't be read.
+  const title =
+    wait &&
+    (yield* readRequestTitle(sql, wait.projectId, wait.requestId).pipe(
+      Effect.orElseSucceed(() => null),
+    ));
   return {
     kind: row.kind,
     subject: wait ? plainTitle(title ?? "") || wait.requestId : row.subject,
@@ -366,7 +371,7 @@ const openWait = Effect.fn("WorkflowNotifications.openWait")(function* (
 ) {
   const [alert] = yield* sql<{ kind: string; subject: string }>`
     SELECT kind,subject FROM factory_operator_alerts WHERE seq=${seq}`;
-  const waits = yield* readPersonWaits(sql, [projectId]);
+  const waits = yield* readPersonWaits(sql, projectId);
   return waits.find((wait) => wait.kind === alert?.kind && wait.key === alert.subject) ?? null;
 });
 
@@ -453,12 +458,21 @@ export const mayDeliver = Effect.fn("WorkflowNotifications.mayDeliver")(function
   return !recovery || recovery.mode === "normal";
 });
 
+/** Whether the person who saved a project's rules may still have its alerts sent. */
+export const canOwnRules = Effect.fn("WorkflowNotifications.canOwnRules")(function* (
+  projectId: string,
+  actorId: string,
+) {
+  const roles = yield* ProjectRolePort;
+  if (!isProjectId(projectId) || !isActorId(actorId)) return false;
+  return yield* roles.canAccessProject({ projectId, actorId, action: "manage_fleet" });
+});
+
 // A crash after claiming is ambiguous. Never replay it as a new external post.
 export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(function* (
   send: Post = post,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const roles = yield* ProjectRolePort;
   const now = yield* Clock.currentTimeMillis;
   const next = yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -499,26 +513,26 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
         if (!eligible) return;
         event = eligible;
       }
-      const wait = isPersonWait(event.event)
-        ? yield* openWait(sql, event.project_id, -event.checkpoint)
+      const read = isPersonWait(event.event)
+        ? yield* Effect.result(openWait(sql, event.project_id, -event.checkpoint))
         : undefined;
+      if (read?._tag === "Failure") {
+        // Out of the way of the other projects. The next search that can read this one queues it again.
+        yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
+        yield* Effect.logWarning("Factory notification held: the build could not be read", {
+          seq: event.seq,
+          projectId: event.project_id,
+          event: event.event,
+          cause: read.failure,
+        });
+        return;
+      }
+      const wait = read?.success;
       if (event.advanced || wait === null) {
         yield* sql`UPDATE factory_notification_events SET state='run_advanced' WHERE seq=${event.seq}`;
         return;
       }
-      const projectId = event.project_id;
-      const actorId = event.actor;
-      if (!isProjectId(projectId) || !isActorId(actorId)) {
-        yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
-        return;
-      }
-      const access = yield* Effect.result(
-        roles.canAccessProject({
-          projectId,
-          actorId,
-          action: "manage_fleet",
-        }),
-      );
+      const access = yield* Effect.result(canOwnRules(event.project_id, event.actor));
       if (access._tag === "Failure" && access.failure.reason === "store") {
         // No POST was attempted. Keep the delivery retry and let other projects proceed.
         yield* sql`UPDATE factory_notification_policies SET access_retry_at_ms=${now + accessRetryDelayMs}
@@ -527,7 +541,9 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
       }
       const target = targets.find(
         (t) =>
-          t.projectId === projectId && t.id === event.target && t.fingerprint === event.fingerprint,
+          t.projectId === event.project_id &&
+          t.id === event.target &&
+          t.fingerprint === event.fingerprint,
       );
       if (!event.enabled || access._tag === "Failure" || !access.success || !target) {
         yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
@@ -539,15 +555,18 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
         });
         return;
       }
+      // Every read is done before the claim, so only the POST can leave the outcome open.
+      const alert =
+        event.checkpoint < 0
+          ? yield* readAlert(sql, -event.checkpoint, target.app, wait)
+          : undefined;
       yield* sql`UPDATE factory_notification_events SET state='sending',attempted_ms=${now} WHERE seq=${event.seq}`;
-      return { event, target, wait };
+      return { event, target, alert };
     }),
   );
   if (!next) return;
-  const { event, target, wait } = next;
+  const { event, target, alert } = next;
   const key = "factory-" + event.seq + "-" + event.checkpoint + "-" + event.run_id;
-  const alert =
-    event.checkpoint < 0 ? yield* readAlert(sql, -event.checkpoint, target.app, wait) : undefined;
   const body =
     target.format === "slack"
       ? slackBody(alert, event)

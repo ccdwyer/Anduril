@@ -16106,7 +16106,7 @@
   "8227e4f46809a2de": "Wysyłaj powiadomienia o przepływach pracy",
   "7df20d143cb88f8d": "Dodaj regułę",
   "b988b1e3f37ea673": "Brak użytecznych miejsc docelowych. Poproś administratora serwera o sprawdzenie, czy ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON zawiera prawidłowy JSON, ID projektu, unikalne aliasy i adresy URL HTTPS, a następnie odśwież.",
-  "af06a5787f7e715a": "Używaj tylko aliasów zarządzanych przez serwer. Powiadomienia zawierają ID zdarzenia, przepływu pracy i uruchomienia. Webhooki zawierają też ID projektu i kroku. Pozostaw filtry puste, aby dopasować wszystkie przepływy pracy i kroki. Przekroczenia budżetu i zablokowane weryfikacje trafiają do każdej aktywnej reguły „Niepowodzenie lub przekroczony budżet” bez filtrów.",
+  "a4067b347b62ad3e": "Używaj tylko aliasów zarządzanych przez serwer. Powiadomienia zawierają ID zdarzenia, przepływu pracy i uruchomienia, a gdy kompilacja na kogoś czeka, także tytuł zgłoszenia. Webhooki zawierają też ID projektu i kroku. Pozostaw filtry puste, aby dopasować wszystkie przepływy pracy i kroki. Przekroczenia budżetu i zablokowane weryfikacje trafiają do każdej aktywnej reguły „Niepowodzenie lub przekroczony budżet” bez filtrów.",
   "037da3e7062cd983": "Niezapisane zmiany · Po zapisaniu powiadomienia będą włączone.",
   "20006e27028fa997": "Niezapisane zmiany · Po zapisaniu powiadomienia będą wstrzymane.",
   "be07bbebfdc0ce1c": "Powiadomienia włączone",
@@ -16115,6 +16115,11 @@
     "Wiadomości do tych miejsc docelowych nie mogą zawierać linku do zgłoszenia, bo serwer nie ma dla nich appUrl: ",
     ["_gt_1"],
     ". Administrator serwera może dodać ten adres w ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
+  ],
+  "54a87ffe01f33106": [
+    "Wiadomości do tych miejsc docelowych nie mogą zawierać linku do zgłoszenia, bo ich appUrl jest nieprawidłowy: ",
+    ["_gt_1"],
+    ". Musi to być adres HTTPS bez ścieżki. Administrator serwera może go poprawić w ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
   ],
   "fc4f7303719f2170": "Pytania i sprawdzenia, których nie udało się uruchomić, nie są wysyłane.",
   "f1a359d36c7fc69e": "Wysyłaj je także",
@@ -16131,7 +16136,7 @@
   "039cd2fefe2f9e84": "Miejsce docelowe niedostępne. Przed zapisaniem wybierz inne, dezaktywuj tę regułę lub wstrzymaj powiadomienia.",
   "1cafbf66755a6b90": "Nieprawidłowe miejsce docelowe. Przed zapisaniem wybierz alias serwera lub usuń tę regułę.",
   "967990caf9d7e7cf": "Aktywna reguła",
-  "2bbb73833145f766": "Zapisanie anuluje wszystkie powiadomienia w kolejce. Wysyłki, które już trwają, mogą się zakończyć. Nowe reguły dotyczą tylko przyszłych zdarzeń.",
+  "da18e39302926f1c": "Zapisanie anuluje wszystkie powiadomienia w kolejce. Wysyłki, które już trwają, mogą się zakończyć. Nowe reguły dotyczą przyszłych zdarzeń oraz pytań i kontroli, które wciąż czekają.",
   "b8744f0914457e9f": "Zapisz reguły",
   "dbe3de25f59ee405": "Reguły zapisane i włączone.",
   "5733e352fdcba572": "Reguły zapisane. Powiadomienia są wstrzymane.",

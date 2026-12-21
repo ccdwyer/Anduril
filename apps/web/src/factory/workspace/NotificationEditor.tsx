@@ -122,9 +122,15 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       rules: model.rules.map((rule, index) => (i === index ? { ...rule, ...changes } : rule)),
     });
   // An older server refuses rules with the "waiting" trigger.
-  const knowsWaiting = targets.some((t) => t.hasAppUrl !== undefined);
+  const knowsWaiting = targets.some((t) => t.appUrl !== undefined);
   const sendsWaits = model.rules.some((r) => r.enabled && r.trigger === "waiting");
-  const withoutLink = targets.filter((t) => t.hasAppUrl === false).map((t) => t.id);
+  const withAppUrl = (state: "missing" | "invalid") =>
+    targets
+      .filter((t) => t.appUrl === state)
+      .map((t) => t.id)
+      .join(", ");
+  const withoutLink = withAppUrl("missing");
+  const badLink = withAppUrl("invalid");
   const addRule = (trigger: DraftRule["trigger"]) =>
     setDraft({
       ...model,
@@ -209,7 +215,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       {!targets.length ? (
         <p className="break-words text-muted-foreground">{gt`No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.`}</p>
       ) : (
-        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.`}</p>
+        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs, and the request’s title when a build waits for someone. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.`}</p>
       )}
       <p className="font-medium">
         {draft
@@ -220,8 +226,11 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
             ? gt`Notifications enabled`
             : gt`Notifications paused`}
       </p>
-      {withoutLink.length > 0 && (
-        <p className="break-words text-muted-foreground">{gt`Messages to these destinations can’t link to the request, because the server has no appUrl for them: ${withoutLink.join(", ")}. The server administrator can add it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`}</p>
+      {withoutLink && (
+        <p className="break-words text-muted-foreground">{gt`Messages to these destinations can’t link to the request, because the server has no appUrl for them: ${withoutLink}. The server administrator can add it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`}</p>
+      )}
+      {badLink && (
+        <p className="break-words text-destructive">{gt`Messages to these destinations can’t link to the request, because their appUrl can’t be used: ${badLink}. It must be an HTTPS address without a path. The server administrator can correct it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`}</p>
       )}
       {knowsWaiting && existing && model.enabled && !sendsWaits && (
         <div className="flex flex-wrap items-center gap-2">
@@ -259,7 +268,9 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
                 }}
               >
                 {Object.entries(triggers)
-                  .filter(([value]) => knowsWaiting || value !== "waiting")
+                  .filter(
+                    ([value]) => knowsWaiting || value !== "waiting" || rule.trigger === "waiting",
+                  )
                   .map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
@@ -339,7 +350,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       ))}
       {draft && (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <p className="mr-auto text-muted-foreground">{gt`Saving cancels all queued notifications. Sends already in progress may finish. Only future events follow the new rules.`}</p>
+          <p className="mr-auto text-muted-foreground">{gt`Saving cancels all queued notifications. Sends already in progress may finish. Future events follow the new rules, and so do questions and checks that still wait.`}</p>
           <Button
             size="compact"
             disabled={busy}

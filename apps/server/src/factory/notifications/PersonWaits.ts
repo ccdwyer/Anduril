@@ -1,4 +1,5 @@
 import type { ProjectId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -23,14 +24,15 @@ export const isPersonWait = (kind: string): kind is PersonWaitKind =>
 
 const serverStartedAtMs = Math.floor(performance.timeOrigin);
 
-/** Everything these projects wait on a person for, without approvals. */
+/** Everything the project waits on a person for, while there is time to act. Without approvals. */
 export const readPersonWaits = Effect.fn("PersonWaits.read")(function* (
   sql: SqlClient.SqlClient,
-  projectIds: readonly string[],
+  projectId: string,
 ) {
   const waits: PersonWait[] = [];
-  if (!projectIds.length) return waits;
-  for (const question of yield* readOpenQuestions(sql, serverStartedAtMs, projectIds))
+  const now = yield* Clock.currentTimeMillis;
+  for (const question of yield* readOpenQuestions(sql, serverStartedAtMs, [projectId])) {
+    if (question.answerByMs !== null && question.answerByMs <= now) continue;
     waits.push({
       projectId: question.projectId,
       kind: "question_asked",
@@ -39,6 +41,7 @@ export const readPersonWaits = Effect.fn("PersonWaits.read")(function* (
       runId: null,
       dueAtMs: question.answerByMs,
     });
+  }
   const installed = yield* sql`SELECT 1 FROM sqlite_schema
     WHERE type='table' AND name='factory_paused_checks'`;
   if (!installed.length) return waits;
@@ -53,8 +56,8 @@ export const readPersonWaits = Effect.fn("PersonWaits.read")(function* (
       p.node_id AS nodeId,p.ends_at_ms AS dueAtMs
     FROM factory_interpreter_runs r INDEXED BY factory_interpreter_runs_by_status
     CROSS JOIN factory_paused_checks p ON ${openCheck(sql)}
-    WHERE r.project_id IN ${sql.in(projectIds)} AND p.paused_at_ms IS NOT NULL
-      AND p.presses<${MAX_CHECK_RERUNS}`;
+    WHERE r.project_id=${projectId} AND p.paused_at_ms IS NOT NULL
+      AND p.ends_at_ms>${now} AND p.presses<${MAX_CHECK_RERUNS}`;
   for (const { nodeId, ...check } of checks)
     waits.push({ ...check, kind: "check_paused", key: `${check.runId}:${nodeId}` });
   return waits;
@@ -70,10 +73,10 @@ export const readRequestTitle = Effect.fn("PersonWaits.readTitle")(function* (
     sql<{ title: string }>`SELECT redacted_summary AS title FROM factory_work_items
       WHERE request_id=${request} AND project_id=${projectId} ORDER BY updated_at_ms DESC LIMIT 1`;
   const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table'
-    AND name IN ('factory_work_items','factory_feature_children')`;
+    AND name IN ('factory_work_items','factory_feature_children','factory_feature_runs')`;
   if (!tables.some((table) => table.name === "factory_work_items")) return null;
   const [own] = yield* titleOf(requestId);
-  if (own || tables.length < 2) return own?.title ?? null;
+  if (own || tables.length < 3) return own?.title ?? null;
   const [feature] = yield* sql<{ request: string }>`SELECT f.request_id AS request
     FROM factory_feature_children c JOIN factory_feature_runs f ON f.feature_id=c.feature_id
     WHERE c.project_id=${projectId} AND c.request_id=${requestId} LIMIT 1`;

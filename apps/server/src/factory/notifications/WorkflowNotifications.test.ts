@@ -108,8 +108,8 @@ it.effect(
       assert.notInclude(invalid.message, "private");
       const summary = () => rpc.listPlugins({ projectId, kind: "action" }, session);
       assert.deepStrictEqual((yield* summary()).notificationTargets, [
-        { id: "ops", format: "generic", hasAppUrl: false },
-        { id: "slack", format: "slack", hasAppUrl: false },
+        { id: "ops", format: "generic", appUrl: "missing" },
+        { id: "slack", format: "slack", appUrl: "missing" },
       ]);
       yield* sql`INSERT INTO factory_interpreter_runs (
     run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
@@ -147,7 +147,7 @@ it.effect(
         Effect.provideService(ConfigProvider.ConfigProvider, partial),
       );
       assert.deepStrictEqual(visible.notificationTargets, [
-        { id: "ops", format: "generic", hasAppUrl: false },
+        { id: "ops", format: "generic", appUrl: "missing" },
       ]);
       assert.strictEqual(
         yield* dispatchNext(send).pipe(
@@ -739,6 +739,8 @@ const seedPersonWaits = Effect.fn("test.seedPersonWaits")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT,
     kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE INDEX requests_by_thread ON orchestration_v2_projection_runtime_requests(thread_id,status)`;
+  yield* sql`CREATE INDEX requests_pending ON orchestration_v2_projection_runtime_requests(thread_id) WHERE status='pending'`;
   yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
   yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
@@ -777,6 +779,20 @@ const setTitle = Effect.fn("test.setTitle")(function* (requestId: string, title:
       'high',1,1,1,${requestId},1,1)`;
 });
 
+const targetsConfig = (targets: readonly object[]) =>
+  ConfigProvider.fromUnknown({
+    T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON: JSON.stringify(
+      targets.map((target) => ({ projectId, ...target })),
+    ),
+  });
+const opsTarget = { id: "ops", format: "generic", url: "https://example.invalid/private" };
+const slackTarget = {
+  id: "slack",
+  format: "slack",
+  url: "https://hooks.slack.com/services/test",
+  appUrl: "https://factory.example.invalid",
+};
+
 const personWaitTest = <E>(
   name: string,
   test: (
@@ -785,16 +801,9 @@ const personWaitTest = <E>(
       Effect.Error<ReturnType<typeof dispatchNext>>,
       SqlClient.SqlClient
     >,
-  ) => Effect.Effect<void, E, SqlClient.SqlClient | PluginHostPort>,
-  targets: readonly object[] = [
-    { id: "ops", format: "generic", url: "https://example.invalid/private" },
-    {
-      id: "slack",
-      format: "slack",
-      url: "https://hooks.slack.com/services/test",
-      appUrl: "https://factory.example.invalid",
-    },
-  ],
+    roles: ReturnType<typeof makeFakeProjectRoleStore>["service"],
+  ) => Effect.Effect<void, E, SqlClient.SqlClient | PluginHostPort | ProjectRolePort>,
+  targets: readonly object[] = [opsTarget, slackTarget],
 ) =>
   it.effect(name, () => {
     const roles = makeFakeProjectRoleStore();
@@ -812,21 +821,15 @@ const personWaitTest = <E>(
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2096-10-02T07:10:00.000Z"));
       yield* roles.service.setRole({ projectId, actorId, role: "owner" });
-      yield* test(dispatch);
+      yield* test(dispatch, roles.service);
     }).pipe(
       Effect.provide(
         PluginRegistry.layer.pipe(
           Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
         ),
       ),
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromUnknown({
-          T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON: JSON.stringify(
-            targets.map((target) => ({ projectId, ...target })),
-          ),
-        }),
-      ),
+      Effect.provideService(ProjectRolePort, roles.service),
+      Effect.provideService(ConfigProvider.ConfigProvider, targetsConfig(targets)),
     );
   });
 
@@ -970,6 +973,8 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
     );
     assert.strictEqual(plainTitle("é".repeat(120)), "é".repeat(120));
     assert.strictEqual(plainTitle("😀".repeat(121)), `${"😀".repeat(119)}…`);
+    assert.strictEqual(plainTitle("a\u034Fb\u3164 c"), "ab c");
+    assert.strictEqual(plainTitle("\u3164\u115F\u2800\u0301"), "");
   }),
 );
 
@@ -984,16 +989,24 @@ const appUrls = {
   other: 7,
 };
 personWaitTest(
-  "takes only a plain https address as a destination's appUrl",
-  () =>
+  "links only to a plain https appUrl, and still sends without one",
+  (dispatch) =>
     Effect.gen(function* () {
-      yield* runInterpreterMigrations();
-      yield* runFactorySteeringMigrations();
-      yield* installPolicy({ rules: [{ trigger: "blocked", target: "good", enabled: true }] });
-      const sql = yield* SqlClient.SqlClient;
+      const sql = yield* seedPersonWaits();
+      yield* installPolicy({ rules: [waitingRule("good"), waitingRule("path")] });
+      yield* queueWaitAlerts();
+      const path = "/workflows?factoryProject=alpha&section=run&request=req-alpha-asks";
+      assert.strictEqual(
+        (yield* dispatch)?.alert.link,
+        `https://factory.example.invalid:8443${path}`,
+      );
+      assert.strictEqual((yield* dispatch)?.alert.link, path);
       assert.deepStrictEqual((yield* readNotificationSummary(sql, projectId)).notificationTargets, [
-        { id: "none", format: "generic", hasAppUrl: false },
-        { id: "good", format: "generic", hasAppUrl: true },
+        { id: "none", format: "generic", appUrl: "missing" },
+        { id: "good", format: "generic", appUrl: "set" },
+        ...Object.keys(appUrls)
+          .slice(1)
+          .map((id) => ({ id, format: "generic", appUrl: "invalid" })),
       ]);
     }),
   [
@@ -1038,4 +1051,111 @@ personWaitTest("looks for waits through indexes, only in projects with a waiting
     assert.match(read, /SEARCH p USING PRIMARY KEY \(run_id=/);
     assert.notMatch(read, /SCAN (d|r|p|c)\b/);
   }),
+);
+
+personWaitTest(
+  "sends what still waits to every destination that has not had it, and to no other",
+  (dispatch, roles) =>
+    Effect.gen(function* () {
+      const sql = yield* seedPersonWaits();
+      const ops = targetsConfig([opsTarget]);
+      const without = targetsConfig([]);
+      const using = (config: ConfigProvider.ConfigProvider) =>
+        Effect.provideService(ConfigProvider.ConfigProvider, config);
+      const undelivered = Effect.map(readAlertChannel(sql, projectId), (c) => c.undeliveredAlerts);
+      const sentKinds = Effect.gen(function* () {
+        const kinds: string[] = [];
+        for (let body = yield* dispatch; body; body = yield* dispatch)
+          kinds.push(body.alert?.kind ?? "slack");
+        return kinds;
+      });
+      const both = ["question_asked", "check_paused"];
+
+      // No destination works at first. Two equal rules are one message.
+      yield* installPolicy({ rules: [waitingRule("ops"), waitingRule("ops")] });
+      yield* queueWaitAlerts().pipe(using(without));
+      yield* queueWaitAlerts().pipe(using(without));
+      assert.strictEqual(yield* undelivered, 2);
+      yield* queueWaitAlerts();
+      assert.strictEqual(yield* undelivered, 0);
+      assert.deepStrictEqual(yield* readUndeliveredAlerts(sql, 0), []);
+
+      // It goes away while the messages are queued, and comes back.
+      assert.isNull(yield* dispatch.pipe(using(without)));
+      assert.isNull(yield* dispatch.pipe(using(without)));
+      assert.strictEqual(yield* undelivered, 2);
+
+      // The rule's owner has no access: held once, not again at every search.
+      yield* roles.revokeRole({ projectId, actorId });
+      yield* queueWaitAlerts();
+      assert.isEmpty(yield* sentKinds);
+      assert.strictEqual(yield* undelivered, 2);
+      yield* roles.setRole({ projectId, actorId, role: "owner" });
+
+      // Saving the rules cancels what is queued.
+      yield* queueWaitAlerts();
+      yield* installPolicy({ rules: [waitingRule("ops")] });
+      assert.isNull(yield* dispatch);
+      yield* queueWaitAlerts().pipe(using(ops));
+      assert.deepStrictEqual(yield* sentKinds, both);
+
+      // Only the new destination hears of them, also after a check ran again and could not.
+      yield* TestClock.adjust("2 minutes");
+      yield* installPolicy({ rules: [waitingRule("ops"), waitingRule("slack")] });
+      yield* queueWaitAlerts();
+      assert.deepStrictEqual(yield* sentKinds, ["slack", "slack"]);
+      yield* sql`UPDATE factory_paused_checks SET paused_at_ms=9,presses=1,attempt=2`;
+      yield* TestClock.adjust("2 minutes");
+      yield* queueWaitAlerts();
+      assert.isEmpty(yield* sentKinds);
+      const [rows] = yield* sql`SELECT COUNT(*) AS alerts FROM factory_operator_alerts`;
+      assert.strictEqual(rows?.alerts, 2);
+    }),
+);
+
+personWaitTest("sends nothing about a wait whose time is up", (dispatch) =>
+  Effect.gen(function* () {
+    const sql = yield* seedPersonWaits();
+    yield* installPolicy({ rules: [waitingRule("ops")] });
+    yield* queueWaitAlerts();
+    yield* TestClock.setTime(Date.parse("2096-10-02T07:37:00.000Z"));
+    assert.isNull(yield* dispatch);
+    assert.strictEqual((yield* dispatch)?.alert.kind, "check_paused");
+    yield* installPolicy({ rules: [waitingRule("ops"), waitingRule("slack")] });
+    yield* TestClock.setTime(Date.parse("2096-10-09T14:30:00.000Z"));
+    yield* queueWaitAlerts();
+    assert.isEmpty(yield* sql`SELECT 1 FROM factory_notification_events WHERE target='slack'`);
+  }),
+);
+
+personWaitTest(
+  "keeps sending for other projects while one can't be read, and without a title that can't be read",
+  (dispatch, roles) =>
+    Effect.gen(function* () {
+      const sql = yield* seedPersonWaits();
+      const beta = ProjectId.make("beta");
+      yield* roles.setRole({ projectId: beta, actorId, role: "owner" });
+      yield* setTitle("req-alpha-asks", "Sort the wine list");
+      yield* sql`ALTER TABLE factory_work_items RENAME COLUMN redacted_summary TO gone`;
+      const setAlphaQuestion = (json: string) =>
+        sql`UPDATE orchestration_v2_projection_runtime_requests SET payload_json=${json} WHERE thread_id='thread-alpha'`;
+      yield* installPolicy({ rules: [waitingRule("ops")] });
+      yield* queueWaitAlerts();
+
+      yield* setAlphaQuestion("{");
+      yield* installPolicy({ rules: [waitingRule("beta-ops")] }, beta);
+      yield* queueWaitAlerts();
+      const requests: (string | undefined)[] = [];
+      for (let turn = 0; turn < 4; turn++) requests.push((yield* dispatch)?.alert.requestId);
+      assert.deepStrictEqual(requests, [undefined, undefined, "req-beta-asks", "req-beta-checks"]);
+
+      yield* setAlphaQuestion("{}");
+      yield* queueWaitAlerts();
+      assert.strictEqual((yield* dispatch)?.alert.subject, "req-alpha-asks");
+      assert.strictEqual((yield* dispatch)?.alert.subject, "req-alpha-checks");
+      assert.isEmpty(
+        yield* sql`SELECT 1 FROM factory_notification_events WHERE state!='delivered'`,
+      );
+    }),
+  [opsTarget, { ...opsTarget, projectId: "beta", id: "beta-ops" }],
 );

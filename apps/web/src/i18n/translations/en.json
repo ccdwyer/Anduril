@@ -14709,7 +14709,7 @@
   "8227e4f46809a2de": "Send workflow notifications",
   "7df20d143cb88f8d": "Add rule",
   "b988b1e3f37ea673": "No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.",
-  "af06a5787f7e715a": "Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.",
+  "a4067b347b62ad3e": "Use server-managed aliases only. Notifications share the event, workflow and run IDs, and the request’s title when a build waits for someone. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.",
   "037da3e7062cd983": "Unsaved changes · Notifications will be on after saving.",
   "20006e27028fa997": "Unsaved changes · Notifications will be paused after saving.",
   "be07bbebfdc0ce1c": "Notifications enabled",
@@ -14718,6 +14718,11 @@
     "Messages to these destinations can’t link to the request, because the server has no appUrl for them: ",
     ["_gt_1"],
     ". The server administrator can add it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
+  ],
+  "54a87ffe01f33106": [
+    "Messages to these destinations can’t link to the request, because their appUrl can’t be used: ",
+    ["_gt_1"],
+    ". It must be an HTTPS address without a path. The server administrator can correct it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON."
   ],
   "fc4f7303719f2170": "Questions and checks that couldn’t run are not sent.",
   "f1a359d36c7fc69e": "Send them too",
@@ -14734,7 +14739,7 @@
   "039cd2fefe2f9e84": "Destination unavailable. Choose another, deactivate this rule or pause notifications before saving.",
   "1cafbf66755a6b90": "Invalid destination. Choose a server alias or remove this rule before saving.",
   "967990caf9d7e7cf": "Active rule",
-  "2bbb73833145f766": "Saving cancels all queued notifications. Sends already in progress may finish. Only future events follow the new rules.",
+  "da18e39302926f1c": "Saving cancels all queued notifications. Sends already in progress may finish. Future events follow the new rules, and so do questions and checks that still wait.",
   "b8744f0914457e9f": "Save rules",
   "dbe3de25f59ee405": "Rules saved and enabled.",
   "5733e352fdcba572": "Rules saved. Notifications are paused.",

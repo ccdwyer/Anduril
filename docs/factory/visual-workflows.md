@@ -65,7 +65,7 @@ For code delivery, retain the builder and the owner's release gate from Build an
 
 Owners and operators can configure Sentry and Bugsnag under **Connections**. Supply names of project-scoped server secrets. Save paused while checking the source, then enable automatic intake when matching events should start work. Incident intake uses the project intake workflow.
 
-For notifications, enable Factory on the server and set `T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON` to an array of server-managed destinations. Example with an inert address follows.
+For notifications, enable Factory on the server and set `ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON` to an array of server-managed destinations. Example with an inert address follows.
 
 ```json
 [
@@ -82,9 +82,9 @@ For notifications, enable Factory on the server and set `T3CODE_FACTORY_NOTIFICA
 
 Use `slack` for an incoming Slack webhook on hooks.slack.com. Keep real URLs in server configuration. Select the destination alias and a trigger: someone has to act, approval, failure/budget, completion or step entry. Optionally filter by workflow and node. Check delivery receipts before acting on an uncertain send.
 
-The optional `appUrl` is the address where that destination's readers open Anduril. It turns the path in a message into a link that opens the request. Give an HTTPS address only, without a path, a user name, a query or a fragment. A destination with any other `appUrl` can't be used.
+The optional `appUrl` is the address where that destination's readers open Anduril. It turns the path in a message into a link that opens the request. Give an HTTPS address only, without a path, a user name, a query or a fragment. With any other `appUrl`, messages are still sent, but without a link, and the page names the destination.
 
-**Someone has to act** sends the agent's questions and checks that couldn't run, for the whole project. Each one is sent once to each destination, with the request's title, what to do and until when. It never includes the question, its answers or the check's output. Titles can come from anyone who can open an issue in a connected service, so a webhook receiver should treat `alert.subject` as untrusted text. Existing rules don't send these; add a rule for them. Nothing is sent after someone answers or runs the check again.
+**Someone has to act** sends the agent's questions and checks that couldn't run, for the whole project. Each one is sent once to each destination, with the request's title, what to do and until when. It never includes the question, its answers or the check's output. Titles can come from anyone who can open an issue in a connected service, so a webhook receiver should treat `alert.subject` as untrusted text. Existing rules don't send these; add a rule for them. Nothing is sent after someone answers or runs the check again, or once the time is up. If you change the rules or a destination comes back, what still waits is sent to the destinations that haven't had it.
 
 More kinds of alerts can follow, so a webhook receiver should ignore an `alert.kind` it doesn't know.
 
