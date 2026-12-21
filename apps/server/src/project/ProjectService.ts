@@ -60,6 +60,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly teamProject?: boolean | undefined;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -116,7 +117,11 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 /** A change the project's rules refuse, such as an invalid script ID: the caller's input is wrong, nothing failed. */
 export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>()(
   "ProjectInvalidError",
-  { projectId: ProjectId, detail: Schema.String },
+  {
+    projectId: ProjectId,
+    detail: Schema.String,
+    reason: Schema.optional(Schema.Literal("personal_folder")),
+  },
 ) {
   override get message(): string {
     return this.detail;
@@ -344,6 +349,37 @@ export const make = Effect.gen(function* () {
     return yield* new ProjectInvalidError({
       projectId,
       detail: `${workspaceRoot} holds a repository's worktrees but is not a checkout itself. Add one of its worktrees as the project instead.`,
+    });
+  });
+  const rejectPersonalFolder = Effect.fn("ProjectService.rejectPersonalFolder")(function* (
+    projectId: ProjectId,
+    workspaceRoot: string,
+  ) {
+    const isWindows = yield* HostProcess.isWindows;
+    const home = yield* HostProcess.HomeDirectory;
+    // The file's identity also catches links, other letter case and macOS's second path to a home
+    // folder. Windows file numbers are too large to compare, so there the resolved path decides.
+    const identity = Effect.fn(function* (folder: string) {
+      const real = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+      const info = isWindows ? Option.none() : yield* Effect.option(fileSystem.stat(real));
+      return Option.match(
+        Option.flatMap(info, ({ dev, ino }) => Option.map(ino, (value) => `${dev}:${value}`)),
+        { onNone: () => normalizeProjectPathForComparison(real), onSome: (value) => value },
+      );
+    });
+    const refused = [path.parse(workspaceRoot).root];
+    if (!isWindows) refused.push("/home", "/Users");
+    let folder = yield* fileSystem.realPath(home).pipe(Effect.orElseSucceed(() => home));
+    while (!refused.includes(folder)) {
+      refused.push(folder);
+      folder = path.dirname(folder);
+    }
+    const chosen = yield* identity(workspaceRoot);
+    if (!(yield* Effect.forEach(refused, identity)).includes(chosen)) return;
+    return yield* new ProjectInvalidError({
+      projectId,
+      reason: "personal_folder",
+      detail: "Open the folder of your website first. This one holds your other files too.",
     });
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
@@ -655,6 +691,7 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      if (input.teamProject) yield* rejectPersonalFolder(input.projectId, workspaceRoot);
       const trackedFolders = yield* normalizeTrackedFolders(
         input.projectId,
         workspaceRoot,

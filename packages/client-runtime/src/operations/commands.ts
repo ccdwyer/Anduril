@@ -70,6 +70,8 @@ export interface CreateProjectInput extends CommandMetadata {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  /** Setup of a team project: the server refuses the home folder and every folder around it. */
+  readonly teamProject?: boolean;
 }
 
 export interface UpdateProjectInput extends CommandMetadata {
@@ -499,6 +501,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly defaultModelSelection?: ModelSelection | null;
         readonly scripts?: ReadonlyArray<ProjectScript>;
         readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+        readonly teamProject?: boolean;
       }
     | {
         readonly type: "project.update";
@@ -541,6 +544,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
       : { defaultModelSelection: input.defaultModelSelection }),
     ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
     ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
+    ...(input.teamProject === undefined ? {} : { teamProject: input.teamProject }),
   });
 });
 

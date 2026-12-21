@@ -4,6 +4,7 @@ import {
   FACTORY_BUILDER_MODEL_PLUGIN,
   type EnvironmentId,
   type FactoryRolesListProjectMembersResult,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -12,6 +13,10 @@ import { publishSecondReview } from "../authoring/IntakeStarter";
 import { factoryLocation } from "./factoryLocation";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useId, useState } from "react";
+import {
+  openComputerSetup,
+  useCanSetUpComputer,
+} from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
 import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
@@ -32,6 +37,25 @@ const PROVIDER_NAMES: Record<Choice["providerFamily"], string> = {
 const keyOf = (choice: Pick<Choice, "providerFamily" | "model">) =>
   `${choice.providerFamily}:${choice.model}`;
 
+/** Opens the computer setup on its agents. Offer it only to someone who may set up the computer. */
+export function ConnectAiAccount({
+  environmentId,
+  projectId,
+  refresh,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  refresh: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      size="sm"
+      onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
+    >{gt`Connect an AI account`}</Button>
+  );
+}
+
 /** The project's default builder model, picked from the models its connected providers offer. */
 export function DefaultModelSetup({
   environmentId,
@@ -46,6 +70,7 @@ export function DefaultModelSetup({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
+  const canSetUp = useCanSetUpComputer(environmentId);
   const current = setup.defaultModel;
   const choices = setup.modelChoices ?? [];
   const [picked, setPicked] = useState<string | null>(null);
@@ -145,9 +170,17 @@ export function DefaultModelSetup({
         <span>{gt`Couldn't load the models. Refresh to try again.`}</span>
       ) : choices.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" render={<Link to="/welcome" hash={`agents:${environmentId}`} />}>
-            {gt`Set up an agent`}
-          </Button>
+          {canSetUp ? (
+            <ConnectAiAccount
+              environmentId={environmentId}
+              projectId={setup.projectId}
+              refresh={refresh}
+            />
+          ) : (
+            <Button size="sm" render={<Link to="/welcome" hash={`agents:${environmentId}`} />}>
+              {gt`Set up an agent`}
+            </Button>
+          )}
           <Button size="xs" variant="outline" onClick={() => refresh()}>{gt`Refresh`}</Button>
         </div>
       ) : (
