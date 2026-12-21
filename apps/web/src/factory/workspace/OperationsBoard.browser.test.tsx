@@ -1784,13 +1784,14 @@ describe("Factory operations board", () => {
       for (const [pause, words, offered] of [
         [checkPause, "It uses the same build and costs nothing.", true],
         [{ ...checkPause, canRerun: false }, "A project owner can run it again", false],
-        [{ ...checkPause, pressesLeft: 0 }, "every try is used up", false],
+        [{ ...checkPause, presses: 3, pressesLeft: 7 }, "Tried again: 3 of 10. Fix this", true],
+        [{ ...checkPause, presses: 10, pressesLeft: 0 }, "every try is used up", false],
         [{ ...checkPause, waiting: false }, "Waiting for a computer to run the check again", false],
       ] as const) {
         Object.assign(checkout, {
           run: "running",
           intake: "dispatched",
-          verification: null,
+          verification: "verified",
           pendingApprovals: 0,
           checkPause: pause,
         });
@@ -1811,6 +1812,7 @@ describe("Factory operations board", () => {
       }
       expect(state.rerun.mock.calls.map((call) => call[2])).toEqual([
         { runId: "run-1", nodeId: "check", presses: 0 },
+        { runId: "run-1", nodeId: "check", presses: 3 },
       ]);
     } finally {
       for (const key of Object.keys(checkout)) delete checkout[key];

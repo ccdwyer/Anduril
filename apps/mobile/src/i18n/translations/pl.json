@@ -15926,6 +15926,7 @@
     "” nie uruchomiło się, więc nic nie zostało ocenione."
   ],
   "19bf6632ec007178": ["Ostatnia próba się nie rozpoczęła: ", ["note"]],
+  "f5a3b835b438d55a": ["Ponowne próby: ", ["count"], " z ", ["max"], "."],
   "153f31441707d869": "Właściciel projektu może uruchomić je ponownie na tej samej kompilacji.",
   "f51cf1b7a59775a0": "Napraw to, a potem uruchom sprawdzenie ponownie. Używa tej samej kompilacji i nic nie kosztuje.",
   "eec7b06ff699cc54": "Nie można uruchomić go ponownie: wykorzystano wszystkie próby. Wstrzymaj tę kompilację na tablicy albo pozwól jej się zakończyć.",

@@ -528,6 +528,9 @@ export function checkPauseText(pause: CheckPause, gt: Translate) {
       reason ? checkNotRunText({ reason, ...(program ? { program } : {}) }, gt) : null,
       note ? gt`The last try did not start: ${{ note }}` : null,
       pause.approvalWaiting ? checkApprovalWaitsText(gt) : null,
+      pause.presses > 0
+        ? gt`Tried again: ${{ count: pause.presses }} of ${{ max: pause.presses + pause.pressesLeft }}.`
+        : null,
       !pause.canRerun
         ? gt`A project owner can run it again on the same build.`
         : pause.pressesLeft > 0

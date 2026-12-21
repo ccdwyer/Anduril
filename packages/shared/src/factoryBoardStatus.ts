@@ -131,7 +131,8 @@ export function classifyOperation(op: Op | null): {
   if (op.checkingResult) return status("verifying", "checking");
   if (op.run === "waiting_approval")
     return op.reviewedAtMs != null ? status("active", "answered") : status("review", "waiting");
-  if (op.verification === "verified" && op.reviewedAtMs == null)
+  // The build's own proof says nothing about a workflow check that still has to run.
+  if (op.verification === "verified" && op.reviewedAtMs == null && !op.checkPause)
     return status("review", "verified");
   if (op.run === "completed") return status("done", "completed");
   if (op.run === "running" || op.execution === "running") return status("active", "running");

@@ -154,7 +154,7 @@ A worker that can't run a check says so instead of failing it. Nothing was judge
 - That version of the project contains a special file, or a link that doesn't lead to something inside the project. Remove it from the project.
 - The worker couldn't prepare the check. Look at its free disk space and permissions. It may also have taken too long.
 - The check couldn't start, for example because the program in its first line isn't installed.
-- The check started, but a program it needs was not found or could not be run (exit code 126 or 127). Look at the change too. It may have removed that program from the project.
+- The check started, but a program it needs was not found or could not be run (exit code 126 or 127). Look at the change too. It may have removed that program from the project. A check doesn't use your shell's `PATH`: on macOS and Linux it finds programs in `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin`, `/usr/local/bin` and the folder of the worker's Node.js.
 
 Fix the cause, or pause that worker so another one takes the check. Then a project owner chooses **Run the check again**. The check runs on the same build, no agent starts and nothing is charged. If no computer can take it, the build goes on waiting and says so. After the check passes, the build continues as usual.
 

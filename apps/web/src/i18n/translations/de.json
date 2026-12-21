@@ -3770,6 +3770,7 @@
   ],
   "57939eac5286ab58": ["Die Prüfung „", ["check"], "“ lief nicht, daher wurde nichts beurteilt."],
   "19bf6632ec007178": ["Der letzte Versuch wurde nicht gestartet: ", ["note"]],
+  "f5a3b835b438d55a": ["Erneut versucht: ", ["count"], " von ", ["max"], "."],
   "153f31441707d869": "Ein Projektinhaber kann sie für denselben Build erneut ausführen.",
   "f51cf1b7a59775a0": "Behebe das und führe die Prüfung dann erneut aus. Sie nutzt denselben Build und kostet nichts.",
   "eec7b06ff699cc54": "Sie kann nicht erneut ausgeführt werden: Alle Versuche sind verbraucht. Stelle diesen Build auf dem Board zurück oder lass ihn enden.",

@@ -3745,6 +3745,7 @@
     "” não foi executada, então nada foi avaliado."
   ],
   "19bf6632ec007178": ["A última tentativa não começou: ", ["note"]],
+  "f5a3b835b438d55a": ["Novas tentativas: ", ["count"], " de ", ["max"], "."],
   "153f31441707d869": "Um proprietário do projeto pode executá-la novamente no mesmo build.",
   "f51cf1b7a59775a0": "Corrija isso e execute a verificação novamente. Ela usa o mesmo build e não custa nada.",
   "eec7b06ff699cc54": "Não é possível executá-la novamente: todas as tentativas foram usadas. Suspenda este build no quadro ou deixe-o terminar.",

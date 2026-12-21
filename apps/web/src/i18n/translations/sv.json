@@ -3707,6 +3707,7 @@
   ],
   "57939eac5286ab58": ["Kontrollen ”", ["check"], "” kördes inte, så inget bedömdes."],
   "19bf6632ec007178": ["Det senaste försöket startade inte: ", ["note"]],
+  "f5a3b835b438d55a": ["Nya försök: ", ["count"], " av ", ["max"], "."],
   "153f31441707d869": "En projektägare kan köra den igen på samma bygge.",
   "f51cf1b7a59775a0": "Åtgärda detta och kör sedan kontrollen igen. Den använder samma bygge och kostar inget.",
   "eec7b06ff699cc54": "Den kan inte köras igen: alla försök är förbrukade. Pausa bygget på tavlan eller låt det avslutas.",

@@ -3657,6 +3657,7 @@
   ],
   "57939eac5286ab58": ["The check “", ["check"], "” did not run, so nothing was judged."],
   "19bf6632ec007178": ["The last try did not start: ", ["note"]],
+  "f5a3b835b438d55a": ["Tried again: ", ["count"], " of ", ["max"], "."],
   "153f31441707d869": "A project owner can run it again on the same build.",
   "f51cf1b7a59775a0": "Fix this, then run the check again. It uses the same build and costs nothing.",
   "eec7b06ff699cc54": "It can’t be run again: every try is used up. Settle this build on the Board, or let it end.",

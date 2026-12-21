@@ -14853,6 +14853,7 @@
     " » ne s’est pas exécutée, donc rien n’a été évalué."
   ],
   "19bf6632ec007178": ["Le dernier essai n’a pas démarré : ", ["note"]],
+  "f5a3b835b438d55a": ["Nouvelles tentatives : ", ["count"], " sur ", ["max"], "."],
   "153f31441707d869": "Un propriétaire du projet peut la relancer sur le même build.",
   "f51cf1b7a59775a0": "Corrigez cela, puis relancez la vérification. Elle utilise le même build et ne coûte rien.",
   "eec7b06ff699cc54": "Impossible de la relancer : tous les essais sont épuisés. Suspendez ce build sur le tableau ou laissez-le se terminer.",

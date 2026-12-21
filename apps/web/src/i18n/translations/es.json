@@ -3746,6 +3746,7 @@
     "» no se ejecutó, así que no se evaluó nada."
   ],
   "19bf6632ec007178": ["El último intento no empezó: ", ["note"]],
+  "f5a3b835b438d55a": ["Reintentos: ", ["count"], " de ", ["max"], "."],
   "153f31441707d869": "Un propietario del proyecto puede volver a ejecutarla en la misma compilación.",
   "f51cf1b7a59775a0": "Soluciónalo y vuelve a ejecutar la comprobación. Usa la misma compilación y no cuesta nada.",
   "eec7b06ff699cc54": "No se puede volver a ejecutar: ya no quedan intentos. Aparta esta compilación en el tablero o deja que termine.",
