@@ -3169,6 +3169,20 @@ it.each([
   expect(screen.container.querySelector("#" + hash)?.textContent).toContain(label);
 });
 
+it("says builds need a Mac or Linux computer instead of a storage step on a Windows server", async () => {
+  readyProject();
+  state.hostOs = "windows";
+  await using screen = await render(setupBoard());
+  await expect.element(screen.getByText(/^Factory can't build on Windows yet\./)).toBeVisible();
+  expect(screen.container.querySelector("#factory-proof-storage")).toBeNull();
+  expect(screen.container.textContent).not.toContain("Ready to build");
+  state.hostOs = "linux";
+  await screen.rerender(setupBoard());
+  expect(screen.container.querySelector("#factory-proof-storage")).not.toBeNull();
+  expect(screen.container.textContent).toContain("Ready to build");
+  expect(screen.container.textContent).not.toContain("can't build on Windows");
+});
+
 it("shows separate server setup fixes on the board and drops stale member checks", async () => {
   setup("pm");
   state.managed = true;

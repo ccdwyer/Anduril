@@ -5059,6 +5059,7 @@
   "c3af8bb8022b12cf": "Bitte den Projektinhaber, den Browser unter „Computer einrichten“ zu installieren.",
   "ed9d5ce04402a177": "Nur ein Projekteigentümer kann die Einstellungen der Browserprüfung ändern.",
   "54ce0dab8e53ae30": "Browserprüfung einschalten",
+  "f9911ff624aaf6b8": "Factory kann unter Windows noch nicht bauen. Du kannst hier trotzdem mit Agenten chatten. Führe Anduril für Builds auf einem Mac oder Linux-Computer aus.",
   "67edc1a9181fa3ba": "Bestätige zuerst deine Inhaberschaft.",
   "315790cf67ebd396": "Build einreihen",
   "1cc155b7a36851b7": "Vorschau veröffentlichen",
@@ -9060,6 +9061,15 @@
   "c65de112b48a66ed": "Kopplungslink hinzufügen",
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
   "0ba14e4e920cfa00": "Oder lade die Desktop-App herunter",
+  "724f725d2ad0418e": [
+    "Erstelle zuerst ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Anduril aus dem Quellcode"
+    },
+    ". Führe dann aus:"
+  ],
   "0e79b7a6508a6286": "Dann",
   "b323b2c8fdb3736c": [
     "Überspringe die Installation, wenn du ",
@@ -23376,7 +23386,7 @@
   "8b1f3e04b036f01a": "Hostname",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (nur React-Web)",
-  "f9dce2cceb5ee909": "Windows (interaktiver Browser)",
+  "0df1d5b6e4cba08a": "Windows-PCs können noch keine Factory-Arbeit ausführen. Verwende einen Mac oder Linux-Computer.",
   "a94fc5cea7b7c96d": "Interaktive Slots",
   "b430193849d8735b": "Headless-Slots",
   "ba6ceb0ade4176c8": "Fähigkeiten (durch Kommas getrennt)",
@@ -23649,7 +23659,6 @@
     ["action"],
     "“, um eine Änderung zu beschreiben und den Plan vor Arbeitsbeginn zu prüfen."
   ],
-  "644bbf6984efe5e2": "KI-Konto verbinden",
   "2c8c9a1ce8afccb3": "Für neue Anfragen ist noch kein KI-Konto bereit.",
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",

@@ -5060,6 +5060,7 @@
   "c3af8bb8022b12cf": "Peça ao proprietário do projeto para instalar o navegador em Configuração do computador.",
   "ed9d5ce04402a177": "Só um proprietário do projeto pode alterar as configurações da verificação no navegador.",
   "54ce0dab8e53ae30": "Ativar a verificação no navegador",
+  "f9911ff624aaf6b8": "O Factory ainda não consegue fazer builds no Windows. Você ainda pode conversar com agentes aqui. Para builds, execute o Anduril em um Mac ou computador com Linux.",
   "67edc1a9181fa3ba": "Primeiro, confirme que você assumirá a propriedade do projeto.",
   "315790cf67ebd396": "Colocar uma compilação na fila",
   "1cc155b7a36851b7": "Publicar uma prévia",
@@ -9027,6 +9028,15 @@
   "c65de112b48a66ed": "Adicionar link de pareamento",
   "bc8ab792af1d656f": "Execute no seu computador:",
   "0ba14e4e920cfa00": "Ou baixe o app para desktop",
+  "724f725d2ad0418e": [
+    "Primeiro, ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "compile o Anduril a partir do código-fonte"
+    },
+    ". Depois, execute:"
+  ],
   "0e79b7a6508a6286": "Depois",
   "b323b2c8fdb3736c": [
     "Pule a instalação se você já tem o ",
@@ -23364,7 +23374,7 @@
   "8b1f3e04b036f01a": "Nome do host",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (apenas React-Web)",
-  "f9dce2cceb5ee909": "Windows (navegador interativo)",
+  "0df1d5b6e4cba08a": "PCs com Windows ainda não conseguem executar trabalho do Factory. Use um Mac ou computador com Linux.",
   "a94fc5cea7b7c96d": "Vagas interativas",
   "b430193849d8735b": "Vagas sem interface",
   "ba6ceb0ade4176c8": "Recursos (separados por vírgulas)",
@@ -23640,7 +23650,6 @@
     ["action"],
     "” acima para descrever uma alteração e revisar o plano antes do início do trabalho."
   ],
-  "644bbf6984efe5e2": "Conectar uma conta de IA",
   "2c8c9a1ce8afccb3": "Nenhuma conta de IA está pronta para novas solicitações.",
   "e1e1a83c18186492": "Não há um modelo de chat disponível para novas solicitações. Peça ao administrador do servidor que ative um.",
   "c452b16de2206e9c": "Esta conexão não pode iniciar chats. Peça ao administrador permissão para operar.",

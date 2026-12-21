@@ -162,7 +162,7 @@ Sync `/var/lib/factory/backups/<backup-id>/` off-host to your backup bucket (`ex
 
 ## 8. Enrolling Optional Platform Workers (`E-3` Windows, `E-4` Android)
 
-- **Windows Browser Worker (`E-3`):** Enroll a Windows 11 / Server 2022 interactive user-session host
+- **Windows Browser Worker (`E-3`):** Not in use yet: the server refuses new Windows workers. The plan is to enroll a Windows 11 / Server 2022 interactive user-session host
   advertising `["os.windows", "browser.chromium", "node.build"]` and run the web verification pack.
 - **Android Emulator Verifier (`E-4`):** Enroll an Android emulator host advertising
   `["android.emulator"]` and verify an Android-only check (e.g., hardware/gesture Back navigation)

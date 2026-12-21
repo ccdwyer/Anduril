@@ -155,6 +155,9 @@ it.effect("returns only a temporary setup code to a permitted project operator",
         rpc.enrollWorker({ ...request, allowedProjectIds: [ProjectId.make("other")] }, session),
       ),
     );
+    const windows = rpc.enrollWorker({ ...request, os: "windows" }, session);
+    assert.include((yield* Effect.flip(windows)).message, "Windows PCs can't run Factory work yet");
+    assert.lengthOf((yield* rpc.listWorkers({ projectId }, session)).workers, 0);
     const result = yield* encodeEnrollment(yield* rpc.enrollWorker(request, session));
     assert.notProperty(result, "localWorkerScript");
     assert.isTrue(result.enrollmentToken.startsWith("fws1_"));

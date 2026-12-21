@@ -37,7 +37,7 @@ import { Button } from "../../components/ui/button";
 import { useQuietThreadShell } from "../../state/entities";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
 import { PublishRecommendedWorkflow, useRecommendedWorkflow } from "../authoring/IntakeStarter";
 import { factoryRolesEnvironment, setFactoryProjectRole } from "../fleet/fleetRpc";
@@ -538,6 +538,13 @@ function ProjectSetup({
     (m) => m.projectId === setup.projectId && m.roles.includes("owner"),
   );
   const gt = useGT();
+  const onWindows =
+    useEnvironment(environmentId)?.serverConfig?.environment.platform.os === "windows";
+  const windowsNote = onWindows && (
+    <p className="text-warning">
+      {gt`Factory can't build on Windows yet. You can still chat with agents here. For builds, run Anduril on a Mac or Linux computer.`}
+    </p>
+  );
   const hash = useLocation({ select: (location) => location.hash });
   const access = useEnvironmentQuery(factoryRolesEnvironment.whoami({ environmentId, input: {} }));
   const principal = access.error ? undefined : access.data?.principal;
@@ -1051,6 +1058,7 @@ function ProjectSetup({
       why: gt`A computer with a free slot that runs the builds.`,
       // On one machine the coordinator enrolls itself with free headless slots at the first build.
       ready:
+        !onWindows &&
         !setup.isolationProblem &&
         (setup.localWorker === "available" || setup.localWorker === "on_demand"),
       waiting: setup.localWorker === "busy" ? gt`Waiting for a build slot` : undefined,
@@ -1211,7 +1219,11 @@ function ProjectSetup({
       responsible: administrator,
       detail: storageStatus[setup.proofStorage ?? "unavailable"],
     },
-  ].filter((item) => checks.web || item.id !== "factory-web-verifier");
+  ].filter(
+    ({ id }) =>
+      (checks.web || id !== "factory-web-verifier") &&
+      !(onWindows && id === "factory-proof-storage"),
+  );
   const previewSteps = [
     {
       id: "factory-web-preview",
@@ -1489,6 +1501,7 @@ function ProjectSetup({
   if (!inChat)
     return (
       <>
+        {windowsNote}
         {checklist}
         {roster.idleBuilder && (
           <IdleBuilderNotice
@@ -1505,6 +1518,7 @@ function ProjectSetup({
   const missing = remaining.find((item) => !item.waiting);
   return (
     <div className="max-h-[40vh] min-w-0 basis-full overflow-auto text-xs">
+      {windowsNote}
       <p role="status" className="text-warning">
         {remaining.some((item) => item.blocksQueue)
           ? gt`Work can't be queued until setup is finished.`

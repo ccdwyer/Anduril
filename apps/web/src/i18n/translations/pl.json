@@ -5725,6 +5725,7 @@
   "c3af8bb8022b12cf": "Poproś właściciela projektu o zainstalowanie przeglądarki w sekcji Konfiguracja komputera.",
   "ed9d5ce04402a177": "Tylko właściciel projektu może zmienić ustawienia sprawdzenia w przeglądarce.",
   "54ce0dab8e53ae30": "Włącz sprawdzenie w przeglądarce",
+  "f9911ff624aaf6b8": "Factory nie może jeszcze budować w systemie Windows. Nadal możesz tu rozmawiać z agentami. Aby budować, uruchom Anduril na Macu lub komputerze z Linuksem.",
   "67edc1a9181fa3ba": "Najpierw potwierdź przejęcie projektu.",
   "315790cf67ebd396": "Dodawanie kompilacji do kolejki",
   "1cc155b7a36851b7": "Publikowanie podglądu",
@@ -9769,6 +9770,15 @@
   "c65de112b48a66ed": "Dodaj link parowania",
   "bc8ab792af1d656f": "Uruchom na swoim komputerze:",
   "0ba14e4e920cfa00": "Albo pobierz aplikację desktopową",
+  "724f725d2ad0418e": [
+    "Najpierw ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "zbuduj Anduril z kodu źródłowego"
+    },
+    ". Następnie uruchom:"
+  ],
   "0e79b7a6508a6286": "Potem",
   "b323b2c8fdb3736c": [
     "Pomiń instalację, jeśli masz już ",
@@ -24875,7 +24885,7 @@
   "8b1f3e04b036f01a": "Nazwa hosta",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (tylko React-Web)",
-  "f9dce2cceb5ee909": "Windows (przeglądarka interaktywna)",
+  "0df1d5b6e4cba08a": "Komputery z systemem Windows nie mogą jeszcze wykonywać pracy Factory. Użyj Maca lub komputera z Linuksem.",
   "a94fc5cea7b7c96d": "Miejsca interaktywne",
   "b430193849d8735b": "Miejsca bez interfejsu",
   "ba6ceb0ade4176c8": "Możliwości (oddzielone przecinkami)",
@@ -25148,7 +25158,6 @@
     ["action"],
     "” powyżej, aby opisać zmianę i sprawdzić plan przed rozpoczęciem pracy."
   ],
-  "644bbf6984efe5e2": "Połącz konto AI",
   "2c8c9a1ce8afccb3": "Żadne konto AI nie jest gotowe na nowe zgłoszenia.",
   "e1e1a83c18186492": "Brak modelu czatu dla nowych zgłoszeń. Poproś administratora serwera o włączenie modelu.",
   "c452b16de2206e9c": "To połączenie nie może rozpoczynać czatów. Poproś administratora o uprawnienia do obsługi.",

@@ -4962,6 +4962,7 @@
   "c3af8bb8022b12cf": "Be projektägaren installera webbläsaren under Datorkonfiguration.",
   "ed9d5ce04402a177": "Bara en projektägare kan ändra inställningarna för webbläsarkontrollen.",
   "54ce0dab8e53ae30": "Slå på webbläsarkontrollen",
+  "f9911ff624aaf6b8": "Factory kan inte bygga i Windows än. Du kan fortfarande chatta med agenter här. Kör Anduril på en Mac eller Linux-dator för att bygga.",
   "67edc1a9181fa3ba": "Bekräfta först att du tar över som projektägare.",
   "315790cf67ebd396": "Köa ett bygge",
   "1cc155b7a36851b7": "Publicera en förhandsvisning",
@@ -8895,6 +8896,15 @@
   "c65de112b48a66ed": "Lägg till parkopplingslänk",
   "bc8ab792af1d656f": "Kör på din dator:",
   "0ba14e4e920cfa00": "Eller ladda ned skrivbordsappen",
+  "724f725d2ad0418e": [
+    "Börja med att ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "bygga Anduril från källkoden"
+    },
+    ". Kör sedan:"
+  ],
   "0e79b7a6508a6286": "Sedan",
   "b323b2c8fdb3736c": [
     "Hoppa över installationen om du redan har ",
@@ -23169,7 +23179,7 @@
   "8b1f3e04b036f01a": "Värdnamn",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (endast React-Web)",
-  "f9dce2cceb5ee909": "Windows (interaktiv webbläsare)",
+  "0df1d5b6e4cba08a": "Windows-datorer kan inte utföra Factory-arbete än. Använd en Mac eller Linux-dator.",
   "a94fc5cea7b7c96d": "Interaktiva platser",
   "b430193849d8735b": "Platser utan gränssnitt",
   "ba6ceb0ade4176c8": "Funktioner (kommaseparerade)",
@@ -23442,7 +23452,6 @@
     ["action"],
     "” ovan för att beskriva en ändring och granska planen innan arbetet börjar."
   ],
-  "644bbf6984efe5e2": "Anslut ett AI-konto",
   "2c8c9a1ce8afccb3": "Inget AI-konto är redo för nya förfrågningar.",
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",

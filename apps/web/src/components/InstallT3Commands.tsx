@@ -1,13 +1,38 @@
+import { cliReleaseIndexPageUrl, newestCliReleaseVersion } from "@t3tools/shared/cliRelease";
 import { T, Var } from "gt-react";
+import { useEffect, useState } from "react";
 import { cn } from "~/lib/utils";
 
 import {
   APP_CLI_NAME,
   APP_INSTALL_PS1_URL,
   APP_INSTALL_SH_URL,
+  appUserDocUrl,
 } from "@t3tools/contracts/appIdentity";
 
 import { CommandBlock } from "./CommandBlock";
+
+/** Whether the installers have a stable release to install; undefined until GitHub answers. */
+function useHasRelease() {
+  const [released, setReleased] = useState<boolean>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks GitHub once per visit, so the installers show up with the first release instead of with a new build.
+  useEffect(() => {
+    const url = cliReleaseIndexPageUrl(1);
+    if (url === null) return;
+    let left = false;
+    void fetch(url, { signal: AbortSignal.timeout(5_000), referrerPolicy: "no-referrer" })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((releases) => newestCliReleaseVersion(releases, "stable") !== undefined)
+      .catch(() => false)
+      .then((found) => {
+        if (!left) setReleased(found);
+      });
+    return () => {
+      left = true;
+    };
+  }, []);
+  return released;
+}
 
 /**
  * Setup steps for another computer: install `t3`, then run `command`. Both installers are shown
@@ -20,8 +45,30 @@ export function InstallT3Commands({
   readonly command: string;
   readonly className?: string;
 }) {
-  if (APP_INSTALL_SH_URL === null)
+  const released = useHasRelease();
+  const sourceGuide = appUserDocUrl("install.md");
+  if (APP_INSTALL_SH_URL === null || sourceGuide === null || released === undefined)
     return <CommandBlock command={command} {...(className ? { className } : {})} />;
+  if (!released)
+    return (
+      <div className={cn("space-y-2", className)}>
+        <p className="text-xs text-muted-foreground">
+          <T>
+            First{" "}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href={`${sourceGuide}#build-from-source`}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              build Anduril from source
+            </a>
+            . Then run:
+          </T>
+        </p>
+        <CommandBlock command={command} />
+      </div>
+    );
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
