@@ -20,7 +20,7 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
-import { buildsRefusal, workflowTurnRefusal } from "./chatTurns.ts";
+import { buildsRefusal, makeLinkedStartHold, workflowTurnRefusal } from "./chatTurns.ts";
 import { FACTORY_STEP_ENDED, LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -78,14 +78,14 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
 
-/** The Build switch's refusal says which switch is off, so it carries its own text. */
-interface BuildsOff {
-  readonly buildsOff: string;
+/** A refusal whose text depends on the control that holds, such as which Build switch is off. */
+interface Held {
+  readonly code: "builds_off" | "linked_start_held";
+  readonly text: string;
 }
-const codeOf = (refusal: Refusal | BuildsOff) =>
-  typeof refusal === "string" ? refusal : "builds_off";
-const textOf = (refusal: Refusal | "unrecorded" | BuildsOff) =>
-  typeof refusal === "string" ? REFUSALS[refusal] : refusal.buildsOff;
+const codeOf = (refusal: Refusal | Held) => (typeof refusal === "string" ? refusal : refusal.code);
+const textOf = (refusal: Refusal | "unrecorded" | Held) =>
+  typeof refusal === "string" ? REFUSALS[refusal] : refusal.text;
 
 /** A restart continuation runs on the original turn's dispatch, so only the dollar cap bounds it. */
 const CONTINUATION_OVER_BUDGET =
@@ -186,6 +186,7 @@ export const layer = Layer.effect(
     const requestOf = yield* makeRequestOf;
     const isDescendant = yield* makeIsDescendant;
     const heldThreadOf = yield* makeHeldThreadOf;
+    const linkedStart = yield* makeLinkedStartHold;
     const budget = yield* BudgetEnforcementPort;
 
     const spentPast = (projectId: string, requestId: string) =>
@@ -243,7 +244,29 @@ export const layer = Layer.effect(
       const buildsOff = yield* buildsRefusal(threadId, projectId, "agent").pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
-      return buildsOff === null ? null : { buildsOff };
+      return buildsOff === null ? null : { code: "builds_off" as const, text: buildsOff };
+    });
+
+    /**
+     * A linked computer's workflow or Team task sends its later turns into the chat it already has
+     * here. They meet what its first turn met, also in a chat that is no factory request, such as
+     * one opened under a drain. An answer only lets a turn go on, so a drain leaves it alone.
+     */
+    const linkedHold = Effect.fn("FactoryAgentSendGate.linkedHold")(function* (
+      command: DispatchedCommand,
+      target: string,
+      scope: McpInvocationContext.McpInvocationScope,
+    ) {
+      if (scope.client?.linked !== true || command.type === "queued-run.cancel") return null;
+      const [chat] = yield* sql<{ readonly project_id: string; readonly workflow: string }>`
+        SELECT project_id, json_extract(payload_json, '$.workflowRun.workflow') AS workflow
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${target} AND json_extract(payload_json, '$.workflowRun') IS NOT NULL`;
+      if (chat === undefined) return null;
+      const text = yield* command.type === "runtime-request.respond"
+        ? linkedStart.reason
+        : linkedStart.refusal(chat.workflow, chat.project_id);
+      return text === null ? null : { code: "linked_start_held" as const, text };
     });
 
     const carriedRefusal = Effect.fn("FactoryAgentSendGate.carriedRefusal")(function* (
@@ -463,13 +486,14 @@ export const layer = Layer.effect(
         // Projection loss must not bypass a durable Stop on a mapped thread.
         return command.type !== "queued-run.cancel" && (yield* heldThreadOf(target)) !== null
           ? ("step_stopped" as const)
-          : null;
+          : yield* linkedHold(command, target, scope);
       }
       const sender = scope.thread?.threadId ?? null;
       // Fable, 17:50 UTC: no agent text or answer may pass for a factory correction.
       const refusal = carriesHeader(command)
         ? ("forged_header" as const)
-        : yield* decide(command, sender, target, request);
+        : ((yield* decide(command, sender, target, request)) ??
+          (yield* linkedHold(command, target, scope)));
       if (replay.length > 0) return refusal;
       const revision = yield* revisions(request.requestId, sender, target);
       const subject = yield* subjectOf(command);
@@ -550,7 +574,7 @@ export const layer = Layer.effect(
       yield* sql`
         INSERT INTO factory_steering_schedule_refusals (
           command_id, scheduled_task_id, thread_id, reason, refused_at
-        ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${typeof reason === "string" ? reason : "builds_off"},
+        ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${typeof reason === "string" ? reason : reason.code},
           ${refusedAt})
         ON CONFLICT (command_id) DO NOTHING
       `;

@@ -58,21 +58,29 @@ export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
 });
 
 /**
- * Why another computer's Team task may not start in this project: what stops a Team request made
- * here, except that builds off count only where somebody owns the project.
+ * Why a linked computer may start no turn here, in a new chat or in one its workflow already has: a
+ * workflow step meets the freeze, as one of this computer's own does. A Team task also meets a
+ * drain, and builds off where somebody owns the project.
  */
-export const linkedTeamRefusal = Effect.fn("Factory.linkedTeamRefusal")(function* (
-  projectId: string,
-) {
-  const { factoryOn, teamReason } = yield* makeStartHold;
-  if (!factoryOn) return null;
-  // The task gets a new chat, so there is none to ask about yet.
-  return (
-    (yield* teamReason) ??
-    (yield* buildsRefusal("", projectId, "agent").pipe(
-      Effect.orElseSucceed(() => CONTROLS_UNREADABLE),
-    ))
-  );
+export const makeLinkedStartHold = Effect.gen(function* () {
+  const { factoryOn, reason, teamReason } = yield* makeStartHold;
+  const sql = yield* SqlClient.SqlClient;
+  // No chat of the task counts as a person's own, so there is none to name.
+  const builds = (projectId: string): Effect.Effect<string | null> =>
+    factoryOn
+      ? buildsRefusal("", projectId, "agent").pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orElseSucceed(() => CONTROLS_UNREADABLE),
+        )
+      : Effect.succeed(null);
+  const refusal = Effect.fn("Factory.linkedStartRefusal")(function* (
+    workflow: string,
+    projectId: string,
+  ) {
+    if (workflow !== TEAM_REQUEST_WORKFLOW) return yield* reason;
+    return (yield* teamReason) ?? (yield* builds(projectId));
+  });
+  return { reason, teamReason, builds, refusal };
 });
 
 /** What a message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
