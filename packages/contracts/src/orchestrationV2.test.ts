@@ -90,7 +90,7 @@ describe("orchestration V2 contracts", () => {
     ).toThrow();
   });
 
-  it("skips turn item types from a newer server in snapshots and turn-item events", () => {
+  it("reads chats from a newer server with turn item types and queue pauses it doesn't know", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
@@ -124,6 +124,25 @@ describe("orchestration V2 contracts", () => {
       sourceItemId: turnItem.id,
       item: turnItem,
     });
+    const paused = {
+      id: "run-1",
+      threadId: "thread-1",
+      ordinal: 1,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      providerThreadId: null,
+      userMessageId: "message-1",
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      queueHeld: true,
+      queueHeldReason: "from-a-future-server",
+      requestedAt: DateTime.formatIso(now),
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
     const projection = {
       thread: {
         createdBy: "user",
@@ -145,7 +164,7 @@ describe("orchestration V2 contracts", () => {
         archivedAt: null,
         deletedAt: null,
       },
-      runs: [],
+      runs: [paused],
       attempts: [],
       nodes: [],
       subagents: [],
@@ -163,26 +182,33 @@ describe("orchestration V2 contracts", () => {
       visibleTurnItems: [projected(0, future), projected(1, known)],
       updatedAt: DateTime.formatIso(now),
     };
-    const turnItemEvent = (sequence: number, payload: unknown) => ({
+    const updated = (type: string, sequence: number, payload: unknown) => ({
       kind: "event",
       sequence,
       event: {
         id: `event-${sequence}`,
-        type: "turn-item.updated",
+        type,
         threadId: "thread-1",
         occurredAt: DateTime.formatIso(now),
         payload,
       },
     });
 
-    const [snapshot, futureEvent, knownEvent] = decodeWireItems([
+    const turnItemEvent = (sequence: number, payload: unknown) =>
+      updated("turn-item.updated", sequence, payload);
+
+    const [snapshot, futureEvent, knownEvent, pausedEvent] = decodeWireItems([
       { kind: "snapshot", snapshotSequence: 1, projection },
       turnItemEvent(2, future),
       turnItemEvent(3, known),
+      updated("run.updated", 4, paused),
     ]);
 
     expect(snapshot).toMatchObject({ kind: "snapshot" });
     if (snapshot?.kind !== "snapshot") throw new Error("expected a snapshot");
+    const [run] = snapshot.projection.runs;
+    expect([run?.id, run?.queueHeld, run?.queueHeldReason]).toEqual(["run-1", true, undefined]);
+    expect(pausedEvent).toMatchObject({ kind: "event", event: { payload: run } });
     expect(snapshot.projection.turnItems.map((turnItem) => turnItem.id)).toEqual(["item-known"]);
     expect(snapshot.projection.visibleTurnItems.map((row) => row.item.id)).toEqual(["item-known"]);
     // The same snapshot with an ID table: refs resolve before unknown items are skipped.
