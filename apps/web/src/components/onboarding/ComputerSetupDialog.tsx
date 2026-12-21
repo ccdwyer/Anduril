@@ -25,8 +25,18 @@ import { ProjectChecks, ToolCheck, useComputerCheck } from "./ComputerChecks";
 
 const isRolesError = Schema.is(FactoryRolesError);
 
-type SetupProps = { environmentId: EnvironmentId; projectId?: ProjectId; close: () => void };
-export default function ComputerSetupDialog({ environmentId, projectId, close }: SetupProps) {
+type SetupProps = {
+  environmentId: EnvironmentId;
+  projectId?: ProjectId;
+  onlyIfNeeded?: boolean;
+  close: () => void;
+};
+export default function ComputerSetupDialog({
+  environmentId,
+  projectId,
+  onlyIfNeeded,
+  close,
+}: SetupProps) {
   const [selected, select] = useState(projectId);
   const projects = useProjects().filter(
     (p) => p.environmentId === environmentId && !p.archivedAt && !p.isScratch,
@@ -42,6 +52,7 @@ export default function ComputerSetupDialog({ environmentId, projectId, close }:
       label={label}
       select={select}
       close={close}
+      onlyIfNeeded={onlyIfNeeded}
     />
   );
 }
@@ -53,6 +64,7 @@ export function Checklist({
   label,
   select,
   close,
+  onlyIfNeeded,
 }: {
   environmentId: EnvironmentId;
   current: ProjectId | undefined;
@@ -60,6 +72,7 @@ export function Checklist({
   label: string | undefined;
   select: (id: ProjectId) => void;
   close: () => void;
+  onlyIfNeeded?: boolean | undefined;
 }) {
   const gt = useGT();
   const state = useComputerCheck(environmentId, current);
@@ -118,6 +131,15 @@ export function Checklist({
     info.agentReady &&
     (!project.dependencies.length ||
       (project.approved && project.dependencies.every((d) => d.kind === "ready")));
+  const [shown, setShown] = useState(!onlyIfNeeded);
+  const settled = !busy && (!!info || !!state.error) && checkedAgents === signedIn;
+  if (!shown && settled && !ready) setShown(true);
+  const finished = !shown && settled && ready;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Close the host's dialog once the first check finds nothing left to do.
+  useEffect(() => {
+    if (finished) close();
+  }, [finished, close]);
+  if (!shown) return null;
   return (
     <Dialog
       open

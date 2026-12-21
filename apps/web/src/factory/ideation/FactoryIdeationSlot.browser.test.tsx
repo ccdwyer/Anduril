@@ -52,6 +52,7 @@ const fixture = vi.hoisted(() => ({
   phones: undefined as string[] | undefined,
   mobileVerifiers: undefined as Record<"ios" | "android", string | null> | undefined,
   queue: vi.fn(),
+  idleBuilder: undefined as string | undefined,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -130,6 +131,7 @@ vi.mock("../../state/query", () => ({
             access: fixture.submitAccess,
           },
           requestAccess: fixture.requestAccess,
+          ...(fixture.idleBuilder ? { idleBuilder: fixture.idleBuilder } : {}),
           ...(fixture.phones
             ? { projectProducts: { choice: "phone", phones: fixture.phones, updatedAtMs: 1 } }
             : {}),
@@ -577,7 +579,7 @@ it("keeps the PM's own wording intact while guiding a new request in the selecte
     );
     expect(
       screen.getByTestId("factory-ideation-brief").element().getAttribute("placeholder"),
-    ).toContain("bienvenida");
+    ).toContain("Envío gratis");
     fixture.failure = "";
     await screen.rerender(slot());
     const answer = screen.getByTestId("question-input-visible-web-1");
@@ -676,6 +678,40 @@ it("starts the wording from the text the brief quotes and still waits for the PM
     fixture.brief = "Welcome returning customers above the sign-in button.";
     fixture.recommended = null;
   }
+});
+
+it("says where the build will run when another computer is ready but builds still run here", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.submitAccess = "allowed";
+  await using screen = await render(slot());
+  await expect.element(screen.getByTestId("question-input-visible-web-1")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Choose where builds run" }).query()).toBeNull();
+  fixture.idleBuilder = "Workshop";
+  try {
+    await screen.rerender(slot());
+    await expect
+      .element(screen.getByText(/^Builds run on this server\. Workshop is ready to build/))
+      .toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Choose where builds run" }).element().getAttribute("href"),
+    ).toContain("section=connections");
+  } finally {
+    fixture.idleBuilder = undefined;
+    fixture.submitAccess = "role_required";
+  }
+});
+
+it("tells a new request that quoted words become the exact text to check", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "not_found";
+  await using screen = await render(slot());
+  await expect
+    .element(screen.getByTestId("factory-ideation-brief"))
+    .toHaveAttribute("placeholder", "Example: Show \u201cFree shipping\u201d above the cart.");
+  await expect
+    .element(screen.getByText(/Put the exact words you want to see in quotes/))
+    .toBeVisible();
 });
 
 const SCOPE_NOTE =

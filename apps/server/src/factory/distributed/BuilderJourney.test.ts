@@ -35,7 +35,7 @@ import * as Layer from "effect/Layer";
 import * as ConfigProvider from "effect/ConfigProvider";
 import { HttpRouter, HttpServer } from "effect/http";
 
-import { builderOptions, chooseBuilder, waitingBuilders } from "./BuilderChoice.ts";
+import { builderOptions, chooseBuilder, idleBuilder, waitingBuilders } from "./BuilderChoice.ts";
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
@@ -363,16 +363,20 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
         const workers = yield* registry.listWorkers({ projectId });
         const choose = chooseBuilder(sql, projectId, workerId, workers);
         expect(yield* Effect.isFailure(choose)).toBe(true);
+        expect(yield* idleBuilder(sql, projectId)).toBeUndefined();
         yield* poll();
         expect((yield* builderOptions(sql, projectId, workers, true))?.builder.choices).toEqual([
           { workerId, status: "ready" },
         ]);
+        expect(yield* idleBuilder(sql, projectId)).toBe("builder.local");
         yield* sql`UPDATE factory_builder_reports SET route=json_set(route,'$.model','other')`;
         expect((yield* builderOptions(sql, projectId, workers, true)).builder.choices).toEqual([
           { workerId, status: "model", requiredModel: model, builderModel: "other" },
         ]);
+        expect(yield* idleBuilder(sql, projectId)).toBeUndefined();
         yield* poll();
         yield* choose;
+        expect(yield* idleBuilder(sql, projectId)).toBeUndefined();
         yield* sql`UPDATE factory_builder_reports SET reported_at_ms=0`;
         expect((yield* waitingBuilders(sql)).get(projectId)).toEqual({
           name: "builder.local",

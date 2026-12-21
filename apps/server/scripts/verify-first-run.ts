@@ -14,7 +14,8 @@ import {
   handleWorkerInstallFile,
   isWorkerInstallFile,
 } from "../src/factory/distributed/WorkerInstall.ts";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 
 const server = NodePath.resolve(import.meta.dirname, "..");
@@ -31,30 +32,123 @@ async function freePort() {
   return String(address.port);
 }
 
+const recommendedModel = (page: Page) =>
+  page.getByLabel("Model", { exact: true }).locator("option:checked").innerText();
+
+type Shop = ReturnType<typeof shop>;
+/** A disposable home with a fake Codex and a Git project named Shop with a web build. */
+function shop(t: NodeTest.TestContext) {
+  const home = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "first-run-")),
+  );
+  const bin = NodePath.join(home, "bin");
+  const cwd = NodePath.join(home, "Shop");
+  const remote = NodePath.join(home, "origin.git");
+  const receipts = NodePath.join(home, "receipts");
+  const env = {
+    HOME: home,
+    SHELL: NodePath.join(bin, "sh"),
+    LANG: "en_US.UTF-8",
+    PATH: [bin, "/usr/bin", "/bin"].join(NodePath.delimiter),
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_NOSYSTEM: "1",
+    PLAYWRIGHT_BROWSERS_PATH: NodePath.join(home, "browsers"),
+    PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
+  };
+  t.after(() => NodeFS.rmSync(home, { recursive: true, force: true }));
+  NodeFS.mkdirSync(bin);
+  NodeFS.mkdirSync(cwd);
+  NodeFS.symlinkSync(process.execPath, NodePath.join(bin, "node"));
+  // Keep a login shell from selecting a host provider ahead of the fixture.
+  NodeFS.writeFileSync(
+    env.SHELL,
+    '#!/bin/sh\nif [ "$1" = "-ilc" ]; then exec /bin/sh -c "$2"; fi\nexec /bin/sh "$@"\n',
+    { mode: 0o755 },
+  );
+  const peer = NodeFS.readFileSync(
+    NodePath.join(server, "src/factory/execution/PublicPathCodex.fixture.mjs"),
+    "utf8",
+  );
+  writeFakeCli({
+    directory: bin,
+    name: "codex",
+    source: peer,
+    env: { FIXTURE_RECEIPTS: receipts, FIXTURE_WORKTREES: NodePath.join(home, "worktrees") },
+  });
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("git", args, {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  git("init", "-b", "main");
+  git("init", "--bare", "-b", "main", remote);
+  NodeFS.writeFileSync(NodePath.join(cwd, "index.html"), "<!doctype html><h1>Shop</h1>");
+  NodeFS.writeFileSync(
+    NodePath.join(cwd, "check.test.cjs"),
+    'require("node:assert")(require("node:fs").readFileSync("index.html","utf8").includes("<h1>"))',
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(cwd, "build.mjs"),
+    'import fs from "node:fs";import "./check.test.cjs";fs.mkdirSync("dist",{recursive:true});fs.copyFileSync("index.html","dist/index.html")',
+  );
+  git("add", ".");
+  git("-c", "user.name=Shop", "-c", "user.email=fixture", "commit", "-m", "Start shop");
+  const base = git("rev-parse", "main");
+  git("remote", "add", "origin", remote);
+  git("push", "-u", "origin", "main");
+  return { home, bin, cwd, remote, receipts, env, git, base };
+}
+
+function serve(
+  t: NodeTest.TestContext,
+  { home, env }: Shop,
+  port: string,
+  nodeArgs: string[] = [],
+) {
+  return () => {
+    const child = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        ...nodeArgs,
+        NodePath.join(server, "dist/bin.mjs"),
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        port,
+      ],
+      { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
+    const lines = NodeReadline.createInterface({ input: child.stdout });
+    const pairing = new Promise<string>((resolve, reject) => {
+      lines.on("line", (line) => {
+        const match = /^Pairing URL: (\S+)/.exec(line);
+        if (match?.[1]) resolve(match[1]);
+      });
+      lines.once("close", () => reject(new Error("Server exited before pairing")));
+    });
+    const stop = async () => {
+      child.kill();
+      const deadline = AbortSignal.timeout(5000);
+      const terminate = () => child.kill("SIGKILL");
+      deadline.addEventListener("abort", terminate);
+      await closed;
+      deadline.removeEventListener("abort", terminate);
+    };
+    return { pairing, stop };
+  };
+}
+
 NodeTest.test(
   "a first owner can request, review and add a checked change to the project",
   { timeout: 150_000 },
   async (t) => {
-    const home = NodeFS.realpathSync(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "first-run-")),
-    );
-    const bin = NodePath.join(home, "bin");
-    const cwd = NodePath.join(home, "Shop");
-    const remote = NodePath.join(home, "origin.git");
-    const receipts = NodePath.join(home, "receipts");
-    const env = {
-      HOME: home,
-      SHELL: NodePath.join(bin, "sh"),
-      LANG: "en_US.UTF-8",
-      PATH: [bin, "/usr/bin", "/bin"].join(NodePath.delimiter),
-      GIT_ALLOW_PROTOCOL: "file",
-      GIT_CONFIG_NOSYSTEM: "1",
-      PLAYWRIGHT_BROWSERS_PATH: NodePath.join(home, "browsers"),
-      PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
-    };
-    t.after(() => NodeFS.rmSync(home, { recursive: true, force: true }));
-    NodeFS.mkdirSync(bin);
-    NodeFS.mkdirSync(cwd);
+    const fixture = shop(t);
+    const { home, cwd, remote, receipts, env, git, base } = fixture;
     // Redirect only the install command. The verifier still launches the real pinned browser.
     const preload = NodePath.join(home, "installer.mjs");
     NodeFS.writeFileSync(
@@ -74,46 +168,6 @@ NodeTest.test(
       if (!fs.existsSync("attempted")) { fs.writeFileSync("attempted",""); process.exit(1); }
       fs.symlinkSync(${JSON.stringify(cache)}, "browsers","dir");`,
     );
-    NodeFS.symlinkSync(process.execPath, NodePath.join(bin, "node"));
-    // Keep a login shell from selecting a host provider ahead of the fixture.
-    NodeFS.writeFileSync(
-      env.SHELL,
-      '#!/bin/sh\nif [ "$1" = "-ilc" ]; then exec /bin/sh -c "$2"; fi\nexec /bin/sh "$@"\n',
-      { mode: 0o755 },
-    );
-    const peer = NodeFS.readFileSync(
-      NodePath.join(server, "src/factory/execution/PublicPathCodex.fixture.mjs"),
-      "utf8",
-    );
-    writeFakeCli({
-      directory: bin,
-      name: "codex",
-      source: peer,
-      env: { FIXTURE_RECEIPTS: receipts, FIXTURE_WORKTREES: NodePath.join(home, "worktrees") },
-    });
-    const git = (...args: string[]) =>
-      NodeChildProcess.execFileSync("git", args, {
-        cwd,
-        env,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    git("init", "-b", "main");
-    git("init", "--bare", "-b", "main", remote);
-    NodeFS.writeFileSync(NodePath.join(cwd, "index.html"), "<!doctype html><h1>Shop</h1>");
-    NodeFS.writeFileSync(
-      NodePath.join(cwd, "check.test.cjs"),
-      'require("node:assert")(require("node:fs").readFileSync("index.html","utf8").includes("<h1>"))',
-    );
-    NodeFS.writeFileSync(
-      NodePath.join(cwd, "build.mjs"),
-      'import fs from "node:fs";import "./check.test.cjs";fs.mkdirSync("dist",{recursive:true});fs.copyFileSync("index.html","dist/index.html")',
-    );
-    git("add", ".");
-    git("-c", "user.name=Shop", "-c", "user.email=fixture", "commit", "-m", "Start shop");
-    const base = git("rev-parse", "main");
-    git("remote", "add", "origin", remote);
-    git("push", "-u", "origin", "main");
 
     const browser = await chromium.launch();
     try {
@@ -130,41 +184,7 @@ NodeTest.test(
         t.diagnostic(name);
       };
       const port = await freePort();
-      const start = () => {
-        const child = NodeChildProcess.spawn(
-          process.execPath,
-          [
-            "--import",
-            preload,
-            NodePath.join(server, "dist/bin.mjs"),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            port,
-          ],
-          { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] },
-        );
-        const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-        t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
-        const lines = NodeReadline.createInterface({ input: child.stdout });
-        const pairing = new Promise<string>((resolve, reject) => {
-          lines.on("line", (line) => {
-            const match = /^Pairing URL: (\S+)/.exec(line);
-            if (match?.[1]) resolve(match[1]);
-          });
-          lines.once("close", () => reject(new Error("Server exited before pairing")));
-        });
-        const stop = async () => {
-          child.kill();
-          const deadline = AbortSignal.timeout(5000);
-          const terminate = () => child.kill("SIGKILL");
-          deadline.addEventListener("abort", terminate);
-          await closed;
-          deadline.removeEventListener("abort", terminate);
-        };
-        return { pairing, stop };
-      };
+      const start = serve(t, fixture, port, ["--import", preload]);
       let running = start();
       try {
         const pairing = await running.pairing;
@@ -286,13 +306,14 @@ NodeTest.test(
         enter("Enable checks and publish the workflow");
         await text("Turn on the browser check").click();
         await text("Publish recommended workflow").click();
-        enter("Choose the build model");
-        await page.getByLabel("Model", { exact: true }).selectOption({ label: "gpt-5.4" });
+        enter("Accept the recommended build model");
+        await page.getByText(/^Builds are charged to (the )?Codex/).waitFor();
+        NodeAssert.equal(await recommendedModel(page), "gpt-5.4 (Recommended)");
         await text("Use this model").click();
         await page.getByRole("switch", { checked: false }).waitFor();
         enter("Open a request before setup finishes");
         await text("New request").click();
-        const draft = page.getByPlaceholder(/Example: Add/);
+        const draft = page.getByPlaceholder(/^Example:/);
         const shortcut = page.getByRole("link", { name: "Next: Build switch" });
         await shortcut.waitFor();
         await draft.fill("Show Secure checkout on the home page");
@@ -444,6 +465,165 @@ NodeTest.test(
         await running.stop();
       }
     } finally {
+      await browser.close();
+    }
+  },
+);
+
+NodeTest.test(
+  "a first owner chooses a second computer and its first build runs there",
+  { skip: HostProcess.Platform.defaultValue() === "win32", timeout: 240_000 },
+  async (t) => {
+    const fixture = shop(t);
+    const { home, receipts, env } = fixture;
+    // An installed browser lets the repository step turn on the browser check too.
+    const cache = chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, "");
+    NodeFS.symlinkSync(cache, env.PLAYWRIGHT_BROWSERS_PATH, "dir");
+    const builder = NodePath.join(home, "builder");
+    const builderBin = NodePath.join(builder, "bin");
+    const builderReceipts = NodePath.join(builder, "receipts");
+    NodeFS.mkdirSync(builderBin, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(builder, "tmp"));
+    NodeFS.symlinkSync(process.execPath, NodePath.join(builderBin, "node"));
+    // The other computer's Codex signs in on first use, then makes the requested edit.
+    const events = [
+      { type: "thread.started", thread_id: "fixture" },
+      { type: "turn.started" },
+      {
+        type: "item.completed",
+        item: { id: "item_0", type: "agent_message", text: "Committed the checkout banner." },
+      },
+      {
+        type: "turn.completed",
+        usage: { input_tokens: 20, cached_input_tokens: 0, output_tokens: 12 },
+      },
+    ];
+    NodeFS.writeFileSync(
+      NodePath.join(builderBin, "codex"),
+      `#!/usr/bin/env node
+      const fs = require("node:fs");
+      const args = process.argv.slice(2).join(" ");
+      const signedIn = require("node:path").join(process.env.CODEX_HOME ?? ".", "signed-in");
+      if (args === "--version") { console.log("codex-cli 0.200.0"); process.exit(0); }
+      if (args === "login status") process.exit(fs.existsSync(signedIn) ? 0 : 1);
+      if (args === "login --device-auth") { fs.writeFileSync(signedIn, ""); process.exit(0); }
+      try { fs.readFileSync(0); } catch {}
+      fs.appendFileSync(${JSON.stringify(builderReceipts)}, args + "\\n");
+      const page = fs.readFileSync("index.html", "utf8");
+      fs.writeFileSync("index.html", page.replace(/<h1>[^<]*<\\/h1>/, "<h1>Secure checkout</h1>"));
+      for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event));`,
+      { mode: 0o755 },
+    );
+    const port = await freePort();
+    const start = serve(t, fixture, port);
+    let running = start();
+    let worker: NodeChildProcess.ChildProcess | undefined;
+    t.after(() => worker?.kill("SIGKILL"));
+    const browser = await chromium.launch();
+    let step = "Start the server";
+    const enter = (name: string) => {
+      step = name;
+      t.diagnostic(name);
+    };
+    try {
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        locale: "en-US",
+      });
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: `http://127.0.0.1:${port}`,
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(30_000);
+      const text = (value: string) => page.getByText(value, { exact: true }).first();
+      enter("Pair and turn on building");
+      await page.goto(await running.pairing);
+      await text("Turn on building and web checks").click();
+      await text("Waiting for the server to come back").waitFor();
+      await running.stop();
+      running = start();
+      await running.pairing;
+      enter("Choose the folder and become the first owner");
+      await text("Choose folder").click();
+      await text("Shop").click();
+      await text("Use folder").click();
+      await text("Continue to ownership").click();
+      await text("Become the first owner of this project").click();
+      enter("Confirm the repository, browser check and recommended workflow in one action");
+      await text("Also turns on the recommended build steps. You can change them later.").waitFor();
+      await text("Use this folder and check builds").click();
+      enter("Accept the recommended model without reopening Computer setup");
+      await page.getByText(/^Builds are charged to (the )?Codex/).waitFor();
+      NodeAssert.equal(await recommendedModel(page), "gpt-5.4 (Recommended)");
+      NodeAssert.equal(await text("Publish recommended workflow").count(), 0);
+      await text("Use this model").click();
+      await page.getByRole("switch", { checked: false }).click();
+      NodeAssert.equal(await page.getByRole("dialog").count(), 0);
+      enter("Add a builder and copy its command");
+      await page.getByRole("link", { name: "Connections", exact: true }).click();
+      await page.getByTestId("enroll-on-server-checkbox").click();
+      await text("Add builder and copy command").click();
+      const clipboard = () =>
+        (
+          globalThis as unknown as { navigator: { clipboard: { readText(): Promise<string> } } }
+        ).navigator.clipboard.readText();
+      await page.waitForFunction(clipboard);
+      const command = await page.evaluate(clipboard);
+      enter("Run the command on the other computer");
+      worker = NodeChildProcess.spawn("/bin/sh", ["-c", command + " --foreground"], {
+        cwd: builder,
+        env: {
+          HOME: builder,
+          PATH: [builderBin, "/usr/bin", "/bin"].join(NodePath.delimiter),
+          LANG: "en_US.UTF-8",
+          TMPDIR: NodePath.join(builder, "tmp"),
+        },
+        stdio: "ignore",
+      });
+      enter("See on the Board that builds still run here while the other computer is ready");
+      const board = page.url().replace("section=connections", "section=board");
+      await page.goto(board);
+      const idle = page.getByText(
+        /^Builds run on this server\. \S+ is ready to build this project\./,
+      );
+      await idle.waitFor({ timeout: 90_000 });
+      await page.getByRole("link", { name: "Choose where builds run" }).click();
+      enter("Choose the other computer after reading what leaves this server and who pays");
+      await page
+        .getByText(
+          /^Each build sends the files of Shop from this server to (\S+) and uses gpt-5\.4 with the Codex sign-in on \1, which pays for it\.$/,
+        )
+        .waitFor();
+      const choose = page.getByRole("button", { name: /^Build on \S+$/ });
+      await choose.click();
+      await choose.waitFor({ state: "hidden" });
+      await page.goto(board);
+      await text("New request").waitFor();
+      NodeAssert.equal(await idle.count(), 0);
+      enter("Ask for quoted text and find it already answered");
+      await text("New request").click();
+      await page.getByPlaceholder(/^Example:/).fill('Show "Secure checkout" on the home page');
+      await text("Continue to questions").click();
+      const answer = page.getByPlaceholder("Write your answer…");
+      await answer.waitFor();
+      NodeAssert.equal(await answer.inputValue(), "Secure checkout");
+      await text("Accept and queue").click();
+      enter("Build on the chosen computer");
+      await text("Review this build for delivery?").waitFor({ timeout: 120_000 });
+      NodeAssert.equal(NodeFS.readFileSync(builderReceipts, "utf8").trim().split("\n").length, 1);
+      NodeAssert.equal(NodeFS.existsSync(receipts), false);
+    } catch (error) {
+      // Playwright call logs can hold the pairing URL, so report only assertions and timeouts.
+      const reason =
+        error instanceof NodeAssert.AssertionError
+          ? error.message
+          : error instanceof Error && error.name === "TimeoutError"
+            ? "timed out"
+            : "unexpected result";
+      NodeAssert.fail(`${step} failed (${reason}).`);
+    } finally {
+      worker?.kill();
+      await running.stop();
       await browser.close();
     }
   },

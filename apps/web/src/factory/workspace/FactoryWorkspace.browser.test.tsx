@@ -53,10 +53,30 @@ vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockImpleme
 );
 
 vi.mock(import("./RepositorySetup"), () => ({
-  RepositorySetup: ({ canManage, environmentId, projectId, webBuildCommand }) =>
+  RepositorySetup: ({
+    canManage,
+    environmentId,
+    projectId,
+    webBuildCommand,
+    publishWorkflow,
+    refresh,
+  }) =>
     canManage ? (
-      <span data-web-build={webBuildCommand}>
+      <span data-web-build={webBuildCommand} data-publish-workflow={String(!!publishWorkflow)}>
         Repository controls for {environmentId} / {projectId}
+        {publishWorkflow && (
+          <button
+            onClick={async () => {
+              await publishWorkflow();
+              state.bound = true;
+              state.webBuild = "configured";
+              refresh(true);
+              state.change();
+            }}
+          >
+            Save the repository and publish
+          </button>
+        )}
       </span>
     ) : null,
 }));
@@ -113,6 +133,8 @@ const state = vi.hoisted(() => ({
   setupActor: "alice",
   publishStep: "",
   workflowVersion: null as number | "unavailable" | null,
+  idleBuilder: undefined as string | undefined,
+  signedIn: null as Atom.Atom<readonly import("@t3tools/contracts").ServerProvider[]> | null,
   webBuild: "missing" as string,
   products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
   suggestion: undefined as string | null | undefined,
@@ -213,6 +235,8 @@ function setup(role = "owner") {
   state.publishStep = "";
   state.workflowVersion = null;
   state.webBuild = "missing";
+  state.idleBuilder = undefined;
+  state.signedIn = null;
   state.products = undefined;
   state.suggestion = undefined;
   state.mobileVerifierBindings = [];
@@ -417,6 +441,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               query === "workspace-submission"
             ? {
                 canBecomeOwner: state.offer,
+                ...(state.idleBuilder ? { idleBuilder: state.idleBuilder } : {}),
                 projectProducts: state.products,
                 mobileVerifiers: state.mobile,
                 phoneChecks: state.phoneChecks,
@@ -546,6 +571,17 @@ const localConnection = vi.hoisted(() => ({
   providers: new Map<string, readonly unknown[]>([["env", []]]),
   listeners: new Set<() => void>(),
 }));
+vi.mock(import("../../state/server"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    environmentProvidersIgnoringCheckedAtAtom: ((environmentId) =>
+      state.signedIn ??
+      real.environmentProvidersIgnoringCheckedAtAtom(
+        environmentId,
+      )) as typeof real.environmentProvidersIgnoringCheckedAtAtom,
+  };
+});
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: (() => ({
@@ -1444,6 +1480,51 @@ it("keeps the browser and detected build on the first visit to a clear website",
   expect(state.save).not.toHaveBeenCalled();
 });
 
+it("publishes the recommended workflow with the repository only once the workflow could run", async () => {
+  setup();
+  state.suggestion = "web";
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
+  const repository = () => screen.container.querySelector("[data-publish-workflow]");
+  expect(repository()?.getAttribute("data-publish-workflow")).toBe("true");
+  state.products = { choice: "phone", phones: ["ios"], updatedAtMs: 42 };
+  await act(state.change);
+  expect(repository()?.getAttribute("data-publish-workflow")).toBe("false");
+});
+
+it("keeps the saved repository and shows why publishing failed on the guided step that follows", async () => {
+  setup();
+  state.maintain = true;
+  state.suggestion = "web";
+  reviewRpc.validate.mockResolvedValueOnce(
+    AsyncResult.success({
+      result: { valid: false, issues: [{ message: "The build step is missing." }] },
+    }),
+  );
+  await using screen = await render(setupBoard());
+  await userEvent.click(screen.getByRole("button", { name: "Save the repository and publish" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Publish recommended workflow" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("The build step is missing.")).toBeVisible();
+  await expect.element(screen.getByText(/^Repository controls for/)).not.toBeVisible();
+});
+
+it("says on the Board when builds still run here although another computer is ready", async () => {
+  readyProject();
+  await using screen = await render(setupBoard());
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Choose where builds run" }).query()).toBeNull();
+  state.idleBuilder = "Workshop";
+  await act(state.change);
+  await expect
+    .element(
+      screen.getByText(/^Builds run on this server\. Workshop is ready to build this project\./),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Choose where builds run" })).toBeVisible();
+});
+
 it("omits web check commands and disabled reasons for a phone-only project", async () => {
   readyProject();
   state.products = { choice: "phone", phones: ["ios"], updatedAtMs: 42 };
@@ -1850,6 +1931,49 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
     config: { providerFamily: "claude", model: "claude-opus-5-5" },
   });
   await expect.element(failed).not.toBeInTheDocument();
+});
+
+it("starts a first model choice on a recommended priced model and says whose account pays", async () => {
+  setup();
+  state.modelChoices = [
+    { providerFamily: "codex", model: "gpt-6.3-astra", label: "GPT-6.3 Astra", priced: false },
+    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+    { providerFamily: "claude", model: "claude-opus-5-5", label: "Claude Opus 5.5", priced: true },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await expect.element(screen.getByLabelText("Model")).toHaveValue("codex:gpt-5-codex");
+  await expect
+    .element(screen.getByRole("option", { name: "GPT-5 Codex (Recommended)" }))
+    .toBeInTheDocument();
+  await expect
+    .element(screen.getByText("Builds are charged to the Codex account on this server."))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Use this model" }));
+  expect(state.save.mock.calls[0]?.[2].config).toEqual({
+    providerFamily: "codex",
+    model: "gpt-5-codex",
+  });
+});
+
+it("keeps the paying account's email hidden until the owner asks to see it", async () => {
+  setup();
+  state.modelChoices = [
+    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+  ];
+  state.signedIn = Atom.make([
+    {
+      enabled: true,
+      auth: { status: "authenticated", email: "payer@example.com", label: "ChatGPT Pro" },
+      models: [{ slug: "gpt-5-codex", isDefault: true }],
+    },
+  ] as unknown as readonly import("@t3tools/contracts").ServerProvider[]);
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await expect
+    .element(screen.getByText(/^Builds are charged to the Codex account on this server\./))
+    .toBeVisible();
+  expect(screen.container.textContent).not.toContain("payer@example.com");
+  await userEvent.click(screen.getByRole("button", { name: "Toggle account email visibility" }));
+  await expect.element(screen.getByText("payer@example.com")).toBeVisible();
 });
 
 it.each(["medium", "high", "remote"])(

@@ -11,6 +11,7 @@ import {
   type FactoryRolesWhoamiInput,
   type FactoryRolesWhoamiResult,
 } from "@t3tools/contracts";
+import { idleBuilder } from "../distributed/BuilderChoice.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,15 @@ const make = Effect.gen(function* () {
   const roles = yield* ProjectRoleStore;
   const guard = yield* ProjectAccessGuard;
   const sql = yield* SqlClient.SqlClient;
+  // Only someone who can choose the builder learns that one is waiting, as in the fleet's picker.
+  const waitingBuilder = (
+    projectId: string,
+    principal: { readonly globalOperator: boolean },
+    session: C1RpcSession,
+  ) =>
+    principal.globalOperator && session.scopes.includes(AuthOrchestrationOperateScope)
+      ? idleBuilder(sql, projectId).pipe(Effect.orElseSucceed(() => undefined))
+      : Effect.undefined;
   const workers = yield* WorkerRegistryPort;
   const checkBoardBrowser = yield* makeBoardBrowserCheck;
   const checkPhone = yield* makeBoardPhoneCheck;
@@ -318,8 +328,10 @@ const make = Effect.gen(function* () {
       const choosesModel =
         principal.rolesByProject[input.projectId]?.includes("owner") ||
         session.scopes.includes(AuthEnvironmentMaintainScope);
+      const waiting = yield* waitingBuilder(input.projectId, principal, session);
       return {
         members,
+        ...(waiting ? { idleBuilder: waiting } : {}),
         ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         ...(phoneChecks ? { phoneChecks } : {}),
@@ -364,9 +376,10 @@ const make = Effect.gen(function* () {
         steer: yield* permission(initial, "steer"),
         approve: yield* permission(initial, "approve"),
       };
-      yield* checkMember;
+      const waiting = yield* waitingBuilder(input.projectId, yield* checkMember, session);
       return {
         members,
+        ...(waiting ? { idleBuilder: waiting } : {}),
         ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         requestAccess,

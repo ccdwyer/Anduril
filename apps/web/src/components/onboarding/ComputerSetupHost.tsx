@@ -16,7 +16,13 @@ import { create } from "zustand";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 
-type Target = { environmentId: EnvironmentId; projectId?: ProjectId; onClose?: () => void };
+type Target = {
+  environmentId: EnvironmentId;
+  projectId?: ProjectId;
+  onClose?: () => void;
+  /** Stay hidden, and close, when the check finds nothing left to do. */
+  onlyIfNeeded?: boolean;
+};
 const useSetup = create<{ target: Target | null }>(() => ({ target: null }));
 const SetupDialog = lazy(() => import("./ComputerSetupDialog"));
 export function openComputerSetup(target: Target) {

@@ -506,6 +506,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           {...(principal?.globalOperator
             ? {
                 builder: workersQuery.data?.builder,
+                projectTitle: project?.title,
                 onChooseBuilder: async (workerId) => {
                   const result = await setFleetBuilder(registry, environmentId, {
                     projectId,

@@ -43,7 +43,7 @@ From the Anduril source folder, `node apps/server/dist/bin.mjs factory backup` c
 3. Put your saved project folder on the new computer or download a fresh copy from Git. Open **Project setup → Change project folder**. Select the top-level project folder and choose **Use folder**. If asked, open a chat for the project first.
 4. If Anduril says a commit is missing or the repository is different, check the folder and get the missing work first. Choose **Use this folder anyway** only if you’re sure you want future builds to start from that copy. It won’t bring back missing code.
 5. Check the folder and base branch, then choose **Use this repository**. Follow **Computer setup** to finish any missing checks.
-6. If you use other computers for Codex builds, open **Connections → Workers**. Follow **Set up another computer** if shown. Open **Set up a builder** and choose **Add builder and copy command**. Run the new command on the builder computer and follow the [builder sign-in steps](../factory/distributed-checks.md#optional-codex-builders). Choose the builder when it’s ready.
+6. If you use other computers for Codex builds, open **Connections → Workers**. Follow **Set up another computer** if shown. Choose **Add builder and copy command** (open **Set up a builder** first if it is closed). Run the new command on the builder computer and follow the [builder sign-in steps](../factory/distributed-checks.md#optional-codex-builders). Choose the builder when it’s ready.
 7. Review the model and costs, then turn on the **Build switch** in **Project setup**. Repeat for each project. Check **Backups** on the new server and turn daily backups back on if you want them.
 
 ## Check work that was in progress

@@ -38,6 +38,8 @@ interface Props {
   refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
+  /** Publishes the recommended workflow right after the repository is confirmed. The caller shows its error. */
+  publishWorkflow?: (() => Promise<unknown>) | undefined;
 }
 
 const isPluginError = Schema.is(FactoryPluginError);
@@ -108,6 +110,7 @@ function OwnerSetup({
   refresh,
   webBuildCommand,
   simplified,
+  publishWorkflow,
 }: Props) {
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
@@ -188,6 +191,7 @@ function OwnerSetup({
         disabled={query.isPending}
         webBuildCommand={webBuildCommand}
         simplified={!!simplified}
+        publishWorkflow={publishWorkflow}
       />
       {!requiredChecks && query.data?.projectScripts && !query.error && (
         <ProjectChecks
@@ -270,6 +274,7 @@ function RepositoryForm({
   disabled,
   webBuildCommand,
   simplified,
+  publishWorkflow,
 }: {
   environmentId: EnvironmentId;
   setup: Checkout;
@@ -279,6 +284,7 @@ function RepositoryForm({
   disabled: boolean;
   webBuildCommand: string | undefined;
   simplified: boolean;
+  publishWorkflow: Props["publishWorkflow"];
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
@@ -328,13 +334,14 @@ function RepositoryForm({
         secretBindings: {},
         config: webPreset(command),
       });
-      if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return;
+      if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return true;
     } catch {
       // Reported below; the Browser check row can enable it on its own.
     }
     setMessage(
       gt`Repository saved. The browser check is not on yet. Turn it on under Browser check.`,
     );
+    return false;
   };
   const save = async (verify: boolean) => {
     if (unavailable) return;
@@ -375,7 +382,9 @@ function RepositoryForm({
             },
           });
           setEdit(null);
-          if (verify && webBuildCommand) await enableWeb(webBuildCommand);
+          // The recommended workflow cannot run without the check it asks for.
+          const checked = !webBuildCommand || (verify && (await enableWeb(webBuildCommand)));
+          if (checked) await publishWorkflow?.();
           reload(true);
           return true;
         }
@@ -521,6 +530,9 @@ function RepositoryForm({
           </Button>
         )}
         {!compact && moreActions}
+        {publishWorkflow && !configured && (
+          <span className="basis-full text-muted-foreground">{gt`Also turns on the recommended build steps. You can change them later.`}</span>
+        )}
       </div>
     </div>
   );

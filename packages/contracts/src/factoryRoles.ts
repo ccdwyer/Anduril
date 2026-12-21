@@ -131,6 +131,8 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
   ),
   submitterId: Schema.optionalKey(Schema.NullOr(SteeringAuthorId)),
   canBecomeOwner: Schema.optionalKey(Schema.Boolean),
+  /** A ready builder computer while builds still run on this server. Sent only to a caller who can choose it. */
+  idleBuilder: Schema.optionalKey(Schema.String),
   readiness: Schema.optionalKey(
     Schema.Struct({
       actorId: SteeringAuthorId,
