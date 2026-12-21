@@ -4,6 +4,7 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
@@ -37,10 +38,12 @@ export const STOCK_SEND_DEFERRED =
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 
+type Sender = Pick<TurnMessage, "createdBy" | "scheduledTaskId">;
+
 /** Who asks for the turn. A scheduled task's message counts as an agent's. */
 type TurnSender = "person" | "agent" | "server";
 
-const senderOf = (message: TurnMessage): TurnSender =>
+const senderOf = (message: Sender): TurnSender =>
   message.scheduledTaskId !== undefined || message.createdBy === "agent"
     ? "agent"
     : message.createdBy === "user"
@@ -196,9 +199,14 @@ export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(func
   switch (refusal) {
     case null:
       return null;
-    // Outside a Factory request only a workflow's step is held.
-    case BUILDER_UNMETERED_TURN:
-      return (yield* stepFreezeRefusal(message.threadId)) === null ? null : pause("frozen");
+    // Outside a Factory request a freeze holds what nobody typed, and a workflow's step.
+    case BUILDER_UNMETERED_TURN: {
+      const frozen =
+        senderOf(message) === "person"
+          ? (yield* stepFreezeRefusal(message.threadId)) !== null
+          : (yield* readControlMode(yield* SqlClient.SqlClient)) === "freeze";
+      return frozen ? pause("frozen") : null;
+    }
     case STOCK_SEND_STOPPED:
       return pause();
     case STOCK_SEND_SETTLED:
@@ -211,6 +219,36 @@ export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(func
       return pause("builds_off");
   }
 });
+
+/** Whether a person typed the message, so it passes one that waits for a freeze to end. */
+export const typedByPerson = (message: Sender) => senderOf(message) === "person";
+
+/**
+ * How a message nobody typed waits instead of starting an idle chat, or null if it may start. The
+ * rest is refused before it gets here (in a Factory chat, and the workflow engine's,
+ * which sends its own again) or goes on with a turn that had begun (a restart, a usage limit).
+ */
+export const idleMessagePause = Effect.fn("Factory.idleMessagePause")(function* (
+  message: ServerMessage,
+  projectId: string,
+) {
+  if (
+    typedByPerson(message) ||
+    fromWorkflowEngine(message) ||
+    message.restartContinuationOfRunId !== undefined ||
+    message.usageLimitContinuationOfRunId !== undefined ||
+    message.idleCompaction !== undefined ||
+    (yield* isBuilderThread(message.threadId))
+  )
+    return null;
+  return yield* waitingMessagePause(message, projectId);
+});
+
+/** What a message held with its queue shows, also once the message that Factory paused is gone. */
+export const inheritedPause = (runs: ReadonlyArray<OrchestrationV2Run>) => {
+  const paused = runs.find((run) => run.status === "queued" && run.queueHeldReason !== undefined);
+  return paused === undefined ? {} : { queueHeldReason: paused.queueHeldReason };
+};
 
 /** Why a waiting message may not join the running turn either. */
 export const QUEUED_BY_FACTORY =
@@ -265,6 +303,13 @@ interface TurnMessage {
   readonly scheduledTaskId?: string | undefined;
 }
 
+/** What else tells the server's own messages apart. */
+interface ServerMessage extends TurnMessage {
+  readonly restartContinuationOfRunId?: string | undefined;
+  readonly usageLimitContinuationOfRunId?: string | undefined;
+  readonly idleCompaction?: unknown;
+}
+
 /** The server stamps an app's message `user` and a tool's `agent`, whatever they send. */
 const fromWorkflowEngine = (message: TurnMessage) =>
   message.createdBy === "system" &&
@@ -297,6 +342,26 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
 /** What a failed check answers. It refuses every turn, but the engine may send its own again. */
 export const uncheckedTurnRefusal = (message: TurnMessage) =>
   fromWorkflowEngine(message) ? CONTROLS_UNREADABLE : BUILDER_UNMETERED_TURN;
+
+/**
+ * Whether a helper's result will be refused every time, since a chat's role never changes. The
+ * gates refuse a chat whose role they cannot read the same way, and there it may pass later.
+ */
+export const isLastingRefusal = Effect.fn("Factory.isLastingRefusal")(
+  function* (error: unknown, threadId: string) {
+    if (
+      !Predicate.isTagged(error, "OrchestratorCommandRejectedError") ||
+      !Predicate.hasProperty(error, "cause") ||
+      error.cause !== BUILDER_UNMETERED_TURN
+    )
+      return false;
+    const sql = yield* SqlClient.SqlClient;
+    const builder = yield* sql`
+      SELECT 1 FROM factory_thread_roles WHERE thread_id = ${threadId} AND role = 'builder'`;
+    return builder.length > 0;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /**
  * A pause or a failed read ends, and the engine then sends the same turn again, so that refusal

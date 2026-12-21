@@ -88,6 +88,8 @@ export interface ThreadRunControls {
   readonly canSteer: boolean;
   readonly canResume: boolean;
   readonly queuedCount: number;
+  /** Also counts paused updates, which hold up nothing the user sends. */
+  readonly waitingCount: number;
 }
 
 const IDLE: ThreadRunControls = {
@@ -96,13 +98,15 @@ const IDLE: ThreadRunControls = {
   canSteer: false,
   canResume: false,
   queuedCount: 0,
+  waitingCount: 0,
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
-  const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  if (thread === null) return { ...IDLE, queuedCount };
+  const waitingCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
+  const queuedCount = workflow?.queuedRuns.length ?? 0;
+  if (thread === null) return { ...IDLE, queuedCount, waitingCount };
   const { projection } = thread;
   const runtime = deriveThreadStructureRuntime(projection);
   const busy = threadRuntimeIsActive(runtime);
@@ -119,6 +123,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       workflow?.isHeld === true,
     ),
     queuedCount,
+    waitingCount,
   };
 }
 

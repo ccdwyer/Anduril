@@ -124,12 +124,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
+  const waitingCount = queuedRuns.length + (workflow?.pausedUpdates.length ?? 0);
+  const hadQueuedRuns = useRef(waitingCount > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
   useEffect(() => {
-    if (queuedRuns.length > 0) hadQueuedRuns.current = true;
+    if (waitingCount > 0) hadQueuedRuns.current = true;
     else if (hadQueuedRuns.current) uikit().dismissSheet();
-  }, [queuedRuns.length]);
+  }, [waitingCount]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (resuming || busyRunId !== null) return;
@@ -191,11 +192,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {pause ? (
         <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
           <Text fontSize={14} color={theme.muted}>
-            {pause.text}
+            {pause.updates === null ? pause.text : `${pause.updates} ${pause.text}`}
           </Text>
           <Button
             label={m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
             onPress={() => {
               if (workspaceMissing) return;
               setResuming(true);
@@ -228,7 +229,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {editBlockedReason}
         </Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {waitingCount === 0 ? (
         <Text
           key="empty"
           fontSize={14}

@@ -21,6 +21,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
@@ -35,7 +36,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -47,9 +50,11 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ProviderRuntimeRecoveryService from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import {
   makeMessage,
+  makeProviderThread,
   makeRun,
   makeThread,
   messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -547,6 +552,19 @@ interface Chat {
 const agentMade = { createdBy: "agent", creationSource: "mcp" } as const;
 const serverMade = { createdBy: "system", creationSource: "server" } as const;
 
+/** The turn handed work to a helper, whose result is ready to go out. */
+const helperFinished = (chat: string) => ({
+  delegatedCompletion: {
+    disposition: "open" as const,
+    nextGeneration: 2,
+    delivery: {
+      generation: 1,
+      messageId: MessageId.make(`message:${chat}:helper-result`),
+      taskIds: [],
+    },
+  },
+});
+
 const openChat = (chat: Chat) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -563,7 +581,11 @@ const openChat = (chat: Chat) =>
       senderThreadId: chat.made === undefined ? undefined : maker,
       scheduledTaskId: undefined,
     };
-    const run = makeRun(threadId, runId, now, { status: "cancelled", completedAt: now });
+    const run = makeRun(threadId, runId, now, {
+      status: "cancelled",
+      completedAt: now,
+      ...helperFinished(chat.id),
+    });
     yield* sink.write({
       events: [
         threadCreatedEvent(
@@ -747,6 +769,24 @@ const continuation = (chat: string, attempt = "1"): Unpriced => ({
   restartContinuationOfRunId: RunId.make(`run:${chat}`),
 });
 
+/** As ProviderContinuationService reports what a chat's own turn left running. */
+const helperResult = (chat: string): MessageDispatch => ({
+  ...message(ThreadId.make(chat), "helper-result", {
+    createdBy: "agent",
+    creationSource: "server",
+  }),
+  commandId: CommandId.make(`helper-result:${chat}`),
+  delegatedCompletion: { parentRunId: RunId.make(`run:${chat}`), generation: 1, taskIds: [] },
+  dispatchMode: { type: "queue_after_active" },
+});
+const commandResult = (chat: string): MessageDispatch => {
+  const result = message(ThreadId.make(chat), "command-result", {
+    createdBy: "agent",
+    creationSource: "server",
+  });
+  return { ...result, commandId: CommandId.make(`provider-continuation:${result.messageId}`) };
+};
+
 /** As the workflow engine asks again for a step's result, or sends a later step to the same chat. */
 const engineTurn = (
   chat: string,
@@ -877,7 +917,7 @@ it.effect(
           message(ThreadId.make(chat), "other", serverMade),
         "background wake": (chat: string) =>
           message(ThreadId.make(chat), "wake", { createdBy: "agent", creationSource: "provider" }),
-        "delegated result or pull-request watch": (chat: string) =>
+        "pull-request watch or linked computer": (chat: string) =>
           message(ThreadId.make(chat), "result", { createdBy: "agent", creationSource: "server" }),
         "usage-limit resume": (chat: string): Unpriced => ({
           ...message(ThreadId.make(chat), "limit", {
@@ -891,6 +931,8 @@ it.effect(
         // once a newer turn exists, so it goes before the answer.
         "restart continuation": (chat: string) => continuation(chat),
         "person's answer": (chat: string) => answerBy(chat, "user"),
+        "own helper's result": (chat: string) => helperResult(chat),
+        "own background command's result": commandResult,
       };
       const taken = (chat: string) =>
         Effect.gen(function* () {
@@ -1074,6 +1116,86 @@ it.effect(
       }
     }).pipe(Effect.provide(bothGates)),
 );
+
+// Each start offers an undelivered result again, and the server no longer knows it was refused.
+it.effect("refuses a build's helper result once for each start of the server", () => {
+  const logged: Array<string> = [];
+  return Effect.gen(function* () {
+    const database = Layer.succeedContext(yield* Layer.build(Sqlite.layerMemory));
+    const serve = <A, E>(
+      use: Effect.Effect<
+        A,
+        E,
+        Orchestrator.OrchestratorV2 | EventSink.EventSinkV2 | SqlClient.SqlClient
+      >,
+    ) =>
+      use.pipe(
+        Effect.provide(
+          Layer.fresh(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "refused-result" },
+              ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+              { databaseLayer: database, runEffectWorker: false },
+            ),
+          ).pipe(Layer.provideMerge(database)),
+        ),
+        Effect.scoped,
+      );
+    yield* serve(
+      Effect.gen(function* () {
+        yield* openBuild;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(STEP);
+        const providerThread = makeProviderThread(threadId, ProviderThreadId.make("native"), now);
+        const run = makeRun(threadId, RunId.make("delegated"), now, {
+          ordinal: 2,
+          providerThreadId: providerThread.id,
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: {
+              generation: 1,
+              messageId: MessageId.make("result"),
+              taskIds: [NodeId.make("task")],
+            },
+          },
+        });
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            providerThreadUpdatedEvent("native", providerThread),
+            runEvent("delegated", "run.created", run),
+          ],
+        });
+      }),
+    );
+    for (const start of ["first", "second"]) {
+      logged.length = 0;
+      yield* serve(
+        Effect.gen(function* () {
+          yield* (yield* Orchestrator.OrchestratorV2).recoverDelegatedTasks;
+          yield* TestClock.adjust("10 minutes");
+        }),
+      );
+      assert.deepEqual(
+        logged.filter((line) => line.startsWith("orchestration-v2.provider-continuation")),
+        ["orchestration-v2.provider-continuation.delegated-completion-refused"],
+        start,
+      );
+    }
+  }).pipe(
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+    ),
+    Effect.provide(
+      Logger.layer([
+        Logger.make(({ message }) => {
+          logged.push(String(Array.isArray(message) ? message[0] : message));
+        }),
+      ]),
+    ),
+  );
+});
 
 it.effect(
   "takes a person's messages in their own chat without the Build switch while nobody owns the project",
@@ -1423,7 +1545,7 @@ it.effect(
               scheduledTaskId: ScheduledTaskId.make("nightly"),
             }),
         ],
-        // Opened under a drain, where only a workflow's step meets Factory's holds.
+        // Opened under a drain, where only a freeze holds, and what nobody typed.
         "engine-outside": [
           outside,
           (chat) => ({
@@ -1460,8 +1582,7 @@ it.effect(
           if (sender === "priced" && mode !== "freeze") continue;
           const chat = sender === "priced" ? STEP : `${sender}-${mode}`;
           const threadId = ThreadId.make(chat);
-          const pauses =
-            reason !== null && !["agent-outside", "fork-outside", "priced"].includes(sender);
+          const pauses = reason !== null && !["fork-outside", "priced"].includes(sender);
           if (sender !== "priced") yield* openChat({ id: chat, ...chatOf, workflowRun: chat });
           yield* orchestrator.dispatch(
             message(threadId, "first", { createdBy: "user", creationSource: "web" }),
@@ -1710,22 +1831,23 @@ it.effect.each([
           "ends: Not sent again after a restart, because its request was deferred.",
         ],
       }[mode] as [string, string];
-      const outside = mode === "freeze" || mode === "unreadable" ? ends : "sent 1";
+      const [outside, outsideWaits] =
+        mode === "freeze" || mode === "unreadable" ? [ends, waits] : ["sent 1", "sent 1"];
       assert.deepEqual(result, {
         agent: waits,
         schedule: waits,
         // A planned restart sends a person's own first message, also under a freeze.
         person: "sent 1",
-        "outside-factory": "sent 1",
+        "outside-factory": outsideWaits,
         linked: ends,
         "linked-team": ends,
         // A Stop holds the step it was made on.
         "linked-subagent": mode === "stopped" ? "sent 1" : ends,
-        // Only a freeze holds a step outside Factory.
+        // Only a freeze holds a chat or a step outside Factory.
         "linked-under-a-drain": outside,
         "linked-without-its-root": mode === "stopped" ? "sent 1" : ends,
         "linked-fork": ["stopped", "settled", "deferred"].includes(mode) ? "sent 1" : waits,
-        "before-factory": "sent 1",
+        "before-factory": outsideWaits,
         "build-subagent": "sent 1",
       });
       if (mode !== "freeze") return;

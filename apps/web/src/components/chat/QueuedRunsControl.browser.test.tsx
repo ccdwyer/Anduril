@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  commandInput: undefined as object | undefined,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -62,8 +63,9 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
+  useAtomCommand: (() => async (request: { readonly input: object }) => {
     state.commandCalls += 1;
+    state.commandInput = request.input;
     return state.commandResult;
   }) as never,
 }));
@@ -110,6 +112,7 @@ it("does not re-render while assistant text streams into the thread", async () =
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
+    pausedUpdates: [],
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
@@ -171,6 +174,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
+    pausedUpdates: [],
     queuedRuns: [
       {
         run: { id: firstRunId, userMessageId: "message:first" },
@@ -210,6 +214,7 @@ it("resumes messages Factory paused from the line that says why", async () => {
     activeRun: null,
     canSendNow: true,
     isHeld: true,
+    pausedUpdates: [],
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued", queueHeld: true, ...reason },
@@ -225,6 +230,20 @@ it("resumes messages Factory paused from the line that says why", async () => {
     .toBeVisible();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   expect(state.commandCalls).toBe(1);
+  expect(state.commandInput).toEqual({ threadId: baseProps.threadId });
+
+  // A finished helper's result has no row to send, only the line.
+  state.workflow = {
+    ...held({}),
+    queuedRuns: [],
+    pausedUpdates: [{ id: "run:result", queueHeld: true }],
+  };
+  await using _update = await renderQueue();
+  await expect
+    .element(page.getByText(/^Updates from background work are waiting\. Queue paused/))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Resume", exact: true }).last().click();
+  expect(state.commandCalls).toBe(2);
 
   state.workflow = held({});
   await using _other = await renderQueue({ canOperateThread: false });
@@ -237,6 +256,7 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: false,
+    pausedUpdates: [],
     queuedRuns: [
       {
         run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
