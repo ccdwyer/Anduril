@@ -9,7 +9,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
-import { STOCK_SEND_DEFERRED, STOCK_SEND_SETTLED, STOCK_SEND_STOPPED } from "./chatTurns.ts";
+import {
+  CONTROLS_UNREADABLE,
+  STOCK_SEND_DEFERRED,
+  STOCK_SEND_SETTLED,
+  STOCK_SEND_STOPPED,
+} from "./chatTurns.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -245,7 +250,7 @@ export const layer = Layer.effect(
         return replay.length > 0 ? null : reason;
       }).pipe(
         Effect.catchTags({
-          SqlError: () => Effect.succeed("Could not verify Factory controls. Try again."),
+          SqlError: () => Effect.succeed(CONTROLS_UNREADABLE),
         }),
       );
       if (refusal !== null) return yield* refuse(refusal);

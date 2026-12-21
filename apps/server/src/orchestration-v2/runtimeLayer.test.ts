@@ -17,6 +17,10 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { BUILDER_UNMETERED_TURN } from "../factory/builder/BuilderSessions.ts";
+import { checkClientProvenance } from "../factory/builder/ClientProvenance.ts";
+import { workflowTurnRefusal } from "../factory/steering/chatTurns.ts";
+import { FACTORY_FROZEN } from "../factory/steering/FactoryDrainControl.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -33,6 +37,7 @@ import {
   CommandId,
   ComposerContextId,
   EnvironmentId,
+  type OrchestrationV2Command,
   EventId,
   MessageId,
   NodeId,
@@ -67,6 +72,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
@@ -4786,6 +4792,98 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     }),
   );
 });
+
+const layerWithFactory = Layer.succeed(
+  ConfigProvider.ConfigProvider,
+  ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+);
+
+it.effect(
+  "on a Factory server the workflow engine asks again in its own chat, and an app cannot pass for it",
+  () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sql = yield* SqlClient.SqlClient;
+      const agents = yield* WorkflowAgents;
+      const projectId = ProjectId.make("workflow-factory");
+      yield* projects.create({
+        commandId: CommandId.make("workflow-factory:project"),
+        projectId,
+        title: "Workflow on Factory",
+        workspaceRoot: "/tmp/workflow-factory",
+      });
+      yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+        VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, 1, 'owner', 1)`;
+      const setMode = (mode: "open" | "freeze") => sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+      const ask = (key: string, thread?: string) =>
+        agents.start({
+          key: `run/write/${key}`,
+          origin: { runId: "run", workflow: "report", step: "write" },
+          title: "report: write",
+          prompt: "Write it.",
+          outputSchema: { type: "object" },
+          model: modelSelection,
+          project: thread === undefined ? projectId : undefined,
+          environment: undefined,
+          thread,
+        });
+
+      const first = yield* ask("0");
+      const chat = ThreadId.make(first.threadId);
+      const [role] = yield* sql`SELECT role, creation_path FROM factory_thread_roles
+        WHERE thread_id = ${chat}`;
+      assert.deepEqual(role, { role: "builder", creation_path: "server/root" });
+
+      yield* setMode("freeze");
+      const frozen = yield* Effect.flip(ask("0/correct/0", chat));
+      assert.include(frozen.message, FACTORY_FROZEN);
+      yield* setMode("open");
+      const second = yield* ask("0/correct/0", chat);
+      assert.equal(second.threadId, chat);
+      assert.notEqual(second.turnId, first.turnId);
+      assert.deepEqual(yield* ask("0/correct/0", chat), second);
+
+      const messages = Effect.map(
+        threads.getThreadRecords(chat, ["messages"]),
+        (records) => records.messages,
+      );
+      const engine = (yield* messages).at(-1)!;
+      assert.isNull(yield* workflowTurnRefusal({ ...engine, messageId: engine.id }, projectId));
+
+      // An app may send any id and actor. Its source is checked and its actor stamped.
+      const byApp: OrchestrationV2Command = {
+        type: "message.dispatch",
+        commandId: CommandId.make("workflow-factory:app"),
+        threadId: chat,
+        messageId: engine.id,
+        text: "Go on.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+      };
+      assert.include(
+        (yield* Effect.flip(checkClientProvenance(byApp))).message,
+        'cannot name the source "server"',
+      );
+      const stamped = ThreadManagementService.withCreationProvenance(byApp, {
+        createdBy: "user",
+        creationSource: "server",
+      });
+      assert(stamped.type === "message.dispatch");
+      assert.equal(yield* workflowTurnRefusal(stamped, projectId), BUILDER_UNMETERED_TURN);
+    }).pipe(
+      Effect.provide(
+        layerWorkflowAgentThreads.pipe(
+          Layer.provideMerge(Layer.fresh(layerSharedApplicationDataPlaneTest)),
+          Layer.provideMerge(layerWithFactory),
+        ),
+      ),
+    ),
+);
 
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {
   it.effect("a first prompt stopped before provider start keeps a thread-start checkpoint", () =>

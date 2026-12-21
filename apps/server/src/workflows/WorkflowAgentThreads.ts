@@ -36,6 +36,7 @@ import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
   isProjectPath,
   launchOnContinue,
+  WORKFLOW_TURN_ID,
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -137,7 +138,7 @@ const make = Effect.gen(function* () {
     const hash = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(key))
       .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
+    return `${WORKFLOW_TURN_ID}${Hex.encode(hash)}`;
   });
 
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
