@@ -35,6 +35,7 @@ import {
   ProjectId,
   resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
+  scheduledTaskThreadMode,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -51,6 +52,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -248,6 +250,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
             accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
             items={[
               { id: "edit", title: m(msg("Edit")) },
+              ...(task.threadId === null || scheduledTaskThreadMode(task) === "new_thread"
+                ? []
+                : [{ id: "thread", title: m(msg("Open thread")) }]),
               {
                 id: "toggle",
                 title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
@@ -260,6 +265,8 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
             ]}
             onSelect={(id) => {
               if (id === "edit") edit(task);
+              else if (id === "thread" && task.threadId !== null)
+                openAppLink({ kind: "thread", environmentId, threadId: task.threadId });
               else if (id === "delete") {
                 void showAlert(m(msg("Delete task?")), task.title, [
                   { title: m(msg("Cancel")), style: "cancel" },

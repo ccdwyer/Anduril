@@ -3702,7 +3702,7 @@
   "dbd1df6ba1f7b7fa": "Wird gebaut",
   "68502bac879512df": "Build wird geprüft",
   "e9c26e96842600df": "Spezifikation wird geprüft",
-  "f1ae2de1e76193fe": "Workflow läuft",
+  "8d1b980fb4314aeb": "Wird bearbeitet",
   "78ce700222a80783": "Zur Prüfung eingereiht",
   "bd7e6dbacf4ad276": "Build wird geprüft",
   "2faec29ad09e6a3e": "Geprüfter Build",
@@ -3713,7 +3713,6 @@
   "60551befe279013d": "Wiederherstellung läuft",
   "3ce55987c48d072a": "Genehmigt · noch nicht zum Projekt hinzugefügt",
   "c3f1af1fc7c04c01": "Genehmigt · auf GitHub noch nicht zusammengeführt",
-  "f5da396e26d1216b": "Workflow abgeschlossen",
   "6255f8bf0fadaffd": "Ein globaler Operator setzt Factory für alle Projekte auf diesem Server fort. Diese Arbeit startet dann von selbst. Du musst nichts erneut einreichen.",
   "7b2e56b4290e9c21": "Budgetbelastung ausstehend",
   "8a8c422bd691ad31": "Nach der Prüfung konnte der Ablauf nicht fortgesetzt werden",
@@ -3774,17 +3773,17 @@
     ["check"],
     "“ startet, sobald ein passender Computer frei ist."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Die Prüfung „",
     ["check"],
     "“ konnte auf ",
     ["computer"],
-    " nicht laufen, daher wurde dein Code noch nicht geprüft."
+    " nicht laufen und hat deinen Code daher noch nicht geprüft."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Die Prüfung „",
     ["check"],
-    "“ konnte nicht laufen, daher wurde dein Code noch nicht geprüft."
+    "“ konnte nicht laufen und hat deinen Code daher noch nicht geprüft."
   ],
   "38b471b9d3539140": "Das war der letzte Versuch, daher endet der Build.",
   "431355f5fc2c85a0": "Ein Projektinhaber kann das beheben und die Prüfung erneut ausführen.",
@@ -3825,7 +3824,6 @@
   "cd2e898735821557": "Veröffentlichte Workflows konnten nicht geladen werden. Aktualisiere die Ansicht und versuche es erneut.",
   "4766f19033d97a41": "Aktualisiere das Board. Wenn der Status nicht verfügbar bleibt, bitte einen Projektoperator, diese Anfrage auf dem Board zu prüfen.",
   "5bac37a60d216a04": "Remoteaufträge bleiben angehalten, bis dieser Server neu startet. Die Ergebnisse laufender Aufträge sind möglicherweise unbekannt.",
-  "a8f758902a174e85": "Wartet am Gate",
   "b482e172faf4bd88": "Für dich ist keine Entscheidung aufgeführt. Bitte einen Projekteigentümer zu prüfen, wer diesen Lauf überprüfen kann.",
   "d0dc7f36e5b880d2": "Öffne „Build prüfen“, um zu sehen, warum die Überprüfung angehalten wurde und was du als Nächstes tun kannst.",
   "94dc0748f4e9bfe2": "Überprüfung blockiert",
@@ -5541,6 +5539,12 @@
     ]
   ],
   "7ac271fd763812bc": "Eingereihte Nachricht",
+  "dce50b4cd9547755": "Pausiert, weil Factory eingefroren war. Zum Senden „Fortsetzen“ auswählen.",
+  "af8dacef95e39487": "Pausiert, weil diese Anfrage als erledigt markiert war. Zum Senden „Fortsetzen“ auswählen.",
+  "7aac0160c2bddaed": "Pausiert, weil diese Anfrage zurückgestellt war. Zum Senden „Fortsetzen“ auswählen.",
+  "d8d42ab82b1809ed": "Pausiert, weil Builds ausgeschaltet waren. Zum Senden „Fortsetzen“ auswählen.",
+  "be7bb078fd34f60d": "Pausiert, weil die Factory-Einstellungen nicht geprüft werden konnten. Zum Senden „Fortsetzen“ auswählen.",
+  "79439ef13d052933": "Warteschlange pausiert",
   "45fefda8ed839d5d": "Der Thread konnte nicht synchronisiert werden.",
   "da591440b6b0d949": "Frühere Aktivitäten konnten nicht geladen werden.",
   "716d2957c562c136": "Der Arbeitsverlauf hat sich geändert. Lade ihn erneut.",
@@ -15210,10 +15214,8 @@
   "2b7df57e7ab8f7dd": "Die mobile App wird nicht geprüft.",
   "da6a35b5b8b69d2e": "Mir ist klar, dass Factory das Projekt selbst weder öffnet noch testet. Factory führt die projekteigenen Prüfungen aus. Vor der Freigabe muss eine Person jedes Ergebnis bestätigen.",
   "496183f264fe9734": "Deine Auswahl konnte nicht bestätigt werden. Aktualisiere die Projekteinrichtung und versuche es erneut.",
-  "8a1b4ff65170ebf0": "Wartet auf Zuteilung",
   "af5b5ebf88ac87e3": ["Zurückgestellt bis ", ["time"], ". Dann startet es von selbst."],
   "4b01ea58ff8e0431": "Zurückgestellt, bis jemand es fortsetzt.",
-  "669cf578ca294636": "Workflow wird gestartet",
   "421034deb2b9c06e": "Start fehlgeschlagen, neuer Versuch ausstehend",
   "434454a0d31e8eab": "Start fehlgeschlagen",
   "59edaa5e2bd5c4ec": "Remote-Workflow-Checks",
@@ -15390,7 +15392,7 @@
   "fe4e0f5ac42a1099": "Ausstehende Entscheidung ansehen",
   "5b0a554718245884": "Prüfe die Projekt- und Anfragelimits, bevor du einen weiteren Versuch startest.",
   "00ebadb1fb3a0d8d": "Dieser Schritt wurde gestoppt. Prüfe die Aktivität und die Nachweise, bevor du es im Chat erneut versuchst.",
-  "9649292ea1e29877": "Diese Prüfung konnte nicht laufen, daher wurde dein Code noch nicht geprüft. Das Board und der Chat zeigen, wie du das behebst.",
+  "068afdccc3bda298": "Diese Prüfung konnte nicht laufen und hat deinen Code daher noch nicht geprüft. Das Board und der Chat zeigen, wie du das behebst.",
   "6cd2333cf1811a0e": "Verzweigungseinträge zeigen ihren eigenen Fortschritt. Der Join bestätigt, dass alle Verzweigungen abgeschlossen sind.",
   "226b9a39db13b99c": " · Kosten unbekannt",
   "3b6c6200b0393926": " (Schätzung)",
@@ -26004,6 +26006,7 @@
   "b134f0b607456aad": "Letzte Aktivität",
   "912406d43ab5e5f1": "Hohe Priorität",
   "b18e3e588eda37c4": "Genehmigt",
+  "76bb5f63b60dc7d5": "Fertig",
   "73817aabe8802800": "Gib eine Bedingung ein. Wenn du dieses Feld leer lässt, wird der letzte Ausdruck wiederhergestellt.",
   "b3081c5079ca60d9": "Verwende höchstens 4096 Zeichen pro Ausdruck.",
   "f017b3cf2a9bc469": "Schließe den Wert in Anführungszeichen mit einem passenden Anführungszeichen ab.",
@@ -26977,6 +26980,7 @@
   "c6bada71bd146587": "Diesen Build muss eine freigabeberechtigte Person des Projekts ausliefern.",
   "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
   "fb8c71d09b0d04b1": "Der Builder hat eine Frage",
+  "26690e6582440adc": "Wartet auf den Start",
   "ca40fc0b2ea325b8": "Die Genehmigung ist ausgesetzt. Schließe die ausstehende Prüfung ab, um fortzufahren.",
   "48206698327a38b9": "Warten auf die Freigabe dieses Builds durch den Projektinhaber.",
   "2a84586a41d145c7": "Warten auf die Freigabe dieses Builds durch eine freigabeberechtigte Person im Projekt.",
@@ -27069,6 +27073,7 @@
   "374268e5cc4865ef": "Bei diesem Build bestanden",
   "f7440da0a9251920": "Bei diesem Build fehlgeschlagen",
   "09daca09cffcb128": "Genehmigt. Öffne als Nächstes einen Pull Request auf GitHub.",
+  "80ea8602711c7e36": "Die eigenen Prüfungen des Builds sind bestanden. Eine spätere Prüfung ist noch nicht gelaufen.",
   "b4907f95d108ebbb": "Factory fordert einen Squash-Merge erst an, wenn das GitHub-Review und die CI-Prüfungen erfolgreich waren.",
   "dd89eeb1de6f4f36": "Dadurch wird ein Pull Request erstellt oder wiederverwendet und ein Squash-Merge angefordert, sobald das GitHub-Review und die CI erfolgreich waren.",
   "423bf0fb5c489b8d": "Bestätigen",

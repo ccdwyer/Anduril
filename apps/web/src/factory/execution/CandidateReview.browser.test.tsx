@@ -490,9 +490,11 @@ const env = EnvironmentId.make("env:factory");
 const reviewSlot = (
   connection: "checking" | null = null,
   progress: "building" | "startFailed" | "stopped" | "unconfirmed" | "blocked" | null = null,
+  waitsForCheck = false,
 ) => (
   <FactoryB2Slot
     progress={progress}
+    waitsForCheck={waitsForCheck}
     environmentId={env}
     projectId={ProjectId.make("alpha")}
     requestId={FactoryRequestId.make("root")}
@@ -1510,6 +1512,9 @@ describe("Candidate review from chat", () => {
       "Approve this build in Decisions before merging.",
     );
     expect(screen.container.textContent).not.toContain("Publish a workflow version");
+    await screen.rerender(reviewSlot(null, null, true));
+    expect(screen.container.textContent).toContain("There is nothing to approve yet.");
+    expect(screen.container.textContent).not.toContain("Approve this build");
   });
   it.each(["approved", "open"] as const)(
     "lets a later release gate that is %s decide the merge of a PR opened under approve_pr",

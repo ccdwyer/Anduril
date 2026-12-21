@@ -228,7 +228,7 @@ describe("Factory ticket classification", () => {
     for (const why of reasons) {
       const [main, exception, ...more] = text(why).split("\n");
       expect(main).toMatch(
-        /^The check “checkout\.check” could not run on build-mac-2, so your code has not been checked yet\. .*[Tt]hen run the check again\. It uses the same build and costs nothing\. The build waits until \S+, \d+:\d\d\s[AP]M and then ends\.$/,
+        /^The check “checkout\.check” could not run on build-mac-2, so it has not checked your code yet\. .*[Tt]hen run the check again\. It uses the same build and costs nothing\. The build waits until \S+, \d+:\d\d\s[AP]M and then ends\.$/,
       );
       expect(main).not.toMatch(/new (run|build|one)/);
       // Only a program that this request removed needs a new build.

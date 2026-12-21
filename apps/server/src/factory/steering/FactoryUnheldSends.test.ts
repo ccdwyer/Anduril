@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -181,6 +182,7 @@ it.effect("records a person's Send that committed just after another run started
       type: "message.dispatch",
       commandId: CommandId.make("command:race"),
       threadId: "root",
+      messageId: "message:race",
     };
     const session = {
       sessionId: AuthSessionId.make("session-1"),
@@ -216,6 +218,50 @@ it.effect("records a person's Send that committed just after another run started
     ]);
     // A second scan adds nothing.
     assert.lengthOf(yield* scanned, 1);
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("leaves a message the gate let in while the request ran alone", () =>
+  Effect.gen(function* () {
+    yield* request;
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.projectId', 'project', '$.createdBy', 'user')`;
+    yield* projectedRun("run:busy", "root", "running", "message:first");
+    yield* runEvent({ runId: "run:busy", threadId: "root", status: "running", at: at(1) });
+    const send = (messageId: string, second: number) => {
+      const command = {
+        type: "message.dispatch",
+        commandId: CommandId.make(messageId),
+        threadId: "root",
+        messageId,
+      };
+      return gate
+        .guard(command, {
+          sessionId: AuthSessionId.make("session-1"),
+          subject: "desktop",
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        })(messageEvent(messageId, "root", at(second)))
+        .pipe(Effect.exit, Effect.map(Exit.isSuccess));
+    };
+
+    // Nobody owns the project yet, so a person may type while the agent works.
+    assert.isTrue(yield* send("message:joins", 2));
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES ('project', 'person', 'owner', 1)`;
+    assert.isFalse(yield* send("message:refused", 3));
+    // An owner's own message may follow a paused queue.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = 'queued', payload_json = json_set(payload_json, '$.queueHeld', json('true'))`;
+    assert.isTrue(yield* send("message:after-pause", 4));
+    assert.deepEqual(yield* scanned, []);
+    // One that went past the gate is still found.
+    yield* messageEvent("message:refused", "root", at(5));
+    assert.deepEqual(
+      (yield* scanned).map((row) => row.messageId),
+      ["message:refused"],
+    );
   }).pipe(Effect.provide(layerWith())),
 );
 

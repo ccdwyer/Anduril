@@ -512,6 +512,10 @@ export const checkDidNotRunLabel = (gt: Translate) => gt`Check couldn’t run`;
 export const checkApprovalWaitsText = (gt: Translate) =>
   gt`There is nothing to approve yet. The approval opens after this check has passed.`;
 
+/** Stands in for "verified": the build's own checks come before the check that still has to run. */
+export const earlierChecksPassedText = (gt: Translate) =>
+  gt`The build’s own checks passed. A later check has not run yet.`;
+
 /** No approval of a run can be given while a check of that run has not run. */
 export const approvalWaitsForCheck = (
   waiting: boolean,
@@ -538,8 +542,8 @@ export function checkPauseText(pause: CheckPause, gt: Translate) {
   const again = pause.canRerun && !over;
   const main = [
     hostName
-      ? gt`The check “${{ check }}” could not run on ${{ computer: hostName }}, so your code has not been checked yet.`
-      : gt`The check “${{ check }}” could not run, so your code has not been checked yet.`,
+      ? gt`The check “${{ check }}” could not run on ${{ computer: hostName }}, so it has not checked your code yet.`
+      : gt`The check “${{ check }}” could not run, so it has not checked your code yet.`,
     problem,
     again
       ? fix
@@ -706,7 +710,7 @@ export function runProgress(
         case "spec_review":
           return gt`Reviewing spec`;
         default:
-          return gt`Workflow running`;
+          return gt`Working on it`;
       }
     case "checking":
       return ticket.operation?.verification === "pending"
@@ -739,7 +743,7 @@ export function runProgress(
           : ticket.operation.deliveryTarget === "github"
             ? gt`Approved · not yet merged on GitHub`
             : gt`Approved`
-        : gt`Workflow completed`;
+        : gt({ context: "a build whose workflow has ended" })`Finished`;
     case "merged":
       return gt`Merged`;
     case "prPendingReview":
@@ -813,7 +817,7 @@ export function statusText(
     case "unknown":
       return gt`Status unavailable`;
     case "queued":
-      return queueWaitText(ticket.operation?.queueWait, gt) ?? gt`Awaiting dispatch`;
+      return queueWaitText(ticket.operation?.queueWait, gt) ?? gt`Waiting to start`;
     case "deferred": {
       const untilMs = ticket.operation?.deferral?.untilMs;
       return untilMs == null
@@ -829,11 +833,11 @@ export function statusText(
     case "quarantined":
       return gt`Activity paused`;
     case "dispatching":
-      return gt`Starting workflow`;
+      return gt`Starting`;
     case "approval":
       return gt`Approval needed`;
     case "waiting":
-      return gt`Waiting at gate`;
+      return gt`Waiting for approval`;
     case "superseded":
       return gt`Replaced by a later run`;
     case "cancelled":

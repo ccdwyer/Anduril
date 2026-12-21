@@ -8325,6 +8325,11 @@
       }
     ]
   ],
+  "dce50b4cd9547755": "Paused because Factory was frozen. Select Resume to send.",
+  "af8dacef95e39487": "Paused because this request was settled. Select Resume to send.",
+  "7aac0160c2bddaed": "Paused because this request was deferred. Select Resume to send.",
+  "d8d42ab82b1809ed": "Paused because builds were off. Select Resume to send.",
+  "be7bb078fd34f60d": "Paused because Factory's settings couldn't be checked. Select Resume to send.",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -12877,7 +12882,6 @@
   "4fb2612d7b539d95": "Could not resume queue",
   "88fd7892a67d9bac": "Opens this message in the composer for editing",
   "b5e9dcc6e500bf20": ["Send now, queued message ", ["number"]],
-  "2ef0a0cae25e2ffd": "Queue paused",
   "62180f6d3648fd2f": "No messages waiting in this queue.",
   "d506b798402041ab": "Send now",
   "93588122692ad0be": "Opening thread…",
@@ -14557,17 +14561,17 @@
     ["check"],
     "” starts when a computer that can run it is free."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "The check “",
     ["check"],
     "” could not run on ",
     ["computer"],
-    ", so your code has not been checked yet."
+    ", so it has not checked your code yet."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "The check “",
     ["check"],
-    "” could not run, so your code has not been checked yet."
+    "” could not run, so it has not checked your code yet."
   ],
   "38b471b9d3539140": "That was the last try, so the build ends.",
   "431355f5fc2c85a0": "A project owner can fix this and run the check again.",
@@ -14619,11 +14623,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Awaiting dispatch",
   "4b01ea58ff8e0431": "Deferred until someone resumes it.",
   "af5b5ebf88ac87e3": ["Deferred until ", ["time"], ". It starts by itself then."],
   "5f7c4c2352f9b670": "Build settled",
-  "a8f758902a174e85": "Waiting at gate",
   "e121151a772965f8": "Replaced by a later run",
   "2faec29ad09e6a3e": "Verified build",
   "fea36988a8a851a5": "Pull request open",
@@ -14634,7 +14636,7 @@
   "3ce55987c48d072a": "Approved · not yet added to your project",
   "c3f1af1fc7c04c01": "Approved · not yet merged on GitHub",
   "b18e3e588eda37c4": "Approved",
-  "f5da396e26d1216b": "Workflow completed",
+  "76bb5f63b60dc7d5": "Finished",
   "641abc6d6aaf8e16": "Undone in your project",
   "fa893ecb5e400c12": [
     "“",
@@ -14661,6 +14663,7 @@
   "fad06dc39bd4844c": "Rollback needs attention",
   "0e7cdc18a4ce6591": "Have an operator verify the target branch and rollback result before retrying.",
   "fb8c71d09b0d04b1": "The builder has a question",
+  "26690e6582440adc": "Waiting to start",
   "0347f2bc84664da0": "Member limit",
   "9928aa240bc43636": "Project budget",
   "d941bf007666c0ed": "Request cap",
@@ -14728,12 +14731,11 @@
   "dbd1df6ba1f7b7fa": "Building",
   "68502bac879512df": "Verifying build",
   "e9c26e96842600df": "Reviewing spec",
-  "f1ae2de1e76193fe": "Workflow running",
+  "8d1b980fb4314aeb": "Working on it",
   "78ce700222a80783": "Verification queued",
   "bd7e6dbacf4ad276": "Checking build",
   "ceb3f4b4aa94aff9": "Repository and base branch",
   "f1cf76747ec54fcd": "Activity paused",
-  "669cf578ca294636": "Starting workflow",
   "f4e3b4237c09fc4b": "Build superseded",
   "bb9a1455e8f58215": "Workflow failed",
   "2e56cae9de7c5ebc": "Budget reached",

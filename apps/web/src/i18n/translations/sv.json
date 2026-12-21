@@ -3639,7 +3639,7 @@
   "dbd1df6ba1f7b7fa": "Bygger",
   "68502bac879512df": "Verifierar bygget",
   "e9c26e96842600df": "Granskar specifikationen",
-  "f1ae2de1e76193fe": "Arbetsflödet körs",
+  "8d1b980fb4314aeb": "Arbetar med det",
   "78ce700222a80783": "Verifiering i kö",
   "bd7e6dbacf4ad276": "Kontrollerar bygget",
   "2faec29ad09e6a3e": "Verifierat bygge",
@@ -3650,7 +3650,6 @@
   "60551befe279013d": "Återställning pågår",
   "3ce55987c48d072a": "Godkänd · ännu inte tillagd i ditt projekt",
   "c3f1af1fc7c04c01": "Godkänd · ännu inte sammanfogad på GitHub",
-  "f5da396e26d1216b": "Arbetsflödet slutfört",
   "6255f8bf0fadaffd": "En global operatör återupptar Factory för alla projekt på den här servern. Arbetet startar då av sig självt. Du behöver inte skicka in det igen.",
   "7b2e56b4290e9c21": "Väntar på budgetdebitering",
   "8a8c422bd691ad31": "Det gick inte att fortsätta efter granskningen",
@@ -3711,17 +3710,17 @@
     ["check"],
     "” startar när en dator som kan köra den är ledig."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Kontrollen ”",
     ["check"],
     "” kunde inte köras på ",
     ["computer"],
-    ", så din kod har inte kontrollerats än."
+    ", så den har inte kontrollerat din kod än."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Kontrollen ”",
     ["check"],
-    "” kunde inte köras, så din kod har inte kontrollerats än."
+    "” kunde inte köras, så den har inte kontrollerat din kod än."
   ],
   "38b471b9d3539140": "Det var det sista försöket, så bygget avslutas.",
   "431355f5fc2c85a0": "En projektägare kan åtgärda detta och köra kontrollen igen.",
@@ -3758,7 +3757,6 @@
   "cd2e898735821557": "Det gick inte att läsa in publicerade arbetsflöden. Uppdatera vyn och försök igen.",
   "4766f19033d97a41": "Uppdatera tavlan. Om statusen fortsätter att vara otillgänglig, be en projektoperatör kontrollera den här förfrågan på tavlan.",
   "5bac37a60d216a04": "Fjärrarbete är stoppat tills den här servern startas om. Resultaten av pågående jobb kan vara okända.",
-  "a8f758902a174e85": "Väntar vid kontrollpunkt",
   "b482e172faf4bd88": "Inga beslut väntar på dig. Be en projektägare kontrollera vem som kan granska den här körningen.",
   "d0dc7f36e5b880d2": "Öppna ”Granska bygget” för att se varför verifieringen avbröts och vad du kan göra härnäst.",
   "94dc0748f4e9bfe2": "Verifiering blockerad",
@@ -5440,6 +5438,12 @@
     ]
   ],
   "7ac271fd763812bc": "Köat meddelande",
+  "dce50b4cd9547755": "Pausad eftersom Factory var fryst. Välj Återuppta för att skicka.",
+  "af8dacef95e39487": "Pausad eftersom den här förfrågan var klar. Välj Återuppta för att skicka.",
+  "7aac0160c2bddaed": "Pausad eftersom den här förfrågan var uppskjuten. Välj Återuppta för att skicka.",
+  "d8d42ab82b1809ed": "Pausad eftersom byggen var avstängda. Välj Återuppta för att skicka.",
+  "be7bb078fd34f60d": "Pausad eftersom Factorys inställningar inte kunde kontrolleras. Välj Återuppta för att skicka.",
+  "79439ef13d052933": "Kön är pausad",
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
@@ -14991,10 +14995,8 @@
   "2b7df57e7ab8f7dd": "Mobilappen kommer inte att kontrolleras.",
   "da6a35b5b8b69d2e": "Jag förstår att Factory inte öppnar eller testar själva projektet. Factory kör projektets egna kontroller. En person måste bekräfta varje resultat före godkännandet.",
   "496183f264fe9734": "Det gick inte att bekräfta ditt val. Uppdatera projektinställningarna och försök igen.",
-  "8a1b4ff65170ebf0": "Väntar på utskick",
   "af5b5ebf88ac87e3": ["Uppskjutet till ", ["time"], ". Då startar det av sig självt."],
   "4b01ea58ff8e0431": "Uppskjutet tills någon återupptar det.",
-  "669cf578ca294636": "Startar arbetsflöde",
   "421034deb2b9c06e": "Start misslyckades, nytt försök väntar",
   "434454a0d31e8eab": "Kunde inte starta",
   "59edaa5e2bd5c4ec": "Fjärrkontroller för arbetsflöden",
@@ -15167,7 +15169,7 @@
   "fe4e0f5ac42a1099": "Visa väntande beslut",
   "5b0a554718245884": "Kontrollera projektets och förfrågans gränser innan du startar ett nytt försök.",
   "00ebadb1fb3a0d8d": "Det här steget stoppades. Granska aktiviteten och underlaget innan du försöker igen från chatten.",
-  "9649292ea1e29877": "Kontrollen kunde inte köras, så din kod har inte kontrollerats än. Tavlan och chatten visar hur du åtgärdar det.",
+  "068afdccc3bda298": "Den här kontrollen kunde inte köras, så den har inte kontrollerat din kod än. Tavlan och chatten visar hur du åtgärdar det.",
   "6cd2333cf1811a0e": "Grenposter visar sitt eget förlopp. Sammanslagningen bekräftar att alla grenar är klara.",
   "226b9a39db13b99c": " · Okänd kostnad",
   "3b6c6200b0393926": " (uppskattning)",
@@ -25734,6 +25736,7 @@
   "b134f0b607456aad": "Senaste aktivitet",
   "912406d43ab5e5f1": "Hög prioritet",
   "b18e3e588eda37c4": "Godkänd",
+  "76bb5f63b60dc7d5": "Klart",
   "73817aabe8802800": "Ange ett villkor. Om fältet lämnas tomt återställs det senaste uttrycket.",
   "b3081c5079ca60d9": "Använd högst 4096 tecken per uttryck.",
   "f017b3cf2a9bc469": "Avsluta det citerade värdet med ett matchande citattecken.",
@@ -26700,6 +26703,7 @@
   "c6bada71bd146587": "En projektgodkännare måste leverera det här bygget.",
   "641abc6d6aaf8e16": "Ångrat i ditt projekt",
   "fb8c71d09b0d04b1": "Byggaren har en fråga",
+  "26690e6582440adc": "Väntar på att starta",
   "ca40fc0b2ea325b8": "Godkännandet är pausat. Slutför den väntande granskningen innan du fortsätter.",
   "48206698327a38b9": "Väntar på att projektägaren ska godkänna bygget.",
   "2a84586a41d145c7": "Väntar på att en godkännare i projektet ska godkänna bygget.",
@@ -26792,6 +26796,7 @@
   "374268e5cc4865ef": "Godkänt i det här bygget",
   "f7440da0a9251920": "Underkänt i det här bygget",
   "09daca09cffcb128": "Godkänd. Öppna nu en pull request på GitHub.",
+  "80ea8602711c7e36": "Byggets egna kontroller godkändes. En senare kontroll har inte körts än.",
   "b4907f95d108ebbb": "Factory begär en squash-sammanslagning först när både GitHub-granskningen och CI-kontrollerna har godkänts.",
   "dd89eeb1de6f4f36": "Det här skapar eller återanvänder en pull request och begär en squash-merge när GitHub-granskningen och CI har godkänts.",
   "423bf0fb5c489b8d": "Bekräfta",

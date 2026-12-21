@@ -251,7 +251,9 @@ describe("Factory run explorer", () => {
     const check = screen.getByTestId("trace-node-build");
     await expect.element(check.getByText("Check couldn’t run")).toBeVisible();
     await userEvent.click(check);
-    await expect.element(screen.getByText(/^This check could not run, so your code/)).toBeVisible();
+    await expect
+      .element(screen.getByText(/^This check could not run, so it has not checked/))
+      .toBeVisible();
     const review = screen.getByTestId("review");
     const openReview = screen.getByRole("button", { name: "Review build & approvals" });
     await userEvent.click(openReview);
