@@ -3905,6 +3905,8 @@
     ["plugin"],
     " para este proyecto."
   ],
+  "a894444ba1913ef0": "Listo para aprobar",
+  "85409ca587990be9": "Abrir tablero",
   "3fa8404846aa8ae9": "Un propietario del proyecto puede ver el motivo en el tablero del proyecto y volver a iniciarlo.",
   "d7830182a8830235": "Si sigue fallando, un propietario del proyecto puede ver el motivo en el tablero del proyecto.",
   "8947e6e113497177": "Corrige la causa y el siguiente reintento lo aplicará.",

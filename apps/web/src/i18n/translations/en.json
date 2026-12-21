@@ -3816,6 +3816,8 @@
     ["plugin"],
     " for this project."
   ],
+  "a894444ba1913ef0": "Ready to approve",
+  "85409ca587990be9": "Open board",
   "3fa8404846aa8ae9": "A project owner can see why on the project board and start it again.",
   "d7830182a8830235": "If it keeps failing, a project owner can see why on the project board.",
   "8947e6e113497177": "Fix the cause and the next retry picks it up.",
