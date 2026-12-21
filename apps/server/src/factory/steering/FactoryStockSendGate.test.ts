@@ -4,6 +4,9 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
   CommandId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { recordCreatedThread } from "../builder/ThreadRoles.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as FactoryStockSendGate from "./FactoryStockSendGate.ts";
@@ -252,6 +256,38 @@ it.effect.each(["completed", "failed", "interrupted"])(
           ('step','builder','pm','step','server/root','test',0),
           ('step-child','builder','pm','step','provider/subagent','test',0),
           ('other','builder','other','other','web/root','test',0)`;
+      // Its role row comes from the real writer, as the shape a workflow step's chat gets.
+      yield* thread("workflow-step", { workflowRunId: "wf" });
+      yield* thread("workflow-child", { root: "workflow-step" });
+      yield* recordCreatedThread({
+        id: ThreadId.make("workflow-step"),
+        projectId: ProjectId.make("project"),
+        createdBy: "system",
+        creationSource: "server",
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("workflow-step"),
+          workflowStep: true,
+        },
+        workflowRun: {
+          environmentId: EnvironmentId.make("here"),
+          runId: "wf",
+          workflow: "greet",
+          step: "greet",
+        },
+      }).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+      assert.deepEqual(
+        yield* sql`SELECT request_key, creation_path FROM factory_thread_roles
+          WHERE thread_id = 'workflow-step'`,
+        [{ request_key: "workflow:wf", creation_path: "server/root" }],
+      );
+      yield* run("workflow-step", ended);
       yield* run("step", ended);
       const late = [
         ...["web", "mobile"].flatMap((creationSource) =>
@@ -274,7 +310,7 @@ it.effect.each(["completed", "failed", "interrupted"])(
         ),
       );
       yield* refusesAll;
-      for (const chat of ["pm", "other"])
+      for (const chat of ["pm", "other", "workflow-step", "workflow-child"])
         assert.strictEqual(yield* said(command("message.dispatch", chat)), "sent", chat);
       for (const type of ["run.interrupt", "queued-run.cancel"])
         assert.strictEqual(yield* said(command(type, "step")), "sent", type);
