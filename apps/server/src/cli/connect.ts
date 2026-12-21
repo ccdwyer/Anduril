@@ -19,6 +19,7 @@ import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Duration from "effect/Duration";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -64,6 +65,7 @@ import {
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
+import { choosesChecks } from "./savedChecks.ts";
 import * as CliService from "./service.ts";
 import { printJson } from "./thread.ts";
 
@@ -554,10 +556,15 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
   >,
   options?: {
     readonly quietLogs?: boolean;
+    /** Setting up this machine, not only signing in: a new home starts with building on. */
+    readonly setsUpHome?: boolean;
   },
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+  // The layers below create the database.
+  if (options?.setsUpHome && !choosesChecks(yield* HostProcess.Environment))
+    yield* CliService.turnOnChecksInNewHome(config);
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,

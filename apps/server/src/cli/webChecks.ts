@@ -1,30 +1,9 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import { BootService } from "../cloud/bootService.ts";
 import type { ServerConfig } from "../config.ts";
 import * as CliService from "./service.ts";
-
-export const terminalChecks = Effect.fn("WebChecks.terminal")(function* (
-  baseDir: string,
-  mode: ServerConfig["Service"]["mode"] = "web",
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const filePath = (yield* Path.Path).join(
-    baseDir,
-    mode === "desktop" ? "desktop-web-checks" : "web-checks",
-  );
-  const read = fs.readFileString(filePath).pipe(
-    Effect.map((value) => (value === "web" || value === "building" ? value : undefined)),
-    Effect.orElseSucceed(() => undefined),
-  );
-  return {
-    read,
-    save: (enabled: boolean) =>
-      writeFileStringAtomically({ filePath, contents: enabled ? "web" : "building" }),
-  };
-});
+import { terminalChecks } from "./savedChecks.ts";
 
 export const webChecksSetup = Effect.fn("WebChecks.setup")(function* (
   config: ServerConfig["Service"],

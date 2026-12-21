@@ -20,8 +20,9 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { ServerConfig } from "../config.ts";
-import { webChecksSetup, terminalChecks } from "./webChecks.ts";
-import { upsertServiceEnv } from "./service.ts";
+import { terminalChecks } from "./savedChecks.ts";
+import { webChecksSetup } from "./webChecks.ts";
+import { PackagedServer, turnOnChecksInNewHome, upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
 const none = Option.none<boolean>();
@@ -158,6 +159,8 @@ it.layer(
     readonly prints?: ReadonlyArray<string>;
     readonly omits?: string;
     readonly json?: object;
+    /** Files this home already has. Runs as the packaged server, which decides for a new home. */
+    readonly packagedHome?: Readonly<Record<string, string>>;
     readonly env: string;
     readonly args: ReadonlyArray<string>;
     readonly installs: number;
@@ -289,6 +292,46 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "a new home starts with building and web checks",
+      installed: false,
+      packagedHome: {},
+      env: "",
+      args: ["--lan"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\nT3CODE_SERVICE_WEB_CHECKS=true\n",
+    },
+    {
+      label: "a new home keeps an explicit off",
+      installed: false,
+      packagedHome: {},
+      env: "",
+      args: ["--lan", "--no-web-checks"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\nT3CODE_SERVICE_WEB_CHECKS=false\n",
+    },
+    {
+      label: "an existing home stays off",
+      installed: false,
+      packagedHome: { "userdata/statev2.sqlite": "" },
+      env: "",
+      args: ["--lan"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\n",
+    },
+    {
+      label: "the service takes over the choice made in a terminal",
+      installed: false,
+      packagedHome: { "userdata/statev2.sqlite": "", "web-checks": "building" },
+      env: "",
+      args: ["--lan"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\nT3CODE_SERVICE_BUILDING=true\n",
+    },
+    {
       label: "preserves multiline values under keys with punctuation",
       installed: false,
       env: 'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\n',
@@ -356,6 +399,9 @@ it.layer(
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      yield* fs.makeDirectory(`${baseDir}/userdata`);
+      for (const [file, contents] of Object.entries(input.packagedHome ?? {}))
+        yield* fs.writeFileString(`${baseDir}/${file}`, contents);
       let installs = 0;
       let restarts = 0;
       const status = {
@@ -405,6 +451,7 @@ it.layer(
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
         Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(PackagedServer, input.packagedHome !== undefined),
         input.answer === undefined
           ? (effect) => effect
           : Effect.provideService(Terminal.Terminal, answering(input.answer)),
@@ -440,6 +487,41 @@ it.layer(
     }),
   );
 });
+
+it.effect.each<{
+  readonly label: string;
+  readonly file?: readonly [string, string];
+  readonly config?: Partial<ServerConfig["Service"]>;
+  readonly packaged?: boolean;
+  readonly saved?: "web" | "building";
+}>([
+  { label: "a new home", saved: "web" },
+  { label: "a home with a database", file: ["userdata/statev2.sqlite", ""] },
+  { label: "a home with an older database", file: ["userdata/state.sqlite", ""] },
+  { label: "a saved off", file: ["web-checks", "building"], saved: "building" },
+  { label: "a desktop choice", file: ["desktop-web-checks", "building"] },
+  { label: "a service choice", file: ["service.env", "T3CODE_SERVICE_WEB_CHECKS=false\n"] },
+  { label: "a service Factory setting", file: ["service.env", "ANDURIL_FACTORY=0\n"] },
+  { label: "a service network choice", file: ["service.env", "T3CODE_LAN=true\n"], saved: "web" },
+  { label: "the desktop app", config: { mode: "desktop" } },
+  { label: "a development server", config: { devUrl: new URL("http://localhost:5733") } },
+  { label: "a server run from source", packaged: false },
+])("turns on building and web checks only in a new home: $label", (input) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "new-home-test-" });
+    yield* fs.makeDirectory(`${baseDir}/userdata`);
+    if (input.file) yield* fs.writeFileString(`${baseDir}/${input.file[0]}`, input.file[1]);
+    yield* turnOnChecksInNewHome({
+      mode: "web",
+      devUrl: undefined,
+      ...input.config,
+      baseDir,
+      dbPath: `${baseDir}/userdata/statev2.sqlite`,
+    }).pipe(Effect.provideService(PackagedServer, input.packaged ?? true));
+    expect(yield* (yield* terminalChecks(baseDir)).read).toBe(input.saved);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("saves only explicit terminal choices and keeps service changes in service.env", () =>
   Effect.gen(function* () {

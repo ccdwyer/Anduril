@@ -580,7 +580,12 @@ export const upCommand = Command.make("up", {
     { command: `${APP_CLI_NAME} up --yes`, description: "Take the defaults with no questions." },
     { command: `${APP_CLI_NAME} status --json`, description: "Read the settings from a script." },
   ]),
-  Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
+  Command.withHandler((flags) =>
+    runCloudCommand(flags, setUp(flags), {
+      quietLogs: true,
+      setsUpHome: [flags.webChecks, flags.androidChecks, flags.iosChecks].every(Option.isNone),
+    }),
+  ),
 );
 
 export const connectCommand = Command.make("connect", {
@@ -629,7 +634,7 @@ export const connectCommand = Command.make("connect", {
           yes: false,
         });
       }),
-      { quietLogs: true },
+      { quietLogs: true, setsUpHome: true },
     ),
   ),
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),

@@ -109,7 +109,7 @@ function serve(
   port: string,
   nodeArgs: string[] = [],
 ) {
-  return () => {
+  return (...args: string[]) => {
     const child = NodeChildProcess.spawn(
       process.execPath,
       [
@@ -120,6 +120,7 @@ function serve(
         "127.0.0.1",
         "--port",
         port,
+        ...args,
       ],
       { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] },
     );
@@ -190,7 +191,11 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
         };
         const port = await freePort();
         const start = serve(t, fixture, port, ["--import", preload]);
-        let running = start();
+        // An owner who starts with checks off keeps them off, also once the flag is gone.
+        let running = start("--no-web-checks");
+        await running.pairing;
+        await running.stop();
+        running = start();
         try {
           const pairing = await running.pairing;
           enter("Download the same worker files as a source server");
@@ -525,7 +530,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
       );
       const port = await freePort();
       const start = serve(t, fixture, port);
-      let running = start();
+      const running = start();
       let worker: NodeChildProcess.ChildProcess | undefined;
       t.after(() => worker?.kill("SIGKILL"));
       const browser = await chromium.launch();
@@ -545,13 +550,10 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
         const page = await context.newPage();
         page.setDefaultTimeout(30_000);
         const text = (value: string) => page.getByText(value, { exact: true }).first();
-        enter("Pair and turn on building");
+        enter("Pair with a new server that already builds and checks");
         await page.goto(await running.pairing);
-        await text("Turn on building and web checks").click();
-        await text("Waiting for the server to come back").waitFor();
-        await running.stop();
-        running = start();
-        await running.pairing;
+        await text("Turn off web checks").waitFor();
+        NodeAssert.equal(await text("Turn on building and web checks").count(), 0);
         enter("Choose the folder and become the first owner");
         await text("Choose folder").click();
         await text("Shop").click();

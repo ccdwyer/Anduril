@@ -359,7 +359,7 @@ vp run dev --share
 
 `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Root `npm run dev` calls the same dev runner.
 
-For a first web project, open the server’s pairing link and choose **Turn on building and web checks**. If you chose a folder first, the same button is in **Computer setup**. A background service restarts automatically. For a terminal server, stop it, start it with the same command and refresh the page. Restarting stops running agent turns. Installing a browser and authorizing paid work are separate decisions.
+A new packaged server starts with building and web checks on. Nothing is built or spent until you switch on builds for a project. A server you already used keeps its setting: to turn both on, open the server’s pairing link and choose **Turn on building and web checks**. If you chose a folder first, the same button is in **Computer setup**. A background service restarts automatically. For a terminal server, stop it, start it with the same command and refresh the page. Restarting stops running agent turns. Installing a browser and authorizing paid work are separate decisions.
 
 From a terminal, you can instead use `anduril up --web-checks` for the background service or `anduril serve --web-checks` for one session. After you use the button, `anduril up --no-web-checks` leaves building on. To disable Factory completely, set `T3CODE_FACTORY=0` in the service’s `service.env` or `ANDURIL_FACTORY=0` in the terminal environment, then restart. See [terminal setup](docs/factory/setup-from-terminal.md).
 

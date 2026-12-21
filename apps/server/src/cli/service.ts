@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -19,6 +20,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
+import { choosesChecks, terminalChecks } from "./savedChecks.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
@@ -121,6 +123,35 @@ export const writeServiceEnv = Effect.fn("cli.service.write_env")(function* (
   yield* fs.writeFileString(current.path, next);
 });
 
+/** False when the server runs from its source, as development servers and tests do. */
+export const PackagedServer = Context.Reference<boolean>("t3/cli/service/PackagedServer", {
+  defaultValue: () => !import.meta.url.endsWith(".ts"),
+});
+
+/**
+ * Saves "building and web checks on" for a home nobody has set up. Call it before anything creates
+ * the database, which marks the home as existing from then on. Any doubt leaves both off.
+ */
+export const turnOnChecksInNewHome = Effect.fn("cli.service.new_home")(
+  function* (
+    config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "dbPath" | "devUrl" | "mode">,
+  ) {
+    if (!(yield* PackagedServer) || config.mode !== "web" || config.devUrl !== undefined) return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    for (const file of [
+      config.dbPath,
+      path.join(path.dirname(config.dbPath), "state.sqlite"),
+      path.join(config.baseDir, "web-checks"),
+      path.join(config.baseDir, "desktop-web-checks"),
+    ])
+      if (yield* fs.exists(file)) return;
+    if (choosesChecks((yield* readServiceEnv(config.baseDir)).entries)) return;
+    yield* (yield* terminalChecks(config.baseDir)).save(true);
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 export const reconcileService = Effect.fn("cli.service.reconcile")(function* (options?: {
   readonly allowDowngrade?: boolean;
   readonly start?: boolean;
@@ -142,9 +173,17 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   if (status.supported && !status.installed) {
     // A new service listens on this machine only, until `t3 up` opens the local network.
     const { entries } = yield* readServiceEnv(baseDir);
-    if (entries.T3CODE_LAN === undefined && entries.T3CODE_HOST === undefined) {
-      yield* writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
-    }
+    // It takes over the choice this home made in a terminal, which the service does not read.
+    const terminal = choosesChecks(entries)
+      ? undefined
+      : yield* (yield* terminalChecks(baseDir)).read;
+    yield* writeServiceEnv(baseDir, {
+      ...(entries.T3CODE_LAN === undefined && entries.T3CODE_HOST === undefined
+        ? { T3CODE_LAN: "false" }
+        : {}),
+      ...(terminal === "web" ? { T3CODE_SERVICE_WEB_CHECKS: "true" } : {}),
+      ...(terminal === "building" ? { T3CODE_SERVICE_BUILDING: "true" } : {}),
+    });
   }
   if (
     status.installedVersion !== undefined &&
@@ -265,6 +304,8 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
     runServiceCommand(
       flags,
       Effect.gen(function* () {
+        if (!choosesChecks(yield* HostProcess.Environment))
+          yield* turnOnChecksInNewHome(yield* ServerConfig.ServerConfig);
         const progress = createUpdateProgress();
         const result = yield* reconcileService({
           allowDowngrade: flags.allowDowngrade,

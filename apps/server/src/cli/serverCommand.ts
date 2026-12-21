@@ -1,4 +1,6 @@
-import { terminalChecks, webChecksSetup } from "./webChecks.ts";
+import { choosesChecks, terminalChecks } from "./savedChecks.ts";
+import { turnOnChecksInNewHome } from "./service.ts";
+import { webChecksSetup } from "./webChecks.ts";
 import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
@@ -96,11 +98,17 @@ const runServerCommand = Effect.fnUntraced(function* (
   // A service upgrade can swap only the child. Older launchers already pass service.env.
   const { managed } = yield* resolveServiceLauncherMode();
   const env = yield* HostProcess.Environment;
+  const chosen =
+    choosesChecks(env) ||
+    [options?.webChecks, options?.androidChecks, options?.iosChecks].some(
+      (choice) => choice !== undefined,
+    );
   // Config resolution can launch helpers. Strip private values before they inherit the environment.
   isolateFactoryEnvironment();
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  if (!managed && !chosen) yield* turnOnChecksInNewHome(resolved);
   const terminal = !managed
     ? yield* (yield* terminalChecks(resolved.baseDir, resolved.mode)).read
     : undefined;
