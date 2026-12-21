@@ -39,6 +39,7 @@ import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/Co
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "../../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -590,18 +591,41 @@ it.effect("a frozen computer answers a repeated start with the chat it already h
         ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
       ),
     );
-    const first = yield* launch;
-    expect(first).toHaveProperty("threadId");
+    const { threadId } = (yield* launch) as { readonly threadId: ThreadId };
+    const threads = yield* ThreadManagement.ThreadManagementService.pipe(
+      Effect.provideContext(built),
+    );
+    // The first start is done with the chat before the freeze.
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+      Stream.filter(
+        ({ event }) => event.type === "run.updated" && event.payload.status !== "preparing",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    );
     yield* sql`INSERT INTO factory_steering_control_changes
       (mode, previous_mode, set_by, role, set_at, reason)
       VALUES ('freeze', 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
-    expect(yield* launch).toMatchObject({ threadId: (first as { threadId: string }).threadId });
-    expect(
-      yield* sql`SELECT
-        (SELECT COUNT(*) FROM orchestration_v2_projection_threads) AS chats,
-        (SELECT COUNT(*) FROM orchestration_v2_projection_messages) AS messages,
-        (SELECT COUNT(*) FROM orchestration_v2_projection_runs) AS turns`,
-    ).toEqual([{ chats: 1, messages: 1, turns: 1 }]);
+    const saved = sql`SELECT
+      (SELECT COUNT(*) FROM orchestration_v2_projection_threads) AS chats,
+      (SELECT COUNT(*) FROM orchestration_v2_projection_messages) AS messages,
+      (SELECT COUNT(*) FROM orchestration_v2_projection_runs) AS turns`;
+    expect(yield* launch).toMatchObject({ threadId });
+    expect(yield* saved).toEqual([{ chats: 1, messages: 1, turns: 1 }]);
+
+    // A server that stopped while it prepared the turn cancels it, and a repeat starts nothing.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = 'preparing', payload_json = json_set(payload_json, '$.status', 'preparing')`;
+    yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.pipe(
+      Effect.flatMap((recovery) => recovery.recover),
+      Effect.provide(ProviderRuntimeRecovery.layer),
+      Effect.provideContext(built),
+    );
+    expect(yield* launch).toMatchObject({ threadId });
+    expect(yield* saved).toEqual([{ chats: 1, messages: 1, turns: 1 }]);
+    expect(yield* sql`SELECT status FROM orchestration_v2_projection_runs`).toEqual([
+      { status: "cancelled" },
+    ]);
   }).pipe(Effect.scoped),
 );
 
