@@ -1,6 +1,7 @@
 import { payloadProblem } from "./cli-payload.ts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
 import { ALLOWED, isScannedPath, scanText } from "./upstream-endpoints.ts";
 
 describe("isScannedPath", () => {
@@ -12,6 +13,8 @@ describe("isScannedPath", () => {
       "apps/mobile-nitro/ios/ReactNitro/ReactNitro.entitlements",
       "apps/mobile-nitro/android/app/src/main/AndroidManifest.xml",
       "packages/shared/src/connectAuth.ts",
+      "scripts/build-desktop-artifact.ts",
+      "apps/desktop/gnome-extension/metadata.json",
     ]) {
       expect(isScannedPath(file), file).toBe(true);
     }
@@ -50,6 +53,15 @@ describe("scanText", () => {
     expect(scanText("apps/server/src/example.ts", text).map((hit) => hit.line)).toEqual([
       1, 2, 3, 4, 5,
     ]);
+  });
+
+  it("reports our own repository written out instead of read from the constant", () => {
+    const text = [
+      `const docs = "https://github.com/${APP_RELEASE_REPOSITORY}/blob/main/docs/user/restore.md";`,
+      `const api = "repos/${APP_RELEASE_REPOSITORY.toLowerCase()}/releases";`,
+      "const docs = `${APP_REPOSITORY_URL}/blob/main/docs/user/restore.md`;",
+    ].join("\n");
+    expect(scanText("apps/web/src/example.ts", text).map((hit) => hit.line)).toEqual([1, 2]);
   });
 
   it("passes a listed line only in its own file", () => {

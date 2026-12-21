@@ -623,6 +623,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
       actorId={startRequestId && !requestBlocked ? actorId : undefined}
       project={current}
       startRequestId={startRequestId}
+      onSetupClose={refreshRoster}
     >
       {workspace}
     </StartFactoryRequest>

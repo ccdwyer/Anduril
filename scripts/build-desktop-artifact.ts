@@ -3,6 +3,8 @@
 
 import {
   APP_DEV_URL_SCHEME,
+  APP_DISPLAY_NAME,
+  APP_REPOSITORY_URL,
   APP_REVERSE_DNS,
   APP_SLUG,
   APP_URL_SCHEME,
@@ -3084,7 +3086,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: APP_DISPLAY_NAME,
       protocols: [
         {
           name: "T3 Code",
@@ -4212,7 +4214,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t3.codes",
+    homepage: APP_REPOSITORY_URL,
     author: "T3 Tools",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(

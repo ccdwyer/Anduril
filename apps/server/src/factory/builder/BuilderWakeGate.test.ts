@@ -9,25 +9,46 @@ import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
+  EventId,
   FactoryRequestId,
   MessageId,
+  NodeId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
@@ -37,7 +58,11 @@ import { dispatchHash } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
+import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
+import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
+import { BUILDER_UNMETERED_TURN } from "./BuilderSessions.ts";
+import { recordThreadSpawner } from "./ThreadRoles.ts";
 
 const layer = BudgetTracker.layer.pipe(
   Layer.provide(RunOutcomeLedger.layer),
@@ -306,7 +331,7 @@ const createThread = (threadId: ThreadId, builder: boolean) =>
   });
 
 // With the factory on, a new thread gets the builder role while the drain admits new requests.
-const setDrain = (mode: "open" | "drain") =>
+const setDrain = (mode: "open" | "drain" | "freeze") =>
   Effect.flatMap(
     SqlClient.SqlClient,
     (
@@ -476,6 +501,500 @@ it.layer(orchestratorLayer)("builder turn admission in the orchestrator", (it) =
       }),
   );
 });
+
+// Every new thread on a Factory server has the builder role, a person's own chat included. Both
+// gates together decide which unpriced turns each kind of chat takes; the real code writes the roles.
+const bothGates = Layer.merge(orchestratorLayer, layer).pipe(
+  Layer.provideMerge(
+    Layer.succeed(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+    ),
+  ),
+);
+const project = ProjectId.make("project");
+const STEP = `factory:${dispatchHash(RESERVED)}`;
+
+interface Chat {
+  readonly id: string;
+  readonly made?: Partial<Pick<OrchestrationV2AppThread, "createdBy" | "creationSource">>;
+  readonly parent?: readonly [string, "subagent" | "fork"];
+  readonly spawner?: string;
+  readonly workflow?: true;
+  /** Who sent the message its cut-off run answers; by default whoever made the chat. */
+  readonly startedBy?: {
+    readonly createdBy: "user" | "agent" | "system";
+    readonly senderThreadId?: string;
+    readonly scheduledTaskId?: string;
+  };
+}
+const agentMade = { createdBy: "agent", creationSource: "mcp" } as const;
+const serverMade = { createdBy: "system", creationSource: "server" } as const;
+
+const openChat = (chat: Chat) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make(chat.id);
+    const runId = RunId.make(`run:${chat.id}`);
+    if (chat.spawner !== undefined) yield* recordThreadSpawner(chat.id, chat.spawner);
+    const [parentThreadId, relationshipToParent] = chat.parent ?? [null, null];
+    const maker = parentThreadId ?? chat.spawner;
+    const { createdBy, senderThreadId, scheduledTaskId } = chat.startedBy ?? {
+      createdBy: chat.made?.createdBy ?? "user",
+      senderThreadId: chat.made === undefined ? undefined : maker,
+      scheduledTaskId: undefined,
+    };
+    const run = makeRun(threadId, runId, now, { status: "cancelled", completedAt: now });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          `created:${chat.id}`,
+          makeThread(threadId, now, {
+            projectId: project,
+            modelSelection: { instanceId: codex, model: "gpt-5" },
+            ...chat.made,
+            lineage: {
+              parentThreadId: parentThreadId === null ? null : ThreadId.make(parentThreadId),
+              relationshipToParent,
+              rootThreadId: ThreadId.make(
+                relationshipToParent === "subagent" ? parentThreadId! : chat.id,
+              ),
+              ...(chat.workflow ? { workflowStep: true } : {}),
+            },
+            ...(chat.workflow
+              ? {
+                  workflowRun: {
+                    environmentId: EnvironmentId.make("environment"),
+                    runId: "workflow-run",
+                    workflow: "review",
+                    step: "draft",
+                  },
+                }
+              : {}),
+          }),
+        ),
+        messageUpdatedEvent(
+          `asked:${chat.id}`,
+          makeMessage(threadId, run.userMessageId, now, {
+            role: "user",
+            createdBy,
+            ...(senderThreadId === undefined
+              ? {}
+              : { senderThreadId: ThreadId.make(senderThreadId) }),
+            ...(scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: ScheduledTaskId.make(scheduledTaskId) }),
+          }),
+        ),
+        runEvent(`run:${chat.id}`, "run.created", run),
+      ],
+    });
+    const [row] = yield* sql<{ readonly role: string }>`
+      SELECT role FROM factory_thread_roles WHERE thread_id = ${chat.id}`;
+    assert.strictEqual(row?.role, "builder", chat.id);
+  });
+
+/** The build whose step is `STEP`, all of its turns over, on a server that allows builds. */
+const openBuild = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+    VALUES ('server', 1, 'owner', 1), ('project:project', 1, 'owner', 1)`;
+  yield* openChat({ id: "request" });
+  yield* sql`INSERT INTO factory_dispatch_outbox (dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+      thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms)
+    VALUES (${RESERVED.dispatchId}, ${RESERVED.correlationId}, 'build', ${RESERVED.stepId}, 'attempt', 'codex', 'gpt-5', NULL, NULL, 'reserved', 'project', 'request', 'digest', 0, 0)`;
+  yield* openChat({ id: STEP, made: serverMade });
+  yield* sql`UPDATE factory_dispatch_outbox SET thread_id = ${STEP}, turn_id = 'run:other', status = 'completed'`;
+});
+
+/** The question as recovery leaves it on an ordinary chat: open, answered by a message. */
+const askQuestion = (chat: string, key = "question") =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make(chat);
+    const requestId = RuntimeRequestId.make(`${key}:${chat}`);
+    const nodeId = NodeId.make(`node:${key}:${chat}`);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`asked:${requestId}`),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        },
+        turnItemUpdatedEvent(`item:${requestId}`, {
+          id: TurnItemId.make(`item:${requestId}`),
+          threadId,
+          runId: RunId.make(`run:${chat}`),
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "user_input_request",
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          requestId,
+          questions: [{ id: "q1", header: "Pick", question: "Which?", options: [] }],
+        }),
+      ],
+    });
+    return requestId;
+  });
+
+type Unpriced = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" | "runtime-request.respond" }
+>;
+const answerBy = (
+  chat: string,
+  createdBy: "user" | "agent" | undefined,
+  key = "question",
+  attempt = "1",
+): Unpriced => ({
+  type: "runtime-request.respond",
+  commandId: CommandId.make(`answer:${chat}:${key}:${String(createdBy)}:${attempt}`),
+  threadId: ThreadId.make(chat),
+  requestId: RuntimeRequestId.make(`${key}:${chat}`),
+  answers: { q1: "The first one" },
+  ...(createdBy === undefined
+    ? {}
+    : { createdBy, creationSource: createdBy === "agent" ? ("mcp" as const) : ("web" as const) }),
+});
+const continuation = (chat: string, attempt = "1"): Unpriced => ({
+  ...message(ThreadId.make(chat), `continuation:${attempt}`, {
+    createdBy: "agent",
+    creationSource: "server",
+  }),
+  restartContinuationOfRunId: RunId.make(`run:${chat}`),
+});
+
+/** What ThreadManagementService does with a command; `between` runs after the send gate's look. */
+const send = (
+  command: Unpriced,
+  between: Effect.Effect<unknown, SqlError, SqlClient.SqlClient> = Effect.void,
+) =>
+  Effect.gen(function* () {
+    const gate = yield* FactoryAgentSendGate.FactoryAgentSendGate;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const before = yield* runsOf(command.threadId);
+    const exit = yield* gate
+      .guard(command)(Effect.andThen(between, orchestrator.dispatch(command)))
+      .pipe(Effect.exit);
+    const started = (yield* runsOf(command.threadId)) - before;
+    assert.strictEqual(started, Exit.isSuccess(exit) ? 1 : 0, String(command.commandId));
+    return Exit.isSuccess(exit) ? "started" : Cause.pretty(exit.cause);
+  });
+
+const questionStatus = (chat: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly status: string }>`
+      SELECT status FROM orchestration_v2_projection_runtime_requests
+      WHERE runtime_request_id = ${`question:${chat}`}`,
+  ).pipe(Effect.map(([row]) => row?.status));
+
+it.effect(
+  "starts an unpriced turn only for a person's own chat: its restart continuation and their answer",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* openBuild;
+      const own: ReadonlyArray<Chat> = [
+        { id: "ordinary" },
+        { id: "ordinary-subagent", made: agentMade, parent: ["ordinary", "subagent"] },
+        { id: "ordinary-fork", parent: ["ordinary", "fork"] },
+        { id: "ordinary-spawned", made: agentMade, spawner: "ordinary" },
+      ];
+      const builds: ReadonlyArray<Chat> = [
+        { id: "step-subagent", made: agentMade, parent: [STEP, "subagent"] },
+        { id: "step-fork", parent: [STEP, "fork"] },
+        { id: "step-spawned", made: agentMade, spawner: STEP },
+        { id: "step-spawned-subagent", made: agentMade, parent: ["step-spawned", "subagent"] },
+        { id: "step-fork-spawned", made: agentMade, spawner: "step-fork" },
+        // A step's agent can fork a chat it can read; the fork names the chat, not the agent.
+        { id: "agent-fork", made: agentMade, parent: ["ordinary", "fork"] },
+        { id: "agent-fork-subagent", made: agentMade, parent: ["agent-fork", "subagent"] },
+        { id: "agent-fork-of-its-fork", parent: ["agent-fork", "fork"] },
+      ];
+      // Where the record does not say who began the work, it counts as a build's.
+      const unknown: ReadonlyArray<Chat> = [
+        { id: "moved-here-or-started-from-outside", made: agentMade },
+        { id: "imported-session", made: { createdBy: "system", creationSource: "server" } },
+        { id: "workflow-chat", made: serverMade, workflow: true },
+        { id: "workflow-below-a-chat", made: serverMade, workflow: true, spawner: "ordinary" },
+        { id: "below-a-workflow", made: agentMade, spawner: "workflow-below-a-chat" },
+        { id: "parent-missing", parent: ["deleted", "fork"] },
+        { id: "spawner-missing", made: agentMade },
+        { id: "two-origins", made: agentMade, parent: ["ordinary", "subagent"], spawner: STEP },
+        {
+          id: "two-origins-turned",
+          made: agentMade,
+          parent: [STEP, "subagent"],
+          spawner: "ordinary",
+        },
+        {
+          id: "two-own-origins",
+          made: agentMade,
+          parent: ["ordinary", "subagent"],
+          spawner: "ordinary",
+        },
+        { id: "below-two-origins", made: agentMade, spawner: "two-own-origins" },
+        { id: "loop-a", made: agentMade },
+        { id: "loop-b", made: agentMade },
+        { id: "someone-elses-request" },
+        { id: "step-under-a-chat", made: agentMade, spawner: "ordinary" },
+      ];
+      yield* sql`INSERT INTO factory_thread_spawners (thread_id, spawner_thread_id)
+        VALUES ('spawner-missing', 'deleted'), ('loop-a', 'loop-b'), ('loop-b', 'loop-a')`;
+      yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
+        VALUES ('someone-elses-request', 'builder', 'request', 'request', 'web/root', 'server', 0),
+          ('step-under-a-chat', 'builder', 'request', 'request', 'server/root', 'server', 0)`;
+      yield* Effect.forEach([...own, ...builds, ...unknown], openChat);
+      let last = "ordinary";
+      for (let depth = 2; depth <= 65; depth++) {
+        const id = `chain-${depth}`;
+        yield* openChat({ id, made: agentMade, spawner: last });
+        last = id;
+      }
+
+      const sends = {
+        "agent's answer": (chat: string) => answerBy(chat, "agent"),
+        "answer of unknown origin": (chat: string) => answerBy(chat, undefined),
+        // The shape of an answer, sent as a message: the server's stamp is what counts.
+        "message posing as an answer": (chat: string): Unpriced => ({
+          ...message(ThreadId.make(chat), "posing", {
+            createdBy: "user",
+            creationSource: "server",
+          }),
+          messageId: MessageId.make(`async-answer:question:${chat}`),
+        }),
+        "background wake": (chat: string) =>
+          message(ThreadId.make(chat), "wake", { createdBy: "agent", creationSource: "provider" }),
+        "delegated result or pull-request watch": (chat: string) =>
+          message(ThreadId.make(chat), "result", { createdBy: "agent", creationSource: "server" }),
+        "usage-limit resume": (chat: string): Unpriced => ({
+          ...message(ThreadId.make(chat), "limit", {
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+          usageLimitContinuationOfRunId: RunId.make(`run:${chat}`),
+        }),
+        // Last, so no refusal above rests on a turn already there; upstream drops a continuation
+        // once a newer turn exists, so it goes before the answer.
+        "restart continuation": (chat: string) => continuation(chat),
+        "person's answer": (chat: string) => answerBy(chat, "user"),
+      };
+      const taken = (chat: string) =>
+        Effect.gen(function* () {
+          yield* askQuestion(chat);
+          const started: Array<string> = [];
+          for (const [kind, make] of Object.entries(sends)) {
+            const outcome = yield* send(make(chat));
+            if (outcome === "started") started.push(kind);
+            else assert.include(outcome, BUILDER_UNMETERED_TURN, `${chat}: ${kind}`);
+          }
+          return started;
+        });
+      const both = ["restart continuation", "person's answer"];
+      for (const chat of ["request", ...own.map(({ id }) => id), "chain-64"])
+        assert.deepStrictEqual(yield* taken(chat), both, chat);
+      for (const chat of [STEP, ...[...builds, ...unknown].map(({ id }) => id), "chain-65"])
+        assert.deepStrictEqual(yield* taken(chat), [], chat);
+    }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "meets a pause that lands after the send gate's look, keeps the question, and works once lifted",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* openBuild;
+      const collab = (column: string) => ({
+        on: (chat: string) =>
+          sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)}) VALUES ('project', ${chat}, 1)`,
+        off: sql`DELETE FROM factory_collab_shared`,
+      });
+      const builds = (scope: string) => ({
+        on: () => sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = ${scope}`,
+        off: sql`UPDATE factory_builds_switches SET enabled = 1`,
+      });
+      // As while a server starts: the state is there but cannot be read.
+      const unreadable = (table: string, column: string) => ({
+        on: () => sql`ALTER TABLE ${sql(table)} RENAME COLUMN ${sql(column)} TO unread`,
+        off: sql`ALTER TABLE ${sql(table)} RENAME COLUMN unread TO ${sql(column)}`,
+      });
+      const stop = {
+        on: (chat: string) =>
+          sql`INSERT INTO factory_steering_stop_holds (command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state)
+            VALUES ('stop', ${chat}, 'step:chat', '0', 'attempt', 1, 'holding')`,
+        off: sql`DELETE FROM factory_steering_stop_holds`,
+      };
+      const pauses = [
+        ["This factory request was settled", collab("settled_through")],
+        ["This factory request is deferred", collab("deferred_at_ms")],
+        [FACTORY_FROZEN, { on: () => setDrain("freeze"), off: setDrain("open") }],
+        ["Builds are not allowed on this server", builds("server")],
+        ["Builds are switched off for this project", builds("project:project")],
+        ["This step was stopped", stop],
+        ["could not be checked", unreadable("factory_builds_switches", "enabled")],
+        [BUILDER_UNMETERED_TURN, unreadable("factory_collab_shared", "settled_through")],
+      ] as const;
+      for (const [index, [reason, pause]] of pauses.entries()) {
+        const chat = `paused-${index}`;
+        yield* openChat({ id: chat });
+        yield* askQuestion(chat);
+        yield* sql`INSERT INTO factory_threads (thread_id, request_id, step_id, label)
+          VALUES (${chat}, ${chat}, 'step:chat', 'chat')`;
+        if (index === 0)
+          yield* sql`INSERT INTO factory_steering_stops (command_id, payload_json, request_id, attempt_id, state, received_at)
+            VALUES ('stop', '{}', ${chat}, 'attempt', 'delivered', '0')`;
+        for (const command of [
+          continuation(chat, "paused"),
+          answerBy(chat, "user", "question", "paused"),
+        ]) {
+          assert.include(yield* send(command, pause.on(chat)), reason, command.type);
+          yield* pause.off;
+        }
+        assert.strictEqual(yield* questionStatus(chat), "pending", reason);
+        assert.strictEqual(yield* send(continuation(chat)), "started", reason);
+        assert.strictEqual(yield* send(answerBy(chat, "user")), "started", reason);
+        assert.strictEqual(yield* questionStatus(chat), "resolved", reason);
+      }
+    }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "continues a person's chat only when a person, or an agent of their own chat, began the cut-off turn",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      yield* openBuild;
+      yield* openChat({ id: "helper" });
+      yield* openChat({ id: "step-subagent", made: agentMade, parent: [STEP, "subagent"] });
+      const byAgentOf = (senderThreadId?: string) => ({
+        createdBy: "agent" as const,
+        ...(senderThreadId === undefined ? {} : { senderThreadId }),
+      });
+      const starters: ReadonlyArray<
+        readonly [string, NonNullable<Chat["startedBy"]>, "started" | "refused"]
+      > = [
+        ["person", { createdBy: "user" }, "started"],
+        ["own-agent", byAgentOf("begun-by-own-agent"), "started"],
+        ["other-chats-agent", byAgentOf("helper"), "started"],
+        ["step", byAgentOf(STEP), "refused"],
+        ["step-subagent", byAgentOf("step-subagent"), "refused"],
+        // As from the command line, an outside client or a linked computer.
+        ["unnamed-agent", byAgentOf(), "refused"],
+        ["unknown-thread", byAgentOf("deleted"), "refused"],
+        ["server", { createdBy: "system" }, "refused"],
+        ["server-for-a-chat", { createdBy: "system", senderThreadId: "helper" }, "refused"],
+        ["no-actor", byAgentOf("helper"), "refused"],
+        ["persons-schedule", { createdBy: "user", scheduledTaskId: "nightly" }, "refused"],
+        ["agents-schedule", { ...byAgentOf("helper"), scheduledTaskId: "nightly" }, "refused"],
+        ["lost-message", { createdBy: "user" }, "refused"],
+      ];
+      for (const [name, startedBy, expected] of starters) {
+        const id = `begun-by-${name}`;
+        yield* openChat({ id, startedBy });
+        if (name === "lost-message")
+          yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${id}`;
+        if (name === "no-actor")
+          yield* sql`UPDATE orchestration_v2_projection_messages
+            SET payload_json = json_remove(payload_json, '$.createdBy') WHERE thread_id = ${id}`;
+        // A second restart cuts off the continuation, whose own message names no one.
+        const threadId = ThreadId.make(id);
+        const again = makeRun(threadId, RunId.make(`again:${id}`), now, {
+          ordinal: 2,
+          status: "cancelled",
+          completedAt: now,
+          restartContinuationOfRunId: RunId.make(`run:${id}`),
+        });
+        yield* sink.write({
+          events: [
+            messageUpdatedEvent(
+              `again-asked:${id}`,
+              makeMessage(threadId, again.userMessageId, now, {
+                role: "user",
+                createdBy: "agent",
+                creationSource: "server",
+              }),
+            ),
+            runEvent(`again:${id}`, "run.created", again),
+          ],
+        });
+        const outcome = yield* send({
+          ...continuation(id),
+          restartContinuationOfRunId: again.id,
+        } as Unpriced);
+        if (expected === "started") assert.strictEqual(outcome, "started", name);
+        else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
+      }
+    }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect("starts one turn when two answers to a question arrive at once", () =>
+  Effect.gen(function* () {
+    yield* openBuild;
+    yield* openChat({ id: "asked" });
+    yield* askQuestion("asked");
+    const gate = yield* FactoryAgentSendGate.FactoryAgentSendGate;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const before = yield* runsOf(ThreadId.make("asked"));
+    const exits = yield* Effect.forEach(
+      ["one", "two"],
+      (device) => {
+        const command = answerBy("asked", "user", "question", device);
+        return gate.guard(command)(orchestrator.dispatch(command)).pipe(Effect.exit);
+      },
+      { concurrency: "unbounded" },
+    );
+    assert.strictEqual(exits.filter(Exit.isSuccess).length, 1);
+    assert.strictEqual((yield* runsOf(ThreadId.make("asked"))) - before, 1);
+  }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "reads a chat's origin and a run's starter by key, since every such send waits for it",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The walks themselves are a few rows; every table is searched by its index.
+      const unindexed = (detail: string) => /^SCAN (?!(?:up|chain)\b)|AUTOMATIC/.test(detail);
+      const lineage = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN ${lineageQuery(sql, "chat")}`;
+      const starter = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN ${runStarterQuery(sql, "chat", "run")}`;
+      for (const [plan, searches] of [
+        [lineage, 7],
+        [starter, 3],
+      ] as const) {
+        const steps = plan.map(({ detail }) => detail);
+        assert.deepStrictEqual(steps.filter(unindexed), [], steps.join("\n"));
+        assert.isAtLeast(steps.filter((detail) => detail.startsWith("SEARCH")).length, searches);
+      }
+    }).pipe(Effect.provide(bothGates)),
+);
 
 // The orchestrator lets a carried correction and a restart continuation through on their shape
 // alone; budget, pause and Stop are FactoryAgentSendGate's, which only ThreadManagementService

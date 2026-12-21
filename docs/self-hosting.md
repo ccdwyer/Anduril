@@ -4,7 +4,7 @@ Anduril contacts no hosted service it was not configured to contact. It has no b
 
 The only addresses built into the app are Anduril's own GitHub repository (`APP_REPOSITORY_URL` and `APP_RELEASE_REPOSITORY` in [`packages/contracts/src/appIdentity.ts`](../packages/contracts/src/appIdentity.ts)). Release checks, the installers, download links, issue links and in-app docs links use it. A fork changes those two constants.
 
-`node scripts/anduril/upstream-endpoints.ts` fails when runtime code names an upstream T3 Code hosted address or key. The "Anduril checks" workflow runs it.
+`node scripts/anduril/upstream-endpoints.ts` fails when runtime code names an upstream T3 Code hosted address or key, or writes out Anduril's own repository instead of reading those constants. The "Anduril checks" workflow runs it.
 
 ## Where to set a variable
 

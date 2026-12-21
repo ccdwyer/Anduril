@@ -1007,6 +1007,37 @@ it("explains a missing chat model before an invited PM starts the first request"
   }
 });
 
+it("lets an administrator connect an AI account from the Board and refreshes the checklist", async () => {
+  setup();
+  state.maintain = true;
+  state.noChatModel = true;
+  state.modelChoices = [];
+  try {
+    await using screen = await render(
+      <>
+        {setupBoard()}
+        <ComputerSetupHost />
+      </>,
+      { router: "/#factory-default-model" },
+    );
+    const agent = screen.getByRole("link", { name: "Set up an agent" });
+    await expect.element(agent).toBeVisible();
+    const control = screen.container.querySelector("#factory-new-request")!;
+    expect(control.textContent).toContain("No AI account is ready");
+    expect(control.textContent).not.toContain("Ask the server administrator");
+    expect(control.querySelector("a")).toBeNull();
+    const connect = screen.getByRole("button", { name: "Connect an AI account" }).elements();
+    await userEvent.click(connect.find((button) => control.contains(button))!);
+    state.modelChoices = [
+      { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+    ];
+    await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    await expect.element(agent).not.toBeInTheDocument();
+  } finally {
+    state.noChatModel = false;
+  }
+});
+
 it("keeps New request and its retry visible on a narrow Board", async () => {
   using _storage = { [Symbol.dispose]: () => window.sessionStorage.clear() };
   setup("pm");

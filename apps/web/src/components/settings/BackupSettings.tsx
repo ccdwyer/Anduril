@@ -1,4 +1,5 @@
 import { type BackupCommand, BackupStatus, type EnvironmentId } from "@t3tools/contracts";
+import { appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -88,7 +89,7 @@ export function BackupSettings({ environmentId }: { environmentId: EnvironmentId
           className="text-info text-sm underline"
           target="_blank"
           rel="noreferrer"
-          href="https://github.com/ccdwyer/Anduril/blob/main/docs/user/restore.md"
+          href={appUserDocUrl("restore.md")}
         >{gt`How to restore`}</a>
         {status.notice ? (
           <p role="status" className="text-sm">
