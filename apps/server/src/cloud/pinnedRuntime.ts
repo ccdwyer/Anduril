@@ -825,10 +825,17 @@ export function isVersionExecutable(
   candidate: string,
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
-  // On another Windows drive, relative() returns the absolute path, like `D:\t3.exe`.
+  // On another Windows drive, relative() returns the absolute path, like `D:\anduril.exe`. Split on
+  // the host separator only: on POSIX a backslash is part of a filename.
+  const [version, executable, ...rest] = relative.split(path.sep);
   return (
     !path.isAbsolute(relative) &&
-    new RegExp(String.raw`^(?!\.\.)[^\\/]+[\\/]${APP_CLI_NAME}(?:\.exe)?$`, "i").test(relative)
+    rest.length === 0 &&
+    !!version &&
+    !version.startsWith("..") &&
+    !version.includes("\\") &&
+    executable !== undefined &&
+    [APP_CLI_NAME, `${APP_CLI_NAME}.exe`].includes(executable.toLowerCase())
   );
 }
 

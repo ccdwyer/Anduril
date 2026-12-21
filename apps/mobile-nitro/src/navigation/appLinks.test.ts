@@ -226,6 +226,26 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
     expect(parseAppLink("anduril://settings/constructor")).toBeNull();
+    expect(parseAppLink("anduril://settings/voice/advanced/extra")).toBeNull();
+    expect(parseAppLink("anduril://settings/voice/other")).toBeNull();
+    expect(parseAppLink("anduril://new/other")).toBeNull();
+    expect(parseAppLink("anduril://new/project/extra")).toBeNull();
+  });
+
+  it("maps classic thread-preferences, voice/advanced, and new/project links", () => {
+    expect(parseAppLink("anduril://settings/thread-preferences")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "threads" },
+    });
+    expect(parseAppLink("https://app.example.test/settings/voice/advanced")).toEqual({
+      kind: "settings",
+      screen: { name: "VoiceAdvanced" },
+    });
+    expect(parseAppLink("anduril://new/project")).toEqual({ kind: "new-chat" });
+    expect(parseAppLink("https://app.example.test/new/project?prompt=Start+app")).toEqual({
+      kind: "new-chat",
+      promptSearch: "prompt=Start+app",
+    });
   });
 });
 
