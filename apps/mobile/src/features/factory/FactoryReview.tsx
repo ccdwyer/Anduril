@@ -2,14 +2,18 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
   CommandId,
+  isPersonLook,
+  parsePersonLook,
   type FactoryDecisionsDecideInput,
   type EnvironmentId,
   type VerificationArtifact,
 } from "@t3tools/contracts";
+import { memberDisplayName } from "@t3tools/client-runtime/state/factory-collaboration";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   remoteProofText,
   needsDecisionNote,
+  personLookText,
   reviewDecisionText,
   reviewTicket,
   reviewMessage,
@@ -267,6 +271,13 @@ function Decision({
     });
   };
   const update = reviewUpdate(review);
+  const judgment = candidate.projectJudgment;
+  const look = !!judgment && isPersonLook(judgment);
+  const lookStatus = personLookText(
+    judgment?.confirmed ? { judgedBy: judgment.confirmed.actor } : {},
+    gt,
+    (id) => memberDisplayName(review.access.members, id),
+  );
   const checks = candidate.projectJudgment?.commands ?? candidate.projectChecks ?? [];
   return (
     <>
@@ -300,7 +311,12 @@ function Decision({
               </Text>
             )}
             <Text className="font-t3-medium">
-              {checkResultText(verdict, candidate.manifest, gt)}
+              {checkResultText(
+                verdict,
+                candidate.manifest,
+                gt,
+                parsePersonLook(c.expectationText) === null ? undefined : lookStatus,
+              )}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(
@@ -323,11 +339,15 @@ function Decision({
         );
       })}
       {!report && <Text>{gt`Status unavailable`}</Text>}
-      {candidate.projectJudgment?.criteria.map((c) => (
-        <Text key={c.id}>
-          {c.title} · {c.expectation}
-        </Text>
-      ))}
+      {look && !judgment.confirmed && (
+        <Text className="font-t3-medium">{gt`Open the web app to look at this build. You can tick what you see and approve it there.`}</Text>
+      )}
+      {!look &&
+        judgment?.criteria.map((c) => (
+          <Text key={c.id}>
+            {c.title} · {c.expectation}
+          </Text>
+        ))}
       {checks.map((check) => {
         const changedCount = "changedCount" in check ? check.changedCount : check.changed.length;
         return (

@@ -46,6 +46,7 @@
       "types": "./src/factoryBoardStatus.ts",
       "import": "./src/factoryBoardStatus.ts"
     },
+    "./factoryLookSuggestion": "./src/factoryLookSuggestion.ts",
     "./factoryInboxCount": "./src/factoryInboxCount.ts",
     "./factoryInbox": {
       "types": "./src/factoryInbox.ts",

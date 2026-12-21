@@ -1,6 +1,7 @@
 import { getGT } from "gt-react/testing";
 import {
   deliveryStop,
+  personLookText,
   remoteProofText,
   runProgress,
   statusText,
@@ -263,6 +264,36 @@ describe("Factory ticket classification", () => {
       "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
     );
   });
+  it("never calls a build verified that only a person judges, and names who did", async () => {
+    const gt = await getGT();
+    const name = (id: string) => (id === "actor-1" ? "Ada" : id);
+    expect(
+      [{}, { judgedBy: "actor-1" }, { judgedBy: "actor-2" }].map((look) =>
+        personLookText(look, gt, name),
+      ),
+    ).toEqual([
+      "The page opens without errors. Nobody has checked the change yet.",
+      "Judged by Ada",
+      "Judged by a person",
+    ]);
+    const done = (fields: object) =>
+      runProgress(
+        ticket({
+          run: "completed",
+          execution: "completed",
+          head: "a".repeat(40),
+          releaseAction: "approve",
+          deliveryTarget: "local",
+          verification: "project_checks_passed",
+          ...fields,
+        }),
+        gt,
+      );
+    expect(done({ personLook: { judgedBy: "actor-1" } })).toBe(
+      "Approved · not yet added to your project",
+    );
+  });
+
   it("names only the same-project build and explains automatic starts at capacity", async () => {
     const gt = await getGT();
     const pending = {

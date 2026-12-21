@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { type CriterionSpec, FactoryIntentRevision } from "@t3tools/contracts";
+import { type CriterionSpec, FactoryIntentRevision, lookSentence } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -433,6 +433,9 @@ it("reads one criterion per line, with platform tags and comments", () => {
   ]);
   assert.strictEqual(parsed.warnings.length, 1);
   assert.match(parsed.warnings[0]!, /Banner is visible.*blocked/);
+  // Nobody looks at a build that is verified this way.
+  assert.isFalse(parsed.needsPerson);
+  assert.isTrue(parseCriteriaText(`[web] ${lookSentence}The banner is green`).needsPerson);
 });
 
 it("warns about a mobile live-check criterion only when the device verifiers can only block it", () => {

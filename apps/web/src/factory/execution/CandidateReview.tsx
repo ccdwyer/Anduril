@@ -13,6 +13,7 @@ import {
   chatReleaseDecisionId,
   decisionGateRole,
   FactoryExecutionError,
+  isPersonLook,
   isReleaseGateRole,
   meetsGateRole,
   TrimmedNonEmptyString,
@@ -77,6 +78,10 @@ interface CandidateReviewProps {
   opinion: ReactNode;
   /** What a person confirms before approving. Approve stays away until `drawer.canDecide` allows it. */
   confirmations: ReactNode;
+  /** What is known about a website build that a person judges. */
+  lookStatus: string;
+  /** Whether this viewer may judge that build now. */
+  canTick: boolean;
   location?: string | null;
   /** The trial steps, with the button that publishes a preview among them. */
   renderTryBuild?: ((publish: ReactNode) => ReactNode) | null;
@@ -128,6 +133,8 @@ export function CandidateReview({
   renderEvidence,
   opinion,
   confirmations,
+  lookStatus,
+  canTick,
   location,
   renderTryBuild,
   previewHost,
@@ -455,15 +462,17 @@ export function CandidateReview({
       </>
     );
   const judgment = candidates.data?.projectJudgment;
+  const look = !!judgment && isPersonLook(judgment);
   const projectPassed =
     job?.status === "project_checks_passed" &&
-    !!judgment?.commands.length &&
-    judgment.commands.every((c) => c.status === "passed");
+    !!judgment &&
+    (look ||
+      (judgment.commands.length > 0 && judgment.commands.every((c) => c.status === "passed")));
+  // A website a person judges has the same page proof as a verified build.
+  const proven = job?.status === "verified" || (look && projectPassed);
   // Approved builds keep their approval when verifier settings change later; only lost proof blocks them.
   const reverify =
-    job?.status === "verified" && (!approval || job.reverify === "proof_lost")
-      ? job.reverify
-      : undefined;
+    job && proven && (!approval || job.reverify === "proof_lost") ? job.reverify : undefined;
   const proofIssue = reverify
     ? {
         status: "blocked" as const,
@@ -473,17 +482,15 @@ export function CandidateReview({
           verifier_off: gt`Verification this build needs is turned off for this project. Ask a project owner to turn it on in Project setup, then verify the build again.`,
         }[reverify],
       }
-    : judgment
+    : judgment && !look
       ? null
       : proofBlock(candidate, run.intentRevision);
   // Proof read before the job finished may still describe the previous run.
-  const proofStale =
-    !reverify && job?.status === "verified" && proofIssue?.status === "blocked" && proofRefreshing;
+  const proofStale = !reverify && proven && proofIssue?.status === "blocked" && proofRefreshing;
   const issue = proofStale ? null : proofIssue;
   const verification = proofStale
     ? { status: "running", detail: null }
-    : (issue?.status && job?.status === "verified") ||
-        (issue?.status === "blocked" && job?.status === "failed")
+    : (issue?.status && proven) || (issue?.status === "blocked" && job?.status === "failed")
       ? issue
       : job;
   const keyFor = (saved: FactoryExecutionCorrelationView) =>
@@ -781,7 +788,7 @@ export function CandidateReview({
     !stale &&
     !stopped &&
     (job?.status === "blocked" ||
-      (job?.status === "verified" &&
+      (proven &&
         (!!issue?.proofUnavailable ||
           reverify === "proof_lost" ||
           reverify === "settings_changed")));
@@ -828,7 +835,7 @@ export function CandidateReview({
       });
   };
   const publish = async () => {
-    if (!ready || busy || !publishAllowed || judgment) return;
+    if (!ready || busy || !publishAllowed || (judgment && !look)) return;
     setActivity("busy");
     setConfirmation(null);
     const submit = async () => {
@@ -865,9 +872,10 @@ export function CandidateReview({
   const trial =
     !merged &&
     !stale &&
-    verification?.status === "verified" &&
+    (verification?.status === "verified" ||
+      (look && verification?.status === "project_checks_passed")) &&
     renderTryBuild?.(
-      ready && publishAllowed && !judgment && reach ? (
+      ready && publishAllowed && (!judgment || look) && reach ? (
         <div className="space-y-1">
           <Button
             size="compact"
@@ -1074,7 +1082,7 @@ export function CandidateReview({
       verification?.status === "blocked");
   const evidence = renderEvidence(!!approval, problem);
   // The person confirms each result there before approving, so it stays above the decision.
-  const evidenceFirst = problem || !!judgment;
+  const evidenceFirst = problem || (!!judgment && !look);
   const projectChecksFailed = candidates.data?.projectChecks?.some((c) => c.status !== "passed");
   const projectChecks = !!candidates.data?.projectChecks?.length && (
     <ProjectCheckResults
@@ -1293,7 +1301,7 @@ export function CandidateReview({
             />
           ) : localReady && run.baseBranch ? (
             <>
-              {judgment?.confirmed && (
+              {judgment?.confirmed && !look && (
                 <p>
                   {gt`Project checks passed`} · {judgment.commands.map((c) => c.command).join(", ")}
                   . {gt`A person judged each criterion.`}
@@ -1403,7 +1411,9 @@ export function CandidateReview({
                 ? gt`Read what happened above. Then send the build back or stop this request.`
                 : gt`Review the failed checks above before deciding what to do.`
               : judgment && verification?.status !== "blocked"
-                ? gt`Review the project commands and their results before delivery.`
+                ? look
+                  ? gt`Somebody who can approve has to open this build and tick what they see.`
+                  : gt`Review the project commands and their results before delivery.`
                 : verification?.status === "verified" && issue
                   ? issue.detail
                   : verification?.status === "blocked"
@@ -1415,6 +1425,11 @@ export function CandidateReview({
                     : gt`Check results will appear here automatically.`}
           {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
+      ) : ready && look ? (
+        !approval &&
+        !canTick && (
+          <p>{gt`Somebody who can approve has to open this build and tick what they see.`}</p>
+        )
       ) : ready && main && !may(main, "approve") && judgment ? (
         <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
       ) : null}
@@ -1447,36 +1462,41 @@ export function CandidateReview({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {!judgment && <strong>{gt`Verification`}</strong>}
+        {(!judgment || look) && <strong>{gt`Verification`}</strong>}
         <span role="status">
           {stale
             ? gt`Build superseded`
-            : judgment && verification?.status === "blocked"
+            : judgment && !look && verification?.status === "blocked"
               ? gt`Project checks did not pass`
-              : waitsForCheck && (projectPassed || verification?.status === "verified")
-                ? earlierChecksPassedText(gt)
-                : projectPassed
-                  ? gt`Project checks passed`
-                  : verification?.status === "failed"
-                    ? gt`Failed`
-                    : verification?.status === "blocked"
-                      ? gt`Blocked`
-                      : notice &&
-                          (verification?.status === "pending" || verification?.status === "running")
-                        ? notice
-                        : verification?.status === "pending"
-                          ? progress === "resuming"
-                            ? requestProgressText("resuming", gt)
-                            : gt`Queued for verification`
-                          : verification?.status === "running"
-                            ? gt`Verifying`
-                            : verification?.status === "verified"
-                              ? gt`Verified`
-                              : gt`Unknown`}{" "}
+              : look && verification?.status === "project_checks_passed"
+                ? lookStatus
+                : waitsForCheck && (projectPassed || verification?.status === "verified")
+                  ? earlierChecksPassedText(gt)
+                  : projectPassed && !look
+                    ? gt`Project checks passed`
+                    : verification?.status === "failed"
+                      ? gt`Failed`
+                      : verification?.status === "blocked"
+                        ? gt`Blocked`
+                        : notice &&
+                            (verification?.status === "pending" ||
+                              verification?.status === "running")
+                          ? notice
+                          : verification?.status === "pending"
+                            ? progress === "resuming"
+                              ? requestProgressText("resuming", gt)
+                              : gt`Queued for verification`
+                            : verification?.status === "running"
+                              ? gt`Verifying`
+                              : verification?.status === "verified"
+                                ? gt`Verified`
+                                : gt`Unknown`}{" "}
           {!stale && verification?.status === "verified" && waived > 0 && (
             <>· {gt`Checks passed, ${{ waived }} waived`} </>
           )}
-          {!judgment && verification?.detail && blockedDetail(verification.detail)}
+          {(!judgment || (look && verification?.status === "blocked")) &&
+            verification?.detail &&
+            blockedDetail(verification.detail)}
         </span>
         {refreshButton}
       </div>

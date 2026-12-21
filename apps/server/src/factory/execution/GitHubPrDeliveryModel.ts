@@ -420,6 +420,8 @@ export interface EligibilityCheckResult {
   readonly correlation: ExecutionCorrelationRecord;
   readonly manifest: CandidateManifestRecord;
   readonly projectCommands?: readonly string[];
+  /** A person judged this website build. The computer only checked that its page opens. */
+  readonly personLook?: true;
   readonly artifactCount: number;
   readonly executedCriteriaCount: number;
   readonly waivedCriteriaCount: number;
@@ -497,6 +499,7 @@ export const renderFactoryPrBody = (input: {
   readonly executedCriteriaCount: number;
   readonly waivedCriteriaCount: number;
   readonly projectCommands?: readonly string[];
+  readonly personLook?: true;
   readonly artifactCount: number;
   readonly requestMarker: string;
 }): string => {
@@ -504,12 +507,18 @@ export const renderFactoryPrBody = (input: {
     "## Summary",
     sanitizeUntrustedPrText(
       input.summary.trim() ||
-        (input.projectCommands ? "Project change." : "Factory verified change."),
+        (input.projectCommands
+          ? "Project change."
+          : input.personLook
+            ? "Website change."
+            : "Factory verified change."),
     ),
     "",
     input.projectCommands
       ? "## Project checks and human review"
-      : "## Verification & Provenance at PR Creation",
+      : input.personLook
+        ? "## Page check and human review"
+        : "## Verification & Provenance at PR Creation",
     `- Correlation ID: \`${input.correlation.correlationId}\``,
     `- Request ID: \`${input.correlation.requestId}\``,
     `- Head SHA: \`${input.manifest.headSha}\``,
@@ -521,10 +530,16 @@ export const renderFactoryPrBody = (input: {
           "- The project's own commands passed: " + input.projectCommands.join(", ") + ".",
           "- A person judged the criteria individually. The commands did not establish feature coverage.",
         ]
-      : [
-          `- Executed Criteria: ${input.executedCriteriaCount - input.waivedCriteriaCount} passed, ${input.waivedCriteriaCount} waived (0 failed, 0 blocked)`,
-          `- Verified Evidence Artifacts: ${input.artifactCount}`,
-        ]),
+      : input.personLook
+        ? [
+            "- The page opened without errors. The computer did not check the change itself.",
+            "- A person looked at this build and confirmed what they were asked to look for.",
+            `- Evidence Artifacts: ${input.artifactCount}`,
+          ]
+        : [
+            `- Executed Criteria: ${input.executedCriteriaCount - input.waivedCriteriaCount} passed, ${input.waivedCriteriaCount} waived (0 failed, 0 blocked)`,
+            `- Verified Evidence Artifacts: ${input.artifactCount}`,
+          ]),
   ];
 
   if (input.correlation.yoloBuilt || input.correlation.yeetBuilt) {

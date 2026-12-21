@@ -278,7 +278,7 @@ export function makeWebPreviewHandler(
       const payload = yield* parseEffectPayload(effect);
       if (ledger || effect.stepId.startsWith("preview:")) {
         const current = ledger
-          ? yield* currentVerifiedPreview(ledger, effect.requestId, payload.runId).pipe(
+          ? yield* currentVerifiedPreview(ledger, effect.requestId, payload.runId, "web").pipe(
               Effect.mapError(
                 (cause) => new OutboundSendError({ operation: "preview.web.verify", cause }),
               ),

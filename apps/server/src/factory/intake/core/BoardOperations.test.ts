@@ -8,6 +8,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   IntakeOutboxId,
+  lookSentence,
   ProjectId,
   SteeringAuthorId,
   WorkItemId,
@@ -192,6 +193,20 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.notStrictEqual((yield* board)[0]?.buildNotice, "remote_unknown");
     yield* sql`DELETE FROM factory_distributed_jobs`;
     yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
+    yield* runFactoryEvidenceMigrations();
+    yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,
+      title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES('c-1','root',0,'web','Button',${lookSentence + "The button is green"},${"a".repeat(64)},'["build"]',1)`;
+    assert.isUndefined((yield* board)[0]?.personLook);
+    yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+    assert.deepEqual((yield* board)[0]?.personLook, {});
+    yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:run:review:release','id','alice',1,'["crit:other"]')`;
+    assert.deepEqual((yield* board)[0]?.personLook, {}, "A tick for other sentences named a judge");
+    yield* sql`UPDATE factory_project_judgments SET criteria='["c-1"]'`;
+    assert.deepEqual((yield* board)[0]?.personLook, { judgedBy: "alice" });
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* sql`DELETE FROM factory_evidence_criteria`;
+    yield* sql`DELETE FROM factory_project_judgments`;
     yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)
       VALUES ('bob','subject-bob','Bob',1)`;
     yield* sql`INSERT INTO factory_project_memberships(project_id,actor_id,role,updated_at_ms)

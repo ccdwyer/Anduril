@@ -10,6 +10,7 @@ import * as NodeUtil from "node:util";
 import {
   ArtifactId,
   matchesWebSteps,
+  parsePersonLook,
   parseWebExpectation,
   Sha256Hex,
   SteeringAuthorId,
@@ -1948,6 +1949,7 @@ const reviewError = (err: { readonly message: string }) =>
 export function executesStep(criterion: VerifierRunInput["criteria"][number], step: string) {
   if (step === "Inspect the start screen.") return true;
   if (criterion.platform !== "web") return false;
+  if (step === "Open the start screen.") return parsePersonLook(criterion.expectationText) !== null;
   const click = /^(?:Click|Tap) (?:"([^"\n]+)"|'([^'\n]+)')\.?$/i.exec(step);
   return (
     !!click &&

@@ -495,7 +495,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       : Option.none();
     const current =
       ledger && active && views.some((card) => card.artifactKind !== "ios_simulator_build")
-        ? yield* currentVerifiedPreview(ledger, active.requestId).pipe(
+        ? yield* currentVerifiedPreview(ledger, active.requestId, undefined, "web").pipe(
             Effect.mapError(mapStoreError),
           )
         : null;
@@ -904,9 +904,12 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     }
 
     const current = ledger
-      ? yield* currentVerifiedPreview(ledger, input.requestId, input.runId).pipe(
-          Effect.mapError(mapStoreError),
-        )
+      ? yield* currentVerifiedPreview(
+          ledger,
+          input.requestId,
+          input.runId,
+          input.targetKind === "web_preview" ? "web" : "preview",
+        ).pipe(Effect.mapError(mapStoreError))
       : null;
     const candidateId = current?.manifest.candidateId;
     if (

@@ -447,6 +447,8 @@ export interface FactoryVisibleCheck {
   readonly text: string;
   readonly action?: { readonly button: string; readonly reload: boolean };
   readonly sequence?: WebCheckSequence;
+  /** The text says what a person looks for. The computer only checks that the page opens. */
+  readonly look?: true;
 }
 
 const plainLine = (text: string) => !!text && text.length <= 256 && !/["\\\r\n]/.test(text);
@@ -528,6 +530,25 @@ export function matchesWebSteps(
 
 // Four lines cannot be mistaken for either legacy answer shape.
 const sequencePrefix = "Web steps\n\n\n";
+// An older app or server cannot read this shape, so it refuses it instead of searching for the words.
+const lookPrefix = "Person looks\n\n\n";
+export const lookSentence = "The page opens without errors. A person looks for: ";
+/** The state of a website build whose page opened while the change itself waits for a person. */
+export const LOOK_WAITS = "The page opens without errors. Nobody has checked the change yet.";
+export const lookTextLimit = 256;
+const lookLine = (text: string) =>
+  !!text &&
+  text.length <= lookTextLimit &&
+  text.trim() === text &&
+  !/[\p{Cc}\u2028\u2029]/u.test(text);
+
+/** What a person must look for, or null unless the sentence is exactly the one frozen for that. */
+export function parsePersonLook(expectation: string) {
+  if (!expectation.startsWith(lookSentence)) return null;
+  const text = expectation.slice(lookSentence.length);
+  return lookLine(text) ? text : null;
+}
+
 const validatedSequence = (text: string, sequence: WebCheckSequence) => {
   if (
     !plainLine(text) ||
@@ -539,7 +560,8 @@ const validatedSequence = (text: string, sequence: WebCheckSequence) => {
   return parseWebExpectation(webExpectation(text, sequence));
 };
 
-export function encodeVisibleAnswer({ text, action, sequence }: FactoryVisibleCheck) {
+export function encodeVisibleAnswer({ text, action, sequence, look }: FactoryVisibleCheck) {
+  if (look) return lookPrefix + text;
   if (sequence) {
     // Only unfinished drafts need a representation for empty fields. Older clients print saved answers verbatim.
     return (
@@ -562,7 +584,15 @@ export function webCheckDraft(answer: string) {
     : null;
 }
 
+/** The typed sentence of an answer a person checks, finished or not. */
+export const lookDraft = (answer: string) =>
+  answer.startsWith(lookPrefix) ? answer.slice(lookPrefix.length) : null;
+
 export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null {
+  if (answer.startsWith(lookPrefix)) {
+    const text = answer.slice(lookPrefix.length).trim();
+    return lookLine(text) ? { text, look: true } : null;
+  }
   if (answer.startsWith(sequencePrefix)) {
     const draft = webCheckDraft(answer);
     return draft && validatedSequence(draft.text, draft.sequence);
@@ -634,7 +664,9 @@ export function projectCriterion(text: string) {
   return { steps: [projectCriterionStep], expectedObservations: [text] };
 }
 
-export function visibleCriterion({ text, action, sequence }: FactoryVisibleCheck) {
+export function visibleCriterion({ text, action, sequence, look }: FactoryVisibleCheck) {
+  if (look)
+    return { steps: ["Open the start screen."], expectedObservations: [lookSentence + text] };
   if (sequence)
     return {
       steps: sequence.steps.map((step) => webStepSentence(step)),

@@ -85,6 +85,8 @@ export type DecisionCardState =
       readonly actions: ReadonlyArray<SteeringDecisionAction>;
       /** Why the last tap did not count, shown above the choices again. */
       readonly notice?: FactoryDecisionOutcome;
+      /** A person has to look at this build first, which this app cannot show. */
+      readonly looksOnWeb?: true;
     };
 
 export interface DecisionCardView {
@@ -101,6 +103,8 @@ export function presentDecisionCard(input: {
   readonly settled: boolean;
   /** This card's decision in the outbox, if one was tapped here. */
   readonly queued: QueuedFactoryDecision | undefined;
+  /** The server refuses to approve this website build until a person has ticked what they see. */
+  readonly needsLook?: boolean;
 }): DecisionCardView {
   const { decision, viewer, queued } = input;
   const releases = isReleaseGate(decision);
@@ -130,9 +134,14 @@ export function presentDecisionCard(input: {
     return view({ kind: "refused", message: queued.outcome.message });
   if (viewer === null || !canDecide(viewer, decision))
     return view({ kind: "waiting", waitingFor: waitingFor(decision) });
+  const looksOnWeb =
+    input.needsLook && decision.build !== null && !decision.decisionId.startsWith("waiver-");
   return view({
     kind: "decide",
-    actions: decision.permittedActions,
+    actions: looksOnWeb
+      ? decision.permittedActions.filter((action) => action !== "approve")
+      : decision.permittedActions,
+    ...(looksOnWeb ? { looksOnWeb: true as const } : {}),
     ...(queued?.outcome === undefined ? {} : { notice: queued.outcome }),
   });
 }

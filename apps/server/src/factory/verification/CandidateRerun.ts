@@ -100,7 +100,11 @@ export const rerunCandidateVerification = Effect.fn("CandidateRerun.rerunCandida
             yield* ledger.getCandidateManifestById(input.candidateId),
           );
           if (!job || !candidate) return yield* fail("not_found", "Candidate not found.");
-          if (job.status !== "blocked" && job.status !== "verified")
+          // A build that waits for a person's look has the same page proof as a verified one.
+          const proven =
+            job.status === "verified" ||
+            (yield* ledger.getCandidateVerification(input.candidateId))?.look === true;
+          if (job.status !== "blocked" && !proven)
             return yield* fail("not_blocked", "Only a blocked verification can be rerun.");
           const corr = yield* ledger.getCorrelationById(candidate.correlationId);
           if (Option.getOrUndefined(corr)?.status === "merged")
@@ -122,7 +126,7 @@ export const rerunCandidateVerification = Effect.fn("CandidateRerun.rerunCandida
               "This candidate is no longer current. Verify the latest one.",
             );
           let detail = job.detail;
-          if (job.status === "verified") {
+          if (proven) {
             const proof = yield* checkCandidateProof(
               candidate,
               {
@@ -146,7 +150,7 @@ export const rerunCandidateVerification = Effect.fn("CandidateRerun.rerunCandida
               if (!settings.changed)
                 return yield* fail(
                   "not_blocked",
-                  "This build is verified, its proof is intact and its verifier settings are unchanged, so it cannot be rerun.",
+                  `${job.status === "verified" ? "This build is verified" : "This build's page opened without errors"}, its proof is intact and its verifier settings are unchanged, so it cannot be rerun.`,
                 );
               detail = "verifier settings changed";
             }

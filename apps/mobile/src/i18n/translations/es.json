@@ -3836,6 +3836,7 @@
   "b3aad2dbbbd74823": "No se pudo enviar el mensaje del invitado",
   "3bb3bdfb5d4897f5": "No se pudo descartar el mensaje del invitado",
   "a9c009ddc444e832": "Descartar",
+  "e2b52415c0f28b5d": "Abre la aplicación web para ver esta compilación. Allí puedes marcar lo que ves y aprobarla.",
   "86fcbd3bb27b56e9": [
     "Tu última decisión no contó: ",
     ["reason"],
@@ -15018,6 +15019,9 @@
   "b7991fc888de06db": "Aprobar esta compilación",
   "e2ee9daefbd375d6": "Al devolverla se crea otra compilación con tu nota. Se repiten las comprobaciones y podrás revisar el resultado. El coste se desconoce y se descuenta del presupuesto de esta solicitud.",
   "3b5ec4aab60b505f": "«Terminar aquí» cierra esta solicitud. No se añade nada a tu proyecto ni se inicia otra compilación.",
+  "f33c4008054522fd": "La página se abre sin errores. Nadie ha comprobado aún el cambio.",
+  "d345f081f8d9ea37": ["Evaluado por ", ["judge"]],
+  "bc0a4aa52a74d6af": "Evaluado por una persona",
   "47ea41f717dc6ac7": "Esto ya se cumplía antes de la compilación, así que la comprobación no puede mostrar qué cambió. Mira tú mismo la compilación antes de decidir.",
   "58c1e0df1e2ff479": "Esto ya se cumplía antes de la compilación, así que la comprobación no puede mostrar qué cambió.",
   "2c7f1b71495914e3": "Comparando con la versión inicial…",

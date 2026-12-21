@@ -3814,6 +3814,7 @@
   "b3aad2dbbbd74823": "Gastnachricht konnte nicht gesendet werden",
   "3bb3bdfb5d4897f5": "Gastnachricht konnte nicht geschlossen werden",
   "a9c009ddc444e832": "Verwerfen",
+  "e2b52415c0f28b5d": "Öffne die Web-App, um dir diesen Build anzusehen. Dort kannst du abhaken, was du siehst, und ihn genehmigen.",
   "86fcbd3bb27b56e9": [
     "Deine letzte Entscheidung zählte nicht: ",
     ["reason"],
@@ -15038,6 +15039,9 @@
   "b7991fc888de06db": "Diesen Build genehmigen",
   "e2ee9daefbd375d6": "Beim Zurücksenden wird mit deiner Anmerkung ein neuer Build gestartet. Alle Prüfungen laufen erneut und du prüfst das Ergebnis. Die Kosten sind unbekannt und werden auf das Budget dieser Anfrage angerechnet.",
   "3b5ec4aab60b505f": "„Hier beenden“ beendet diese Anfrage. Deinem Projekt wird nichts hinzugefügt und es startet kein neuer Build.",
+  "f33c4008054522fd": "Die Seite öffnet sich ohne Fehler. Die Änderung hat noch niemand geprüft.",
+  "d345f081f8d9ea37": ["Beurteilt von ", ["judge"]],
+  "bc0a4aa52a74d6af": "Von einer Person beurteilt",
   "47ea41f717dc6ac7": "Das traf schon vor dem Build zu. Die Prüfung kann daher nicht zeigen, was sich geändert hat. Sieh dir den Build selbst an, bevor du entscheidest.",
   "58c1e0df1e2ff479": "Das traf schon vor dem Build zu. Die Prüfung kann daher nicht zeigen, was sich geändert hat.",
   "2c7f1b71495914e3": "Vergleich mit der Ausgangsversion läuft…",

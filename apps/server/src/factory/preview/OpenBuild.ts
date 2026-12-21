@@ -94,7 +94,8 @@ export const makeBuildOpener = Effect.gen(function* () {
       const current = Effect.gen(function* () {
         const job = yield* ledger.getCandidateVerification(candidate.candidateId);
         return (
-          job?.status === "verified" &&
+          (job?.status === "verified" ||
+            (job?.look === true && (input.platform ?? "web") === "web")) &&
           job.intentRevision === revision &&
           (yield* roles.canAccessRequest(actorId, input.requestId, "read_artifact")) &&
           (yield* isCurrentCandidate(ledger, coordinator, candidate, revision))

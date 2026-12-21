@@ -144,14 +144,14 @@ export const makeEligibility = (deps: {
               new GitHubPrDeliveryError({ reason: "eligibility_failed", message: err.message }),
           ),
         );
-      const judgment =
-        job?.status === "project_checks_passed" &&
-        humanDelivery &&
-        checkAccess &&
-        Option.isSome(sqlOpt)
+      const recorded =
+        job?.status === "project_checks_passed" && Option.isSome(sqlOpt)
           ? yield* readProjectJudgment(sqlOpt.value, manifest, input.decisionId)
           : undefined;
+      // A website keeps its page proof below, so its judgment adds a condition and removes none.
+      const judgment = recorded?.look || (humanDelivery && checkAccess) ? recorded : undefined;
       const judged = judgment?.passed && judgment.confirmed;
+      const commandsOnly = judged && !judgment.look;
       if (
         (job?.status !== "verified" && !judged) ||
         job?.intentRevision !== correlation.intentRevision
@@ -244,7 +244,7 @@ export const makeEligibility = (deps: {
 
       // A change to a bound mobile app needs a check on that platform; web proof alone cannot ship it.
       const { required } =
-        !judged && Option.isSome(sqlOpt)
+        !commandsOnly && Option.isSome(sqlOpt)
           ? yield* mobileCoverage(
               sqlOpt.value,
               manifest.projectId,
@@ -261,8 +261,8 @@ export const makeEligibility = (deps: {
             )
           : { required: [] };
       // Permissions can change during blob reads and verdicts can change during authorization.
-      if (judged && checkAccess) yield* checkAccess(correlation);
-      const proof = judged
+      if (commandsOnly && checkAccess) yield* checkAccess(correlation);
+      const proof = commandsOnly
         ? {
             artifactCount: 0,
             executedCriteriaCount: 0,
@@ -399,7 +399,8 @@ export const makeEligibility = (deps: {
         eligible: blockingReasons.length === 0,
         correlation,
         manifest,
-        ...(judged ? { projectCommands: judgment.commands.map((c) => c.command) } : {}),
+        ...(commandsOnly ? { projectCommands: judgment.commands.map((c) => c.command) } : {}),
+        ...(judged && judgment.look ? { personLook: true as const } : {}),
         artifactCount: proof.artifactCount,
         executedCriteriaCount: proof.executedCriteriaCount,
         waivedCriteriaCount: proof.waivedCriteriaCount,

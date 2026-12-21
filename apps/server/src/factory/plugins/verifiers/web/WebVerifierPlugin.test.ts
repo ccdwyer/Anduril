@@ -5,6 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -18,6 +19,7 @@ import {
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
+  visibleCriterion,
   type CriterionSpec,
   type WebVerifierPresetConfig,
 } from "@t3tools/contracts";
@@ -196,6 +198,61 @@ it.effect(
     }).pipe(Effect.provide(testLayer));
   },
 );
+
+it("leaves the change to a person and still fails a page that is broken or empty", () => {
+  const criterion = makeWebCriterion(
+    "crit:look",
+    "Make the order button green",
+    visibleCriterion({ text: 'The "Order" button is green', look: true }).expectedObservations[0]!,
+  );
+  const opened = {
+    url: "http://127.0.0.1:4173/",
+    httpStatus: 200,
+    title: "Shop",
+    domHtml: "",
+    visibleText: "Order",
+    consoleErrors: [],
+    networkErrors: [],
+    layoutIssues: [],
+    screenshotPng: MINIMAL_PNG_BYTES,
+    elements: {},
+    assertionsExecuted: 1,
+  };
+  const check = (change: Partial<typeof opened>) =>
+    WebVerifierPlugin.evaluateWebCriterionObservation(criterion, {
+      ...opened,
+      ...change,
+    });
+  const passed = check({});
+  assert.strictEqual(passed.verdict, "pass");
+  assert.include(passed.observedSummary, "The computer did not check the change itself.");
+  for (const [change, reason] of [
+    [{ httpStatus: 500 }, "HTTP status 500"],
+    [{ consoleErrors: ["boom"] }, "console errors: boom"],
+    [{ networkErrors: ["404 /app.css"] }, "network errors: 404 /app.css"],
+    [{ visibleText: " " }, "the page is empty"],
+  ] as const) {
+    const failed = check(change as Partial<typeof opened>);
+    assert.strictEqual(failed.verdict, "fail");
+    assert.include(failed.observedSummary, reason);
+  }
+  assert.strictEqual(check({ screenshotPng: new Uint8Array() }).verdict, "blocked");
+  // Two pixels, white and green: the page shows only a picture.
+  const pixels = NodeZlib.deflateSync(Buffer.from([0, 255, 255, 255, 0, 128, 0]));
+  const picture = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd", "hex"),
+    Buffer.from([0, 0, 0, pixels.length]),
+    Buffer.from("IDAT"),
+    pixels,
+    Buffer.alloc(4),
+  ]);
+  assert.strictEqual(check({ visibleText: "", screenshotPng: picture }).verdict, "pass");
+  const unreadable = { visibleText: "", screenshotPng: picture.subarray(0, 40) };
+  const undecided = check(unreadable);
+  assert.strictEqual(undecided.verdict, "blocked");
+  assert.isFalse(undecided.executed);
+  assert.strictEqual(check({ ...unreadable, httpStatus: 500 }).verdict, "fail");
+});
 
 it.effect("returns blocked (never pass) when target git headRevision mismatches", () => {
   const fakeB2 = makeFakeB2Layer();

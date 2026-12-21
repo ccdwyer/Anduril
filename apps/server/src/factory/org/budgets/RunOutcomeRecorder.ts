@@ -88,6 +88,15 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
         LIMIT 1
       `;
       if (outstanding !== undefined) return "deferred" as const;
+      // Shared by websites a person judges, whose page check says nothing about the change, and
+      // project commands, which were never recorded either (see factory_project_admissions below).
+      const [judged] = yield* sql`
+        SELECT 1 FROM factory_candidate_jobs j
+        JOIN factory_candidate_manifests m ON m.candidate_id = j.candidate_id
+        WHERE m.run_id = ${runId} AND j.status = 'project_checks_passed'
+        LIMIT 1
+      `;
+      if (judged !== undefined) return "skipped" as const;
     }
 
     let requestId = Option.getOrUndefined(decodeRequestId(run.execution_context_json))?.requestId;

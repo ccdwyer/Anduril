@@ -6,6 +6,7 @@ import {
   CriterionId,
   decodeVisibleAnswer,
   matchesWebSteps,
+  parsePersonLook,
   encodeVisibleAnswer,
   FactoryFeatureTickets,
   featureCheckPlan,
@@ -56,6 +57,8 @@ const isTicketPlan = Schema.is(
     wholeFeatureCheck: Schema.optionalKey(Schema.String),
   }),
 );
+const LOOK_ONE_REQUEST =
+  "A person can look at the result of a single request, not yet at the tickets of a feature. Build this as one request, or choose a check the computer can do.";
 const wholeFeatureError = () =>
   new IdeationError({
     reason: "invalid_input",
@@ -343,6 +346,8 @@ const QUOTED_SPAN =
 /** The brief's only quoted span, offered as the visible text. Two spans are ambiguous. */
 const describeCheck = (platform: string, answer: string) => {
   const check: FactoryVisibleCheck = decodeVisibleAnswer(answer) ?? { text: answer };
+  if (check.look)
+    return `the ${platform} page opens without errors and a person looks for: ${check.text.replace(/\.$/, "")}`;
   if (check.sequence) return visibleCriterion(check).expectedObservations[0]!.slice(0, -1);
   return check.action
     ? `after clicking "${check.action.button}", the ${platform} page shows "${check.text}"${check.action.reload ? " and still shows it after reload" : ""}`
@@ -1641,6 +1646,11 @@ const make = Effect.gen(function* () {
         message: "At least one scenario criterion is required to freeze criteria.",
       });
     }
+    if (
+      input.criteria.length > 1 &&
+      input.criteria.some((c) => parsePersonLook(c.expectedObservations.join("; ").trim()) !== null)
+    )
+      return yield* new IdeationError({ reason: "invalid_input", message: LOOK_ONE_REQUEST });
     const seenIds = new Set<string>();
     for (const c of input.criteria) {
       if (
@@ -2301,6 +2311,13 @@ const make = Effect.gen(function* () {
           "Use one line of plain text, up to 256 characters, without double quotes or backslashes.",
       });
     }
+    if (check.look && (change.manual || change.platform !== "web"))
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: change.manual
+          ? "Describe the result in one line. A person already judges it in this project."
+          : "Only a website build can be left for a person to look at. Choose text the app should show.",
+      });
     if ((check.action || check.sequence) && (change.manual || change.platform !== "web")) {
       return yield* new IdeationError({
         reason: "invalid_input",
@@ -2321,7 +2338,9 @@ const make = Effect.gen(function* () {
         offer: true,
         reason: change.manual
           ? "One result for a person to judge."
-          : "One visible text change on the initial screen.",
+          : check.look
+            ? "One change for a person to look at."
+            : "One visible text change on the initial screen.",
       },
     });
     return result.session;
@@ -2402,6 +2421,8 @@ const make = Effect.gen(function* () {
             "A person can review project commands only at final approval. Build this as one request.",
         });
       const decoded = tickets.map((t) => decodeVisibleAnswer(t.text));
+      if ([...decoded, decodeVisibleAnswer(input.wholeFeatureCheck ?? "")].some((c) => c?.look))
+        return yield* new IdeationError({ reason: "invalid_input", message: LOOK_ONE_REQUEST });
       const message = missingTicketCheck(
         tickets,
         tickets

@@ -3834,6 +3834,7 @@
   "b3aad2dbbbd74823": "Não foi possível enviar a mensagem do convidado",
   "3bb3bdfb5d4897f5": "Não foi possível dispensar a mensagem do convidado",
   "a9c009ddc444e832": "Dispensar",
+  "e2b52415c0f28b5d": "Abra o app da web para ver esta compilação. Lá você pode marcar o que vê e aprová-la.",
   "86fcbd3bb27b56e9": [
     "Sua última decisão não contou: ",
     ["reason"],
@@ -14994,6 +14995,9 @@
   "b7991fc888de06db": "Aprovar esta compilação",
   "e2ee9daefbd375d6": "Ao devolver, uma nova compilação começa com sua observação. As verificações serão refeitas e você poderá analisar o resultado. O custo é desconhecido e será descontado do orçamento desta solicitação.",
   "3b5ec4aab60b505f": "“Encerrar aqui” finaliza esta solicitação. Nada é adicionado ao seu projeto e nenhuma nova compilação começa.",
+  "f33c4008054522fd": "A página abre sem erros. Ninguém verificou a mudança ainda.",
+  "d345f081f8d9ea37": ["Avaliado por ", ["judge"]],
+  "bc0a4aa52a74d6af": "Avaliado por uma pessoa",
   "47ea41f717dc6ac7": "Isso já era verdade antes da compilação, então a verificação não consegue mostrar o que mudou. Veja a compilação por conta própria antes de decidir.",
   "58c1e0df1e2ff479": "Isso já era verdade antes da compilação, então a verificação não consegue mostrar o que mudou.",
   "2c7f1b71495914e3": "Comparando com a versão inicial…",

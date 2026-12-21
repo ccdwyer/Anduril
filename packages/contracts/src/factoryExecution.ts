@@ -9,6 +9,7 @@ import {
   VerdictRecord,
 } from "./factoryEvidence.ts";
 import { FactoryIntentRevision, FactoryRequestId, FactoryRunId } from "./factory.ts";
+import { parsePersonLook } from "./factoryIdeation.ts";
 import { SteeringDecisionId } from "./factorySteering.ts";
 
 /**
@@ -527,6 +528,10 @@ export const ProjectJudgment = Schema.Struct({
   ),
   confirmed: Schema.optionalKey(Schema.Struct({ actor: Schema.String, atMs: Schema.Number })),
 });
+/** Whether a person judges a website build. The computer only checked that its page opens. */
+export const isPersonLook = (judgment: typeof ProjectJudgment.Type) =>
+  !judgment.commands.length &&
+  judgment.criteria.some((criterion) => parsePersonLook(criterion.expectation) !== null);
 /** The candidate job's states; verified, failed, blocked and superseded are final. */
 export const FactoryVerifyHeadStatus = Schema.Literals([
   "pending",
