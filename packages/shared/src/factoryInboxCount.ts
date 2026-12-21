@@ -3,8 +3,8 @@ import { part, plural, type GT } from "gt-i18n";
 import type { Row } from "./factoryInbox.ts";
 
 export function personalWait(
-  wait: Row["needsYou"],
-  principal: ProjectPrincipal,
+  wait: Pick<Row["needsYou"], "owner" | "role" | "deciders">,
+  principal: Pick<ProjectPrincipal, "actorId" | "globalOperator" | "rolesByProject">,
   project: Row["item"]["projectId"],
 ) {
   if (needsUpdate(wait) || needsUpdate(principal)) return true;

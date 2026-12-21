@@ -449,6 +449,13 @@ const refusals: ReadonlyArray<
       ),
   ],
   [
+    "the build's folder is gone",
+    "build_changed",
+    (state) =>
+      state.sql`UPDATE factory_execution_correlations
+        SET workspace_path=${NodePath.join(state.workspacePath, "gone")}`,
+  ],
+  [
     "the files changed",
     "build_changed",
     (state) =>
