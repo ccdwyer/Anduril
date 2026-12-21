@@ -8950,6 +8950,8 @@
   "8f87dd57633cf866": "Wymaga zatwierdzenia",
   "775c4a4f12684201": "Wymaga Twojego wkładu",
   "7648cd8201317d85": "Nieudane",
+  "62e389fb8589b644": "Nie udało się uruchomić sprawdzenia. Uruchom je ponownie z tablicy Factory na komputerze.",
+  "a39d1717eed5df03": "Nie udało się uruchomić sprawdzenia",
   "6d7d7fdff36841d6": "Wymaga uwagi na komputerze",
   "34c3fe619d8dfc0c": "Sprawdzanie kompilacji",
   "2da5f5afe1b35d20": "Pull request czeka na przegląd",
@@ -12896,6 +12898,27 @@
   "0ebc3a7fd7185e43": "Kontrole oczekują",
   "094c3250d2163d3e": "Komputer wykonujący tę kompilację stracił kontakt, więc wynik jest nieznany. Koszt mógł już zostać naliczony. Nic nowego nie uruchomiono, a ponowne połączenie jej nie wznowi. Właściciel projektu może otworzyć Szczegóły uruchomienia, zaakceptować szacowany koszt, a potem uruchomić ponownie. Ponowne uruchomienie może kosztować drugi raz.",
   "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
+  "e99796ef18f22598": "Plik sprawdzenia na tym komputerze nie istnieje, został zmieniony albo nie można go odczytać.",
+  "ede21f366deda66a": "Przywróć go albo usuń ten agent roboczy w Połączenia → Agenty robocze i dodaj go ponownie. Potem uruchom sprawdzenie ponownie.",
+  "56a6e676163bbac0": "Ten komputer nie mógł pobrać tej wersji projektu.",
+  "82157a7b88e9f66e": "Sprawdź jego Gita, dostęp do repozytorium i wolne miejsce na dysku, a potem uruchom sprawdzenie ponownie.",
+  "a20356061f790908": [
+    "Programu, który uruchamia sprawdzenie, „",
+    ["program"],
+    "”, brakuje na tym komputerze lub nie można go uruchomić albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera."
+  ],
+  "940837a76cb29fef": "Programu, który uruchamia sprawdzenie, brakuje na tym komputerze lub nie można go uruchomić albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera.",
+  "c81ee5698135e25b": "Zainstaluj lub napraw go tam albo wstrzymaj ten agent roboczy w Połączenia → Agenty robocze, aby sprawdzenie przejął inny komputer. Potem uruchom sprawdzenie ponownie.",
+  "00b63aed8f408897": [
+    "Programu „",
+    ["program"],
+    "” brakuje na tym komputerze lub nie można go uruchomić."
+  ],
+  "5d874bde9d84ce9e": "Programu potrzebnego do sprawdzenia brakuje na tym komputerze lub nie można go uruchomić.",
+  "eaa2737d1aed1481": "Zainstaluj lub napraw go tam, a potem uruchom sprawdzenie ponownie.",
+  "464a6b978464ac12": "Ten komputer nie mógł przygotować sprawdzenia albo trwało to zbyt długo.",
+  "a28f6986c7a2148b": "Sprawdź jego wolne miejsce na dysku i uprawnienia, a potem uruchom sprawdzenie ponownie.",
+  "646f1ed251d83a4f": "Nie ma jeszcze nic do zatwierdzenia. Zatwierdzenie otworzy się, gdy to sprawdzenie zakończy się powodzeniem.",
   "26323b7aa6213dd0": [
     [
       "term",
@@ -15887,6 +15910,31 @@
   "b7a6a8d6c37949f6": ["Przenieś ", ["name"], " na inną maszynę"],
   "cbce45c044c91933": "Opublikowano już jedną poprawkę. Uwzględnij uwagi do tej kompilacji lub utwórz nowe zgłoszenie, jeśli potrzebne są kolejne zmiany.",
   "2a93b313a4e77c40": "Wynik nieznany",
+  "2ba596d0cf9cfcbb": "Oczekiwanie na komputer, który ponownie uruchomi sprawdzenie",
+  "94fd09da495471a1": [
+    "Sprawdzenie „",
+    ["check"],
+    "” rozpocznie się, gdy zwolni się komputer, który może je uruchomić."
+  ],
+  "1e3fa0bc87a147ce": [
+    "Sprawdzenie „",
+    ["check"],
+    "” nie mogło uruchomić się na komputerze ",
+    ["computer"],
+    ", więc Twój kod nie został jeszcze sprawdzony."
+  ],
+  "0bda10d6102471c1": [
+    "Sprawdzenie „",
+    ["check"],
+    "” nie mogło się uruchomić, więc Twój kod nie został jeszcze sprawdzony."
+  ],
+  "38b471b9d3539140": "To była ostatnia próba, więc kompilacja się kończy.",
+  "431355f5fc2c85a0": "Właściciel projektu może to naprawić i uruchomić sprawdzenie ponownie.",
+  "529ed00a124dc5f7": "Używa tej samej kompilacji i nic nie kosztuje.",
+  "19bf6632ec007178": ["Ostatnia próba się nie rozpoczęła: ", ["note"]],
+  "f5a3b835b438d55a": ["Ponowne próby: ", ["count"], " z ", ["max"], "."],
+  "46b80005ef41d892": ["Kompilacja czeka do ", ["time"], ", a potem się kończy."],
+  "96305d548d25bbde": "Jeśli to zlecenie usunęło program z projektu, to nie pomoże: wstrzymaj tę kompilację i rozpocznij nową.",
   "3f661cf6f276edfa": "Przytrzymanie",
   "f0e1a3c479431623": "Zablokowane polecenie",
   "5d683d82779e7fbb": "Praca została wznowiona po zatrzymaniu",

@@ -918,7 +918,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       accounting,
       verdicts: [],
     };
-    await using screen = await render(
+    const view = (waitsForCheck = false) => (
       <FactoryB2Panels
         environmentId={EnvironmentId.make("env")}
         requestId={requestId}
@@ -926,9 +926,11 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         projectId={projectId}
         activeThreadId={ThreadId.make(requestId)}
         composerConnection={null}
+        waitsForCheck={waitsForCheck}
         reviewOpen
-      />,
+      />
     );
+    await using screen = await render(view());
     await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
     expect(screen.getByTestId(`decision-approve-button-${decisionId}`).query()).toBeNull();
     // Any card that binds a build approves that build; a plan gate binds none.
@@ -937,6 +939,11 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(screen.getByTestId(`decision-approve-button-${shipCard}`).query()).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: `Open${planGate}` }));
     await expect.element(screen.getByTestId(`decision-approve-button-${planGate}`)).toBeVisible();
+    // A check of this run has not run, so none of the run's approvals can be decided.
+    await screen.rerender(view(true));
+    expect(screen.getByRole("button", { name: `Open${planGate}` }).query()).toBeNull();
+    for (const action of ["approve", "reject"])
+      expect(screen.getByTestId(new RegExp(`^decision-${action}-button-gate:`)).query()).toBeNull();
   });
 
   it("keeps rejection available while release approval waits for proof of this build", async () => {

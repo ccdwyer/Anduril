@@ -43,6 +43,17 @@ import {
 export class StepFailed extends FactoryAuthoringError.extend<StepFailed>("StepFailed")({}) {}
 const isStepFailed = Schema.is(StepFailed);
 
+/** The step did not run and a person can start it again. The run stays `running` at this step. */
+export class StepPaused extends FactoryAuthoringError.extend<StepPaused>("StepPaused")({}) {}
+const isStepPaused = Schema.is(StepPaused);
+// `running` as a stop means a paused step. Neither pause is a failure.
+const isPause = (status: InterpretedRunStatus) =>
+  status === "waiting_approval" || status === "running";
+// An ended sibling is final. A paused step comes before an approval, so nobody can approve
+// while a check beside it has not run.
+const stopRank = (status: InterpretedRunStatus) =>
+  status === "waiting_approval" ? 0 : status === "running" ? 1 : 2;
+
 export interface StepHandlerResult {
   readonly output: Schema.Json;
   readonly turnsUsed?: number;
@@ -74,10 +85,17 @@ export type TrustedActionHandler = (context: {
   readonly outputs: Readonly<Record<string, Schema.Json>>;
 }) => Effect.Effect<StepHandlerResult, FactoryAuthoringError>;
 
+/** Runs before a trusted action is looked up. Fails with `StepPaused` or `StepFailed` to stop there. */
+export type BeforeTrustedAction = (context: {
+  readonly runId: FactoryRunId;
+  readonly projectId: string;
+  readonly nodeId: WorkflowNodeId;
+}) => Effect.Effect<void, FactoryAuthoringError>;
+
 export interface ExecutionNodeTrace {
   readonly nodeId: WorkflowNodeId;
   readonly nodeKind: WorkflowNodeKind;
-  readonly status: "completed" | "waiting_approval" | "budget_exceeded" | "failed";
+  readonly status: "completed" | "waiting_approval" | "paused" | "budget_exceeded" | "failed";
   readonly detail: string;
   readonly recordedAtMs: number;
 }
@@ -112,6 +130,7 @@ export interface ExecuteGraphInput {
   readonly approvalBinding?: SteeringDecisionBinding;
   readonly stepHandler?: StepHandler;
   readonly trustedActionHandler?: TrustedActionHandler;
+  readonly beforeTrustedAction?: BeforeTrustedAction;
 }
 
 export interface ExecuteGraphResult {
@@ -739,8 +758,8 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                       }),
                     ),
                     Effect.map((stop) => {
-                      // S3-11: waiting_approval is a pause, NEVER a failure — do NOT trigger failFastTriggered!
-                      if (stop.status !== "completed" && stop.status !== "waiting_approval") {
+                      // S3-11: a pause is NEVER a failure — do NOT trigger failFastTriggered!
+                      if (stop.status !== "completed" && !isPause(stop.status)) {
                         failFastTriggered = true;
                       }
                       return { branchEntry, stop };
@@ -764,11 +783,9 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                   entry.stop.currentNodeId ??
                   existingBranchCursors[entry.branchEntry] ??
                   entry.branchEntry;
-                // A paused approval must not make a terminal sibling resumable.
                 if (
                   nonCompleted === null ||
-                  (nonCompleted.status === "waiting_approval" &&
-                    entry.stop.status !== "waiting_approval")
+                  stopRank(entry.stop.status) > stopRank(nonCompleted.status)
                 ) {
                   nonCompleted = entry.stop;
                 }
@@ -786,9 +803,9 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                 maxConcurrency,
                 joinPolicy,
                 branchStates: branchStateSummary,
-                status: nonCompleted.status === "waiting_approval" ? "running" : "failed",
+                status: isPause(nonCompleted.status) ? "running" : "failed",
                 startedAtMs,
-                completedAtMs: nonCompleted.status === "waiting_approval" ? null : completedAtMs,
+                completedAtMs: isPause(nonCompleted.status) ? null : completedAtMs,
               });
               return { ...nonCompleted, resumeFanOut: node.nodeId };
             }
@@ -958,37 +975,63 @@ const makeControlFlowExecutor = Effect.gen(function* () {
               });
             }
 
-            // Re-verify contentSha256 against TrustedActionRegistryPort immediately before execution (N13 / D-4)
-            const descriptor = yield* trustedRegistryOpt.value.resolveVerified(
-              node.trustedAction.actionId,
-              node.trustedAction.contentSha256,
-            );
-            if (descriptor.version !== node.trustedAction.version) {
-              return yield* new FactoryAuthoringError({
-                reason: "trusted_action_mismatch",
-                message: `Trusted action "${node.trustedAction.actionId}" version mismatch (node=${node.trustedAction.version}, registry=${descriptor.version}).`,
+            const trustedRegistry = trustedRegistryOpt.value;
+            const ran = yield* Effect.gen(function* () {
+              if (execInput.beforeTrustedAction)
+                yield* execInput.beforeTrustedAction({
+                  runId,
+                  projectId: definition.projectId,
+                  nodeId: node.nodeId,
+                });
+              // Re-verify contentSha256 against TrustedActionRegistryPort immediately before execution (N13 / D-4)
+              const descriptor = yield* trustedRegistry.resolveVerified(
+                node.trustedAction.actionId,
+                node.trustedAction.contentSha256,
+              );
+              if (descriptor.version !== node.trustedAction.version) {
+                return yield* new FactoryAuthoringError({
+                  reason: "trusted_action_mismatch",
+                  message: `Trusted action "${node.trustedAction.actionId}" version mismatch (node=${node.trustedAction.version}, registry=${descriptor.version}).`,
+                });
+              }
+              const result = yield* trustedActionHandler({
+                runId,
+                ...(execInput.requestId !== undefined ? { requestId: execInput.requestId } : {}),
+                definition,
+                node,
+                descriptor,
+                input: execInput.input,
+                outputs,
               });
+              return { descriptor, result };
+            }).pipe(
+              Effect.catchIf(
+                (error): error is StepFailed | StepPaused =>
+                  isStepFailed(error) || isStepPaused(error),
+                Effect.succeed,
+              ),
+            );
+            if (isStepPaused(ran)) {
+              yield* recordTrace(node.nodeId, node.kind, "paused", ran.message);
+              return {
+                status: "running" as const,
+                currentNodeId: node.nodeId,
+                pendingDecisionId: null,
+                budgetExceededEvent: null,
+                failureReason: null,
+              };
             }
-
-            const actionResult = yield* trustedActionHandler({
-              runId,
-              ...(execInput.requestId !== undefined ? { requestId: execInput.requestId } : {}),
-              definition,
-              node,
-              descriptor,
-              input: execInput.input,
-              outputs,
-            }).pipe(Effect.catchIf(isStepFailed, Effect.succeed));
-            if (isStepFailed(actionResult)) {
-              yield* recordTrace(node.nodeId, node.kind, "failed", actionResult.message);
+            if (isStepFailed(ran)) {
+              yield* recordTrace(node.nodeId, node.kind, "failed", ran.message);
               return {
                 status: "failed" as const,
                 currentNodeId: node.nodeId,
                 pendingDecisionId: null,
                 budgetExceededEvent: null,
-                failureReason: actionResult.message,
+                failureReason: ran.message,
               };
             }
+            const { descriptor, result: actionResult } = ran;
 
             if (node.budget !== undefined) {
               const budgetCheck = yield* governance.recordAndCheckBudget({

@@ -34,6 +34,7 @@ import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 import { QueueClient } from "../distributed/QueueClient.ts";
+import { holdPausedCheck, pauseWhenNotRun } from "../distributed/CheckRerun.ts";
 import { makeRemoteCheckHandler } from "../distributed/RemoteCheck.ts";
 import { withTestQuarantine } from "../fleet/checks/TestQuarantine.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
@@ -376,6 +377,9 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           })
         : failClosedTrustedActionHandler;
 
+      const beforeTrustedAction = Option.isSome(sql)
+        ? { beforeTrustedAction: holdPausedCheck(sql.value) }
+        : {};
       const hooks = {
         stepHandler: Option.isSome(dispatcherOpt)
           ? dispatcherOpt.value.makeInterpreterStepHook({
@@ -393,16 +397,20 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
             })
           : failClosedStepHandler,
         trustedActionHandler: Option.isSome(sql)
-          ? withTestQuarantine(
-              makeRemoteCheckHandler({
-                local,
-                sql: Option.getOrElse(queue, () => sql.value),
-                stateSql: sql.value,
-                resolveWorkspace: resolveLeasedWorkspace,
-              }),
-              resolveLeasedWorkspace,
+          ? pauseWhenNotRun(
+              { sql: Option.getOrElse(queue, () => sql.value), stateSql: sql.value },
+              withTestQuarantine(
+                makeRemoteCheckHandler({
+                  local,
+                  sql: Option.getOrElse(queue, () => sql.value),
+                  stateSql: sql.value,
+                  resolveWorkspace: resolveLeasedWorkspace,
+                }),
+                resolveLeasedWorkspace,
+              ),
             )
           : failClosedTrustedActionHandler,
+        ...beforeTrustedAction,
       };
       if (pin === "off" || pin === "unreadable") {
         const switchedOff = () =>
@@ -417,7 +425,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           starterReview(context.definition, canonicalDefinitionSha256)
             ? hooks.stepHandler(context)
             : switchedOff();
-        return { stepHandler, trustedActionHandler: switchedOff };
+        return { stepHandler, trustedActionHandler: switchedOff, ...beforeTrustedAction };
       }
 
       return hooks;

@@ -117,7 +117,7 @@ it("says a check couldn’t run, why, and never calls it failed or unknown", asy
     .element(screen.getByText(/^The check stopped because “bwrap” was not found/))
     .toBeVisible();
   await expect.element(screen.getByText(/^This worker could not run the check\./)).toBeVisible();
-  expect(screen.getByText(/Then start a new run\.$/).elements()).toHaveLength(2);
+  expect(screen.getByText(/Otherwise start a new run\.$/).elements()).toHaveLength(2);
   expect(screen.getByText(/Failed|Indeterminate|Result unknown/).elements()).toHaveLength(0);
 });
 

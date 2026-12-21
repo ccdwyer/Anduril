@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { readOpenCheck } from "../distributed/PausedChecks.ts";
 import type { ExecutionCorrelationRecord } from "./ExecutionLedgerStore.ts";
 import type { UnresolvedDispatchPricing } from "./ProviderMeteredDispatcher.ts";
 
@@ -129,10 +130,13 @@ export const readRunTrace = Effect.fn("Execution.readRunTrace")(function* (
         AND json_extract(event_json,'$.requestId')=request_id
         AND json_extract(event_json,'$.late')=0 AND json_extract(event_json,'$.kind')!='liveness'
       ORDER BY seq DESC LIMIT 100`;
+        const check = yield* readOpenCheck(sql, runId);
         return yield* decodeTrace({
           ...input,
           ...pin,
           runId,
+          ...(check ? { waitsForCheck: true } : {}),
+          ...(check && check.paused_at_ms !== null ? { pausedCheck: check.node_id } : {}),
           nodes,
           edges,
           completed: completed.map((row) => row.value),

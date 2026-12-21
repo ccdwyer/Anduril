@@ -388,6 +388,31 @@ export const FactoryWorkItemOperation = Schema.Struct({
   webVerifierHold: Schema.optionalKey(FactoryVerifierHold),
   mobileVerifierPlatform: Schema.optionalKey(Schema.Literals(["ios", "android"])),
   mobileVerifierHold: Schema.optionalKey(FactoryVerifierHold),
+  /** A worker check that did not run. The build waits here until it runs again or the time is up. */
+  checkPause: Schema.optionalKey(
+    Schema.Struct({
+      runId: FactoryRunId,
+      nodeId: Schema.String,
+      check: Schema.String,
+      /** False once it is queued again. */
+      waiting: Schema.Boolean,
+      /** Sent back with a press, so one offer is taken once. */
+      presses: NonNegativeInt,
+      pressesLeft: NonNegativeInt,
+      endsAtMs: NonNegativeInt,
+      hostName: Schema.NullOr(Schema.String),
+      /** A `CheckNotRunReason`, open so an older client can still read a newer one. */
+      reason: Schema.NullOr(Schema.String),
+      program: Schema.optionalKey(Schema.String),
+      /** Why the latest press started nothing. Sent to project owners only. */
+      note: Schema.optionalKey(Schema.String),
+      /** An approval in another branch opens only after this check has passed. */
+      approvalWaiting: Schema.Boolean,
+      canRerun: Schema.Boolean,
+    }),
+  ),
+  /** The run ended at a worker check that did not run, so nothing was judged. */
+  checkNotRun: Schema.optionalKey(Schema.Boolean),
   pendingApprovals: NonNegativeInt,
   approvalOpenedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   reviewedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

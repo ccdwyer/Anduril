@@ -31,6 +31,7 @@ export interface FactoryB2SlotProps {
   readonly offline?: boolean | undefined;
   readonly expectedRunId?: string | null | undefined;
   readonly notice?: string | null | undefined;
+  readonly waitsForCheck?: boolean | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -224,6 +225,7 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
       <FactoryReviewPanels
         key={requestId}
         notice={props.notice}
+        waitsForCheck={props.waitsForCheck}
         progress={props.progress ?? null}
         offline={props.offline}
         expectedRunId={props.expectedRunId}

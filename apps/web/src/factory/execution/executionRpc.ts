@@ -13,6 +13,7 @@ import {
   type FactoryExecutionOpenPrInput,
   type RetryProjectCheck,
   type FactoryExecutionRerunCandidateVerificationInput,
+  type FactoryCheckRerunInput,
   type FactoryExecutionRevertRunInput,
   type FactoryExecutionSettleUnresolvedDispatchInput,
   type FactoryExecutionVerifyHeadInput,
@@ -80,6 +81,10 @@ export const factoryExecutionEnvironment = {
   rerunCandidateVerification: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-rerun-verification",
     tag: FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification,
+  }),
+  rerunWorkerCheck: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-rerun-worker-check",
+    tag: FACTORY_EXECUTION_WS_METHODS.rerunWorkerCheck,
   }),
   settleUnresolvedDispatch: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-settle-unresolved",
@@ -193,6 +198,18 @@ export const rerunFactoryCandidateVerification = (
   runAtomCommand(
     registry,
     factoryExecutionEnvironment.rerunCandidateVerification,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const rerunFactoryWorkerCheck = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryCheckRerunInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.rerunWorkerCheck,
     { environmentId, input },
     { reportFailure: false },
   );
