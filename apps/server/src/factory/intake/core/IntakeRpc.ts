@@ -66,7 +66,7 @@ import type { C2RpcSession } from "../IntakeGateways.ts";
 import { IntakeOutboxWorker, MAX_PARALLEL_BUILDS } from "./IntakeOutboxWorker.ts";
 import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
 import { ManualPmPushService } from "../manual/ManualPmPushPlugin.ts";
-import { nameRequestChat } from "./RequestName.ts";
+import { nameRequestChat, nameWorkItems } from "./RequestName.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { IntakePollerScheduler, type IntakePollerError } from "./IntakePollerScheduler.ts";
 
@@ -467,7 +467,6 @@ const make = Effect.gen(function* () {
             .map((op) => op.workItemId),
         }).pipe(Effect.mapError(mapStoreError));
         const submitters = new Map(workItems.map((item) => [item.workItemId, item.pmActorId]));
-        const itemsById = new Map(workItems.map((item) => [item.workItemId, item]));
         // A project whose signals cannot be read shows no bug state rather than a wrong one.
         const bugSignals = new Map(
           yield* Effect.forEach(projects, (project) =>
@@ -498,27 +497,31 @@ const make = Effect.gen(function* () {
                 Effect.mapError(mapStoreError),
               )
             : undefined;
+        const elsewhere = yield* Effect.forEach(
+          [...active].filter(
+            ([project, id]) =>
+              projects.has(project) && !workItems.some((item) => item.workItemId === id),
+          ),
+          ([, id]) => store.getWorkItem(id).pipe(Effect.mapError(mapStoreError)),
+        );
+        const itemsById = new Map(
+          (yield* nameWorkItems(sql.value, [
+            ...workItems,
+            ...elsewhere.flatMap(Option.toArray),
+          ])).map((item) => [item.workItemId, item]),
+        );
         const building = new Map<ProjectId, NonNullable<FactoryWorkItemOperation["queueWait"]>>();
         for (const [project, id] of active) {
           if (!projects.has(project)) continue;
-          const item =
-            itemsById.get(id) ??
-            Option.getOrUndefined(
-              yield* store.getWorkItem(id).pipe(Effect.mapError(mapStoreError)),
-            );
+          const item = itemsById.get(id);
           if (item?.projectId !== project) continue;
-          // Manual intake stores a redacted "[platform] title: summary" on the ticket.
-          const title =
-            item.source === "manual"
-              ? item.redactedSummary.replace(/^\[[^\]]+\] /, "").split(": ", 1)[0]
-              : item.redactedSummary;
           const question = history.some(
             (op) => op.projectId === project && op.workItemId !== id && op.intake === "pending",
           )
             ? yield* questionOf(project, item.requestId)
             : undefined;
           building.set(project, {
-            building: title || item.redactedSummary || item.incidentKey,
+            building: item.name || item.redactedSummary || item.incidentKey,
             ...(question ? { question } : {}),
           });
         }
@@ -650,7 +653,7 @@ const make = Effect.gen(function* () {
         // The board counts Needs attention from the same rows the inbox lists.
         const listed = yield* attachNeedsYou(
           sql.value,
-          workItems,
+          workItems.map((item) => itemsById.get(item.workItemId) ?? item),
           operations,
           Option.getOrUndefined(roles),
           { order: inbox, ...(principal ? { viewer: principal.actorId } : {}) },
@@ -678,7 +681,9 @@ const make = Effect.gen(function* () {
         };
       }
       yield* checkReadback(session, principal, projects);
-      return { workItems: [...found] };
+      return {
+        workItems: Option.isSome(sql) ? yield* nameWorkItems(sql.value, found) : [...found],
+      };
     },
   );
 

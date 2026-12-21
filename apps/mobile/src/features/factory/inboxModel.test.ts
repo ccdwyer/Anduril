@@ -316,7 +316,8 @@ describe("phone inbox", () => {
         })),
       },
     };
-    expect(reviewChanged(r, review())).toBe(false);
+    const named = { ...r, row: { ...r.row, item: { ...r.row.item, name: "New build" } } };
+    expect(reviewChanged(r, named)).toBe(false);
     expect(reviewChanged(r, replacement)).toBe(true);
     const loaded = proofStatus(new Set(), "image", true);
     expect(loaded.has("image")).toBe(true);

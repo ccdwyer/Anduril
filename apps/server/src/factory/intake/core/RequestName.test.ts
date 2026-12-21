@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import { FactoryRequestId, type FactoryWorkItem, ProjectId } from "@t3tools/contracts";
 import { layer as sqliteLayer } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -8,7 +8,8 @@ import type { ThreadManagementService } from "../../../orchestration-v2/ThreadMa
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
-import { nameRequestChat, readRequestName, requestName } from "./RequestName.ts";
+import { runIntakeMigrations } from "./IntakeMigrations.ts";
+import { nameRequestChat, nameWorkItems, readRequestName, requestName } from "./RequestName.ts";
 
 const projectId = ProjectId.make("shop");
 const requestId = FactoryRequestId.make("chat");
@@ -40,6 +41,10 @@ describe("requestName", () => {
       [
         "Show the customer the total price including tax before they confirm the order",
         "Show the customer the total price including tax before they…",
+      ],
+      [
+        "Tell customers on the home page that paying is really safe: Shows a lock",
+        "Tell customers on the home page that paying is really safe…",
       ],
       [`A${family.repeat(80)}`, `A${family.repeat(59)}…`],
       ["e\u0301".repeat(61), `${"e\u0301".repeat(60)}…`],
@@ -94,6 +99,48 @@ describe("readRequestName", () => {
         "Add the gift card field",
       );
       assert.isNull(yield* readRequestName(sql, projectId, "unknown"));
+    }).pipe(Effect.provide(sqliteLayer({ filename: ":memory:" }))),
+  );
+});
+
+describe("nameWorkItems", () => {
+  const item = (source: string, redactedSummary: string, idempotencyKey = redactedSummary) =>
+    ({ source, redactedSummary, idempotencyKey }) as unknown as FactoryWorkItem;
+  const list = [
+    item("manual", "[web] The field shows: Gift card number", "queued"),
+    item("manual", "[ios, web] Fix: the header overlaps the menu: It stays above it"),
+    item("github_issues", "Dark mode resets after a restart\n\nSteps to reproduce"),
+    item("sentry", "TypeError: total is undefined (checkout.tsx in submit)"),
+    item("manual", "---"),
+  ];
+  const stored = [
+    "Fix: the header overlaps the menu: It stays above it",
+    "Dark mode resets after a restart",
+    "TypeError: total is undefined (checkout.tsx in submit)",
+    undefined,
+  ];
+
+  it.effect("names a whole list with one read and keeps the list when that read fails", () =>
+    Effect.gen(function* () {
+      const database = yield* seed;
+      yield* runIntakeMigrations();
+      yield* database`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,
+        idempotency_key,workflow_name,workflow_version,payload_json,status,created_at_ms,updated_at_ms)
+        VALUES ('o','w',${projectId},'queued','build',1,'{"specId":"s","intentRevision":1}','pending',1,1)`;
+      // A newer draft in the same chat, which nobody has approved.
+      yield* database`UPDATE factory_ideation_sessions SET intent_revision=2`;
+      yield* database`INSERT INTO factory_ideation_questions
+        (question_id,session_id,stage,text,audience,why_it_matters,created_at_ms,updated_at_ms)
+        VALUES ('visible-web-2','s','discuss','Which words?','product','A draft for later',1,1)`;
+      let reads = 0;
+      const sql = new Proxy(database, {
+        apply: (target, self, args) => (reads++, Reflect.apply(target, self, args)),
+      });
+      const names = Effect.map(nameWorkItems(sql, list), (items) => items.map(({ name }) => name));
+      assert.deepStrictEqual(yield* names, ["Let people pay with a gift card", ...stored]);
+      assert.strictEqual(reads, 1);
+      yield* sql`DROP TABLE factory_ideation_questions`;
+      assert.deepStrictEqual(yield* names, ["The field shows: Gift card number", ...stored]);
     }).pipe(Effect.provide(sqliteLayer({ filename: ":memory:" }))),
   );
 });

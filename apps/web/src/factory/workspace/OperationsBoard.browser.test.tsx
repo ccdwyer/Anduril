@@ -179,7 +179,8 @@ const items = [
     workItemId: "queued",
     projectId: alpha,
     source: "sentry",
-    redactedSummary: "Repair avatar upload",
+    redactedSummary: "[web] Repair avatar upload: The preview stays blank",
+    name: "Repair avatar upload",
     severity: "low",
   },
   {
@@ -627,11 +628,13 @@ describe("Factory operations board", () => {
       expect(row.query()?.textContent ?? "").toContain("Owner escalation due");
       expect(row.element().textContent).toContain(new Date(due).toLocaleString());
       await userEvent.click(screen.getByRole("button", { name: "Console" }));
-      const option = screen.getByRole("option", { name: /Repair avatar upload/ });
+      const option = screen.getByRole("option", { name: /Repair avatar upload$/ });
       expect(option.element().textContent).toContain("alpha · Hold");
       await userEvent.click(screen.getByRole("button", { name: "List", exact: true }));
+      expect(row.element().textContent).not.toContain("The preview stays blank");
       await userEvent.click(row);
       const ticket = page.getByTestId("board-ticket");
+      expect(ticket.element().textContent).toContain("The preview stays blank");
       expect(ticket.element().textContent).toContain("Hold escalated to you");
       expect(ticket.element().textContent).toContain(new Date(since).toLocaleString());
       await userEvent.click(page.getByRole("button", { name: "Open chat" }));

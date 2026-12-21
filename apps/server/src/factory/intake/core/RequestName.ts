@@ -1,9 +1,15 @@
-import { CommandId, ThreadId, type FactoryRequestId, type ProjectId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ThreadId,
+  type FactoryRequestId,
+  type FactoryWorkItem,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
-import { readRequestTitle } from "../../notifications/PersonWaits.ts";
 import { redactPayload } from "../redaction/PayloadRedactor.ts";
 
 const MAX_CHARACTERS = 60;
@@ -39,13 +45,40 @@ export function requestName(text: string): string | null {
     if (++count > MAX_CHARACTERS || kept.length + segment.length > MAX_UNITS) {
       const space = kept.lastIndexOf(" ");
       // Languages written without spaces, and very long words, are cut between two characters.
-      const cut = readable(space > kept.length / 2 ? kept.slice(0, space) : kept.trimEnd());
-      return cut && `${cut}…`;
+      const cut = readable(space > kept.length / 2 ? kept.slice(0, space) : kept);
+      return cut && `${cut.replace(/[\s:;,]+$/u, "")}…`;
     }
     kept += segment;
   }
   return readable(line);
 }
+
+/** Manual intake stores "[platforms] title: summary"; other sources store their own text. */
+const storedText = (source: string, summary: string) =>
+  source === "manual" ? summary.replace(/^\[[^\]]+\] /, "") : summary;
+
+/** The redacted text on the request's card. A ticket without its own card shows its feature's. */
+export const readStoredText = Effect.fn("RequestName.readStoredText")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  requestId: string,
+) {
+  const textOf = Effect.fnUntraced(function* (request: string) {
+    const [item] = yield* sql<{ source: string; summary: string }>`
+      SELECT source,redacted_summary AS summary FROM factory_work_items
+      WHERE request_id=${request} AND project_id=${projectId} ORDER BY updated_at_ms DESC LIMIT 1`;
+    return item ? storedText(item.source, item.summary) : null;
+  });
+  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table'
+    AND name IN ('factory_work_items','factory_feature_children','factory_feature_runs')`;
+  if (!tables.some((table) => table.name === "factory_work_items")) return null;
+  const own = yield* textOf(requestId);
+  if (own !== null || tables.length < 3) return own;
+  const [feature] = yield* sql<{ request: string }>`SELECT f.request_id AS request
+    FROM factory_feature_children c JOIN factory_feature_runs f ON f.feature_id=c.feature_id
+    WHERE c.project_id=${projectId} AND c.request_id=${requestId} LIMIT 1`;
+  return feature ? yield* textOf(feature.request) : null;
+});
 
 /**
  * The person's own words for a request. The queued text of a feature starts with its first ticket,
@@ -67,7 +100,41 @@ export const readRequestName = Effect.fn("RequestName.read")(function* (
     WHERE f.project_id=${projectId} AND f.request_id=${requestId}
     ORDER BY c.criterion_id LIMIT 1`;
   if (ticket) return requestName(ticket.text);
-  return requestName((yield* readRequestTitle(sql, projectId, requestId)) ?? "");
+  return requestName((yield* readStoredText(sql, projectId, requestId)) ?? "");
+});
+
+const encodeKeys = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+type NamedItem = Pick<FactoryWorkItem, "idempotencyKey" | "source" | "redactedSummary">;
+
+/**
+ * Adds the person's own words to each item, with one read for the whole list: boards ask often.
+ * They come from the revision that was queued, never from a newer draft nobody has approved.
+ */
+export const nameWorkItems = Effect.fn("RequestName.nameWorkItems")(function* <T extends NamedItem>(
+  sql: SqlClient.SqlClient,
+  items: ReadonlyArray<T>,
+) {
+  const queued = yield* sql<{ key: string; text: string }>`
+    SELECT o.idempotency_key AS key,q.why_it_matters AS text
+    FROM factory_intake_outbox o CROSS JOIN factory_ideation_questions q
+      ON q.session_id=o.payload_json->>'$.specId' AND q.question_id IN (
+        'visible-web-'||(o.payload_json->>'$.intentRevision'),
+        'visible-ios-'||(o.payload_json->>'$.intentRevision'),
+        'visible-android-'||(o.payload_json->>'$.intentRevision'))
+    WHERE o.idempotency_key IN
+      (SELECT value FROM json_each(${encodeKeys(items.map((item) => item.idempotencyKey))}))
+      AND q.why_it_matters<>''`.pipe(
+    Effect.catch((cause) =>
+      Effect.as(Effect.logWarning("Could not read the names of requests", { cause }), []),
+    ),
+  );
+  const words = new Map(queued.map(({ key, text }) => [key, text]));
+  return items.map((item): T & { readonly name?: string } => {
+    const name =
+      requestName(words.get(item.idempotencyKey) ?? "") ??
+      requestName(storedText(item.source, item.redactedSummary));
+    return name === null ? item : { ...item, name };
+  });
 });
 
 /** Names a chat after its first request. A name somebody chose stays, and queuing never waits on it. */

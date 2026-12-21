@@ -5,7 +5,13 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { waitText, inboxTitle, inboxQueue, requestCost } from "@t3tools/shared/factoryInbox";
+import {
+  waitText,
+  itemName,
+  inboxTitle,
+  inboxQueue,
+  requestCost,
+} from "@t3tools/shared/factoryInbox";
 import { factoryUpdateMessage } from "@t3tools/client-runtime/connection";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
@@ -156,7 +162,7 @@ export function FactoryInboxScreen() {
           >
             <ListActionRow
               label={title}
-              description={item.redactedSummary + " · " + detail}
+              description={itemName(item) + " · " + detail}
               onPress={() =>
                 navigation.dispatch(
                   StackActions.push("FactoryInboxItem", {

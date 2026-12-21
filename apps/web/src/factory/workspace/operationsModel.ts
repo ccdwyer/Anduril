@@ -1,6 +1,12 @@
 import { boardAttention } from "@t3tools/shared/factoryBoardStatus";
 import type { Ticket } from "@t3tools/shared/factoryInbox";
-export { type Ticket, requestCost, projectTickets } from "@t3tools/shared/factoryInbox";
+export {
+  type Ticket,
+  itemName,
+  itemText,
+  requestCost,
+  projectTickets,
+} from "@t3tools/shared/factoryInbox";
 export { boardLanes, type BoardLane, hasEscalation } from "@t3tools/shared/factoryBoardStatus";
 
 export const severityOrder = ["critical", "high", "medium", "low", "info"] as const;

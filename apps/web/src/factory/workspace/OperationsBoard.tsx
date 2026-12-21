@@ -84,6 +84,8 @@ import {
   boardLanes,
   budgetStarterId,
   hasEscalation,
+  itemName,
+  itemText,
   lastUpdate,
   needsAttention,
   openDecisionCount,
@@ -668,7 +670,8 @@ function TicketPanel({
             {remoteOutcome(op, gt)?.label ?? statusText(ticket, gt, knownName(name))}
           </SheetTitle>
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
-            {item.redactedSummary || item.incidentKey}
+            <span className="font-medium text-foreground">{itemName(item)}</span>
+            {itemText(item) && <span className="mt-1 block">{itemText(item)}</span>}
           </SheetDescription>
           {guidance ? <p className="text-xs leading-5 whitespace-pre-line">{guidance}</p> : null}
           {op?.question && (
@@ -1041,6 +1044,7 @@ function ProjectBoard({
       item.workflowRunId ?? budgetStarterId(ticket),
       op?.prNumber ? "#" + op.prNumber : null,
       op?.revertPrNumber ? "#" + op.revertPrNumber : null,
+      item.name,
       item.redactedSummary,
       item.incidentKey,
       item.workItemId,
@@ -1137,7 +1141,7 @@ function ProjectBoard({
         )}
         <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
           <span className="line-clamp-3 min-w-0 font-medium wrap-anywhere leading-5">
-            {item.redactedSummary || item.incidentKey}
+            {itemName(item)}
           </span>
           {!origin && !list && priorityTag}
         </span>
@@ -1472,7 +1476,7 @@ function ProjectBoard({
                   </span>
                   <span className="flex-1 truncate">
                     {inbox && (projectNames?.get(t.item.projectId) ?? t.item.projectId) + " · "}
-                    {t.item.redactedSummary || t.item.incidentKey}
+                    {itemName(t.item)}
                   </span>
                   {inbox ? (
                     <InboxOwner

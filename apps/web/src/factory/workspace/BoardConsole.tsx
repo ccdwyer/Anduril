@@ -6,7 +6,14 @@ import { useGT } from "gt-react";
 import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { admissionGuidance } from "../intake/WorkItemQueuePanel";
-import { hasEscalation, lastUpdate, needsAttention, type Ticket } from "./operationsModel";
+import {
+  hasEscalation,
+  itemName,
+  itemText,
+  lastUpdate,
+  needsAttention,
+  type Ticket,
+} from "./operationsModel";
 
 export function HoldNotice({ operation }: { operation: Ticket["operation"] }) {
   const gt = useGT();
@@ -117,9 +124,7 @@ export function BoardConsole({
                   <span className="truncate">{describe(row)}</span>
                   <span>{row.item.severity}</span>
                 </span>
-                <span className="block truncate font-medium">
-                  {row.item.redactedSummary || row.item.incidentKey}
-                </span>
+                <span className="block truncate font-medium">{itemName(row.item)}</span>
               </button>
             );
           })}
@@ -136,9 +141,10 @@ export function BoardConsole({
           <span>{new Date(lastUpdate(current)).toLocaleString()}</span>
         </div>
         <h3 className="text-base font-semibold wrap-anywhere">{describe(current)}</h3>
-        <p className="whitespace-pre-wrap wrap-anywhere">
-          {current.item.redactedSummary || current.item.incidentKey}
-        </p>
+        <p className="font-medium wrap-anywhere">{itemName(current.item)}</p>
+        {itemText(current.item) && (
+          <p className="whitespace-pre-wrap wrap-anywhere">{itemText(current.item)}</p>
+        )}
         <p className="wrap-anywhere">
           {gt`Ticket`} · {current.item.workItemId}
         </p>

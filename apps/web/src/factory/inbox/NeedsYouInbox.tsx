@@ -33,7 +33,7 @@ import {
   startFailureNextStep,
 } from "../intake/WorkItemQueuePanel";
 import { BUDGETS_HASH } from "../workspace/factoryLocation";
-import { requestCost } from "../workspace/operationsModel";
+import { itemName, requestCost } from "../workspace/operationsModel";
 
 export interface NeedsYouInboxProps {
   hideEmpty?: boolean;
@@ -186,7 +186,7 @@ export function NeedsYouInbox({
                       {projectNames?.get(item.projectId) ?? item.projectId}
                     </span>
                   </div>
-                  <p className="line-clamp-2 wrap-anywhere">{item.redactedSummary}</p>
+                  <p className="line-clamp-2 wrap-anywhere">{itemName(item)}</p>
                   {op?.question && (
                     <p className="font-medium text-warning-foreground empty:hidden">
                       <AnswerDeadline environmentId={environmentId} question={op.question} />

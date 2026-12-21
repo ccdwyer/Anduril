@@ -18,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
+import { runFactoryIdeationMigrations } from "../ideation/IdeationMigrations.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { readOpenQuestions } from "../inbox/OpenQuestions.ts";
@@ -1098,9 +1099,18 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
     yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
       request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,created_at_ms,updated_at_ms)
       VALUES ('child','feature','alpha','one',1,0,'req-alpha-asks','build',${"a".repeat(64)},'[]','{}','dispatched','outer',1,1)`;
-    const hostile =
-      "<!channel> <@U123>\r\n<https://evil.invalid|Open> & https://evil.invalid @here \u202Egnp\u200B\u0007 end";
-    yield* setTitle("feature-root", hostile);
+    const hostile = "<!channel> <@U123> <https://evil.invalid|Open> & @here \u202Egnp\u200B\u0007";
+    yield* setTitle("feature-root", `[web] ${hostile}\r\nA second line`);
+    // The person's own first words name the request in Anduril and never leave with an alert.
+    yield* runFactoryIdeationMigrations();
+    for (const request of ["feature-root", "req-alpha-asks"]) {
+      yield* sql`INSERT INTO factory_ideation_sessions
+        (session_id,project_id,request_id,stage,intent_revision,created_at_ms,updated_at_ms)
+        VALUES (${request},'alpha',${request},'ready_for_build',0,1,1)`;
+      yield* sql`INSERT INTO factory_ideation_questions
+        (question_id,session_id,stage,text,audience,why_it_matters,created_at_ms,updated_at_ms)
+        VALUES ('visible-web-0',${request},'discuss','Which words?','product','Own first words',1,1)`;
+    }
     yield* installPolicy({ rules: [waitingRule("slack"), waitingRule("ops")] });
     yield* queueWaitAlerts();
     const slack = yield* dispatch;
@@ -1115,7 +1125,7 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
           text: {
             type: "plain_text",
             emoji: false,
-            text: "Factory · The agent asked a question\n‹!channel› ‹@U123› ‹https://evil.invalid|Open› ＆ https://evil.invalid @here gnp end · alpha",
+            text: "Factory · The agent asked a question\n‹!channel› ‹@U123› ‹https://evil.invalid|Open› ＆ @here gnp · alpha",
           },
         },
         {
@@ -1138,7 +1148,7 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
     });
     assert.strictEqual(
       (yield* dispatch)?.alert.subject,
-      "<!channel> <@U123> <https://evil.invalid|Open> & https://evil.invalid @here gnp end",
+      "<!channel> <@U123> <https://evil.invalid|Open> & @here gnp",
     );
     assert.strictEqual(plainTitle("é".repeat(120)), "é".repeat(120));
     assert.strictEqual(plainTitle("😀".repeat(121)), `${"😀".repeat(119)}…`);
