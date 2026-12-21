@@ -49,7 +49,7 @@ export interface QueuedThreadRun {
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
-  /** Updates from background work that Factory paused. They have no row: only Resume applies. */
+  /** Held updates from background work. They have no row: only Resume applies. */
   readonly pausedUpdates: ReadonlyArray<Run>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
@@ -179,7 +179,7 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
-/** What the queue shows as waiting: the user's messages and the updates that Factory paused. */
+/** What the queue shows as waiting: the user's messages and paused updates. */
 export function countWaitingThreadRuns(projection: Pick<Projection, "runs" | "messages">): number {
   const { queued, pausedUpdates } = partitionQueuedRuns(projection);
   return queued.length + pausedUpdates.length;
@@ -201,9 +201,7 @@ function partitionQueuedRuns(projection: Pick<Projection, "runs" | "messages">) 
   const isUpdate = (run: Run) => automaticCompletionMessageIds.has(run.userMessageId);
   return {
     queued: waiting.filter((run) => !isUpdate(run)),
-    pausedUpdates: waiting.filter(
-      (run) => isUpdate(run) && run.queueHeld === true && run.queueHeldReason !== undefined,
-    ),
+    pausedUpdates: waiting.filter((run) => isUpdate(run) && run.queueHeld === true),
   };
 }
 

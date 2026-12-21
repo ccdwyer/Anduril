@@ -351,7 +351,7 @@ export function QueuedRunsControl({
           <p className="text-end text-balance">
             {pause.updates === null ? pause.text : `${pause.updates} ${pause.text}`}
           </p>
-          {pause.byFactory && props.canOperateThread ? (
+          {(pause.byFactory || pause.updates !== null) && props.canOperateThread ? (
             <Button
               size="xs"
               variant="ghost"

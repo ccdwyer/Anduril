@@ -28,6 +28,12 @@ const kinds = [
   ["an ordinary chat", "drain"],
 ] as const;
 
+const commandFinished = {
+  createdBy: "agent",
+  creationSource: "server",
+  notification: { source: { kind: "command" }, outcome: "completed", summary: "Command finished" },
+} as const;
+
 /** Two helpers work on; the turn that started them is over. A story fails on any extra turn. */
 const twoHelpers = (parent: ThreadId, first: ThreadId, second: ThreadId) => [
   Story.runningTurn(parent, "delegate"),
@@ -102,18 +108,7 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
   );
 
   it.effect.each([
-    [
-      "a background command",
-      {
-        createdBy: "agent",
-        creationSource: "server",
-        notification: {
-          source: { kind: "command" },
-          outcome: "completed",
-          summary: "Command finished",
-        },
-      },
-    ],
+    ["a background command", commandFinished],
     [
       "a pull request watch",
       {
@@ -175,6 +170,30 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
       Story.turnStarts(chat, /from an agent/),
       Story.emit(Provider.turnCompleted(chat)),
       Story.runs(chat, ["completed", "completed", "completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("keeps the reason on a result whose held neighbour is removed", () => {
+    const chat = Thread.ref("neighbour");
+    return Story.make({ name: "neighbour", factory: true })(
+      mode("drain"),
+      Story.runningTurn(chat, "first"),
+      Story.when(
+        Thread.queue(chat, "from an agent", { createdBy: "agent", creationSource: "mcp" }),
+        Thread.queue(chat, "typed behind"),
+      ),
+      mode("freeze"),
+      Story.emit(Provider.turnCompleted(chat)),
+      Story.turnStarts(chat, "typed behind"),
+      Story.when(Thread.queue(chat, "FOUND", commandFinished)),
+      waits(chat, ["frozen", "frozen"]),
+      Story.when(Thread.cancelQueued(chat)),
+      Story.emit(Provider.turnFailed(chat, { message: "boom" })),
+      waits(chat, ["frozen"]),
+      mode("open"),
+      Story.when(Thread.resumeQueue(chat)),
+      Story.turnStarts(chat, /FOUND/),
+      Story.emit(Provider.turnCompleted(chat)),
     );
   });
 

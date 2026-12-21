@@ -172,8 +172,8 @@ export const workStartersQuery = (
 
 /**
  * Whether no build began the work a chat's own turn left running. A turn began outside one when a
- * person or an agent of a person's own chat sent its message. A schedule's does not count, since a
- * build's agent can rewrite its prompt. An earlier background result passed this same test.
+ * person or an agent of a person's own chat sent its message. A schedule's does not count, since
+ * nothing records which agent last wrote its prompt. An earlier background result passed this test.
  */
 export const workBegunOutsideBuild = Effect.fn("FactoryRequestMembership.workBegunOutsideBuild")(
   function* (threadId: string, runId: string | null) {

@@ -21,6 +21,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
@@ -35,7 +36,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -47,9 +50,11 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ProviderRuntimeRecoveryService from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import {
   makeMessage,
+  makeProviderThread,
   makeRun,
   makeThread,
   messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -1114,12 +1119,12 @@ it.effect(
         } as Unpriced);
         if (expected === "started") assert.strictEqual(outcome, "started", name);
         else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
-        for (const result of [helperResult(id, again.id), commandResult(id)])
-          assert.include(
-            yield* send(result),
-            expected === "started" ? "started" : BUILDER_UNMETERED_TURN,
-            `${name}: ${result.commandId}`,
-          );
+        for (const result of [helperResult(id, again.id), commandResult(id)]) {
+          const delivered = yield* send(result);
+          const label = `${name}: ${result.commandId}`;
+          if (expected === "started") assert.strictEqual(delivered, "started", label);
+          else assert.include(delivered, BUILDER_UNMETERED_TURN, label);
+        }
       }
 
       // A build's agent wrote to the chat later. A helper names its turn; a command does not.
@@ -1150,6 +1155,86 @@ it.effect(
       assert.strictEqual(yield* send(helperResult("both")), "started");
     }).pipe(Effect.provide(bothGates)),
 );
+
+// Each start offers an undelivered result again, and the server no longer knows it was refused.
+it.effect("refuses a build's helper result once for each start of the server", () => {
+  const logged: Array<string> = [];
+  return Effect.gen(function* () {
+    const database = Layer.succeedContext(yield* Layer.build(Sqlite.layerMemory));
+    const serve = <A, E>(
+      use: Effect.Effect<
+        A,
+        E,
+        Orchestrator.OrchestratorV2 | EventSink.EventSinkV2 | SqlClient.SqlClient
+      >,
+    ) =>
+      use.pipe(
+        Effect.provide(
+          Layer.fresh(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "refused-result" },
+              ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+              { databaseLayer: database, runEffectWorker: false },
+            ),
+          ).pipe(Layer.provideMerge(database)),
+        ),
+        Effect.scoped,
+      );
+    yield* serve(
+      Effect.gen(function* () {
+        yield* openBuild;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(STEP);
+        const providerThread = makeProviderThread(threadId, ProviderThreadId.make("native"), now);
+        const run = makeRun(threadId, RunId.make("delegated"), now, {
+          ordinal: 2,
+          providerThreadId: providerThread.id,
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: {
+              generation: 1,
+              messageId: MessageId.make("result"),
+              taskIds: [NodeId.make("task")],
+            },
+          },
+        });
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            providerThreadUpdatedEvent("native", providerThread),
+            runEvent("delegated", "run.created", run),
+          ],
+        });
+      }),
+    );
+    for (const start of ["first", "second"]) {
+      logged.length = 0;
+      yield* serve(
+        Effect.gen(function* () {
+          yield* (yield* Orchestrator.OrchestratorV2).recoverDelegatedTasks;
+          yield* TestClock.adjust("10 minutes");
+        }),
+      );
+      assert.deepEqual(
+        logged.filter((line) => line.startsWith("orchestration-v2.provider-continuation")),
+        ["orchestration-v2.provider-continuation.delegated-completion-refused"],
+        start,
+      );
+    }
+  }).pipe(
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+    ),
+    Effect.provide(
+      Logger.layer([
+        Logger.make(({ message }) => {
+          logged.push(String(Array.isArray(message) ? message[0] : message));
+        }),
+      ]),
+    ),
+  );
+});
 
 it.effect(
   "takes a person's messages in their own chat without the Build switch while nobody owns the project",

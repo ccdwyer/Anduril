@@ -246,6 +246,12 @@ export const idleMessagePause = Effect.fn("Factory.idleMessagePause")(function* 
   return yield* waitingMessagePause(message, projectId);
 });
 
+/** What a message held with its queue shows, also once the message that Factory paused is gone. */
+export const inheritedPause = (runs: ReadonlyArray<OrchestrationV2Run>) => {
+  const paused = runs.find((run) => run.status === "queued" && run.queueHeldReason !== undefined);
+  return paused === undefined ? {} : { queueHeldReason: paused.queueHeldReason };
+};
+
 /** Why a waiting message may not join the running turn either. */
 export const QUEUED_BY_FACTORY =
   "Factory holds new work in this chat, so the message stays queued.";

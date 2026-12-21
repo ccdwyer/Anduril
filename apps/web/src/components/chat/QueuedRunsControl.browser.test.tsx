@@ -236,11 +236,11 @@ it("resumes messages Factory paused from the line that says why", async () => {
   state.workflow = {
     ...held({}),
     queuedRuns: [],
-    pausedUpdates: [{ id: "run:result", queueHeld: true, queueHeldReason: "frozen" }],
+    pausedUpdates: [{ id: "run:result", queueHeld: true }],
   };
   await using _update = await renderQueue();
   await expect
-    .element(page.getByText(/^Updates from background work are waiting\. Paused/))
+    .element(page.getByText(/^Updates from background work are waiting\. Queue paused/))
     .toBeVisible();
   await page.getByRole("button", { name: "Resume", exact: true }).last().click();
   expect(state.commandCalls).toBe(2);

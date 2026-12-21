@@ -321,7 +321,7 @@ describe("thread workflows", () => {
       byFactory: false,
       updates: null,
     });
-    // A message sent behind the pause has no reason of its own.
+    // An older server gives a message sent behind the pause no reason of its own.
     expect(pause({ queueHeld: true }, { queueHeld: true, queueHeldReason: "frozen" })).toEqual({
       text: "Paused because Factory was frozen. Select Resume to send.",
       byFactory: true,
@@ -329,7 +329,11 @@ describe("thread workflows", () => {
     });
     // An update has no row, so the line itself says that one waits.
     const update = { userMessageId: "result", queueHeld: true };
-    expect(pause(update)).toBeNull();
+    expect(pause(update)).toEqual({
+      text: "Queue paused",
+      byFactory: false,
+      updates: "Updates from background work are waiting.",
+    });
     expect(pause({ ...update, queueHeldReason: "builds_off" })).toEqual({
       text: "Paused because builds were off. Select Resume to send.",
       byFactory: true,

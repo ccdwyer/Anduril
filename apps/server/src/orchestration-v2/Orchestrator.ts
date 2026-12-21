@@ -224,6 +224,7 @@ import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuar
 import {
   chatTurnRefusal,
   idleMessagePause,
+  inheritedPause,
   isPassingWorkflowRefusal,
   serverTurnRefusal,
   stepFreezeRefusal,
@@ -9948,7 +9949,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queueIsHeld &&
           !skipsInheritedHold &&
           queuedRunStop?.skipsHeldQueue !== true)
-          ? { queueHeld: true }
+          ? { queueHeld: true, ...inheritedPause(projection.runs) }
           : {}),
         ...factoryPause,
         queuePosition:
