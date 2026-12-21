@@ -992,9 +992,7 @@ function ScheduledTaskRow({
         stackedThreadToast({
           type: "error",
           title:
-            action === "resume"
-              ? gt`Could not resume queue`
-              : gt`Could not update scheduled task`,
+            action === "resume" ? gt`Could not resume queue` : gt`Could not update scheduled task`,
           description: atomCommandFailureMessage(result, await getMessages()),
         }),
       );

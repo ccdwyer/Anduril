@@ -87,6 +87,7 @@ import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentation";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -1766,115 +1767,121 @@ function EnvironmentTasks({
         visibleTasks?.map((task, index) => {
           const pause = scheduledTaskPause(task, m);
           return (
-          <View
-            key={task.id}
-            className={
-              index === 0
-                ? "flex-row items-start gap-1 px-4 py-3"
-                : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
-            }
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Edit ${{ title: task.title }}`}
-              onPress={() => {
-                onEdit(task);
-              }}
-              className="min-w-0 flex-1 gap-1 active:opacity-70"
-            >
-              <Text textRole="body" className="text-foreground" numberOfLines={1}>
-                {task.title}
-              </Text>
-              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                {!task.enabled
-                  ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
-                  : task.nextRunAt
-                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
-                    : describeSchedule(task, tasks.data?.timeZone, m, locale)}
-              </Text>
-              {task.blockedByPolicy ? (
-                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                  {task.blockedByPolicy}
-                </Text>
-              ) : null}
-              {pause ? (
-                <Text className="text-sm text-foreground-muted">{pause.text}</Text>
-              ) : task.lastRunError ? (
-                <Text className="text-sm text-danger-foreground" numberOfLines={2}>
-                  <T>
-                    Last run failed: <Var>{task.lastRunError}</Var>
-                  </T>
-                </Text>
-              ) : null}
-            </Pressable>
-            <Menu
-              actions={[
-                { id: "edit", title: gt`Edit` },
-                ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-                  ? [{ id: "thread", title: gt`Open thread` }]
-                  : []),
-                ...(pause
-                  ? [{ id: "resume", title: gt`Resume queue`, attributes: { disabled: !canOperate } }]
-                  : []),
-                {
-                  id: "toggle",
-                  title: task.enabled ? gt`Pause` : gt`Resume`,
-                  attributes: { disabled: !canOperate },
-                },
-                ...(task.schedule.type === "webhook"
-                  ? []
-                  : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
-                {
-                  id: "delete",
-                  title: gt`Delete`,
-                  attributes: { destructive: true, disabled: !canOperate },
-                },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                const action = nativeEvent.event;
-                if (action === "edit") {
-                  onEdit(task);
-                } else if (action === "thread" && task.threadId !== null) {
-                  selectDetail({
-                    name: "Thread",
-                    params: {
-                      environmentId: String(environmentId),
-                      threadId: String(task.threadId),
-                    },
-                  });
-                } else if (action === "delete") {
-                  Dialog.alert(gt`Delete task?`, task.title, [
-                    { text: gt`Cancel`, style: "cancel" },
-                    {
-                      text: gt`Delete`,
-                      style: "destructive",
-                      onPress: () => void act(task, "delete"),
-                    },
-                  ]);
-                } else if (action === "resume" && pause) {
-                  void resumeQueue({
-                    environmentId,
-                    input: { threadId: pause.threadId },
-                  }).then((result) => failure(gt`Could not resume queue`, result));
-                } else if (action === "toggle" || action === "run") {
-                  void act(task, action);
-                }
-              }}
+            <View
+              key={task.id}
+              className={
+                index === 0
+                  ? "flex-row items-start gap-1 px-4 py-3"
+                  : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
+              }
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
-                className="h-11 w-11 items-center justify-center"
+                accessibilityLabel={gt`Edit ${{ title: task.title }}`}
+                onPress={() => {
+                  onEdit(task);
+                }}
+                className="min-w-0 flex-1 gap-1 active:opacity-70"
               >
-                <SymbolView
-                  name="ellipsis"
-                  size={18}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
+                <Text textRole="body" className="text-foreground" numberOfLines={1}>
+                  {task.title}
+                </Text>
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  {!task.enabled
+                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
+                    : task.nextRunAt
+                      ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
+                      : describeSchedule(task, tasks.data?.timeZone, m, locale)}
+                </Text>
+                {task.blockedByPolicy ? (
+                  <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                    {task.blockedByPolicy}
+                  </Text>
+                ) : null}
+                {pause ? (
+                  <Text className="text-sm text-foreground-muted">{pause.text}</Text>
+                ) : task.lastRunError ? (
+                  <Text className="text-sm text-danger-foreground" numberOfLines={2}>
+                    <T>
+                      Last run failed: <Var>{task.lastRunError}</Var>
+                    </T>
+                  </Text>
+                ) : null}
               </Pressable>
-            </Menu>
-          </View>
+              <Menu
+                actions={[
+                  { id: "edit", title: gt`Edit` },
+                  ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+                    ? [{ id: "thread", title: gt`Open thread` }]
+                    : []),
+                  ...(pause
+                    ? [
+                        {
+                          id: "resume",
+                          title: gt`Resume queue`,
+                          attributes: { disabled: !canOperate },
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "toggle",
+                    title: task.enabled ? gt`Pause` : gt`Resume`,
+                    attributes: { disabled: !canOperate },
+                  },
+                  ...(task.schedule.type === "webhook"
+                    ? []
+                    : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
+                  {
+                    id: "delete",
+                    title: gt`Delete`,
+                    attributes: { destructive: true, disabled: !canOperate },
+                  },
+                ]}
+                onPressAction={({ nativeEvent }) => {
+                  const action = nativeEvent.event;
+                  if (action === "edit") {
+                    onEdit(task);
+                  } else if (action === "thread" && task.threadId !== null) {
+                    selectDetail({
+                      name: "Thread",
+                      params: {
+                        environmentId: String(environmentId),
+                        threadId: String(task.threadId),
+                      },
+                    });
+                  } else if (action === "delete") {
+                    Dialog.alert(gt`Delete task?`, task.title, [
+                      { text: gt`Cancel`, style: "cancel" },
+                      {
+                        text: gt`Delete`,
+                        style: "destructive",
+                        onPress: () => void act(task, "delete"),
+                      },
+                    ]);
+                  } else if (action === "resume" && pause) {
+                    void resumeQueue({
+                      environmentId,
+                      input: { threadId: pause.threadId },
+                    }).then((result) => failure(gt`Could not resume queue`, result));
+                  } else if (action === "toggle" || action === "run") {
+                    void act(task, action);
+                  }
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
+                  className="h-11 w-11 items-center justify-center"
+                >
+                  <SymbolView
+                    name="ellipsis"
+                    size={18}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </Menu>
+            </View>
           );
         })
       )}

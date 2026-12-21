@@ -9,6 +9,9 @@ import {
 } from "./scheduledTask.ts";
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
+const decodeList = Schema.decodeUnknownSync(ScheduledTaskListResult);
+const { lastRunWaiting: _, ...releasedFields } = ScheduledTask.fields;
+const decodeReleased = Schema.decodeUnknownSync(Schema.Struct(releasedFields));
 
 describe("ScheduledTaskSchedule", () => {
   it("accepts a one-time run only with an offset", () => {
@@ -62,17 +65,13 @@ it("keeps a task in the list whichever side is older than the other's waiting ru
     runCount: 1,
   };
   const read = (lastRunWaiting: unknown) =>
-    Schema.decodeUnknownSync(ScheduledTaskListResult)({ tasks: [{ ...task, lastRunWaiting }] })
-      .tasks[0];
+    decodeList({ tasks: [{ ...task, lastRunWaiting }] }).tasks[0];
   const waiting = { threadId: "chat", reason: "from a newer server", otherQueued: 1 };
   expect(read(waiting)?.lastRunWaiting).toEqual(waiting);
   expect(read("from a newer server")).toMatchObject({ id: "nightly" });
 
   // A released app's task has no such field.
-  const { lastRunWaiting: _, ...released } = ScheduledTask.fields;
-  expect(
-    Schema.decodeUnknownSync(Schema.Struct(released))({ ...task, lastRunWaiting: waiting }).id,
-  ).toBe("nightly");
+  expect(decodeReleased({ ...task, lastRunWaiting: waiting }).id).toBe("nightly");
 });
 
 describe("WebhookFilterPath", () => {

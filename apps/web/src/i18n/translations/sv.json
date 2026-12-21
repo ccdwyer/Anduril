@@ -5445,6 +5445,18 @@
   "be7bb078fd34f60d": "Pausad eftersom Factorys inställningar inte kunde kontrolleras. Välj Återuppta för att skicka.",
   "79439ef13d052933": "Kön är pausad",
   "d7f4958d0b69ea24": "Uppdateringar från bakgrundsarbete väntar.",
+  "d251412257587a71": "Pausad av Factory. Välj Återuppta för att skicka.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Då skickas även ", ["count"], " annat väntande meddelande."],
+        "other": ["Då skickas även ", ["count"], " andra väntande meddelanden."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Körningar som infaller under väntan hoppas över.",
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
@@ -20980,6 +20992,7 @@
   "b8a4f85c2d1fe38e": ["Kunde inte läsa in schemalagda uppgifter: ", ["environments"]],
   "8e9ec7138b378b59": ["Inga uppgifter på ", ["environments"]],
   "ee29435a561b86a5": "Inte schemalagd",
+  "a82edf0369f84f78": "Väntar",
   "91c0fe1419e4a850": "om mindre än en minut",
   "7137f6f0bd5b92f5": ["om ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["om ", ["hours"], " h"],
@@ -21026,6 +21039,7 @@
   "cb7082b43eca91e3": "Läser in schemalagda uppgifter…",
   "5c31830a0107114a": ["Ta bort ”", ["title"], "”?"],
   "916cac37cfe13e64": "Det går inte att ångra.",
+  "4fb2612d7b539d95": "Kunde inte återuppta kön",
   "b0526919863fa87e": "Kunde inte uppdatera den schemalagda uppgiften",
   "93efe2d31392f93f": "Pausad",
   "1c4e8f979f5fe1f0": "Lyssnar",
@@ -21145,6 +21159,7 @@
       "i": 1
     }
   ],
+  "2b424b167a92b266": "Återuppta kön",
   "f2a687289f3b3c81": "Leveranser",
   "fdf273ca647a967f": "Ta bort",
   "bb8f728be563f991": [

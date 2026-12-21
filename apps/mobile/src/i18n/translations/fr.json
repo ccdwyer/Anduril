@@ -3779,6 +3779,18 @@
   "43d4ed1d0f0b2b36": "Ouvrir le parent",
   "79439ef13d052933": "File d’attente en pause",
   "d7f4958d0b69ea24": "Des mises à jour des tâches en arrière-plan sont en attente.",
+  "d251412257587a71": "En pause à cause de Factory. Sélectionnez Reprendre pour envoyer.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cela envoie aussi ", ["count"], " autre message en attente."],
+        "other": ["Cela envoie aussi ", ["count"], " autres messages en attente."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Les exécutions prévues pendant l’attente sont ignorées.",
   "9df6e76c54408bf3": "Reprendre la file d’attente",
   "5ac735f4140f3a07": ["Impossible d’envoyer le message en file d’attente. ", ["reason"]],
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",

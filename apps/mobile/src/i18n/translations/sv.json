@@ -3736,6 +3736,18 @@
   "43d4ed1d0f0b2b36": "Öppna överordnad",
   "79439ef13d052933": "Kön är pausad",
   "d7f4958d0b69ea24": "Uppdateringar från bakgrundsarbete väntar.",
+  "d251412257587a71": "Pausad av Factory. Välj Återuppta för att skicka.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Då skickas även ", ["count"], " annat väntande meddelande."],
+        "other": ["Då skickas även ", ["count"], " andra väntande meddelanden."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Körningar som infaller under väntan hoppas över.",
   "9df6e76c54408bf3": "Återuppta kön",
   "5ac735f4140f3a07": ["Kunde inte skicka köat meddelande. ", ["reason"]],
   "6d49600afc9dede2": "Inga meddelanden väntar i kön.",

@@ -3762,6 +3762,18 @@
   "43d4ed1d0f0b2b36": "Abrir el principal",
   "79439ef13d052933": "Cola en pausa",
   "d7f4958d0b69ea24": "Hay actualizaciones del trabajo en segundo plano en espera.",
+  "d251412257587a71": "En pausa por Factory. Selecciona Reanudar para enviar.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["También se enviará ", ["count"], " mensaje más en espera."],
+        "other": ["También se enviarán ", ["count"], " mensajes más en espera."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Las ejecuciones previstas durante la espera se omiten.",
   "9df6e76c54408bf3": "Reanudar la cola",
   "5ac735f4140f3a07": ["No se pudo enviar el mensaje en cola. ", ["reason"]],
   "6d49600afc9dede2": "No hay mensajes esperando en esta cola.",

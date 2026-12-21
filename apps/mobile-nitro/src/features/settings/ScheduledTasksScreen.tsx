@@ -229,79 +229,79 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
       {tasks.map((task) => {
         const pause = scheduledTaskPause(task, m);
         return (
-        <View
-          key={task.id}
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 4,
-            paddingLeft: 18,
-            paddingRight: 10,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-              {task.title}
-            </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
-            </Text>
-            {task.blockedByPolicy ? (
-              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                {task.blockedByPolicy}
-              </Text>
-            ) : null}
-            {pause ? (
-              <Text fontSize={14} color={theme.secondary}>
-                {pause.text}
-              </Text>
-            ) : task.lastRunError ? (
-              <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
-              </Text>
-            ) : null}
-          </Pressable>
-          <EllipsisMenu
-            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
-            items={[
-              { id: "edit", title: m(msg("Edit")) },
-              ...(task.threadId === null || scheduledTaskThreadMode(task) === "new_thread"
-                ? []
-                : [{ id: "thread", title: m(msg("Open thread")) }]),
-              ...(pause
-                ? [{ id: "resume", title: m(msg("Resume queue")), disabled: !canOperate }]
-                : []),
-              {
-                id: "toggle",
-                title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                disabled: !canOperate,
-              },
-              ...(task.schedule.type === "webhook"
-                ? []
-                : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
-              { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
-            ]}
-            onSelect={(id) => {
-              if (id === "edit") edit(task);
-              else if (id === "thread" && task.threadId !== null)
-                openAppLink({ kind: "thread", environmentId, threadId: task.threadId });
-              else if (id === "delete") {
-                void showAlert(m(msg("Delete task?")), task.title, [
-                  { title: m(msg("Cancel")), style: "cancel" },
-                  { title: m(msg("Delete")), style: "destructive" },
-                ]).then((choice) => {
-                  if (choice === 1) void act(task, "delete");
-                });
-              } else if (id === "resume" && pause)
-                void resumeQueue({ environmentId, threadId: pause.threadId }).then((outcome) =>
-                  alertFailure(m(msg("Could not resume queue")), outcome),
-                );
-              else if (id === "toggle" || id === "run") void act(task, id);
+          <View
+            key={task.id}
+            layout={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              gap: 4,
+              paddingLeft: 18,
+              paddingRight: 10,
+              paddingTop: 12,
+              paddingBottom: 12,
             }}
-          />
-        </View>
+          >
+            <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
+              <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+                {task.title}
+              </Text>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+                {taskSummary(task, data?.timeZone, props.now, m, locale)}
+              </Text>
+              {task.blockedByPolicy ? (
+                <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+                  {task.blockedByPolicy}
+                </Text>
+              ) : null}
+              {pause ? (
+                <Text fontSize={14} color={theme.secondary}>
+                  {pause.text}
+                </Text>
+              ) : task.lastRunError ? (
+                <Text fontSize={14} color={theme.danger} numberOfLines={2}>
+                  {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
+                </Text>
+              ) : null}
+            </Pressable>
+            <EllipsisMenu
+              accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
+              items={[
+                { id: "edit", title: m(msg("Edit")) },
+                ...(task.threadId === null || scheduledTaskThreadMode(task) === "new_thread"
+                  ? []
+                  : [{ id: "thread", title: m(msg("Open thread")) }]),
+                ...(pause
+                  ? [{ id: "resume", title: m(msg("Resume queue")), disabled: !canOperate }]
+                  : []),
+                {
+                  id: "toggle",
+                  title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+                  disabled: !canOperate,
+                },
+                ...(task.schedule.type === "webhook"
+                  ? []
+                  : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+                { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
+              ]}
+              onSelect={(id) => {
+                if (id === "edit") edit(task);
+                else if (id === "thread" && task.threadId !== null)
+                  openAppLink({ kind: "thread", environmentId, threadId: task.threadId });
+                else if (id === "delete") {
+                  void showAlert(m(msg("Delete task?")), task.title, [
+                    { title: m(msg("Cancel")), style: "cancel" },
+                    { title: m(msg("Delete")), style: "destructive" },
+                  ]).then((choice) => {
+                    if (choice === 1) void act(task, "delete");
+                  });
+                } else if (id === "resume" && pause)
+                  void resumeQueue({ environmentId, threadId: pause.threadId }).then((outcome) =>
+                    alertFailure(m(msg("Could not resume queue")), outcome),
+                  );
+                else if (id === "toggle" || id === "run") void act(task, id);
+              }}
+            />
+          </View>
         );
       })}
       {canOperate ? (

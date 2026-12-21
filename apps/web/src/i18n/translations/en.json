@@ -5390,6 +5390,18 @@
   "be7bb078fd34f60d": "Paused because Factory's settings couldn't be checked. Select Resume to send.",
   "79439ef13d052933": "Queue paused",
   "d7f4958d0b69ea24": "Updates from background work are waiting.",
+  "d251412257587a71": "Paused by Factory. Select Resume to send.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["This also sends ", ["count"], " other waiting message."],
+        "other": ["This also sends ", ["count"], " other waiting messages."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Runs due while it waits are skipped.",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -20858,6 +20870,7 @@
   "b8a4f85c2d1fe38e": ["Could not load scheduled tasks: ", ["environments"]],
   "8e9ec7138b378b59": ["No tasks on ", ["environments"]],
   "ee29435a561b86a5": "Not scheduled",
+  "a82edf0369f84f78": "Waiting",
   "91c0fe1419e4a850": "in under a minute",
   "7137f6f0bd5b92f5": ["in ", ["minutes"], "m"],
   "6a7f69bef2f46ade": ["in ", ["hours"], "h"],
@@ -20904,6 +20917,7 @@
   "cb7082b43eca91e3": "Loading scheduled tasks…",
   "5c31830a0107114a": ["Delete \"", ["title"], "\"?"],
   "916cac37cfe13e64": "This cannot be undone.",
+  "4fb2612d7b539d95": "Could not resume queue",
   "b0526919863fa87e": "Could not update scheduled task",
   "93efe2d31392f93f": "Paused",
   "1c4e8f979f5fe1f0": "Listening",
@@ -21023,6 +21037,7 @@
       "i": 1
     }
   ],
+  "2b424b167a92b266": "Resume queue",
   "f2a687289f3b3c81": "Deliveries",
   "fdf273ca647a967f": "Delete",
   "bb8f728be563f991": [

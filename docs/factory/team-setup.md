@@ -129,7 +129,7 @@ While Factory is frozen, scheduled tasks don't start on their own. What happens 
 - **Chats opened before Factory was turned on, or while it was draining or frozen:** messages that nobody typed, such as those from agents and background work, wait in the chat. Messages you type are sent.
 - **All other chats belong to Factory work:** new messages are refused, including the ones you type. Messages that were already waiting stay in the queue.
 
-Once the freeze is over, select **Resume** in the chat to send what waits there.
+Once the freeze is over, select **Resume** in the chat to send what waits there. If a scheduled task's message waits, **Settings → Scheduled tasks** shows it too, and **Resume queue** there sends everything waiting in that chat.
 
 A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again. While a project has no owner, neither the switches nor this setting stops the messages you type in your own chats there, or messages from agents and scheduled tasks. A freeze does.
 
