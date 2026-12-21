@@ -7,6 +7,7 @@ import { FactoryRunId, FactoryStepId } from "./factory.ts";
 import { SlotId } from "./factoryFleet.ts";
 import {
   FACTORY_INTAKE_WS_METHODS,
+  FactoryIntakeListWorkItemsResult,
   FactoryWorkItem,
   IntakeIdempotencyKeyParts,
   WorkItemId,
@@ -23,6 +24,12 @@ import { WsRpcGroup } from "./rpc.ts";
 
 const decodeIdempotencyParts = Schema.decodeSync(IntakeIdempotencyKeyParts);
 const decodeWorkItem = Schema.decodeUnknownExit(FactoryWorkItem);
+const decodeList = Schema.decodeUnknownSync(FactoryIntakeListWorkItemsResult);
+// A released phone's items have no `name`. It must read a newer server's list, and the reverse.
+const { name: _, ...olderItem } = FactoryWorkItem.fields;
+const decodeOlderList = Schema.decodeUnknownSync(
+  Schema.Struct({ workItems: Schema.Array(Schema.Struct(olderItem)) }),
+);
 const decodeWorkflowCallSpec = Schema.decodeSync(WorkflowCallSpec);
 const decodeWorkflowSendTaskSpec = Schema.decodeSync(WorkflowSendTaskSpec);
 const decodeWorkflowCompositionNode = Schema.decodeSync(WorkflowCompositionNode);
@@ -72,6 +79,10 @@ describe("Milestone C2 contracts", () => {
       updatedAtMs: 1_700_000_001_000,
     });
     expect(Exit.isSuccess(valid)).toBe(true);
+    const item = Exit.isSuccess(valid) ? valid.value : null;
+    const named = { ...item, name: "Checkout crashes" };
+    expect(decodeOlderList({ workItems: [named] }).workItems).toEqual([item]);
+    expect(decodeList({ workItems: [item, named] }).workItems).toEqual([item, named]);
 
     const badDigest = decodeWorkItem({
       workItemId: "wi-2",

@@ -71,23 +71,3 @@ export const readPersonWaits = Effect.fn("PersonWaits.read")(function* (
     waits.push({ ...check, kind: "check_paused", key: `${check.runId}:${nodeId}` });
   return waits;
 });
-
-/** The redacted title on the request's card. A ticket without its own card shows its feature's. */
-export const readRequestTitle = Effect.fn("PersonWaits.readTitle")(function* (
-  sql: SqlClient.SqlClient,
-  projectId: string,
-  requestId: string,
-) {
-  const titleOf = (request: string) =>
-    sql<{ title: string }>`SELECT redacted_summary AS title FROM factory_work_items
-      WHERE request_id=${request} AND project_id=${projectId} ORDER BY updated_at_ms DESC LIMIT 1`;
-  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table'
-    AND name IN ('factory_work_items','factory_feature_children','factory_feature_runs')`;
-  if (!tables.some((table) => table.name === "factory_work_items")) return null;
-  const [own] = yield* titleOf(requestId);
-  if (own || tables.length < 3) return own?.title ?? null;
-  const [feature] = yield* sql<{ request: string }>`SELECT f.request_id AS request
-    FROM factory_feature_children c JOIN factory_feature_runs f ON f.feature_id=c.feature_id
-    WHERE c.project_id=${projectId} AND c.request_id=${requestId} LIMIT 1`;
-  return feature ? ((yield* titleOf(feature.request))[0]?.title ?? null) : null;
-});

@@ -673,9 +673,14 @@ describe("C2-3 IntakeRpc", () => {
           { projectId: PROJECT_ALPHA, includeOperations: true },
           PM_ALICE_SESSION,
         );
+        const building = "Checkout regression: Discount code resets cart total";
         assert.deepStrictEqual(
           other.operations?.find((op) => op.workItemId === polledItem.workItemId)?.queueWait,
-          { building: "Checkout regression" },
+          { building },
+        );
+        assert.strictEqual(
+          other.workItems.find((item) => item.workItemId === manualAlpha.workItem.workItemId)?.name,
+          building,
         );
         yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
         yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
@@ -698,7 +703,7 @@ describe("C2-3 IntakeRpc", () => {
           asking.operations?.find((op) => op.workItemId === polledItem.workItemId)
             ?.queueWait as unknown,
           {
-            building: "Checkout regression",
+            building,
             question: { threadId: "builder", askedAtMs, answerByMs: askedAtMs + ANSWER_LIMIT_MS },
           },
         );
@@ -949,10 +954,10 @@ describe("C2-3 IntakeRpc", () => {
                 board.operations?.find((op) => op.workItemId === polledItem.workItemId)?.queueWait,
             ),
           );
-        assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
+        assert.deepStrictEqual(yield* wait, { building });
         yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=59000 WHERE work_item_id=${ticket.workItemId}`;
         yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed',completed_at='1970-01-01T00:01:00.000Z' WHERE run_id='resumed'`;
-        assert.deepStrictEqual(yield* wait, { building: "Checkout regression" });
+        assert.deepStrictEqual(yield* wait, { building });
         yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=60001 WHERE work_item_id=${ticket.workItemId}`;
         assert.isUndefined(yield* wait);
         yield* sql`UPDATE factory_intake_outbox SET claimed_at_ms=1 WHERE work_item_id=${ticket.workItemId}`;

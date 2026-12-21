@@ -77,7 +77,7 @@ describe("factory inbox", () => {
   it("puts work waiting on a decision first, oldest request first", () => {
     const rows = inboxRows(
       result(
-        [item("a"), item("b"), item("c")],
+        [item("a"), item("b", { name: "Add a gift card" }), item("c")],
         [
           operation("a"),
           operation("b", { pendingApprovals: 1, approvalOpenedAtMs: 500 }),
@@ -85,10 +85,10 @@ describe("factory inbox", () => {
         ],
       ),
     );
-    expect(rows.map((row) => [row.requestId, row.group])).toEqual([
-      ["req-c", "decision"],
-      ["req-b", "decision"],
-      ["req-a", "active"],
+    expect(rows.map((row) => [row.title, row.group])).toEqual([
+      ["Work c", "decision"],
+      ["Add a gift card", "decision"],
+      ["Work a", "active"],
     ]);
   });
 

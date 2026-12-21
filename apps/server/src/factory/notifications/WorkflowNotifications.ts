@@ -21,6 +21,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { readStoredText, requestName } from "../intake/core/RequestName.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import type { OperatorAlertKind } from "./OperatorAlerts.ts";
 import {
@@ -28,7 +29,6 @@ import {
   type PersonWait,
   type PersonWaitKind,
   readPersonWaits,
-  readRequestTitle,
 } from "./PersonWaits.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 
@@ -353,15 +353,17 @@ const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
     factoryProject: row.project_id,
     ...(row.request_id ? { section: "run", request: row.request_id } : {}),
   });
-  // The alert goes out without its title when that can't be read.
+  // The alert goes out without its title when that can't be read. It never carries the person's own
+  // first words, which the stored text may not hold.
   const title =
-    wait &&
-    (yield* readRequestTitle(sql, wait.projectId, wait.requestId).pipe(
-      Effect.orElseSucceed(() => null),
-    ));
+    (wait &&
+      (yield* readStoredText(sql, wait.projectId, wait.requestId).pipe(
+        Effect.orElseSucceed(() => null),
+      ))) ??
+    "";
   return {
     kind: row.kind,
-    subject: wait ? plainTitle(title ?? "") || wait.requestId : row.subject,
+    subject: wait ? requestName(title) || plainTitle(title) || wait.requestId : row.subject,
     reason: wait
       ? waitText[wait.kind](wait.dueAtMs === null ? null : utcText(wait.dueAtMs))
       : row.reason,

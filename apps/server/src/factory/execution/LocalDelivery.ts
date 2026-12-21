@@ -8,6 +8,7 @@ import {
   CHAT_RELEASE_DECISION_SUFFIX,
   nextIntakeRestartKey,
 } from "@t3tools/contracts";
+import { readRequestName } from "../intake/core/RequestName.ts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { ExecutionCorrelationRecord, ExecutionLedgerStore } from "./ExecutionLedgerStore.ts";
@@ -94,18 +95,14 @@ export const movedLocalBase = Effect.fn("LocalDelivery.movedBase")(function* (
     return;
   const tip = yield* Effect.promise(() => conflictingLocalTip(row).catch(() => undefined));
   if (!tip) return;
-  const [added] = yield* sql<{ title: string }>`
-    SELECT w.redacted_summary AS title FROM factory_execution_correlations c
+  const [added] = yield* sql<{ requestId: string }>`
+    SELECT c.request_id AS requestId FROM factory_execution_correlations c
     JOIN factory_work_items w ON w.project_id=c.project_id AND w.request_id=c.request_id
     WHERE c.project_id=${projectId} AND c.status='merged' AND c.local_delivery IS NOT NULL
       AND c.merge_commit_sha=${tip} AND c.base_branch=${row.baseBranch} LIMIT 1`;
-  const title = added?.title
-    .replace(/^\[[^\]]+\] /, "")
-    .split(": ", 1)[0]
-    ?.trim();
-  if (row.settled)
-    return { workItemId: null, title: title || null, restartStatus: "settled" as const };
-  return { workItemId: row.workItemId, title: title || null };
+  const title = added ? yield* readRequestName(sql, projectId, added.requestId) : null;
+  if (row.settled) return { workItemId: null, title, restartStatus: "settled" as const };
+  return { workItemId: row.workItemId, title };
 });
 
 const refused = (message: string) =>

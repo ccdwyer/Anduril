@@ -1,3 +1,4 @@
+import { itemName } from "@t3tools/shared/factoryInbox";
 import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import type {
   FactoryIntakeListWorkItemsResult,
@@ -160,7 +161,7 @@ export function inboxRows(result: FactoryIntakeListWorkItemsResult): ReadonlyArr
           workItemId: item.workItemId,
           projectId: item.projectId,
           requestId: item.requestId,
-          title: item.redactedSummary || item.incidentKey,
+          title: itemName(item),
           status,
           group,
           sinceMs,

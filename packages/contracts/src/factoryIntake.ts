@@ -114,6 +114,8 @@ export const FactoryWorkItem = Schema.Struct({
   trigger: IntakeTriggerKind,
   idempotencyKey: TrimmedNonEmptyString,
   redactedSummary: Schema.String.check(Schema.isMaxLength(2_048)),
+  /** One plain line for lists, redacted. Older servers leave it out; show `redactedSummary` then. */
+  name: Schema.optionalKey(Schema.String),
   sourceRecordUrl: Schema.NullOr(TrimmedNonEmptyString),
   externalPayloadRef: ExternalPayloadRef,
   severity: IntakeSeverity,

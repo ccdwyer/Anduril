@@ -43,6 +43,14 @@ export type Ticket = {
   reason: ReturnType<typeof classify>["reason"];
 };
 
+/** The one line lists show for a request. An older server sends no name. */
+export const itemName = (item: FactoryWorkItem) =>
+  item.name || item.redactedSummary || item.incidentKey;
+
+/** The stored text for a request's details, when its name does not already say it all. */
+export const itemText = (item: FactoryWorkItem) =>
+  item.redactedSummary === itemName(item) ? null : item.redactedSummary || null;
+
 export function projectTickets(
   data: FactoryIntakeListWorkItemsResult,
   projectId: ProjectId | undefined,

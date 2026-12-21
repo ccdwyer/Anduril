@@ -244,8 +244,10 @@ export function reviewActions(review: Review) {
 // including warnings and the complete decision binding, pinned through confirmation.
 function reviewKey({ row, access, previews, ...review }: Review) {
   const { needsYou, ...op } = row.operation ?? {};
+  // The name only repeats the request, and one failed read on the server leaves it out.
+  const { name: _, ...item } = row.item;
   return JSON.stringify([
-    row.item,
+    item,
     op,
     needsYou?.kind,
     needsYou?.sinceMs,

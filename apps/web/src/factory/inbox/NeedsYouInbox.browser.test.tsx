@@ -84,7 +84,8 @@ const waiting = (id: string, projectId: ProjectId, sinceMs: number, owner: strin
     occurrenceKey: TrimmedNonEmptyString.make(`${id}:1`),
     trigger: "first_seen",
     idempotencyKey: TrimmedNonEmptyString.make(`${projectId}/manual/${id}`),
-    redactedSummary: `Summary ${id}`,
+    redactedSummary: `[web] Summary ${id}: Shows it`,
+    name: `Summary ${id}`,
     sourceRecordUrl: null,
     externalPayloadRef: {
       digestSha256: Sha256Hex.make("c".repeat(64)),

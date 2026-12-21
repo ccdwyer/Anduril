@@ -14,6 +14,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   approvalWaitsForCheck,
+  itemText,
   needsDecisionNote,
   remoteProofText,
 } from "@t3tools/shared/factoryInbox";
@@ -287,10 +288,10 @@ export function FactoryRequestScreen() {
       </View>
     );
   }
-  const { operation, update: workUpdate } = requestWork(
-    AsyncResult.getOrElse(workResult, () => null),
-    requestId,
-  );
+  const listed = AsyncResult.getOrElse(workResult, () => null);
+  const { operation, update: workUpdate } = requestWork(listed, requestId);
+  const item = listed?.workItems.find((candidate) => candidate.requestId === requestId);
+  const details = item && itemText(item);
   const update =
     workUpdate ||
     needsUpdate(decisionsResult.value) ||
@@ -314,6 +315,7 @@ export function FactoryRequestScreen() {
         <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
           {title}
         </Text>
+        {details ? <Text color={theme.muted}>{details}</Text> : null}
         {update ? (
           <Text color={theme.muted}>
             {[m(msg("Update required")), updateDetail(operation)].filter(Boolean).join(" · ")}

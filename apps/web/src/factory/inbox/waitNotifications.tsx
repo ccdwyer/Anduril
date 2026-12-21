@@ -8,7 +8,7 @@ import {
   type ProjectPrincipal,
   type ThreadId,
 } from "@t3tools/contracts";
-import { inboxRows, type Row } from "@t3tools/shared/factoryInbox";
+import { inboxRows, itemName, type Row } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
@@ -166,12 +166,12 @@ export function startWaitNotifications(
         title,
         description: consequence ? (
           <>
-            {item.redactedSummary}
+            {itemName(item)}
             <br />
             {consequence}
           </>
         ) : (
-          item.redactedSummary
+          itemName(item)
         ),
         // The last chance to answer stays until the person closes it or the question ends.
         ...(question && { timeout: 0 }),
@@ -203,7 +203,7 @@ export function startWaitNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: consequence ? `${item.redactedSummary}\n${consequence}` : item.redactedSummary,
+        body: consequence ? `${itemName(item)}\n${consequence}` : itemName(item),
         tag: threadNotificationTag(environmentId, key as ThreadId),
         silent: true,
       });

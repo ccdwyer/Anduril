@@ -19,6 +19,8 @@ import {
   reviewMessage,
   skippedTicketReview,
   inboxTitle,
+  itemName,
+  itemText,
   comparisonFor,
   comparisonMessage,
   deliveryStop,
@@ -630,7 +632,8 @@ export function FactoryReview({
       <Text className="text-foreground-muted">
         {row.label} · {row.projectName}
       </Text>
-      <Text className="font-t3-bold text-xl">{item.redactedSummary}</Text>
+      <Text className="font-t3-bold text-xl">{itemName(item)}</Text>
+      {itemText(item) && <Text className="text-foreground-muted">{itemText(item)}</Text>}
       <Text>{inboxTitle(header, gt)}</Text>
       {question && <AnswerQuestion environmentId={environmentId} question={question} />}
       {stop && <Text>{stop.action}</Text>}
