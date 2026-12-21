@@ -47,7 +47,8 @@ const state = vi.hoisted(() => ({
   canSteer: false,
   judged: false,
   judge: "owner",
-  /** A website build whose sentence only a person can judge. */
+  /** What the Board says about whether the passed checks show the change. */
+  board: null as object | null,
   /** The sentences only a person can judge. */
   looks: [] as string[],
   release: false,
@@ -124,6 +125,7 @@ vi.mock(import("../intake/intakeRpc"), async (original) => {
     factoryIntakeEnvironment: {
       ...actual.factoryIntakeEnvironment,
       restartWorkItem: { permissionAtom: () => allowed } as never,
+      listWorkItems: (() => "board") as never,
     },
     restartIntakeWorkItem: state.restart,
   };
@@ -499,7 +501,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                               ...(state.noteOptional ? { approvalNoteOptional: true } : {}),
                               scopeStepIds: ["step"],
                               alternativesConsidered: [],
-                              permittedActions: ["approve"],
+                              permittedActions: state.board ? ["approve", "reject"] : ["approve"],
                               owner: "owner",
                               sourceThreadId: "root",
                               openedAtMs: 1,
@@ -508,7 +510,9 @@ vi.mock(import("../../state/query"), async (original) => ({
                           ]),
                     ],
                   }
-                : null;
+                : query === "board"
+                  ? state.board
+                  : null;
     const error = query === "preview-list" && state.previewReadFailed ? "Unavailable" : null;
     return {
       data,
@@ -544,6 +548,7 @@ describe("Candidate review from chat", () => {
     state.access = "ready";
     state.judged = false;
     state.judge = "owner";
+    state.board = null;
     state.looks = [];
     state.release = false;
     state.projectChecks = [];
@@ -1005,6 +1010,175 @@ describe("Candidate review from chat", () => {
       expect(review.element().textContent).toContain(
         "Somebody who can approve has to open this build and tick what they see.",
       );
+    expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+  });
+  const compared = (now: "comparing" | "already_true" | "not_already_true" | "not_compared") => {
+    const open = now === "comparing" || now === "already_true";
+    state.board = {
+      operations: [
+        {
+          projectId: "alpha",
+          requestId: "root",
+          runId: "run",
+          verification: "verified",
+          comparisonCandidateId: "candidate",
+          comparisons: [
+            {
+              criterionId: "checkout",
+              state: now,
+              ...(now === "not_compared" ? { reason: "timeout" } : {}),
+            },
+          ],
+          ...(open && {
+            unprovenChange: {
+              candidateId: "candidate",
+              checks: [{ criterionId: "checkout", alreadyTrue: now === "already_true" }],
+            },
+          }),
+        },
+      ],
+    };
+  };
+  function unproven() {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.noteOptional = true;
+    state.decide.mockResolvedValue(AsyncResult.success({}));
+  }
+  it.each(
+    (["already_true", "not_already_true", "not_compared"] as const).flatMap((result) =>
+      [1280, 390].map((width) => [result, width] as const),
+    ),
+  )(
+    "keeps the tick and the buttons in place when a comparison ends as %s at %d px",
+    async (result, width) => {
+      const before = [window.innerWidth, window.innerHeight] as const;
+      await page.viewport(width, 900);
+      try {
+        unproven();
+        compared("comparing");
+        await using screen = await render(slot);
+        await userEvent.click(screen.getByTestId("factory-review-build"));
+        const review = screen.getByTestId("candidate-review");
+        const list = screen.getByTestId("unproven-change");
+        // The tick is for what was asked, not for the check's words that prove nothing.
+        const tick = list.getByRole("checkbox", { name: /^Checkout Checkout is visible/ });
+        const place = screen.getByTestId("build-decision");
+        const approve = place.getByRole("button", { name: "Approve this build" });
+        const sendBack = place.getByRole("button", { name: /^(Send back|Reject)$/ });
+        await expect.element(tick).not.toBeChecked();
+        await expect.element(approve).toBeDisabled();
+        await expect.element(sendBack).toBeEnabled();
+        await expect.element(list.getByText(/Wait a few minutes or tick it now/)).toBeVisible();
+        expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+        await userEvent.click(tick);
+        await expect.element(approve).toBeEnabled();
+        const spots = () =>
+          [tick, approve, sendBack].map((item) => {
+            const { x, y } = item.element().getBoundingClientRect();
+            return [x, y];
+          });
+        const reading = spots();
+
+        compared(result);
+        await screen.rerender(reviewSlot("checking"));
+        await expect.element(list.getByText(/Wait a few minutes or tick it now/)).not.toBeVisible();
+        expect(spots()).toEqual(reading);
+        await expect.element(tick).toBeChecked();
+        await expect.element(approve).toBeEnabled();
+        if (result === "already_true")
+          expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+        // Only a build whose change is still unproven needs the tick.
+        await userEvent.click(tick);
+        if (result === "already_true") await expect.element(approve).toBeDisabled();
+        else await expect.element(approve).toBeEnabled();
+        await userEvent.click(tick);
+        expect(spots()).toEqual(reading);
+        await userEvent.click(approve);
+        expect(state.decide).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.objectContaining({
+            action: "approve",
+            projectJudgment: { candidateId: "candidate", criterionIds: ["checkout"] },
+          }),
+        );
+      } finally {
+        await page.viewport(...before);
+      }
+    },
+  );
+  it("claims nothing about a change whose comparison disappears while the review is open", async () => {
+    unproven();
+    compared("comparing");
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    const list = screen.getByTestId("unproven-change");
+    compared("not_already_true");
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(list.getByText(/so the check shows the change/)).toBeVisible();
+    const { operations } = state.board as { operations: object[] };
+    state.board = { operations: [{ ...operations[0], comparisons: undefined }] };
+    await screen.rerender(reviewSlot());
+    await expect.element(list.getByText(/so the check shows the change/)).not.toBeVisible();
+    await expect.element(list.getByText(/Wait a few minutes or tick it now/)).toBeVisible();
+    await expect.element(list.getByText(/^Look at this build and tick/)).toBeVisible();
+    expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+  });
+  it("holds approval while the Board entry is older than the passed check", async () => {
+    unproven();
+    compared("comparing");
+    const { operations } = state.board as { operations: object[] };
+    state.board = { operations: [{ ...operations[0], verification: "running" }] };
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    const approve = review.getByRole("button", { name: "Approve this build" });
+    await expect.element(approve).toBeDisabled();
+    expect(review.element().textContent).toContain("Checking build");
+    expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
+    compared("not_already_true");
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(approve).toBeEnabled();
+  });
+  it.each(["not_already_true", "not_compared"] as const)(
+    "asks for no tick when a comparison had already ended as %s",
+    async (result) => {
+      unproven();
+      compared(result);
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const review = screen.getByTestId("candidate-review");
+      const approve = review.getByRole("button", { name: "Approve this build" });
+      await expect.element(approve).toBeEnabled();
+      expect(review.getByRole("checkbox").query()).toBeNull();
+      expect(review.element().textContent).toContain("Verified");
+      await userEvent.click(approve);
+      expect(state.decide.mock.lastCall?.[2]).not.toHaveProperty("projectJudgment");
+    },
+  );
+  it("tells somebody who cannot approve that a check was already true, without a tick", async () => {
+    unproven();
+    state.canMerge = false;
+    compared("already_true");
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    await expect
+      .element(
+        screen
+          .getByTestId("unproven-change")
+          .getByText("The check passed, but this was already true before the build.")
+          .first(),
+      )
+      .toBeVisible();
+    expect(review.getByRole("checkbox").query()).toBeNull();
+    expect(review.getByRole("button", { name: "Approve this build" }).query()).toBeNull();
+    expect(review.element().textContent).toContain(
+      "Somebody who can approve has to open this build and tick what they see.",
+    );
     expect(review.element().textContent).not.toMatch(/Verified|[Cc]hecks passed/);
   });
   it("offers to add a verified approved local build to the project", async () => {

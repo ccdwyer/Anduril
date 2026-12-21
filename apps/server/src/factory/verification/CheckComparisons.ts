@@ -32,6 +32,7 @@ const idle = Effect.fn("CheckComparisons.idle")(function* (sql: SqlClient.SqlCli
 
 interface Pending {
   candidate_id: string;
+  request_id: string;
   project_id: string;
   intent_revision: number;
   criterion_id: string;
@@ -47,7 +48,7 @@ export const pendingComparisons = (sql: SqlClient.SqlClient, candidate?: string)
   // Keep the c.status list in sync with the partial index from execution migration 39.
   const join = candidate ? sql`JOIN` : sql`CROSS JOIN`;
   return sql<Pending>`
-  SELECT m.candidate_id,m.project_id,j.intent_revision,v.criterion_id,v.verdict_id,p.digest,k.platform
+  SELECT m.candidate_id,m.request_id,m.project_id,j.intent_revision,v.criterion_id,v.verdict_id,p.digest,k.platform
   FROM factory_execution_correlations c
   ${join} factory_candidate_manifests m ON m.correlation_id=c.correlation_id
     AND c.request_id=m.request_id AND c.project_id=m.project_id AND c.interpreted_run_id=m.run_id
@@ -67,7 +68,15 @@ export const pendingComparisons = (sql: SqlClient.SqlClient, candidate?: string)
     AND v.generation=(SELECT MAX(generation) FROM factory_evidence_verdicts WHERE criterion_id=v.criterion_id AND run_id=m.run_id)
     AND m.candidate_id=(SELECT candidate_id FROM factory_candidate_manifests WHERE correlation_id=c.correlation_id
       ORDER BY created_at_ms DESC,candidate_id DESC LIMIT 1)
-    ${candidate ? sql`AND m.candidate_id=${candidate}` : sql`ORDER BY m.created_at_ms DESC`}`;
+    ${
+      candidate
+        ? sql`AND m.candidate_id=${candidate}`
+        : // A build that waits for approval may be waiting for this result.
+          sql`ORDER BY EXISTS (SELECT 1 FROM factory_steering_decisions d
+      WHERE d.request_id=m.request_id AND d.state='open' AND CASE WHEN json_valid(d.card_json)
+        THEN d.card_json->>'$.binding.build'=m.build_id AND d.card_json->>'$.binding.headRevision'=m.head_sha END)
+      DESC,m.created_at_ms DESC`
+    }`;
 };
 
 export const compareNext = Effect.fn("CheckComparisons.next")(function* (
@@ -89,23 +98,32 @@ export const compareNext = Effect.fn("CheckComparisons.next")(function* (
     if (!job) continue;
     const project = job.project_id;
     const save = (results?: readonly FactoryCheckComparison[]) =>
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const live = yield* pendingComparisons(sql, id);
-          for (const row of checks) {
-            if (!live.some((r) => r.verdict_id === row.verdict_id && r.digest === row.digest))
-              continue;
-            const result =
-              results?.find((r) => r.criterionId === row.criterion_id) ??
-              (results
-                ? notCompared(row.criterion_id, row.platform === "web" ? "unavailable" : "phone")
-                : { state: "comparing", reason: null });
-            yield* sql`INSERT OR REPLACE INTO factory_check_comparisons
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const live = yield* pendingComparisons(sql, id);
+            for (const row of checks) {
+              if (!live.some((r) => r.verdict_id === row.verdict_id && r.digest === row.digest))
+                continue;
+              const result =
+                results?.find((r) => r.criterionId === row.criterion_id) ??
+                (results
+                  ? notCompared(row.criterion_id, row.platform === "web" ? "unavailable" : "phone")
+                  : { state: "comparing", reason: null });
+              yield* sql`INSERT OR REPLACE INTO factory_check_comparisons
           (candidate_id,criterion_id,verdict_id,preset,state,reason)
           VALUES(${id},${row.criterion_id},${row.verdict_id},${row.digest},${result.state},${result.reason ?? null})`;
-          }
-        }),
-      );
+            }
+          }),
+        )
+        .pipe(
+          // An open review shows the result without a reload.
+          Effect.andThen(
+            results
+              ? coordinator.notifyStatusChange(FactoryRequestId.make(job.request_id))
+              : Effect.void,
+          ),
+        );
     const attempt = Effect.gen(function* () {
       const candidate = Option.getOrUndefined(yield* ledger.getCandidateManifestById(id));
       if (!candidate) return false;

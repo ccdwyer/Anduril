@@ -25,7 +25,10 @@ import {
 export type FillCorrection = (id: SteeringDecisionId, note: string, ticket?: string) => void;
 
 interface BuildDecisionProps {
-  readonly rules: Pick<DecisionRecordDrawerProps, "approvalNote" | "canDecide" | "onDecide">;
+  readonly rules: Pick<
+    DecisionRecordDrawerProps,
+    "approvalNote" | "approvalWaits" | "canDecide" | "onDecide"
+  >;
   /** The open decision about this build, or its approval once given. */
   readonly decision: DecisionRecordView | undefined;
   /** Which step this is, when the build has more than one. */
@@ -89,6 +92,7 @@ export function BuildDecision(props: BuildDecisionProps) {
   // An unfinished note stays in view when the review opens again.
   const mode = box?.key === key ? box.mode : noted ? "send" : null;
   const busy = busyDecisionId !== null;
+  const waits = !!decision && !!props.rules.approvalWaits?.(decision);
   const approvalNeedsNote = !!decision && needsDecisionNote(decision, "approve");
   const boxId = `build-decision-note-${decision?.decisionId ?? ""}`;
   const hintId = `${boxId}-hint`;
@@ -118,7 +122,7 @@ export function BuildDecision(props: BuildDecisionProps) {
               <Button
                 size="sm"
                 data-testid={`decision-approve-button-${decision.decisionId}`}
-                disabled={busy}
+                disabled={busy || waits}
                 {...(approvalNeedsNote || noted
                   ? { "aria-expanded": mode === "approve", "aria-controls": boxId }
                   : {})}
@@ -226,7 +230,7 @@ export function BuildDecision(props: BuildDecisionProps) {
                 size="sm"
                 data-testid={`decision-approve-with-note-button-${decision.decisionId}`}
                 aria-describedby={hint ? hintId : undefined}
-                disabled={busy || (approvalNeedsNote && !noted)}
+                disabled={busy || waits || (approvalNeedsNote && !noted)}
                 onClick={() => void decide(decision, "approve")}
               >{gt`Approve with this note`}</Button>
             )}

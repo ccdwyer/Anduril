@@ -3,6 +3,8 @@ import {
   type FactoryGitHubObservation,
   FactoryExecutionReviewRequirementRefusal,
   type FactoryIntentRevision,
+  type FactoryCheckComparison,
+  type FactoryUnprovenChange,
   type SteeringAuthorId,
   type SteeringDecisionId,
 } from "@t3tools/contracts";
@@ -500,25 +502,34 @@ export const renderFactoryPrBody = (input: {
   readonly waivedCriteriaCount: number;
   readonly projectCommands?: readonly string[];
   readonly personLook?: true;
+  readonly unproven?: FactoryUnprovenChange | undefined;
+  readonly comparisons?: readonly FactoryCheckComparison[] | undefined;
   readonly artifactCount: number;
   readonly requestMarker: string;
 }): string => {
+  const looked = "- A person looked at this build and confirmed what they were asked to look for.";
+  const checks = input.unproven?.checks ?? [];
+  const alreadyTrue = checks.filter((check) => check.alreadyTrue).length;
+  const comparing = checks.length - alreadyTrue;
+  const notCompared = input.comparisons?.filter((c) => c.state === "not_compared").length ?? 0;
   const lines: Array<string> = [
     "## Summary",
     sanitizeUntrustedPrText(
       input.summary.trim() ||
         (input.projectCommands
           ? "Project change."
-          : input.personLook
+          : input.personLook || input.unproven
             ? "Website change."
             : "Factory verified change."),
     ),
     "",
     input.projectCommands
       ? "## Project checks and human review"
-      : input.personLook
+      : input.personLook || input.unproven?.judgedBy
         ? "## Page check and human review"
-        : "## Verification & Provenance at PR Creation",
+        : input.unproven
+          ? "## Page check"
+          : "## Verification & Provenance at PR Creation",
     `- Correlation ID: \`${input.correlation.correlationId}\``,
     `- Request ID: \`${input.correlation.requestId}\``,
     `- Head SHA: \`${input.manifest.headSha}\``,
@@ -533,12 +544,26 @@ export const renderFactoryPrBody = (input: {
       : input.personLook
         ? [
             "- The page opened without errors. The computer did not check the change itself.",
-            "- A person looked at this build and confirmed what they were asked to look for.",
+            looked,
             `- Evidence Artifacts: ${input.artifactCount}`,
           ]
         : [
             `- Executed Criteria: ${input.executedCriteriaCount - input.waivedCriteriaCount} passed, ${input.waivedCriteriaCount} waived (0 failed, 0 blocked)`,
-            `- Verified Evidence Artifacts: ${input.artifactCount}`,
+            ...(alreadyTrue
+              ? [
+                  `- Already true before the build: ${alreadyTrue} of these. They do not show what this build changed.`,
+                ]
+              : []),
+            ...(comparing
+              ? [
+                  `- Not yet known whether it was already true before the build: ${comparing} of these.`,
+                ]
+              : []),
+            ...(notCompared
+              ? [`- Not compared with the version before the build: ${notCompared} of these.`]
+              : []),
+            ...(input.unproven?.judgedBy ? [looked] : []),
+            `- ${input.unproven ? "" : "Verified "}Evidence Artifacts: ${input.artifactCount}`,
           ]),
   ];
 

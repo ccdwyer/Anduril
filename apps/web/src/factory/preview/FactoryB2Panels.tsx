@@ -1,7 +1,7 @@
 import { TechnicalDetails } from "../TechnicalDetails";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
-import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
+import { ComparisonNote, comparisonFor, SteadyText } from "../evidence/ComparisonNote";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -34,7 +34,11 @@ import {
   withResultsOfBuild,
   matchesAcceptedChecks,
   pageCheckReport,
+  alreadyTrueText,
+  comparisonMessage,
   personLookText,
+  stillComparingText,
+  unprovenChangeText,
   requestProgressText,
 } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
@@ -322,6 +326,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         ])
       : null;
   const proofFetching = reportQuery.isPending || artifactsQuery.isPending;
+  // Checks a person was asked to judge stay listed when a comparison answers one while they read.
+  const [asked, setAsked] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
   const [answers, setAnswers] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
   const [proofRead, setProofRead] = useState<{ requested: string | null; read: string | null }>({
     requested: null,
@@ -455,13 +461,14 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const boundJudgment = boundCandidate ? candidates.data?.projectJudgment : undefined;
   const look = !!boundJudgment && isPersonLook(boundJudgment);
   const lookPassed = look && job === "project_checks_passed";
+  const memberNamed = (id: string) => {
+    const member = projectAccess.data?.members.find(({ actorId }) => actorId === id);
+    return member && memberDisplayName(member);
+  };
   const lookStatus = personLookText(
     boundJudgment?.confirmed ? { judgedBy: boundJudgment.confirmed.actor } : {},
     gt,
-    (id) => {
-      const member = projectAccess.data?.members.find(({ actorId }) => actorId === id);
-      return member && memberDisplayName(member);
-    },
+    memberNamed,
   );
   const recorded =
     source &&
@@ -521,7 +528,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             (!op.comparisonCandidateId || op.comparisonCandidateId === candidate.candidateId),
         )
       : undefined;
-  const location = remoteProofText(operation?.buildNotice, gt);
+  const location = remoteProofText(operation, gt);
   const report = proofWithdrawn
     ? {
         ...recorded,
@@ -832,6 +839,28 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     correlation?.intentRevision,
   ]);
   const checked = answers.key === judgmentKey ? answers.ids : [];
+  const change = operation?.unprovenChange;
+  const unproven = change && change.candidateId === candidate?.candidateId ? change : undefined;
+  // The page can know that the check passed before its Board entry does. Until then it can't tell
+  // whether this build needs a tick.
+  const boardBehind =
+    !!currentCandidate &&
+    !!verifiedReport &&
+    job === "verified" &&
+    (board.data
+      ? !!board.data.operations?.some(
+          (op) =>
+            op.projectId === projectId &&
+            op.requestId === requestId &&
+            op.runId === candidate.runId &&
+            [null, "pending", "running"].includes(op.verification),
+        )
+      : board.isPending);
+  const askedBefore = asked.key === judgmentKey ? asked.ids : [];
+  const newlyAsked =
+    unproven?.checks.map((c) => c.criterionId).filter((id) => !askedBefore.includes(id)) ?? [];
+  if (newlyAsked.length) setAsked({ key: judgmentKey, ids: [...askedBefore, ...newlyAsked] });
+  const askedIds = [...askedBefore, ...newlyAsked];
   const projectPassed =
     job === "project_checks_passed" &&
     !!judgment &&
@@ -854,7 +883,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       complete &&
       (look || draft.decisionId === chatReleaseDecisionId(candidate.runId))
         ? { projectJudgment: { candidateId: candidate.candidateId, criterionIds: checked } }
-        : {};
+        : draft.action === "approve" && currentCandidate && askedIds.length && checked.length
+          ? { projectJudgment: { candidateId: candidate.candidateId, criterionIds: checked } }
+          : {};
     const key = JSON.stringify([reviewerKey, draft, confirmation]);
     const commandId =
       lastDecision.current?.key === key
@@ -875,6 +906,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       decisionsQuery.refresh();
       reportQuery.refresh();
       if (draft.action === "send_back") runs.refresh();
+      if (askedIds.length) board.refresh();
       if (
         judgment ||
         draft.action === "send_back" ||
@@ -941,20 +973,22 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
     );
   };
-  const canTick = !!(
-    projectPassed &&
-    !judgment?.confirmed &&
-    canApprove &&
-    (look
-      ? visibleDecisions.some(
-          (d) =>
-            d.state === "open" &&
-            d.build !== null &&
-            d.permittedActions.includes("approve") &&
-            approvableBuild(d),
-        )
-      : releaseOwner)
+  const buildDecisionOpen = visibleDecisions.some(
+    (d) =>
+      d.state === "open" &&
+      d.build !== null &&
+      d.permittedActions.includes("approve") &&
+      approvableBuild(d),
   );
+  const canTick = !!(
+    canApprove &&
+    (askedIds.length
+      ? buildDecisionOpen
+      : projectPassed && !judgment?.confirmed && (look ? buildDecisionOpen : releaseOwner))
+  );
+  const showsAsked = askedIds.length > 0 && (!!unproven || buildDecisionOpen);
+  // A result that went missing says nothing, so the page goes back to not knowing.
+  const askedUnknown = !unproven && askedIds.some((id) => !comparisonFor(operation, id));
   const drawer: DecisionRecordDrawerProps = {
     approvalNote: (decision) =>
       candidate &&
@@ -963,7 +997,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       recorded?.criteria.map((c) => {
         const comparison = comparisonFor(operation, c.criterionId);
         return (
-          comparison?.state === "already_true" && (
+          comparison?.state === "already_true" &&
+          !(showsAsked && askedIds.includes(c.criterionId)) && (
             <p key={c.criterionId} className="text-sm wrap-anywhere">
               {c.expectationText}
               <ComparisonNote result={comparison} />
@@ -998,6 +1033,14 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         return gt`Checks failed. Open Review build to see what failed or reject this build.`;
       return gt`Open Review build to see the checks and available actions.`;
     },
+    // The server asks for a tick only for these.
+    approvalWaits: (decision) =>
+      !!currentCandidate &&
+      !!verifiedReport &&
+      job === "verified" &&
+      decision.build === candidate.buildId &&
+      !decision.decisionId.startsWith("waiver-") &&
+      (boardBehind || !!unproven?.checks.some((check) => !checked.includes(check.criterionId))),
     canDecide: (decision, action) => {
       const namedRelease = isChatReleaseDecisionId(decision.decisionId);
       // Approving a card that binds a build approves that build; a waiver approves an exception.
@@ -1205,6 +1248,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             earlierBuild ? "other_build" : earlierSettings && !approved ? "settings" : undefined
           }
           waitsForCheck={waitsForCheck}
+          boardBehind={(boardBehind || (showsAsked && askedUnknown)) && !earlierBuild}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
@@ -1362,6 +1406,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     requestId={requestId}
                     candidate={candidate}
                     criteria={report.criteria}
+                    warnedBelow={showsAsked ? askedIds : []}
                     preview={
                       <>
                         {trialCard && renderPreviews([trialCard])}
@@ -1429,67 +1474,140 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             )
           }
           lookStatus={lookStatus}
+          changeStatus={
+            showsAsked ? (
+              <SteadyText
+                options={[stillComparingText(gt), alreadyTrueText(gt)]}
+                shown={
+                  unproven
+                    ? unprovenChangeText(unproven, gt, memberNamed)
+                    : askedUnknown
+                      ? stillComparingText(gt)
+                      : gt`Verified`
+                }
+              />
+            ) : boardBehind ? (
+              gt`Checking build`
+            ) : undefined
+          }
+          needsTick={!!unproven && !unproven.judgedBy}
           canTick={canTick}
           confirmations={
-            look
-              ? lookPassed && (
-                  <div className="space-y-2">
-                    {canTick && (
-                      <p className="font-medium">{gt`Look at this build and tick what you see. Then you can approve it.`}</p>
-                    )}
-                    {boundJudgment.criteria.map(({ id, expectation }) => (
-                      <label key={id} className="flex items-start gap-2">
-                        {canTick && (
-                          <input
-                            type="checkbox"
-                            className="mt-1"
-                            checked={checked.includes(id)}
-                            onChange={(event) => tick(id, event.target.checked)}
-                          />
-                        )}
-                        <span dir="auto">{parsePersonLook(expectation) ?? expectation}</span>
-                      </label>
-                    ))}
-                    {boundJudgment.confirmed && (
-                      <p>
-                        {lookStatus} · {new Date(boundJudgment.confirmed.atMs).toLocaleString()}
-                      </p>
-                    )}
-                  </div>
-                )
-              : judgment && (
-                  <>
-                    {judgment.confirmed && (
-                      <p>
-                        {gt`A person judged each criterion.`} ·{" "}
-                        <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
-                        {new Date(judgment.confirmed.atMs).toLocaleString()}
-                      </p>
-                    )}
-                    {judgment.criteria.map(({ id, title, expectation }) => (
-                      <label key={id} className="flex items-start gap-2 border-t pt-2">
-                        {canTick && (
-                          <input
-                            type="checkbox"
-                            checked={checked.includes(id)}
-                            onChange={(event) => tick(id, event.target.checked)}
-                          />
-                        )}
-                        <span>
-                          <strong>{title}</strong> ·{" "}
-                          <span>
-                            {judgment.confirmed
-                              ? gt`Confirmed`
-                              : projectPassed && checked.includes(id)
-                                ? gt`Confirmed by you`
-                                : gt`Not checked`}
-                          </span>
-                          <span className="block">{expectation}</span>
+            showsAsked ? (
+              <div className="space-y-2" data-testid="unproven-change">
+                {canTick && (
+                  <p className="font-medium">
+                    <SteadyText
+                      options={[
+                        gt`Look at this build and tick what you see. Then you can approve it.`,
+                      ]}
+                      shown={
+                        unproven || askedUnknown
+                          ? gt`Look at this build and tick what you see. Then you can approve it.`
+                          : gt`You can approve this build now. A tick is optional.`
+                      }
+                    />
+                  </p>
+                )}
+                {askedIds.map((id) => {
+                  const comparison = comparisonFor(operation, id);
+                  const criterion = recorded?.criteria.find((c) => c.criterionId === id);
+                  const waiting = gt`Factory is still checking whether this was already true before the build. Wait a few minutes or tick it now.`;
+                  const changed = gt`This wasn’t true before the build, so the check shows the change.`;
+                  return (
+                    <label key={id} className="flex items-start gap-2">
+                      {canTick && (
+                        <input
+                          type="checkbox"
+                          className="mt-1"
+                          checked={checked.includes(id)}
+                          onChange={(event) => tick(id, event.target.checked)}
+                        />
+                      )}
+                      <span className="min-w-0">
+                        {/* The check's own words prove nothing here, so the tick is for what was asked. */}
+                        <span dir="auto">{criterion?.title}</span>
+                        <span dir="auto" className="block text-muted-foreground">
+                          {criterion?.expectationText}
                         </span>
-                      </label>
-                    ))}
-                  </>
-                )
+                        <span className="block text-muted-foreground" aria-live="polite">
+                          <SteadyText
+                            options={[waiting, alreadyTrueText(gt), changed]}
+                            shown={
+                              !comparison ||
+                              unproven?.checks.find((c) => c.criterionId === id)?.alreadyTrue ===
+                                false
+                                ? waiting
+                                : (comparisonMessage(comparison, gt) ?? changed)
+                            }
+                          />
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+                {unproven?.judgedBy && <p>{unprovenChangeText(unproven, gt, memberNamed)}</p>}
+              </div>
+            ) : look ? (
+              lookPassed && (
+                <div className="space-y-2">
+                  {canTick && (
+                    <p className="font-medium">{gt`Look at this build and tick what you see. Then you can approve it.`}</p>
+                  )}
+                  {boundJudgment.criteria.map(({ id, expectation }) => (
+                    <label key={id} className="flex items-start gap-2">
+                      {canTick && (
+                        <input
+                          type="checkbox"
+                          className="mt-1"
+                          checked={checked.includes(id)}
+                          onChange={(event) => tick(id, event.target.checked)}
+                        />
+                      )}
+                      <span dir="auto">{parsePersonLook(expectation) ?? expectation}</span>
+                    </label>
+                  ))}
+                  {boundJudgment.confirmed && (
+                    <p>
+                      {lookStatus} · {new Date(boundJudgment.confirmed.atMs).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              )
+            ) : (
+              judgment && (
+                <>
+                  {judgment.confirmed && (
+                    <p>
+                      {gt`A person judged each criterion.`} · <bdi>{judgment.confirmed.actor}</bdi>{" "}
+                      · {new Date(judgment.confirmed.atMs).toLocaleString()}
+                    </p>
+                  )}
+                  {judgment.criteria.map(({ id, title, expectation }) => (
+                    <label key={id} className="flex items-start gap-2 border-t pt-2">
+                      {canTick && (
+                        <input
+                          type="checkbox"
+                          checked={checked.includes(id)}
+                          onChange={(event) => tick(id, event.target.checked)}
+                        />
+                      )}
+                      <span>
+                        <strong>{title}</strong> ·{" "}
+                        <span>
+                          {judgment.confirmed
+                            ? gt`Confirmed`
+                            : projectPassed && checked.includes(id)
+                              ? gt`Confirmed by you`
+                              : gt`Not checked`}
+                        </span>
+                        <span className="block">{expectation}</span>
+                      </span>
+                    </label>
+                  ))}
+                </>
+              )
+            )
           }
           readOnly={readOnly}
           building={building}

@@ -28,6 +28,7 @@ import {
   type VerificationArtifact,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -4647,6 +4648,109 @@ describe("GitHubPrDeliveryService", () => {
       );
     }).pipe(Effect.provide(makeTestLayer(state)));
   });
+
+  it.effect.each([
+    ["already_true", "approved before a tick was needed"],
+    ["already_true", "ticked"],
+    ["comparing", "ticked"],
+    ["not_already_true", "approved"],
+    ["not_compared", "approved"],
+  ] as const)(
+    "delivers a passed check that was %s (%s) and says what it shows",
+    ([comparison, approval]) => {
+      const state: MockEnvState = {
+        decisionApproved: true,
+        decisionCard: { decidedBy: "pm-1" },
+        verdictAccepted: true,
+        executedCount: 1,
+        artifactValid: true,
+        remotePrs: [],
+        createCalls: 0,
+        mergeCalls: 0,
+        failReadbackAmbiguous: false,
+      };
+      return Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        yield* runFactoryEvidenceMigrations();
+        yield* runFactoryPluginMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+        yield* ledger.createCorrelation({
+          correlationId: "corr-pr-1",
+          projectId: "proj-1",
+          requestId: "req-pr-1",
+          intentRevision: 1,
+        });
+        const { candidateId } = yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
+          candidateId: "cand-pr-1",
+          correlationId: "corr-pr-1",
+          projectId: "proj-1",
+          requestId: "req-pr-1",
+          runId: "run-1",
+          stepId: "step-build",
+          attemptId: "att-1",
+          workerId: "w-1",
+          leaseId: "lease-1",
+          leaseFence: 1,
+          baseSha: "base-sha-0",
+          headSha: "head-sha-1",
+          branchName: "factory/corr-pr-1",
+          workspacePath: "/tmp/wt",
+          buildId: "build-1",
+          buildDigest: "d".repeat(64),
+          changedPaths: ["src/banner.ts"],
+        });
+        yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+        yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,
+          title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+          VALUES('c-1','req-pr-1',1,'web','Banner','Displays "Sale"',${"0".repeat(64)},'["step:verify"]',1)`;
+        yield* sql`INSERT INTO factory_evidence_verdicts(verdict_id,criterion_id,request_id,run_id,
+          attempt_id,intent_revision,plugin_name,plugin_version,verdict,executed,expected_summary,
+          observed_summary,artifact_ids_json,recorded_at_ms,generation,head_revision,build_id)
+          VALUES('v-1','c-1','req-pr-1','run-1','att-1',1,'web','1','pass',1,'x','x','["shot"]',
+          ${yield* Clock.currentTimeMillis},1,'head-sha-1','build-1')`;
+        yield* sql`INSERT INTO factory_candidate_verifier_presets VALUES(${candidateId},'proj-1','web','p')`;
+        yield* sql`INSERT INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state)
+          VALUES(${candidateId},'c-1','v-1','p',${comparison})`;
+        const decisionId = SteeringDecisionId.make("gate:run-1:approve:dec-1");
+        if (approval === "ticked")
+          yield* sql`INSERT INTO factory_project_judgments
+            VALUES(${decisionId},${candidateId},'pm-1',1,'["c-1"]')`;
+        const { body } = yield* delivery.deliverMergedPr({
+          correlationId: "corr-pr-1",
+          repo: "org/app",
+          baseBranch: "main",
+          title: "Update banner",
+          summary: "",
+          decisionId,
+          viewerActorId: SteeringAuthorId.make("pm-1"),
+          expectedHeadSha: "head-sha-1",
+          expectedBuildId: "build-1",
+          expectedIntentRevision: FactoryIntentRevision.make(1),
+        });
+        assert.strictEqual(state.mergeCalls, 1);
+        const says = (text: string) => body.includes(text);
+        assert.deepStrictEqual(
+          [
+            says("Already true before the build: 1 of these."),
+            says("Not yet known whether it was already true before the build: 1 of these."),
+            says("Not compared with the version before the build: 1 of these."),
+            says("A person looked at this build"),
+            /verif/i.test(body),
+          ],
+          [
+            comparison === "already_true",
+            comparison === "comparing",
+            comparison === "not_compared",
+            approval === "ticked",
+            comparison === "not_already_true" || comparison === "not_compared",
+          ],
+        );
+      }).pipe(Effect.provide(makeTestLayer(state)));
+    },
+  );
 
   it.effect.each([
     "pending",

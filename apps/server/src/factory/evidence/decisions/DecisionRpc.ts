@@ -40,6 +40,7 @@ import { checkCandidateProof, hasLostProof, LOST_PROOF_DETAIL } from "../checkCa
 import { mobileCoverage } from "../mobileCoverage.ts";
 import { ArtifactStorePort } from "../artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "../verdicts/VerdictPort.ts";
+import { shownChanges } from "../../verification/ShownChanges.ts";
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { DecisionReadPort, DecisionReadPortError } from "./DecisionReadPort.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
@@ -534,7 +535,7 @@ const makeRpc = Effect.gen(function* () {
         message:
           "The request changed after this build was made, so it cannot be approved. Review the current request.",
       });
-    let judged: { candidateId: string; ids: string[] } | undefined;
+    let judged: { candidateId: string; ids: string[]; replaces?: true } | undefined;
     if (job.status === "project_checks_passed") {
       const judgment = yield* readProjectJudgment(sql, candidate);
       // Another gate of the workflow may need the same look first. Only the release records it.
@@ -617,6 +618,29 @@ const makeRpc = Effect.gen(function* () {
         reason: "stale_binding",
         message: unchecked.detail,
       });
+    // A check that passed before the build too says nothing about it, so a person has to look.
+    const unproven =
+      job.status === "verified"
+        ? (yield* shownChanges(sql, [candidate.candidateId]).pipe(Effect.mapError(storeError))).get(
+            candidate.candidateId,
+          )?.unproven
+        : undefined;
+    if (unproven) {
+      const ids = unproven.checks.map((check) => check.criterionId);
+      const confirmation = input.projectJudgment;
+      if (
+        confirmation?.candidateId !== candidate.candidateId ||
+        !ids.every((id) => confirmation.criterionIds.includes(id))
+      )
+        return yield* new FactoryDecisionError({
+          decisionId: input.decisionId,
+          reason: "stale_binding",
+          message: unproven.checks.some((check) => check.alreadyTrue)
+            ? "The check passed, but this was already true before the build. Open the build in the web app, tick what you see and approve again. If there is nothing to tick, refresh the page or update the app."
+            : "The check passed. Factory is still checking whether this was already true before the build. Wait a few minutes and approve again, or open the build in the web app and tick what you see.",
+        });
+      judged = { candidateId: candidate.candidateId, ids, replaces: true };
+    }
     return { judged, passedEveryCheck: proof.waivedCriteriaCount === 0 };
   });
 
@@ -827,7 +851,8 @@ const makeRpc = Effect.gen(function* () {
             const result = yield* settle;
             if (result.duplicate) return { result, projectId: null };
             if (judgment)
-              yield* sql`INSERT INTO factory_project_judgments(decision_id,candidate_id,actor,at_ms,criteria)
+              // Every approval of a build whose change is unproven has its own ticks. The newest counts.
+              yield* sql`INSERT ${judgment.replaces ? sql`OR REPLACE` : sql``} INTO factory_project_judgments(decision_id,candidate_id,actor,at_ms,criteria)
               VALUES(${input.decisionId},${judgment.candidateId},${actor},${yield* Clock.currentTimeMillis},${encodeIds(judgment.ids)})`;
             const correlation =
               ledger &&

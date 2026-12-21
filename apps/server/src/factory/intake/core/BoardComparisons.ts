@@ -1,4 +1,8 @@
-import type { FactoryCheckComparison, FactoryWorkItemOperation } from "@t3tools/contracts";
+import type {
+  FactoryCheckComparison,
+  FactoryUnprovenChange,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -9,6 +13,7 @@ const encodeIds = Schema.encodeSync(
 
 type Operation = Pick<FactoryWorkItemOperation, "feature" | "verification" | "projectId"> & {
   reviewCandidateId: string | null;
+  finished?: boolean;
 };
 
 export const boardComparisons = Effect.fn("Intake.boardComparisons")(
@@ -44,13 +49,32 @@ export const boardComparisons = Effect.fn("Intake.boardComparisons")(
 export function withComparisons(
   op: Operation,
   comparisons: ReadonlyMap<string, FactoryCheckComparison[]>,
+  shown?: { comparisons: readonly FactoryCheckComparison[]; unproven?: FactoryUnprovenChange },
 ) {
-  const own =
+  const saved =
     op.reviewCandidateId && op.verification === "verified" && comparisons.get(op.reviewCandidateId);
+  // `shown` also covers a comparison that has not started or ran out of time. Older builds that
+  // ended without one keep saying nothing about it. A server that stopped while comparing leaves a
+  // row that nothing finishes once the build is merged, so `shown` decides what that one means.
+  const own =
+    shown?.comparisons.length && !op.finished
+      ? [
+          ...shown.comparisons,
+          ...(saved || []).filter(
+            (row) => !shown.comparisons.some((c) => c.criterionId === row.criterionId),
+          ),
+        ]
+      : saved &&
+        saved.flatMap((row) =>
+          op.finished && row.state === "comparing"
+            ? (shown?.comparisons.find((c) => c.criterionId === row.criterionId) ?? [])
+            : row,
+        );
   const feature = op.feature;
   return {
     ...(own &&
       op.reviewCandidateId && { comparisonCandidateId: op.reviewCandidateId, comparisons: own }),
+    ...(shown?.unproven && { unprovenChange: shown.unproven }),
     ...(feature && {
       feature: {
         ...feature,

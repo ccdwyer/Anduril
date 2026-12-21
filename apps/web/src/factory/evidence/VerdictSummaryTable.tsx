@@ -2,6 +2,7 @@ import {
   earlierChecksPassedText,
   personLookText,
   remoteProofText,
+  unprovenChangeText,
 } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
@@ -37,6 +38,8 @@ export interface VerdictSummaryTableProps {
   readonly earlierResult?: "settings" | "other_build" | undefined;
   /** A later check of this run still has to run, so the run is not accepted yet. */
   readonly waitsForCheck?: boolean | undefined;
+  /** Whether the passed checks show a change is not known yet. */
+  readonly boardBehind?: boolean | undefined;
   readonly operation?: FactoryWorkItemOperation | undefined;
   readonly criteria: ReadonlyArray<CriterionSpec>;
   readonly verdicts: ReadonlyArray<VerdictRecord>;
@@ -135,7 +138,7 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
 
 function RunVerdicts(props: VerdictSummaryTableProps) {
   const gt = useGT();
-  const location = remoteProofText(props.operation?.buildNotice, gt);
+  const location = remoteProofText(props.operation, gt);
   const {
     criteria,
     verdicts,
@@ -194,6 +197,8 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
       : accounting.failed > 0
         ? gt`A check failed.`
         : gt`The page check has no valid result.`;
+  const unproven =
+    acceptance.accepted && !props.earlierResult ? props.operation?.unprovenChange : undefined;
   const judged = looks && acceptance.accepted && lookStatus !== personLookText({}, gt);
   const handleSubmitWaiver = async (criterionId: CriterionId) => {
     const trimmedRationale = rationale.trim();
@@ -235,8 +240,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
           data-testid="verdict-acceptance-banner"
           className={`rounded-md border px-3 py-2 ${
             props.earlierResult ||
-            (props.waitsForCheck && acceptance.accepted) ||
-            (looks && (lookWaits || (acceptance.accepted && !judged)))
+            ((props.waitsForCheck || props.boardBehind) && acceptance.accepted) ||
+            (looks && (lookWaits || (acceptance.accepted && !judged))) ||
+            (unproven && !unproven.judgedBy)
               ? "border-border bg-muted text-muted-foreground"
               : acceptance.accepted
                 ? "border-success/35 bg-success/10 text-success"
@@ -254,11 +260,15 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                     ? lookStatus
                     : !acceptance.accepted
                       ? gt`Not all checks passed`
-                      : accounting.excepted > 0
-                        ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
-                        : props.waitsForCheck
-                          ? earlierChecksPassedText(gt)
-                          : gt`Checks passed`}
+                      : unproven
+                        ? unprovenChangeText(unproven, gt)
+                        : props.boardBehind
+                          ? gt`Checking build`
+                          : accounting.excepted > 0
+                            ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
+                            : props.waitsForCheck
+                              ? earlierChecksPassedText(gt)
+                              : gt`Checks passed`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">

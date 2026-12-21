@@ -95,6 +95,8 @@ export interface DecisionRecordDrawerProps {
   readonly focusDecision?: Ref<(id: SteeringDecisionId) => void>;
   readonly approvalNote?: (decision: DecisionRecordView) => ReactNode;
   readonly defaultOpen?: boolean;
+  /** This viewer may approve, but something on the page has to be done first. */
+  readonly approvalWaits?: (decision: DecisionRecordView) => boolean;
   readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
   readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
   /** Replaces the read-only line; null hides it while the viewer is unknown. */
@@ -586,7 +588,11 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                   ? undefined
                                   : `decision-rationale-hint-${decision.decisionId}`
                               }
-                              disabled={busyDecisionId !== null || !mayApprove}
+                              disabled={
+                                busyDecisionId !== null ||
+                                !mayApprove ||
+                                !!props.approvalWaits?.(decision)
+                              }
                               onClick={() => void decide(decision, "approve")}
                             >
                               {decision.build && !decision.decisionId.startsWith("waiver-")

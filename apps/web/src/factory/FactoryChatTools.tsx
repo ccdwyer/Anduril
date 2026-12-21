@@ -2,6 +2,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import {
   approvalWaitsForCheck,
   buildNoticeText,
+  buildReadyText,
   checkApprovalWaitsText,
   checkDidNotRunLabel,
   checkPauseText,
@@ -9,6 +10,7 @@ import {
   settledBuildText,
   requestProgressText,
   statusText,
+  unprovenChangeText,
 } from "@t3tools/shared/factoryInbox";
 import {
   AuthOrchestrationOperateScope,
@@ -611,9 +613,13 @@ export function FactoryChatTools(props: Props) {
               notice ??
               (ticket?.reason === "verificationFailed" && progress === "blocked"
                 ? statusText(ticket, gt)
-                : decidable
-                  ? gt`Your change is built and passed its checks. Try it, then approve it or send it back.`
-                  : null)
+                : decidable && operation?.unprovenChange
+                  ? unprovenChangeText(operation.unprovenChange, gt) +
+                    " " +
+                    buildReadyText(operation, gt)
+                  : decidable
+                    ? gt`Your change is built and passed its checks. Try it, then approve it or send it back.`
+                    : null)
             }
             progress={progress}
             environmentId={environmentId}

@@ -210,6 +210,7 @@ export function TryBuild({
   candidate,
   criteria,
   preview,
+  warnedBelow,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
@@ -217,6 +218,8 @@ export function TryBuild({
   candidate: Pick<FactoryExecutionCandidateManifestView, "runId" | "candidateId">;
   criteria: readonly CriterionSpec[];
   preview: React.ReactNode;
+  /** Checks whose comparison the decision below explains, so it is not said twice. */
+  warnedBelow?: readonly string[];
   onAskForFix?: TryStepsProps["onAskForFix"];
 }) {
   const { canOpen } = useBuildAccess(environmentId, requestId);
@@ -238,6 +241,7 @@ export function TryBuild({
   return (
     <TrySteps
       canOpen={canOpen}
+      warnedBelow={warnedBelow}
       onAskForFix={onAskForFix}
       unavailable={!query.isSuccess}
       environmentId={environmentId}
@@ -262,6 +266,7 @@ export function TryBuild({
 }
 
 interface TryStepsProps {
+  warnedBelow?: readonly string[] | undefined;
   canOpen?: boolean;
   onAskForFix?: ((note: string, ticket?: string) => void) | undefined;
   unavailable?: boolean;
@@ -291,6 +296,7 @@ export function TrySteps(props: TryStepsProps) {
 }
 
 function Checklist({
+  warnedBelow,
   canOpen = false,
   onAskForFix,
   environmentId,
@@ -348,9 +354,11 @@ function Checklist({
                     scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
                   )}
                   <p>{expectationText}</p>
-                  {!unavailable && comparison?.state === "already_true" && (
-                    <ComparisonNote result={comparison} canOpen={canOpen} />
-                  )}
+                  {!unavailable &&
+                    !warnedBelow?.includes(id) &&
+                    comparison?.state === "already_true" && (
+                      <ComparisonNote result={comparison} canOpen={canOpen} />
+                    )}
                   <div className="flex flex-wrap gap-2">
                     <Button
                       size="compact"

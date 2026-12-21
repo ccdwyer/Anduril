@@ -39,6 +39,7 @@ import {
 } from "./GitHubPrEligibility.ts";
 import { candidateBaselineFindings } from "./BaselineTightening.ts";
 import { recordRepairFindings } from "./RepairRounds.ts";
+import { shownChanges } from "../verification/ShownChanges.ts";
 
 export const makePreparePr = (
   deps: {
@@ -658,8 +659,18 @@ export const makePreparePr = (
       adoptedExistingPr = true;
       activePr = existingOpen;
     } else {
+      // An approval given before this rule still delivers; the text just says what the check shows.
+      const shown = Option.isSome(sqlOpt)
+        ? yield* shownChanges(sqlOpt.value, [manifest.candidateId]).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("Could not read whether passed checks show a change", error),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
       const prBody = renderFactoryPrBody({
         ...verified,
+        ...shown?.get(manifest.candidateId),
         summary: input.summary,
         decisionId: input.decisionId,
         requestMarker,

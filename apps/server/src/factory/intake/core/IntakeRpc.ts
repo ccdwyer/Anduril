@@ -4,6 +4,7 @@ import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWor
 import { repositoryDigest } from "./RepositorySetup.ts";
 import { movedLocalBase } from "../../execution/LocalDelivery.ts";
 import { boardComparisons, withComparisons } from "./BoardComparisons.ts";
+import { shownChanges } from "../../verification/ShownChanges.ts";
 import {
   featureAdvanceBusy,
   featureParentRecovery,
@@ -526,6 +527,18 @@ const make = Effect.gen(function* () {
           });
         }
         const comparisons = yield* boardComparisons(sql.value, history);
+        const shown = yield* shownChanges(
+          sql.value,
+          history.flatMap((op) =>
+            op.reviewCandidateId && op.verification === "verified" ? [op.reviewCandidateId] : [],
+          ),
+        ).pipe(
+          // The Board stays readable; approval reads this again and refuses when it can't.
+          Effect.tapError((error) =>
+            Effect.logWarning("Could not read whether passed checks show a change", error),
+          ),
+          Effect.orElseSucceed(() => new Map<string, never>()),
+        );
         const operations = yield* Effect.forEach(
           history,
           Effect.fnUntraced(function* ({ retryingVerification: _, reviewCandidateId, ...listed }) {
@@ -541,7 +554,14 @@ const make = Effect.gen(function* () {
                     requestId: listed.requestId,
                   })
                 : undefined;
-            Object.assign(listed, withComparisons({ ...listed, reviewCandidateId }, comparisons));
+            Object.assign(
+              listed,
+              withComparisons(
+                { ...listed, reviewCandidateId, finished: finished(listed) },
+                comparisons,
+                reviewCandidateId ? shown.get(reviewCandidateId) : undefined,
+              ),
+            );
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
             if (
               op.feature &&

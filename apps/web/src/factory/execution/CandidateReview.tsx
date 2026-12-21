@@ -80,6 +80,10 @@ interface CandidateReviewProps {
   confirmations: ReactNode;
   /** What is known about a website build that a person judges. */
   lookStatus: string;
+  /** Replaces "Verified" while the passed checks don't show what this build changed. */
+  changeStatus?: ReactNode;
+  /** The server approves this verified build only with a person's ticks. */
+  needsTick?: boolean;
   /** Whether this viewer may judge that build now. */
   canTick: boolean;
   location?: string | null;
@@ -134,6 +138,8 @@ export function CandidateReview({
   opinion,
   confirmations,
   lookStatus,
+  changeStatus,
+  needsTick = false,
   canTick,
   location,
   renderTryBuild,
@@ -1425,7 +1431,7 @@ export function CandidateReview({
                     : gt`Check results will appear here automatically.`}
           {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
         </p>
-      ) : ready && look ? (
+      ) : ready && (look || needsTick) ? (
         !approval &&
         !canTick && (
           <p>{gt`Somebody who can approve has to open this build and tick what they see.`}</p>
@@ -1489,7 +1495,7 @@ export function CandidateReview({
                             : verification?.status === "running"
                               ? gt`Verifying`
                               : verification?.status === "verified"
-                                ? gt`Verified`
+                                ? (changeStatus ?? gt`Verified`)
                                 : gt`Unknown`}{" "}
           {!stale && verification?.status === "verified" && waived > 0 && (
             <>· {gt`Checks passed, ${{ waived }} waived`} </>

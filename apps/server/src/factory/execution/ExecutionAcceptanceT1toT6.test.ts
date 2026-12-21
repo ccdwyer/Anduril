@@ -661,12 +661,25 @@ const bindConcreteWebVerifier = Effect.fn("Acceptance.bindConcreteWebVerifier")(
   });
 });
 
+// No case runs the comparison worker. Record its outcome, because approval waits until it is known
+// that a passed check was not already true before the build.
+const recordComparison = (candidateId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state)
+      SELECT m.candidate_id,v.criterion_id,v.verdict_id,p.digest,'not_already_true'
+      FROM factory_candidate_manifests m JOIN factory_candidate_verifier_presets p USING(candidate_id)
+      JOIN factory_evidence_verdicts v ON v.run_id=m.run_id AND v.head_revision=m.head_sha
+      WHERE m.candidate_id=${candidateId} AND p.platform='web' AND v.verdict='pass'`;
+  });
+
 // These cases write verdicts without running the candidate verification worker. Record its outcome,
 // because delivery ships only a candidate whose verification job is verified.
 const markCandidateVerified = (candidateId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE factory_candidate_jobs SET status='verified' WHERE candidate_id=${candidateId}`;
+    yield* recordComparison(candidateId);
   });
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
@@ -3021,6 +3034,7 @@ it.effect.each(["default", "owner-selected", "republished while queued", "unpush
             );
             const bytes = NodeFS.readFileSync(path);
             assert.isTrue(bytes.subarray(0, PNG_HEADER.length).equals(PNG_HEADER));
+            yield* recordComparison(manifest.candidateId);
             const approve = (actor = identity) =>
               decisionRpc.decide(
                 {
