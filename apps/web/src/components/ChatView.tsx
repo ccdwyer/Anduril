@@ -13,6 +13,7 @@ import { factoryRolesEnvironment } from "../factory/fleet/fleetRpc";
 import { FactoryChatTools } from "../factory/FactoryChatTools";
 import { FactoryAccessIssue } from "../factory/workspace/FactoryEntry";
 import { useFactoryAccessRemoved } from "../factory/useFactoryAccessRemoved";
+import { useNewRequestPage } from "../factory/ideation/useNewRequestPage";
 import { questionLapsed } from "@t3tools/client-runtime/state/thread-requests";
 import { LapsedQuestionNotice } from "../factory/steering/BuilderQuestion";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
@@ -2280,7 +2281,12 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
-  const composerMounted = !showProviderSubagentBar;
+  const newRequestPage = useNewRequestPage(
+    planningRequest && factoryScope && timelineEmpty && !usesFactoryComposer(factoryComposer)
+      ? activeThread
+      : null,
+  );
+  const composerMounted = !showProviderSubagentBar && !newRequestPage;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
   const providerSubagentModelSlug = selectedProviderEntry
@@ -4571,7 +4577,7 @@ export default function ChatView(props: ChatViewProps) {
                         observeContent
                         focusRing={false}
                         data-factory-chat-scroll=""
-                        className={`${timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} mb-2 h-auto min-h-0`}
+                        className={`${newRequestPage ? "max-h-[calc(100dvh-8rem)]" : timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} mb-2 h-auto min-h-0`}
                         key={JSON.stringify([
                           activeThread.environmentId,
                           activeThread.projectId,
@@ -4592,7 +4598,7 @@ export default function ChatView(props: ChatViewProps) {
                       </ScrollArea>
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <div className="relative shrink-0">
+                    <div className="relative shrink-0" hidden={newRequestPage}>
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
