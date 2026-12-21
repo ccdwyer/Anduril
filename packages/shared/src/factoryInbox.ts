@@ -2,6 +2,7 @@ import {
   FactoryNeedsYou,
   type DecisionRecordView,
   type FactoryEvidenceGetRunReportResult,
+  type VerdictRecord,
   type VerificationArtifact,
   type FactoryExecutionGetCandidateManifestResult,
   type FactorySlaReading,
@@ -147,6 +148,46 @@ export function checkReportedProof(
     ),
   };
   return { ...report, verdicts, accounting };
+}
+
+/** One run's report can still hold the results of an earlier attempt after a new build is committed. */
+export const isResultOfBuild = (
+  record: Pick<VerdictRecord, "attemptId" | "headRevision" | "buildId">,
+  build: Pick<
+    FactoryExecutionGetCandidateManifestResult["manifest"],
+    "attemptId" | "headSha" | "buildId"
+  >,
+) =>
+  record.attemptId === build.attemptId &&
+  record.headRevision === build.headSha &&
+  record.buildId === build.buildId;
+
+/** Leaves out the results of other builds, so their checks count as not run for this one. */
+export function withResultsOfBuild(
+  report: FactoryEvidenceGetRunReportResult,
+  build: Parameters<typeof isResultOfBuild>[1],
+): FactoryEvidenceGetRunReportResult {
+  const verdicts = report.verdicts.filter((record) => isResultOfBuild(record, build));
+  if (verdicts.length === report.verdicts.length) return report;
+  const count = (verdict: VerdictRecord["verdict"]) =>
+    verdicts.filter((record) => record.verdict === verdict).length;
+  const missing = report.criteria.filter(
+    ({ criterionId }) => !verdicts.some((record) => record.criterionId === criterionId),
+  ).length;
+  return {
+    ...report,
+    verdicts,
+    // The server's reasons can describe a result that was left out.
+    acceptance: { ...report.acceptance, blockingReasons: [] },
+    accounting: {
+      ...report.accounting,
+      passed: count("pass"),
+      failed: count("fail"),
+      excepted: count("exception"),
+      blocked: count("blocked") + missing,
+      executed: verdicts.filter((record) => record.executed).length,
+    },
+  };
 }
 
 export function matchesAcceptedChecks({
@@ -1013,6 +1054,6 @@ export function reviewDecisionText(gt: Translate) {
     stop: gt`Stop here`,
     approve: gt`Approve this build`,
     cost: gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`,
-    end: gt`Stop here ends this request without delivering the build or starting another one.`,
+    end: gt`Stop here ends this request. Nothing is added to your project and no new build starts.`,
   };
 }

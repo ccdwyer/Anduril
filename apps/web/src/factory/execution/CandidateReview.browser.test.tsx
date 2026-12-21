@@ -78,7 +78,7 @@ const state = vi.hoisted(() => ({
   reverify: undefined as FactoryCandidateReverifyReason | undefined,
   bugfixProof: undefined as FactoryBugfixProofView | undefined,
   detail: undefined as string | undefined,
-  previousReport: false,
+  previousReport: null as "pass" | "fail" | null,
   unreadProof: false,
   proofRefreshing: false,
   sensitivePaths: ["src/auth.ts"],
@@ -219,13 +219,13 @@ vi.mock(import("../../state/query"), async (original) => ({
       const data = {
         acceptance: {
           ...scope,
-          accepted: !state.previousReport && state.status === "verified",
+          accepted: state.previousReport !== "fail" && state.status === "verified",
           blockingReasons: [],
         },
         accounting: {
           total: 1,
-          passed: state.previousReport ? 0 : 1,
-          failed: state.previousReport ? 1 : 0,
+          passed: state.previousReport === "fail" ? 0 : 1,
+          failed: state.previousReport === "fail" ? 1 : 0,
           blocked: 0,
           excepted: 0,
           executed: 1,
@@ -240,7 +240,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                 attemptId: state.previousReport ? "previous" : "attempt",
                 headRevision: "abc",
                 buildId: "build",
-                verdict: state.previousReport ? "fail" : "pass",
+                verdict: state.previousReport ?? "pass",
                 executed: true,
                 valid: true,
                 invalidatedAtMs: null,
@@ -516,7 +516,7 @@ describe("Candidate review from chat", () => {
     state.reverify = undefined;
     state.bugfixProof = undefined;
     state.detail = undefined;
-    state.previousReport = false;
+    state.previousReport = null;
     state.unreadProof = false;
     state.proofRefreshing = false;
     state.sensitivePaths = ["src/auth.ts"];
@@ -611,13 +611,85 @@ describe("Candidate review from chat", () => {
       expect(state.rerun).not.toHaveBeenCalled();
     },
   );
+  it("reads as request, trial, decision, with the proof and tools closed below", async () => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.waiver = "first";
+    state.extraCard = "deploy_open";
+    await using screen = await render(
+      <FactoryB2Slot {...slot.props} request="[web] Checkout: Shows Secure" />,
+    );
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const text = screen.getByTestId("candidate-review").element().textContent;
+    const order = [
+      "You asked forCheckoutVerification",
+      "Verified",
+      "Another decision is open: ",
+      "Try this build",
+      "Your decision",
+      "Check details",
+      "Technical details",
+      "Changed files",
+    ].map((part) => text.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    await expect.element(screen.getByTestId("verdict-summary-table")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Check details"));
+    await expect.element(screen.getByTestId("verdict-summary-table")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Go to this decision" }));
+    expect(
+      screen.getByTestId("decision-record-drawer").element().contains(document.activeElement),
+    ).toBe(true);
+  });
+  it("names each step when a build has more than one approval", async () => {
+    reset();
+    state.approved = false;
+    state.decide.mockResolvedValue(AsyncResult.success({}));
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const box = screen.getByTestId("build-decision");
+    await expect.element(box).not.toMatchTextContent("Update checkout");
+    const first = "gate:run:approve_pr:decision-7";
+    await userEvent.click(screen.getByTestId(`decision-approve-button-${first}`));
+    await userEvent.fill(screen.getByTestId(`decision-rationale-input-${first}`), "Looks right");
+    await userEvent.click(screen.getByRole("button", { name: "Approve with this note" }));
+    expect(state.decide).toHaveBeenCalledOnce();
+    state.approved = true;
+    state.waiver = "first";
+    state.extraCard = "deploy_open";
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(box).toMatchTextContent("Waive check");
+    const second = "gate:run:deploy:gate.deploy";
+    await userEvent.click(screen.getByTestId(`decision-approve-button-${second}`));
+    await expect.element(screen.getByTestId(`decision-rationale-input-${second}`)).toHaveValue("");
+    // The earlier step still open beside a later one that is already approved.
+    state.approved = false;
+    state.extraCard = "deploy";
+    await screen.rerender(reviewSlot());
+    await expect.element(box).toMatchTextContent("Update checkout");
+    await expect.element(box).not.toMatchTextContent("Waive check");
+  });
+  it("names who can approve instead of offering a button that can't work", async () => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.role = "developer";
+    state.ownerName = "Robin";
+    state.ownerRoles = ["owner"];
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const place = screen.getByTestId("build-decision");
+    expect(place.element().textContent).toContain("Can approve: Robin");
+    expect(place.element().querySelector("button")).toBeNull();
+  });
   it("keeps the focused approval button during an access refresh", async () => {
     reset();
     state.repo = "";
     state.approved = false;
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    const approve = screen.getByRole("button", { name: /Approve this build in Decisions/ });
+    const approve = screen.getByRole("button", { name: "Approve this build", exact: true });
     const button = approve.element();
     if (!(button instanceof HTMLButtonElement)) throw new Error("Missing approval button");
     button.focus();
@@ -637,7 +709,7 @@ describe("Candidate review from chat", () => {
       state.access = access;
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
-      expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+      expect(screen.container.textContent).not.toContain("Approve this build");
       expect(screen.container.textContent?.includes("Waiting for a project approver")).toBe(
         access === "ready",
       );
@@ -664,7 +736,7 @@ describe("Candidate review from chat", () => {
     expect(screen.container.textContent).toContain(
       "Waiting for the project owner to approve this build.",
     );
-    expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+    expect(screen.container.textContent).not.toContain("Approve this build");
   });
   it("hides project check retries from non-owners", async () => {
     reset();
@@ -689,23 +761,19 @@ describe("Candidate review from chat", () => {
       try {
         await using screen = await render(slot);
         await userEvent.click(screen.getByTestId("factory-review-build"));
-        const drawer = screen.getByTestId("decision-record-drawer");
-        await userEvent.click(screen.getByTestId("decision-drawer-toggle"));
-        await userEvent.click(
-          screen.getByRole("button", { name: /Approve this build in Decisions/ }),
-        );
-        const reason = drawer.getByTestId(
-          "decision-rationale-input-gate:run:approve_pr:decision-7",
-        );
+        const place = screen.getByTestId("build-decision");
+        await userEvent.click(place.getByRole("button", { name: "Approve this build" }));
+        const reason = place.getByTestId("decision-rationale-input-gate:run:approve_pr:decision-7");
         await expect.element(reason).toHaveFocus();
-        expect(drawer.element().querySelector("details")?.open).toBe(false);
+        const confirm = place.getByRole("button", { name: "Approve with this note" });
+        await expect.element(confirm).toBeDisabled();
         await userEvent.fill(reason, "Reviewed the preview");
-        await userEvent.click(drawer.getByRole("button", { name: "Approve this build" }));
-        expect(drawer.element().textContent).not.toContain("Add to my project");
+        await userEvent.click(confirm);
+        expect(place.element().textContent).not.toContain("Add to my project");
         state.approved = true;
         await screen.rerender(reviewSlot("checking"));
         const add = screen.getByRole("button", { name: "Add to my project" });
-        expect(drawer.element().textContent).toContain("Approved. Add it to your project next.");
+        expect(place.element().textContent).toContain("Approved. Add it to your project next.");
         expect(add.all()).toHaveLength(1);
         await expect.element(add).toBeVisible();
         await expect.element(add).toHaveFocus();
@@ -735,14 +803,12 @@ describe("Candidate review from chat", () => {
       .mockResolvedValueOnce(AsyncResult.success({}));
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    const drawer = screen.getByTestId("decision-record-drawer");
-    await userEvent.click(screen.getByTestId("decision-drawer-toggle"));
-    expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+    const place = screen.getByTestId("build-decision");
     const approve = screen
       .getByTestId("candidate-review")
       .getByRole("button", { name: "Approve this build", exact: true });
     await userEvent.click(approve);
-    await expect.element(drawer.getByRole("alert")).toBeInViewport();
+    await expect.element(place.getByRole("alert")).toBeInViewport();
     await userEvent.click(approve);
     expect(state.decide).toHaveBeenCalledTimes(2);
     expect(state.decide).toHaveBeenLastCalledWith(
@@ -757,9 +823,10 @@ describe("Candidate review from chat", () => {
     );
     state.approved = true;
     await screen.rerender(reviewSlot("checking"));
-    await expect.element(drawer.getByText("Approved without a note")).toBeVisible();
     const add = screen.getByRole("button", { name: "Add to my project" });
     await expect.element(add).toHaveFocus();
+    await userEvent.click(screen.getByTestId("decision-drawer-toggle"));
+    await expect.element(screen.getByText("Approved without a note")).toBeVisible();
     state.addLocal.mockResolvedValueOnce(AsyncResult.success({}));
     await userEvent.click(add);
     expect(state.addLocal).toHaveBeenCalledWith(
@@ -798,7 +865,7 @@ describe("Candidate review from chat", () => {
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
     const review = screen.getByTestId("candidate-review");
-    const details = review.getByText("Technical details");
+    const details = review.getByText("Technical details").last();
     const identifiers = details.element().closest("details")!;
     expect(identifiers.open).toBe(false);
     expect(identifiers.textContent).toContain("factory/checkout");
@@ -969,12 +1036,11 @@ describe("Candidate review from chat", () => {
       await userEvent.click(screen.getByTestId("factory-review-build"));
       const text = screen.getByTestId("candidate-review").element().textContent;
       expect(text).not.toContain("Add to my project");
-      const drawer = screen.getByTestId("decision-record-drawer").element().textContent;
-      expect(drawer).not.toContain("Add to my project");
+      const place = screen.getByTestId("build-decision").element().textContent;
       if (reason === "permission" || reason === "role")
-        expect(drawer).toContain("Ask a project approver to add it to your project.");
+        expect(place).toContain("Ask a project approver to add it to your project.");
       if (reason === "delivered") {
-        expect(drawer).toContain("Added to your project");
+        expect(place.split("Added to your project")).toHaveLength(2);
         expect(text).toContain("Added to your project");
         expect(text).not.toContain("Remote outcome unconfirmed");
         expect(text).not.toContain("Revert");
@@ -1014,7 +1080,7 @@ describe("Candidate review from chat", () => {
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       expect(screen.container.textContent).toContain(action);
-      expect(screen.getByTestId("decision-record-drawer").element().textContent).toContain(
+      expect(screen.getByTestId("build-decision").element().textContent).toContain(
         "A project approver must deliver this build.",
       );
       expect(screen.container.textContent).not.toMatch(/Review delivery|Retry delivery/);
@@ -1508,9 +1574,9 @@ describe("Candidate review from chat", () => {
     state.approved = false;
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    expect(screen.container.textContent).toContain(
-      "Approve this build in Decisions before merging.",
-    );
+    await expect
+      .element(screen.getByRole("button", { name: "Approve this build", exact: true }))
+      .toBeVisible();
     expect(screen.container.textContent).not.toContain("Publish a workflow version");
     await screen.rerender(reviewSlot(null, null, true));
     expect(screen.container.textContent).toContain("There is nothing to approve yet.");
@@ -1650,13 +1716,15 @@ describe("Candidate review from chat", () => {
     state.decide.mockResolvedValue(AsyncResult.success({}));
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
+    await userEvent.click(
+      screen.getByTestId("decision-approve-button-gate:run:approve_pr:decision-7"),
+    );
+    expect(state.decide).not.toHaveBeenCalled();
     await userEvent.fill(
       screen.getByTestId("decision-rationale-input-gate:run:approve_pr:decision-7"),
       "Reviewed the preview",
     );
-    await userEvent.click(
-      screen.getByTestId("decision-approve-button-gate:run:approve_pr:decision-7"),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Approve with this note" }));
     expect(state.decide).toHaveBeenCalledWith(
       expect.anything(),
       env,
@@ -1672,9 +1740,9 @@ describe("Candidate review from chat", () => {
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
-    const drawer = screen.getByTestId("decision-record-drawer").element().textContent;
-    expect(drawer).toContain("Approved. Open a pull request on GitHub next.");
-    expect(drawer).not.toContain("Add to my project");
+    const place = screen.getByTestId("build-decision").element().textContent;
+    expect(place).toContain("Approved. Open a pull request on GitHub next.");
+    expect(place).not.toContain("Add to my project");
     expect(state.deliver).not.toHaveBeenCalled();
   });
   it.each(["stopped", "unconfirmed"] as const)(
@@ -1690,6 +1758,7 @@ describe("Candidate review from chat", () => {
       const text = screen.container.textContent;
       expect(text).toContain("index.html");
       expect(text).toContain("Changed files");
+      await userEvent.click(screen.getByText("Check details"));
       await expect.element(screen.getByTestId("verdict-summary-table")).toBeVisible();
       expect(text).not.toMatch(
         /Workflow failed|Check results will appear|Review delivery|Send back|Approve this build|Verify again|Publish preview/,
@@ -2131,7 +2200,11 @@ describe("Candidate review from chat", () => {
           ),
         )
         .toBeVisible();
-      const identifiers = review.getByText("Technical details").element().closest("details")!;
+      const identifiers = review
+        .getByText("Technical details")
+        .last()
+        .element()
+        .closest("details")!;
       expect(identifiers.textContent).toContain("Head abc");
       expect(identifiers.open).toBe(false);
       const diagnostic = review.getByText(detail, { exact: true });
@@ -2512,13 +2585,13 @@ describe("Candidate review from chat", () => {
       await expect.element(confirm).toBeVisible();
       if (change === "permission") state.canMerge = false;
       if (change === "approval") state.approved = false;
-      if (change === "evidence") state.previousReport = true;
+      if (change === "evidence") state.previousReport = "fail";
       if (change === "manifest") state.status = "missing";
       await screen.rerender(reviewSlot("checking"));
       expect(confirm.query()).toBeNull();
       state.canMerge = true;
       state.approved = true;
-      state.previousReport = false;
+      state.previousReport = null;
       state.status = "verified";
       await screen.rerender(reviewSlot());
       expect(confirm.query()).toBeNull();
@@ -2674,19 +2747,31 @@ describe("Candidate review from chat", () => {
       );
     }
   });
-  it("withholds delivery when only a previous attempt has reported evidence", async () => {
-    reset();
-    state.previousReport = true;
-    await using screen = await render(slot);
-    await userEvent.click(screen.getByTestId("factory-review-build"));
-    const review = screen.getByTestId("candidate-review").element().textContent;
-    expect(review).not.toMatch(/Open a pull request|Review delivery|Publish preview/);
-    expect(review).toContain("access to this build’s proof");
-    expect(review).not.toContain("Failed");
-    state.previousReport = false;
-    await screen.rerender(reviewSlot("checking"));
-    await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
-  });
+  it.each(["fail", "pass"] as const)(
+    "keeps a previous attempt's %s out of this build's result",
+    async (verdict) => {
+      reset();
+      state.previousReport = verdict;
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      // Proof is reread on opening; the old result is only on the page once that has settled.
+      const banner = screen.getByTestId("verdict-acceptance-banner");
+      await expect.element(banner).toBeInTheDocument();
+      expect(banner.element().textContent).toContain("Earlier result");
+      expect(banner.element().textContent).toContain("not from this build");
+      const details = screen.getByTestId("check-details").element() as HTMLDetailsElement;
+      expect(details.open).toBe(false);
+      expect(details.querySelector(".text-success, .text-destructive")).toBeNull();
+      expect(details.textContent).not.toContain("Ask for a fix");
+      const review = screen.getByTestId("candidate-review").element().textContent;
+      expect(review).not.toMatch(/Open a pull request|Review delivery|Publish preview/);
+      expect(review).toContain("access to this build’s proof");
+      expect(review.replace(details.textContent, "")).not.toMatch(/Failed|Checks passed/);
+      state.previousReport = null;
+      await screen.rerender(reviewSlot("checking"));
+      await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
+    },
+  );
   it("blocks stale approvals, absent targets, failed verification and a different request", async () => {
     reset();
     for (const scenario of [
@@ -2727,7 +2812,7 @@ describe("Candidate review from chat", () => {
         expect(screen.container.textContent).toContain("tests failed");
       if (scenario.status === "failed")
         expect(screen.container.textContent).toContain(
-          "Review the failed checks below before deciding what to do.",
+          "Review the failed checks above before deciding what to do.",
         );
       if (!scenario.requestId) {
         const panel = screen.getByTestId("candidate-review").element();
@@ -2864,7 +2949,7 @@ describe("Candidate review from chat", () => {
       state.canSteer = true;
       state.approved = !reverify;
       state.reverify = reverify;
-      state.previousReport = reportBlocked;
+      state.previousReport = reportBlocked ? "fail" : null;
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       const buttons = () =>
@@ -2908,6 +2993,7 @@ describe("Candidate review from chat", () => {
     state.unreadProof = false;
     await userEvent.click(screen.getByTestId("factory-review-build"));
     await userEvent.click(screen.getByTestId("factory-review-build"));
+    await userEvent.click(screen.getByText("Check details"));
     await expect.element(screen.getByText("Checks passed")).toBeVisible();
     expect(state.refresh).toHaveBeenCalled();
     expect(screen.container.textContent).toContain("Verified");
@@ -2949,6 +3035,7 @@ describe("Candidate review from chat", () => {
     state.proofRefreshing = false;
     state.unreadProof = false;
     await screen.rerender(reviewSlot());
+    await userEvent.click(screen.getByText("Check details"));
     await expect.element(screen.getByText("Checks passed")).toBeVisible();
   });
   it.each(["settings_changed", "verifier_off"] as const)(

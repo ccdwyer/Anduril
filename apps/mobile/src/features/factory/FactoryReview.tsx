@@ -20,6 +20,7 @@ import {
   comparisonMessage,
   deliveryStop,
   checkReportedProof,
+  isResultOfBuild,
   requestCost,
   type Row,
 } from "@t3tools/shared/factoryInbox";
@@ -309,7 +310,9 @@ function Decision({
               {needsUpdate(verdict)
                 ? gt`Update required`
                 : verdict
-                  ? statuses[verdict.verdict]
+                  ? isResultOfBuild(verdict, candidate.manifest)
+                    ? statuses[verdict.verdict]
+                    : gt`Earlier result`
                   : gt`Status unavailable`}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
