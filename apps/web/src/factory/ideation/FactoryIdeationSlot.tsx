@@ -55,7 +55,6 @@ import {
 } from "./ideationRpc";
 import { STAGE_LABELS, type IdeationShortPathOffer } from "./ideationTypes";
 import {
-  briefLimit,
   followUnsentInput,
   readUnsentInput,
   saveUnsentInput,
@@ -240,7 +239,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
   const setBrief = (text: string) => setInput({ text, fromApproval: false });
   const briefErrorId = useId();
   const trimmedBrief = brief.trim();
-  const briefTooLong = trimmedBrief.length > briefLimit;
+  const briefTooLong = trimmedBrief.length > 2048;
   // A first brief has no base version (null). Undefined means no edit is open.
   const [editingVersion, setEditingVersion] = useState(unsent?.editingVersion);
   const [wording, setWording] = useState(unsent?.wording);

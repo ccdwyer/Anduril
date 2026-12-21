@@ -375,9 +375,19 @@ it("keeps a first brief across a reload, for this person only, until it is sent"
       await expect.element(brief()).toHaveValue("Show Free shipping");
       await expect.element(page.getByRole("radio", { name: "Android" })).toBeChecked();
       await brief().fill("x".repeat(2049));
-      await expect.element(brief()).toHaveAttribute("aria-invalid", "true");
     }
-    // The server never accepts the longer text, so the last accepted one is what comes back.
+    reload();
+    {
+      await using _screen = await renderInTab(slot());
+      await expect.element(brief()).toHaveValue("x".repeat(2049));
+      await expect.element(page.getByText(/^Shorten the brief to 2,048 characters/)).toBeVisible();
+      await expect.element(page.getByTestId("factory-ideation-start-btn")).toBeDisabled();
+      await brief().fill("x".repeat(100_001));
+      window.dispatchEvent(new Event("pagehide"));
+      expect(localStorage.getItem(savedText)).toBeNull();
+      await expect.element(brief()).toHaveValue("x".repeat(100_001));
+      await brief().fill("Show Free shipping");
+    }
     reload();
     {
       await using screen = await renderInTab(slot());

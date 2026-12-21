@@ -4,8 +4,8 @@ import * as Schema from "effect/Schema";
 const PREFIX = "t3code:factory-unsent-input:v1:";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SAVE_DELAY_MS = 300;
-/** The longest brief the server accepts. */
-export const briefLimit = 2048;
+/** Far above what the box accepts, so a too long paste comes back whole but never fills the storage. */
+const MAX_STORED_TEXT = 100_000;
 
 const Saved = Schema.Struct({
   projectId: Schema.String,
@@ -132,8 +132,13 @@ const flush = () => {
   timer = undefined;
   for (const key of pending) {
     const unsent = memory.get(key);
-    // The box refuses a longer brief, so its last accepted text stays saved.
-    if (!unsent || unsent.input.text.trim().length > briefLimit) continue;
+    if (!unsent) continue;
+    if (unsent.input.text.length > MAX_STORED_TEXT) {
+      // An older, shorter text would look current after a reload.
+      attempt((storage) => storage.removeItem(PREFIX + key));
+      known.delete(key);
+      continue;
+    }
     const { previous: _, ...saved } = unsent;
     attempt((storage) => {
       storage.setItem(PREFIX + key, JSON.stringify({ savedAt: Date.now(), unsent: saved }));
