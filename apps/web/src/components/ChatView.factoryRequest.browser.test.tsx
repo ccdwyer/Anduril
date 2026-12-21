@@ -9,6 +9,9 @@ import {
   FACTORY_PROVIDERS_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   FactoryIdeationError,
+  NodeId,
+  RuntimeRequestId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -28,6 +31,7 @@ import {
   PROJECT_ID,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -72,6 +76,49 @@ const phoneThread = threadWithHistory("thread-factory-phone", 0);
 const chatA = { ...threadWithHistory("thread-request-a", 0), title: "New request" };
 const chatB = { ...threadWithHistory("thread-request-b", 0), title: "New request" };
 const builderThread = { ...threadWithHistory("thread-request-builder", 6), title: "Builder" };
+const workflowThread = threadWithHistory("thread-finished-workflow", 1);
+/** A chat whose only entry is a builder's unanswered question. */
+const askingThread = ((): FakeThread => {
+  const thread = threadWithHistory("thread-builder-asks", 1);
+  const last = thread.items.at(-1)!;
+  const requestId = RuntimeRequestId.make("builder-question");
+  const nodeId = NodeId.make("builder-node");
+  return {
+    ...thread,
+    runs: thread.runs.map((run) => ({ ...run, status: "running" })),
+    items: [
+      {
+        ...last,
+        id: TurnItemId.make("builder-ask"),
+        nodeId,
+        type: "user_input_request",
+        requestId,
+        questions: [
+          {
+            id: "colour",
+            header: "Colour",
+            question: "Which colour should the button be?",
+            options: [{ label: "Blue", description: "Like the header" }],
+            multiSelect: false,
+          },
+        ],
+      } as FakeThread["items"][number],
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "live" } as never,
+        createdAt: last.updatedAt,
+        resolvedAt: null,
+      },
+    ],
+  };
+})();
 
 const prUrl = "https://example.com/pull/4";
 const blockedRequests = (
@@ -107,7 +154,15 @@ function ownerEnvironment(): Disposable {
   };
   const held = [
     installFakeEnvironment(
-      [phoneThread, chatA, chatB, builderThread, ...blockedRequests.map((r) => r.thread)],
+      [
+        phoneThread,
+        chatA,
+        chatB,
+        builderThread,
+        workflowThread,
+        askingThread,
+        ...blockedRequests.map((r) => r.thread),
+      ],
       { acceptCommands: true },
     ),
     answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
@@ -605,3 +660,44 @@ it.each(["automatic", "manual"])(
     await expect.poll(() => compact.textContent, { timeout: 5000 }).toContain("Merged");
   },
 );
+
+/** A phone folds the chat box to one button, so its frame says whether it is on screen. */
+const chatBoxFrame = () =>
+  document.querySelector('[data-slot="composer-shell"]')?.checkVisibility() ?? false;
+
+it("offers only the request box on the New request page", async () => {
+  using _environment = ownerEnvironment();
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${chatA.id}#factory-plan-change`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("factory-ideation-slot")).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+  expect(chatBoxFrame()).toBe(false);
+
+  // The same empty chat, opened as an ordinary one.
+  router.history.push(`/${ENVIRONMENT_ID}/${chatA.id}`);
+  await expect.element(page.getByTestId("composer-editor")).toBeInTheDocument();
+  expect(chatBoxFrame()).toBe(true);
+});
+
+it.each([
+  ["a finished workflow chat", workflowThread.id, "Message Thread thread-finished-workflow"],
+  ["a request that already exists", blockedRequests[0]!.thread.id, "Message Thread blocked-0"],
+  ["a builder's question", askingThread.id, "Which colour should the button be?"],
+  ["a build that runs before the request list says so", chatB.id, "Factory steering"],
+])("keeps the chat box for %s behind a New request link", async (_, id, shown) => {
+  using _environment = ownerEnvironment();
+  using _composer = id === chatB.id ? activeComposer() : undefined;
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${id}#factory-plan-change`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("factory-ideation-slot")).toBeVisible();
+  await expect
+    .element(page.getByLabelText(shown).or(page.getByText(shown)).first())
+    .toBeInTheDocument();
+  expect(chatBoxFrame()).toBe(true);
+});

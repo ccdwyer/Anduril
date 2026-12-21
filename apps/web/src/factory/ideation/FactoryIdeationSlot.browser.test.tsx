@@ -7,6 +7,7 @@ import { render as renderInTab } from "../../../test/render";
 import { PmQuestionsCard } from "./PmQuestionsCard";
 import { FactoryIdeationSlot } from "./FactoryIdeationSlot";
 import { unsentByChat } from "./unsentInput";
+import { useNewRequestPage } from "./useNewRequestPage";
 
 // Each render is a fresh tab: unsent text typed in one case must not appear in the next.
 const render: typeof renderInTab = (...args) => {
@@ -16,6 +17,7 @@ const render: typeof renderInTab = (...args) => {
 
 const fixture = vi.hoisted(() => ({
   actor: "alice",
+  board: {} as { data?: { workItems: { requestId: string }[] }; error?: string },
   writable: true,
   scopeChecking: false,
   unanswered: false,
@@ -83,6 +85,7 @@ vi.mock(import("../intake/ChatIntake"), async (original) => ({
 vi.mock(import("../intake/intakeRpc"), async (original) => ({
   ...(await original()),
   submitManualPmPush: fixture.queue,
+  factoryIntakeEnvironment: { listWorkItems: () => "board" } as never,
 }));
 vi.mock("./ideationRpc", () => ({
   factoryIdeationEnvironment: { getSession: () => "request" },
@@ -104,6 +107,7 @@ vi.mock(import("../org/orgRpc"), async (original) => {
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (key: string) => {
     const common = { refresh: fixture.refresh, isPending: false };
+    if (key === "board") return { ...common, ...fixture.board };
     if (key === "budget")
       return {
         ...common,
@@ -269,6 +273,30 @@ const slot = () => (
     />
   </div>
 );
+
+it.each([
+  ["no request yet", "alpha", { data: { workItems: [] } }, true],
+  ["a request list still loading", "alpha", {}, true],
+  ["a request that exists", "alpha", { data: { workItems: [{ requestId: "chat" }] } }, false],
+  ["a request list that failed", "alpha", { error: "Offline" }, false],
+  ["a member who cannot make requests", "beta", {}, false],
+])("tells the New request page apart for %s", async (_, project, board, expected) => {
+  const Page = () =>
+    String(
+      useNewRequestPage({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make(project),
+        lineage: { rootThreadId: FactoryRequestId.make("chat") },
+      }),
+    );
+  fixture.board = board;
+  try {
+    await using screen = await render(<Page />);
+    expect(screen.container.textContent).toBe(String(expected));
+  } finally {
+    fixture.board = {};
+  }
+});
 
 it("keeps a member's unsent answer across leaving the chat, never for another account, until sent", async () => {
   fixture.actor = "alice";
