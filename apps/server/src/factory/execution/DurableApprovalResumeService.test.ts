@@ -15,12 +15,14 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   WorkflowInterpreterPort,
   type InterpretedRunRecord,
 } from "../interpreter/WorkflowInterpreterPort.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";
@@ -107,17 +109,19 @@ describe("DurableApprovalResumeService", () => {
             getRunNodePin: () => Effect.succeedNone,
           }),
         );
+        const coordinator = FactoryCoordinator.layer.pipe(Layer.provide(sqlite));
         const resumerLayer = DurableApprovalResumeService.layerWith({
           onOuterRunSynced: (payload) =>
             Effect.sync(() => {
               syncedOuterRuns.push(payload);
             }),
-        }).pipe(Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter)));
+        }).pipe(Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter, coordinator)));
 
         yield* Effect.gen(function* () {
           yield* runFactoryExecutionMigrations();
           const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
           const resumer = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+          const changes = yield* (yield* FactoryCoordinator.FactoryCoordinator).openBoardChanges;
 
           yield* store.createCorrelation({
             correlationId: "corr-res-1",
@@ -196,6 +200,18 @@ describe("DurableApprovalResumeService", () => {
           assert.strictEqual(syncedOuterRuns.length, 1);
           assert.strictEqual(syncedOuterRuns[0]!.outerRunId, "c2-outer-1");
           assert.strictEqual(syncedOuterRuns[0]!.mappedOuterStatus, outer);
+          // An open Board learns about the saved receipt without waiting for its fallback read.
+          const tick = yield* changes.pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.timeoutOption("1 second"),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("1 second");
+          assert.deepStrictEqual(
+            yield* Fiber.join(tick),
+            Option.some([{ projectId: ProjectId.make("proj-1") }]),
+          );
 
           // Second processPendingWakeups after restart / duplicate scan does NOTHING
           const outcomes2 = yield* resumer.processPendingWakeups({
@@ -213,7 +229,10 @@ describe("DurableApprovalResumeService", () => {
           assert.strictEqual(corr.value.pendingDelivery, pending);
           if (deliveryStatus !== "waiting_approval")
             assert.strictEqual(corr.value.prNumber, pending === "create" ? null : 42);
-        }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, coordinator, resumerLayer)),
+        );
       }),
   );
 
