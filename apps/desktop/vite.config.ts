@@ -30,6 +30,7 @@ const connectConfig: DesktopBridge["connectConfig"] =
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
 const publicConfigDefine = {
+  __T3CODE_BUILD_REPOSITORY__: JSON.stringify(repoEnv.T3CODE_DESKTOP_UPDATE_REPOSITORY ?? ""),
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };
@@ -147,6 +148,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {

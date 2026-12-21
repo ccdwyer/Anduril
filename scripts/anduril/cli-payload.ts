@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -40,7 +41,18 @@ export function payloadProblem(file: string, content: string, paths: ReadonlyArr
   return undefined;
 }
 
-export const checkCliPayload = Effect.fn("checkCliPayload")(function* (directory: string) {
+/** Each must know the release repository: an installed copy without it never finds an update. */
+const programOf = (file: string) =>
+  /^client[/\\].*\.js$/.test(file)
+    ? "web app"
+    : [APP_CLI_NAME, `${APP_CLI_NAME}.exe`].includes(file)
+      ? "command"
+      : undefined;
+
+export const checkCliPayload = Effect.fn("checkCliPayload")(function* (
+  directory: string,
+  repository: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* path.fromFileUrl(new URL("../..", import.meta.url));
@@ -69,6 +81,7 @@ export const checkCliPayload = Effect.fn("checkCliPayload")(function* (directory
     if (!(yield* fs.readFileString(path.join(directory, name))).trim())
       return yield* new CliPayloadError({ message: "Empty license: " + name });
   }
+  const uninformed = new Set(["web app", "command"]);
   for (const file of yield* fs.readDirectory(directory, { recursive: true })) {
     const full = path.join(directory, file);
     const stat = yield* fs.lstat(full);
@@ -79,5 +92,12 @@ export const checkCliPayload = Effect.fn("checkCliPayload")(function* (directory
     const content = Buffer.from(yield* fs.readFile(full)).toString("latin1");
     const problem = payloadProblem(file, content, paths);
     if (problem) return yield* new CliPayloadError({ message: `Blocked ${problem} in ${file}` });
+    const program = programOf(file);
+    if (program && content.includes(repository)) uninformed.delete(program);
+  }
+  if (uninformed.size > 0) {
+    return yield* new CliPayloadError({
+      message: `Built without the release repository ${repository}: ${[...uninformed].join(", ")}. Installed copies would never find an update. Set T3CODE_DESKTOP_UPDATE_REPOSITORY for every build step.`,
+    });
   }
 });

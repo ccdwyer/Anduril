@@ -8,8 +8,10 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = APP_RELEASE_REPOSITORY;
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+/** Null, like every release address below, when this copy was built without a repository. */
+export const CLI_RELEASES_PAGE_URL = APP_REPOSITORY_URL && `${APP_REPOSITORY_URL}/releases`;
+export const CLI_UPDATES_NOT_SET_UP =
+  "Updates are not set up in this copy. Whoever builds it can set T3CODE_DESKTOP_UPDATE_REPOSITORY to the GitHub repository with its releases.";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
@@ -47,13 +49,14 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `${APP_CLI_NAME}-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+const CLI_RELEASE_DEFAULT_BASE_URL = CLI_RELEASES_PAGE_URL && `${CLI_RELEASES_PAGE_URL}/download`;
 
 export function cliReleaseDownloadBaseUrl(
   version: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
-): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+  baseUrl?: string | undefined,
+): string | null {
+  const base = baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL;
+  return base && `${base.replace(/\/+$/, "")}/v${version}`;
 }
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
@@ -67,9 +70,10 @@ export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<stri
 export function cliReleaseAssetUrl(
   version: string,
   fileName: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
-): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+  baseUrl?: string | undefined,
+): string | null {
+  const base = baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL;
+  return base && releaseAssetUrl(base, `v${version}`, fileName);
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {
@@ -109,8 +113,8 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
 }
 
 /** Anduril's own release page, which lists both tracks. */
-export function desktopDownloadPage(_channel: "latest" | "nightly"): string {
-  return `${APP_REPOSITORY_URL}/releases`;
+export function desktopDownloadPage(_channel: "latest" | "nightly"): string | null {
+  return CLI_RELEASES_PAGE_URL;
 }
 
 /**
@@ -142,8 +146,11 @@ export function acceptsTrackSwitchRelease(
 }
 
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
-export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string {
-  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
+export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string | null {
+  return (
+    APP_RELEASE_REPOSITORY &&
+    `https://api.github.com/repos/${APP_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`
+  );
 }
 
 /** Draft assets are not publicly downloadable; include them only when authenticated. */

@@ -31,6 +31,7 @@
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
   "6c20f0e321c37953": ["Téléchargement de ", ["version"], "."],
   "c94fd55a1205c79a": ["Téléchargement de ", ["version"], " (", ["percent"], " %)."],
+  "ee7963c6080f3e64": "Les mises à jour ne sont pas configurées dans cette copie.",
   "542df728e6d87def": "Consultez la page des versions pour trouver une mise à jour.",
   "c53bda742e62e95f": "Ouvrir les versions",
   "9a5177bb86855cf5": "La politique gérée de votre organisation a empêché Anduril de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",

@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
-import { APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
+import { RELEASE_REPOSITORY } from "../../scripts/lib/release-repository.ts";
 import { buildEnvironment } from "./anduril-build.mjs";
 import {
   archiveName,
@@ -18,7 +18,7 @@ import {
 const env = {
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
-  GITHUB_REPOSITORY: APP_RELEASE_REPOSITORY,
+  GITHUB_REPOSITORY: RELEASE_REPOSITORY,
   GITHUB_SHA: "a".repeat(40),
   RELEASE_VERSION: "9999.0.0",
   PUBLISH: "true",
@@ -29,7 +29,7 @@ const green = {
   name: "Anduril checks",
   event: "push",
   path: ".github/workflows/anduril-checks.yml",
-  head_repository: { full_name: APP_RELEASE_REPOSITORY },
+  head_repository: { full_name: RELEASE_REPOSITORY },
   status: "completed",
   conclusion: "success",
 };
@@ -94,10 +94,11 @@ NodeTest.test("build inputs exclude local and hosted configuration", () => {
       T3CODE_RELAY_URL: "host",
       T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: "token",
       T3CODE_TELEMETRY_CHANNEL: "stable",
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: "other/app",
       GH_TOKEN: "token",
       NODE_OPTIONS: "extra",
     }),
-    { PATH: "bin" },
+    { PATH: "bin", T3CODE_DESKTOP_UPDATE_REPOSITORY: RELEASE_REPOSITORY },
   );
 });
 

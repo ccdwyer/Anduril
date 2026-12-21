@@ -3366,6 +3366,7 @@
   ],
   "5b811fe10c8da6b8": "Not available yet",
   "fc230b458d2e6847": ["No ", ["channel"], " release was found."],
+  "ee7963c6080f3e64": "Updates are not set up in this copy.",
   "eef2e73fa6620cea": "pinned by the markdown fork",
   "5da8957fc626070a": ["vendored in ", ["module"]],
   "eb98e651a49c646d": "bundled native library",

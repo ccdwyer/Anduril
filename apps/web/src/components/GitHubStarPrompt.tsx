@@ -148,13 +148,13 @@ export function startGitHubStarPromptSync(): () => void {
 }
 
 // Every close path (buttons, swipe, Escape, cross-tab sync) runs `onClose`; `dismiss` is idempotent.
-function showStarPrompt(environmentId: EnvironmentId, m: M) {
+function showStarPrompt(environmentId: EnvironmentId, url: string, m: M) {
   let closed = false;
   const close = () => toastManager.close(id);
   const openInBrowser = () => {
     close();
     void readLocalApi()
-      ?.shell.openExternal(GITHUB_STAR_PROMPT_URL)
+      ?.shell.openExternal(url)
       .catch(() => undefined);
   };
   const starInPlace = async () => {
@@ -244,26 +244,28 @@ function waitForIdle() {
 }
 
 // The server's GitHub account stands in for the user's; it may not be theirs on a shared server.
-const starInput = (environmentId: EnvironmentId) => ({
-  environmentId,
-  input: githubStarPromptRepository,
-});
+const starInput = (
+  environmentId: EnvironmentId,
+  input: NonNullable<typeof githubStarPromptRepository>,
+) => ({ environmentId, input });
 
 async function alreadyStarred(environmentId: EnvironmentId) {
+  if (githubStarPromptRepository === null) return undefined;
   const result = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.checkStarred,
-    starInput(environmentId),
+    starInput(environmentId, githubStarPromptRepository),
     { label: "check GitHub star", reportFailure: false, reportDefect: false },
   );
   return result._tag === "Success" ? result.value : undefined;
 }
 
 async function starRepository(environmentId: EnvironmentId) {
+  if (githubStarPromptRepository === null) return false;
   const result = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.star,
-    starInput(environmentId),
+    starInput(environmentId, githubStarPromptRepository),
     { label: "star on GitHub", reportFailure: false, reportDefect: false },
   );
   return result._tag === "Success" && result.value;
@@ -275,6 +277,7 @@ async function starRepository(environmentId: EnvironmentId) {
  * or once the environment's GitHub account starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
+  if (GITHUB_STAR_PROMPT_URL === null) return;
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
@@ -302,7 +305,7 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
     // Another tab or server can dismiss while the check or the idle wait runs.
     if (!canAsk()) return;
     shownThisSession = true;
-    showStarPrompt(environmentId, m);
+    showStarPrompt(environmentId, GITHUB_STAR_PROMPT_URL, m);
   } finally {
     promptCheckInFlight = false;
   }

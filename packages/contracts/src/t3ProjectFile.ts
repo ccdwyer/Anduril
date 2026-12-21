@@ -10,6 +10,7 @@ export const T3_PROJECT_FILE_NAME = "t3.json";
 
 export const T3_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/t3.json";
 
+const projectSettingsGuide = appUserDocUrl("project-settings.md");
 const T3_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const T3_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
 const T3_PROJECT_FILE_MAX_SCRIPTS = 50;
@@ -151,7 +152,10 @@ export const T3ProjectFile = Schema.Struct({
   ),
 }).annotate({
   title: "T3 project file",
-  description: `Checked-in project configuration for Anduril (t3.json at the repository root). See ${appUserDocUrl("project-settings.md")} for documentation.`,
+  description: [
+    "Checked-in project configuration for Anduril (t3.json at the repository root).",
+    ...(projectSettingsGuide ? [`See ${projectSettingsGuide} for documentation.`] : []),
+  ].join(" "),
 });
 export type T3ProjectFile = typeof T3ProjectFile.Type;
 

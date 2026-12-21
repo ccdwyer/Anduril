@@ -1,8 +1,6 @@
 import type { DesktopAppBranding } from "@t3tools/contracts";
-import {
-  APP_DISPLAY_NAME as DEFAULT_APP_NAME,
-  APP_REPOSITORY_URL,
-} from "@t3tools/contracts/appIdentity";
+import { APP_DISPLAY_NAME as DEFAULT_APP_NAME } from "@t3tools/contracts/appIdentity";
+import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
@@ -35,7 +33,7 @@ export const APP_DISPLAY_NAME =
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 export const DESKTOP_DOWNLOAD_URL =
-  import.meta.env.VITE_DOWNLOAD_URL?.trim() || `${APP_REPOSITORY_URL}/releases`;
+  import.meta.env.VITE_DOWNLOAD_URL?.trim() || CLI_RELEASES_PAGE_URL;
 // A page that redirects to the App Store or Google Play; the QR code is hidden without one.
 export const MOBILE_APP_URL = import.meta.env.VITE_MOBILE_APP_URL?.trim() || undefined;
 

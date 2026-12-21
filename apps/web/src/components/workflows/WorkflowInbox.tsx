@@ -1074,7 +1074,8 @@ export function WorkflowInbox({
               </button>
               , or ask an agent to.{" "}
               <a
-                href={WORKFLOWS_GUIDE_URL}
+                hidden={WORKFLOWS_GUIDE_URL === null}
+                href={WORKFLOWS_GUIDE_URL ?? undefined}
                 target="_blank"
                 rel="noreferrer"
                 className="underline underline-offset-2 hover:text-foreground"

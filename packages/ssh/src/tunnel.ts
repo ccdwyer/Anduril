@@ -704,6 +704,10 @@ t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/${APP_CLI_NAME}" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
 if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/${APP_CLI_NAME}" "$@"; fi
+if [ -z "$T3_RELEASE_BASE_URL" ]; then
+  printf 'This copy was not told where ${APP_CLI_NAME} releases are published. Install ${APP_CLI_NAME} %s on this host, or set ${APP_ENV_PREFIX}RELEASE_BASE_URL for the desktop app.\\n' "$T3_ARCHIVE_VERSION" >&2
+  exit 1
+fi
 mkdir -p "$HOME/${APP_HOME_DIR_NAME}/runtime/versions"
 T3_LOCK="$HOME/${APP_HOME_DIR_NAME}/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
 T3_STAGING=
@@ -1423,10 +1427,8 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
-    /\/v$/u,
-    "",
-  );
+  const releaseBaseUrl =
+    cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined)?.replace(/\/v$/u, "") ?? "";
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),

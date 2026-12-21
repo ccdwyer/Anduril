@@ -4,7 +4,10 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { parseAppRepository } from "../../packages/contracts/src/appIdentity.ts";
+
 export interface T3CodePublicConfig {
+  readonly appRepository: string | undefined;
   readonly clerkPublishableKey: string | undefined;
   readonly clerkJwtTemplate: string | undefined;
   readonly clerkCliOAuthClientId: string | undefined;
@@ -37,6 +40,12 @@ export function loadRepoEnv({
     ...rootEnv,
     ...localEnv,
     ...baseEnv,
+    ...(config.appRepository
+      ? {
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: config.appRepository,
+          EXPO_PUBLIC_APP_REPOSITORY: config.appRepository,
+        }
+      : {}),
     ...(config.clerkPublishableKey
       ? {
           T3CODE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
@@ -111,6 +120,7 @@ export function loadRepoEnv({
 
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
   return {
+    appRepository: resolveAppRepository(sources),
     clerkPublishableKey: firstNonEmpty(
       sources,
       "T3CODE_CLERK_PUBLISHABLE_KEY",
@@ -166,6 +176,19 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "VITE_RELAY_OTLP_TRACES_TOKEN",
     ),
   };
+}
+
+/** The repository a build compiles in (see appIdentity.ts). GitHub Actions names its own. */
+function resolveAppRepository(sources: readonly Environment[]) {
+  const value =
+    firstNonEmpty(sources, "T3CODE_DESKTOP_UPDATE_REPOSITORY") ??
+    firstNonEmpty(sources, "GITHUB_REPOSITORY");
+  if (value !== undefined && parseAppRepository(value) === null) {
+    throw new Error(
+      `T3CODE_DESKTOP_UPDATE_REPOSITORY must be a GitHub repository written as owner/name, not "${value}".`,
+    );
+  }
+  return value;
 }
 
 function firstNonEmpty(sources: readonly Environment[], ...names: readonly string[]) {

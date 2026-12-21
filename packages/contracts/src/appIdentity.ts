@@ -13,16 +13,37 @@ export const APP_HOME_DIR_NAME = `.${APP_SLUG}`;
 export const APP_DEFAULT_PORT = 4773;
 /** T3 Code serves HTTPS on 443 through Tailscale Serve, and a host has one route per port. */
 export const APP_TAILSCALE_SERVE_PORT = 8443;
-/** Where Anduril's own releases live. The CLI and desktop updaters never read T3 Code's. */
-export const APP_RELEASE_REPOSITORY = "ccdwyer/Anduril";
-/** Anduril's own source, issues and docs. In-app links never point at T3 Code's. */
-export const APP_REPOSITORY_URL = `https://github.com/${APP_RELEASE_REPOSITORY}`;
-export const appUserDocUrl = (page: string): string =>
-  `${APP_REPOSITORY_URL}/blob/main/docs/user/${page}`;
-/** Anduril's installers. T3 Code's own installer installs T3 Code's CLI. */
-const APP_INSTALL_SCRIPTS = `https://raw.githubusercontent.com/${APP_RELEASE_REPOSITORY}/main/scripts`;
-export const APP_INSTALL_SH_URL = `${APP_INSTALL_SCRIPTS}/install.sh`;
-export const APP_INSTALL_PS1_URL = `${APP_INSTALL_SCRIPTS}/install.ps1`;
+
+declare const __T3CODE_BUILD_REPOSITORY__: string | undefined;
+
+/** A GitHub `owner/name`, or null for anything else. */
+export const parseAppRepository = (value: string | undefined): string | null => {
+  const repository = value?.trim() ?? "";
+  return /^[\w-][\w.-]*\/(?!\.{1,2}$)[\w.-]+$/.test(repository) ? repository : null;
+};
+const sourceEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  ?.env;
+/**
+ * The GitHub repository of this copy's releases, source, issues and docs, or null when whoever
+ * built it set none: links to it are hidden and updates are off. Builds compile it in, so a
+ * variable cannot move an installed copy's updates; only code run from source reads the variable,
+ * before `adoptAppEnvironment` runs.
+ */
+export const APP_RELEASE_REPOSITORY: string | null = parseAppRepository(
+  typeof __T3CODE_BUILD_REPOSITORY__ === "undefined"
+    ? (sourceEnv?.ANDURIL_DESKTOP_UPDATE_REPOSITORY ?? sourceEnv?.T3CODE_DESKTOP_UPDATE_REPOSITORY)
+    : __T3CODE_BUILD_REPOSITORY__,
+);
+export const APP_REPOSITORY_URL =
+  APP_RELEASE_REPOSITORY && `https://github.com/${APP_RELEASE_REPOSITORY}`;
+export const appUserDocUrl = (page: string): string | null =>
+  APP_REPOSITORY_URL && `${APP_REPOSITORY_URL}/blob/main/docs/user/${page}`;
+/** This copy's installers. T3 Code's own installer installs T3 Code's CLI. */
+const APP_INSTALL_SCRIPTS =
+  APP_RELEASE_REPOSITORY &&
+  `https://raw.githubusercontent.com/${APP_RELEASE_REPOSITORY}/main/scripts`;
+export const APP_INSTALL_SH_URL = APP_INSTALL_SCRIPTS && `${APP_INSTALL_SCRIPTS}/install.sh`;
+export const APP_INSTALL_PS1_URL = APP_INSTALL_SCRIPTS && `${APP_INSTALL_SCRIPTS}/install.ps1`;
 export const APP_REVERSE_DNS = "dev.anduril.app";
 export const APP_DEV_REVERSE_DNS = `${APP_REVERSE_DNS}.dev`;
 export const APP_PREVIEW_REVERSE_DNS = `${APP_REVERSE_DNS}.preview`;

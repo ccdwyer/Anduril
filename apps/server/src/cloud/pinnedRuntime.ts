@@ -172,6 +172,11 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
   return bytes;
 };
 
+const noReleaseRepository = () =>
+  new PinnedRuntimeInstallError({
+    step: `looking up where ${APP_CLI_NAME} releases are published, which this copy was not told`,
+  });
+
 const GITHUB_API_ORIGIN = "https://api.github.com";
 const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
 
@@ -197,6 +202,7 @@ const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_githu
     const tag = `v${version}`;
     for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
       const url = cliReleaseIndexPageUrl(page);
+      if (url === null) return yield* noReleaseRepository();
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
         HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
@@ -426,13 +432,9 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
         headers,
       );
     }
-    return yield* fetchReleaseAsset(
-      input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
-      step,
-      resume,
-      onProgress,
-    );
+    const assetUrl = cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl);
+    if (assetUrl === null) return yield* noReleaseRepository();
+    return yield* fetchReleaseAsset(input.httpClient, assetUrl, step, resume, onProgress);
   },
 );
 

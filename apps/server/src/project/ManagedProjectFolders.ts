@@ -207,7 +207,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    `Created in [Anduril](${APP_REPOSITORY_URL}).`,
+    APP_REPOSITORY_URL ? `Created in [Anduril](${APP_REPOSITORY_URL}).` : "Created in Anduril.",
     "",
   ].join("\n");
 }

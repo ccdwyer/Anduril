@@ -4,6 +4,7 @@ import { APP_RELEASE_REPOSITORY, APP_REPOSITORY_URL } from "@t3tools/contracts/a
 // The GitHub star prompt's rules, shared by every client: when to ask, what counts as a
 // dismissal, and which servers still need one written.
 
+/** Null when this copy was built without a repository, so there is nothing to star. */
 export const GITHUB_STAR_PROMPT_URL = APP_REPOSITORY_URL;
 // Separate keys so a count written by another tab can never undo a dismissal.
 export const GITHUB_STAR_PROMPT_SENT_KEY = "t3code:github-star-prompt:sent";
@@ -60,8 +61,11 @@ export const starPromptServersToStamp = (
   );
 
 /** The star check's and star's input. The server's GitHub account stands in for the user's. */
-export const githubStarPromptRepository = {
-  provider: SourceControlProviderKind.make("github"),
-  host: "github.com",
-  repository: APP_RELEASE_REPOSITORY,
-} as const;
+export const githubStarPromptRepository =
+  APP_RELEASE_REPOSITORY === null
+    ? null
+    : {
+        provider: SourceControlProviderKind.make("github"),
+        host: "github.com" as const,
+        repository: APP_RELEASE_REPOSITORY,
+      };

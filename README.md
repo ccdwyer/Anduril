@@ -267,7 +267,7 @@ All of these names live in [`packages/contracts/src/appIdentity.ts`](packages/co
 
 The repo-root `.env` for client builds and the service launcher’s `service.env` file use internal `T3CODE_*` names. See [self-hosting](docs/self-hosting.md) for the distinction.
 
-**Updates.** The CLI, the install scripts and the desktop app look for releases only in this repository, which has none yet, so they find no update and never download a T3 Code release. A desktop build takes its update feed from the repository that builds it, and a local build has none, so auto-update stays off. Mobile over-the-air updates are off unless `T3CODE_MOBILE_UPDATES_ENABLED=1` is set at build time, because the configured EAS project is T3 Code's.
+**Updates.** A build looks for releases only in the GitHub repository named by [`T3CODE_DESKTOP_UPDATE_REPOSITORY`](docs/self-hosting.md#your-repository) when it was made, so it never downloads a T3 Code release. A local build names none, so updates are off and links to releases, issues and docs are hidden. The install scripts use this repository. Mobile over-the-air updates are off unless `T3CODE_MOBILE_UPDATES_ENABLED=1` is set at build time, because the configured EAS project is T3 Code's.
 
 **Hosted services.** Anduril has no default telemetry ingest, relay, hosted app or sign-in service. Each comes from an environment variable, and each feature is off until it is set. [Self-hosting](docs/self-hosting.md) lists them all.
 

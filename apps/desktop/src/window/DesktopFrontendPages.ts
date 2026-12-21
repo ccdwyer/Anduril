@@ -6,7 +6,7 @@ import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE = appUserDocUrl("custom-frontends.md");
-export const TERMS = `${APP_REPOSITORY_URL}/blob/main/LICENSE`;
+export const TERMS = APP_REPOSITORY_URL && `${APP_REPOSITORY_URL}/blob/main/LICENSE`;
 
 const escapeHtml = (value: string) =>
   value.replace(
@@ -99,14 +99,18 @@ ${error ? `<p class="error" id="error" role="alert">${escapeHtml(error)}</p>` : 
 <div>
 <strong>${escapeHtml(m(msg("Only use code you trust.")))}</strong>
 <p>${escapeHtml(m(msg("This frontend and future edits can access your connected environments and run commands with your permissions.")))}</p>
-<p>${escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>
+<p>${escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited.")))}${TERMS ? ` <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a>` : ""}</p>
 </div>
 </aside>
 <footer>
-<a href="${GUIDE}">
+${
+  GUIDE
+    ? `<a href="${GUIDE}">
 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
 ${escapeHtml(m(msg("Custom frontend guide")))}
-</a>
+</a>`
+    : ""
+}
 <div class="actions">
 <button type="submit" form="cancel">${escapeHtml(m(msg("Cancel")))}</button>
 <button class="primary" type="submit">${escapeHtml(m(msg("Trust and Use")))}</button>
