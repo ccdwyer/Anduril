@@ -24,6 +24,10 @@ import {
   useState,
 } from "react";
 
+import {
+  openComputerSetup,
+  useCanSetUpComputer,
+} from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
 import { newThreadId, randomUUID } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
@@ -155,9 +159,11 @@ export function StartFactoryRequest({
   project,
   actorId,
   startRequestId,
+  onSetupClose,
   children,
 }: {
   startRequestId?: string | undefined;
+  onSetupClose?: () => void;
   children?: ReactNode;
   project: EnvironmentProject;
   actorId: string | undefined;
@@ -167,6 +173,7 @@ export function StartFactoryRequest({
   const navigate = useNavigate();
   const canCreate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const readOnly = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const canSetUp = useCanSetUpComputer(environmentId);
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const settings = useServerConfigs().get(environmentId)?.settings;
   const providers = useEnvironmentProviders().get(environmentId);
@@ -202,6 +209,29 @@ export function StartFactoryRequest({
           : gt`Checking access…`}
       </span>,
     );
+  if (!modelSelection && settings && canSetUp) {
+    const connect = (
+      <Button
+        size="compact"
+        onClick={() =>
+          openComputerSetup({
+            environmentId,
+            projectId,
+            ...(onSetupClose ? { onClose: onSetupClose } : {}),
+          })
+        }
+      >
+        {gt`Connect an AI account`}
+      </Button>
+    );
+    return render(
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere">
+        <span role="status">{gt`No AI account is ready for new requests.`}</span>
+        {connect}
+      </div>,
+      connect,
+    );
+  }
   if (!modelSelection) {
     const providerSettings = (
       <Link
