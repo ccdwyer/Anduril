@@ -11,9 +11,13 @@ const internal = [
   "T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON",
   "T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN",
   "t3code_factory_new_token",
+  "T3CODE_BITBUCKET_ACCESS_TOKEN",
+  "T3CODE_BITBUCKET_API_TOKEN",
+  "T3CODE_DEV_AUTH_TOKEN",
+  "T3CODE_OTLP_HEADERS",
 ];
 
-/** Every secret Factory setting, under the name the server reads and the ANDURIL_* name people set. */
+/** Every setting only the server may see, under the name the server reads and the ANDURIL_* name people set. */
 export const factorySecretNames: ReadonlyArray<string> = [
   ...internal,
   ...internal.map((name) => name.replace(/^t3code_/i, "ANDURIL_")),
