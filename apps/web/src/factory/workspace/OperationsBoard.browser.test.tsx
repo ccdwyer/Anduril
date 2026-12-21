@@ -1714,6 +1714,49 @@ describe("Factory operations board", () => {
       Object.assign(op, before);
     }
   });
+  it("answers the build ahead from the ticket that waits for it", async () => {
+    const op = operations.find((op) => op.workItemId === "queued")! as Record<string, unknown>;
+    const before = { ...op };
+    const question = { threadId: "builder", askedAtMs: 1 };
+    const answerByMs = new Date(2026, 11, 20, 20, 17).getTime();
+    op.queueWait = { building: "Blue sky", question: { ...question, answerByMs } };
+    const board = (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    const waits = "“Blue sky” is waiting for an answer to its builder’s question.";
+    try {
+      await using screen = await render(board);
+      const card = screen.getByTestId("board-item-queued");
+      expect(card.element().textContent).toContain(waits);
+      expect(card.element().textContent).not.toContain("Answer");
+      await userEvent.click(card);
+      const ticket = page.getByTestId("board-ticket");
+      const answer = ticket.getByRole("link", { name: "Answer" });
+      await expect.element(answer).toBeVisible();
+      expect(ticket.element().textContent).toMatch(/Answer by .*8:17.* or “Blue sky” stops\./);
+      expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
+      op.queueWait = { building: "Blue sky", question };
+      await screen.rerender(<div key="no-deadline">{board}</div>);
+      await userEvent.click(screen.getByTestId("board-item-queued"));
+      await expect.element(answer).toBeVisible();
+      expect(ticket.element().textContent).not.toContain("Answer by");
+      state.canOperate = false;
+      await screen.rerender(<div key="reader">{board}</div>);
+      await userEvent.click(screen.getByTestId("board-item-queued"));
+      await expect.element(ticket).toBeVisible();
+      expect(ticket.element().textContent).toContain(waits);
+      expect(ticket.element().textContent).not.toContain("Answer");
+    } finally {
+      state.canOperate = true;
+      for (const key of Object.keys(op)) delete op[key];
+      Object.assign(op, before);
+    }
+  });
   it("directs a failed build to changes rather than approval", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")!;
     checkout.verification = "failed";

@@ -11514,6 +11514,7 @@
   "9f5803fbf9c4c9f2": "Tente carregar a visualização do diff novamente.",
   "6303d25312581389": "Tentar o diff novamente",
   "ea9110feed1fe2c3": "Quadro do Factory",
+  "4c0cef8cc8a229d9": ["Responda até ", ["time"], " ou “", ["title"], "” será interrompido."],
   "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
   "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
   "5c8b555bec069929": "Responder",
@@ -14812,6 +14813,11 @@
   "b18e3e588eda37c4": "Aprovado",
   "f5da396e26d1216b": "Fluxo de trabalho concluído",
   "641abc6d6aaf8e16": "Alteração desfeita no projeto",
+  "fa893ecb5e400c12": [
+    "“",
+    ["title"],
+    "” está aguardando uma resposta à pergunta do builder. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
   "f290e111bf135ab8": "Adicionado ao seu projeto",
   "d60b6b409d88cae5": "Mesclado",
   "31267e9436f284dd": "Verificações falharam",

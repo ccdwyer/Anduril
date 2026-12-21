@@ -207,6 +207,7 @@ export function ChatIntake(props: ChatIntakeProps) {
   const canFixIntake = roles.includes("owner") || !!principal?.globalOperator;
   const health = useServerHealth(environmentId, projectId);
   const workers = {
+    environmentId,
     health,
     link:
       canFixIntake || roles.includes("operator") ? (

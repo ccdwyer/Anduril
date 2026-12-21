@@ -148,7 +148,10 @@ it.effect("counts only the current verified release card and removes its owner o
     const warnings: string[] = [];
     let query: Effect.Effect<readonly unknown[], SqlError> = sql`SELECT * FROM missing_queue_table`;
     const queue = new Proxy(sql, { apply: () => query });
-    const emptyBoard = snapshot(sql, projectId, []).pipe(Effect.provideService(QueueClient, queue));
+    const emptyBoard = snapshot(sql, projectId, []).pipe(
+      Effect.map(({ operations, queueUnavailable }) => ({ operations, queueUnavailable })),
+      Effect.provideService(QueueClient, queue),
+    );
     assert.deepEqual(yield* emptyBoard, { operations: [], queueUnavailable: "unreachable" });
     const withQueue = board.pipe(
       Effect.provideService(QueueClient, queue),
@@ -1389,7 +1392,47 @@ it.effect("shows the builder's open question and when its turn runs out of time"
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
     assert.isUndefined(yield* question);
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='pending'`;
+
+    // What a request behind this build is told. A feature asks through its tickets' requests.
+    yield* runFactoryFeatureMigrations();
+    const alpha = item.projectId;
+    const behind = Effect.fn(function* (projectId: ProjectId, requestId: string) {
+      const { questionOf } = yield* snapshot(sql, alpha, [item]);
+      const statements: Statement.Statement<unknown>[] = [];
+      const found = yield* questionOf(projectId, FactoryRequestId.make(requestId)).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement);
+          return Effect.succeed(statement);
+        }),
+      );
+      return { threadId: found?.threadId, statements };
+    });
+    assert.deepStrictEqual((yield* behind(alpha, "root")) as unknown, {
+      threadId: "builder",
+      statements: [],
+    });
+    assert.isUndefined((yield* behind(alpha, "someone-else")).threadId);
+    assert.isUndefined((yield* behind(ProjectId.make("beta"), "root")).threadId);
+    yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected)
+      VALUES ('feature','alpha','feature-root','[]','feature-run','base',1)`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,run_id,created_at_ms,updated_at_ms)
+      VALUES ('child','feature','alpha','one',1,0,'root','build',${"a".repeat(64)},'[]','{}','dispatched','outer',1,1)`;
+    const feature = yield* behind(alpha, "feature-root");
+    assert.strictEqual(feature.threadId, "builder");
+    assert.lengthOf(feature.statements, 1);
+    const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${feature.statements[0]!}`;
+    const steps = plan.map((row) => row.detail);
+    assert.isTrue(
+      steps.every((step) => step.startsWith("SEARCH")),
+      steps.join("\n"),
+    );
+
     yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted',settled_at_ms=2`;
     assert.isUndefined(yield* question);
+    assert.deepStrictEqual(yield* behind(alpha, "feature-root"), {
+      threadId: undefined,
+      statements: [],
+    });
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

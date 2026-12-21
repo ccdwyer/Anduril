@@ -4340,6 +4340,7 @@
   "af9f3bea09ed6d21": "Kopiera kommandon",
   "1399ce853bac3be0": "Markera kommandona ovan och kopiera dem manuellt.",
   "5c8b555bec069929": "Svara",
+  "4c0cef8cc8a229d9": ["Svara senast ", ["time"], ", annars stoppas ”", ["title"], "”."],
   "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
   "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
   "11cccede51709dd6": "Bygget stoppades innan byggarens fråga hade besvarats. Det är för sent att svara här: ett meddelande som skickas nu når inte bygget. Öppna Factory-tavlan för att starta bygget igen.",
@@ -27864,6 +27865,11 @@
     " i designverktyget och bygg sedan om ärendet. Du kan också stoppa funktionen och skicka in den igen."
   ],
   "9ade5ca8c034adcd": "Bygget misslyckades. Bygg om ärendet.",
+  "fa893ecb5e400c12": [
+    "”",
+    ["title"],
+    "” väntar på svar på byggarens fråga. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "9b5131a2cc86e7a6": [
     "”",
     ["title"],

@@ -11551,6 +11551,7 @@
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
   "ea9110feed1fe2c3": "Factory-Board",
+  "4c0cef8cc8a229d9": ["Antworte bis ", ["time"], ", sonst stoppt „", ["title"], "“."],
   "4adbe7d6f1ade387": "Der Build wartet auf die Antwort und stoppt, wenn es zu lange dauert.",
   "a0ec2d5a4a081763": ["Antworte bis ", ["time"], ", sonst stoppt dieser Build."],
   "5c8b555bec069929": "Antworten",
@@ -14860,6 +14861,11 @@
   "b18e3e588eda37c4": "Genehmigt",
   "f5da396e26d1216b": "Workflow abgeschlossen",
   "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
+  "fa893ecb5e400c12": [
+    "„",
+    ["title"],
+    "“ wartet auf eine Antwort auf die Frage des Builders. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
   "f290e111bf135ab8": "Deinem Projekt hinzugefügt",
   "d60b6b409d88cae5": "Gemergt",
   "31267e9436f284dd": "Checks fehlgeschlagen",

@@ -4409,6 +4409,7 @@
   "af9f3bea09ed6d21": "Copier les commandes",
   "1399ce853bac3be0": "Sélectionnez les commandes ci-dessus et copiez-les manuellement.",
   "5c8b555bec069929": "Répondre",
+  "4c0cef8cc8a229d9": ["Répondez avant ", ["time"], ", sinon « ", ["title"], " » s’arrêtera."],
   "4adbe7d6f1ade387": "Le build attend la réponse et s’arrête si elle tarde trop.",
   "a0ec2d5a4a081763": ["Répondez avant ", ["time"], ", sinon ce build s’arrêtera."],
   "11cccede51709dd6": "Ce build s’est arrêté avant que la question du builder ait reçu une réponse. Il est trop tard pour répondre ici : un message envoyé maintenant n’atteint pas le build. Ouvrez le tableau Factory pour relancer le build.",
@@ -28209,6 +28210,11 @@
     ", puis relancez la compilation de ce ticket. Vous pouvez aussi arrêter la fonctionnalité et la soumettre à nouveau."
   ],
   "9ade5ca8c034adcd": "Échec de la compilation. Recompilez ce ticket.",
+  "fa893ecb5e400c12": [
+    "« ",
+    ["title"],
+    " » attend une réponse à la question de son builder. Cette demande démarrera automatiquement à son tour."
+  ],
   "9b5131a2cc86e7a6": [
     "La compilation de « ",
     ["title"],

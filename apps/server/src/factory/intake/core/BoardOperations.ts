@@ -3,6 +3,7 @@ import {
   WorkflowDefId,
   FactoryIntakeError,
   FactoryFeatureProgress,
+  type FactoryBuilderQuestion,
   type FactoryRequestId,
   type FactoryRunId,
   type FactoryProjectRole,
@@ -59,6 +60,12 @@ const spendKey = Schema.encodeSync(
 const encodeIds = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
 );
+
+const asked = ({ threadId, askedAtMs, answerByMs }: OpenQuestion): FactoryBuilderQuestion => ({
+  threadId,
+  askedAtMs,
+  ...(answerByMs === null ? {} : { answerByMs }),
+});
 
 // Resolve the whole page together. Group receipts separately so multiple turns and
 // repeated references to a ticket revision cannot multiply a usage event.
@@ -125,7 +132,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     () => configuredQueue ?? sql,
   );
   const problem = () => (queue === sql ? Effect.undefined : queueWriterProblem(queue));
-  if (!scoped.length) return { operations: [], queueUnavailable: yield* problem() };
+  if (!scoped.length)
+    return {
+      operations: [],
+      queueUnavailable: yield* problem(),
+      questionOf: () => Effect.undefined,
+    };
   const ids = encodeIds(scoped.map((item) => [item.workItemId, item.projectId]));
   const storeError = () =>
     new FactoryIntakeError({
@@ -752,10 +764,11 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     }
   }
   const questions = new Map<string, OpenQuestion>();
-  const shownRequests = new Set(rows.map((row) => spendKey([row.projectId, row.requestId])));
-  for (const question of yield* readOpenQuestions(sql, startedAtMs).pipe(
+  const openQuestions = yield* readOpenQuestions(sql, startedAtMs).pipe(
     Effect.mapError(storeError),
-  )) {
+  );
+  const shownRequests = new Set(rows.map((row) => spendKey([row.projectId, row.requestId])));
+  for (const question of openQuestions) {
     const own = spendKey([question.projectId, question.requestId]);
     const parent = parents.get(own);
     // A ticket without its own card asks on its feature's.
@@ -965,13 +978,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
           if (remote && !op.buildNotice) op.buildNotice = remote;
           if (receiptPending) op.finishing = true;
           const question = questions.get(spendKey([op.projectId, op.requestId]));
-          if (question && lane === "active") {
-            op.question = {
-              threadId: question.threadId,
-              askedAtMs: question.askedAtMs,
-              ...(question.answerByMs === null ? {} : { answerByMs: question.answerByMs }),
-            };
-          }
+          if (question && lane === "active") op.question = asked(question);
           return workerPaused
             ? { ...op, workerPaused: true as const, startError: null }
             : op.budgetHold
@@ -982,5 +989,24 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     ),
     Effect.mapError(storeError),
   );
-  return { operations, queueUnavailable };
+  /** The question a request's build waits on. A feature's tickets ask under their own requests. */
+  const questionOf = Effect.fn("Intake.questionOf")(function* (
+    projectId: ProjectId,
+    requestId: FactoryRequestId | null,
+  ) {
+    const open = openQuestions.filter((question) => question.projectId === projectId);
+    if (!open.length || requestId === null) return undefined;
+    const own = open.find((question) => question.requestId === requestId);
+    if (own || !hasFeatures) return own && asked(own);
+    const tickets = new Set(
+      (yield* sql<{ request: string }>`SELECT c.request_id AS request
+        FROM factory_feature_runs f JOIN factory_feature_children c ON c.feature_id=f.feature_id
+        WHERE f.project_id=${projectId} AND f.request_id=${requestId} AND f.retired=0`.pipe(
+        Effect.mapError(storeError),
+      )).map((row) => row.request),
+    );
+    const ticket = open.find((question) => tickets.has(question.requestId));
+    return ticket && asked(ticket);
+  });
+  return { operations, queueUnavailable, questionOf };
 });

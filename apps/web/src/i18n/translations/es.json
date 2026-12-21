@@ -4388,6 +4388,7 @@
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecciona los comandos de arriba y cópialos manualmente.",
   "5c8b555bec069929": "Responder",
+  "4c0cef8cc8a229d9": ["Responde antes de las ", ["time"], " o «", ["title"], "» se detendrá."],
   "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
   "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
   "11cccede51709dd6": "Esta compilación se detuvo antes de que se respondiera la pregunta del builder. Ya es tarde para responder aquí: un mensaje enviado ahora no llega a la compilación. Abre el tablero de Factory para iniciarla de nuevo.",
@@ -28158,6 +28159,11 @@
     " y vuelve a compilar este ticket. También puedes detener la función y volver a enviarla."
   ],
   "9ade5ca8c034adcd": "Error de compilación. Vuelve a compilar este ticket.",
+  "fa893ecb5e400c12": [
+    "«",
+    ["title"],
+    "» está esperando una respuesta a la pregunta de su builder. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
   "9b5131a2cc86e7a6": [
     "Se está compilando «",
     ["title"],

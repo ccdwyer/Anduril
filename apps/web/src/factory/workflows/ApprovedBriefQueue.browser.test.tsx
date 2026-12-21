@@ -450,6 +450,12 @@ it("says what holds a waiting build instead of pointing at the intake worker", a
         ? "“Blue sky” is building in this project. This waits its turn and starts automatically."
         : text,
     );
+    const question = { threadId: "builder", askedAtMs: 1 };
+    state.operations = [{ ...pending, queueWait: { building: "Blue sky", question } }];
+    await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
+    expect(receipt.getByRole("link", { name: "Answer" }).elements()).toHaveLength(
+      health.thisServer === "running" ? 1 : 0,
+    );
     state.operations = [{ ...pending, queueWait: { running: 8, workerSlotsFull: true } }];
     await screen.rerender(<FactoryIdeationSlot {...chat} defaultOpen />);
     expect(receipt.element().textContent).toContain(

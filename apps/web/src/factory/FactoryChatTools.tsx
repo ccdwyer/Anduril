@@ -43,7 +43,7 @@ import { factoryRolesEnvironment } from "./fleet/fleetRpc";
 import { FactoryFSlot } from "./f/FactoryFSlot";
 import { FactoryIdeationSlot } from "./ideation/FactoryIdeationSlot";
 import { FactoryLiveViewingSlot } from "./liveViewing/FactoryLiveViewingSlot";
-import { BuilderQuestionStatus } from "./steering/BuilderQuestion";
+import { AnswerAhead, BuilderQuestionStatus } from "./steering/BuilderQuestion";
 import type { FactoryComposerConnection } from "./steering/FactoryComposerSlot";
 import { ChatProjectSetup, FactoryEntry } from "./workspace/FactoryEntry";
 
@@ -419,7 +419,10 @@ export function FactoryChatTools(props: Props) {
       gt`Pull request open`
     ) : progress === "queued" ? (
       ticket?.operation?.queueWait ? (
-        statusText(ticket, gt)
+        <span className="wrap-anywhere">
+          {statusText(ticket, gt)}
+          <AnswerAhead environmentId={environmentId} wait={ticket.operation.queueWait} />
+        </span>
       ) : (
         gt`Queued`
       )

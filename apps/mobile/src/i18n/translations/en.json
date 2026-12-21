@@ -11325,6 +11325,7 @@
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
   "ea9110feed1fe2c3": "Factory board",
+  "4c0cef8cc8a229d9": ["Answer by ", ["time"], " or “", ["title"], "” stops."],
   "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
   "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
   "5c8b555bec069929": "Answer",
@@ -14587,6 +14588,11 @@
   "b18e3e588eda37c4": "Approved",
   "f5da396e26d1216b": "Workflow completed",
   "641abc6d6aaf8e16": "Undone in your project",
+  "fa893ecb5e400c12": [
+    "“",
+    ["title"],
+    "” is waiting for an answer to its builder’s question. This waits its turn and starts automatically."
+  ],
   "f290e111bf135ab8": "Added to your project",
   "d60b6b409d88cae5": "Merged",
   "31267e9436f284dd": "Checks failed",

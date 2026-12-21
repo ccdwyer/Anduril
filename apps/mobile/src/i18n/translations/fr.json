@@ -11577,6 +11577,7 @@
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
   "ea9110feed1fe2c3": "Tableau Factory",
+  "4c0cef8cc8a229d9": ["Répondez avant ", ["time"], ", sinon « ", ["title"], " » s’arrêtera."],
   "4adbe7d6f1ade387": "Le build attend la réponse et s’arrête si elle tarde trop.",
   "a0ec2d5a4a081763": ["Répondez avant ", ["time"], ", sinon ce build s’arrêtera."],
   "5c8b555bec069929": "Répondre",
@@ -14873,6 +14874,11 @@
   "b18e3e588eda37c4": "Approuvée",
   "f5da396e26d1216b": "Workflow terminé",
   "641abc6d6aaf8e16": "Modification annulée dans votre projet",
+  "fa893ecb5e400c12": [
+    "« ",
+    ["title"],
+    " » attend une réponse à la question de son builder. Cette demande démarrera automatiquement à son tour."
+  ],
   "f290e111bf135ab8": "Ajouté à votre projet",
   "d60b6b409d88cae5": "Fusionnée",
   "31267e9436f284dd": "Vérifications échouées",

@@ -18,7 +18,7 @@ import {
 import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
@@ -252,6 +252,62 @@ it("coalesces matching pushes while a request loads and catches up on resubscrib
   expect(reads).toHaveBeenCalledTimes(2);
   await push(5);
   await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+});
+
+it("follows the build ahead only while a request waits behind it, one read per burst", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _timers = fakeTimers();
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const projectId = ProjectId.make("behind");
+  const requestId = FactoryRequestId.make("open");
+  let ticks: Queue.Queue<FactoryInboxChange, Cause.Done>;
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+      }),
+    ),
+  );
+  const { item, operation } = waiting("open", projectId, t0, "amy");
+  const answer = (queueWait?: { building: string }) => ({
+    workItems: [item],
+    operations: [{ ...operation, ...(queueWait ? { queueWait } : {}) }],
+  });
+  const blocked = Promise.withResolvers<void>();
+  const reads = vi.fn(() => Effect.succeed(answer()));
+  reads.mockImplementationOnce(() => Effect.succeed(answer({ building: "Blue sky" })));
+  reads.mockImplementationOnce(() =>
+    Effect.promise(() => blocked.promise).pipe(Effect.as(answer({ building: "Blue sky" }))),
+  );
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  const query = createWorkItemsQuery("behind")({
+    environmentId: ENVIRONMENT_ID,
+    input: { projectId, requestId, includeOperations: true },
+  });
+  stack.defer(registry.mount(query));
+  await vi.waitFor(() => expect(AsyncResult.isSuccess(registry.get(query))).toBe(true));
+  let serverNow = 0;
+  const pushAhead = (project = projectId) =>
+    act(() => {
+      Queue.offerUnsafe(ticks, {
+        serverNow: ++serverNow,
+        changes: [{ projectId: project, requestId: FactoryRequestId.make("ahead") }],
+      });
+    });
+  await pushAhead(ProjectId.make("elsewhere"));
+  expect(reads).toHaveBeenCalledOnce();
+  await pushAhead();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  for (let tick = 0; tick < 5; tick++) await pushAhead();
+  expect(reads).toHaveBeenCalledTimes(2);
+  blocked.resolve();
+  // The five ticks share one read, which finds that the request no longer waits.
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(registry.get(query).waiting).toBe(false));
+  await pushAhead();
+  await pushAhead();
+  expect(reads).toHaveBeenCalledTimes(3);
 });
 
 it("puts the oldest blocked request first and clears it on every client after one commit", async () => {

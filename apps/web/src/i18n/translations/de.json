@@ -4410,6 +4410,7 @@
   "af9f3bea09ed6d21": "Befehle kopieren",
   "1399ce853bac3be0": "Markiere die Befehle oben und kopiere sie von Hand.",
   "5c8b555bec069929": "Antworten",
+  "4c0cef8cc8a229d9": ["Antworte bis ", ["time"], ", sonst stoppt „", ["title"], "“."],
   "4adbe7d6f1ade387": "Der Build wartet auf die Antwort und stoppt, wenn es zu lange dauert.",
   "a0ec2d5a4a081763": ["Antworte bis ", ["time"], ", sonst stoppt dieser Build."],
   "11cccede51709dd6": "Dieser Build wurde gestoppt, bevor die Frage des Builders beantwortet war. Hier zu antworten ist zu spät: Eine Nachricht erreicht den Build jetzt nicht mehr. Öffne das Factory-Board, um den Build erneut zu starten.",
@@ -28170,6 +28171,11 @@
     " zurück und erstelle dieses Ticket erneut. Oder stoppe die Funktion und reiche sie erneut ein."
   ],
   "9ade5ca8c034adcd": "Build fehlgeschlagen. Erstelle dieses Ticket erneut.",
+  "fa893ecb5e400c12": [
+    "„",
+    ["title"],
+    "“ wartet auf eine Antwort auf die Frage des Builders. Diese Anfrage startet automatisch, sobald sie an der Reihe ist."
+  ],
   "9b5131a2cc86e7a6": [
     "„",
     ["title"],

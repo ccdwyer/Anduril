@@ -11434,6 +11434,7 @@
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
   "ea9110feed1fe2c3": "Factory-tavla",
+  "4c0cef8cc8a229d9": ["Svara senast ", ["time"], ", annars stoppas ”", ["title"], "”."],
   "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
   "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
   "5c8b555bec069929": "Svara",
@@ -14670,6 +14671,11 @@
   "b18e3e588eda37c4": "Godkänd",
   "f5da396e26d1216b": "Arbetsflödet slutfört",
   "641abc6d6aaf8e16": "Ångrat i ditt projekt",
+  "fa893ecb5e400c12": [
+    "”",
+    ["title"],
+    "” väntar på svar på byggarens fråga. Den här begäran startar automatiskt när det är dess tur."
+  ],
   "f290e111bf135ab8": "Tillagt i ditt projekt",
   "d60b6b409d88cae5": "Mergad",
   "31267e9436f284dd": "Kontroller misslyckades",

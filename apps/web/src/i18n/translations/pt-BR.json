@@ -4386,6 +4386,7 @@
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecione os comandos acima e copie-os manualmente.",
   "5c8b555bec069929": "Responder",
+  "4c0cef8cc8a229d9": ["Responda até ", ["time"], " ou “", ["title"], "” será interrompido."],
   "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
   "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
   "11cccede51709dd6": "Este build parou antes de a pergunta do builder ser respondida. É tarde demais para responder aqui: uma mensagem enviada agora não chega ao build. Abra o quadro do Factory para iniciar o build novamente.",
@@ -28138,6 +28139,11 @@
     " e refaça a compilação deste ticket. Ou interrompa o recurso e envie-o novamente."
   ],
   "9ade5ca8c034adcd": "Falha na compilação. Recompile este ticket.",
+  "fa893ecb5e400c12": [
+    "“",
+    ["title"],
+    "” está aguardando uma resposta à pergunta do builder. Esta solicitação será iniciada automaticamente quando chegar a vez dela."
+  ],
   "9b5131a2cc86e7a6": [
     "A compilação de “",
     ["title"],

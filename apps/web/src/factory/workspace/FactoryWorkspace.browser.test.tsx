@@ -1,5 +1,5 @@
 import { RemoteChatNotice } from "../FactoryChatTools";
-import { BuilderQuestionStatus } from "../steering/BuilderQuestion";
+import { AnswerAhead, BuilderQuestionStatus } from "../steering/BuilderQuestion";
 import "../../index.css";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -697,6 +697,13 @@ it("offers the answer to a builder's question only to people who may answer", as
   state.allowed = false;
   await screen.rerender(strip("pm-chat"));
   expect(screen.container.textContent).toBe("The builder has a question");
+  // The chat of a request behind that build says no more than its own status either.
+  const behind = <AnswerAhead environmentId={environmentId} wait={{ building: "Sky", question }} />;
+  await screen.rerender(behind);
+  expect(screen.container.textContent).toBe("");
+  state.allowed = true;
+  await screen.rerender(<div>{behind}</div>);
+  expect(screen.container.textContent).toMatch(/^ Answer by .*8:17.* or “Sky” stops\. Answer$/);
 });
 
 it("links a lost builder in chat to settlement for that request", async () => {

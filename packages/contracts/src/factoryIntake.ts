@@ -290,6 +290,13 @@ export const FactoryKnownBoardStates = Schema.Struct({
   ),
 });
 
+const FactoryBuilderQuestion = Schema.Struct({
+  threadId: ThreadId,
+  askedAtMs: NonNegativeInt,
+  answerByMs: Schema.optionalKey(NonNegativeInt),
+});
+export type FactoryBuilderQuestion = typeof FactoryBuilderQuestion.Type;
+
 export const FactoryWorkItemOperation = Schema.Struct({
   buildNotice,
   feature: Schema.optionalKey(FactoryFeatureProgress),
@@ -316,7 +323,11 @@ export const FactoryWorkItemOperation = Schema.Struct({
   restartsOn: Schema.optionalKey(Schema.NullOr(Schema.String)),
   queueWait: Schema.optionalKey(
     Schema.Union([
-      Schema.Struct({ building: Schema.String }),
+      Schema.Struct({
+        building: Schema.String,
+        /** That build waits for an answer. */
+        question: Schema.optionalKey(FactoryBuilderQuestion),
+      }),
       Schema.Struct({
         running: NonNegativeInt,
         workerSlotsFull: Schema.optionalKey(Schema.Literal(true)),
@@ -324,13 +335,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
     ]),
   ),
   /** The builder waits for an answer on this thread. `answerByMs` is when its turn runs out of time. */
-  question: Schema.optionalKey(
-    Schema.Struct({
-      threadId: ThreadId,
-      askedAtMs: NonNegativeInt,
-      answerByMs: Schema.optionalKey(NonNegativeInt),
-    }),
-  ),
+  question: Schema.optionalKey(FactoryBuilderQuestion),
   /** This server's worker is paused, so the build waits without spending attempts. */
   workerPaused: Schema.optionalKey(Schema.Literal(true)),
   settlementRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

@@ -4,6 +4,7 @@ import {
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -28,13 +29,23 @@ export function createFactoryWorkQueries<R, E>(
   const createWorkItemsQuery = (
     label: string,
     lifetime?: { idleTtlMs: number; staleTimeMs?: number },
-  ) =>
-    createEnvironmentRpcQueryAtomFamily(runtime, {
+  ) => {
+    // A request behind another build changes with that build, whose ticks name the other request.
+    const behindBuild = new Set<string>();
+    const keyOf = (target: { environmentId: EnvironmentId; input: unknown }) =>
+      JSON.stringify([target.environmentId, target.input]);
+    return createEnvironmentRpcQueryAtomFamily(runtime, {
       label,
       ...lifetime,
       tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
       refreshIntervalMs: 60_000,
       coalesceRefresh: true,
+      onAnswer: (target, { operations }) =>
+        Effect.sync(() => {
+          if (operations?.some((op) => op.queueWait && "building" in op.queueWait))
+            behindBuild.add(keyOf(target));
+          else behindBuild.delete(keyOf(target));
+        }),
       refreshTrigger: (target) => {
         const signal = refreshOnFactoryChange(target);
         const { projectId, requestId } = target.input;
@@ -47,7 +58,10 @@ export function createFactoryWorkQueries<R, E>(
               tick.value.changes.some(
                 (change) =>
                   change.projectId === projectId &&
-                  (!requestId || !change.requestId || requestId === change.requestId),
+                  (!requestId ||
+                    !change.requestId ||
+                    requestId === change.requestId ||
+                    behindBuild.has(keyOf(target))),
               )
             )
               get.setSelf(tick);
@@ -56,6 +70,7 @@ export function createFactoryWorkQueries<R, E>(
         });
       },
     });
+  };
   return { changes, refreshOnFactoryChange, createWorkItemsQuery };
 }
 
