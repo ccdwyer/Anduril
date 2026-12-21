@@ -107,6 +107,13 @@ export function RestartBuild({
             : gt`Starts a new run of the same approved request. This may incur charges.`}
         </p>
       )}
+      {operation.restartsOn !== undefined && (!unknown || confirming) && (
+        <p className="w-full text-xs">
+          {operation.restartsOn === null
+            ? gt`It will build on this server.`
+            : gt`It will build on ${{ computer: operation.restartsOn }}.`}
+        </p>
+      )}
       <Button
         type="button"
         size={size}

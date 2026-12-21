@@ -600,6 +600,58 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(db)),
 );
 
+it.live.each([
+  { setting: [{ ...route, workerId: "admin" }], ends: "admin" },
+  { setting: [], ends: "this server" },
+  { setting: "invalid", ends: "refused" },
+])("follows the administrator's builder setting over a saved choice ($ends)", ({ setting, ends }) =>
+  Effect.gen(function* () {
+    const { sql, request, workspacePath } = yield* fixture;
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* sql`INSERT INTO factory_builder_choices VALUES('demo','worker','Workshop',${JSON.stringify(route)})`;
+    const settings = Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({
+        env: {
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ demo: workspacePath }),
+          T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(setting),
+        },
+      }),
+    );
+    const here = {
+      ...local,
+      dispatchTurn: () =>
+        Effect.succeed({
+          threadId: "local",
+          turnId: "local",
+          text: "",
+          status: "completed" as const,
+        }),
+    };
+    const transport = yield* routeReviews(here, sql, sql).pipe(settings);
+    const queued = yield* Deferred.make<string>();
+    const dispatch = transport
+      .dispatchTurn({
+        ...request,
+        role: "builder",
+        preparationKey: {},
+        onAccepted: () => Deferred.succeed(queued, "queued").pipe(Effect.asVoid),
+      })
+      .pipe(
+        settings,
+        Effect.as("this server"),
+        Effect.orElseSucceed(() => "refused"),
+      );
+    const outcome = yield* Effect.raceFirst(dispatch, Deferred.await(queued));
+    assert.strictEqual(outcome, ends === "admin" ? "queued" : ends);
+    assert.deepEqual(
+      (yield* Jobs.queued("demo")).map((job) => job.workerId),
+      ends === "admin" ? ["admin"] : [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(db)),
+);
+
 it.live("refuses a clean checkout that advances after builder preflight", () =>
   Effect.gen(function* () {
     const { sql, request, git } = yield* fixture;

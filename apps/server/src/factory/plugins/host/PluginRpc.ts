@@ -41,6 +41,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { stopStaleBuilds } from "../../distributed/BuilderChoice.ts";
 import { cancelQueuedBuilds, queuedBuildIds } from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import {
@@ -829,6 +830,28 @@ const make = Effect.gen(function* () {
         input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN
       )
         yield* auditVerifierChange(auth.actorId, current, binding);
+      if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN && Option.isSome(sqlOpt)) {
+        const queue = Option.orElse(
+          yield* Effect.serviceOption(QueueClient),
+          () => constructedQueue,
+        );
+        yield* stopStaleBuilds(
+          sqlOpt.value,
+          Option.getOrElse(queue, () => sqlOpt.value),
+          input.projectId,
+        ).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not stop builds waiting for the old model", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new FactoryPluginError({
+                reason: "store",
+                message: "Could not stop builds waiting for the old model. Try again.",
+              }),
+          ),
+        );
+      }
       if (isNotification && Option.isSome(sqlOpt))
         yield* recordPolicy(sqlOpt.value, binding, auth.actorId).pipe(
           Effect.catchTags({

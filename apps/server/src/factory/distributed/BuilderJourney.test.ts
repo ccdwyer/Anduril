@@ -104,6 +104,8 @@ test "$(cat "$CODEX_HOME/marker")" = disposable
 if [ "$*" = "login status" ]; then exit 0; fi
 test "$(cat marker)" = pinned
 grep -Fq "${prompt}"
+echo launched >>"$CODEX_HOME/launches"
+while [ -e "$CODEX_HOME/hold" ]; do sleep 0.1; done
 case " $* " in *" --sandbox workspace-write "*) ;; *) exit 2 ;; esac
 printf 'updated' >marker
 printf '%s' "${newFile}" >added.txt
@@ -175,7 +177,12 @@ async function fixture(root: string) {
     capability: "node.build",
     syncFromCoordinator: true,
   };
-  return { env, manifest, route, revision, repoPath, worktreeRoot, git };
+  const launches = async () =>
+    (await NodeFSP.readFile(NodePath.join(codexHome, "launches"), "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean).length;
+  const hold = NodePath.join(codexHome, "hold");
+  return { env, manifest, route, revision, repoPath, worktreeRoot, git, launches, hold };
 }
 
 const node: WorkflowStepNode = {
@@ -285,10 +292,15 @@ function coordinator(
   return Dispatch.layer.pipe(Layer.provideMerge(deps));
 }
 
-async function journey(postgres?: SqlClient.SqlClient, selected = false) {
+async function journey(
+  postgres?: SqlClient.SqlClient,
+  selected = false,
+  offline?: "before pickup" | "after pickup",
+) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-journey-"));
   try {
-    const { env, manifest, route, revision, repoPath, worktreeRoot, git } = await fixture(root);
+    const { env, manifest, route, revision, repoPath, worktreeRoot, git, launches, hold } =
+      await fixture(root);
     const filename = NodePath.join(root, "coordinator.db");
     const store = makeFakeWorkflowDefinitionStore();
     const published = store.seedPublished(definition);
@@ -454,7 +466,7 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
       ).toHaveLength(1);
       const leases = yield* LeasePort;
       expect(yield* leases.listLeases({ projectId, requestId, activeOnly: true })).toEqual([]);
-      if (selected) yield* chooseBuilder(sql, projectId, null, []);
+      if (selected && !offline) yield* chooseBuilder(sql, projectId, null, []);
       return enrolled.enrollmentToken;
     }).pipe(
       Effect.provide(coordinator(filename, postgres, route, undefined, selected)),
@@ -485,7 +497,8 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
       );
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (address._tag !== "InetAddressV4") throw new Error("Expected loopback listener");
-      yield* Effect.promise(() =>
+      expect(yield* Effect.promise(launches)).toBe(0);
+      const poll = () =>
         exec(process.execPath, [worker, "--once"], {
           cwd: root,
           timeout: 10000,
@@ -497,8 +510,39 @@ async function journey(postgres?: SqlClient.SqlClient, selected = false) {
             FACTORY_WORKER_MANIFEST: manifest,
             OPENAI_API_KEY: "disposable-canary",
           },
-        }),
-      );
+        });
+      if (offline) {
+        const lost = offline === "after pickup";
+        if (lost) {
+          yield* Effect.promise(() => NodeFSP.writeFile(hold, ""));
+          const late = poll().then(
+            () => "exited",
+            () => "failed",
+          );
+          yield* Effect.promise(() => vi.waitUntil(async () => (await launches()) === 1, 9000));
+          yield* queue`UPDATE factory_distributed_jobs SET lease_until_ms=1`;
+          yield* Effect.promise(() => NodeFSP.rm(hold));
+          yield* Effect.promise(() => late);
+        } else yield* queue`UPDATE factory_distributed_jobs SET deadline_ms=1`;
+        // The computer comes back: it neither repeats lost work nor starts expired work.
+        yield* Effect.promise(poll);
+        expect(yield* Jobs.list(projectId).pipe(inQueue)).toMatchObject([
+          { state: lost ? "indeterminate" : "cancelled", receipt: null },
+        ]);
+        expect(yield* Effect.promise(launches)).toBe(lost ? 1 : 0);
+        const dispatcher = yield* Dispatch.ProviderMeteredDispatcher;
+        yield* dispatcher.reconcileDispatches();
+        const ledger = yield* Ledger.ExecutionLedgerStore;
+        // An unknown charge keeps its reservation; expired work releases it at no cost.
+        expect(yield* ledger.listRecoverableDispatches()).toHaveLength(lost ? 1 : 0);
+        const budget = yield* BudgetEnforcementPort;
+        expect(
+          (yield* budget.getBudgetUsage({ projectId, requestId })).projectBudget,
+        ).toMatchObject({ spentTurns: 0, spentCostUsd: 0 });
+        return;
+      }
+      yield* Effect.promise(poll);
+      expect(yield* Effect.promise(launches)).toBe(1);
       const jobs = yield* Jobs.list(projectId).pipe(inQueue);
       expect(jobs).toMatchObject([
         { state: "passed", workerId, receipt: { outputSha256: hash(text) } },
@@ -773,6 +817,11 @@ it.skipIf(platform === "win32")(
 it.skipIf(platform === "win32")(
   "chooses a signed-in builder after startup and keeps its dispatched turn across restart",
   () => journey(undefined, true),
+);
+
+it.skipIf(platform === "win32").each(["before pickup", "after pickup"] as const)(
+  "never repeats or charges a chosen builder's turn when it goes offline %s",
+  (offline) => journey(undefined, true, offline),
 );
 
 it.skipIf(platform === "win32" || !url).each([false, true])(

@@ -306,6 +306,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
       reason: Schema.Literals(["away", "setup", "model", "removed"]),
     }),
   ),
+  /** The computer a restart would build on, null for this server. Set only with `restartable`. */
+  restartsOn: Schema.optionalKey(Schema.NullOr(Schema.String)),
   queueWait: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({ building: Schema.String }),

@@ -10,7 +10,7 @@ import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
 import { ReviewRoute } from "./AgentRoutes.ts";
-import { hasChoices } from "./BuilderChoice.ts";
+import { hasChoices, mayTakeBuild } from "./BuilderChoice.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
 import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
@@ -250,9 +250,21 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
                 yield* Clock.currentTimeMillis,
               );
           }
+          // The builder can change after a build is queued. Decide again here, so the last change wins.
+          const builds = new Set<string>();
+          for (const { projectId, actionId } of input.body.actions)
+            if (
+              actionId === "build.codex" &&
+              projects.length === 1 &&
+              allowed.has(projectId) &&
+              !switchedOff.has(projectId) &&
+              (yield* mayTakeBuild(sql, queue, projectId, workerId))
+            )
+              builds.add(projectId);
           const actions = input.body.actions
             .filter(
               (action) =>
+                (action.actionId !== "build.codex" || builds.has(action.projectId)) &&
                 allowed.has(action.projectId) &&
                 !switchedOff.has(action.projectId) &&
                 ((action.actionId !== "review.codex" && action.actionId !== "build.codex") ||

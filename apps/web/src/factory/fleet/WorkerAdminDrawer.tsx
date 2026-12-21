@@ -1614,7 +1614,7 @@ function BuilderPicker({
         </p>
       ) : (
         <>
-          <p className="text-muted-foreground">{gt`Queued builds use your choice when they start. Work already sent stays where it is.`}</p>
+          <p className="text-muted-foreground">{gt`Changing this stops builds that no computer has picked up yet, at no charge. A build that has already been picked up stays where it is.`}</p>
           {waiting && (
             <p role="status" className="text-warning-foreground">
               {!current

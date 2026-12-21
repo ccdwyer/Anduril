@@ -19,7 +19,8 @@ import * as Jobs from "./JobStore.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec, ReviewInput, type JobView } from "./Protocol.ts";
 
-import type { ReviewRoute } from "./AgentRoutes.ts";
+import { BUILDER_CHANGED } from "./BuilderChoice.ts";
+import { ReviewRoute } from "./AgentRoutes.ts";
 export type { ReviewRoute } from "./AgentRoutes.ts";
 
 type Transport = AgentTurnTransportPort["Service"];
@@ -43,6 +44,7 @@ const validPrompt = Schema.is(ReviewInput.fields.prompt);
 const validTimeout = Schema.is(JobSpec.fields.timeoutMs);
 const validJob = Schema.is(JobSpec);
 const validInput = Schema.is(ReviewInput);
+const sameRoute = Schema.toEquivalence(Schema.NullOr(ReviewRoute));
 const validRevision = Schema.is(JobSpec.fields.revision);
 const revisionOf = (cwd: string) =>
   Effect.tryPromise({
@@ -92,6 +94,14 @@ const notStarted = (stateSql: SqlClient.SqlClient, view: JobView, workerId: stri
     Effect.orElseSucceed(() => undefined),
   );
 
+// Set when a change to the builder or model cancelled the job before any worker took it.
+const stoppedReason = (stateSql: SqlClient.SqlClient, view: JobView) =>
+  stateSql<{ readonly error_message: string | null }>`
+    SELECT error_message FROM factory_dispatch_outbox WHERE dispatch_id=${view.job.stepId}`.pipe(
+    Effect.map(([dispatch]) => dispatch?.error_message ?? undefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 // A running turn whose worker was removed: its usage is unknown, so the owner settles it.
 const removedWorker = (stateSql: SqlClient.SqlClient, view: JobView, workerId: string) =>
   stateSql<{ readonly host_name: string; readonly status: string }>`
@@ -116,9 +126,13 @@ const observed = Effect.fn("ReviewTransport.observed")(function* (
       status: "interrupted",
       text: "",
       errorMessage:
+        (pinned && view.job.actionId === "build.codex"
+          ? yield* stoppedReason(pinned.stateSql, view)
+          : undefined) ??
         (pinned?.workerId
           ? yield* notStarted(pinned.stateSql, view, pinned.workerId)
-          : undefined) ?? "Remote turn cancelled before pickup.",
+          : undefined) ??
+        "Remote turn cancelled before pickup.",
       usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cancelledBeforePickup: true },
     };
   }
@@ -190,7 +204,7 @@ export function makeReviewTransport(
   );
   // A failed reservation drops the opaque key and its pack. Never reuse a pack
   // across independent calls, even for the same run or dispatch ID.
-  // Freeze even a local decision across budget reservation and launch.
+  // Remember even a local decision, so a change before launch is noticed.
   const destinations = new WeakMap<object, ReviewRoute | null>();
   const prepared = new WeakMap<object, { revision: string; snapshot: Uint8Array | undefined }>();
   // Validate before budget reservation and recheck the checkout at dispatch.
@@ -266,7 +280,17 @@ export function makeReviewTransport(
     const snapshot = route.syncFromCoordinator
       ? (prior?.snapshot ?? (yield* packRevision(request.workspacePath, revision)))
       : undefined;
-    return { job, input, snapshot };
+    return { job, input, snapshot, route };
+  });
+  // Someone can change the builder after preflight. The choice that stands now decides, not the
+  // one this turn was prepared for, and a turn prepared for another place is refused.
+  const verifyBuilder = Effect.fn("ReviewTransport.verifyBuilder")(function* (
+    request: AgentTurnDispatchRequest,
+    destination: ReviewRoute | null,
+  ) {
+    if (request.role !== "builder" || !resolveBuilder) return;
+    if (!sameRoute(destination, yield* resolveBuilder(request.projectId)))
+      return yield* invalid(`${BUILDER_CHANGED} Nothing was charged.`);
   });
   return {
     hasRemoteReviewer: (projectId) => routes.some((route) => route.projectId === projectId),
@@ -339,7 +363,10 @@ export function makeReviewTransport(
     }),
     dispatchTurn: Effect.fn("ReviewTransport.dispatchTurn")(function* (request) {
       const remote = yield* prepare(request);
-      if (!remote) return yield* local.dispatchTurn(request);
+      if (!remote) {
+        yield* verifyBuilder(request, null);
+        return yield* local.dispatchTurn(request);
+      }
       const { job, input } = remote;
       const { jobId } = job;
       if (request.verifyLaunch) yield* request.verifyLaunch;
@@ -350,7 +377,13 @@ export function makeReviewTransport(
       );
       let view =
         replayed ??
-        (yield* Jobs.enqueueReview(job, input, remote.snapshot, request.verifyLaunch).pipe(
+        (yield* Jobs.enqueueReview(job, input, remote.snapshot, request.verifyLaunch, (queue) =>
+          stateSql
+            ? stateSql
+                .withTransaction(Effect.andThen(verifyBuilder(request, remote.route), queue))
+                .pipe(Effect.catchTags({ SqlError: () => Effect.fail(unavailable()) }))
+            : queue,
+        ).pipe(
           db,
           Effect.mapError((error) =>
             error._tag === "AgentTurnTransportError" ? error : unavailable(),
