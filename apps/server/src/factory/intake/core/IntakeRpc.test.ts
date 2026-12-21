@@ -1907,6 +1907,17 @@ describe("C2-3 IntakeRpc", () => {
               board.operations?.map((op) => [op.workItemId, op.restartable ?? null]),
             ),
           );
+      const destinations = (session: C2RpcSession) =>
+        rpc
+          .listWorkItems({ projectId: PROJECT_ALPHA, includeOperations: true }, session)
+          .pipe(Effect.map((board) => board.operations?.map((op) => op.restartsOn)));
+      // Only someone who can restart it learns which computer would get the project's files.
+      assert.sameMembers((yield* destinations(owner))!, [null, undefined]);
+      assert.sameMembers((yield* destinations(sessions.pm!.session))!, [undefined, undefined]);
+      yield* runFleetMigrations();
+      yield* sql`INSERT INTO factory_builder_choices VALUES(${PROJECT_ALPHA},'chosen','Workshop','{}')`;
+      assert.sameMembers((yield* destinations(owner))!, ["Workshop", undefined]);
+      yield* sql`DELETE FROM factory_builder_choices`;
       assert.sameDeepMembers((yield* offered(owner))!, [
         ["wi-start", "start"],
         ["wi-queued", null],

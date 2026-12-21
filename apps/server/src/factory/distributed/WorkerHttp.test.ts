@@ -21,7 +21,9 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as TestClock from "effect/testing/TestClock";
 import { builderOptions, chooseBuilder, waitingBuilders, savedBuilder } from "./BuilderChoice.ts";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -590,6 +592,7 @@ it.effect(
       yield* JobStore.enqueueReview(
         { ...job, jobId: "long", stepId: "long", actionId: action.actionId, timeoutMs: 180000 },
         { model, prompt: "Build", workerId },
+        new Uint8Array([1]),
       );
       const response = yield* offer;
       const { leaseToken } = yield* decodeClaim(
@@ -636,6 +639,189 @@ it.effect(
         }),
       ),
     ),
+);
+
+const builderEnv = (extra: Record<string, string> = {}) =>
+  Effect.provideService(
+    ConfigProvider.ConfigProvider,
+    ConfigProvider.fromEnv({
+      env: {
+        T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+        T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: "/repo" }),
+        T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+        T3CODE_FACTORY_DEFAULT_MODEL: "demo",
+        ...extra,
+      },
+    }),
+  );
+// A build queued for the chosen computer, which has not asked for work since.
+const waitingBuild = Effect.gen(function* () {
+  const { registry, token } = yield* init;
+  yield* runFactoryExecutionMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  const poll = (as = token, id = workerId, contentSha256 = pin.contentSha256) =>
+    call(
+      as,
+      "pull",
+      { actions: [{ ...pin, contentSha256, actionId: "build.codex", model: "demo" }] },
+      id,
+      { "x-factory-builder": "snapshot" },
+    );
+  const choose = (id: WorkerId | null) =>
+    registry
+      .listWorkers({ projectId })
+      .pipe(Effect.flatMap((workers) => chooseBuilder(sql, projectId, id, workers)));
+  yield* poll();
+  yield* choose(workerId);
+  yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+    provider_family,model,status,created_at_ms,updated_at_ms)
+    VALUES('waiting','corr','build','build','attempt','codex','demo','dispatched',1,1)`;
+  yield* JobStore.enqueueReview(
+    { ...job, jobId: "waiting", stepId: "waiting", actionId: "build.codex" },
+    { model: "demo", prompt: "PRIVATE PROMPT", workerId },
+    new Uint8Array([1]),
+  );
+  const outcome = Effect.gen(function* () {
+    const [turn] = yield* sql<{ reason: string | null }>`
+      SELECT error_message AS reason FROM factory_dispatch_outbox WHERE dispatch_id='waiting'`;
+    return { state: (yield* JobStore.status("waiting"))?.state, reason: turn?.reason ?? null };
+  });
+  return { registry, token, sql, poll, choose, outcome };
+});
+const builderChanged = {
+  state: "cancelled" as const,
+  reason: "The build computer changed before this build started. Nothing was charged.",
+};
+const stillWaiting = { state: "queued" as const, reason: null };
+
+it.effect("gives the old computer nothing once a waiting build's destination changes", () =>
+  Effect.gen(function* () {
+    const { registry, sql, poll, choose, outcome } = yield* waitingBuild;
+    const other = WorkerId.make("second");
+    const second = yield* registry.enroll({ ...enrollment, workerId: other, hostName: "second" });
+    assert.strictEqual((yield* poll(second.enrollmentToken, other)).status, 204);
+    // Rolls the change back, so each one starts from the same waiting build.
+    const attempt = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+      sql
+        .withTransaction(change.pipe(Effect.andThen(outcome), Effect.flatMap(Effect.fail)))
+        .pipe(Effect.flip);
+    // The same choice again is not a change.
+    assert.deepStrictEqual(yield* attempt(choose(workerId)), stillWaiting);
+    assert.deepStrictEqual(yield* attempt(choose(null)), builderChanged);
+    assert.deepStrictEqual(yield* attempt(choose(other)), builderChanged);
+    // An updated Codex waits for the owner to confirm it, and the build for the old version ends then.
+    const updated = "e".repeat(64);
+    assert.strictEqual((yield* poll(undefined, undefined, updated)).status, 204);
+    assert.deepStrictEqual(yield* outcome, stillWaiting);
+    yield* choose(workerId);
+    assert.deepStrictEqual(yield* outcome, builderChanged);
+    assert.strictEqual((yield* poll()).status, 204);
+    assert.deepStrictEqual(
+      yield* sql`SELECT input_json FROM factory_distributed_reviews WHERE job_id='waiting'`,
+      [{ input_json: null }],
+    );
+  }).pipe(Effect.provide(services), builderEnv()),
+);
+
+it.effect.each([
+  {
+    name: "the project's model changed",
+    env: { T3CODE_FACTORY_DEFAULT_MODEL: "newer" },
+    ends: {
+      state: "cancelled" as const,
+      reason: "The project's default model changed before this build started. Nothing was charged.",
+    },
+  },
+  {
+    name: "an administrator fixed builds to this server",
+    env: { T3CODE_FACTORY_REMOTE_BUILDERS: "[]" },
+    ends: builderChanged,
+  },
+  {
+    name: "the administrator setting cannot be read",
+    env: { T3CODE_FACTORY_REMOTE_BUILDERS: "broken" },
+    ends: stillWaiting,
+  },
+  {
+    name: "the repository is no longer trusted",
+    env: { T3CODE_FACTORY_PROJECT_REPOS_JSON: "{}" },
+    ends: stillWaiting,
+  },
+])("rechecks a waiting build when the computer asks for it: $name", ({ env, ends }) =>
+  Effect.gen(function* () {
+    const { poll, outcome } = yield* waitingBuild.pipe(builderEnv());
+    assert.strictEqual((yield* poll().pipe(builderEnv(env))).status, 204);
+    assert.deepStrictEqual(yield* outcome, ends);
+    // Settings that only blocked the pickup release the same build once they are repaired.
+    const status = (yield* poll().pipe(builderEnv())).status;
+    assert.strictEqual(status, ends === stillWaiting ? 200 : 204);
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect("holds a waiting build while its computer is paused and refuses a removed one", () =>
+  Effect.gen(function* () {
+    const { registry, poll, outcome } = yield* waitingBuild;
+    yield* registry.drain(workerId, "pause");
+    assert.strictEqual((yield* poll()).status, 204);
+    assert.deepStrictEqual(yield* outcome, stillWaiting);
+    yield* registry.revoke(workerId, "removed");
+    assert.strictEqual((yield* poll()).status, 401);
+    assert.notStrictEqual((yield* outcome).state, "running");
+  }).pipe(Effect.provide(services), builderEnv()),
+);
+
+it.effect("lets a builder change that is being saved win over a pull that arrives meanwhile", () =>
+  Effect.gen(function* () {
+    const { sql, poll, choose, outcome } = yield* waitingBuild;
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const change = yield* sql
+      .withTransaction(
+        choose(null).pipe(
+          Effect.andThen(Deferred.succeed(held, undefined)),
+          Effect.andThen(Deferred.await(release)),
+        ),
+      )
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(held);
+    const pull = yield* poll().pipe(Effect.forkChild({ startImmediately: true }));
+    for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
+    assert.isUndefined(pull.pollUnsafe());
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(change);
+    assert.strictEqual((yield* Fiber.join(pull)).status, 204);
+    assert.deepStrictEqual(yield* outcome, builderChanged);
+  }).pipe(Effect.provide(services), builderEnv()),
+);
+
+it.effect("keeps a build running when its pickup commits before the builder change", () =>
+  Effect.gen(function* () {
+    const { token, poll, choose, outcome } = yield* waitingBuild;
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const claim = JobStore.claim;
+    const spy = vi.spyOn(JobStore, "claim").mockImplementationOnce((offer) =>
+      claim(offer).pipe(
+        Effect.tap(() => Deferred.succeed(held, undefined)),
+        Effect.tap(() => Deferred.await(release)),
+      ),
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+    const pull = yield* poll().pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(held);
+    const change = yield* choose(null).pipe(Effect.forkChild({ startImmediately: true }));
+    for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
+    assert.isUndefined(change.pollUnsafe());
+    yield* Deferred.succeed(release, undefined);
+    const response = yield* Fiber.join(pull);
+    yield* Fiber.join(change);
+    assert.strictEqual(response.status, 200);
+    const { leaseToken } = yield* decodeClaim(
+      yield* Effect.promise(() => HttpServerResponse.toWeb(response).json()),
+    );
+    assert.deepStrictEqual(yield* outcome, { state: "running", reason: null });
+    assert.strictEqual((yield* call(token, "renew", { jobId: "waiting", leaseToken })).status, 200);
+  }).pipe(Effect.scoped, Effect.provide(services), builderEnv()),
 );
 
 it.effect("withholds review prompts from a worker with multiple project grants", () =>

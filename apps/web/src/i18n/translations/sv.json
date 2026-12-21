@@ -3847,6 +3847,8 @@
   "26f6b01fee433051": "Inte en bugg (ägarens val)",
   "66385a1e874f5b05": "Det här bygget är inte längre misslyckat, så det startades inte igen. Någon kan redan ha startat det.",
   "94cfa3d70deafd25": "Ett nytt bygge som kostar pengar krävs.",
+  "93f306ab6a6fedd1": "Bygget körs på den här servern.",
+  "4b4e919dfada8c70": ["Bygget körs på ", ["computer"], "."],
   "cc47dd4b045185bd": "Jag har kontrollerat. Starta en ny körning",
   "15326f65f05bfd49": "Granska omstart",
   "4f8fcf64d19b88df": "Försök igen utan ändringar (betald körning)",
@@ -23194,7 +23196,7 @@
   "3344e3f27ad04784": "Bekräfta kodförrådet på tavlan. Välj sedan en Codex-modell med standardnivå för ansträngning under Tavla → Projektinställningar → Standardmodell.",
   "64ac3bd203d46f97": "Var ska byggen köras?",
   "696fd68faa5169e0": "Serveradministratören har bestämt var byggen körs.",
-  "319b44a1178df402": "Köade byggen använder ditt val vid start. Redan skickat arbete flyttas inte.",
+  "aeb1b0ab160ae519": "En ändring stoppar byggen som ingen dator har hämtat än. Inget debiteras och en projektägare kan starta dem igen. Byggen som redan har hämtats stannar där de är.",
   "a33c74ab851a7dcd": [["computer"], " togs bort. Välj en dator för att återuppta byggen."],
   "35f38d87f5d3f5c6": [
     "Inställningarna på ",

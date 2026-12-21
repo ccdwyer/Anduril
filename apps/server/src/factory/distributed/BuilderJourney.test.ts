@@ -92,6 +92,7 @@ const workflowId = WorkflowDefId.make("builder-flow");
 const input = { pmActorId: actorId, acceptedCriteria: ["Update the marker and add a file."] };
 const correlationId = "build-correlation";
 const newFile = "Private candidate payload";
+const changed = "The build computer changed before this build started. Nothing was charged.";
 const stopped = new Error("Fixture stopped after durable acceptance");
 const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 
@@ -295,7 +296,7 @@ function coordinator(
 async function journey(
   postgres?: SqlClient.SqlClient,
   selected = false,
-  offline?: "before pickup" | "after pickup",
+  ending?: "offline before pickup" | "offline after pickup" | "switched" | "fixed by setting",
 ) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "builder-journey-"));
   try {
@@ -306,6 +307,19 @@ async function journey(
     const published = store.seedPublished(definition);
     const roles = makeFakeProjectRoleStore().service;
     const runtime = () => interpreterLayer(worktreeRoot, store);
+    const settings = (builders?: readonly unknown[]) =>
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({
+          env: {
+            T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+            T3CODE_FACTORY_DEFAULT_MODEL: model,
+            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: repoPath }),
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+            ...(builders ? { T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(builders) } : {}),
+          },
+        }),
+      );
     const token = await Effect.gen(function* () {
       yield* runInterpreterMigrations();
       yield* runWorkflowCompositionMigrations();
@@ -470,26 +484,19 @@ async function journey(
       ).toHaveLength(1);
       const leases = yield* LeasePort;
       expect(yield* leases.listLeases({ projectId, requestId, activeOnly: true })).toEqual([]);
-      if (selected && !offline) yield* chooseBuilder(sql, projectId, null, []);
+      if (ending === "switched") {
+        yield* chooseBuilder(sql, projectId, null, [], queue);
+        expect(yield* Jobs.list(projectId).pipe(inQueue)).toMatchObject([{ state: "cancelled" }]);
+      }
       return enrolled.enrollmentToken;
     }).pipe(
       Effect.provide(coordinator(filename, postgres, route, undefined, selected)),
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv({
-          env: {
-            T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
-            T3CODE_FACTORY_DEFAULT_MODEL: model,
-            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: repoPath }),
-            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
-          },
-        }),
-      ),
+      settings(),
       Effect.scoped,
       Effect.runPromise,
     );
 
-    // Replay must route through the durable receipt even if the operator removed this route.
+    // Pickup needs the route the build was queued for. Reading its result back must not.
     await Effect.gen(function* () {
       const queue = yield* queueClient;
       const inQueue = Effect.provideService(SqlClient.SqlClient, queue);
@@ -515,8 +522,43 @@ async function journey(
             OPENAI_API_KEY: "disposable-canary",
           },
         });
-      if (offline) {
-        const lost = offline === "after pickup";
+      if (ending === "switched" || ending === "fixed by setting") {
+        yield* Effect.promise(poll);
+        expect(yield* Effect.promise(launches)).toBe(0);
+        expect(yield* Jobs.list(projectId).pipe(inQueue)).toMatchObject([
+          { state: "cancelled", workerId: null },
+        ]);
+        expect(
+          yield* queue`SELECT pack,input_json FROM factory_distributed_snapshots JOIN factory_distributed_reviews USING (job_id)`,
+        ).toEqual([{ pack: null, input_json: null }]);
+        const dispatcher = yield* Dispatch.ProviderMeteredDispatcher;
+        const ledger = yield* Ledger.ExecutionLedgerStore;
+        const sql = yield* SqlClient.SqlClient;
+        const turn = sql`SELECT status,cost_usd,debit_pending,settled_at_ms,error_message FROM factory_dispatch_outbox`;
+        yield* dispatcher.reconcileDispatches();
+        const settled = yield* turn;
+        expect(settled).toMatchObject([
+          { status: "interrupted", cost_usd: 0, debit_pending: 0, error_message: changed },
+        ]);
+        // The reservation is released once: a second pass finds nothing left to settle or debit.
+        yield* dispatcher.reconcileDispatches();
+        expect(yield* turn).toEqual(settled);
+        expect(yield* ledger.listRecoverableDispatches()).toEqual([]);
+        const budget = yield* BudgetEnforcementPort;
+        expect(
+          (yield* budget.getBudgetUsage({ projectId, requestId })).projectBudget,
+        ).toMatchObject({ spentTurns: 0, spentCostUsd: 0 });
+        // It stops for the owner. Resuming reads the receipt and never starts another paid build.
+        const interpreter = WorkflowInterpreterPort.pipe(Effect.provide(runtime()));
+        const run = yield* (yield* interpreter).resumeRun(runId);
+        expect(run).toMatchObject({ status: "failed" });
+        expect(run.failureReason).toContain(changed);
+        expect(yield* Jobs.list(projectId).pipe(inQueue)).toHaveLength(1);
+        expect(yield* Effect.promise(launches)).toBe(0);
+        return;
+      }
+      if (ending) {
+        const lost = ending === "offline after pickup";
         if (lost) {
           yield* Effect.promise(() => NodeFSP.writeFile(hold, ""));
           const late = poll().then(
@@ -647,7 +689,12 @@ async function journey(
       expect(yield* sessions.cleanupSession({ repoPath, worktreeRoot, workspacePath })).toEqual({
         removed: true,
       });
-    }).pipe(Effect.provide(coordinator(filename, postgres)), Effect.scoped, Effect.runPromise);
+    }).pipe(
+      Effect.provide(coordinator(filename, postgres)),
+      settings(ending === "fixed by setting" ? [] : selected ? undefined : [route]),
+      Effect.scoped,
+      Effect.runPromise,
+    );
   } finally {
     await NodeFSP.rm(root, { recursive: true, force: true });
   }
@@ -823,14 +870,16 @@ it.skipIf(platform === "win32")(
   () => journey(undefined, true),
 );
 
-it.skipIf(platform === "win32").each(["before pickup", "after pickup"] as const)(
-  "never repeats or charges a chosen builder's turn when it goes offline %s",
-  (offline) => journey(undefined, true, offline),
+it
+  .skipIf(platform === "win32")
+  .each(["offline before pickup", "offline after pickup", "switched", "fixed by setting"] as const)(
+  "never repeats or charges a turn the chosen builder did not finish (%s)",
+  (ending) => journey(undefined, true, ending),
 );
 
-it.skipIf(platform === "win32" || !url).each([false, true])(
+it.skipIf(platform === "win32" || !url).each([[false], [true], [true, "switched"]] as const)(
   "recovers a PostgreSQL builder job with a separate SQLite ledger and exactly one debit (saved choice %s)",
-  async (selected) => {
+  async (selected, ending?: "switched") => {
     if (!url) return;
     const schema = "factory_builder_" + NodeCrypto.randomBytes(16).toString("hex");
     const layer = PgClient.layer({
@@ -842,7 +891,7 @@ it.skipIf(platform === "win32" || !url).each([false, true])(
       yield* Effect.acquireRelease(postgres`CREATE SCHEMA ${postgres(schema)}`, () =>
         postgres`DROP SCHEMA ${postgres(schema)} CASCADE`.pipe(Effect.orDie),
       );
-      yield* Effect.promise(() => journey(postgres, selected));
+      yield* Effect.promise(() => journey(postgres, selected, ending));
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
   },
 );
