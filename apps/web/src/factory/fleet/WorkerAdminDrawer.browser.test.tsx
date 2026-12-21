@@ -740,6 +740,12 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     expect(command).toMatch(/^curl .* --builder demo-model$/);
     expect(command).not.toContain("\n");
     expect(screen.getByTestId("worker-setup-command").query()).toBeNull();
+    // The next step stays with the builder choice, above the unrelated check settings.
+    const banner = screen.getByTestId("enroll-token-banner");
+    expect(banner.element().textContent).toContain("Paste the command in a terminal");
+    expect(screen.getByTestId("worker-admin-enroll-form").element().textContent).not.toContain(
+      "Paste the command in a terminal",
+    );
     const receipt = await onEnrollWorker.mock.results[0]!.value;
     const unused = {
       ...receipt.worker,
@@ -766,9 +772,13 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         }}
       />,
     );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replace unused command with builder setup" }),
-    );
+    const replace = screen.getByRole("button", {
+      name: "Replace unused command with builder setup",
+    });
+    await expect.element(banner).toBeVisible();
+    expect(replace.query()).toBeNull();
+    await userEvent.click(screen.getByTestId("enroll-token-dismiss-button"));
+    await userEvent.click(replace);
     expect(reissue).toHaveBeenCalledWith(expect.objectContaining({ workerId: unused.workerId }));
     expect(write.mock.calls[1]?.[0]).toMatch(/^curl .* --builder demo-model$/);
     expect(write.mock.calls[1]?.[0]).not.toBe(command);
