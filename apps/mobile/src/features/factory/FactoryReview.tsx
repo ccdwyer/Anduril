@@ -1,4 +1,3 @@
-import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -24,7 +23,6 @@ import {
   comparisonMessage,
   deliveryStop,
   checkReportedProof,
-  isResultOfBuild,
   requestCost,
   type Row,
 } from "@t3tools/shared/factoryInbox";
@@ -39,6 +37,7 @@ import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   answered,
+  checkResultText,
   displayableProof,
   proofStatus,
   reviewHeader,
@@ -271,12 +270,6 @@ function Decision({
       onConfirm: () => void submit(action),
     });
   };
-  const statuses = {
-    pass: gt`Passed`,
-    fail: gt`Failed`,
-    blocked: gt`Blocked`,
-    exception: gt`Exception`,
-  };
   const update = reviewUpdate(review);
   const judgment = candidate.projectJudgment;
   const look = !!judgment && isPersonLook(judgment);
@@ -312,21 +305,18 @@ function Decision({
           <View key={c.criterionId} className="gap-2 rounded-2xl bg-grouped-card p-4">
             <Text className="font-t3-bold">{c.title}</Text>
             <Text>{c.expectationText}</Text>
-            {comparison && comparison.result.state !== "not_already_true" && (
+            {comparison && comparison.state !== "not_already_true" && (
               <Text className="font-t3-medium text-warning-foreground">
                 {comparisonMessage(comparison, gt)}
               </Text>
             )}
             <Text className="font-t3-medium">
-              {needsUpdate(verdict)
-                ? gt`Update required`
-                : verdict
-                  ? !isResultOfBuild(verdict, candidate.manifest)
-                    ? gt`Earlier result`
-                    : verdict.verdict === "pass" && parsePersonLook(c.expectationText) !== null
-                      ? lookStatus
-                      : statuses[verdict.verdict]
-                  : gt`Status unavailable`}
+              {checkResultText(
+                verdict,
+                candidate.manifest,
+                gt,
+                parsePersonLook(c.expectationText) === null ? undefined : lookStatus,
+              )}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(

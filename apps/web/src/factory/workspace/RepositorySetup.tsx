@@ -440,9 +440,7 @@ function RepositoryForm({
       {current.status === "invalid_worktree" && !message && <p>{repositoryFix("worktree", gt)}</p>}
       {compact ? (
         <>
-          <p>
-            {gt`Base branch`} · <code>{draft.baseBranch}</code>
-          </p>
+          <p>{gt`Builds start from ${{ branch: draft.baseBranch }}`}</p>
           {offerWeb && (
             <p>
               {gt`Browser check`} ·{" "}

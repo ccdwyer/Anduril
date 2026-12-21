@@ -894,7 +894,7 @@ export function statusText(
     case "briefChanged":
       return gt`Build superseded`;
     case "repository":
-      return gt`Repository and base branch`;
+      return gt`Project folder and branch`;
     case "quarantined":
       return gt`Activity paused`;
     case "dispatching":
@@ -992,28 +992,19 @@ export function reviewMessage(
   }
 }
 
-type Scope = "ticket" | "feature" | "change";
 export function comparisonFor(operation: FactoryWorkItemOperation | undefined, id: string) {
   const feature = operation?.feature;
   const ticket = feature?.tickets.flatMap((t) => t.checks ?? []).find((c) => c.criterionId === id);
-  const result = ticket
-    ? ticket.comparison
-    : operation?.comparisons?.find((c) => c.criterionId === id);
-  const scope: Scope = ticket ? "ticket" : feature ? "feature" : "change";
-  return result && { result, scope };
+  return ticket ? ticket.comparison : operation?.comparisons?.find((c) => c.criterionId === id);
 }
 
-export function comparisonMessage(
-  { result, scope }: { result: FactoryCheckComparison; scope: Scope },
-  gt: Translate,
-) {
+/** `canOpen`: this person can open the build here, so looking at it is something they can do. */
+export function comparisonMessage(result: FactoryCheckComparison, gt: Translate, canOpen = false) {
   if (result.state === "not_already_true") return null;
   if (result.state === "already_true")
-    return scope === "ticket"
-      ? gt`This check already passed before the build, so it can't show what this ticket changed.`
-      : scope === "feature"
-        ? gt`This check already passed before the build, so it can't show what this feature changed.`
-        : gt`This check already passed before the build, so it can't show what this change did.`;
+    return canOpen
+      ? gt`This was already true before the build, so the check can't show what changed. Look at the build yourself before you decide.`
+      : gt`This was already true before the build, so the check can't show what changed.`;
   return result.state === "comparing"
     ? gt`Comparing with the starting version…`
     : result.reason === "build"

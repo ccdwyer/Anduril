@@ -132,7 +132,7 @@ On one machine, local build capacity counts as ready before the first build: the
 
 ## Connect the repository
 
-In **Board → Project setup → Repository and base branch**, review the detected project folder, base branch and worktree directory. Select **Use this repository** to confirm.
+In **Board → Project setup → Project folder and branch**, review the detected project folder, base branch and worktree directory. Select **Use this repository** to confirm.
 
 If the folder has no Git history yet, choose **Save a first version**. Anduril lists the files, and nothing is saved until you confirm the list. Files that may hold a password start unticked, and files larger than 10 MB cannot be saved this way. The ones that are not saved stay out of later versions too, because Git ignores them on this computer. Anduril cannot see a password inside a compressed file, such as a ZIP or a PDF. If your own `.gitignore` names such a file with a `!` line, that line wins. A folder inside a larger Git project is refused: use the folder of the whole project.
 

@@ -39,6 +39,18 @@ export function ticketBuildRenderer(environmentId: EnvironmentId | undefined) {
     );
 }
 
+function useBuildAccess(environmentId: EnvironmentId, requestId: string) {
+  const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
+  const previews = useEnvironmentQuery(
+    factoryPreviewEnvironment.listByRequest({
+      environmentId,
+      input: { requestId: FactoryRequestId.make(requestId) },
+    }),
+  );
+  const remote = !previews.error && previews.data?.localViewer === false;
+  return { allowed, remote, canOpen: allowed && !!previews.data && !previews.error && !remote };
+}
+
 function OpenBuild({
   environmentId,
   requestId,
@@ -56,14 +68,7 @@ function OpenBuild({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
-  const previews = useEnvironmentQuery(
-    factoryPreviewEnvironment.listByRequest({
-      environmentId,
-      input: { requestId: FactoryRequestId.make(requestId) },
-    }),
-  );
-  const remote = !previews.error && previews.data?.localViewer === false;
+  const { allowed, remote } = useBuildAccess(environmentId, requestId);
   const report = useEnvironmentQuery(
     remote && firstPlatform && runId
       ? factoryEvidenceEnvironment.getRunReport({
@@ -214,6 +219,7 @@ export function TryBuild({
   preview: React.ReactNode;
   onAskForFix?: TryStepsProps["onAskForFix"];
 }) {
+  const { canOpen } = useBuildAccess(environmentId, requestId);
   const query = useEnvironmentQuery(
     factoryIntakeEnvironment.listWorkItems({
       environmentId,
@@ -231,6 +237,7 @@ export function TryBuild({
       );
   return (
     <TrySteps
+      canOpen={canOpen}
       onAskForFix={onAskForFix}
       unavailable={!query.isSuccess}
       environmentId={environmentId}
@@ -255,6 +262,7 @@ export function TryBuild({
 }
 
 interface TryStepsProps {
+  canOpen?: boolean;
   onAskForFix?: ((note: string, ticket?: string) => void) | undefined;
   unavailable?: boolean;
   restart?: React.ComponentProps<typeof FeatureTickets>["restart"];
@@ -283,6 +291,7 @@ export function TrySteps(props: TryStepsProps) {
 }
 
 function Checklist({
+  canOpen = false,
   onAskForFix,
   environmentId,
   operation,
@@ -339,8 +348,8 @@ function Checklist({
                     scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
                   )}
                   <p>{expectationText}</p>
-                  {!unavailable && comparison?.result.state === "already_true" && (
-                    <ComparisonNote {...comparison} />
+                  {!unavailable && comparison?.state === "already_true" && (
+                    <ComparisonNote result={comparison} canOpen={canOpen} />
                   )}
                   <div className="flex flex-wrap gap-2">
                     <Button

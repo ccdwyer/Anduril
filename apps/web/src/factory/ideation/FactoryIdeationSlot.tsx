@@ -211,7 +211,7 @@ const refusalMessage = (result: unknown, gt: ReturnType<typeof useGT>) => {
     case "short_path_unavailable":
       return gt`This step no longer applies. Refresh request to see what is needed now.`;
     case "noop_revision":
-      return gt`Nothing changed. Edit the brief before revising the spec.`;
+      return gt`Nothing changed. Edit the request first.`;
     case "store":
       return gt`The server could not save this change. Try again. If it keeps failing, tell the server administrator.`;
     case "invalid_input":
@@ -811,7 +811,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
               );
             }}
           >
-            {pending ? gt`Starting…` : reviseFrom ? gt`Revise spec` : gt`Continue to questions`}
+            {pending
+              ? gt`Starting…`
+              : reviseFrom
+                ? gt`Change the request`
+                : gt`Continue to questions`}
           </Button>
           {requestHold && (
             <div role="status" className="flex flex-wrap items-center gap-2 text-warning">
@@ -881,7 +885,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             </p>
             <TechnicalDetails>{gt`Revision ${{ revision: session.intentRevision }}`}</TechnicalDetails>
             <details key={approved} className="space-y-2">
-              <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
+              <summary className="cursor-pointer text-muted-foreground">{gt`Change the request`}</summary>
               <p>{gt`Revising this brief invalidates the previous approval.`}</p>
               {form}
             </details>
@@ -991,9 +995,9 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span>{gt`Stage: ${{ stage: m(STAGE_LABELS[session.stage]) }}`} </span>
         <TechnicalDetails>
-          v{session.currentVersion} · {gt`Intent rev ${{ rev: session.intentRevision }}`}
+          {gt`Stage: ${{ stage: m(STAGE_LABELS[session.stage]) }}`} · v{session.currentVersion} ·{" "}
+          {gt`Intent rev ${{ rev: session.intentRevision }}`}
         </TechnicalDetails>
         <div className="flex flex-wrap gap-2">
           {pendingQuestionId && requestChanges && (

@@ -963,10 +963,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       recorded?.criteria.map((c) => {
         const comparison = comparisonFor(operation, c.criterionId);
         return (
-          comparison?.result.state === "already_true" && (
+          comparison?.state === "already_true" && (
             <p key={c.criterionId} className="text-sm wrap-anywhere">
               {c.expectationText}
-              <ComparisonNote {...comparison} />
+              <ComparisonNote result={comparison} />
             </p>
           )
         );
@@ -1345,24 +1345,32 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           previews={otherPreviews}
           opinion={opinion}
           visibleDecisions={visibleDecisions}
-          tryBuild={
+          previewHost={setup?.webPreview ? setup.previewHost : undefined}
+          renderTryBuild={
             !readOnly &&
             verifiedReport &&
             report?.acceptance.accepted &&
             !proofWithdrawn &&
             candidate &&
-            projectId ? (
-              <TryBuild
-                onAskForFix={askForFix}
-                key={JSON.stringify([reviewerKey, candidate.candidateId])}
-                environmentId={environmentId}
-                projectId={projectId}
-                requestId={requestId}
-                candidate={candidate}
-                criteria={report.criteria}
-                preview={trialCard && renderPreviews([trialCard])}
-              />
-            ) : null
+            projectId
+              ? (publish) => (
+                  <TryBuild
+                    onAskForFix={askForFix}
+                    key={JSON.stringify([reviewerKey, candidate.candidateId])}
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    requestId={requestId}
+                    candidate={candidate}
+                    criteria={report.criteria}
+                    preview={
+                      <>
+                        {trialCard && renderPreviews([trialCard])}
+                        {publish}
+                      </>
+                    }
+                  />
+                )
+              : null
           }
           renderEvidence={(approved, open) =>
             judgment && !look ? (
