@@ -325,7 +325,7 @@ export function StartFactoryRequest({
           {attempt?.refusal ?? gt`Could not open the request. Try again to resume the same chat.`}
         </span>
       )}
-      <span className="hidden text-xs group-has-[[data-setup-required]]/workspace:inline">{gt`You can write it now. The build starts when setup is finished.`}</span>
+      <span className="hidden text-xs group-has-[[data-setup-required='']]/workspace:inline">{gt`You can write it now. The build starts when setup is finished.`}</span>
       <Button
         key={actorId}
         ref={button}

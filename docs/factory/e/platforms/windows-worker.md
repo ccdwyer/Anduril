@@ -1,5 +1,7 @@
 # Windows Browser Worker Operator Guide (`E-3`)
 
+> **Not in use.** Windows PCs can’t run Factory work yet, and **Connections → Workers** refuses new ones. Use a Mac or Linux computer. The worker described here is only run by its own tests.
+
 This guide covers enrolling and operating an interactive user-session Windows worker for React Web verification (`E-3`).
 
 ## Capability Profile (Strict Hygiene)

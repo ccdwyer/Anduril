@@ -1642,6 +1642,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
 
     await userEvent.click(screen.getByText("Worker settings"));
     await userEvent.click(screen.getByRole("checkbox", { name: "Dedicated to builds or checks" }));
+    await expect.element(screen.getByRole("option", { name: "Windows" })).toBeDisabled();
+    await expect
+      .element(screen.getByText(/^Windows PCs can't run Factory work yet\./))
+      .toBeVisible();
     await userEvent.selectOptions(screen.getByTestId("enroll-os-select"), "linux");
     await userEvent.fill(screen.getByTestId("enroll-hostname-input"), "linux-web-02");
     await userEvent.click(screen.getByTestId("enroll-submit-button"));

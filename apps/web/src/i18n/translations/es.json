@@ -5066,6 +5066,7 @@
   "c3af8bb8022b12cf": "Pide al propietario del proyecto que instale el navegador en Configuración del equipo.",
   "ed9d5ce04402a177": "Solo un propietario del proyecto puede cambiar los ajustes de la comprobación en el navegador.",
   "54ce0dab8e53ae30": "Activar la comprobación en el navegador",
+  "f9911ff624aaf6b8": "Factory todavía no puede compilar en Windows. Aun así, puedes chatear aquí con los agentes. Para las compilaciones, ejecuta Anduril en un Mac o en un equipo con Linux.",
   "67edc1a9181fa3ba": "Primero confirma que asumes la propiedad del proyecto.",
   "315790cf67ebd396": "Poner una compilación en cola",
   "1cc155b7a36851b7": "Publicar una vista previa",
@@ -5124,6 +5125,7 @@
   "be96d7f7d8689bc5": "Publicar el flujo de trabajo recomendado en el diseñador",
   "2bee80adb3908c9b": "Un ordenador con un hueco libre que ejecuta las compilaciones.",
   "f1e1a553d7dd463f": "Esperando un espacio para compilar",
+  "89d45e899aa05b3d": "Las compilaciones necesitan un equipo Mac o Linux.",
   "9342c8f7d77c11e7": "Trabajadores para comprobaciones remotas",
   "d6bb6e3092093af2": "La cuenta de IA con la que se ejecutan y facturan tus compilaciones.",
   "644bbf6984efe5e2": "Conectar una cuenta de IA",
@@ -9039,6 +9041,15 @@
   "c65de112b48a66ed": "Añadir enlace de emparejamiento",
   "bc8ab792af1d656f": "Ejecuta en tu equipo:",
   "0ba14e4e920cfa00": "O descarga la app de escritorio",
+  "724f725d2ad0418e": [
+    "Primero, ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "compila Anduril desde el código fuente"
+    },
+    ". Después, ejecuta:"
+  ],
   "0e79b7a6508a6286": "Después",
   "b323b2c8fdb3736c": [
     "Omite la instalación si ya tienes ",
@@ -23398,7 +23409,7 @@
   "8b1f3e04b036f01a": "Nombre del host",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (solo React-Web)",
-  "f9dce2cceb5ee909": "Windows (navegador interactivo)",
+  "0df1d5b6e4cba08a": "Los PC con Windows todavía no pueden hacer trabajo de Factory. Usa un Mac o un equipo con Linux.",
   "a94fc5cea7b7c96d": "Ranuras interactivas",
   "b430193849d8735b": "Ranuras sin interfaz",
   "ba6ceb0ade4176c8": "Capacidades (separadas por comas)",

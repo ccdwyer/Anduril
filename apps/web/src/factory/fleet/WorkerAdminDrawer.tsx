@@ -256,7 +256,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const remote = guided && !onServer;
   const localOs = loopback && props.coordinatorOs;
   const [selectedOs, setOs] = useState<WorkerOs | null>(null);
-  const os = selectedOs ?? (localOs === "linux" || localOs === "windows" ? localOs : "macos");
+  const os = selectedOs ?? (localOs === "linux" ? localOs : "macos");
   const [distributedProject, setDistributedProject] = useState<ProjectId | null>(
     props.projectId ?? null,
   );
@@ -999,19 +999,24 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           placeholder={gt`mac-runner-02`}
                         />
                       </label>
-                      <label className="space-y-1">
-                        <span className="block text-2xs text-muted-foreground">{gt`OS`}</span>
-                        <select
-                          data-testid="enroll-os-select"
-                          value={os}
-                          onChange={(event) => handleOsChange(event.target.value as WorkerOs)}
-                          className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                        >
-                          <option value="macos">macOS</option>
-                          <option value="linux">{gt`Linux (React-Web only)`}</option>
-                          <option value="windows">{gt`Windows (Interactive Browser)`}</option>
-                        </select>
-                      </label>
+                      <div className="space-y-1">
+                        <label className="block space-y-1">
+                          <span className="block text-2xs text-muted-foreground">{gt`OS`}</span>
+                          <select
+                            data-testid="enroll-os-select"
+                            value={os}
+                            onChange={(event) => handleOsChange(event.target.value as WorkerOs)}
+                            className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                          >
+                            <option value="macos">macOS</option>
+                            <option value="linux">{gt`Linux (React-Web only)`}</option>
+                            <option value="windows" disabled>
+                              Windows
+                            </option>
+                          </select>
+                        </label>
+                        <p className="text-2xs text-muted-foreground">{gt`Windows PCs can't run Factory work yet. Use a Mac or Linux computer.`}</p>
+                      </div>
                       <label className="space-y-1">
                         <span className="block text-2xs text-muted-foreground">
                           {gt`Interactive slots`}
@@ -1155,7 +1160,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     {httpsAdvice}
                   </p>
                 ) : null}
-                {loopback && distributed ? (
+                {loopback && distributed && localOs !== "windows" ? (
                   <div className="space-y-1">
                     <label className="flex items-center gap-2">
                       <input

@@ -5054,6 +5054,7 @@
   "c3af8bb8022b12cf": "Demandez au propriétaire du projet d’installer le navigateur dans Configuration de l’ordinateur.",
   "ed9d5ce04402a177": "Seul un propriétaire du projet peut modifier les réglages de la vérification dans le navigateur.",
   "54ce0dab8e53ae30": "Activer la vérification dans le navigateur",
+  "f9911ff624aaf6b8": "Factory ne peut pas encore créer de builds sous Windows. Vous pouvez tout de même discuter ici avec des agents. Pour les builds, exécutez Anduril sur un Mac ou un ordinateur Linux.",
   "67edc1a9181fa3ba": "Confirmez d’abord que vous devenez propriétaire.",
   "315790cf67ebd396": "Mettre une compilation en file d’attente",
   "1cc155b7a36851b7": "Publier un aperçu",
@@ -5112,6 +5113,7 @@
   "be96d7f7d8689bc5": "Publier le workflow recommandé dans le concepteur",
   "2bee80adb3908c9b": "Un ordinateur avec un emplacement libre qui exécute les builds.",
   "f1e1a553d7dd463f": "En attente d’un créneau de compilation",
+  "89d45e899aa05b3d": "Les builds nécessitent un ordinateur Mac ou Linux.",
   "9342c8f7d77c11e7": "Workers pour les vérifications à distance",
   "d6bb6e3092093af2": "Le compte d’IA sur lequel tes builds tournent et sont facturés.",
   "644bbf6984efe5e2": "Connecter un compte d’IA",
@@ -9045,6 +9047,15 @@
   "c65de112b48a66ed": "Ajouter un lien d’appairage",
   "bc8ab792af1d656f": "Exécutez sur votre ordinateur :",
   "0ba14e4e920cfa00": "Ou téléchargez l’app desktop",
+  "724f725d2ad0418e": [
+    "Commencez par ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "compiler Anduril à partir du code source"
+    },
+    ". Exécutez ensuite :"
+  ],
   "0e79b7a6508a6286": "Puis",
   "b323b2c8fdb3736c": [
     "Ignorez l’installation si vous avez déjà ",
@@ -23484,7 +23495,7 @@
   "8b1f3e04b036f01a": "Nom d’hôte",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (React-Web uniquement)",
-  "f9dce2cceb5ee909": "Windows (navigateur interactif)",
+  "0df1d5b6e4cba08a": "Les PC Windows ne peuvent pas encore effectuer le travail de Factory. Utilisez un Mac ou un ordinateur Linux.",
   "a94fc5cea7b7c96d": "Emplacements interactifs",
   "b430193849d8735b": "Emplacements sans interface",
   "ba6ceb0ade4176c8": "Capacités (séparées par des virgules)",

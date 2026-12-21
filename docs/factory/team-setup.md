@@ -4,6 +4,8 @@
 
 Choose one computer to coordinate requests. Keep it awake with Anduril open. People who only request changes need a browser and a connection to the coordinator. Install the desktop app on every computer that will do coding work. You can invite people before turning on builds.
 
+If this computer will also run Factory builds, use a Mac or a Linux computer. Factory can’t build on Windows yet.
+
 1. Open Anduril. Under **Set up a team project**, click **Choose folder**. Select the folder for your shared Board. This can be a code project or a dedicated folder if all the code lives on other computers. If your team keeps it on GitHub, you can use **File → Clone Repository** in GitHub Desktop to get a local copy first.
 2. In **Computer setup**, choose **Continue to ownership** if offered. Check the project name on the Board. Click **Become the first owner of this project** if prompted. The first owner administers all projects on this computer. If you’re setting up builds, confirm the repository. **Computer setup** reopens for the remaining checks.
 3. Click **Invite a teammate → New computer**. In the desktop app, if asked, select **Enable network access** and confirm the restart. Reopen **Invite a teammate** if needed. In a browser, if you only see **Invitation ID**, check [which address you opened](#invite-from-a-browser).
@@ -31,6 +33,8 @@ If the page won’t open, check that the first computer is awake, Anduril is ope
 To stop an invitation, use **Pending invitations → Revoke invitation**. After someone joins, remove them in **Team → Role Policies** and check connected devices under **Settings → Sharing & access**. Revoke any remaining connection there. You can also turn off network access there.
 
 ## Connect the computers that will do the work
+
+Computers you add under **Connections → Workers** to build or run checks must be Macs or Linux computers. Windows PCs can’t run Factory work yet. People can still use Factory from a browser on Windows.
 
 Keep invitations for people separate from links for computers. Only link computers that you trust each other to use. A computer link lets agents on the coordinator access the linked environment under the permissions you choose. The project checkboxes below limit what Team requests will send over that link.
 
