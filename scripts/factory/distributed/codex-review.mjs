@@ -5,6 +5,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+const notStarted = "not-started";
+/** The operating system refused to launch the tool, so none of it ran. */
+export class ToolNotStarted extends Error {}
+
 // The detached leader owns its group even if the worker is killed. Only the worker
 // holds the other end of the IPC channel. The tool inherits just stdin/out/err.
 if (
@@ -17,7 +21,8 @@ if (
   process.once("SIGTERM", stop);
   process.once("message", ({ file, args }) => {
     const tool = NodeChildProcess.spawn(file, args, { stdio: "inherit" });
-    tool.once("error", stop);
+    // Only a refused launch emits this: nothing here signals or messages the tool.
+    tool.once("error", () => process.send(notStarted, stop));
     tool.once("exit", (code) => process.send(code, stop));
   });
 }
@@ -35,6 +40,7 @@ export async function supervisedTool({ file, args, cwd, env, signal, input, limi
   let stopped = false;
   let total = 0;
   const chunks = [];
+  const errors = [];
   // A tool can stop or kill its supervisor while retaining the pipes. Reap
   // the group we just started on exit, before waiting for those pipes to close.
   let reaped = false;
@@ -63,11 +69,11 @@ export async function supervisedTool({ file, args, cwd, env, signal, input, limi
     stream.on("data", (chunk) => {
       total += chunk.length;
       if (total > limit) stop();
-      else if (stream === leader.stdout) chunks.push(chunk);
+      else (stream === leader.stdout ? chunks : errors).push(chunk);
     });
   }
   try {
-    if (!leader.pid) throw new Error("Could not start tool supervisor");
+    if (!leader.pid) throw new ToolNotStarted("Could not start tool supervisor");
     guard?.record(leader.pid);
     leader.send({ file, args }, (error) => {
       if (error) stop();
@@ -78,8 +84,9 @@ export async function supervisedTool({ file, args, cwd, env, signal, input, limi
     }
     await closed;
     signal.throwIfAborted();
+    if (code === notStarted) throw new ToolNotStarted("Could not start tool");
     if (stopped || !Number.isInteger(code)) throw new Error("Tool interrupted");
-    return { code, stdout: Buffer.concat(chunks) };
+    return { code, stdout: Buffer.concat(chunks), stderr: Buffer.concat(errors) };
   } finally {
     killGroup();
     await closed;

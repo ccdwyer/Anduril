@@ -55,6 +55,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeStartHold } from "../factory/steering/FactoryDrainControl.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -566,6 +567,7 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const startHold = yield* makeStartHold;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -1524,7 +1526,7 @@ export const layer = Layer.effect(
                   ? webhookPolicyBlock
                   : !active.enabled
                     ? "The task was paused before this delivery ran."
-                    : null;
+                    : yield* startHold.reason;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
@@ -1863,6 +1865,8 @@ export const layer = Layer.effect(
           }
           return;
         }
+        // Held, a task stays due, so all the times it missed make one run afterwards.
+        if ((yield* startHold.reason) !== null) return;
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
@@ -1882,7 +1886,9 @@ export const layer = Layer.effect(
                     task,
                     now,
                     "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
+                    startHold.factoryOn
+                      ? "Missed a scheduled run because the server was not running or the factory was frozen at that time."
+                      : "Missed a scheduled run because the server was not running at that time.",
                   )
                 : runTask(task, "scheduled", undefined, slot);
             }).pipe(

@@ -8,6 +8,7 @@ import {
   SecretRequestError,
   ThreadId,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import { FACTORY_FROZEN } from "../factory/steering/FactoryDrainControl.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import {
   makeScheduledTaskServiceLayer,
@@ -447,6 +449,45 @@ it.effect("a delivery queued behind a run does not start once the task is paused
       { gate },
     ).pipe(Effect.withTracer(tracer));
   }),
+);
+
+it.effect(
+  "a delivery during a factory freeze starts nothing, says why, and can be sent again",
+  () =>
+    withService(({ service, launches, sql }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* webhookTaskInput());
+        const setMode = (mode: "open" | "freeze") =>
+          sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`.pipe(
+            Effect.orDie,
+          );
+        const push = requestFor(task, {
+          headers: { "content-type": "application/json", "x-github-delivery": "same-event" },
+        });
+        yield* setMode("freeze");
+        const held = yield* waitForSpan(
+          service.triggerWebhook(push),
+          "ScheduledTaskService.releaseFailedDelivery",
+        );
+        const deliveryId = held._tag === "accepted" ? held.deliveryId : undefined;
+        const { delivery } = yield* service.getWebhookDelivery({
+          id: task.id,
+          deliveryId: deliveryId!,
+        });
+        assert.include(delivery, { outcome: "dispatch_failed", error: FACTORY_FROZEN });
+        assert.equal(yield* Queue.size(launches), 0);
+        yield* setMode("open");
+        yield* service.triggerWebhook(push);
+        yield* Queue.take(launches);
+      }),
+    ).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+      ),
+    ),
 );
 
 it.effect("a held request already delivered directly runs only once", () =>

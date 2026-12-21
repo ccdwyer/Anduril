@@ -11,7 +11,7 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import { distributedMigration } from "./Migration.ts";
-import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./ReasonMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { maintainQueue } from "./QueueMaintenance.ts";
 import { QueueClient } from "./QueueClient.ts";
@@ -91,12 +91,13 @@ export const activateQueue = Effect.fn("Factory.activateQueue")(function* (
         version: number;
       }>`SELECT owner,version FROM factory_queue_owner WHERE id=1`;
       if (bound) {
-        // A v1 coordinator refuses a v2 queue at this check instead of using it.
-        if (bound.owner !== owner || (bound.version !== 1 && bound.version !== 2))
+        // An older coordinator refuses a newer queue at this check instead of using it.
+        if (bound.owner !== owner || ![1, 2, 3].includes(bound.version))
           return yield* Effect.fail("Queue owner or schema mismatch.");
-        if (bound.version === 1) {
-          yield* distributedReasonMigration;
-          yield* pg`UPDATE factory_queue_owner SET version=2 WHERE id=1`;
+        if (bound.version === 1) yield* distributedReasonMigration;
+        if (bound.version < 3) {
+          yield* checkNotRunMigration;
+          yield* pg`UPDATE factory_queue_owner SET version=3 WHERE id=1`;
         }
         yield* pg`SELECT job_id FROM factory_distributed_jobs LIMIT 0`;
         return;
@@ -109,8 +110,9 @@ export const activateQueue = Effect.fn("Factory.activateQueue")(function* (
       yield* reviewMigration;
       yield* distributedEventsMigration;
       yield* distributedReasonMigration;
+      yield* checkNotRunMigration;
       yield* copyQueue(db, pg);
-      yield* pg`INSERT INTO factory_queue_owner VALUES(1,${owner},2)`;
+      yield* pg`INSERT INTO factory_queue_owner VALUES(1,${owner},3)`;
     }).pipe(Effect.provideService(SqlClient.SqlClient, pg)),
   );
   if (authority.external !== 2) {

@@ -14,6 +14,7 @@ import {
   WS_METHODS,
   type ProjectMutation,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -24,6 +25,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
@@ -36,6 +38,7 @@ import {
   environmentConnected,
   installFakeEnvironment,
   publishProject,
+  threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -546,4 +549,109 @@ it("updates the open Board and Team when another client changes PM access and po
   member = false;
   await act(() => vi.advanceTimersByTimeAsync(11_000));
   expect(team.query()).toBeNull();
+});
+
+/** Opens the app for somebody with these roles in its only project. */
+async function openHome(input: {
+  readonly entry?: string;
+  readonly chats?: ReadonlyArray<string>;
+  /** Chats without a message, as a request's own chat is. */
+  readonly emptyChats?: ReadonlyArray<string>;
+  readonly roles?: ReadonlyArray<FactoryProjectRole>;
+  readonly answers?: boolean;
+}) {
+  const stack = new AsyncDisposableStack();
+  // The brand link shows from the medium width up.
+  await page.viewport(1280, 800);
+  // Roles stay cached for a while after the previous app closed.
+  appAtomRegistry.reset();
+  stack.use(
+    installFakeEnvironment([
+      ...(input.chats ?? []).map((id) => threadWithHistory(id, 1)),
+      ...(input.emptyChats ?? []).map((id) => threadWithHistory(id, 0)),
+    ]),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+      input.answers === false
+        ? Effect.never
+        : Effect.succeed({
+            principal: {
+              actorId: ownerId,
+              displayName: "Chris",
+              globalOperator: false,
+              rolesByProject: input.roles ? { [PROJECT_ID]: input.roles } : {},
+            },
+          }),
+    ),
+  );
+  const { router } = stack.use(await openApp(input.entry ?? "/"));
+  return Object.assign(stack, {
+    router,
+    opened: (kind: "board" | "chat") =>
+      vi.waitFor(() => {
+        const { pathname, search } = router.state.location;
+        if (kind === "chat") expect(pathname).toMatch(/^\/draft\//);
+        else
+          expect({ pathname, search }).toMatchObject({
+            pathname: "/workflows",
+            search: { env: ENVIRONMENT_ID, factoryProject: PROJECT_ID, section: "board" },
+          });
+        // The page itself gives a silent server one second.
+      }, 5_000),
+  });
+}
+
+it("starts on the Board until the project has a chat, and leaves New thread as the way to one", async () => {
+  await using app = await openHome({
+    roles: ["owner"],
+    chats: ["factory:builder"],
+    emptyChats: ["request"],
+  });
+  await app.opened("board");
+  const home = page.getByRole("link", { name: "Anduril home" });
+  const stops = app.router.history.length;
+  await userEvent.click(home);
+  await app.opened("board");
+  expect(app.router.history.length).toBe(stops);
+
+  await userEvent.click(page.getByRole("button", { name: "New thread", exact: true }).first());
+  await app.opened("chat");
+  await userEvent.click(home);
+  await app.opened("board");
+});
+
+it.each<{ readonly label: string } & Parameters<typeof openHome>[0]>([
+  { label: "the project has a chat", roles: ["owner"], chats: ["mine"] },
+  { label: "the person has no role in the project" },
+  { label: "the server does not answer", roles: ["owner"], answers: false },
+])("starts in an empty chat when $label", async (input) => {
+  await using app = await openHome(input);
+  await app.opened("chat");
+});
+
+it.each(["new chat", "request chat"])("does not hide unsent text in a %s", async (place) => {
+  const draftId = DraftId.make("draft-unsent");
+  const drafts = useComposerDraftStore.getState();
+  const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
+  const target =
+    place === "new chat"
+      ? draftId
+      : { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("request") };
+  if (place === "new chat") drafts.setProjectDraftThreadId(project, draftId);
+  drafts.setPrompt(target, "Not sent yet");
+  await using app = await openHome({ roles: ["owner"], emptyChats: ["request"] });
+  await app.opened("chat");
+  drafts.setPrompt(target, "");
+});
+
+it("opens a link to a chat even when the start page is the Board", async () => {
+  const entry = `/${ENVIRONMENT_ID}/factory:builder`;
+  await using app = await openHome({ entry, roles: ["owner"], chats: ["factory:builder"] });
+  await expect.element(page.getByText("factory:builder: question 0").first()).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(entry);
 });

@@ -1,7 +1,7 @@
 import { distributedEventsMigration } from "./distributed/EventsMigration.ts";
 import { reviewMigration } from "./distributed/ReviewMigration.ts";
 import { distributedMigration } from "./distributed/Migration.ts";
-import { distributedReasonMigration } from "./distributed/ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./distributed/ReasonMigration.ts";
 import { collaborationMigration } from "./collaboration/Migration.ts";
 import { errorWatchMigration } from "./errorwatch/ErrorWatchMigration.ts";
 import { setupGrantsMigration } from "./setup/SetupGrants.ts";
@@ -298,8 +298,9 @@ const migrations = {
       fingerprint TEXT NOT NULL
     ) WITHOUT ROWID`;
   }),
+  "25_DistributedCheckNotRun": checkNotRunMigration,
 };
-const LATEST_FACTORY_MIGRATION_ID = 24;
+const LATEST_FACTORY_MIGRATION_ID = 25;
 
 const run = Migrator.make({});
 

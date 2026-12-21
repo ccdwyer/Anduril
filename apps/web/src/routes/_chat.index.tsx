@@ -15,7 +15,9 @@ import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { pickHomeProject } from "../homeDraft";
+import { factoryRolesEnvironment } from "../factory/fleet/fleetRpc";
+import { factoryLocation } from "../factory/workspace/factoryLocation";
+import { hasOrdinaryChat, pickHomeProject, seesFactoryBoard } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -29,9 +31,12 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
+import { useEnvironmentQuery } from "../state/query";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
+/** A slow server opens the chat instead of leaving the page empty. */
+const BOARD_TIMEOUT_MS = 1_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -89,10 +94,32 @@ function IndexDraftLanding() {
     pickingTeamProject || (waitingForPrimary && !timedOut) ? null : homeProject;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  const mayOpenBoard = mostRecentProject !== null && !hasOrdinaryChat(mostRecentProject, threads);
+  const identity = useEnvironmentQuery(
+    mayOpenBoard
+      ? factoryRolesEnvironment.whoami({
+          environmentId: mostRecentProject.environmentId,
+          input: {},
+        })
+      : null,
+  );
+  const [boardDeadline, setBoardDeadline] = useState<number | null>(null);
+  if (mayOpenBoard && boardDeadline === null) setBoardDeadline(deadlineAfter(BOARD_TIMEOUT_MS));
+  const boardTimedOut = useDeadlinePassed(boardDeadline);
+  const opensBoard =
+    mayOpenBoard && !boardTimedOut && seesFactoryBoard(identity.data?.principal, mostRecentProject);
+  const waitingForBoard =
+    mayOpenBoard && !boardTimedOut && identity.data === null && identity.error === null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the most recent project, on its Board or in a draft thread, while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (
+      mostRecentProject === null ||
+      waitingForBoard ||
+      startedAttemptRef.current === attempt ||
+      !isStillOnIndex()
+    ) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -100,6 +127,13 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
+    if (opensBoard) {
+      void router.navigate({
+        ...factoryLocation(mostRecentProject.environmentId, mostRecentProject.id),
+        replace: true,
+      });
+      return;
+    }
     void handleNewThread(projectRef, { replace: true })
       .then((opened) => {
         if (opened === null) {
@@ -109,7 +143,7 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, opensBoard, router, waitingForBoard]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

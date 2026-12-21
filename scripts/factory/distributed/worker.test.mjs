@@ -12,6 +12,7 @@ import {
   closeBuilderCheck,
   configuration,
   groupGuard,
+  missingProgram,
   once,
   refuseRoot,
   requireGit,
@@ -1901,7 +1902,9 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     ]) {
       expect(await runCheck(config, job, signal(), input)).toEqual(failed);
     }
-    expect(await runCheck(f.config, f.job, signal(), review)).toEqual(failed);
+    await expect(runCheck(f.config, f.job, signal(), review)).rejects.toMatchObject({
+      report: { reason: "worker_problem" },
+    });
     await NodeFSP.appendFile(f.executable, "# replaced");
     expect(await runCheck(config, job, signal(), review)).toEqual(failed);
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1932,16 +1935,20 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     const f = await fixture(t, "exit 0");
     await NodeFSP.symlink(f.executable, NodePath.join(f.repository, "escape"));
     const bad = f.commit("escape");
-    for (const patch of [
-      { projectId: "other" },
-      { version: 2 },
-      { revision: "HEAD" },
-      { revision: bad },
+    for (const [patch, reason] of [
+      [{ projectId: "other" }, "check_changed"],
+      [{ version: 2 }, "check_changed"],
+      [{ revision: "HEAD" }, "worker_problem"],
+      [{ revision: bad }, "source_refused"],
     ]) {
-      expect(await runCheck(f.config, { ...f.job, ...patch }, signal())).toEqual(failed);
+      await expect(runCheck(f.config, { ...f.job, ...patch }, signal())).rejects.toMatchObject({
+        report: { reason },
+      });
     }
     await NodeFSP.appendFile(f.executable, "# changed");
-    expect(await runCheck(f.config, f.job, signal())).toEqual(failed);
+    await expect(runCheck(f.config, f.job, signal())).rejects.toMatchObject({
+      report: { reason: "check_changed" },
+    });
     await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("interrupts a running check on renewal denial without finishing", async (t) => {
@@ -1956,6 +1963,197 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     expect(calls.at(-1)).toMatchObject({ operation: "renew", present: true });
     const cwd = (await NodeFSP.readFile(f.marker, "utf8")).trim();
     await expect(NodeFSP.stat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+  const renewed = (res) => res.end(JSON.stringify({ leaseUntilMs: 130000 }));
+  const replaceCheck = async (f, bytes) => {
+    const action = { ...f.action, contentSha256: hash(bytes) };
+    f.job.contentSha256 = action.contentSha256;
+    await NodeFSP.writeFile(f.executable, bytes, { mode: 0o700 });
+    await NodeFSP.writeFile(
+      f.env.FACTORY_WORKER_MANIFEST,
+      JSON.stringify({
+        actions: [{ ...action, executable: f.executable, repository: f.repository }],
+      }),
+    );
+  };
+  it.for([
+    [
+      "its interpreter is not installed",
+      { reason: "check_not_started", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/opt/no-such-tool\nexit 0\n"),
+    ],
+    [
+      "env cannot find its interpreter",
+      { reason: "check_tool_missing", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/usr/bin/env no-such-tool\nexit 0\n"),
+    ],
+    [
+      "a tool it calls is not installed",
+      { reason: "check_tool_missing", program: "no-such-tool" },
+      (f) => replaceCheck(f, "#!/bin/sh\nno-such-tool --version\n"),
+    ],
+    [
+      "a tool it calls cannot be executed",
+      { reason: "check_tool_missing", program: "file" },
+      (f) => replaceCheck(f, "#!/bin/sh\n./file\n"),
+    ],
+    [
+      "the missing program has an unsafe name",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\n'<b>tool'\n"),
+    ],
+    [
+      "a line about a file came before the exit code",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\ncat settings.json\nexit 127\n"),
+    ],
+    [
+      "the missing program was not named last",
+      { reason: "check_tool_missing" },
+      (f) => replaceCheck(f, "#!/bin/sh\nno-such-tool\necho giving up >&2\nexit 127\n"),
+    ],
+    [
+      "its last line is very long",
+      { reason: "check_tool_missing" },
+      (f) =>
+        replaceCheck(
+          f,
+          "#!/bin/sh\nprintf 'sh: %060000d: no-such-tool: command not found' 0 >&2\nexit 127\n",
+        ),
+    ],
+    [
+      "its file changed after approval",
+      { reason: "check_changed" },
+      (f) => NodeFSP.appendFile(f.executable, "# changed"),
+    ],
+    [
+      "the revision cannot be fetched",
+      { reason: "source_unavailable" },
+      (f) => Object.assign(f.job, { revision: "0".repeat(40) }),
+    ],
+    [
+      "the change links outside the project",
+      { reason: "source_refused" },
+      async (f) => {
+        await NodeFSP.symlink(f.executable, NodePath.join(f.repository, "escape"));
+        f.job.revision = f.commit("escape");
+      },
+    ],
+    [
+      "the project has a link that leads nowhere",
+      { reason: "source_refused" },
+      async (f) => {
+        await NodeFSP.symlink("gone", NodePath.join(f.repository, "dangling"));
+        f.job.revision = f.commit("dangling");
+      },
+    ],
+    [
+      "its time is up before it can start",
+      { reason: "worker_problem" },
+      (f) => Object.assign(f.job, { timeoutMs: 1 }),
+    ],
+  ])("gives a check back without a verdict when %s", async ([, report, arrange], t) => {
+    const f = await fixture(t, "exit 0");
+    await arrange(f);
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon"]);
+    // Every system words this in its own way, so a failure shows what this one said.
+    const said =
+      report.program &&
+      NodeChildProcess.spawnSync(f.executable, { cwd: f.repository, encoding: "utf8" }).stderr;
+    expect(calls.at(-1).body, said || undefined).toEqual({
+      jobId: "job",
+      leaseToken: "lease",
+      ...report,
+    });
+  });
+  it.each([
+    [
+      "GNU env, not found",
+      "/usr/bin/env: ‘no-such-tool’: No such file or directory",
+      "no-such-tool",
+    ],
+    [
+      "GNU env, C locale",
+      "/usr/bin/env: 'no-such-tool': No such file or directory",
+      "no-such-tool",
+    ],
+    ["GNU env, not executable", "/usr/bin/env: ‘./tool’: Permission denied", "tool"],
+    ["macOS env, not found", "env: no-such-tool: No such file or directory", "no-such-tool"],
+    ["macOS env, not executable", "env: ./tool: Permission denied", "tool"],
+    ...["env", "/usr/bin/env"].flatMap((env) =>
+      ["'no-such-tool'", "‘no-such-tool’"].map((name) => [
+        `Rust ${env}, ${name} and a hint`,
+        `${env}: ${name}: No such file or directory\n${env}: use -[v]S to pass options in shebang lines`,
+        "no-such-tool",
+      ]),
+    ),
+    [
+      "another tool before the hint of env",
+      "cat: settings.json: No such file or directory\nenv: use -[v]S to pass options in shebang lines",
+      undefined,
+    ],
+    [
+      "env before another hint",
+      "env: 'no-such-tool': No such file or directory\nenv: use another option",
+      undefined,
+    ],
+    ["the hint of env alone", "env: use -[v]S to pass options in shebang lines", undefined],
+    ["bash, not found", "/work/check: line 2: no-such-tool: command not found", "no-such-tool"],
+    ["bash, no such path", "/work/check: line 2: ./tool: No such file or directory", "tool"],
+    ["bash, not executable", "/work/check: line 2: ./tool: Permission denied", "tool"],
+    [
+      "bash 5.2, no interpreter",
+      "/work/check: line 2: ./tool: cannot execute: required file not found",
+      "tool",
+    ],
+    ["dash, not found", "/work/check: 2: no-such-tool: not found", "no-such-tool"],
+    ["dash, not executable", "/work/check: 2: ./tool: Permission denied", "tool"],
+    ["zsh, not found", "/work/check:2: command not found: no-such-tool", "no-such-tool"],
+    ["zsh, no such path", "/work/check:2: no such file or directory: ./tool", "tool"],
+    ["zsh, not executable", "/work/check:2: permission denied: ./tool", "tool"],
+    ["another tool about a file", "cat: settings.json: No such file or directory", undefined],
+    ["a tool with a path", "/usr/bin/cat: settings.json: Permission denied", undefined],
+    ["a path that only ends like env", "/work/my-env: settings.json: Permission denied", undefined],
+    ["zsh words from another tool", "tool: permission denied: settings.json", undefined],
+  ])("reads the missing program from %s", (_, line, program) => {
+    expect(missingProgram(Buffer.from(`earlier output\n${line}\n`))).toBe(program);
+  });
+  it("does not call a check failed when its time ends just before the start", async (t) => {
+    const f = await fixture(t, "exit 0");
+    const stop = new AbortController();
+    const lastLook = () => {
+      stop.abort();
+      return 1;
+    };
+    await expect(
+      runCheck(f.config, f.job, stop.signal, undefined, undefined, lastLook),
+    ).rejects.toMatchObject({ report: { reason: "worker_problem" } });
+    await expect(NodeFSP.stat(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+  it.for([
+    ["exit 1", 1],
+    ["kill -9 $$", null],
+  ])("still fails a check that starts and then ends with %s", async ([script, exitCode], t) => {
+    const f = await fixture(t, script);
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "finish"]);
+    expect(calls.at(-1).body.receipt).toEqual({ ...failed, exitCode });
+  });
+  it("reports a failure to a coordinator that predates these reasons and keeps working", async (t) => {
+    const f = await fixture(t, "exit 0");
+    const revision = f.job.revision;
+    f.job.revision = "0".repeat(40);
+    f.abandon = (res) => res.writeHead(400).end();
+    const { config, calls } = await coordinator(t, f, renewed);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon", "finish"]);
+    expect(calls.at(-1).body.receipt).toEqual(failed);
+    f.job.revision = revision;
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.at(-1).body.receipt.ok).toBe(true);
   });
   it.for([
     ["yes noise >&2", 10000],
@@ -2328,6 +2526,15 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
   ])("refuses unsafe or empty candidate %s", async (body, t) => {
     const f = await builder(t, body);
     expect(await runCheck(f.config, f.job, signal(), f.review)).toEqual(failed);
+  });
+  it("reports a build that could not start as failed, so its cost stays open", async (t) => {
+    const f = await builder(t, "echo added > file");
+    const { config, calls } = await coordinator(t, f, (res) =>
+      res.end(JSON.stringify({ leaseUntilMs: 130000 })),
+    );
+    f.job.revision = "0".repeat(40);
+    expect(await once(config, signal())).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ operation: "finish", body: { receipt: failed } });
   });
   it("rejects unsecured and credential-bearing mirrors", async (t) => {
     const f = await builder(t, "echo added > file");

@@ -11,7 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import * as Store from "./JobStore.ts";
 import { distributedMigration } from "./Migration.ts";
-import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./ReasonMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import type { JobSpec } from "./Protocol.ts";
 
@@ -277,6 +277,120 @@ it.effect("abandons a leased job once, only with a known reason and never after 
     assert.strictEqual(lapsed?.state, "indeterminate");
     assert.isUndefined(lapsed?.indeterminateReason);
   }).pipe(Effect.provide(db)),
+);
+
+it.effect("adds the did-not-run reason to a queue in use without losing or restarting a job", () =>
+  Effect.gen(function* () {
+    yield* distributedMigration;
+    yield* reviewMigration;
+    yield* distributedEventsMigration;
+    yield* distributedReasonMigration;
+    const sql = yield* SqlClient.SqlClient;
+    const pack = new Uint8Array([1, 2, 3]);
+    const add = (id: string) => Store.enqueue({ ...job, jobId: id, stepId: id }, pack);
+    const take = Effect.fn(function* (id: string) {
+      yield* add(id);
+      const claim = yield* Store.claim({ ...offer, slots: 9 });
+      assert.strictEqual(claim?.job.jobId, id);
+      return claim!.leaseToken;
+    });
+    yield* Store.finish("worker", "passed", yield* take("passed"), receipt);
+    const failure = { ...receipt, ok: false, exitCode: 1 };
+    yield* Store.finish("worker", "failed", yield* take("failed"), failure);
+    yield* Store.abandon("worker", "refused", yield* take("refused"), "snapshot_missing");
+    yield* take("lost");
+    yield* sql`UPDATE factory_distributed_jobs SET lease_until_ms=0 WHERE job_id='lost'`;
+    yield* Store.status("lost");
+    yield* add("cancelled");
+    yield* Store.cancel("cancelled");
+    const running = yield* take("running");
+    yield* add("queued");
+
+    const contents = Effect.gen(function* () {
+      const jobs = yield* sql<Record<string, unknown>>`
+        SELECT rowid,* FROM factory_distributed_jobs ORDER BY rowid`;
+      return {
+        jobs: jobs.map(({ check_not_run_reason: _, check_not_run_program: __, ...row }) => row),
+        snapshots: yield* sql`SELECT * FROM factory_distributed_snapshots ORDER BY job_id`,
+        events: yield* sql`SELECT * FROM factory_distributed_events ORDER BY project_id,cursor`,
+        schema: yield* sql`SELECT name,sql FROM sqlite_schema
+          WHERE type IN ('index','trigger') ORDER BY name`,
+      };
+    });
+    const before = yield* contents;
+    assert.deepStrictEqual(
+      new Set(before.jobs.map((row) => row.state)),
+      new Set(["queued", "running", "passed", "failed", "cancelled", "indeterminate"]),
+    );
+    yield* checkNotRunMigration;
+    assert.deepStrictEqual(yield* contents, before);
+    assert.isEmpty(yield* sql`PRAGMA foreign_key_check`);
+    assert.deepStrictEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
+
+    // The check that was running keeps its lease and its one result; only the queued one starts.
+    yield* Store.renew("worker", "running", running);
+    assert.deepStrictEqual(yield* Store.readSnapshot("worker", "running", running), pack);
+    assert.strictEqual((yield* Store.claim({ ...offer, slots: 9 }))?.job.jobId, "queued");
+    assert.isNull(yield* Store.claim({ ...offer, slots: 9 }));
+    yield* Store.finish("worker", "running", running, receipt);
+    assert.strictEqual((yield* Store.status("running"))?.state, "passed");
+    assert.strictEqual((yield* Store.status("refused"))?.indeterminateReason, "snapshot_missing");
+  }).pipe(Effect.provide(db)),
+);
+
+it.effect(
+  "lets a worker say a check did not run once, and never for an agent or a finished job",
+  () =>
+    Effect.gen(function* () {
+      yield* distributedMigration;
+      yield* reviewMigration;
+      yield* distributedEventsMigration;
+      yield* distributedReasonMigration;
+      yield* checkNotRunMigration;
+      const refusal = (...args: Parameters<typeof Store.reportNotRun>) =>
+        Effect.flip(Store.reportNotRun(...args)).pipe(Effect.map((error) => error.reason));
+      yield* Store.enqueue(job);
+      const token = (yield* Store.claim(offer))!.leaseToken;
+      const report = ["check_tool_missing", "bwrap"] as const;
+      assert.strictEqual(yield* refusal("worker", job.jobId, "wrong", ...report), "lease");
+      assert.strictEqual(yield* refusal("intruder", job.jobId, token, ...report), "lease");
+      assert.strictEqual(yield* refusal("worker", job.jobId, token, "passed" as never), "conflict");
+      assert.strictEqual(
+        yield* refusal("worker", job.jobId, token, "check_tool_missing", "a b\n<c>"),
+        "conflict",
+      );
+      const view = yield* Store.reportNotRun("worker", job.jobId, token, ...report);
+      assert.deepInclude(view, {
+        state: "indeterminate",
+        receipt: null,
+        checkNotRun: { reason: "check_tool_missing", program: "bwrap" },
+      });
+      // It can be neither turned into a pass nor taken again.
+      assert.strictEqual(
+        (yield* Effect.flip(Store.finish("worker", job.jobId, token, receipt))).reason,
+        "lease",
+      );
+      assert.isNull(yield* Store.claim(offer));
+      assert.strictEqual((yield* Store.enqueue(job)).state, "indeterminate");
+
+      yield* Store.enqueue({ ...job, jobId: "done", stepId: "done" });
+      const done = (yield* Store.claim(offer))!.leaseToken;
+      yield* Store.finish("worker", "done", done, { ...receipt, ok: false, exitCode: 1 });
+      assert.strictEqual(yield* refusal("worker", "done", done, ...report), "lease");
+      assert.strictEqual((yield* Store.status("done"))?.state, "failed");
+
+      for (const actionId of ["build.codex", "review.codex"]) {
+        const agentJob = { ...job, jobId: actionId, stepId: actionId, actionId };
+        yield* Store.enqueueReview(agentJob, { model: "m", prompt: "p", workerId: "worker" });
+        const agent = yield* Store.claim({ ...offer, actions: [{ ...pin, actionId, model: "m" }] });
+        assert.strictEqual(
+          yield* refusal("worker", actionId, agent!.leaseToken, "check_not_started"),
+          "conflict",
+        );
+        assert.strictEqual((yield* Store.status(actionId))?.state, "running");
+        yield* Store.cancel(actionId);
+      }
+    }).pipe(Effect.provide(db)),
 );
 
 it.effect("keeps lost work indeterminate when observation or cancellation waits past expiry", () =>

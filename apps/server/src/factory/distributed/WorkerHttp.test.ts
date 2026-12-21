@@ -40,7 +40,7 @@ import * as JobStore from "./JobStore.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import { distributedMigration } from "./Migration.ts";
-import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { checkNotRunMigration, distributedReasonMigration } from "./ReasonMigration.ts";
 import { Claim } from "./Protocol.ts";
 import { handleWorkerJob } from "./WorkerHttp.ts";
 import { handleWorkerInstallFile, isWorkerInstallFile } from "./WorkerInstall.ts";
@@ -94,6 +94,7 @@ const init = Effect.gen(function* () {
   yield* reviewMigration;
   yield* distributedEventsMigration;
   yield* distributedReasonMigration;
+  yield* checkNotRunMigration;
   yield* JobStore.enqueue(job);
   const registry = yield* WorkerRegistryPort;
   const { enrollmentToken } = yield* registry.enroll(enrollment);
@@ -510,6 +511,27 @@ it.effect("gives a missing snapshot its own reason and abandons the lease exactl
     const view = yield* JobStore.status(job.jobId);
     assert.strictEqual(view?.state, "indeterminate");
     assert.strictEqual(view?.indeterminateReason, "snapshot_missing");
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect("takes a check that did not run back from its worker without a verdict", () =>
+  Effect.gen(function* () {
+    const { token } = yield* init;
+    const lease = yield* acquire(token);
+    const report = { ...lease, reason: "check_tool_missing", program: "bwrap" };
+    for (const bad of [
+      { ...report, program: "rm -rf" },
+      { ...lease, reason: "snapshot_missing", program: "bwrap" },
+      { ...report, ok: true },
+    ])
+      assert.strictEqual((yield* call(token, "abandon", bad)).status, 400);
+    assert.strictEqual((yield* call(token, "abandon", report)).status, 200);
+    assert.strictEqual((yield* call(token, "finish", { ...lease, receipt })).status, 409);
+    assert.deepInclude(yield* JobStore.status(job.jobId), {
+      state: "indeterminate",
+      receipt: null,
+      checkNotRun: { reason: "check_tool_missing", program: "bwrap" },
+    });
   }).pipe(Effect.provide(services)),
 );
 

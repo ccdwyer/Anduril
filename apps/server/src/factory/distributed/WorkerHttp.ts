@@ -14,7 +14,15 @@ import { hasChoices, mayTakeBuild } from "./BuilderChoice.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
 import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
-import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
+import {
+  ActionPin,
+  CheckNotRunReason,
+  Claim,
+  IndeterminateReason,
+  JobSpec,
+  ProgramName,
+  Receipt,
+} from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
 const encodeRoute = Schema.encodeEffect(
@@ -36,6 +44,12 @@ const pin = Schema.Struct({
   model: ActionPin.fields.model,
 });
 const lease = { jobId: JobSpec.fields.jobId, leaseToken: Claim.fields.leaseToken };
+const NotRunBody = Schema.Struct({
+  ...lease,
+  reason: CheckNotRunReason,
+  program: Schema.optionalKey(ProgramName),
+});
+const isCheckNotRun = Schema.is(NotRunBody);
 const decodeSetup = Schema.decodeUnknownOption(Schema.Struct({ projectId: ProjectId }), {
   onExcessProperty: "error",
 });
@@ -57,7 +71,7 @@ const decode = Schema.decodeUnknownOption(
     }),
     Schema.Struct({
       operation: Schema.Literal("abandon"),
-      body: Schema.Struct({ ...lease, reason: IndeterminateReason }),
+      body: Schema.Union([Schema.Struct({ ...lease, reason: IndeterminateReason }), NotRunBody]),
     }),
   ]),
   { onExcessProperty: "error" },
@@ -309,9 +323,14 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           return response(200, renewal);
         }
         if (input.operation === "abandon") {
-          const { reason } = input.body;
-          yield* JobStore.abandon(workerId, jobId, leaseToken, reason).pipe(stored);
-          yield* Effect.logWarning("A worker refused a project snapshot. No check ran.", {
+          const { body } = input;
+          const { reason } = body;
+          yield* (
+            isCheckNotRun(body)
+              ? JobStore.reportNotRun(workerId, jobId, leaseToken, body.reason, body.program)
+              : JobStore.abandon(workerId, jobId, leaseToken, body.reason)
+          ).pipe(stored);
+          yield* Effect.logWarning("A worker gave a job back without a verdict.", {
             workerId,
             jobId,
             projectId: view.job.projectId,

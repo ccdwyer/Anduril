@@ -16,11 +16,11 @@ import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHo
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { TEAM_REQUEST_WORKFLOW, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { BUILDER_UNMETERED_TURN } from "../factory/builder/BuilderSessions.ts";
 import { checkClientProvenance } from "../factory/builder/ClientProvenance.ts";
 import { workflowTurnRefusal } from "../factory/steering/chatTurns.ts";
-import { FACTORY_FROZEN } from "../factory/steering/FactoryDrainControl.ts";
+import { CONTROLS_UNREADABLE, FACTORY_FROZEN } from "../factory/steering/FactoryDrainControl.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -4799,7 +4799,7 @@ const layerWithFactory = Layer.succeed(
 );
 
 it.effect(
-  "on a Factory server the workflow engine asks again in its own chat, and an app cannot pass for it",
+  "on a Factory server a workflow's turns wait for a freeze, and an app cannot pass for its engine",
   () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
@@ -4815,32 +4815,66 @@ it.effect(
       });
       yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
         VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, 1, 'owner', 1)`;
-      const setMode = (mode: "open" | "freeze") => sql`INSERT INTO factory_steering_control_changes
+      const setMode = (
+        mode: "open" | "drain" | "freeze",
+      ) => sql`INSERT INTO factory_steering_control_changes
         (mode, previous_mode, set_by, role, set_at, reason)
         VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
-      const ask = (key: string, thread?: string) =>
+      const ask = (
+        key: string,
+        thread?: string,
+        at: {
+          readonly run?: string;
+          readonly workflow?: string;
+          readonly environment?: string;
+        } = {},
+      ) =>
         agents.start({
           key: `run/write/${key}`,
-          origin: { runId: "run", workflow: "report", step: "write" },
+          origin: { runId: at.run ?? "run", workflow: at.workflow ?? "report", step: "write" },
           title: "report: write",
           prompt: "Write it.",
           outputSchema: { type: "object" },
           model: modelSelection,
           project: thread === undefined ? projectId : undefined,
-          environment: undefined,
+          environment: at.environment,
           thread,
         });
 
       const first = yield* ask("0");
+      // A chat opened while Factory drains is outside it, so its own rules never hold that one.
+      yield* setMode("drain");
+      const outside = ThreadId.make(
+        (yield* ask("drained", undefined, { run: "drained" })).threadId,
+      );
+      assert.deepEqual(
+        yield* sql`SELECT 1 FROM factory_thread_roles WHERE thread_id = ${outside}`,
+        [],
+      );
       const chat = ThreadId.make(first.threadId);
       const [role] = yield* sql`SELECT role, creation_path FROM factory_thread_roles
         WHERE thread_id = ${chat}`;
       assert.deepEqual(role, { role: "builder", creation_path: "server/root" });
 
       yield* setMode("freeze");
-      const frozen = yield* Effect.flip(ask("0/correct/0", chat));
-      assert.include(frozen.message, FACTORY_FROZEN);
+      const chats = sql`SELECT thread_id FROM orchestration_v2_projection_threads`;
+      const opened = yield* chats;
+      const held = [
+        ask("1"),
+        ask("0/correct/0", chat),
+        ask("drained/correct/0", outside),
+        ask("linked", undefined, { environment: "another-computer" }),
+      ];
+      for (const start of held) assert.equal((yield* Effect.flip(start)).message, FACTORY_FROZEN);
+      yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+      assert.equal((yield* Effect.flip(ask("1"))).message, CONTROLS_UNREADABLE);
+      yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+      assert.deepEqual(yield* chats, opened);
+      yield* ask("team", undefined, { workflow: TEAM_REQUEST_WORKFLOW });
       yield* setMode("open");
+      // The same step starts then: nothing kept its refusal.
+      yield* ask("1");
+      yield* ask("drained/correct/0", outside);
       const second = yield* ask("0/correct/0", chat);
       assert.equal(second.threadId, chat);
       assert.notEqual(second.turnId, first.turnId);
