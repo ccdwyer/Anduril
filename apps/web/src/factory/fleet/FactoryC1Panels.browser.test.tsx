@@ -30,6 +30,7 @@ const fixture = vi.hoisted(() => ({
     | { capabilities: readonly string[]; reregister?: readonly object[] }
     | undefined,
   testQuarantine: undefined as object | undefined,
+  builder: undefined as object | undefined,
   resume: vi.fn(),
   update: vi.fn(),
   revoke: vi.fn(),
@@ -129,6 +130,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                 ? {
                     health: { queueUnavailable: fixture.queueUnavailable },
                     checkSetup: fixture.checkSetup,
+                    ...(fixture.builder ? { builder: fixture.builder } : {}),
                     ...(fixture.testQuarantine ? { testQuarantine: fixture.testQuarantine } : {}),
                     ...(fixture.restricted
                       ? { canManageFleet: false, manageableWorkerIds: [] }
@@ -389,6 +391,47 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       fixture.checkSetup = undefined;
     }
   });
+
+  it.each([
+    [false, "owner", "Ask the server owner to choose this."],
+    [false, "pm", "Ask the server owner to choose this."],
+    [
+      true,
+      "operator",
+      "Only an owner of this project can send its files to another computer. Ask one to add you.",
+    ],
+    [true, "owner", null],
+  ] as const)(
+    "says who chooses where builds run, without a control (server owner %s, project %s)",
+    async (globalOperator, role, sentence) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.globalOperator = globalOperator;
+      fixture.role = role;
+      fixture.builder = {
+        fixed: false,
+        selected: null,
+        choices: [{ workerId: "host-0", status: "ready" }],
+      };
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        const section = screen.getByRole("region", { name: "Where should builds run?" });
+        const build = screen.getByRole("button", { name: /^Build on / });
+        if (sentence) {
+          expect(section.element().textContent).toBe("Where should builds run?" + sentence);
+          expect(build.query()).toBeNull();
+        } else await expect.element(build).toBeVisible();
+      } finally {
+        fixture.globalOperator = false;
+        fixture.role = "owner";
+        fixture.builder = undefined;
+      }
+    },
+  );
 
   it("shows a reader the project's quarantined tests, and says when checks fail on the list", async () => {
     using _snapshot = setupSnapshot(0);

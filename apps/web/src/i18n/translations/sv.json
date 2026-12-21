@@ -23199,6 +23199,8 @@
   "c08417b1c9741e80": "Datorn tar emot projektfilerna. Logga in på Codex en gång på den datorn.",
   "3344e3f27ad04784": "Bekräfta kodförrådet på tavlan. Välj sedan en Codex-modell med standardnivå för ansträngning under Tavla → Projektinställningar → Standardmodell.",
   "64ac3bd203d46f97": "Var ska byggen köras?",
+  "2488bbfb84657b41": "Bara en ägare av det här projektet kan skicka dess filer till en annan dator. Be en ägare att lägga till dig.",
+  "a185ad33d55adaeb": "Be serverägaren att välja detta.",
   "696fd68faa5169e0": "Serveradministratören har bestämt var byggen körs.",
   "aeb1b0ab160ae519": "En ändring stoppar byggen som ingen dator har hämtat än. Inget debiteras och en projektägare kan starta dem igen. Byggen som redan har hämtats stannar där de är.",
   "a33c74ab851a7dcd": [["computer"], " togs bort. Välj en dator för att återuppta byggen."],

@@ -3,7 +3,11 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  TrimmedNonEmptyString,
+  canChooseBuilder,
+} from "@t3tools/contracts";
 import type {
   EnvironmentId,
   FactoryFleetDrainWorkerInput,
@@ -463,6 +467,20 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
         <TestQuarantinePanel status={workersQuery.data.testQuarantine} />
       ) : null}
 
+      {!requestId && !unavailable && principal && !canChooseBuilder(principal, projectId) ? (
+        <section
+          aria-label={gt`Where should builds run?`}
+          className="space-y-2 rounded-md border border-border p-3 text-xs"
+        >
+          <h4 className="font-medium text-foreground">{gt`Where should builds run?`}</h4>
+          <p className="text-muted-foreground">
+            {principal.globalOperator
+              ? gt`Only an owner of this project can send its files to another computer. Ask one to add you.`
+              : gt`Ask the server owner to choose this.`}
+          </p>
+        </section>
+      ) : null}
+
       {canManageFleet ? (
         <WorkerAdminDrawer
           defaultOpen={!requestId}
@@ -503,7 +521,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           onDrainWorker={handleDrainWorker}
           onResumeWorker={handleResumeWorker}
           onRevokeWorker={handleRevokeWorker}
-          {...(principal?.globalOperator
+          {...(principal && canChooseBuilder(principal, projectId)
             ? {
                 builder: workersQuery.data?.builder,
                 projectTitle: project?.title,
@@ -514,6 +532,10 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
                   }).finally(refreshFleet);
                   return result._tag === "Success" && result.value.workerId === workerId;
                 },
+              }
+            : {})}
+          {...(principal?.globalOperator
+            ? {
                 onRegisterCheck: handleRegisterCheck,
                 onRemoveCheck: handleRemoveCheck,
                 onRouteCheck: handleRouteCheck,

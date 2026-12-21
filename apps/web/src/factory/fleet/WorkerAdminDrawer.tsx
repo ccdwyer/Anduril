@@ -868,7 +868,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 data-testid="worker-admin-enroll-form"
                 className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5"
               >
-                {!builder && props.projectId && (
+                {!builder && props.onChooseBuilder && props.projectId && (
                   <p className="text-muted-foreground">
                     {gt`Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.`}{" "}
                     <a
@@ -1552,12 +1552,18 @@ function BuilderPicker({
   const { selected, choices, setupModel, fixed } = builder;
   const current = choices.find((c) => c.workerId === selected?.workerId);
   const waiting = selected && (current?.status !== "ready" || selected.needsConfirmation);
-  const offered = selected
-    ? undefined
-    : choices
-        .filter((c) => c.status === "ready")
-        .map((c) => workers.find((w) => w.workerId === c.workerId))
-        .find((w) => w !== undefined);
+  const [asked, setAsked] = useState<WorkerDescriptor["workerId"] | null>(null);
+  const ready = choices.flatMap((c) => {
+    const worker = workers.find((w) => w.workerId === c.workerId);
+    return worker && c.status === "ready" ? [worker] : [];
+  });
+  const settled = (worker: WorkerDescriptor) =>
+    worker.workerId === selected?.workerId && !selected.needsConfirmation;
+  const offers = ready.filter((worker) => !settled(worker));
+  // Every way to send builds to a computer goes through one offer that says what it means.
+  const offered =
+    offers.find((w) => w.workerId === asked) ??
+    offers.find((w) => !selected || w.workerId === selected.workerId);
   const reason = (status: (typeof choices)[number]["status"]) => {
     switch (status) {
       case "ready":
@@ -1639,6 +1645,7 @@ function BuilderPicker({
               computer={nameOf(offered)}
               project={project}
               model={setupModel}
+              confirm={offered.workerId === selected?.workerId}
               disabled={disabled}
               choose={() => void choose(offered.workerId)}
             />
@@ -1655,23 +1662,24 @@ function BuilderPicker({
               {!selected && <span aria-hidden="true">✓ </span>}
               {waiting ? gt`Build on this server instead` : gt`This server`}
             </Button>
-            {choices.map(({ workerId, status }) => {
-              const worker = workers.find((w) => w.workerId === workerId);
-              if (!worker || status !== "ready" || worker === offered) return null;
-              const active = selected?.workerId === workerId;
-              const confirm = active && selected.needsConfirmation;
+            {ready.map((worker) => {
+              const { workerId } = worker;
+              const active = settled(worker);
+              const open = worker === offered;
+              // An offer shown without asking needs no button of its own.
+              if (open && workerId !== asked) return null;
               return (
                 <Button
                   key={workerId}
                   type="button"
                   size="sm-multiline"
-                  variant={active && !confirm ? "default" : "outline"}
-                  aria-pressed={!!active && !confirm}
-                  disabled={disabled || (active && !confirm)}
-                  onClick={() => void choose(workerId)}
+                  variant={active ? "default" : "outline"}
+                  {...(active ? { "aria-pressed": true } : { "aria-expanded": open })}
+                  disabled={disabled || active}
+                  onClick={() => setAsked(open ? null : workerId)}
                 >
-                  {active && !confirm && <span aria-hidden="true">✓ </span>}
-                  {confirm ? gt`Confirm ${{ computer: nameOf(worker) }}` : nameOf(worker)}
+                  {active && <span aria-hidden="true">✓ </span>}
+                  {nameOf(worker)}
                 </Button>
               );
             })}
@@ -1736,12 +1744,14 @@ function BuilderOffer({
   computer,
   project,
   model,
+  confirm,
   disabled,
   choose,
 }: {
   computer: string;
   project: string | undefined;
   model: string | undefined;
+  confirm: boolean;
   disabled: boolean;
   choose: () => void;
 }) {
@@ -1756,7 +1766,7 @@ function BuilderOffer({
           : gt`Each build sends the files of ${{ project: name }} from this server to ${{ computer }} and uses the Codex sign-in on ${{ computer }}, which pays for it.`}
       </p>
       <Button type="button" size="sm-multiline" disabled={disabled} onClick={choose}>
-        {gt`Build on ${{ computer }}`}
+        {confirm ? gt`Confirm ${{ computer }}` : gt`Build on ${{ computer }}`}
       </Button>
     </div>
   );
