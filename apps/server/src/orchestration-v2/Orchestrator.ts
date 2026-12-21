@@ -225,6 +225,8 @@ import {
   chatTurnRefusal,
   isPassingWorkflowRefusal,
   uncheckedTurnRefusal,
+  UNCHECKED_PAUSE,
+  waitingMessagePause,
   workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -1171,6 +1173,8 @@ function legacyPullRequestLink(
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+/** The reason ends with the pause, so a later Stop does not show an old one. */
+const QUEUE_RELEASED = { queueHeld: false, queueHeldReason: undefined } as const;
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -2018,6 +2022,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // An unreadable check refuses, like the send gate.
         Effect.orElseSucceed(() => uncheckedTurnRefusal(command)),
       ),
+  );
+  // The client gate judged a typed message when it was sent; Factory may have been frozen since.
+  const typedMessagePause = Effect.fn("Orchestrator.typedMessagePause")(
+    function* (
+      { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+      message: OrchestrationV2ConversationMessage,
+    ) {
+      if (
+        message.createdBy !== "user" ||
+        message.creationSource === "provider" ||
+        message.creationSource === "server" ||
+        message.scheduledTaskId !== undefined
+      )
+        return null;
+      if (!(yield* factoryOn) || !(yield* isBuilderThread(id))) return null;
+      return yield* waitingMessagePause(id, projectId);
+    },
+    Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+    Effect.orElseSucceed(() => UNCHECKED_PAUSE),
   );
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
@@ -3144,7 +3167,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      if (worktreeMissing || instanceDisabled || providerFailed) {
+      // The person resumes it, so messages that waited out a freeze do not start all at once.
+      const factoryPause =
+        queuedMessage === undefined
+          ? null
+          : yield* typedMessagePause(projection.thread, queuedMessage);
+      if (worktreeMissing || instanceDisabled || providerFailed || factoryPause !== null) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
           worktreeMissing || instanceDisabled
@@ -3169,7 +3197,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: { ...run, queueHeld: true },
+              payload: { ...run, queueHeld: true, ...factoryPause },
             })),
         );
         return wakes.length > 0;
@@ -4158,7 +4186,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, ...QUEUE_RELEASED },
       })),
     );
   });
@@ -9607,7 +9635,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
+        payload: { ...held, ...QUEUE_RELEASED },
       });
     }
     if (shouldQueue) {
@@ -9900,7 +9928,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...queued,
-              ...(heldRunsToRelease.includes(queued) ? { queueHeld: false } : {}),
+              ...(heldRunsToRelease.includes(queued) ? QUEUE_RELEASED : {}),
               queuePosition: (queued.queuePosition ?? queued.ordinal) + 1,
             },
           });
@@ -15320,7 +15348,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, ...QUEUE_RELEASED },
       });
     }
   });
@@ -19329,7 +19357,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...run,
-              queueHeld: false,
+              ...QUEUE_RELEASED,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });

@@ -1,3 +1,4 @@
+import type { OrchestrationV2Run } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -34,6 +35,15 @@ export const STOCK_SEND_STOPPED =
 /** Who asks for the turn. A scheduled task's message counts as an agent's. */
 type TurnSender = "person" | "agent" | "server";
 
+/** Whether a project we know has no owner. An unknown one may have one. */
+const nobodyOwns = Effect.fn("Factory.nobodyOwns")(function* (projectId: string) {
+  if (projectId === "") return false;
+  const sql = yield* SqlClient.SqlClient;
+  const owners = yield* sql`SELECT 1 FROM factory_project_memberships
+    WHERE project_id = ${projectId} AND role = 'owner' LIMIT 1`;
+  return owners.length === 0;
+});
+
 /**
  * Why builds being off holds back another turn of this chat. Where nobody owns the project nobody
  * can turn builds on, so there the switch holds back neither what a person typed in their own chat
@@ -47,14 +57,21 @@ export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
   const sql = yield* SqlClient.SqlClient;
   const off = yield* buildsDecision(sql, projectId);
   if (off === null) return null;
-  // An unknown project may have an owner.
   const mayPass = sender === "person" ? yield* isPersonsOwn(threadId) : sender !== "server";
-  if (mayPass && projectId !== "") {
-    const owners = yield* sql`SELECT 1 FROM factory_project_memberships
-      WHERE project_id = ${projectId} AND role = 'owner' LIMIT 1`;
-    if (owners.length === 0) return null;
-  }
-  return buildsOffMessage(off);
+  return mayPass && (yield* nobodyOwns(projectId)) ? null : buildsOffMessage(off);
+});
+
+/**
+ * Whether a person's own chat takes a typed message now, as with Factory off, to join the running
+ * turn or wait for it. While an agent works that needs a project nobody owns: an owned one has the
+ * factory composer for it. A paused queue is no work; its messages count as running.
+ */
+export const takesTypedMessage = Effect.fn("Factory.takesTypedMessage")(function* (
+  threadId: string,
+  projectId: string,
+  working: boolean,
+) {
+  return (yield* isPersonsOwn(threadId)) && (!working || (yield* nobodyOwns(projectId)));
 });
 
 /**
@@ -116,6 +133,43 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
     return BUILDER_UNMETERED_TURN;
   return yield* chatPause(threadId, projectId, typed);
 });
+
+/** A paused queue. After someone's Stop it has no reason, like the pause a Stop makes itself. */
+type QueuePause = Pick<OrchestrationV2Run, "queueHeld" | "queueHeldReason">;
+
+/**
+ * How a message a person typed is paused now that it is next in the queue, or null if it may start.
+ * Sending it was judged before a freeze, a deferral or an owner that came while it waited.
+ */
+export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(function* (
+  threadId: string,
+  projectId: string,
+) {
+  const refusal = yield* chatPause(threadId, projectId, true);
+  const pause = (queueHeldReason?: QueuePause["queueHeldReason"]): QueuePause => ({
+    queueHeld: true,
+    queueHeldReason,
+  });
+  switch (refusal) {
+    case null:
+    // Outside a Factory request nothing here holds a message.
+    case BUILDER_UNMETERED_TURN:
+      return null;
+    case STOCK_SEND_STOPPED:
+      return pause();
+    case STOCK_SEND_SETTLED:
+      return pause("settled");
+    case STOCK_SEND_DEFERRED:
+      return pause("deferred");
+    case FACTORY_FROZEN:
+      return pause("frozen");
+    default:
+      return pause("builds_off");
+  }
+});
+
+/** The pause when the look itself failed. */
+export const UNCHECKED_PAUSE: QueuePause = { queueHeld: true, queueHeldReason: "unchecked" };
 
 /** The parts of a message that show who sent it. */
 interface TurnMessage {

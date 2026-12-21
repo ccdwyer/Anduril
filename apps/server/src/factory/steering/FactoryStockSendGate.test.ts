@@ -20,6 +20,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { recordCreatedThread } from "../builder/ThreadRoles.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import { STOCK_SEND_DEFERRED, STOCK_SEND_SETTLED } from "./chatTurns.ts";
 import * as FactoryStockSendGate from "./FactoryStockSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
@@ -145,7 +146,7 @@ it.effect("refuses a client's stock Send to every thread of a running factory re
     const refusal = yield* Effect.flatMap(FactoryStockSendGate.FactoryStockSendGate, (gate) =>
       gate.guard(command("message.dispatch", "root"), session)(Effect.void),
     ).pipe(Effect.flip);
-    assert.equal(refusal.detail, FactoryStockSendGate.STOCK_SEND_REFUSED);
+    assert.equal(refusal.detail, FactoryStockSendGate.AGENT_STILL_WORKING);
   }).pipe(Effect.provide(layerWith())),
 );
 
@@ -224,6 +225,14 @@ it.effect.each(["pm", "builder", "child"])(
       for (const target of ["pm", "builder", "child"]) {
         assert.isFalse(yield* admits(command("message.dispatch", target)), target);
       }
+      const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+      const refusal = yield* gate
+        .guard(
+          command("message.dispatch", "builder"),
+          session,
+        )(Effect.void)
+        .pipe(Effect.flip);
+      assert.equal(refusal.detail, FactoryStockSendGate.STOCK_SEND_REFUSED);
       assert.isTrue(yield* admits(command("message.dispatch", "other")));
       assert.isTrue(yield* admits(command("run.interrupt", "builder")));
     }).pipe(Effect.provide(layerWith())),
@@ -404,6 +413,106 @@ it.effect("refuses every edit, start or promote of a queued item: the item itsel
     assert.isFalse(
       yield* admits(command("queued-message.promote-to-steer", "waiting", { queuedRunId })),
     );
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("a person types while the agent works where nobody owns the project", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+    for (const chat of ["own", "agents"]) {
+      yield* thread(chat);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(
+        payload_json, '$.projectId', 'project',
+        '$.createdBy', ${chat === "own" ? "user" : "agent"}) WHERE thread_id = ${chat}`;
+      yield* run(chat, "running");
+    }
+    // Sent to wait for its turn or to join the running one: both are judged as they are sent.
+    const typed = [
+      "message.dispatch",
+      "steer",
+      "queue.resume",
+      "queued-run.edit",
+      "queued-run.start",
+      "queued-message.promote-to-steer",
+    ];
+    const answer = Effect.fn(function* (chat = "own", types = typed) {
+      const answers = new Set<string>();
+      for (const type of types)
+        answers.add(
+          yield* gate
+            .guard(
+              type === "steer"
+                ? command("message.dispatch", chat, {
+                    dispatchMode: { type: "steer_active", targetRunId: `run:${chat}:running` },
+                  })
+                : command(type, chat, { parentThreadId: chat }),
+              session,
+            )(Effect.succeed("sent"))
+            .pipe(
+              Effect.catchTags({
+                OrchestrationV2DispatchCommandError: (error) => Effect.succeed(error.message),
+              }),
+            ),
+        );
+      return [...answers];
+    });
+    const says = (text: string) =>
+      Effect.map(answer(), (answers) => {
+        assert.lengthOf(answers, 1);
+        assert.include(answers[0], text);
+      });
+    const buildsOff = Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+    );
+    const working = FactoryStockSendGate.AGENT_STILL_WORKING;
+    const setMode = (mode: string) => sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'owner', 'owner', '0', 'test')`;
+    const shared = (column: string) => sql`INSERT INTO factory_collab_shared
+      (project, request, ${sql(column)}) VALUES ('project', 'own', 1)`;
+
+    yield* says("sent");
+    // Nobody can turn builds on there, so the switch does not count.
+    yield* buildsOff(says("sent"));
+    assert.deepEqual(yield* answer("agents"), [working]);
+    assert.deepEqual(yield* answer("own", ["delegated_task.request"]), [working]);
+
+    yield* setMode("freeze");
+    yield* says("The factory is frozen");
+    yield* setMode("open");
+    for (const [column, text] of [
+      ["settled_through", STOCK_SEND_SETTLED],
+      ["deferred_at_ms", STOCK_SEND_DEFERRED],
+    ] as const) {
+      yield* shared(column);
+      yield* says(text);
+      yield* sql`DELETE FROM factory_collab_shared`;
+    }
+    yield* holdStep("own", "own");
+    yield* says(FactoryStockSendGate.STOCK_SEND_STOPPED);
+    yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
+
+    // An unknown project may have an owner, and an unread owner is no missing one.
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.projectId', '')`;
+    yield* says(working);
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.projectId', 'project')`;
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN role TO unread`;
+    yield* says("Could not verify Factory controls");
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN unread TO role`;
+
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES ('project', 'person', 'owner', 1)`;
+    yield* says(working);
+    // With only a paused queue left, its owner can still resume, edit or add to it.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = 'queued', payload_json = '{"queueHeld":true}'`;
+    yield* says("sent");
+    yield* buildsOff(says("Builds are switched off"));
+    assert.deepEqual(yield* answer("agents"), [working]);
   }).pipe(Effect.provide(layerWith())),
 );
 
