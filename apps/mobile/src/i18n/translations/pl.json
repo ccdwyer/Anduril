@@ -15920,17 +15920,17 @@
     ["check"],
     "” rozpocznie się, gdy zwolni się komputer, który może je uruchomić."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Sprawdzenie „",
     ["check"],
     "” nie mogło uruchomić się na komputerze ",
     ["computer"],
-    ", więc Twój kod nie został jeszcze sprawdzony."
+    ", więc nie sprawdziło jeszcze Twojego kodu."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Sprawdzenie „",
     ["check"],
-    "” nie mogło się uruchomić, więc Twój kod nie został jeszcze sprawdzony."
+    "” nie mogło się uruchomić, więc nie sprawdziło jeszcze Twojego kodu."
   ],
   "38b471b9d3539140": "To była ostatnia próba, więc kompilacja się kończy.",
   "431355f5fc2c85a0": "Właściciel projektu może to naprawić i uruchomić sprawdzenie ponownie.",
@@ -15986,11 +15986,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Oczekuje na przekazanie",
   "4b01ea58ff8e0431": "Odłożone, dopóki ktoś tego nie wznowi.",
   "af5b5ebf88ac87e3": ["Odłożone do ", ["time"], ". Wtedy uruchomi się samo."],
   "5f7c4c2352f9b670": "Kompilacja wstrzymana",
-  "a8f758902a174e85": "Oczekuje na etapie zatwierdzania",
   "e121151a772965f8": "Zastąpiony późniejszym przebiegiem",
   "2faec29ad09e6a3e": "Zweryfikowana kompilacja",
   "fea36988a8a851a5": "Pull request otwarty",
@@ -16001,7 +15999,7 @@
   "3ce55987c48d072a": "Zatwierdzono · jeszcze nie dodano do projektu",
   "c3f1af1fc7c04c01": "Zatwierdzono · jeszcze nie scalono w GitHubie",
   "b18e3e588eda37c4": "Zatwierdzone",
-  "f5da396e26d1216b": "Przepływ pracy ukończony",
+  "76bb5f63b60dc7d5": "Zakończono",
   "641abc6d6aaf8e16": "Cofnięto w projekcie",
   "fa893ecb5e400c12": [
     "„",
@@ -16028,6 +16026,7 @@
   "fad06dc39bd4844c": "Wycofanie wymaga uwagi",
   "0e7cdc18a4ce6591": "Przed ponowną próbą poproś operatora o sprawdzenie gałęzi docelowej i wyniku wycofania.",
   "fb8c71d09b0d04b1": "Builder ma pytanie",
+  "26690e6582440adc": "Czeka na rozpoczęcie",
   "0347f2bc84664da0": "Limit członka zespołu",
   "9928aa240bc43636": "Budżet projektu",
   "d941bf007666c0ed": "Limit zlecenia",
@@ -16096,12 +16095,11 @@
   "dbd1df6ba1f7b7fa": "Budowanie",
   "68502bac879512df": "Weryfikacja kompilacji",
   "e9c26e96842600df": "Przegląd specyfikacji",
-  "f1ae2de1e76193fe": "Przepływ pracy w toku",
+  "8d1b980fb4314aeb": "Praca w toku",
   "78ce700222a80783": "Weryfikacja w kolejce",
   "bd7e6dbacf4ad276": "Sprawdzanie kompilacji",
   "ceb3f4b4aa94aff9": "Repozytorium i gałąź bazowa",
   "f1cf76747ec54fcd": "Aktywność wstrzymana",
-  "669cf578ca294636": "Uruchamianie przepływu pracy",
   "f4e3b4237c09fc4b": "Kompilacja zastąpiona",
   "bb9a1455e8f58215": "Przepływ pracy nie powiódł się",
   "2e56cae9de7c5ebc": "Osiągnięto budżet",

@@ -14834,17 +14834,17 @@
     ["check"],
     "“ startet, sobald ein passender Computer frei ist."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Die Prüfung „",
     ["check"],
     "“ konnte auf ",
     ["computer"],
-    " nicht laufen, daher wurde dein Code noch nicht geprüft."
+    " nicht laufen und hat deinen Code daher noch nicht geprüft."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Die Prüfung „",
     ["check"],
-    "“ konnte nicht laufen, daher wurde dein Code noch nicht geprüft."
+    "“ konnte nicht laufen und hat deinen Code daher noch nicht geprüft."
   ],
   "38b471b9d3539140": "Das war der letzte Versuch, daher endet der Build.",
   "431355f5fc2c85a0": "Ein Projektinhaber kann das beheben und die Prüfung erneut ausführen.",
@@ -14896,11 +14896,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Wartet auf Zuteilung",
   "4b01ea58ff8e0431": "Zurückgestellt, bis jemand es fortsetzt.",
   "af5b5ebf88ac87e3": ["Zurückgestellt bis ", ["time"], ". Dann startet es von selbst."],
   "5f7c4c2352f9b670": "Build zurückgestellt",
-  "a8f758902a174e85": "Wartet am Gate",
   "e121151a772965f8": "Durch einen späteren Lauf ersetzt",
   "2faec29ad09e6a3e": "Geprüfter Build",
   "fea36988a8a851a5": "Pull Request offen",
@@ -14911,7 +14909,7 @@
   "3ce55987c48d072a": "Genehmigt · noch nicht zum Projekt hinzugefügt",
   "c3f1af1fc7c04c01": "Genehmigt · auf GitHub noch nicht zusammengeführt",
   "b18e3e588eda37c4": "Genehmigt",
-  "f5da396e26d1216b": "Workflow abgeschlossen",
+  "76bb5f63b60dc7d5": "Fertig",
   "641abc6d6aaf8e16": "Im Projekt rückgängig gemacht",
   "fa893ecb5e400c12": [
     "„",
@@ -14938,6 +14936,7 @@
   "fad06dc39bd4844c": "Wiederherstellung erfordert Aufmerksamkeit",
   "0e7cdc18a4ce6591": "Lass einen Operator den Ziel-Branch und das Ergebnis der Wiederherstellung prüfen, bevor du es erneut versuchst.",
   "fb8c71d09b0d04b1": "Der Builder hat eine Frage",
+  "26690e6582440adc": "Wartet auf den Start",
   "0347f2bc84664da0": "Mitgliederlimit",
   "9928aa240bc43636": "Projektbudget",
   "d941bf007666c0ed": "Anfragelimit",
@@ -15001,12 +15000,11 @@
   "dbd1df6ba1f7b7fa": "Wird gebaut",
   "68502bac879512df": "Build wird geprüft",
   "e9c26e96842600df": "Spezifikation wird geprüft",
-  "f1ae2de1e76193fe": "Workflow läuft",
+  "8d1b980fb4314aeb": "Wird bearbeitet",
   "78ce700222a80783": "Zur Prüfung eingereiht",
   "bd7e6dbacf4ad276": "Build wird geprüft",
   "ceb3f4b4aa94aff9": "Repository und Basisbranch",
   "f1cf76747ec54fcd": "Aktivität pausiert",
-  "669cf578ca294636": "Workflow wird gestartet",
   "f4e3b4237c09fc4b": "Build ersetzt",
   "bb9a1455e8f58215": "Workflow fehlgeschlagen",
   "2e56cae9de7c5ebc": "Budget erreicht",

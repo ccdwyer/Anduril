@@ -675,7 +675,7 @@ function LiveRun({
                     </p>
                   )}
                 {node.nodeId === pausedCheck && (
-                  <p className="text-warning">{gt`This check could not run, so your code has not been checked yet. The Board and the chat show how to fix it.`}</p>
+                  <p className="text-warning">{gt`This check could not run, so it has not checked your code yet. The Board and the chat show how to fix it.`}</p>
                 )}
                 {node.kind === "fanout" && (
                   <p className="text-muted-foreground">{gt`Branch entries show their own progress. The join confirms that all branches finished.`}</p>

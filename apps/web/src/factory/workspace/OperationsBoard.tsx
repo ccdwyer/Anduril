@@ -2,6 +2,7 @@ import {
   buildNoticeText,
   buildReadyText,
   checkFailedText,
+  earlierChecksPassedText,
   remoteOutcome,
   statusText,
 } from "@t3tools/shared/factoryInbox";
@@ -198,7 +199,10 @@ type Roster = ReturnType<typeof useRoster>;
 
 // The server records "verified" only when every criterion passed; skipped or empty runs are "blocked".
 function verificationLabel(operation: Ticket["operation"] | undefined, gt: Translate) {
-  switch (operation?.verification) {
+  const { verification, checkPause } = operation ?? {};
+  if (checkPause && (verification === "verified" || verification === "project_checks_passed"))
+    return earlierChecksPassedText(gt);
+  switch (verification) {
     case null:
     case undefined:
       return null;

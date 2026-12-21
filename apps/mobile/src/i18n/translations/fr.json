@@ -14847,17 +14847,17 @@
     ["check"],
     " » démarre dès qu’un ordinateur capable de l’exécuter est libre."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "La vérification « ",
     ["check"],
     " » n’a pas pu s’exécuter sur ",
     ["computer"],
-    ", votre code n’a donc pas encore été vérifié."
+    ", elle n’a donc pas encore vérifié votre code."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "La vérification « ",
     ["check"],
-    " » n’a pas pu s’exécuter, votre code n’a donc pas encore été vérifié."
+    " » n’a pas pu s’exécuter, elle n’a donc pas encore vérifié votre code."
   ],
   "38b471b9d3539140": "C’était le dernier essai, le build se termine donc.",
   "431355f5fc2c85a0": "Un propriétaire du projet peut corriger cela et relancer la vérification.",
@@ -14909,11 +14909,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "En attente d’envoi",
   "4b01ea58ff8e0431": "Reporté jusqu’à ce que quelqu’un le reprenne.",
   "af5b5ebf88ac87e3": ["Reporté jusqu’à ", ["time"], ". Il démarrera alors de lui-même."],
   "5f7c4c2352f9b670": "Compilation suspendue",
-  "a8f758902a174e85": "En attente à l’étape d’approbation",
   "e121151a772965f8": "Remplacé par une exécution ultérieure",
   "2faec29ad09e6a3e": "Build vérifié",
   "fea36988a8a851a5": "Pull request ouverte",
@@ -14924,7 +14922,7 @@
   "3ce55987c48d072a": "Approuvé · pas encore ajouté à votre projet",
   "c3f1af1fc7c04c01": "Approuvé · pas encore fusionné sur GitHub",
   "b18e3e588eda37c4": "Approuvée",
-  "f5da396e26d1216b": "Workflow terminé",
+  "76bb5f63b60dc7d5": "Terminé",
   "641abc6d6aaf8e16": "Modification annulée dans votre projet",
   "fa893ecb5e400c12": [
     "« ",
@@ -14951,6 +14949,7 @@
   "fad06dc39bd4844c": "La restauration nécessite votre attention",
   "0e7cdc18a4ce6591": "Demandez à un opérateur de vérifier la branche cible et le résultat de la restauration avant de réessayer.",
   "fb8c71d09b0d04b1": "Le builder a une question",
+  "26690e6582440adc": "En attente de démarrage",
   "0347f2bc84664da0": "Plafond du membre",
   "9928aa240bc43636": "Budget du projet",
   "d941bf007666c0ed": "Plafond par demande",
@@ -15018,12 +15017,11 @@
   "dbd1df6ba1f7b7fa": "Compilation en cours",
   "68502bac879512df": "Vérification du build",
   "e9c26e96842600df": "Relecture de la spécification",
-  "f1ae2de1e76193fe": "Workflow en cours",
+  "8d1b980fb4314aeb": "Travail en cours",
   "78ce700222a80783": "Vérification en file d’attente",
   "bd7e6dbacf4ad276": "Vérification du build",
   "ceb3f4b4aa94aff9": "Dépôt et branche de base",
   "f1cf76747ec54fcd": "Activité en pause",
-  "669cf578ca294636": "Démarrage du workflow",
   "f4e3b4237c09fc4b": "Build remplacé",
   "bb9a1455e8f58215": "Échec du workflow",
   "2e56cae9de7c5ebc": "Budget atteint",

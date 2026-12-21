@@ -4,6 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { ServerConfig } from "../config.ts";
 
+/** Web checks include building. Undefined: neither was turned on. */
+export type ChecksChoice = "web" | "building" | undefined;
+
 export const terminalChecks = Effect.fn("WebChecks.terminal")(function* (
   baseDir: string,
   mode: ServerConfig["Service"]["mode"] = "web",
@@ -14,13 +17,17 @@ export const terminalChecks = Effect.fn("WebChecks.terminal")(function* (
     mode === "desktop" ? "desktop-web-checks" : "web-checks",
   );
   const read = fs.readFileString(filePath).pipe(
-    Effect.map((value) => (value === "web" || value === "building" ? value : undefined)),
+    Effect.map((value): ChecksChoice =>
+      value === "web" || value === "building" ? value : undefined,
+    ),
     Effect.orElseSucceed(() => undefined),
   );
   return {
     read,
-    save: (enabled: boolean) =>
-      writeFileStringAtomically({ filePath, contents: enabled ? "web" : "building" }),
+    save: (choice: ChecksChoice) =>
+      choice === undefined
+        ? fs.remove(filePath, { force: true })
+        : writeFileStringAtomically({ filePath, contents: choice }),
   };
 });
 

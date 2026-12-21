@@ -14644,17 +14644,17 @@
     ["check"],
     "” startar när en dator som kan köra den är ledig."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Kontrollen ”",
     ["check"],
     "” kunde inte köras på ",
     ["computer"],
-    ", så din kod har inte kontrollerats än."
+    ", så den har inte kontrollerat din kod än."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Kontrollen ”",
     ["check"],
-    "” kunde inte köras, så din kod har inte kontrollerats än."
+    "” kunde inte köras, så den har inte kontrollerat din kod än."
   ],
   "38b471b9d3539140": "Det var det sista försöket, så bygget avslutas.",
   "431355f5fc2c85a0": "En projektägare kan åtgärda detta och köra kontrollen igen.",
@@ -14706,11 +14706,9 @@
       }
     ]
   ],
-  "8a1b4ff65170ebf0": "Väntar på utskick",
   "4b01ea58ff8e0431": "Uppskjutet tills någon återupptar det.",
   "af5b5ebf88ac87e3": ["Uppskjutet till ", ["time"], ". Då startar det av sig självt."],
   "5f7c4c2352f9b670": "Bygge pausat",
-  "a8f758902a174e85": "Väntar vid kontrollpunkt",
   "e121151a772965f8": "Ersatt av en senare körning",
   "2faec29ad09e6a3e": "Verifierat bygge",
   "fea36988a8a851a5": "Pull request öppen",
@@ -14721,7 +14719,7 @@
   "3ce55987c48d072a": "Godkänd · ännu inte tillagd i ditt projekt",
   "c3f1af1fc7c04c01": "Godkänd · ännu inte sammanfogad på GitHub",
   "b18e3e588eda37c4": "Godkänd",
-  "f5da396e26d1216b": "Arbetsflödet slutfört",
+  "76bb5f63b60dc7d5": "Klart",
   "641abc6d6aaf8e16": "Ångrat i ditt projekt",
   "fa893ecb5e400c12": [
     "”",
@@ -14748,6 +14746,7 @@
   "fad06dc39bd4844c": "Återställningen behöver åtgärdas",
   "0e7cdc18a4ce6591": "Låt en operatör verifiera målgrenen och återställningsresultatet innan du försöker igen.",
   "fb8c71d09b0d04b1": "Byggaren har en fråga",
+  "26690e6582440adc": "Väntar på att starta",
   "0347f2bc84664da0": "Medlemsgräns",
   "9928aa240bc43636": "Projektbudget",
   "d941bf007666c0ed": "Tak per begäran",
@@ -14815,12 +14814,11 @@
   "dbd1df6ba1f7b7fa": "Bygger",
   "68502bac879512df": "Verifierar bygget",
   "e9c26e96842600df": "Granskar specifikationen",
-  "f1ae2de1e76193fe": "Arbetsflödet körs",
+  "8d1b980fb4314aeb": "Arbetar med det",
   "78ce700222a80783": "Verifiering i kö",
   "bd7e6dbacf4ad276": "Kontrollerar bygget",
   "ceb3f4b4aa94aff9": "Kodförråd och basgren",
   "f1cf76747ec54fcd": "Aktiviteten är pausad",
-  "669cf578ca294636": "Startar arbetsflöde",
   "f4e3b4237c09fc4b": "Bygge ersatt",
   "bb9a1455e8f58215": "Arbetsflödet misslyckades",
   "2e56cae9de7c5ebc": "Budgeten nådd",

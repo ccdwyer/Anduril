@@ -40,7 +40,10 @@ import { makeLiveAgentTurnTransportLayer } from "../execution/ExecutionRuntime.t
 import { type ReviewRoute } from "./ReviewTransport.ts";
 
 // These tests are about other gates; builds are on for every project here.
-beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+beforeEach(() => {
+  vi.stubEnv("T3CODE_FACTORY", "1");
+  vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1");
+});
 afterEach(() => void vi.unstubAllEnvs());
 
 const platform = HostProcess.Platform.defaultValue();
@@ -162,6 +165,7 @@ function coordinator(filename: string, route?: ReviewRoute) {
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnv({
             env: {
+              T3CODE_FACTORY: "1",
               T3CODE_FACTORY_EXECUTION_ENABLED: "1",
               T3CODE_FACTORY_REMOTE_REVIEWS: JSON.stringify(route ? [route] : []),
             },

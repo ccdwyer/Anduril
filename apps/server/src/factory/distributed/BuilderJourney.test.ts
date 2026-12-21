@@ -72,7 +72,10 @@ import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import * as Worktrees from "../execution/WorktreeSessionCoordinator.ts";
 
 // These tests are about other gates; builds are on for every project here.
-beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+beforeEach(() => {
+  vi.stubEnv("T3CODE_FACTORY", "1");
+  vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1");
+});
 afterEach(() => void vi.unstubAllEnvs());
 
 const platform = HostProcess.Platform.defaultValue();
@@ -252,6 +255,7 @@ function coordinator(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnv({
             env: {
+              T3CODE_FACTORY: "1",
               T3CODE_FACTORY_EXECUTION_ENABLED: "1",
               ...(selected
                 ? {}
@@ -315,6 +319,7 @@ async function journey(
             T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
             T3CODE_FACTORY_DEFAULT_MODEL: model,
             T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: repoPath }),
+            T3CODE_FACTORY: "1",
             T3CODE_FACTORY_EXECUTION_ENABLED: "1",
             ...(builders ? { T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(builders) } : {}),
           },
