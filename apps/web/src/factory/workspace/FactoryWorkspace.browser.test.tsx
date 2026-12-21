@@ -2930,7 +2930,7 @@ it("orders project setup and links owners to the selected workflow and worker co
   const required = screen.getByText("Required", { exact: true }).element().nextElementSibling;
   const rows = [...(required?.querySelectorAll("dt") ?? [])];
   expect(rows.slice(0, 9).map((row) => row.textContent)).toEqual([
-    "Repository and base branch",
+    "Project folder and branch",
     "Folder for build copies",
     "Browser check",
     "Default workflow",
@@ -3727,7 +3727,7 @@ it("orders setup so Next never offers a step before the step it depends on", asy
   state.webBuild = "missing";
   await using screen = await render(setupBoard());
   const summary = screen.getByText("Project setup").element().closest("summary")!;
-  expect(summary.textContent).toContain("Next: Repository and base branch");
+  expect(summary.textContent).toContain("Next: Project folder and branch");
   await userEvent.click(screen.getByText("Project setup"));
   const rows = summary.closest("details")!.textContent!;
   expect(rows.indexOf("Browser check")).toBeLessThan(rows.indexOf("Default workflow"));
@@ -3840,7 +3840,7 @@ it("shows an owner's unfinished setup on a phone with the next action expanded",
   };
   await using screen = await render(setupBoard());
   const summary = screen.getByText("Project setup").element().closest("summary")!;
-  expect(summary.textContent).toContain("Next: Repository and base branch");
+  expect(summary.textContent).toContain("Next: Project folder and branch");
   expect(summary.closest("details")?.open).toBe(true);
   expect(summary.scrollWidth).toBeLessThanOrEqual(summary.clientWidth + 1);
   expect(summary.closest("details")?.hasAttribute("data-setup-required")).toBe(true);

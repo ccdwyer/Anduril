@@ -11,6 +11,7 @@ import { comparisonFor, inboxQueue, inboxRows } from "@t3tools/shared/factoryInb
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
   answered,
+  checkResultText,
   decisionAttempt,
   reviewHeader,
   reviewChanged,
@@ -152,6 +153,26 @@ function correctionReview(
 }
 
 describe("phone inbox", () => {
+  it("never words an earlier attempt's result as this build's", async () => {
+    const gt = await getGT();
+    const { candidate, report } = review();
+    const [own] = report!.verdicts;
+    for (const [verdict, words] of [
+      ["pass", "Passed"],
+      ["fail", "Failed"],
+    ] as const) {
+      const record = { ...own!, verdict };
+      expect(checkResultText(record, candidate.manifest, gt)).toBe(words);
+      for (const other of [
+        { attemptId: "previous" as typeof record.attemptId },
+        { headRevision: "older" as typeof record.headRevision },
+        { buildId: "older" as typeof record.buildId },
+      ])
+        expect(checkResultText({ ...record, ...other }, candidate.manifest, gt)).toBe(
+          "Earlier result",
+        );
+    }
+  });
   it("names the waiting computer and how to resume in the phone inbox", async () => {
     const { row } = review();
     const gt = await getGT();
@@ -634,7 +655,7 @@ describe("phone inbox", () => {
       comparisonCandidateId: "older",
       comparisons: [{ criterionId: "step", state: "already_true" as const }],
     };
-    expect(comparisonFor(operation, "step")?.result.state).toBe("already_true");
+    expect(comparisonFor(operation, "step")?.state).toBe("already_true");
     expect(reviewActions({ ...r, row: { ...r.row, operation } })?.approve).toBe(false);
   });
   it("requires matching visible proof, project authority and all web prerequisites", () => {

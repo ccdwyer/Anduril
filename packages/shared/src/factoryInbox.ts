@@ -2,6 +2,7 @@ import {
   FactoryNeedsYou,
   type DecisionRecordView,
   type FactoryEvidenceGetRunReportResult,
+  type VerdictRecord,
   type VerificationArtifact,
   type FactoryExecutionGetCandidateManifestResult,
   type FactorySlaReading,
@@ -147,6 +148,46 @@ export function checkReportedProof(
     ),
   };
   return { ...report, verdicts, accounting };
+}
+
+/** One run's report can still hold the results of an earlier attempt after a new build is committed. */
+export const isResultOfBuild = (
+  record: Pick<VerdictRecord, "attemptId" | "headRevision" | "buildId">,
+  build: Pick<
+    FactoryExecutionGetCandidateManifestResult["manifest"],
+    "attemptId" | "headSha" | "buildId"
+  >,
+) =>
+  record.attemptId === build.attemptId &&
+  record.headRevision === build.headSha &&
+  record.buildId === build.buildId;
+
+/** Leaves out the results of other builds, so their checks count as not run for this one. */
+export function withResultsOfBuild(
+  report: FactoryEvidenceGetRunReportResult,
+  build: Parameters<typeof isResultOfBuild>[1],
+): FactoryEvidenceGetRunReportResult {
+  const verdicts = report.verdicts.filter((record) => isResultOfBuild(record, build));
+  if (verdicts.length === report.verdicts.length) return report;
+  const count = (verdict: VerdictRecord["verdict"]) =>
+    verdicts.filter((record) => record.verdict === verdict).length;
+  const missing = report.criteria.filter(
+    ({ criterionId }) => !verdicts.some((record) => record.criterionId === criterionId),
+  ).length;
+  return {
+    ...report,
+    verdicts,
+    // The server's reasons can describe a result that was left out.
+    acceptance: { ...report.acceptance, blockingReasons: [] },
+    accounting: {
+      ...report.accounting,
+      passed: count("pass"),
+      failed: count("fail"),
+      excepted: count("exception"),
+      blocked: count("blocked") + missing,
+      executed: verdicts.filter((record) => record.executed).length,
+    },
+  };
 }
 
 export function matchesAcceptedChecks({
@@ -830,7 +871,7 @@ export function statusText(
     case "briefChanged":
       return gt`Build superseded`;
     case "repository":
-      return gt`Repository and base branch`;
+      return gt`Project folder and branch`;
     case "quarantined":
       return gt`Activity paused`;
     case "dispatching":
@@ -928,28 +969,19 @@ export function reviewMessage(
   }
 }
 
-type Scope = "ticket" | "feature" | "change";
 export function comparisonFor(operation: FactoryWorkItemOperation | undefined, id: string) {
   const feature = operation?.feature;
   const ticket = feature?.tickets.flatMap((t) => t.checks ?? []).find((c) => c.criterionId === id);
-  const result = ticket
-    ? ticket.comparison
-    : operation?.comparisons?.find((c) => c.criterionId === id);
-  const scope: Scope = ticket ? "ticket" : feature ? "feature" : "change";
-  return result && { result, scope };
+  return ticket ? ticket.comparison : operation?.comparisons?.find((c) => c.criterionId === id);
 }
 
-export function comparisonMessage(
-  { result, scope }: { result: FactoryCheckComparison; scope: Scope },
-  gt: Translate,
-) {
+/** `canOpen`: this person can open the build here, so looking at it is something they can do. */
+export function comparisonMessage(result: FactoryCheckComparison, gt: Translate, canOpen = false) {
   if (result.state === "not_already_true") return null;
   if (result.state === "already_true")
-    return scope === "ticket"
-      ? gt`This check already passed before the build, so it can't show what this ticket changed.`
-      : scope === "feature"
-        ? gt`This check already passed before the build, so it can't show what this feature changed.`
-        : gt`This check already passed before the build, so it can't show what this change did.`;
+    return canOpen
+      ? gt`This was already true before the build, so the check can't show what changed. Look at the build yourself before you decide.`
+      : gt`This was already true before the build, so the check can't show what changed.`;
   return result.state === "comparing"
     ? gt`Comparing with the starting version…`
     : result.reason === "build"
@@ -1014,6 +1046,6 @@ export function reviewDecisionText(gt: Translate) {
     stop: gt`Stop here`,
     approve: gt`Approve this build`,
     cost: gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`,
-    end: gt`Stop here ends this request without delivering the build or starting another one.`,
+    end: gt`Stop here ends this request. Nothing is added to your project and no new build starts.`,
   };
 }

@@ -9,7 +9,6 @@ import {
   chatReleaseDecisionId,
   CommandId,
   type CriterionId,
-  type DecisionRecordView,
   waiverCommandId,
   type EnvironmentId,
   type FactoryRequestId,
@@ -28,6 +27,8 @@ import {
   approvalWaitsForCheck,
   remoteProofText,
   checkReportedProof,
+  isResultOfBuild,
+  withResultsOfBuild,
   matchesAcceptedChecks,
   requestProgressText,
 } from "@t3tools/shared/factoryInbox";
@@ -47,6 +48,7 @@ import {
   type DecisionRecordDrawerProps,
   recordedReason,
 } from "../decisions/DecisionRecordDrawer";
+import type { FillCorrection } from "../decisions/BuildDecision";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
@@ -106,6 +108,8 @@ export interface FactoryB2PanelsProps {
   readonly reviewOpen?: boolean;
   readonly runId?: FactoryRunId | null;
   readonly projectId?: ProjectId | null;
+  /** The request in the person's own words. */
+  readonly request?: string | null | undefined;
   readonly onRequestRevision?: (context: PreviewRevisionContext, prefix: string) => void;
   readonly renderScreenshotAnnotator?: (
     artifact: VerificationArtifact,
@@ -113,6 +117,15 @@ export interface FactoryB2PanelsProps {
     onClose: () => void,
   ) => ReactNode;
 }
+
+/** A ticket reads "[web] words: checks". A check is titled with the person's own words. */
+const requested = (
+  ticket: string | null | undefined,
+  checks: ReadonlyArray<{ readonly title: string }> | undefined,
+) => {
+  const text = ticket?.replace(/^\[(?:(?:web|ios|android)(?:, )?)+\] /, "");
+  return checks?.find(({ title }) => title.trim() && text?.startsWith(`${title}: `))?.title ?? text;
+};
 
 /**
  * Composite Milestone B2 PM UI container dropped directly into Wave 2's `FactoryB2Slot.tsx`.
@@ -138,9 +151,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
   const waiverRequests = useRef(new Map<string, CommandId>());
-  const fillCorrection = useRef<
-    ((decision: DecisionRecordView, note: string, ticket?: string) => void) | null
-  >(null);
+  const fillCorrection = useRef<FillCorrection | null>(null);
   const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
   const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -442,12 +453,12 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (currentCandidate || stoppedCandidate) &&
     correlation.intentRevision === recorded?.acceptance.intentRevision &&
     candidates.data?.verification?.status === "verified" &&
-    recorded?.verdicts.every(
-      (record) =>
-        record.attemptId === candidate.attemptId &&
-        record.headRevision === candidate.headSha &&
-        record.buildId === candidate.buildId,
-    );
+    recorded?.verdicts.every((record) => isResultOfBuild(record, candidate));
+  const reportedBuild = currentCandidate || stoppedCandidate ? candidate : null;
+  const ownResults = reportedBuild
+    ? recorded?.verdicts.filter((record) => isResultOfBuild(record, reportedBuild))
+    : recorded?.verdicts;
+  const earlierBuild = !!recorded?.verdicts.length && !ownResults?.length;
   const earlierSettings =
     boundCandidate &&
     (verificationJob?.reverify === "settings_changed" ||
@@ -894,10 +905,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       recorded?.criteria.map((c) => {
         const comparison = comparisonFor(operation, c.criterionId);
         return (
-          comparison?.result.state === "already_true" && (
+          comparison?.state === "already_true" && (
             <p key={c.criterionId} className="text-sm wrap-anywhere">
               {c.expectationText}
-              <ComparisonNote {...comparison} />
+              <ComparisonNote result={comparison} />
             </p>
           )
         );
@@ -984,11 +995,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         )
       : undefined;
   const askForFix = target
-    ? (note: string, ticket?: string) => fillCorrection.current?.(target, note, ticket)
+    ? (note: string, ticket?: string) => fillCorrection.current?.(target.decisionId, note, ticket)
     : undefined;
 
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
-  const shownReport =
+  const checkedReport =
     report && proofWithdrawn && !verifiedReport
       ? checkReportedProof(
           {
@@ -1000,6 +1011,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const shownReport =
+    checkedReport && reportedBuild && !earlierBuild
+      ? withResultsOfBuild(checkedReport, reportedBuild)
+      : checkedReport;
   const updating =
     building ||
     checking ||
@@ -1010,18 +1025,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (v) => v.verdict === "fail" || v.verdict === "blocked",
   );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
-  const withOpinion =
-    (content: ReactNode | ((approved: boolean) => ReactNode)) => (approved: boolean) => {
-      const checks = typeof content === "function" ? content(approved) : content;
-      return reviews ? (
-        <>
-          {checks}
-          <SecondReview reviews={reviews} />
-        </>
-      ) : (
-        checks
-      );
-    };
   const trialCard =
     currentReview &&
     verifiedReport &&
@@ -1055,7 +1058,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
     />
   );
-  const renderEvidence = (approved = false) => (
+  const alerts = (
     <>
       {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
@@ -1066,8 +1069,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             onClick={() => previewsQuery.refresh()}
           >{gt`Retry`}</Button>
         </div>
-      ) : !readOnly && otherCards.length > 0 ? (
-        renderPreviews(otherCards)
       ) : null}
 
       {evidenceFailure ? (
@@ -1081,7 +1082,49 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           >{gt`Retry`}</Button>
         </div>
       ) : null}
-
+    </>
+  );
+  const otherPreviews =
+    !previewsQuery.error && !readOnly && otherCards.length > 0 ? renderPreviews(otherCards) : null;
+  const showsReport =
+    shownReport !== null &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !temporary &&
+    (!readOnly || stoppedCandidate) &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate) &&
+    progress !== "startFailed" &&
+    progress !== "rebuild" &&
+    !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
+    (!updating ||
+      (progress !== null &&
+        !shownReport.acceptance.accepted &&
+        (previousFailure ||
+          (shownReport.accounting.blocked > 0 &&
+            shownReport.verdicts.length < shownReport.criteria.length))));
+  const showsArtifacts =
+    artifacts.length > 0 &&
+    !wrongRun &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate);
+  const captures =
+    snapshots !== null ? (
+      <AmbientSnapshotsStrip
+        key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
+        snapshots={snapshots.snapshots}
+        usage={snapshots.usage}
+        config={snapshots.config}
+        {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
+      />
+    ) : null;
+  const earlierProof = new Set(
+    recorded?.verdicts
+      .filter((record) => !ownResults?.includes(record))
+      .flatMap((record) => record.artifactIds),
+  );
+  const renderEvidence = (approved = false) => (
+    <>
       {earlierReviews.map((decision) => {
         const earlier = history.error
           ? []
@@ -1107,23 +1150,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           </details>
         );
       })}
-      {shownReport !== null &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !temporary &&
-      (!readOnly || stoppedCandidate) &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) &&
-      progress !== "startFailed" &&
-      progress !== "rebuild" &&
-      !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
-      (!updating ||
-        (progress !== null &&
-          !shownReport.acceptance.accepted &&
-          (previousFailure ||
-            (shownReport.accounting.blocked > 0 &&
-              shownReport.verdicts.length < shownReport.criteria.length)))) ? (
+      {showsReport ? (
         <VerdictSummaryTable
-          earlierSettings={earlierSettings && !approved}
+          earlierResult={
+            earlierBuild ? "other_build" : earlierSettings && !approved ? "settings" : undefined
+          }
           waitsForCheck={waitsForCheck}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
@@ -1132,26 +1163,28 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           verdicts={shownReport.verdicts}
           accounting={shownReport.accounting}
           acceptance={shownReport.acceptance}
-          canGrantException={!readOnly && (props.reviewOpen ? canApprove : canOperate)}
+          canGrantException={
+            !readOnly && !earlierBuild && (props.reviewOpen ? canApprove : canOperate)
+          }
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
-          onAskForFix={askForFix}
+          onAskForFix={earlierBuild ? undefined : askForFix}
           onGrantException={handleGrantException}
         />
       ) : null}
 
-      {artifacts.length > 0 &&
-      !wrongRun &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) ? (
+      {showsArtifacts ? (
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
-          {...(earlierSettings && !approved
+          {...(earlierBuild || (earlierSettings && !approved)
             ? { currentArtifactIds: new Set<string>() }
             : artifactsQuery.data?.currentArtifactIds
-              ? { currentArtifactIds: new Set(artifactsQuery.data.currentArtifactIds) }
+              ? {
+                  currentArtifactIds: new Set(
+                    artifactsQuery.data.currentArtifactIds.filter((id) => !earlierProof.has(id)),
+                  ),
+                }
               : {})}
           unavailableArtifactIds={new Set(artifactsQuery.data?.unavailableArtifactIds)}
           canAnnotate={({ binding }) =>
@@ -1174,18 +1207,30 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             : {})}
         />
       ) : null}
-
-      {snapshots !== null ? (
-        <AmbientSnapshotsStrip
-          key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
-          snapshots={snapshots.snapshots}
-          usage={snapshots.usage}
-          config={snapshots.config}
-          {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
-        />
-      ) : null}
     </>
   );
+
+  // The review shows proof on request; a failed or blocked check of this build opens it.
+  const renderCheckDetails = (approved = false, open = false) =>
+    showsReport || showsArtifacts || earlierReviews.length > 0 || captures ? (
+      <details
+        open={!earlierBuild && (open || (!approved && showsReport && previousFailure))}
+        data-testid="check-details"
+        className="text-xs"
+      >
+        <summary className="cursor-pointer font-medium">{gt`Check details`}</summary>
+        <div className="space-y-2 pt-2">
+          {renderEvidence(approved)}
+          {captures && (
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">{gt`Screen captures from the build`}</summary>
+              {captures}
+            </details>
+          )}
+        </div>
+      </details>
+    ) : null;
+  const opinion = reviews && <SecondReview reviews={reviews} />;
 
   return (
     <div
@@ -1226,7 +1271,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               >{gt`Refresh`}</Button>
             </div>
           )}
-          {renderEvidence()}
+          {alerts}
+          {renderCheckDetails()}
+          {otherPreviews}
           {!waiting && visibleDecisions.length > 0 && (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           )}
@@ -1240,28 +1287,42 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           environmentId={environmentId}
           projectId={projectId}
           requestId={requestId}
-          drawer={{ ...drawer, fillCorrection }}
+          request={requested(props.request, judgment?.criteria ?? report?.criteria)}
+          drawer={drawer}
+          fillCorrection={fillCorrection}
+          waived={report?.acceptance.accepted ? report.accounting.excepted : 0}
+          alerts={alerts}
+          previews={otherPreviews}
+          opinion={opinion}
           visibleDecisions={visibleDecisions}
-          tryBuild={
+          previewHost={setup?.webPreview ? setup.previewHost : undefined}
+          renderTryBuild={
             !readOnly &&
             verifiedReport &&
             report?.acceptance.accepted &&
             !proofWithdrawn &&
             candidate &&
-            projectId ? (
-              <TryBuild
-                onAskForFix={askForFix}
-                key={JSON.stringify([reviewerKey, candidate.candidateId])}
-                environmentId={environmentId}
-                projectId={projectId}
-                requestId={requestId}
-                candidate={candidate}
-                criteria={report.criteria}
-                preview={trialCard && renderPreviews([trialCard])}
-              />
-            ) : null
+            projectId
+              ? (publish) => (
+                  <TryBuild
+                    onAskForFix={askForFix}
+                    key={JSON.stringify([reviewerKey, candidate.candidateId])}
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    requestId={requestId}
+                    candidate={candidate}
+                    criteria={report.criteria}
+                    preview={
+                      <>
+                        {trialCard && renderPreviews([trialCard])}
+                        {publish}
+                      </>
+                    }
+                  />
+                )
+              : null
           }
-          evidence={withOpinion(
+          renderEvidence={(approved, open) =>
             judgment ? (
               <section
                 className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
@@ -1312,15 +1373,19 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     )}
                   </details>
                 )}
-                {judgment.confirmed ? (
+              </section>
+            ) : (
+              renderCheckDetails(approved, open)
+            )
+          }
+          confirmations={
+            judgment && (
+              <>
+                {judgment.confirmed && (
                   <p>
                     {gt`A person judged each criterion.`} · <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
                     {new Date(judgment.confirmed.atMs).toLocaleString()}
                   </p>
-                ) : (
-                  projectPassed && (
-                    <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
-                  )
                 )}
                 {judgment.criteria.map(({ id, title, expectation }) => (
                   <label key={id} className="flex items-start gap-2 border-t pt-2">
@@ -1351,11 +1416,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     </span>
                   </label>
                 ))}
-              </section>
-            ) : (
-              renderEvidence
-            ),
-          )}
+              </>
+            )
+          }
           readOnly={readOnly}
           building={building}
           progress={progress}
@@ -1449,7 +1512,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : (
         <>
+          {otherPreviews}
+          {alerts}
           {renderEvidence()}
+          {captures}
           {visibleDecisions.length ? (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           ) : null}

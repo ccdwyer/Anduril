@@ -27,7 +27,8 @@ export interface GrantExceptionDraft {
 
 export interface VerdictSummaryTableProps {
   readonly progress?: RequestProgress;
-  readonly earlierSettings?: boolean;
+  /** Why this is not the build's current result: the check settings changed, or another attempt made it. */
+  readonly earlierResult?: "settings" | "other_build" | undefined;
   /** A later check of this run still has to run, so the run is not accepted yet. */
   readonly waitsForCheck?: boolean | undefined;
   readonly operation?: FactoryWorkItemOperation | undefined;
@@ -167,7 +168,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
   const blocked = Math.max(0, accounting.blocked - missing);
   const pendingOnly = missing > 0 && blocked === 0 && accounting.failed === 0;
   const previous =
-    props.earlierSettings ||
+    props.earlierResult ||
     (waiting &&
       (props.progress === "revising" ||
         props.progress === "building" ||
@@ -212,7 +213,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         <div
           data-testid="verdict-acceptance-banner"
           className={`rounded-md border px-3 py-2 ${
-            props.earlierSettings || (props.waitsForCheck && acceptance.accepted)
+            props.earlierResult || (props.waitsForCheck && acceptance.accepted)
               ? "border-border bg-muted text-muted-foreground"
               : acceptance.accepted
                 ? "border-success/35 bg-success/10 text-success"
@@ -222,15 +223,17 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">
               {previous && <>{gt`Earlier result`} · </>}
-              {props.earlierSettings
-                ? gt`Check settings changed since this result. Verify again before approving.`
-                : !acceptance.accepted
-                  ? gt`Not all checks passed`
-                  : accounting.excepted > 0
-                    ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
-                    : props.waitsForCheck
-                      ? earlierChecksPassedText(gt)
-                      : gt`Checks passed`}
+              {props.earlierResult === "other_build"
+                ? gt`This result is from an earlier attempt, not from this build.`
+                : props.earlierResult === "settings"
+                  ? gt`Check settings changed since this result. Verify again before approving.`
+                  : !acceptance.accepted
+                    ? gt`Not all checks passed`
+                    : accounting.excepted > 0
+                      ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
+                      : props.waitsForCheck
+                        ? earlierChecksPassedText(gt)
+                        : gt`Checks passed`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">
@@ -264,14 +267,20 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         </span>
         <span
           className={
-            props.earlierSettings
+            props.earlierResult
               ? "rounded border border-border px-2 py-0.5"
               : "rounded border border-success/30 px-2 py-0.5 text-success"
           }
         >
           {gt`Passed: ${{ count: accounting.passed }}`}
         </span>
-        <span className="rounded border border-destructive/30 px-2 py-0.5 text-destructive">
+        <span
+          className={
+            props.earlierResult
+              ? "rounded border border-border px-2 py-0.5"
+              : "rounded border border-destructive/30 px-2 py-0.5 text-destructive"
+          }
+        >
           {gt`Failed: ${{ count: accounting.failed }}`}
         </span>
         <span className="rounded border border-warning/35 px-2 py-0.5 text-warning-foreground">
@@ -327,7 +336,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                     ) : (
                       <span
                         data-testid={`verdict-badge-${criterion.criterionId}`}
-                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${props.earlierSettings ? "border-border text-muted-foreground" : verdictBadgeClass(effectiveVerdict)}`}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${props.earlierResult ? "border-border text-muted-foreground" : verdictBadgeClass(effectiveVerdict)}`}
                       >
                         {verdictLabel(effectiveVerdict, gt)}
                       </span>
@@ -347,7 +356,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Expected:`}</span>{" "}
                     <span>{record?.expectedSummary || criterion.expectationText}</span>
-                    {comparison && record?.verdict === "pass" && <ComparisonNote {...comparison} />}
+                    {comparison && record?.verdict === "pass" && (
+                      <ComparisonNote result={comparison} />
+                    )}
                   </div>
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}
