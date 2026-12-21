@@ -40,6 +40,7 @@ export interface ManualPushComposerProps {
       | undefined;
     statusUnavailable: boolean;
     statusPending: boolean;
+    statusUnanswered: boolean;
     refresh: () => void;
     /** "Accept and queue" already tried this submission: show why it did not queue. */
     queueFailure?: FactoryIntakeError | "unknown" | undefined;
@@ -229,6 +230,8 @@ export function ManualPushComposer(props: ManualPushComposerProps) {
     saveDraft(next);
   };
   const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  if (refreshing && !props.quick?.statusPending) setRefreshing(false);
   // The quick path has no fields to edit and no queue view; its retry reuses the same submission ID.
   const unknownOutcome = props.quick
     ? gt`The brief is accepted, but we couldn't confirm it was queued. It may or may not be queued. Pressing Queue this work again is safe: it never queues it twice.`
@@ -342,8 +345,14 @@ export function ManualPushComposer(props: ManualPushComposerProps) {
         variant="outline"
         size="compact"
         data-testid="refresh-approved-work"
-        disabled={props.quick.statusPending}
-        onClick={props.quick.refresh}
+        disabled={props.quick.statusUnanswered && !refreshing}
+        // Disabling the pressed button would drop keyboard focus.
+        aria-disabled={refreshing || undefined}
+        onClick={() => {
+          if (refreshing) return;
+          setRefreshing(true);
+          props.quick?.refresh();
+        }}
       >{gt`Refresh`}</Button>
     );
     const current = receipt?.workItemId === workItemId ? receipt : null;

@@ -185,6 +185,7 @@ export function ChatIntake(props: ChatIntakeProps) {
         })
       : null,
   );
+  const queueUnanswered = useAccessUnanswered(environmentId, actorKey, [queue]);
   useRefetchOnRequestActivity(environmentId, requestId, queue.refresh);
   const runFailed = !!queue.data?.operations?.some(
     (op) => op.projectId === projectId && op.requestId === requestId && op.run === "failed",
@@ -427,6 +428,7 @@ export function ChatIntake(props: ChatIntakeProps) {
               ),
               findReceipt,
               statusPending: queue.isPending,
+              statusUnanswered: queueUnanswered,
               statusUnavailable,
               refresh: queue.refresh,
               queueFailure: props.quick.queueFailure,
