@@ -1526,7 +1526,7 @@ export const layer = Layer.effect(
                   ? webhookPolicyBlock
                   : !active.enabled
                     ? "The task was paused before this delivery ran."
-                    : null;
+                    : yield* startHold.reason;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
