@@ -1,7 +1,45 @@
+import { ThreadId } from "@t3tools/contracts";
+import { answerDeadlineText } from "@t3tools/shared/factoryInbox";
+import { getGT } from "gt-react-native";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vite-plus/test";
 import { useOpenedItem } from "./useOpenedItem";
+
+it("gives the server's deadline only to people who may answer", async () => {
+  const gt = await getGT();
+  const question = { threadId: ThreadId.make("factory:builder"), askedAtMs: 0 };
+  const time = (atMs: number) => `T${atMs}`;
+  expect(answerDeadlineText({ ...question, answerByMs: 5 }, false, gt, time)).toBeNull();
+  expect(answerDeadlineText({ ...question, answerByMs: 5 }, true, gt, time)).toBe(
+    "Answer by T5 or this build stops.",
+  );
+  expect(answerDeadlineText(question, true, gt, time)).toBe(
+    "The build waits for the answer and stops if it takes too long.",
+  );
+});
+
+it("drops an opened question once it is answered, then holds the review that follows", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Screen({ current }: { current?: string }) {
+    const { row } = useOpenedItem(current, true, (opened) => opened.startsWith("question"));
+    return <>{row ?? "gone"}</>;
+  }
+  const show = (current?: string) => {
+    act(() => root.render(<Screen {...(current ? { current } : {})} />));
+    return container.textContent;
+  };
+  try {
+    expect(show("question 1")).toBe("question 1");
+    expect(show("question 2")).toBe("question 2");
+    expect(show()).toBe("gone");
+    expect(show("review 1")).toBe("review 1");
+    expect(show("review 2")).toBe("review 1");
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it("keeps the opened build and note when polling updates a row, then removes it before the reply", async () => {
   const reply = Promise.withResolvers<void>();

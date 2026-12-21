@@ -11017,6 +11017,8 @@
   "ba2b444c4aebc6ec": "This connection cannot update the thread's branch.",
   "9ca21d8f7622f31a": "Attachments are not ready",
   "e8e508394f9ae7ab": "Wait for uploads to finish, or retry failed uploads.",
+  "cf08e690c050c0af": "Failed to submit user input.",
+  "23461ee9ffbb6b52": "Failed to dismiss the question.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -11322,6 +11324,11 @@
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
+  "ea9110feed1fe2c3": "Factory board",
+  "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
+  "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
+  "5c8b555bec069929": "Answer",
+  "11cccede51709dd6": "This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.",
   "053322d31afcd8d2": "Opening in file viewer...",
   "cf8945adc42c2347": "Partial file",
   "9aaf46b24c3eeb6f": "Preview limited to the first 1 MB. Save or share the file to read it in full.",

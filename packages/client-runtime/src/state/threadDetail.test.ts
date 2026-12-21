@@ -8,6 +8,7 @@ import {
   NodeId,
   RunId,
   RuntimeRequestId,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
@@ -154,6 +155,32 @@ it("exposes a thread sync error as data and clears it on recovery", () => {
     unmount();
     registry.dispose();
   }
+});
+
+it.each([
+  ["factory:builder", "interrupted", "expired", true],
+  ["factory:builder", "running", "pending", false],
+  // A message sent after the turn ended starts another one, and the chat takes messages again.
+  ["factory:builder", "running", "expired", false],
+  ["factory:builder", "interrupted", "resolved", false],
+  // Stopping an open question in an ordinary chat must leave its message box alone.
+  ["thread-ordinary", "interrupted", "cancelled", false],
+] as const)("%s with a %s turn and a %s question: lapsed is %s", (id, run, question, lapsed) => {
+  const projection = {
+    ...v2Projection,
+    runs: [{ id: RunId.make("run-1"), status: run }],
+    runtimeRequests: [
+      { kind: "user_input", status: question, responseCapability: { type: "live" } },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const state = Atom.make(
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => state);
+  const registry = AtomRegistry.make();
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make(id) };
+  expect(registry.get(details.builderQuestionLapsedAtom(ref))).toBe(lapsed);
+  registry.dispose();
 });
 
 describe("lastVisitedAtAtom", () => {

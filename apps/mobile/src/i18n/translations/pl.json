@@ -12180,6 +12180,8 @@
   "ba2b444c4aebc6ec": "To połączenie nie może zaktualizować gałęzi wątku.",
   "9ca21d8f7622f31a": "Załączniki nie są gotowe",
   "e8e508394f9ae7ab": "Poczekaj, aż wysyłki się zakończą, albo ponów nieudane wysyłki.",
+  "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
+  "23461ee9ffbb6b52": "Nie udało się zamknąć pytania.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -12505,6 +12507,11 @@
   "1dd993097b000338": "Nie udało się wyświetlić diffu",
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
+  "ea9110feed1fe2c3": "Tablica Factory",
+  "4adbe7d6f1ade387": "Kompilacja czeka na odpowiedź i zatrzyma się, jeśli potrwa to zbyt długo.",
+  "a0ec2d5a4a081763": ["Odpowiedz do ", ["time"], ", inaczej ta kompilacja się zatrzyma."],
+  "5c8b555bec069929": "Odpowiedz",
+  "11cccede51709dd6": "Ta kompilacja zatrzymała się, zanim odpowiedziano na pytanie buildera. Na odpowiedź tutaj jest już za późno: wysłana teraz wiadomość nie dotrze do kompilacji. Otwórz tablicę Factory, aby uruchomić kompilację ponownie.",
   "053322d31afcd8d2": "Otwieranie w przeglądarce plików...",
   "cf8945adc42c2347": "Częściowy plik",
   "9aaf46b24c3eeb6f": "Podgląd ograniczony do pierwszego 1 MB. Zapisz lub udostępnij plik, aby przeczytać go w całości.",

@@ -11238,6 +11238,8 @@
   "ba2b444c4aebc6ec": "Diese Verbindung kann den Branch des Threads nicht aktualisieren.",
   "9ca21d8f7622f31a": "Anhänge sind nicht bereit",
   "e8e508394f9ae7ab": "Warte, bis die Uploads abgeschlossen sind, oder wiederhole fehlgeschlagene Uploads.",
+  "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
+  "23461ee9ffbb6b52": "Die Frage konnte nicht geschlossen werden.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -11548,6 +11550,11 @@
   "1dd993097b000338": "Diff konnte nicht angezeigt werden",
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
+  "ea9110feed1fe2c3": "Factory-Board",
+  "4adbe7d6f1ade387": "Der Build wartet auf die Antwort und stoppt, wenn es zu lange dauert.",
+  "a0ec2d5a4a081763": ["Antworte bis ", ["time"], ", sonst stoppt dieser Build."],
+  "5c8b555bec069929": "Antworten",
+  "11cccede51709dd6": "Dieser Build wurde gestoppt, bevor die Frage des Builders beantwortet war. Hier zu antworten ist zu spät: Eine Nachricht erreicht den Build jetzt nicht mehr. Öffne das Factory-Board, um den Build erneut zu starten.",
   "053322d31afcd8d2": "Wird im Datei-Viewer geöffnet...",
   "cf8945adc42c2347": "Unvollständige Datei",
   "9aaf46b24c3eeb6f": "Vorschau auf das erste 1 MB begrenzt. Speichere oder teile die Datei, um sie vollständig zu lesen.",

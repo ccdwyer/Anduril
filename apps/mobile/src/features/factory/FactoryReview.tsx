@@ -29,8 +29,7 @@ import { Image, Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { usePreparedConnection, useEnvironmentSessionId } from "../../state/session";
+import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   answered,
@@ -51,6 +50,8 @@ import {
   type Review,
 } from "./inboxModel";
 import { decisionReceipt, decide, proofImage, readReview } from "./inboxRpc";
+import { AnswerQuestion } from "./BuilderQuestion";
+import { useOpenFactory } from "./useOpenFactory";
 
 type ServerRow = Row & {
   actor: Review["principal"]["actorId"];
@@ -514,7 +515,7 @@ export function FactoryReview({
   const gt = useGT();
   const { environmentId, actor } = row;
   const registry = useContext(RegistryContext);
-  const prepared = usePreparedConnection(environmentId);
+  const openFactory = useOpenFactory(environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
   const session = useMemo(
     () => (connected && sessionId ? { sessionId } : null),
@@ -533,7 +534,10 @@ export function FactoryReview({
   const { item, operation } = header;
   const stop = deliveryStop(header, gt);
   const requestId = operation?.requestId ?? item.requestId;
-  const inspect = !!row.operation?.runId && !!requestId;
+  const hasRun = !!row.operation?.runId && !!requestId;
+  // A builder that waits for an answer has no result to review yet.
+  const question = row.operation?.question;
+  const inspect = hasRun && !question;
   const [opened, setOpened] = useState(row.item);
   const retry = () => setOpened({ ...row.item });
   const key = submissionKey(environmentId, actor, header);
@@ -598,16 +602,6 @@ export function FactoryReview({
     return () => controller.abort();
   }, [registry, environmentId, actor, key, opened, inspect, session]);
   const location = remoteProofText(operation?.buildNotice, gt);
-  const open = async () => {
-    if (prepared._tag !== "Some") return;
-    const url = new URL("/workflows", prepared.value.httpBaseUrl);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-    url.searchParams.set("env", environmentId);
-    url.searchParams.set("factoryProject", item.projectId);
-    url.searchParams.set("section", inspect ? "run" : "board");
-    if (requestId) url.searchParams.set("request", requestId);
-    if (!(await tryOpenExternalUrl(url.href))) Dialog.alert(gt`Could not open the link`);
-  };
   return (
     <>
       <Text className="text-foreground-muted">
@@ -615,6 +609,7 @@ export function FactoryReview({
       </Text>
       <Text className="font-t3-bold text-xl">{item.redactedSummary}</Text>
       <Text>{inboxTitle(header, gt)}</Text>
+      {question && <AnswerQuestion environmentId={environmentId} question={question} />}
       {stop && <Text>{stop.action}</Text>}
       {location && <Text>{location}</Text>}
       {operation?.builderNote ? <Text>{operation.builderNote}</Text> : null}
@@ -671,8 +666,8 @@ export function FactoryReview({
       <Text className="text-foreground-muted">{gt`Open the web app to try the build or finish a review that needs more steps.`}</Text>
       <Button
         label={gt`Open on the web`}
-        disabled={prepared._tag !== "Some"}
-        onPress={() => void open()}
+        disabled={openFactory === null}
+        onPress={() => void openFactory?.(item.projectId, hasRun ? "run" : "board", requestId)}
       />
     </>
   );

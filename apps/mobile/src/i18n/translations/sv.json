@@ -11125,6 +11125,8 @@
   "ba2b444c4aebc6ec": "Den här anslutningen kan inte uppdatera trådens gren.",
   "9ca21d8f7622f31a": "Bilagorna är inte klara",
   "e8e508394f9ae7ab": "Vänta tills uppladdningarna är klara, eller försök igen med misslyckade uppladdningar.",
+  "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
+  "23461ee9ffbb6b52": "Det gick inte att stänga frågan.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -11431,6 +11433,11 @@
   "1dd993097b000338": "Kunde inte visa diffen",
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
+  "ea9110feed1fe2c3": "Factory-tavla",
+  "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
+  "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
+  "5c8b555bec069929": "Svara",
+  "11cccede51709dd6": "Bygget stoppades innan byggarens fråga hade besvarats. Det är för sent att svara här: ett meddelande som skickas nu når inte bygget. Öppna Factory-tavlan för att starta bygget igen.",
   "053322d31afcd8d2": "Öppnar i filvisaren...",
   "cf8945adc42c2347": "Ofullständig fil",
   "9aaf46b24c3eeb6f": "Förhandsvisningen är begränsad till den första 1 MB. Spara eller dela filen för att läsa hela.",

@@ -11216,6 +11216,8 @@
   "ba2b444c4aebc6ec": "Esta conexión no puede actualizar la rama del hilo.",
   "9ca21d8f7622f31a": "Los adjuntos no están listos",
   "e8e508394f9ae7ab": "Espera a que terminen las subidas o reintenta las fallidas.",
+  "cf08e690c050c0af": "No se pudo enviar la respuesta del usuario.",
+  "23461ee9ffbb6b52": "No se pudo descartar la pregunta.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -11528,6 +11530,11 @@
   "1dd993097b000338": "No se pudo mostrar el diff",
   "9f5803fbf9c4c9f2": "Prueba a cargar de nuevo la vista del diff.",
   "6303d25312581389": "Reintentar diff",
+  "ea9110feed1fe2c3": "Tablero de Factory",
+  "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
+  "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
+  "5c8b555bec069929": "Responder",
+  "11cccede51709dd6": "Esta compilación se detuvo antes de que se respondiera la pregunta del builder. Ya es tarde para responder aquí: un mensaje enviado ahora no llega a la compilación. Abre el tablero de Factory para iniciarla de nuevo.",
   "053322d31afcd8d2": "Abriendo en el visor de archivos...",
   "cf8945adc42c2347": "Archivo parcial",
   "9aaf46b24c3eeb6f": "La vista previa se limita al primer MB. Guarda o comparte el archivo para leerlo entero.",

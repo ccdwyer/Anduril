@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { Notice } from "../../components/ui/Notice";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
@@ -73,6 +74,9 @@ export interface PendingUserInputCardProps {
   ) => void;
   readonly onSubmit: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
+  /** Why the last answer was not sent. The open card covers the thread's own notice. */
+  readonly error: string | null;
+  readonly onDismissError: () => void;
 }
 
 function proseDirectionStyle(text: string, setDirection: TextDirection | undefined) {
@@ -374,6 +378,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           );
         })}
       </ScrollView>
+      {props.error !== null ? (
+        // Shrinks with the question, so large text never pushes the buttons out of the card.
+        <ScrollView bounces={false} className="min-h-0" style={{ flexGrow: 0, flexShrink: 1 }}>
+          <Notice
+            message={props.error}
+            icon="exclamationmark.circle"
+            iconTone="danger"
+            onDismiss={props.onDismissError}
+            dismissLabel={gt`Dismiss error`}
+          />
+        </ScrollView>
+      ) : null}
       <View className="flex-row items-center gap-3">
         <ControlPill
           accessibilityLabel={gt`Collapse user input`}

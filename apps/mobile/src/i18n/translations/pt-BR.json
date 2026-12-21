@@ -11202,6 +11202,8 @@
   "ba2b444c4aebc6ec": "Esta conexão não pode atualizar o branch da thread.",
   "9ca21d8f7622f31a": "Os anexos não estão prontos",
   "e8e508394f9ae7ab": "Aguarde os envios terminarem ou tente novamente os que falharam.",
+  "cf08e690c050c0af": "Falha ao enviar a resposta.",
+  "23461ee9ffbb6b52": "Falha ao dispensar a pergunta.",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -11511,6 +11513,11 @@
   "1dd993097b000338": "Não foi possível exibir o diff",
   "9f5803fbf9c4c9f2": "Tente carregar a visualização do diff novamente.",
   "6303d25312581389": "Tentar o diff novamente",
+  "ea9110feed1fe2c3": "Quadro do Factory",
+  "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
+  "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
+  "5c8b555bec069929": "Responder",
+  "11cccede51709dd6": "Este build parou antes de a pergunta do builder ser respondida. É tarde demais para responder aqui: uma mensagem enviada agora não chega ao build. Abra o quadro do Factory para iniciar o build novamente.",
   "053322d31afcd8d2": "Abrindo no visualizador de arquivos...",
   "cf8945adc42c2347": "Arquivo parcial",
   "9aaf46b24c3eeb6f": "Pré-visualização limitada ao primeiro 1 MB. Salve ou compartilhe o arquivo para lê-lo por completo.",
