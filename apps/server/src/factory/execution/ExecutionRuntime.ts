@@ -1,4 +1,7 @@
 import { candidateReviews } from "./ReviewOutcome.ts";
+import { rerunCheck, sweepPausedChecks } from "../distributed/CheckRerun.ts";
+import { readPausedCheck } from "../distributed/PausedChecks.ts";
+import { QueueClient } from "../distributed/QueueClient.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
 import {
@@ -301,6 +304,8 @@ export const layerWith = (
       const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
       const ledgerStore = yield* ExecutionLedgerStore.ExecutionLedgerStore;
       const coordinator = yield* FactoryCoordinator;
+      const resumeService = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+      const constructedQueue = yield* Effect.serviceOption(QueueClient);
       const verdictStore = yield* VerdictPort;
       const artifactStore = yield* ArtifactStorePort;
       const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
@@ -487,6 +492,53 @@ export const layerWith = (
             );
           },
         ),
+        rerunWorkerCheck: Effect.fn("ExecutionRpcGateway.rerunWorkerCheck")(
+          function* (input, session) {
+            const failed = new FactoryExecutionError({
+              reason: "execution_failed",
+              message: "Could not run the check again. Try again in a moment.",
+            });
+            const check = yield* readPausedCheck(sql, input.runId, input.nodeId).pipe(
+              Effect.mapError(() => failed),
+            );
+            if (!check)
+              return yield* new FactoryExecutionError({
+                reason: "not_found",
+                message: "This check is not waiting to run again.",
+              });
+            const { project_id: projectId, request_id: requestId } = check;
+            yield* rpc
+              .authorizeCheckRerun({ projectId, requestId }, session)
+              .pipe(Effect.mapError(mapExecutionRpcError));
+            const queue = Option.getOrElse(
+              Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
+              () => sql,
+            );
+            const result = yield* rerunCheck(
+              { sql, queue, ledger: ledgerStore },
+              check,
+              input.presses,
+            ).pipe(
+              Effect.tapCause((cause) =>
+                Effect.logWarning("factory.execution.check-rerun-failed", { cause }),
+              ),
+              Effect.mapError(() => failed),
+            );
+            if (result.refused === undefined) {
+              yield* coordinator.notifyProjectChange(ProjectId.make(projectId));
+              yield* Effect.forkDetach(
+                resumeService
+                  .processPendingWakeups({ projectId, claimerId: "check-rerun", limit: 10 })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("factory.execution.check-rerun-drain-failed", { cause }),
+                    ),
+                  ),
+              );
+            }
+            return result;
+          },
+        ),
         addLocal: Effect.fn("ExecutionRpcGateway.addLocal")((input, session) =>
           rpc
             .addLocal(
@@ -646,7 +698,11 @@ export const layerWith = (
         ),
       });
     }),
-  ).pipe(Layer.provide(Layer.mergeAll(layerRpc, layerMeteredDispatcher, layerLedger)));
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(layerRpc, layerMeteredDispatcher, layerLedger, layerApprovalResume),
+    ),
+  );
 
   // Register live DurableApprovalResumeService on ApprovalWakeupBridge & run non-blocking startup scan.
   const layerStartupAndBridge = Layer.effectDiscard(
@@ -707,6 +763,30 @@ export const layerWith = (
                 : Effect.void,
             ),
           ),
+        );
+        const sql = yield* SqlClient.SqlClient;
+        const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const coordinator = yield* FactoryCoordinator;
+        const sweepChecks = sweepPausedChecks({ sql, ledger }).pipe(
+          Effect.flatMap(({ changed, wake }) =>
+            Effect.gen(function* () {
+              for (const projectId of changed)
+                yield* coordinator.notifyProjectChange(ProjectId.make(projectId));
+              for (const projectId of wake)
+                yield* resumeService.processPendingWakeups({
+                  projectId,
+                  claimerId: "paused-checks",
+                });
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("factory.execution.paused-check-sweep-failed", { cause }),
+          ),
+        );
+        yield* Effect.forkScoped(
+          intervalMs > 0
+            ? Effect.repeat(sweepChecks, Schedule.spaced(Duration.millis(intervalMs)))
+            : sweepChecks,
         );
         const drain = resumeService.processPendingWakeups({ claimerId: "approval-drainer" }).pipe(
           Effect.flatMap((outcomes) =>

@@ -86,6 +86,8 @@ export function classifyOperation(op: Op | null): {
   if (op.run === "cancelled" || op.execution === "cancelled") return status("done", "cancelled");
   if (op.run === "budget_exceeded" || op.execution === "budget_exceeded")
     return status("blocked", "budget");
+  // The inbox sends this reason to older clients too, so it stays one they know.
+  if (op.checkPause?.waiting) return status("blocked", "paused");
   if (op.approvalResumeFailedAtMs != null || op.dispatchHold) return status("blocked", "reconcile");
   if (op.controlHold || op.workerPaused) return status("blocked", "paused");
   if (op.budgetHold) return status("blocked", "budget");

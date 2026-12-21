@@ -3887,6 +3887,8 @@ export const layerFactoryExecutionIdeationWsRpc = (
           executionRpc.settleUnresolvedDispatch(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.retryProjectCheck]: (input) =>
           executionRpc.retryProjectCheck(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.rerunWorkerCheck]: (input) =>
+          executionRpc.rerunWorkerCheck(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: (input) =>
           executionRpc.rerunCandidateVerification(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.verifyHead]: (input) =>

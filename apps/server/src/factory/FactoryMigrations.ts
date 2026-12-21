@@ -1,4 +1,5 @@
 import { distributedEventsMigration } from "./distributed/EventsMigration.ts";
+import { pausedChecksMigration } from "./distributed/PausedChecks.ts";
 import { reviewMigration } from "./distributed/ReviewMigration.ts";
 import { distributedMigration } from "./distributed/Migration.ts";
 import { checkNotRunMigration, distributedReasonMigration } from "./distributed/ReasonMigration.ts";
@@ -299,8 +300,9 @@ const migrations = {
     ) WITHOUT ROWID`;
   }),
   "25_DistributedCheckNotRun": checkNotRunMigration,
+  "26_PausedChecks": pausedChecksMigration,
 };
-const LATEST_FACTORY_MIGRATION_ID = 25;
+const LATEST_FACTORY_MIGRATION_ID = 26;
 
 const run = Migrator.make({});
 

@@ -34,6 +34,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { canonicalizeJsonValue, sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 
+import { cancelQueuedForRuns } from "../distributed/JobStore.ts";
+import { QueueClient } from "../distributed/QueueClient.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 
 import { ExecutionLedgerStore, isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
@@ -209,6 +211,7 @@ export const makeInProcessWorkflowStarterLayer = (
       const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
       const bridgeOpt = yield* Effect.serviceOption(WorkflowExecutionBridge);
       const executionLedgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+      const constructedQueue = yield* Effect.serviceOption(QueueClient);
       const starterRoles = yield* Effect.serviceOption(ProjectRolePort);
       const runsById = new Map<FactoryRunId, WorkflowRunStatusRecord>();
       const runIdByWorkflowAndKey = new Map<string, FactoryRunId>();
@@ -1707,10 +1710,28 @@ export const makeInProcessWorkflowStarterLayer = (
           });
         }
         if (activeFiber !== undefined) yield* Fiber.interrupt(activeFiber).pipe(Effect.ignore);
-        if (Option.isSome(sqlOpt))
+        if (Option.isSome(sqlOpt)) {
           yield* Effect.forEach(cancelledRunIds, (id) =>
             recordTerminalRunOutcome(sqlOpt.value, id),
           );
+          // The run has ended either way. A job left behind only wastes a worker's time.
+          if (cancelledRunIds.length && Option.isSome(executionLedgerOpt))
+            yield* cancelQueuedForRuns(cancelledRunIds).pipe(
+              Effect.provideService(
+                SqlClient.SqlClient,
+                Option.getOrElse(
+                  Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
+                  () => sqlOpt.value,
+                ),
+              ),
+              Effect.timeout("2 seconds"),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not cancel the queued checks of a stopped build", {
+                  cause,
+                }),
+              ),
+            );
+        }
 
         if (!found) {
           return yield* new WorkflowStarterError({

@@ -29,6 +29,7 @@ export const FACTORY_EXECUTION_WS_METHODS = {
   resumeApprovedRuns: "factory.execution.resumeApprovedRuns",
   settleUnresolvedDispatch: "factory.execution.settleUnresolvedDispatch",
   retryProjectCheck: "factory.execution.retryProjectCheck",
+  rerunWorkerCheck: "factory.execution.rerunWorkerCheck",
   rerunCandidateVerification: "factory.execution.rerunCandidateVerification",
   verifyHead: "factory.execution.verifyHead",
   getVerifyHead: "factory.execution.getVerifyHead",
@@ -151,6 +152,32 @@ export const FactoryExecutionGetRunTraceResult = Schema.Struct({
   ),
 });
 export type FactoryExecutionGetRunTraceResult = typeof FactoryExecutionGetRunTraceResult.Type;
+
+/** Runs a paused worker check again. `presses` is the count the person saw, so it is taken once. */
+export const FactoryCheckRerunInput = Schema.Struct({
+  runId: FactoryRunId,
+  nodeId: Schema.NonEmptyString,
+  presses: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type FactoryCheckRerunInput = typeof FactoryCheckRerunInput.Type;
+export const FactoryCheckRerunRefusal = Schema.Literals([
+  "frozen",
+  "builds_off",
+  "limit",
+  "expired",
+  "check_changed",
+  "build_changed",
+  "ended",
+]);
+export type FactoryCheckRerunRefusal = typeof FactoryCheckRerunRefusal.Type;
+/**
+ * Without `refused`, the check is queued. `refused` is one of the values above, but open here: a
+ * closed reply value would raise the minimum client version each time one is added.
+ */
+export const FactoryCheckRerunResult = Schema.Struct({
+  refused: Schema.optionalKey(Schema.String),
+});
+export type FactoryCheckRerunResult = typeof FactoryCheckRerunResult.Type;
 
 export const FactoryExecutionErrorReason = Schema.Literals([
   "not_permitted",
