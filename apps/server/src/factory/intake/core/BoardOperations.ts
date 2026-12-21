@@ -5,7 +5,7 @@ import {
   FactoryFeatureProgress,
   type FactoryBuilderQuestion,
   type FactoryRequestId,
-  type FactoryRunId,
+  FactoryRunId,
   type FactoryProjectRole,
   type FactoryWorkItem,
   type FactoryWorkItemOperation,
@@ -18,6 +18,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
+import {
+  MAX_CHECK_RERUNS,
+  readLastTries,
+  readOpenChecks,
+  tryStep,
+} from "../../distributed/PausedChecks.ts";
 import { queueWriterProblem } from "../../distributed/QueueOwnership.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
@@ -639,6 +645,38 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     LEFT JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
     WHERE (w.work_item_id,w.project_id) IN (SELECT value->>0,value->>1 FROM json_each(${ids}))
   `.pipe(Effect.mapError(storeError));
+  const openChecks = yield* readOpenChecks(
+    sql,
+    rows.flatMap((row) => (row.runId && row.run === "running" ? [row.runId] : [])),
+  ).pipe(Effect.mapError(storeError));
+  const lastTries = yield* readLastTries(
+    sql,
+    rows.flatMap((row) => (row.runId && row.run === "failed" ? [row.runId] : [])),
+  ).pipe(Effect.mapError(storeError));
+  const pauses = new Map<string, NonNullable<FactoryWorkItemOperation["checkPause"]>>();
+  const didNotRun = new Set<string>();
+  for (const row of rows) {
+    if (!row.runId || row.intake === "settled") continue;
+    if (lastTries.get(row.runId)?.paused_at_ms != null) didNotRun.add(row.workItemId);
+    const check = openChecks.get(row.runId);
+    if (!check) continue;
+    const owner = row.kindEditable === 1;
+    pauses.set(row.workItemId, {
+      runId: FactoryRunId.make(check.run_id),
+      nodeId: check.node_id,
+      check: check.action_id,
+      waiting: check.paused_at_ms !== null,
+      presses: check.presses,
+      pressesLeft: Math.max(0, MAX_CHECK_RERUNS - check.presses),
+      endsAtMs: check.ends_at_ms,
+      hostName: check.host_name,
+      reason: check.reason,
+      ...(check.program ? { program: check.program } : {}),
+      ...(owner && check.note ? { note: check.note } : {}),
+      approvalWaiting: check.approval_waiting === 1,
+      canRerun: owner,
+    });
+  }
   const notices = new Map<string, FactoryWorkItemOperation["buildNotice"]>();
   const runs = rows.flatMap((row) =>
     row.runId && row.requestId && row.correlationId ? [row.runId, row.correlationId] : [],
@@ -665,13 +703,14 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       worker_id: string;
       updated_at_ms: number;
       quiet: number | boolean;
+      check_not_run_reason: string | null;
     }>`
-      SELECT project_id,request_id,run_id,step_id,action_id,state,worker_id,updated_at_ms,
+      SELECT project_id,request_id,run_id,step_id,action_id,state,worker_id,updated_at_ms,check_not_run_reason,
        updated_at_ms+12000 < ${now} AS quiet FROM factory_distributed_jobs
       WHERE project_id IN ${queue.in([...new Set(rows.map((row) => row.projectId))])}
         AND request_id IN ${queue.in([...new Set(rows.flatMap((row) => (row.requestId ? [row.requestId] : [])))])}
         AND run_id IN ${queue.in(runs)} AND worker_id IS NOT NULL AND action_id!='review.codex'
-        AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL AND check_not_run_reason IS NULL))
+        AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL))
       ORDER BY created_at_ms,job_id`;
     const jobs = yield* queue === sql
       ? readJobs.pipe(Effect.mapError(storeError))
@@ -714,14 +753,24 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             .get(id)
             ?.filter((j) => j.project_id === row.projectId && j.request_id === row.requestId) ?? [];
         const checks = matching(row.runId).filter((j) => j.action_id !== "build.codex");
-        const current = checks.find((j) => j.step_id === row.currentNode);
+        // A check that was run again has one job for each try. Only the last one counts.
+        const again = openChecks.get(row.runId) ?? lastTries.get(row.runId);
+        const step = again ? tryStep(again.node_id, again.attempt) : row.currentNode;
+        const current = checks.find((j) => j.step_id === step);
+        const reason = current?.check_not_run_reason;
+        const ranNothing = reason != null;
+        // No try can run a version that a worker refused, so that build ends without a wait.
+        if (row.run === "failed" && (again ? reason === "source_refused" : ranNothing))
+          didNotRun.add(row.workItemId);
         const builders = matching(row.correlationId).filter((j) => j.action_id === "build.codex");
         const builder = builders.find(
           (j) => j.step_id === row.builderDispatch && j.state === "passed",
         );
         const name = (j: (typeof jobs)[number]) => names.get(j.worker_id) ?? j.worker_id;
         if (
-          (current?.state === "indeterminate" && (row.run === "failed" || row.run === "running")) ||
+          (current?.state === "indeterminate" &&
+            !ranNothing &&
+            (row.run === "failed" || row.run === "running")) ||
           (row.dispatchHold === "outcome_unknown" &&
             builders.some((j) => j.state === "indeterminate"))
         )
@@ -799,6 +848,13 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       deliveredOrOpen,
       ...op
     }) {
+      const pause = pauses.get(op.workItemId);
+      if (pause) {
+        op.checkPause = pause;
+        // The press failed, not an approval. Its reason is in the note.
+        op.approvalResumeFailedAtMs = null;
+      }
+      if (didNotRun.has(op.workItemId)) op.checkNotRun = true;
       if (op.intake === "settled") op.reopenQueuesBuild = !deliveredOrOpen;
       const key = spendKey([op.projectId, op.requestId]);
       const parentRequest = parents.get(key);

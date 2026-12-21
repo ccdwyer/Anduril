@@ -726,6 +726,127 @@ describe("ControlFlowExecutor (D-5)", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect.each([false, true])(
+    "a paused check stops before the approval beside it, and only a failure ends the run (sibling fails: %s)",
+    (siblingFails) => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+        yield* harness.trustedRegistry.service.register({
+          actionId: SIGN_ACTION,
+          version: 1,
+          scriptRelPath: "scripts/trusted/signPkg.ts",
+          contentSha256: GOOD_SHA,
+          displayLabel: "Sign Package",
+        });
+        const [fan, check, gate, step, join] = ["fan", "check", "gate", "step", "join"].map(nodeId);
+        const definition: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WorkflowDefId.make("wf-paused-check"),
+          version: 1,
+          projectId: PROJECT_A,
+          name: "Paused check",
+          entryNodeId: fan!,
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: fan!,
+              kind: "fanout",
+              label: "Fan",
+              fanOutBounds: { maxBranches: 3, maxConcurrency: 1, joinNodeId: join! },
+            },
+            {
+              nodeId: check!,
+              kind: "trusted_action",
+              label: "Check",
+              trustedAction: {
+                actionId: SIGN_ACTION,
+                version: 1,
+                contentSha256: GOOD_SHA,
+                displayLabel: "Sign Package",
+                editable: false,
+              },
+            },
+            {
+              nodeId: gate!,
+              kind: "approval_gate",
+              label: "Gate",
+              approvalGate: {
+                gateId: "ship",
+                requiredRole: "owner",
+                promptTitle: "Ship?",
+                removableOnlyWithPermission: "remove_approval_gate",
+              },
+            },
+            { nodeId: step!, kind: "step", label: "Step" },
+            {
+              nodeId: join!,
+              kind: "join",
+              label: "Join",
+              fanOutNodeId: fan!,
+              joinPolicy: "all",
+            },
+          ],
+          edges: [check!, gate!, step!].flatMap((branch) => [
+            { edgeId: `in-${branch}`, fromNodeId: fan!, toNodeId: branch },
+            { edgeId: `out-${branch}`, fromNodeId: branch, toNodeId: join! },
+          ]),
+          layout: {},
+        };
+        let pausedByCheck = true;
+        const run = {
+          runId: FactoryRunId.make("run-paused-check"),
+          definition,
+          input: {},
+          requestId: FactoryRequestId.make("req-paused-check"),
+          approvalOwner: OWNER_ACTOR,
+          approvalBinding: {
+            intentRevision: FactoryIntentRevision.make(0),
+            headRevision: "sha",
+            build: "build",
+          },
+          stepHandler: () =>
+            siblingFails
+              ? Effect.fail(
+                  new ControlFlowExecutor.StepFailed({ reason: "store", message: "Step failed." }),
+                )
+              : Effect.succeed({ output: "done" }),
+          trustedActionHandler: () =>
+            pausedByCheck
+              ? Effect.fail(
+                  new ControlFlowExecutor.StepPaused({ reason: "store", message: "Check waits." }),
+                )
+              : Effect.succeed({ output: "passed" }),
+        };
+        const first = yield* executor.executeGraph(run);
+        // The gate opened after the check paused, so the pause did not stop the other branches.
+        const steps = first.traces.map((entry) => `${entry.nodeId}:${entry.status}`);
+        assert.includeMembers(steps, ["check:paused", "gate:waiting_approval"]);
+        if (siblingFails) {
+          assert.strictEqual(first.status, "failed");
+          return;
+        }
+        assert.strictEqual(first.status, "running");
+        assert.strictEqual(first.currentNodeId, check);
+        assert.isNull(first.pendingDecisionId);
+        assert.isNull(first.failureReason);
+        assert.notInclude(first.completedNodeIds, check);
+
+        pausedByCheck = false;
+        const second = yield* executor.executeGraph({
+          ...run,
+          startNodeId: first.activeFanOutNodeId!,
+          initialCompletedNodeIds: first.completedNodeIds,
+          initialOutputs: first.outputs,
+          initialFanOutCursors: first.fanOutCursors,
+        });
+        assert.strictEqual(second.status, "waiting_approval");
+        assert.strictEqual(second.currentNodeId, gate);
+        assert.include(second.completedNodeIds, check);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
   it.effect(
     "S3-11: fan-out with approval_gate in both branches pauses without failFast and completes both branches & downstream step on resume",
     () => {

@@ -127,7 +127,11 @@ export const layer = Layer.effect(
           (command.type === "prepared-run.retry" &&
             "runId" in command &&
             (yield* begunByPerson(threadId, String(command.runId))));
-        return yield* buildsRefusal(threadId, thread?.project_id ?? "", typed);
+        return yield* buildsRefusal(
+          threadId,
+          thread?.project_id ?? "",
+          typed ? "person" : "server",
+        );
       },
       Effect.provideService(SqlClient.SqlClient, sql),
     );

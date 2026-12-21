@@ -16,6 +16,8 @@ export type RequestStatus =
   | { readonly kind: "held"; readonly sinceMs: number }
   | { readonly kind: "budget" }
   | { readonly kind: "failed" }
+  /** A worker could not run a check. The build waits, or has ended there. */
+  | { readonly kind: "checkNotRun"; readonly waiting: boolean }
   | { readonly kind: "stuck" }
   | { readonly kind: "verifying" }
   | { readonly kind: "pullRequestReview" }
@@ -29,6 +31,7 @@ export function requestStatus(op: FactoryWorkItemOperation | undefined): Request
   if (op === undefined) return { kind: "unknown" };
   if (op.intake === "settled") return { kind: "settled" };
   if (op.buildNotice && op.buildNotice[0] !== "locations") return { kind: "notice", operation: op };
+  if (op.checkPause?.waiting) return { kind: "checkNotRun", waiting: true };
   if (op.pendingApprovals > 0) return { kind: "decision", count: op.pendingApprovals };
   if (op.controlHold) return { kind: "paused", hold: op.controlHold };
   if (op.workerPaused) return { kind: "paused", hold: "worker" };
@@ -44,7 +47,7 @@ export function requestStatus(op: FactoryWorkItemOperation | undefined): Request
     op.intake === "failed" ||
     op.verification === "failed"
   )
-    return { kind: "failed" };
+    return op.checkNotRun ? { kind: "checkNotRun", waiting: false } : { kind: "failed" };
   if (
     op.intake === "quarantined" ||
     op.execution === "remote_unknown_parked" ||
@@ -91,6 +94,7 @@ const groupOf = (status: RequestStatus): InboxGroup => {
     case "held":
     case "budget":
     case "failed":
+    case "checkNotRun":
     case "stuck":
       return "blocked";
     case "settled":

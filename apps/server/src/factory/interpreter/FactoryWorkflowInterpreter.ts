@@ -47,6 +47,7 @@ export const DECLARATIVE_INTERPRETER_WORKFLOW_NAME = "factory.declarative.interp
 export interface DeclarativeInterpreterHooks {
   readonly stepHandler?: ControlFlowExecutor.StepHandler;
   readonly trustedActionHandler?: ControlFlowExecutor.TrustedActionHandler;
+  readonly beforeTrustedAction?: ControlFlowExecutor.BeforeTrustedAction;
   readonly workerProfile?: StepGovernance.WorkerCapabilityProfile;
 }
 
@@ -474,6 +475,9 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       ...(hooks?.trustedActionHandler !== undefined
         ? { trustedActionHandler: hooks.trustedActionHandler }
         : {}),
+      ...(hooks?.beforeTrustedAction !== undefined
+        ? { beforeTrustedAction: hooks.beforeTrustedAction }
+        : {}),
     });
 
     const updatedAtMs = yield* progress.finish(execResult);
@@ -595,6 +599,9 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       ...(hooks?.stepHandler !== undefined ? { stepHandler: hooks.stepHandler } : {}),
       ...(hooks?.trustedActionHandler !== undefined
         ? { trustedActionHandler: hooks.trustedActionHandler }
+        : {}),
+      ...(hooks?.beforeTrustedAction !== undefined
+        ? { beforeTrustedAction: hooks.beforeTrustedAction }
         : {}),
     });
 

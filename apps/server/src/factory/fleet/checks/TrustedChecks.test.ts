@@ -419,6 +419,7 @@ it.effect(
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
+          T3CODE_FACTORY: "1",
           T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
           T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
@@ -767,6 +768,7 @@ esac
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromUnknown({
+            T3CODE_FACTORY: "1",
             T3CODE_FACTORY_EXECUTION_ENABLED: "1",
             T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
             T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",

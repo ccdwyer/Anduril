@@ -1,10 +1,13 @@
-import { terminalChecks } from "./savedChecks.ts";
+import { type ChecksChoice, terminalChecks } from "./savedChecks.ts";
 import { webChecksSetup } from "./webChecks.ts";
 import { phoneCheckFlags } from "./serverFlags.ts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -29,7 +32,8 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
-import { markServerRunning } from "./serverStop.ts";
+import { canReplaceProcess, replaceProcess, takeRestartNote } from "./serverRestart.ts";
+import { isServerReady, markServerRunning } from "./serverStop.ts";
 
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 
@@ -81,17 +85,93 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
   }
 }
 
+interface ServerCommandOptions {
+  readonly webChecks?: boolean | undefined;
+  readonly androidChecks?: boolean | undefined;
+  readonly iosChecks?: boolean | undefined;
+  readonly startupPresentation?: ServerConfig.StartupPresentation;
+  readonly forceAutoBootstrapProjectFromCwd?: boolean;
+  readonly rejectRunningServer?: boolean;
+}
+
+/** What a restart hands on: this start's own environment, without what the server adds to it. */
+interface HandedOn {
+  environment: NodeJS.ProcessEnv;
+}
+
+const startAgain = (
+  home: string,
+  { environment }: HandedOn,
+  note: Parameters<typeof replaceProcess>[2],
+) =>
+  Effect.try({
+    try: () => replaceProcess(home, environment, note),
+    catch: (cause) =>
+      new CliError.UserError({
+        cause,
+        userMessage:
+          `${APP_CLI_NAME} could not restart by itself. ` +
+          (note.failed
+            ? "The old setting was put back. Start it again the way you did before."
+            : "Your change is saved. It applies when you start it again the way you did before."),
+      }),
+  });
+
+/** Whether the button can start this server again: the service has its own way, and Windows none. */
+export const restartsItself = (
+  { mode, devUrl }: Pick<ServerConfig.ServerConfig["Service"], "mode" | "devUrl">,
+  managed: boolean,
+  replaceable: boolean,
+) => !managed && replaceable && mode === "web" && devUrl === undefined;
+
+/** Only a request starts the server again. One that ends by itself stays ended. */
+export const runUntilAsked = <A, E, R, E2, R2>(
+  run: Effect.Effect<A, E, R>,
+  asked: Deferred.Deferred<void> | undefined,
+  again: Effect.Effect<void, E2, R2>,
+) =>
+  asked === undefined
+    ? Effect.asVoid(run)
+    : Effect.raceFirst(
+        run.pipe(Effect.as(false)),
+        // The browser gets its reply before the server stops.
+        Deferred.await(asked).pipe(Effect.andThen(Effect.sleep("500 millis")), Effect.as(true)),
+      ).pipe(Effect.flatMap((restart) => (restart ? again : Effect.void)));
+
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
-  options?: {
-    readonly webChecks?: boolean | undefined;
-    readonly androidChecks?: boolean | undefined;
-    readonly iosChecks?: boolean | undefined;
-    readonly startupPresentation?: ServerConfig.StartupPresentation;
-    readonly forceAutoBootstrapProjectFromCwd?: boolean;
-    readonly rejectRunningServer?: boolean;
-  },
+  options?: ServerCommandOptions,
+) {
+  const restarted = takeRestartNote();
+  if (restarted === "unreadable")
+    return yield* new CliError.UserError({
+      cause: "The restart notes could not be read.",
+      userMessage: `${APP_CLI_NAME} could not read its restart notes. Your setting is saved. Start it again the way you did before.`,
+    });
+  const handedOn: HandedOn = { environment: { ...process.env } };
+  const start = startServer(flags, options, restarted, handedOn);
+  const undo = restarted?.undo;
+  if (restarted === undefined || undo === undefined) return yield* start;
+  return yield* start.pipe(
+    Effect.catchCause(
+      Effect.fnUntraced(function* (cause) {
+        if (isServerReady() || Cause.hasInterruptsOnly(cause))
+          return yield* Effect.failCause(cause);
+        yield* Effect.logError("The server did not start with the new setting", cause);
+        yield* (yield* terminalChecks(restarted.home)).save(undo ?? undefined);
+        yield* Console.log("The new setting was put back. Starting again without it.");
+        return yield* startAgain(restarted.home, handedOn, { port: restarted.port, failed: true });
+      }),
+    ),
+  );
+});
+
+const startServer = Effect.fnUntraced(function* (
+  flags: CliServerFlags,
+  options: ServerCommandOptions | undefined,
+  restarted: Exclude<ReturnType<typeof takeRestartNote>, "unreadable">,
+  handedOn: HandedOn,
 ) {
   // Before config resolution, which claims a port and creates directories.
   // A service upgrade can swap only the child. Older launchers already pass service.env.
@@ -99,21 +179,28 @@ const runServerCommand = Effect.fnUntraced(function* (
   const env = yield* HostProcess.Environment;
   // Config resolution can launch helpers. Strip private values before they inherit the environment.
   const isolated = isolateFactoryEnvironment();
+  handedOn.environment = { ...process.env };
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const resolved = yield* resolveServerConfig(flags, logLevel, {
     ...options,
     selectAutomaticPort,
+    preferredPort: restarted?.port,
   }).pipe(
     Effect.updateService(ConfigProvider.ConfigProvider, (current) =>
       ConfigProvider.orElse(current, isolated),
     ),
   );
-  const terminal = !managed
-    ? yield* (yield* terminalChecks(resolved.baseDir, resolved.mode)).read
-    : undefined;
-  const savedWeb = managed ? env.T3CODE_SERVICE_WEB_CHECKS === "true" : terminal === "web";
-  const savedBuilding = managed ? env.T3CODE_SERVICE_BUILDING === "true" : terminal === "building";
+  const terminal = yield* terminalChecks(resolved.baseDir, resolved.mode);
+  const started: ChecksChoice = !managed
+    ? yield* terminal.read
+    : env.T3CODE_SERVICE_WEB_CHECKS === "true"
+      ? "web"
+      : env.T3CODE_SERVICE_BUILDING === "true"
+        ? "building"
+        : undefined;
+  const savedWeb = started === "web";
+  const savedBuilding = started === "building";
   const permits = (key: string) => env[key] === undefined || env[key] === "1";
   const optIn = permits("T3CODE_FACTORY") && permits("T3CODE_FACTORY_VERIFIERS_ENABLED");
   const configurable =
@@ -144,17 +231,32 @@ const runServerCommand = Effect.fnUntraced(function* (
   const { command: cliLauncher } = yield* resolveHostCliCommand("");
   const command = (name: "web" | "android" | "ios") =>
     checksCommand(managed, platform, home, name, enabled, flags, cliLauncher);
+  const restart = yield* Deferred.make<void>();
+  const canRestart = configurable && restartsItself(resolved, managed, canReplaceProcess(platform));
   const config = {
     ...resolved,
     cliLauncher,
+    // The page that asked for the restart is still open and comes back by itself.
+    ...(restarted?.port === resolved.port ? { noBrowser: true } : {}),
     ...(configurable
       ? {
-          webChecksSetup: yield* webChecksSetup(
-            resolved,
+          webChecksSetup: yield* webChecksSetup(resolved, {
             managed,
-            savedWeb,
-            savedBuilding || enabled.length > 0 || env.T3CODE_FACTORY === "1",
-          ),
+            started,
+            service: {
+              T3CODE_SERVICE_WEB_CHECKS: env.T3CODE_SERVICE_WEB_CHECKS,
+              T3CODE_SERVICE_BUILDING: env.T3CODE_SERVICE_BUILDING,
+            },
+            building: started !== undefined || enabled.length > 0 || env.T3CODE_FACTORY === "1",
+            canTurnOff:
+              started !== undefined &&
+              env.T3CODE_FACTORY === undefined &&
+              enabled.every((name) => name === "web"),
+            failed: restarted?.failed === true,
+            restart: canRestart
+              ? Deferred.succeed(restart, undefined).pipe(Effect.asVoid)
+              : undefined,
+          }),
         }
       : {}),
     phoneChecksCommands:
@@ -185,7 +287,23 @@ const runServerCommand = Effect.fnUntraced(function* (
     ),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   );
-  if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
+  if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) {
+    return yield* runUntilAsked(
+      run,
+      canRestart ? restart : undefined,
+      Effect.gen(function* () {
+        const next = yield* terminal.read;
+        yield* Console.log(
+          next === undefined
+            ? "Restarting to turn off building."
+            : started === undefined
+              ? "Restarting to turn on building."
+              : `Restarting to turn ${next === "web" ? "on" : "off"} web checks.`,
+        );
+        return yield* startAgain(config.baseDir, handedOn, { port: config.port, undo: started });
+      }),
+    );
+  }
   return yield* stopOnLauncherLoss(run).pipe(
     Effect.catchTags({
       MigrationError: (cause) =>

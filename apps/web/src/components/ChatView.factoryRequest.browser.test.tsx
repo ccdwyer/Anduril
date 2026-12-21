@@ -121,6 +121,19 @@ const askingThread = ((): FakeThread => {
 })();
 
 const prUrl = "https://example.com/pull/4";
+const checkPause = {
+  runId: "run-paused",
+  nodeId: "check",
+  check: "lint",
+  waiting: true,
+  presses: 0,
+  pressesLeft: 10,
+  endsAtMs: 0,
+  hostName: "Studio",
+  reason: "check_tool_missing",
+  approvalWaiting: false,
+  canRerun: true,
+};
 const blockedRequests = (
   [
     [{ execution: "pr_ci_failed", prUrl }, "GitHub · Checks failed", prUrl],
@@ -132,6 +145,7 @@ const blockedRequests = (
     [{ controlHold: "drain" }, "New requests paused", "section=board"],
     [{ workerPaused: true }, "Paused on this server", "section=connections"],
     [{ budgetHold: "max_cost_usd" }, "Request spending limit reached", "Budgets & Outcomes"],
+    [{ run: "running", checkPause }, "Check couldn’t run", "See how to fix it"],
   ] as const
 ).map(([fields, label, destination], index) => {
   const thread = threadWithHistory("blocked-" + index, 0);

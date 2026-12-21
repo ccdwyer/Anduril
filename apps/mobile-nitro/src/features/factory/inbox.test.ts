@@ -63,6 +63,17 @@ describe("factory inbox", () => {
       ["active", "running"],
     ]);
   });
+  it("shows a check that could not run before the approval it blocks, and never as failed", () => {
+    const checkPause = { waiting: true } as NonNullable<FactoryWorkItemOperation["checkPause"]>;
+    expect(requestStatus(operation("a", { checkPause, pendingApprovals: 1 }))).toEqual({
+      kind: "checkNotRun",
+      waiting: true,
+    });
+    expect(requestStatus(operation("a", { run: "failed", checkNotRun: true }))).toEqual({
+      kind: "checkNotRun",
+      waiting: false,
+    });
+  });
   it("puts work waiting on a decision first, oldest request first", () => {
     const rows = inboxRows(
       result(

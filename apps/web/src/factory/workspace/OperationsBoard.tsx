@@ -55,11 +55,12 @@ import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
 import { BugKindChoice, bugTicketLabel } from "../intake/BugKindChoice";
+import { RerunCheck, rerunOffer } from "../intake/RerunCheck";
 import { RestartBuild } from "../intake/RestartBuild";
 import { VerifyHeadAction } from "../execution/VerifyHeadAction";
 import { fetchFactoryHttp } from "../factoryHttp";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
-import { memberName } from "../org/memberName";
+import { memberDisplayName, memberName, waitingOnMember, waitingOnRole } from "../org/memberName";
 import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
 import {
   admissionGuidance,
@@ -73,6 +74,7 @@ import {
   failedRunNextStep,
   startFailureNextStep,
 } from "../intake/WorkItemQueuePanel";
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { reasonRole, requestRole, restoredApproval } from "@t3tools/shared/factoryBoardStatus";
 import { factorySteeringEnvironment } from "../steering/steeringRpc";
 import { FactoryControlStatus } from "./FactoryControlStatus";
@@ -143,13 +145,32 @@ const severityStyle = {
 };
 type Translate = ReturnType<typeof useGT>;
 
-function requestSpend(op: Ticket["operation"], gt: Translate) {
+// "manual" and the ordinary priorities say nothing a reader can use; the ticket's details keep them.
+const sourceNames = new Map([
+  ["manual", null],
+  ["github_issues", "GitHub"],
+  ["sentry", "Sentry"],
+  ["bugsnag", "Bugsnag"],
+  ["slack", "Slack"],
+]);
+const sourceLabel = (source: string) =>
+  sourceNames.has(source) ? sourceNames.get(source) : source;
+
+function severityLabel(severity: Ticket["item"]["severity"], gt: Translate) {
+  if (severity === "critical") return gt`Critical`;
+  return severity === "high" ? gt`High priority` : null;
+}
+
+function reportedSpend(op: Ticket["operation"], gt: Translate) {
   const value = op?.spendUsd ?? op?.spendAtLeastUsd;
-  if (value == null || (!value && op?.pendingCharges)) return gt`Unreported`;
+  if (value == null || (!value && op?.pendingCharges)) return null;
   const amount = requestCost.format(value);
   const text = op?.spendUsd == null || op.pendingCharges ? gt`At least ${{ amount }}` : amount;
   return text + (op?.estimatedCharges ? gt` (includes estimates)` : "");
 }
+
+const requestSpend = (op: Ticket["operation"], gt: Translate) =>
+  reportedSpend(op, gt) ?? gt`Unreported`;
 
 const isPrDelivery = (op: Ticket["operation"]) =>
   op?.execution === "remote_unknown_parked" || op?.execution?.startsWith("pr_");
@@ -157,7 +178,7 @@ const isPrDelivery = (op: Ticket["operation"]) =>
 type ActorName = (actorId: string | null | undefined, role?: string) => string | null | undefined;
 
 // Tickets carry account ids. The project roster names them the way Team does.
-function useActorNames(environmentId: EnvironmentId, projectId: ProjectId | null): ActorName {
+function useRoster(environmentId: EnvironmentId, projectId: ProjectId | null) {
   const gt = useGT();
   const roster = useEnvironmentQuery(
     projectId
@@ -165,13 +186,15 @@ function useActorNames(environmentId: EnvironmentId, projectId: ProjectId | null
       : null,
   );
   const members = roster.error ? undefined : roster.data?.members;
-  return (actorId, role) => {
-    const member = actorId
-      ? members?.find((m) => m.projectId === projectId && m.actorId === actorId)
-      : undefined;
+  const find = (actorId: string | null | undefined) =>
+    actorId ? members?.find((m) => m.projectId === projectId && m.actorId === actorId) : undefined;
+  const name: ActorName = (actorId, role) => {
+    const member = find(actorId);
     return member ? memberName(member, gt) : actorId && role ? role : actorId ? gt`Account` : null;
   };
+  return { find, name };
 }
+type Roster = ReturnType<typeof useRoster>;
 
 // The server records "verified" only when every criterion passed; skipped or empty runs are "blocked".
 function verificationLabel(operation: Ticket["operation"] | undefined, gt: Translate) {
@@ -216,17 +239,37 @@ function rollbackLabel(ticket: Ticket, gt: Translate, name: ActorName) {
   return runProgress({ ...ticket, reason: "reverting" }, gt, name);
 }
 
-// The same roles the server names in the Needs you inbox.
-function ticketOwner({ operation, reason }: Ticket, gt: Translate, name: ActorName) {
+// The same roles the server names in the Needs you inbox. `true` when the wait is on the reader.
+function acting({ operation, reason }: Ticket) {
   const fixed = reasonRole(operation, reason);
-  if (!fixed && hasEscalation(operation)) return gt`You`;
-  if (reason === "tickets") return null;
-  const acting = fixed ?? requestRole(operation);
-  switch (acting?.role) {
+  if (!fixed && hasEscalation(operation)) return true;
+  return reason === "tickets" ? null : (fixed ?? requestRole(operation));
+}
+
+function isReader(ticket: Ticket, roster: Roster, actorId: SteeringAuthorId | undefined) {
+  const next = acting(ticket);
+  if (next === true) return true;
+  const { projectId } = ticket.item;
+  const roles = roster.find(actorId)?.roles ?? [];
+  return (
+    !!next &&
+    !!actorId &&
+    personalWait(
+      { owner: next.actorId ?? null, role: next.role },
+      { actorId, globalOperator: false, rolesByProject: { [projectId]: roles } },
+      projectId,
+    )
+  );
+}
+
+function ticketOwner(ticket: Ticket, gt: Translate, name: ActorName) {
+  const next = acting(ticket);
+  if (next === true) return gt`You`;
+  switch (next?.role) {
     case undefined:
       return null;
     case "project_owner":
-      return gt`Owner`;
+      return gt`Project owner`;
     case "operator":
       return gt`Operator`;
     case "server_administrator":
@@ -234,12 +277,28 @@ function ticketOwner({ operation, reason }: Ticket, gt: Translate, name: ActorNa
     case "project_manager":
       return gt`Project manager`;
     case "approver":
-      return name(acting.actorId, gt`Approver`);
+      return name(next.actorId, gt`Approver`);
     case "assignee":
-      return name(acting.actorId, gt`Assignee`);
+      return name(next.actorId, gt`Assignee`);
     case "requester":
-      return name(acting.actorId, gt`Requester`);
+      return name(next.actorId, gt`Requester`);
   }
+}
+
+// Who the card names: the person or role it waits on, else the person the work belongs to.
+function ownerText(
+  ticket: Ticket,
+  gt: Translate,
+  roster: Roster,
+  actorId: SteeringAuthorId | undefined,
+) {
+  const next = acting(ticket);
+  if (!next) return null;
+  if (next === true || (needsAttention(ticket) && isReader(ticket, roster, actorId)))
+    return gt`Waiting on you`;
+  const member = roster.find(next.actorId);
+  if (!needsAttention(ticket)) return member && memberDisplayName(member);
+  return next.actorId ? waitingOnMember(member, next.role, gt) : waitingOnRole(next.role, gt);
 }
 
 // Inbox cards span projects. Each reads its own project's roster: the inbox lists only
@@ -247,15 +306,17 @@ function ticketOwner({ operation, reason }: Ticket, gt: Translate, name: ActorNa
 function InboxOwner({
   ticket,
   environmentId,
+  actorId,
   className,
 }: {
   ticket: Ticket;
   environmentId: EnvironmentId;
+  actorId: SteeringAuthorId | undefined;
   className: string;
 }) {
   const gt = useGT();
-  const name = useActorNames(environmentId, ticket.item.projectId);
-  const owner = ticketOwner(ticket, gt, name);
+  const roster = useRoster(environmentId, ticket.item.projectId);
+  const owner = ownerText(ticket, gt, roster, actorId);
   return owner ? <span className={className}>{owner}</span> : null;
 }
 
@@ -335,6 +396,15 @@ function nextStep(ticket: Ticket, gt: Translate) {
   }
 }
 
+/** Work that goes on by itself until the build is ready. After its approval nothing is announced. */
+const buildsAlone = (ticket: Ticket) =>
+  !needsAttention(ticket) &&
+  ticket.operation?.reviewedAtMs == null &&
+  (ticket.reason === "running" ||
+    ticket.reason === "dispatching" ||
+    ticket.reason === "checking" ||
+    ticket.reason === "tickets");
+
 function QueueAction({
   environmentId,
   change,
@@ -382,12 +452,7 @@ function QueueAction({
   }
   return (
     <>
-      <Button
-        size="sm"
-        variant={change.action === "settle" ? "outline" : "default"}
-        disabled={pending}
-        onClick={() => void submit()}
-      >
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void submit()}>
         {finished
           ? gt`Mark as settled`
           : change.action === "settle"
@@ -421,21 +486,42 @@ function QueueAction({
   );
 }
 
+function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
+  return rows.map(([label, value]) =>
+    value == null ? null : (
+      <div
+        key={label}
+        className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 border-b border-border/50 py-2.5 last:border-0"
+      >
+        <dt className="text-muted-foreground">{label}</dt>
+        <dd className="wrap-anywhere font-medium tabular-nums">{value}</dd>
+      </div>
+    ),
+  );
+}
+
 function TicketPanel({
   ticket,
+  now,
   close,
   environmentId,
   actorId,
   refresh,
   onInspect,
   onOpenChat,
-}: { ticket: Ticket; close: () => void; refresh: () => void } & Pick<
+}: { ticket: Ticket; now: number; close: () => void; refresh: () => void } & Pick<
   OperationsBoardProps,
   "onInspect" | "onOpenChat" | "environmentId" | "actorId"
 >) {
   const gt = useGT();
   const { item, operation: op } = ticket;
-  const name = useActorNames(environmentId, item.projectId);
+  const roster = useRoster(environmentId, item.projectId);
+  const { name } = roster;
+  const [detailsOpen, setDetailsOpen] = useLocalStorage(
+    "factory.ticket.details",
+    false,
+    Schema.Boolean,
+  );
   const request = op?.requestId;
   const chat = op?.chatId === request ? op?.chatId : null;
   const reviewChat = op?.reviewOpen ? chat : null;
@@ -453,7 +539,10 @@ function TicketPanel({
     ? op?.runError
     : ticket.reason === "quarantined" && (!actorId || !request)
       ? gt`The activity record is unreadable. A project owner can rebuild it and apply queued updates.`
-      : nextStep(ticket, gt);
+      : (nextStep(ticket, gt) ??
+        (buildsAlone(ticket)
+          ? gt`You don’t need to do anything now. When the build is ready, it shows under Needs you.`
+          : null));
   const finished =
     op?.intake === "dispatched" &&
     (op.settlementMayStop === undefined
@@ -462,7 +551,30 @@ function TicketPanel({
         ) || op.execution === "merged"
       : !op.settlementMayStop);
   const warnBeforeStop = op?.intake === "dispatched" && !finished;
+  const requester = roster.find(op?.requester);
+  const pullRequest =
+    op?.prNumber && pr ? (
+      <a href={pr.href} target="_blank" rel="noreferrer" className="underline">
+        #{op.prNumber}
+      </a>
+    ) : op?.prNumber ? (
+      "#" + op.prNumber
+    ) : null;
   const facts = [
+    [
+      gt`Waiting on`,
+      !needsAttention(ticket)
+        ? null
+        : isReader(ticket, roster, actorId)
+          ? gt`You`
+          : ticketOwner(ticket, gt, name),
+    ],
+    [gt`Requested by`, requester && memberDisplayName(requester)],
+    [gt`Last activity`, age(lastUpdate(ticket), now, gt)],
+    [gt`Pull request`, pullRequest],
+    [gt`Request spend`, reportedSpend(op, gt)],
+  ] as const;
+  const details = [
     [gt`Ticket`, item.workItemId],
     [gt`Project`, item.projectId],
     [gt`Source`, item.source],
@@ -508,16 +620,7 @@ function TicketPanel({
         ? ticketOwner(ticket, gt, name)
         : name(op?.approver, gt`Approver`),
     ],
-    [
-      gt`Pull request`,
-      op?.prNumber && pr ? (
-        <a href={pr.href} target="_blank" rel="noreferrer" className="underline">
-          #{op.prNumber}
-        </a>
-      ) : op?.prNumber ? (
-        "#" + op.prNumber
-      ) : null,
-    ],
+    [gt`Pull request`, pullRequest],
     [
       gt`Rollback` + " · " + gt`Pull request`,
       op?.revertPrNumber && revertPr ? (
@@ -553,9 +656,9 @@ function TicketPanel({
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {item.redactedSummary || item.incidentKey}
           </SheetDescription>
-          {guidance ? <p className="text-xs leading-5">{guidance}</p> : null}
+          {guidance ? <p className="text-xs leading-5 whitespace-pre-line">{guidance}</p> : null}
           {op?.question && (
-            <p className="text-xs leading-5">
+            <p className="text-xs leading-5 font-medium text-warning-foreground empty:hidden">
               <AnswerDeadline environmentId={environmentId} question={op.question} />
             </p>
           )}
@@ -595,18 +698,23 @@ function TicketPanel({
                 </dd>
               </div>
             )}
-            {facts.map(([label, value]) =>
-              value == null ? null : (
-                <div
-                  key={label}
-                  className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 border-b border-border/50 py-2.5 last:border-0"
-                >
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="wrap-anywhere font-medium tabular-nums">{value}</dd>
-                </div>
-              ),
-            )}
+            <Facts rows={facts} />
           </dl>
+          <details
+            open={detailsOpen}
+            onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer py-2.5 font-medium">{gt`Details`}</summary>
+            <dl>
+              <Facts rows={details} />
+            </dl>
+            <BugKindChoice
+              environmentId={environmentId}
+              item={item}
+              operation={op}
+              refresh={refresh}
+            />
+          </details>
         </div>
         <div className="flex flex-wrap items-center gap-2 p-4">
           {op?.question && (
@@ -621,6 +729,7 @@ function TicketPanel({
             <Button
               type="button"
               size="sm"
+              variant={op?.question || rerunOffer(op) ? "outline" : "default"}
               onClick={() => {
                 close();
                 onOpenChat(reviewChat, item.projectId, REVIEW_BUILD_HASH);
@@ -642,7 +751,14 @@ function TicketPanel({
           {op?.execution === "merged" && op.deliveryKind === "local" && !op.deliveryUndone && (
             <p className="w-full text-xs text-muted-foreground">{gt`The files stay in your project. To undo the change, open chat and choose “Undo this change” in Review build.`}</p>
           )}
-          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
+          <RestartBuild
+            environmentId={environmentId}
+            operation={op}
+            refresh={refresh}
+            size="sm"
+            primary={!op?.question && !reviewChat && !rerunOffer(op)}
+          />
+          <RerunCheck environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           {actorId &&
             request &&
             op?.settlementRevision != null &&
@@ -673,17 +789,11 @@ function TicketPanel({
                 }}
               />
             )}
-          <BugKindChoice
-            environmentId={environmentId}
-            item={item}
-            operation={op}
-            refresh={refresh}
-          />
           {request && op?.runId ? (
             <Button
               type="button"
               size="sm"
-              variant={op.question || reviewChat ? "outline" : "default"}
+              variant="outline"
               onClick={() => {
                 close();
                 onInspect(request);
@@ -847,7 +957,8 @@ function ProjectBoard({
     actorId ? boardQueries(actorId) : createWorkItemsQuery(boardLabel),
   );
   const [inbox, setInbox] = useState(false);
-  const name = useActorNames(environmentId, inbox ? null : projectId);
+  const roster = useRoster(environmentId, inbox ? null : projectId);
+  const { name } = roster;
   const [mode, setMode] = useState<"board" | "list" | "steps" | "console">("board");
   const [searchText, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -984,7 +1095,16 @@ function ProjectBoard({
         : lanes.filter(({ key, rows }) => key !== "unknown" || rows.length > 0);
   const renderTicket = (ticket: Ticket) => {
     const { item, operation: op, lane } = ticket;
-    const owner = ticketOwner(ticket, gt, name);
+    const owner = ownerText(ticket, gt, roster, actorId);
+    const origin = inbox
+      ? (projectNames?.get(item.projectId) ?? item.projectId)
+      : sourceLabel(item.source);
+    const priority = severityLabel(item.severity, gt);
+    const priorityTag = priority && (
+      <span className={`shrink-0 text-2xs font-medium ${severityStyle[item.severity]}`}>
+        {priority}
+      </span>
+    );
     const prNumber = op?.rollback && op.execution === "merged" ? op.revertPrNumber : op?.prNumber;
     return (
       <button
@@ -994,16 +1114,18 @@ function ProjectBoard({
         data-testid={`board-item-${item.workItemId}`}
         className={`group w-full cursor-pointer rounded-lg border border-border bg-card p-3 text-left text-xs shadow-xs transition-colors hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${list ? "grid items-center gap-2 sm:grid-cols-[8rem_minmax(12rem,1fr)_10rem_7rem]" : "flex min-h-32 flex-col gap-2.5"}`}
       >
-        <span className="flex w-full min-w-0 items-center justify-between gap-2 text-2xs">
-          <span className="truncate text-muted-foreground">
-            {inbox ? (projectNames?.get(item.projectId) ?? item.projectId) : item.source}
+        {(origin || list) && (
+          // The list keeps this column so its rows line up.
+          <span className="flex w-full min-w-0 items-center justify-between gap-2 text-2xs empty:max-sm:hidden">
+            {origin && <span className="truncate text-muted-foreground">{origin}</span>}
+            {priorityTag}
           </span>
-          <span className={`font-medium capitalize ${severityStyle[item.severity]}`}>
-            {item.severity}
+        )}
+        <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
+          <span className="line-clamp-3 min-w-0 font-medium wrap-anywhere leading-5">
+            {item.redactedSummary || item.incidentKey}
           </span>
-        </span>
-        <span className="line-clamp-3 min-w-0 font-medium wrap-anywhere leading-5">
-          {item.redactedSummary || item.incidentKey}
+          {!origin && !list && priorityTag}
         </span>
         <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
           <span className="min-w-0 wrap-anywhere">
@@ -1020,7 +1142,12 @@ function ProjectBoard({
             </span>
           ) : null}
           {inbox ? (
-            <InboxOwner ticket={ticket} environmentId={environmentId} className="w-full truncate" />
+            <InboxOwner
+              ticket={ticket}
+              environmentId={environmentId}
+              actorId={actorId}
+              className="w-full truncate"
+            />
           ) : owner ? (
             <span className="w-full truncate">{owner}</span>
           ) : null}
@@ -1337,10 +1464,11 @@ function ProjectBoard({
                     <InboxOwner
                       ticket={t}
                       environmentId={environmentId}
+                      actorId={actorId}
                       className="max-w-40 truncate"
                     />
                   ) : (
-                    <span className="max-w-40 truncate">{ticketOwner(t, gt, name)}</span>
+                    <span className="max-w-40 truncate">{ownerText(t, gt, roster, actorId)}</span>
                   )}
                 </button>
               ))}
@@ -1434,6 +1562,7 @@ function ProjectBoard({
           {selectedTicket ? (
             <TicketPanel
               ticket={selectedTicket}
+              now={query.dataUpdatedAt}
               environmentId={environmentId}
               actorId={actorId}
               refresh={query.refresh}
