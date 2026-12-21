@@ -3446,6 +3446,7 @@
   ],
   "5b811fe10c8da6b8": "Pas encore disponible",
   "fc230b458d2e6847": ["Aucune version ", ["channel"], " trouvée."],
+  "ee7963c6080f3e64": "Les mises à jour ne sont pas configurées dans cette copie.",
   "eef2e73fa6620cea": "fixé par le fork Markdown",
   "5da8957fc626070a": ["intégré dans ", ["module"]],
   "eb98e651a49c646d": "bundled native library",

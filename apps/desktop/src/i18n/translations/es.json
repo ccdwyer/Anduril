@@ -31,6 +31,7 @@
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
   "6c20f0e321c37953": ["Descargando ", ["version"], "."],
   "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
+  "ee7963c6080f3e64": "Las actualizaciones no están configuradas en esta copia.",
   "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "9a5177bb86855cf5": "La política gestionada de tu organización impidió que Anduril se iniciara. Envía los detalles de abajo a tu administrador de TI.",

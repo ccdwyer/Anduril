@@ -1,3 +1,5 @@
+// The app's own repository, which appIdentity.ts reads when it loads. Nothing here renders.
+import "./src/appRepository";
 // Must stay first: the render counter and behavior probe wrap the DevTools hook before any React commit.
 import "./src/features/development/render-counter-entry";
 import "./src/features/development/behavior-probe-entry";

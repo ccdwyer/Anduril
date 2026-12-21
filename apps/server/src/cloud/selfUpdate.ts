@@ -23,8 +23,10 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
+import { APP_RELEASE_REPOSITORY } from "@t3tools/contracts/appIdentity";
 import {
   CLI_RELEASE_BASE_URL_ENV,
+  CLI_UPDATES_NOT_SET_UP,
   cliReleaseChannelOf,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
@@ -209,6 +211,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         "This server is managed by the Anduril desktop app on its machine; update the desktop app to update it.",
       );
     }
+    if (releaseBaseUrl === undefined && APP_RELEASE_REPOSITORY === null) {
+      return yield* failWith(CLI_UPDATES_NOT_SET_UP);
+    }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
     if (capability === null || launcherProtocol === undefined) {
@@ -315,6 +320,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
     channel !== "preview" &&
+    (mirror !== undefined || APP_RELEASE_REPOSITORY !== null) &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;

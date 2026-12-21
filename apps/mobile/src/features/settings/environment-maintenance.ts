@@ -54,7 +54,10 @@ const Release = Schema.Struct({
 const decodeRelease = Schema.decodeUnknownSync(Release);
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release));
 
-async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
+async function fetchReleases(url: string | null, accept: string, signal: AbortSignal) {
+  if (url === null) {
+    throw new Error((await getMessages())(msg("Updates are not set up in this copy.")));
+  }
   const response = await fetch(url, { signal, headers: { Accept: accept } });
   if (!response.ok) {
     throw new Error(
@@ -70,7 +73,8 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
   const channel = cliReleaseChannelOf(currentVersion);
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(
-    channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`,
+    CLI_RELEASES_PAGE_URL &&
+      (channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`),
     channel === "stable" ? "application/json" : "application/atom+xml",
     signal,
   );

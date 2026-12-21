@@ -565,7 +565,9 @@ const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
 export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
-export function t3ConnectTroubleshootingUrl(section: T3ConnectTroubleshootingSection): string {
+export function t3ConnectTroubleshootingUrl(
+  section: T3ConnectTroubleshootingSection,
+): string | null {
   return appUserDocUrl(`t3-connect-troubleshooting.md#${section}`);
 }
 
@@ -581,7 +583,9 @@ const REACHABILITY_SECTION = {
   timeout: "the-t3-connect-address-does-not-resolve-or-answer",
 } satisfies Record<EnvironmentConnectReachabilityCause, T3ConnectTroubleshootingSection>;
 
-export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachabilityCause): string {
+export function connectReachabilityHelpUrl(
+  cause: EnvironmentConnectReachabilityCause,
+): string | null {
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 

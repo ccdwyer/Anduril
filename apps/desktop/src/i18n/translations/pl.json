@@ -27,6 +27,7 @@
   "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
   "6c20f0e321c37953": ["Pobieranie wersji ", ["version"], "."],
   "c94fd55a1205c79a": ["Pobieranie wersji ", ["version"], " (", ["percent"], "%)."],
+  "ee7963c6080f3e64": "Aktualizacje nie są skonfigurowane w tej kopii.",
   "542df728e6d87def": "Sprawdź dostępne aktualizacje na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
   "9a5177bb86855cf5": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie Anduril. Przekaż poniższe szczegóły administratorowi IT.",

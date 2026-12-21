@@ -69,6 +69,7 @@ export function SidebarUpdateReleaseNotes({
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
+  const releaseHistoryUrl = getDesktopUpdateReleaseHistoryUrl();
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
@@ -154,9 +155,9 @@ export function SidebarUpdateReleaseNotes({
             </section>
           );
         })}
-        {state.omittedReleaseCount > 0 ? (
+        {state.omittedReleaseCount > 0 && releaseHistoryUrl ? (
           <div className="mt-3">
-            <ReleaseLink releaseUrl={getDesktopUpdateReleaseHistoryUrl()} shell={shell}>
+            <ReleaseLink releaseUrl={releaseHistoryUrl} shell={shell}>
               {gt`${plural(
                 { count: state.omittedReleaseCount },
                 {

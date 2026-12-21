@@ -34,22 +34,24 @@ function sidebarFromReadme() {
   return ["/", ...groups];
 }
 
-const [owner, repo] = APP_RELEASE_REPOSITORY.split("/");
+const [owner, repo] = APP_RELEASE_REPOSITORY?.split("/") ?? [];
 
 export default defineConfig({
   title: `${APP_DISPLAY_NAME} Docs`,
   description: `How to install, use, and run ${APP_DISPLAY_NAME}, the open-source control plane for coding agents.`,
   logo: { text: APP_DISPLAY_NAME, href: "/docs/" },
-  github: { owner: owner!, repo: repo!, dir: "apps/docs" },
+  ...(owner && repo ? { github: { owner, repo, dir: "apps/docs" } } : {}),
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: { sidebar: sidebarFromReadme(), repo: false },
   footer: {
     copyright: "T3 Code · Copyright (c) 2026 T3 Tools Inc.",
-    links: [
-      { label: "GitHub", href: APP_REPOSITORY_URL },
-      { label: "MIT License", href: `${APP_REPOSITORY_URL}/blob/main/LICENSE` },
-    ],
+    links: APP_REPOSITORY_URL
+      ? [
+          { label: "GitHub", href: APP_REPOSITORY_URL },
+          { label: "MIT License", href: `${APP_REPOSITORY_URL}/blob/main/LICENSE` },
+        ]
+      : [],
   },
   ai: { openInChat: false },
   feedback: false,

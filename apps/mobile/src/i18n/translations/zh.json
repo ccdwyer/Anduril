@@ -3215,6 +3215,7 @@
   "a51bc05af73b61af": ["请输入此账户登录所用的 ", ["provider"], " 配置文件夹。"],
   "5b811fe10c8da6b8": "暂不可用",
   "fc230b458d2e6847": ["未找到 ", ["channel"], " 版本。"],
+  "ee7963c6080f3e64": "此副本未设置更新。",
   "eef2e73fa6620cea": "由 markdown 分支固定",
   "5da8957fc626070a": ["内置于 ", ["module"]],
   "eb98e651a49c646d": "bundled native library",

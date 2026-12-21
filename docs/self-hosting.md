@@ -2,9 +2,9 @@
 
 Anduril contacts no hosted service it was not configured to contact. It has no built-in telemetry ingest, relay, hosted web app, sign-in (Clerk) instance, tracing backend, model manifest feed or npm release check. Each one comes from an environment variable. When a variable is unset, its feature is off or hidden, and the app keeps working without it.
 
-The only addresses built into the app are Anduril's own GitHub repository (`APP_REPOSITORY_URL` and `APP_RELEASE_REPOSITORY` in [`packages/contracts/src/appIdentity.ts`](../packages/contracts/src/appIdentity.ts)). Release checks, the installers, download links, issue links and in-app docs links use it. A fork changes those two constants.
+No GitHub repository is built in either. Whoever builds Anduril names one with [`T3CODE_DESKTOP_UPDATE_REPOSITORY`](#your-repository), and the update checks, download links, issue links and in-app docs links use it.
 
-`node scripts/anduril/upstream-endpoints.ts` fails when runtime code names an upstream T3 Code hosted address or key, or writes out Anduril's own repository instead of reading those constants. The "Anduril checks" workflow runs it.
+`node scripts/anduril/upstream-endpoints.ts` fails when runtime code names an upstream T3 Code hosted address or key, or writes out Anduril's own repository. The "Anduril checks" workflow runs it.
 
 ## Where to set a variable
 
@@ -38,6 +38,18 @@ The only addresses built into the app are Anduril's own GitHub repository (`APP_
 | `VITE_DOWNLOAD_URL`                                                                                                       | Where the web app's "Download" links go.                                                                                                 | Anduril's GitHub releases page.                                                                                                    |
 | `EXPO_PUBLIC_MARKETING_SITE_URL`                                                                                          | The mobile apps' Legal screen, read from `<site>/legal` and the pages it links to.                                                       | The Legal row is hidden.                                                                                                           |
 | `T3CODE_MOBILE_UPDATES_ENABLED=1`                                                                                         | Over-the-air mobile updates from the EAS project in `apps/mobile/app.config.ts`.                                                         | Off.                                                                                                                               |
-| `T3CODE_DESKTOP_UPDATE_REPOSITORY`                                                                                        | The GitHub repository the desktop app reads its update feed from.                                                                        | The repository that builds it, or none for a local build.                                                                          |
+| `T3CODE_DESKTOP_UPDATE_REPOSITORY`                                                                                        | Update checks, and links to releases, issues and docs, in every app. See [Your repository](#your-repository).                            | The repository whose GitHub Actions run the build, or none for a local build: updates are off and the links are hidden.            |
 
 The Nitro mobile app claims no web domain in its native project. To open your hosted app's links in it, add the domain to `apps/mobile-nitro/ios/ReactNitro/ReactNitro.entitlements` (`applinks:`), `apps/mobile-nitro/android/app/src/main/AndroidManifest.xml` and the URL check in `MainActivity.kt`.
+
+## Your repository
+
+Set `T3CODE_DESKTOP_UPDATE_REPOSITORY` to a GitHub repository, written as `owner/name`, when you build the server, web, desktop or mobile app. The environment of the build wins over `.env.local`. A value in another form stops the build.
+
+- **It is compiled in.** A variable on the machine that runs a built copy does not change where that copy looks for updates. `ANDURIL_RELEASE_BASE_URL` can still name a mirror to download files from, but not another place to look for new versions.
+- **A server run from source** (`node apps/server/src/bin.ts serve`) has nothing compiled in. It reads `ANDURIL_DESKTOP_UPDATE_REPOSITORY`, or `T3CODE_DESKTOP_UPDATE_REPOSITORY`, from its own environment. It does not read `.env.local`; `vp run dev` does, for both the server and the web app. Processes it starts see only the `ANDURIL_` name.
+- **A desktop app you build yourself** offers the releases of the repository you name, and installing one replaces your build. Name your own repository, or leave the variable unset to keep updates off.
+- **A Linux desktop package** names its project's homepage, so building one without a repository stops. Its app store entry and GNOME extension are fixed files that name Anduril's repository: change them in `apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml` and `apps/desktop/gnome-extension/metadata.json`.
+- **The mobile apps check a server's version** against the repository the phone app was built with, not the one the server was built with. If they differ, the phone can offer a version that the server does not have.
+
+Anduril's own release scripts name their repository in `scripts/lib/release-repository.ts` and stop when the finished web app or command does not contain it. To publish releases of a fork, change that file.

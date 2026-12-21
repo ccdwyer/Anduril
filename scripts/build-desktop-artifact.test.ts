@@ -21,6 +21,7 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveProjectHomepage,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
@@ -390,6 +391,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
+    }),
+  );
+
+  it.effect("refuses a Linux package without a repository to name as its homepage", () =>
+    Effect.gen(function* () {
+      const homepage = (platform: "mac" | "linux", env: Record<string, string>) =>
+        resolveProjectHomepage(platform).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        );
+
+      assert.isUndefined(yield* homepage("mac", {}));
+      const error = yield* homepage("linux", {}).pipe(Effect.flip);
+      assert.include(error.message, "T3CODE_DESKTOP_UPDATE_REPOSITORY");
+      assert.equal(
+        yield* homepage("linux", { T3CODE_DESKTOP_UPDATE_REPOSITORY: "owner/app" }),
+        "https://github.com/owner/app",
+      );
     }),
   );
 

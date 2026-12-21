@@ -4,7 +4,6 @@
 import {
   APP_DEV_URL_SCHEME,
   APP_DISPLAY_NAME,
-  APP_REPOSITORY_URL,
   APP_REVERSE_DNS,
   APP_SLUG,
   APP_URL_SCHEME,
@@ -291,6 +290,15 @@ export class UnsupportedHostBuildPlatformError extends Schema.TaggedError<Unsupp
 ) {
   override get message(): string {
     return `Unsupported host platform '${this.hostPlatform}'.`;
+  }
+}
+
+export class LinuxPackageRepositoryMissingError extends Schema.TaggedError<LinuxPackageRepositoryMissingError>()(
+  "LinuxPackageRepositoryMissingError",
+  {},
+) {
+  override get message(): string {
+    return "A Linux package names its project's homepage. Set T3CODE_DESKTOP_UPDATE_REPOSITORY to your GitHub repository, written as owner/name.";
   }
 }
 
@@ -997,7 +1005,7 @@ interface StagePackageJson {
   readonly packageManager: string;
   readonly description: string;
   readonly license: string;
-  readonly homepage: string;
+  readonly homepage?: string;
   readonly author: string;
   readonly main: string;
   readonly build: Record<string, unknown>;
@@ -2866,6 +2874,16 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   };
 });
 
+/** electron-builder refuses to make a Linux package without a homepage. */
+export const resolveProjectHomepage = Effect.fn("resolveProjectHomepage")(function* (
+  platform: typeof BuildPlatform.Type,
+) {
+  const repository = yield* resolveGitHubPublishConfig("latest");
+  if (repository) return `https://github.com/${repository.owner}/${repository.repo}`;
+  if (platform === "linux") return yield* new LinuxPackageRepositoryMissingError({});
+  return undefined;
+});
+
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
@@ -4202,6 +4220,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform === "win"
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
+  const homepage = yield* resolveProjectHomepage(options.platform);
   const stagePackageJson: StagePackageJson = {
     name: APP_SLUG,
     version: appVersion,
@@ -4214,7 +4233,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: APP_REPOSITORY_URL,
+    ...(homepage ? { homepage } : {}),
     author: "T3 Tools",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
@@ -4546,6 +4565,9 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
 const cliRuntimeLayer = Layer.mergeAll(Logger.layer([Logger.consolePretty()]), NodeServices.layer);
 
 if (import.meta.main) {
+  // The builds below read .env.local; the update feed and the homepage must agree with them.
+  const { T3CODE_DESKTOP_UPDATE_REPOSITORY: repository } = loadRepoEnv();
+  if (repository) process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY = repository;
   Command.run(buildDesktopArtifactCli, { version: "0.0.0" }).pipe(
     Effect.scoped,
     Effect.provide(cliRuntimeLayer),

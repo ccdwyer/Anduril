@@ -22,6 +22,15 @@ export class ReleaseNotFoundError extends Schema.TaggedError<ReleaseNotFoundErro
   }
 }
 
+class UpdatesNotSetUpError extends Schema.TaggedError<UpdatesNotSetUpError>()(
+  "UpdatesNotSetUpError",
+  {},
+) {
+  override get message() {
+    return m(msg("Updates are not set up in this copy."));
+  }
+}
+
 const get = (url: string, accept: string) =>
   HttpClient.get(url, { headers: { Accept: accept } }).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -34,6 +43,7 @@ const get = (url: string, accept: string) =>
 const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(function* (
   currentVersion: string,
 ) {
+  if (CLI_RELEASES_PAGE_URL === null) return yield* new UpdatesNotSetUpError();
   const stable = cliReleaseChannelOf(currentVersion) === "stable";
   const first = stable
     ? [
@@ -48,7 +58,9 @@ const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(f
       );
   let result = newerRelease(currentVersion, first);
   for (let page = 1; result === undefined; page++) {
-    const releases = yield* get(cliReleaseIndexPageUrl(page), "application/vnd.github+json").pipe(
+    const url = cliReleaseIndexPageUrl(page);
+    if (url === null) return yield* new UpdatesNotSetUpError();
+    const releases = yield* get(url, "application/vnd.github+json").pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(Release))),
     );
     result = newerRelease(currentVersion, releases);

@@ -11,6 +11,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+const RESTORE_GUIDE_URL = appUserDocUrl("restore.md");
 const decode = Schema.decodeUnknownSync(BackupStatus);
 async function requestBackup(environmentId: EnvironmentId, command: BackupCommand) {
   const response = await fetchFactoryHttp(environmentId, "/api/factory/backup", {
@@ -85,12 +86,14 @@ export function BackupSettings({ environmentId }: { environmentId: EnvironmentId
         }
         description={gt`Backups contain private chats, code snippets and secrets. Save your project repositories separately. If you lose this computer, you lose its backups too. Copy the file from the server to a private external drive.`}
       >
-        <a
-          className="text-info text-sm underline"
-          target="_blank"
-          rel="noreferrer"
-          href={appUserDocUrl("restore.md")}
-        >{gt`How to restore`}</a>
+        {RESTORE_GUIDE_URL ? (
+          <a
+            className="text-info text-sm underline"
+            target="_blank"
+            rel="noreferrer"
+            href={RESTORE_GUIDE_URL}
+          >{gt`How to restore`}</a>
+        ) : null}
         {status.notice ? (
           <p role="status" className="text-sm">
             {status.notice}

@@ -4,12 +4,17 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "../../packages/shared/src/HostProcess.ts";
 import { APP_ENV_PREFIX } from "../../packages/contracts/src/appIdentity.ts";
+import { RELEASE_REPOSITORY } from "../../scripts/lib/release-repository.ts";
 import { archiveName, checkVersion, runners } from "./anduril-release.mjs";
 
 export function buildEnvironment(env) {
   const keep =
     /^(?:PATH|PATHEXT|SYSTEMROOT|COMSPEC|WINDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|RUNNER_TEMP|GITHUB_ACTIONS|CARGO_HOME|RUSTUP_HOME|SDKROOT|DEVELOPER_DIR|npm_config_store_dir)$/i;
-  return Object.fromEntries(Object.entries(env).filter(([key]) => keep.test(key)));
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([key]) => keep.test(key))),
+    // Compiled in: an installed copy finds its updates and links through it.
+    T3CODE_DESKTOP_UPDATE_REPOSITORY: RELEASE_REPOSITORY,
+  };
 }
 
 function build() {

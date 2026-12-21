@@ -754,6 +754,8 @@ function ConfiguredCloudLinkRow({
     return () => window.clearInterval(interval);
   }, []);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
+  const reachabilityHelpUrl =
+    reachability?.status === "unreachable" ? connectReachabilityHelpUrl(reachability.cause) : null;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
       formatConnectReachable(reachability)
@@ -762,14 +764,16 @@ function ConfiguredCloudLinkRow({
         {[reachability.reason, reachability.hint, gt`Fix: ${{ fix: reachability.fix }}`]
           .filter(Boolean)
           .join(" ")}{" "}
-        <a
-          href={connectReachabilityHelpUrl(reachability.cause)}
-          target="_blank"
-          rel="noreferrer"
-          className="underline underline-offset-2"
-        >
-          <T>More info</T>
-        </a>
+        {reachabilityHelpUrl ? (
+          <a
+            href={reachabilityHelpUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2"
+          >
+            <T>More info</T>
+          </a>
+        ) : null}
       </span>
     ) : null;
 

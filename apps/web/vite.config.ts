@@ -13,7 +13,6 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
-import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
 import { BROWSER_HTTP_OPTIONS, DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
@@ -52,10 +51,9 @@ const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim()
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredDesktopUpdateRepository =
-  process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
-  process.env.GITHUB_REPOSITORY?.trim() ||
-  "";
+const configuredRepository = process.env.VITEST
+  ? "example/anduril" // As packages/shared/src/testing/providerEnv.ts sets it for the other suites.
+  : (repoEnv.T3CODE_DESKTOP_UPDATE_REPOSITORY ?? "");
 const configuredHostedAppUrl = (() => {
   const explicitHostedAppUrl = repoEnv.VITE_HOSTED_APP_URL?.trim();
   if (explicitHostedAppUrl) {
@@ -521,12 +519,12 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_PRIVACY_POLICY_URL": JSON.stringify(
         repoEnv.VITE_PRIVACY_POLICY_URL?.trim() || "",
       ),
-      "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
-        configuredDesktopUpdateRepository,
-      ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
-      "import.meta.env.APP_REPOSITORY_URL": JSON.stringify(APP_REPOSITORY_URL),
+      __T3CODE_BUILD_REPOSITORY__: JSON.stringify(configuredRepository),
+      "import.meta.env.APP_REPOSITORY_URL": JSON.stringify(
+        configuredRepository && `https://github.com/${configuredRepository}`,
+      ),
       ...(r17CommitSha !== undefined
         ? { "import.meta.env.VITE_R17_COMMIT_SHA": JSON.stringify(r17CommitSha) }
         : {}),

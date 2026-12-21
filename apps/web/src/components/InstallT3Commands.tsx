@@ -20,6 +20,8 @@ export function InstallT3Commands({
   readonly command: string;
   readonly className?: string;
 }) {
+  if (APP_INSTALL_SH_URL === null)
+    return <CommandBlock command={command} {...(className ? { className } : {})} />;
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>

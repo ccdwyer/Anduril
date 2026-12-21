@@ -11,6 +11,7 @@ interface BuildOptions {
 export default function publicConfig() {
   const env = loadRepoEnv();
   const define = {
+    __T3CODE_BUILD_REPOSITORY__: env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
     __T3CODE_BUILD_RELAY_URL__: env.T3CODE_RELAY_URL,
     __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
     __T3CODE_BUILD_CLERK_JWT_TEMPLATE__: env.EXPO_PUBLIC_CLERK_JWT_TEMPLATE,

@@ -42,7 +42,8 @@ export function MultipleAccountsNote({
           <T>
             We do not recommend managing multiple <Var>{providerName}</Var> accounts in Anduril.{" "}
             <a
-              href={MULTIPLE_ACCOUNTS_FAQ_URL}
+              hidden={MULTIPLE_ACCOUNTS_FAQ_URL === null}
+              href={MULTIPLE_ACCOUNTS_FAQ_URL ?? undefined}
               target="_blank"
               rel="noreferrer"
               className="underline underline-offset-2 hover:text-foreground"

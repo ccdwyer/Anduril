@@ -18,6 +18,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { checkCliPayload } from "./anduril/cli-payload.ts";
+import { RELEASE_REPOSITORY } from "./lib/release-repository.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -63,6 +64,7 @@ const runExecutable = Effect.fn("runExecutable")(function* (
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   readonly archive: string;
   readonly expectVersion: string;
+  readonly expectRepository: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -102,7 +104,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
   const contentDir = path.join(scratch, root);
-  yield* checkCliPayload(contentDir);
+  yield* checkCliPayload(contentDir, input.expectRepository);
   const executable = path.join(contentDir, cliExecutableName(platform));
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
   for (const required of [
@@ -221,6 +223,7 @@ const command = Command.make(
   {
     archive: Flag.String("archive"),
     expectVersion: Flag.String("expect-version"),
+    expectRepository: Flag.String("expect-repository").pipe(Flag.withDefault(RELEASE_REPOSITORY)),
   },
   (input) => smokeCliArchive(input).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Extract a CLI archive and run its executable."));

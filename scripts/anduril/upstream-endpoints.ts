@@ -2,13 +2,14 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a standalone CI check with no Effect runtime: it lists files with git and prints file:line hits
 // Fails when runtime code names one of upstream T3 Code's hosted services or keys. Anduril reads
 // every hosted endpoint from the environment (docs/self-hosting.md), so none may be built in.
-// Fails too when code writes out Anduril's own repository instead of reading appIdentity.ts.
+// Fails too when code writes out Anduril's own repository: a build is told its repository, and
+// appIdentity.ts reads it.
 //
 //   node scripts/anduril/upstream-endpoints.ts
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
-import { APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
+import { RELEASE_REPOSITORY } from "../lib/release-repository.ts";
 
 export interface Hit {
   readonly file: string;
@@ -26,7 +27,7 @@ export const UPSTREAM_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 const namesOwnRepository = (line: string): boolean =>
-  line.toLowerCase().includes(APP_RELEASE_REPOSITORY.toLowerCase());
+  line.toLowerCase().includes(RELEASE_REPOSITORY.toLowerCase());
 
 const SCANNED_ROOTS = ["apps/", "packages/"];
 const SCANNED_EXTENSIONS =
@@ -87,18 +88,13 @@ export const ALLOWED: ReadonlyArray<{
       "the t3.json schema's $id, shared with upstream project files; never fetched by Anduril",
   },
   {
-    file: "packages/contracts/src/appIdentity.ts",
-    text: "export const APP_RELEASE_REPOSITORY =",
-    reason: "the one place our own repository is written down",
-  },
-  {
     file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
-    text: `https://github.com/${APP_RELEASE_REPOSITORY}`,
+    text: `https://github.com/${RELEASE_REPOSITORY}`,
     reason: "a static package file that cannot read a constant",
   },
   {
     file: "apps/desktop/gnome-extension/metadata.json",
-    text: `https://github.com/${APP_RELEASE_REPOSITORY}`,
+    text: `https://github.com/${RELEASE_REPOSITORY}`,
     reason: "a static package file that cannot read a constant",
   },
 ];

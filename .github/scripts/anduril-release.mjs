@@ -2,8 +2,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { APP_CLI_NAME, APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
+import { APP_CLI_NAME } from "../../packages/contracts/src/appIdentity.ts";
 import { compareSemverVersions, parseSemver } from "../../packages/shared/src/semver.ts";
+import { RELEASE_REPOSITORY } from "../../scripts/lib/release-repository.ts";
 import { releasePackageFiles } from "../../scripts/lib/tagged-source-version.ts";
 
 export const runners = {
@@ -46,7 +47,7 @@ export function assertDispatch(env) {
   if (
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     env.GITHUB_REF !== "refs/heads/main" ||
-    env.GITHUB_REPOSITORY !== APP_RELEASE_REPOSITORY ||
+    env.GITHUB_REPOSITORY !== RELEASE_REPOSITORY ||
     !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA)
   ) {
     throw new Error("Start this workflow manually on main in the release repository.");
@@ -61,7 +62,7 @@ export function requireChecks(runs, sha) {
       run.event === "push" &&
       run.name === "Anduril checks" &&
       run.path === ".github/workflows/anduril-checks.yml" &&
-      run.head_repository?.full_name === APP_RELEASE_REPOSITORY,
+      run.head_repository?.full_name === RELEASE_REPOSITORY,
   );
   if (
     !matching.length ||
@@ -103,7 +104,7 @@ export async function verifyFiles(folder, version, write = false) {
 
 const gh = (...args) =>
   NodeChildProcess.execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-const repo = "repos/" + APP_RELEASE_REPOSITORY;
+const repo = "repos/" + RELEASE_REPOSITORY;
 const pages = (path) => JSON.parse(gh("api", "--paginate", "--slurp", repo + path));
 
 export async function releaseStep(step, env, api = pages, execute = gh, folder = "release") {
@@ -149,7 +150,7 @@ export async function releaseStep(step, env, api = pages, execute = gh, folder =
     "create",
     "v" + version,
     "--repo",
-    APP_RELEASE_REPOSITORY,
+    RELEASE_REPOSITORY,
     "--verify-tag",
     "--latest",
     "--generate-notes",
