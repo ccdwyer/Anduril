@@ -2608,7 +2608,7 @@ function OpenCommandPaletteDialog(props: {
             isProjectMutationError(error) && error.reason === "personal_folder"
               ? {
                   type: "warning",
-                  title: gt`Open the folder of your website first`,
+                  title: gt`Choose your project’s folder first`,
                   description: gt`This folder holds your other files too. Choose the folder that has only your project.`,
                 }
               : {

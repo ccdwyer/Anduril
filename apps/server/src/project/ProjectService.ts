@@ -379,7 +379,7 @@ export const make = Effect.gen(function* () {
     return yield* new ProjectInvalidError({
       projectId,
       reason: "personal_folder",
-      detail: "Open the folder of your website first. This one holds your other files too.",
+      detail: "Choose your project's folder first. This one holds your other files too.",
     });
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.

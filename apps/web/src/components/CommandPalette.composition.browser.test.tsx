@@ -357,7 +357,7 @@ it("asks for the website's own folder when the server refuses the home folder", 
   await screen.getByRole("button", { name: "Choose folder" }).click();
   await vi.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Open the folder of your website first" }),
+      expect.objectContaining({ title: "Choose your project’s folder first" }),
     ),
   );
   expect(screen.router?.state.location.pathname).toBe("/welcome");
