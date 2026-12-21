@@ -968,8 +968,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
   /**
-   * Set when Factory paused the queue at a waiting message's turn. Any other pause has none, and a
-   * reason only a newer server knows reads as none.
+   * Set when Factory paused the queue at a waiting message's turn, and on messages held behind it.
+   * Any other pause has none, and a reason only a newer server knows reads as none.
    */
   queueHeldReason: ForwardCompatibleOptional(
     Schema.Literals(["frozen", "settled", "deferred", "builds_off", "unchecked"]),

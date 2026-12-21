@@ -10,12 +10,14 @@ import {
 } from "@t3tools/contracts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -56,6 +58,8 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly expectedRestartLimitReceipts?: number;
+  /** Runs the server with Factory on, where a new chat belongs to Factory unless it is draining. */
+  readonly factory?: boolean;
   readonly defaultModel?: ModelSelection;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
@@ -82,6 +86,7 @@ const run = Effect.fn("Story.run")(function* (
     expectedRestartLimitReceipts,
     providers,
     settings,
+    factory: _factory,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -418,6 +423,12 @@ const run = Effect.fn("Story.run")(function* (
         );
         return yield* settle;
       }
+      case "Database": {
+        yield* step
+          .write(sql)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: String(cause) })));
+        return yield* settle;
+      }
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;
@@ -573,7 +584,14 @@ export function make(
 ): StoryRunner<string> {
   const providers = Object.entries(options.providers ?? defaultProviders);
   const story = (...steps: ReadonlyArray<Steps>) =>
-    Effect.scoped(run({ ...options, providers }, steps));
+    Effect.scoped(run({ ...options, providers }, steps)).pipe(
+      options.factory === true
+        ? Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+          )
+        : identity,
+    );
   return Object.assign(story, {
     providers: Object.fromEntries(
       providers.map(([key]) => [key, makeProviderOps(ProviderInstanceId.make(key))]),

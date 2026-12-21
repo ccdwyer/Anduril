@@ -13,7 +13,7 @@ import {
   canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
-  getUserQueuedThreadRuns,
+  countWaitingThreadRuns,
   resolveActiveThreadRun,
   runStopRequested,
   type ThreadQueueWorkflowState,
@@ -616,7 +616,7 @@ export function makeQueuedCountSelector() {
     ) {
       const { runs, messages } = projection;
       previous = { runs, messages };
-      count = getUserQueuedThreadRuns(previous).length;
+      count = countWaitingThreadRuns(previous);
     } else if (projection.messages !== previous.messages) {
       previous = { runs: projection.runs, messages: projection.messages };
     }

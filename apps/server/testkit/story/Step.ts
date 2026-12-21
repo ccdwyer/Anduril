@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
@@ -67,6 +69,11 @@ export type Step =
       readonly expected: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
+  | {
+      readonly _tag: "Database";
+      readonly summary: string;
+      readonly write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError>;
+    }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -162,6 +169,12 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
+
+/** Changes state no command does, such as an operator's freeze or a table that cannot be read. */
+export const database = (
+  summary: string,
+  write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError>,
+): Step => ({ _tag: "Database", summary, write });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

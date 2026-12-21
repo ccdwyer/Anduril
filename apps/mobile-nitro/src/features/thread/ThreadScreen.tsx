@@ -1268,7 +1268,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
           threadRef={threadRef}
-          queuedCount={runControls.queuedCount}
+          queuedCount={runControls.waitingCount}
           hasSubagents={hasSubagents}
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
         />
@@ -1295,7 +1295,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       hideAccessory,
       missingWorkspace,
       openThreadReview,
-      runControls.queuedCount,
+      runControls.waitingCount,
       shell,
       sideChatsShown,
       threadRef,

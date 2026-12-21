@@ -19,6 +19,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ScheduledTask,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -350,8 +351,11 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
     // A factory builder's turns are metered by Factory alone; an idle /compact would be unpriced.
     { mode: "beforeCacheExpires", builder: true, reads: 0 },
+    { mode: "beforeCacheExpires", factory: "drain", reads: 1 },
+    { mode: "beforeCacheExpires", factory: "freeze", reads: 1, dispatches: 0 },
+    { mode: "beforeCacheExpires", factory: "unreadable", reads: 1, dispatches: 0 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$builder",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$builder/$factory",
     (scenario) => {
       const test = {
         override: "default",
@@ -429,11 +433,24 @@ describe("IdleCompactionService", () => {
         });
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
+          if ("factory" in test) {
+            // Under a drain a new chat is an ordinary one.
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+              VALUES ('drain', 'open', 'environment-owner', 'owner', '2026-10-19', 'test')`;
+          }
           yield* sink.write({ events: seedEventsFromRecords(data, "eligible") });
           if ("builder" in test) {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
               VALUES (${threadId}, 'builder', 'request', ${threadId}, 'execution', 'server', 0)`;
+          }
+          if ("factory" in test && test.factory !== "drain") {
+            const sql = yield* SqlClient.SqlClient;
+            yield* test.factory === "unreadable"
+              ? sql`DROP TABLE factory_steering_control_changes`
+              : sql`INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+                  VALUES ('freeze', 'drain', 'environment-owner', 'owner', '2026-10-19', 'test')`;
           }
           const service = yield* IdleCompactionService.make;
           yield* service.start();
@@ -451,9 +468,16 @@ describe("IdleCompactionService", () => {
             ],
           });
           yield* Deferred.await(done);
-        }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+        }).pipe(
+          Effect.provide(runtimeLayer),
+          Effect.withTracer(tracer),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown("factory" in test ? { T3CODE_FACTORY: true } : {}),
+          ),
+        );
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        expect(dispatches).toBe("dispatches" in test ? test.dispatches : test.reads);
       });
     },
   );

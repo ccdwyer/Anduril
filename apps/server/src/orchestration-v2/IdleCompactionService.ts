@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as FactoryBuilderSessions from "../factory/builder/BuilderSessions.ts";
+import { makeStartHold } from "../factory/steering/FactoryDrainControl.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -37,6 +38,7 @@ export const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const sql = yield* SqlClient.SqlClient;
   const backgroundCompactions = yield* BackgroundCompactions;
+  const startHold = yield* makeStartHold;
 
   /** When the scheduled task that sent this run fires again in the same session, or null. */
   const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
@@ -169,6 +171,8 @@ export const make = Effect.gen(function* () {
             .pipe(Effect.timeoutOption(Duration.millis(window.endMs - nowMs)));
           if (Option.isNone(waited) || waited.value) continue;
         }
+        // Skipped, not queued: it only pays off while the cache is warm.
+        if ((yield* startHold.reason) !== null) return;
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           // One compaction per completed run, even across duplicate events.
