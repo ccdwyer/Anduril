@@ -26,6 +26,12 @@ const SCANNED_ROOTS = ["apps/", "packages/"];
 const SCANNED_EXTENSIONS =
   /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|kt|java|swift|m|mm|xml|entitlements|plist|html)$/;
 
+/** Shipped with the desktop app, outside the roots and extensions above. */
+const SCANNED_FILES: ReadonlySet<string> = new Set([
+  "scripts/build-desktop-artifact.ts",
+  "apps/desktop/gnome-extension/metadata.json",
+]);
+
 /** Not runtime code: site content, tests and their fixtures. */
 const EXCLUDED_PATHS: ReadonlyArray<RegExp> = [
   /^apps\/(?:marketing|docs)\//,
@@ -77,9 +83,10 @@ export const ALLOWED: ReadonlyArray<{
 ];
 
 export const isScannedPath = (file: string): boolean =>
-  SCANNED_ROOTS.some((root) => file.startsWith(root)) &&
-  SCANNED_EXTENSIONS.test(file) &&
-  !EXCLUDED_PATHS.some((pattern) => pattern.test(file));
+  SCANNED_FILES.has(file) ||
+  (SCANNED_ROOTS.some((root) => file.startsWith(root)) &&
+    SCANNED_EXTENSIONS.test(file) &&
+    !EXCLUDED_PATHS.some((pattern) => pattern.test(file)));
 
 export function scanText(file: string, text: string): Hit[] {
   const allowed = ALLOWED.filter((entry) => entry.file === file);
