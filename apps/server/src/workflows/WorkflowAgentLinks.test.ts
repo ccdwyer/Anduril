@@ -608,6 +608,32 @@ it.effect("does not repeat a team launch after a lost reply", () =>
   }),
 );
 
+it.effect("a team launch that is refused there did not start; any other failure may have", () =>
+  Effect.gen(function* () {
+    const started = (workflow: string, code: OrchestratorMcpFailure["code"]) =>
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: "p-app", origin: { ...input.origin, workflow } },
+          "env-b",
+          "workflow:k",
+          EnvironmentId.make("env-a"),
+        ),
+      ).pipe(
+        Effect.provide(
+          peer({ t3_thread_launch: [new OrchestratorMcpFailure({ code, message: "Frozen." })] })
+            .layer,
+        ),
+        Effect.flip,
+      );
+    const refused = yield* started("team-request", "capability_denied");
+    assert.strictEqual(refused.final, true);
+    assert.include(refused.reason, "Frozen.");
+    assert.strictEqual((yield* started("team-request", "orchestration_error")).final, false);
+    // An earlier try of a workflow step can have started it.
+    assert.strictEqual((yield* started("fix", "capability_denied")).final, false);
+  }),
+);
+
 it.effect("does not adopt a lone unrelated thread from a peer ignoring the request filter", () =>
   Effect.gen(function* () {
     const page = {

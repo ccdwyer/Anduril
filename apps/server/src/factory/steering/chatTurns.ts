@@ -5,7 +5,12 @@ import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
-import { CONTROLS_UNREADABLE, FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
+import {
+  CONTROLS_UNREADABLE,
+  FACTORY_FROZEN,
+  makeStartHold,
+  readControlMode,
+} from "./FactoryDrainControl.ts";
 import {
   begunOutsideBuild,
   isPersonsOwn,
@@ -50,6 +55,24 @@ export const buildsRefusal = Effect.fn("Factory.buildsRefusal")(function* (
     if (owners.length === 0) return null;
   }
   return buildsOffMessage(off);
+});
+
+/**
+ * Why another computer's Team task may not start in this project: what stops a Team request made
+ * here, except that builds off count only where somebody owns the project.
+ */
+export const linkedTeamRefusal = Effect.fn("Factory.linkedTeamRefusal")(function* (
+  projectId: string,
+) {
+  const { factoryOn, teamReason } = yield* makeStartHold;
+  if (!factoryOn) return null;
+  // The task gets a new chat, so there is none to ask about yet.
+  return (
+    (yield* teamReason) ??
+    (yield* buildsRefusal("", projectId, "agent").pipe(
+      Effect.orElseSucceed(() => CONTROLS_UNREADABLE),
+    ))
+  );
 });
 
 /** What a message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */

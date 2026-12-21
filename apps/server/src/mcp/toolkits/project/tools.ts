@@ -254,6 +254,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ProviderRegistry.ProviderRegistry,
     DocumentText.DocumentText,
     Digest.Digest,
+    SqlClient.SqlClient,
   ],
 })
   .annotate(Tool.Destructive, true)

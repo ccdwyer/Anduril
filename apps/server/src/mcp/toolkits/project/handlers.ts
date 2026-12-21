@@ -31,6 +31,8 @@ import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import { teamAgentsFor } from "../../../factory/features/TeamComputers.ts";
+import { linkedTeamRefusal } from "../../../factory/steering/chatTurns.ts";
+import { makeStartHold } from "../../../factory/steering/FactoryDrainControl.ts";
 import { checkProjectReady } from "../../../project/ComputerSetup.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -38,6 +40,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../../../workflows/WorkflowAgents.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -636,6 +639,15 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      // A workflow step or a Team task of another computer meets Factory's controls here as one of
+      // this computer's own does. The caller reads this code as "nothing started".
+      if (linkOrigin !== undefined && input.workflowRun !== undefined && !replaying) {
+        const held = yield* input.workflowRun.workflow === TEAM_REQUEST_WORKFLOW
+          ? linkedTeamRefusal(projectId)
+          : (yield* makeStartHold).reason;
+        if (held !== null)
+          return yield* new OrchestratorMcpFailure({ code: "capability_denied", message: held });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -896,7 +908,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const { client } = yield* McpInvocationContext.McpInvocationContext;
       if (!client?.linked || client.access === "read-only") return result;
       const teamAgents = yield* teamAgentsFor(
-        page.projects,
+        yield* Effect.filter(page.projects, (project) =>
+          Effect.map(linkedTeamRefusal(project.id), (refusal) => refusal === null),
+        ),
         yield* ProviderRegistry.ProviderRegistry,
         yield* ServerSettings.ServerSettingsService,
         checkProjectReady,

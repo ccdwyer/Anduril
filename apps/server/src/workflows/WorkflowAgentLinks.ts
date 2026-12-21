@@ -91,10 +91,12 @@ export const make = Effect.gen(function* () {
           new WorkflowAgentError({
             reason: refused(environment, tool, error),
             final:
-              (tool === "t3_thread_wait" ||
+              // Refused at its only try, before anything was saved there.
+              (once && error.code === "capability_denied") ||
+              ((tool === "t3_thread_wait" ||
                 tool === "t3_thread_read" ||
                 tool === "t3_thread_list") &&
-              isFinal(error),
+                isFinal(error)),
           }),
       ),
     );

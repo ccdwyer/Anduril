@@ -15,13 +15,24 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import {
+  CONTROLS_UNREADABLE,
+  FACTORY_DRAINING,
+  FACTORY_FROZEN,
+} from "../../../factory/steering/FactoryDrainControl.ts";
+import { linkedTeamRefusal } from "../../../factory/steering/chatTurns.ts";
+import { runFactoryExecutionMigrations } from "../../../factory/execution/ExecutionMigrations.ts";
+import { runRolesMigrations } from "../../../factory/roles/RolesMigrations.ts";
+import { runFactorySteeringMigrations } from "../../../factory/steering/SteeringMigrations.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -32,6 +43,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../../../workflows/WorkflowAgents.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -321,6 +333,13 @@ it.effect("project readiness is opt-in and only returned to a writable linked co
   ),
 );
 
+/** The tables Factory's mode, Build switch and project owners are read from. */
+const factoryControls = Effect.all([
+  runFactorySteeringMigrations(),
+  runFactoryExecutionMigrations(),
+  runRolesMigrations(),
+]);
+
 it.effect("a peer checks the checkout and reports its signed-in model under the link ceiling", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -369,12 +388,189 @@ it.effect("a peer checks the checkout and reports its signed-in model under the 
     expect((yield* list()).at(-1)?.result).toMatchObject({
       teamAgents: [{ projectId, instanceId, model: "preferred", runtimeMode: "approval-required" }],
     });
+    // Frozen or draining, it offers no agent, so a request elsewhere shows it as unavailable.
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    for (const mode of ["freeze", "drain"]) {
+      yield* sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES (${mode}, 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
+      const held = yield* list().pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+      expect(held.at(-1)?.result).toMatchObject({ projects: [{ id: projectId }], teamAgents: [] });
+    }
+    // Nor does a project whose owner has builds off.
+    yield* sql`UPDATE factory_steering_control_changes SET mode = 'open'`;
+    const offered = () =>
+      list().pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+    expect(yield* offered()).toMatchObject({ teamAgents: [{ projectId }] });
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+    expect(yield* offered()).toMatchObject({ projects: [{ id: projectId }], teamAgents: [] });
     yield* fs.writeFileString(
       `${workspaceRoot}/package.json`,
       JSON.stringify({ dependencies: { example: "1.0.0" } }),
     );
     expect((yield* list()).at(-1)?.result).toMatchObject({ teamAgents: [] });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a frozen computer starts no workflow step or Team task of a linked one", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { built, call, projectId } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched,
+    });
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    const setMode = (
+      mode: "open" | "drain" | "freeze",
+    ) => sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES (${mode}, 'open', 'person', 'owner', '2026-01-01T00:00:00.000Z', 'test')`;
+    const launch = (
+      clientRequestId: string,
+      { workflow, factory = "1" }: { workflow?: string; factory?: string } = {},
+    ) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId,
+        message: "Fix the bug",
+        clientRequestId,
+        ...(workflow === undefined
+          ? {}
+          : {
+              workflowRun: {
+                environmentId: EnvironmentId.make("elsewhere"),
+                runId: "run-1",
+                workflow,
+                step: "write",
+              },
+            }),
+      }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: factory }),
+        ),
+      );
+    const step = { workflow: "fix" };
+
+    yield* launch("accepted", step);
+    yield* setMode("freeze");
+    for (const workflow of ["fix", TEAM_REQUEST_WORKFLOW])
+      expect(yield* launch(`frozen ${workflow}`, { workflow })).toMatchObject({
+        code: "capability_denied",
+        message: FACTORY_FROZEN,
+      });
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    expect(yield* launch("unread", step)).toMatchObject({
+      code: "capability_denied",
+      message: CONTROLS_UNREADABLE,
+    });
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`;
+    expect(launched).toHaveLength(1);
+
+    // A repeat of a start accepted before the freeze, one a person may have asked an agent for,
+    // and a server without Factory.
+    yield* launch("accepted", step);
+    yield* launch("asked");
+    yield* launch("no factory", { ...step, factory: "0" });
+    expect(launched).toHaveLength(4);
+
+    // A drain stops a Team task and lets a workflow step start, as here.
+    yield* setMode("drain");
+    expect(yield* launch("draining", { workflow: TEAM_REQUEST_WORKFLOW })).toMatchObject({
+      code: "capability_denied",
+      message: FACTORY_DRAINING,
+    });
+    yield* launch("frozen fix", step);
+    expect(launched).toHaveLength(5);
+    yield* setMode("open");
+    yield* launch("draining", { workflow: TEAM_REQUEST_WORKFLOW });
+    expect(launched).toHaveLength(6);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a linked computer's Team task waits for builds where the project has an owner", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { built, call, projectId } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched,
+    });
+    const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+    yield* factoryControls.pipe(Effect.provideContext(built));
+    const launch = (clientRequestId: string, workflow = TEAM_REQUEST_WORKFLOW) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId,
+        message: "Fix the bug",
+        clientRequestId,
+        workflowRun: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          runId: "run-1",
+          workflow,
+          step: "write",
+        },
+      }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      );
+    const refused = (message: string) =>
+      Effect.map(launch("refused"), (result) =>
+        expect(result).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining(message),
+        }),
+      );
+
+    // Builds are off on a new server. Without an owner nobody could turn them on.
+    yield* launch("no owner");
+    expect(launched).toHaveLength(1);
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+    yield* refused("Builds are not allowed on this server");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unread`;
+    yield* refused("could not be checked");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN unread TO enabled`;
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN role TO unread`;
+    yield* refused(CONTROLS_UNREADABLE);
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN unread TO role`;
+    expect(
+      yield* linkedTeamRefusal("").pipe(
+        Effect.provideContext(built),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY: "1" }),
+        ),
+      ),
+    ).toContain("Builds are not allowed on this server");
+    expect(launched).toHaveLength(1);
+
+    // A workflow step opens a chat of its own, whose first turn runs, as here.
+    yield* launch("step", "fix");
+    yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'owner', 1), (${`project:${projectId}`}, 1, 'owner', 1)`;
+    yield* launch("refused");
+    expect(launched).toHaveLength(3);
+  }).pipe(Effect.scoped),
 );
 
 it.effect(

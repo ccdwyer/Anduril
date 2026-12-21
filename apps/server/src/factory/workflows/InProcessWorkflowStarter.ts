@@ -712,7 +712,7 @@ export const makeInProcessWorkflowStarterLayer = (
                               message:
                                 mode === "freeze"
                                   ? FactoryDrainControl.FACTORY_FROZEN
-                                  : "Factory draining. Existing requests can continue. New requests cannot start.",
+                                  : FactoryDrainControl.FACTORY_DRAINING,
                             });
                           }
                         }
