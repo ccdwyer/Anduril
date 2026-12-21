@@ -68,6 +68,7 @@ import { runMemoryMigrations } from "../memory/MemoryMigrations.ts";
 import { runLessonMigrations } from "../improvement/lessons/LessonMigrations.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { readOpenQuestions } from "../inbox/OpenQuestions.ts";
 import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import { StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import {
@@ -5271,6 +5272,8 @@ const turnRecordTables = Effect.fn("turnRecordTables")(function* () {
     thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY,
     thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
 });
 const manyQuestions = Array.from({ length: 40 }, (_, i) => [
   [10 + 30 * i, "ask", `q${i}`] as const,
@@ -5531,5 +5534,212 @@ it.effect("stops a continued turn once when its question stays unanswered for 30
     yield* TestClock.adjust("1 hour");
     yield* pass;
     assert.lengthOf(stops, 4);
+  }).pipe(Effect.provide(base));
+});
+
+type RestartEvent = readonly [
+  second: number,
+  event:
+    | "output"
+    | "ask"
+    | "stop"
+    | "crash"
+    | "boot"
+    | "recover"
+    | "continue"
+    | "look away"
+    | "finish"
+    | "look",
+];
+const restart = (at: number): ReadonlyArray<RestartEvent> => [
+  [at, "boot"],
+  [at, "recover"],
+  [at + 2, "continue"],
+];
+it.effect.each<{
+  readonly name: string;
+  readonly events: ReadonlyArray<RestartEvent>;
+  readonly stop?: number;
+  readonly answerOverdue?: true;
+  readonly worked: number;
+}>([
+  { name: "a clean stop", events: [[100, "stop"], ...restart(700)], stop: 1002, worked: 400 },
+  {
+    name: "a crash after ten silent seconds",
+    events: [[90, "output"], [100, "crash"], ...restart(700)],
+    stop: 1012,
+    worked: 400,
+  },
+  {
+    name: "a clean stop, then a crash",
+    events: [[100, "stop"], ...restart(700), [800, "output"], [810, "crash"], ...restart(900)],
+    stop: 1104,
+    worked: 400,
+  },
+  {
+    name: "a question open at a clean stop",
+    events: [[60, "ask"], [100, "stop"], ...restart(700)],
+    stop: 1042,
+    worked: 400,
+  },
+  {
+    name: "a question open at a crash",
+    events: [[60, "ask"], [90, "output"], [100, "crash"], ...restart(700)],
+    stop: 1042,
+    worked: 400,
+  },
+  {
+    name: "a second crash whose recovery has not run yet",
+    events: [
+      [90, "output"],
+      [100, "crash"],
+      ...restart(700),
+      [740, "output"],
+      [750, "crash"],
+      [2000, "boot"],
+      [2100, "recover"],
+      [2102, "continue"],
+    ],
+    stop: 2374,
+    worked: 400,
+  },
+  {
+    name: "a planned restart after every 90 seconds of work",
+    events: Array.from({ length: 6 }, (_, i) => [
+      [90 + 150 * i, "stop"] as const,
+      ...restart(148 + 150 * i),
+    ]).flat(),
+    stop: 640,
+    worked: 400,
+  },
+  {
+    name: "a question that stays unanswered after the restart",
+    events: [[100, "stop"], ...restart(700), [710, "ask"]],
+    stop: 2510,
+    answerOverdue: true,
+    worked: 108,
+  },
+  {
+    name: "a turn that finished while nobody watched",
+    events: [[100, "stop"], ...restart(700), [750, "look away"], [820, "finish"], [2000, "look"]],
+    worked: 218,
+  },
+])("a continued turn keeps its step's working limit: $name", (turn) => {
+  const stops: Array<{ at: number; key: string; timeLimit: boolean }> = [];
+  let ended: { readonly at: number; readonly status: "completed" | "timed_out" } | undefined;
+  const base = Layer.mergeAll(
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+    makeMockBudgetLayer({ recorded: [], allowed: true, maxTurns: 10 }),
+    Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+      dispatchTurn: () => Effect.die("no turn may start"),
+      readAcceptedTurn: () =>
+        Effect.succeed(
+          ended
+            ? {
+                threadId: "thread",
+                turnId: "run0",
+                text: "ok",
+                status: ended.status,
+                completedAtMs: ended.at * 1000,
+              }
+            : null,
+        ),
+      stopAcceptedTurn: (_record, key, timeLimit) =>
+        Effect.map(
+          Clock.currentTimeMillis,
+          (now) => void stops.push({ at: now / 1000, key, timeLimit }),
+        ),
+    }),
+  ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
+  return Effect.gen(function* () {
+    yield* runExecutionLedgerMigrations();
+    yield* turnRecordTables();
+    const sql = yield* SqlClient.SqlClient;
+    yield* runInterpreterMigrations();
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,interpreted_run_id,
+      created_at_ms,updated_at_ms) VALUES ('c','p','r','i',0,0)`;
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('i','p','w',1,${"a".repeat(64)},'[]','["n"]',
+        '{"nodes":[{"nodeId":"n","budget":{"maxDurationMs":400000}}]}','{}','key','running','[]','{}',0,0,0)`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,project_id,request_id,node_id,
+      step_id,attempt_id,provider_family,model,input_digest,thread_id,turn_id,status,created_at_ms,updated_at_ms)
+      VALUES ('d','c','p','r','n','s','a','codex','gpt-5-codex','digest','thread','run0','dispatched',0,0)`;
+    const iso = Effect.map(DateTime.now, DateTime.formatIso);
+    // The Board shows a deadline only with a question; this one never pauses the builder.
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('open','thread','user_input','pending',
+      ${yield* iso},NULL,'{"nativeRequestRef":{"nativeId":"async:open"},"responseCapability":{"type":"message"}}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('run0','thread',${yield* iso},NULL,'{}')`;
+    const server = Layer.build(Layer.fresh(ProviderMeteredDispatcher.layer)).pipe(
+      Effect.map(Context.get(ProviderMeteredDispatcher.ProviderMeteredDispatcher)),
+    );
+    let run = 0;
+    let bootedAtMs = 0;
+    let watching = false;
+    let servers = yield* Effect.all([server, server]);
+    const cut = Effect.fnUntraced(function* (trigger: "startup" | "shutdown") {
+      const now = yield* iso;
+      const [open] =
+        yield* sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE completed_at IS NULL`;
+      if (!open) return;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at=${now} WHERE completed_at IS NULL`;
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='cancelled',resolved_at=${now}
+        WHERE status='pending' AND runtime_request_id<>'open'`;
+      yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id)
+        VALUES ('thread','thread',${now},${`command:runtime-reconcile:${trigger}:thread:${now}`})`;
+    });
+    const play = Effect.fnUntraced(function* (event: RestartEvent[1]) {
+      const now = yield* iso;
+      if (event === "output")
+        yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id)
+          VALUES ('thread','thread',${now},'provider')`;
+      if (event === "ask")
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q','thread','user_input','pending',
+          ${now},NULL,'{"responseCapability":{"type":"live"}}')`;
+      if (event === "stop") yield* cut("shutdown");
+      if (event === "recover") yield* cut("startup");
+      if (event === "boot") {
+        bootedAtMs = yield* Clock.currentTimeMillis;
+        servers = yield* Effect.all([server, server]);
+      }
+      if (event === "continue")
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES (${`run${++run}`},'thread',${now},NULL,
+          json_object('restartContinuationOfRunId',${`run${run - 1}`}))`;
+      if (event === "finish")
+        ended = { at: (yield* Clock.currentTimeMillis) / 1000, status: "completed" };
+      if (event === "boot" || event === "look") watching = true;
+      if (event === "stop" || event === "crash" || event === "look away") watching = false;
+    });
+    let promised: number | null | undefined;
+    for (let second = 0; second < 3000 && stops.length < 10; second++) {
+      for (const [at, event] of turn.events) if (at === second) yield* play(event);
+      if (watching) {
+        promised ??= (yield* readOpenQuestions(sql, bootedAtMs))[0]?.answerByMs;
+        if (second === turn.stop)
+          promised = (yield* readOpenQuestions(sql, bootedAtMs))[0]?.answerByMs;
+        yield* Effect.forEach(servers, (each) => each.reconcileDispatches());
+      }
+      yield* TestClock.adjust("1 second");
+    }
+    if (turn.stop === undefined) assert.isEmpty(stops);
+    else {
+      assert.strictEqual(stops[0]?.at, turn.stop);
+      assert.strictEqual(stops[0]?.timeLimit, turn.answerOverdue !== true);
+      assert.lengthOf(
+        [...new Set(stops.map(({ key }) => key))],
+        1,
+        "one command, whoever sends it",
+      );
+      assert.strictEqual(promised, turn.stop * 1000, "the Board names the same deadline");
+      ended = { at: turn.stop, status: "timed_out" };
+      yield* servers[0].reconcileDispatches();
+    }
+    const [settled] = yield* sql<{ status: string; duration_ms: number }>`
+      SELECT status,duration_ms FROM factory_dispatch_outbox`;
+    assert.deepStrictEqual(
+      { ...settled! },
+      { status: ended!.status, duration_ms: turn.worked * 1000 },
+    );
   }).pipe(Effect.provide(base));
 });
