@@ -11531,6 +11531,7 @@
   "9f5803fbf9c4c9f2": "Prueba a cargar de nuevo la vista del diff.",
   "6303d25312581389": "Reintentar diff",
   "ea9110feed1fe2c3": "Tablero de Factory",
+  "4c0cef8cc8a229d9": ["Responde antes de las ", ["time"], " o «", ["title"], "» se detendrá."],
   "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
   "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
   "5c8b555bec069929": "Responder",
@@ -14835,6 +14836,11 @@
   "b18e3e588eda37c4": "Aprobada",
   "f5da396e26d1216b": "Flujo de trabajo completado",
   "641abc6d6aaf8e16": "Cambio deshecho en tu proyecto",
+  "fa893ecb5e400c12": [
+    "«",
+    ["title"],
+    "» está esperando una respuesta a la pregunta de su builder. Esta solicitud se iniciará automáticamente cuando le llegue el turno."
+  ],
   "f290e111bf135ab8": "Añadido a tu proyecto",
   "d60b6b409d88cae5": "Fusionada",
   "31267e9436f284dd": "Comprobaciones fallidas",

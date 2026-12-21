@@ -57,18 +57,67 @@ export function AnswerButton({
 export function AnswerDeadline({
   environmentId,
   question,
+  ahead,
 }: {
   environmentId: EnvironmentId;
   question: Question;
+  /** The asking build's title, on a request that waits for it. */
+  ahead?: string;
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const canAnswer = useCanAnswer(environmentId);
   return (
     <>
-      {answerDeadlineText(question, canAnswer, gt, (atMs) =>
-        formatShortTimestamp(new Date(atMs).toISOString(), timestampFormat),
+      {answerDeadlineText(
+        question,
+        canAnswer,
+        gt,
+        (atMs) => formatShortTimestamp(new Date(atMs).toISOString(), timestampFormat),
+        ahead,
       )}
+    </>
+  );
+}
+
+function AnswerLink({
+  environmentId,
+  question,
+}: {
+  environmentId: EnvironmentId;
+  question: Question;
+}) {
+  const gt = useGT();
+  return (
+    <Link
+      to="/$environmentId/$threadId"
+      params={buildThreadRouteParams(scopeThreadRef(environmentId, question.threadId))}
+      className="text-info underline"
+    >
+      {answerText(gt)}
+    </Link>
+  );
+}
+
+/** After the sentence of a request that waits behind a build whose builder asked a question. */
+export function AnswerAhead({
+  environmentId,
+  wait,
+}: {
+  environmentId: EnvironmentId;
+  wait: FactoryWorkItemOperation["queueWait"];
+}) {
+  const canAnswer = useCanAnswer(environmentId);
+  if (!canAnswer || !wait || !("building" in wait) || !wait.question) return null;
+  return (
+    <>
+      {" "}
+      <AnswerDeadline
+        environmentId={environmentId}
+        question={wait.question}
+        ahead={wait.building}
+      />{" "}
+      <AnswerLink environmentId={environmentId} question={wait.question} />
     </>
   );
 }
@@ -93,13 +142,7 @@ export function BuilderQuestionStatus({
           {" · "}
           {viewedThreadId !== question.threadId && (
             <>
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(scopeThreadRef(environmentId, question.threadId))}
-                className="text-info underline"
-              >
-                {answerText(gt)}
-              </Link>
+              <AnswerLink environmentId={environmentId} question={question} />
               {" · "}
             </>
           )}

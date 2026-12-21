@@ -4286,6 +4286,7 @@
   "af9f3bea09ed6d21": "Copy commands",
   "1399ce853bac3be0": "Select the commands above and copy them manually.",
   "5c8b555bec069929": "Answer",
+  "4c0cef8cc8a229d9": ["Answer by ", ["time"], " or “", ["title"], "” stops."],
   "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
   "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
   "11cccede51709dd6": "This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.",
@@ -27669,6 +27670,11 @@
     ", then rebuild this ticket. Or stop the feature and submit it again."
   ],
   "9ade5ca8c034adcd": "Build failed. Rebuild this ticket.",
+  "fa893ecb5e400c12": [
+    "“",
+    ["title"],
+    "” is waiting for an answer to its builder’s question. This waits its turn and starts automatically."
+  ],
   "9b5131a2cc86e7a6": [
     "“",
     ["title"],

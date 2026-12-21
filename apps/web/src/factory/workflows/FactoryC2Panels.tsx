@@ -238,6 +238,7 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
           operations={visible.flatMap(({ operation }) => (operation ? [operation] : []))}
           cursors={cursors}
           workers={{
+            environmentId,
             health,
             link:
               current && controls.canPoll ? (

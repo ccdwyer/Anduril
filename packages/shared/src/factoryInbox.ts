@@ -658,6 +658,8 @@ export const needsVerifyAgain = (operation: Ticket["operation"] | undefined) =>
 
 export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: Translate) {
   if (!wait) return null;
+  if ("building" in wait && wait.question)
+    return gt`“${{ title: wait.building }}” is waiting for an answer to its builder’s question. This waits its turn and starts automatically.`;
   if ("building" in wait)
     return gt`“${{ title: wait.building }}” is building in this project. This waits its turn and starts automatically.`;
   if (wait.workerSlotsFull)
@@ -671,14 +673,20 @@ export const answerText = (gt: Translate) =>
 /**
  * Working time stops while the question is open, but the wait for an answer has its own limit.
  * Null for people who may not answer; they get no Answer button either.
+ * `ahead` names the asking build where the reader looks at a request that waits for it.
  */
 export function answerDeadlineText(
   question: NonNullable<FactoryWorkItemOperation["question"]>,
   canAnswer: boolean,
   gt: Translate,
   formatTime: (atMs: number) => string,
+  ahead?: string,
 ) {
   if (!canAnswer) return null;
+  if (ahead !== undefined)
+    return question.answerByMs === undefined
+      ? null
+      : gt`Answer by ${{ time: formatTime(question.answerByMs) }} or “${{ title: ahead }}” stops.`;
   if (question.answerByMs === undefined)
     return gt`The build waits for the answer and stops if it takes too long.`;
   return gt`Answer by ${{ time: formatTime(question.answerByMs) }} or this build stops.`;

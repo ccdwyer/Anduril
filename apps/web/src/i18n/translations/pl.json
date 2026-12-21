@@ -5062,6 +5062,7 @@
   "af9f3bea09ed6d21": "Kopiuj polecenia",
   "1399ce853bac3be0": "Zaznacz powyższe polecenia i skopiuj je ręcznie.",
   "5c8b555bec069929": "Odpowiedz",
+  "4c0cef8cc8a229d9": ["Odpowiedz do ", ["time"], ", inaczej „", ["title"], "” się zatrzyma."],
   "4adbe7d6f1ade387": "Kompilacja czeka na odpowiedź i zatrzyma się, jeśli potrwa to zbyt długo.",
   "a0ec2d5a4a081763": ["Odpowiedz do ", ["time"], ", inaczej ta kompilacja się zatrzyma."],
   "11cccede51709dd6": "Ta kompilacja zatrzymała się, zanim odpowiedziano na pytanie buildera. Na odpowiedź tutaj jest już za późno: wysłana teraz wiadomość nie dotrze do kompilacji. Otwórz tablicę Factory, aby uruchomić kompilację ponownie.",
@@ -29816,6 +29817,11 @@
     ", a następnie ponownie zbuduj to zgłoszenie. Możesz też zatrzymać funkcję i przesłać ją ponownie."
   ],
   "9ade5ca8c034adcd": "Kompilacja nie powiodła się. Skompiluj to zgłoszenie ponownie.",
+  "fa893ecb5e400c12": [
+    "„",
+    ["title"],
+    "” czeka na odpowiedź na pytanie buildera. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
   "9b5131a2cc86e7a6": [
     "W tym projekcie trwa kompilacja „",
     ["title"],

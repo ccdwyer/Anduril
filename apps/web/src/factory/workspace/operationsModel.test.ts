@@ -254,6 +254,12 @@ describe("Factory ticket classification", () => {
     expect(statusText(ticket({ ...pending, queueWait: { building: "Blue sky" } }), gt)).toBe(
       "“Blue sky” is building in this project. This waits its turn and starts automatically.",
     );
+    const question = { threadId: "builder", askedAtMs: 1 };
+    expect(
+      statusText(ticket({ ...pending, queueWait: { building: "Blue sky", question } }), gt),
+    ).toBe(
+      "“Blue sky” is waiting for an answer to its builder’s question. This waits its turn and starts automatically.",
+    );
     expect(statusText(ticket({ ...pending, queueWait: { running: 3 } }), gt)).toBe(
       "This computer is already running 3 builds. This waits its turn and starts automatically.",
     );

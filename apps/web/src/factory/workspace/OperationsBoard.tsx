@@ -6,7 +6,7 @@ import {
   statusText,
 } from "@t3tools/shared/factoryInbox";
 import { ticketBuildRenderer } from "../preview/TryBuild";
-import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
+import { AnswerAhead, AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
 import { FeatureTickets } from "./FeatureTickets";
 import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { Link } from "@tanstack/react-router";
@@ -557,6 +557,11 @@ function TicketPanel({
           {op?.question && (
             <p className="text-xs leading-5">
               <AnswerDeadline environmentId={environmentId} question={op.question} />
+            </p>
+          )}
+          {op?.queueWait && (
+            <p className="text-xs leading-5 empty:hidden">
+              <AnswerAhead environmentId={environmentId} wait={op.queueWait} />
             </p>
           )}
           <HoldNotice operation={op} />

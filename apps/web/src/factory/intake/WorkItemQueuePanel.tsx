@@ -1,6 +1,7 @@
 import { TechnicalDetails } from "../TechnicalDetails";
 import { MANUAL_PM_PUSH_PLUGIN_NAME } from "@t3tools/contracts";
 import type {
+  EnvironmentId,
   FactoryIntakeTriggerPollNowInput,
   FactoryWorkItem,
   FactoryWorkItemOperation,
@@ -18,6 +19,7 @@ import { formatFullTimestamp } from "~/timestampFormat";
 import { Button } from "~/components/ui/button";
 import { mobileVerifierFix } from "./MobileVerifierNotice";
 import { type ServerHealth, waitingForDispatch } from "./serverHealth";
+import { AnswerAhead } from "../steering/BuilderQuestion";
 import {
   buildNoticeText,
   buildReadyText,
@@ -38,6 +40,11 @@ export {
 import { budgetStarterId, projectTickets, type Ticket } from "../workspace/operationsModel";
 
 type Translate = ReturnType<typeof useGT>;
+interface WorkerStatus {
+  health: ServerHealth | undefined;
+  link: ReactNode | null;
+  environmentId?: EnvironmentId;
+}
 
 export interface WorkItemQueuePanelProps {
   readonly projectId: ProjectId;
@@ -50,7 +57,7 @@ export interface WorkItemQueuePanelProps {
   readonly onRefresh?: () => void;
   readonly onTriggerPollNow?: (input: FactoryIntakeTriggerPollNowInput) => void | Promise<void>;
   /** What the server reports about its workers; unset is unknown. */
-  readonly workers?: { health: ServerHealth | undefined; link: ReactNode | null };
+  readonly workers?: WorkerStatus;
 }
 
 function severityBadgeClass(severity: IntakeSeverity): string {
@@ -380,7 +387,7 @@ export function startFailureNextStep(operation: FactoryWorkItemOperation, gt: Tr
 export function admissionGuidance(
   operation: FactoryWorkItemOperation | null | undefined,
   gt: Translate,
-  workers: { health: ServerHealth | undefined; link: ReactNode | null } = {
+  workers: WorkerStatus = {
     health: undefined,
     link: null,
   },
@@ -462,9 +469,16 @@ export function admissionGuidance(
       return gt`Starting the build. Wait for it to appear on the board before queuing again.`;
     case "pending":
       if (operation.waitingForBuilder) return buildNoticeText(operation, gt);
-      return workers.health?.thisServer === "running" && operation.queueWait
-        ? queueWaitText(operation.queueWait, gt)
-        : waitingForDispatch(workers.health, gt, workers.link);
+      return workers.health?.thisServer === "running" && operation.queueWait ? (
+        <>
+          {queueWaitText(operation.queueWait, gt)}
+          {workers.environmentId && (
+            <AnswerAhead environmentId={workers.environmentId} wait={operation.queueWait} />
+          )}
+        </>
+      ) : (
+        waitingForDispatch(workers.health, gt, workers.link)
+      );
     default:
       return gt`No build is showing for this yet. Check the board before queuing again.`;
   }

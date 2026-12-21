@@ -12508,6 +12508,7 @@
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
   "ea9110feed1fe2c3": "Tablica Factory",
+  "4c0cef8cc8a229d9": ["Odpowiedz do ", ["time"], ", inaczej „", ["title"], "” się zatrzyma."],
   "4adbe7d6f1ade387": "Kompilacja czeka na odpowiedź i zatrzyma się, jeśli potrwa to zbyt długo.",
   "a0ec2d5a4a081763": ["Odpowiedz do ", ["time"], ", inaczej ta kompilacja się zatrzyma."],
   "5c8b555bec069929": "Odpowiedz",
@@ -15950,6 +15951,11 @@
   "b18e3e588eda37c4": "Zatwierdzone",
   "f5da396e26d1216b": "Przepływ pracy ukończony",
   "641abc6d6aaf8e16": "Cofnięto w projekcie",
+  "fa893ecb5e400c12": [
+    "„",
+    ["title"],
+    "” czeka na odpowiedź na pytanie buildera. To zgłoszenie uruchomi się automatycznie, gdy nadejdzie jego kolej."
+  ],
   "f290e111bf135ab8": "Dodano do projektu",
   "d60b6b409d88cae5": "Scalone",
   "31267e9436f284dd": "Sprawdzenia nie powiodły się",

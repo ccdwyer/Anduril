@@ -409,7 +409,7 @@ const make = Effect.gen(function* () {
           Option.getOrUndefined(bridge)?.getDelegate()?.getVersion,
           Option.getOrUndefined(constructedQueue),
         );
-        const { queueUnavailable } = read;
+        const { queueUnavailable, questionOf } = read;
         // A failed build waits for someone the server would let start it again, unless a reviewer stopped it.
         const listable = (op: FactoryWorkItemOperation) =>
           !failedBuilds.has(op.workItemId) ||
@@ -495,7 +495,7 @@ const make = Effect.gen(function* () {
                 Effect.mapError(mapStoreError),
               )
             : undefined;
-        const building = new Map<ProjectId, string>();
+        const building = new Map<ProjectId, NonNullable<FactoryWorkItemOperation["queueWait"]>>();
         for (const [project, id] of active) {
           if (!projects.has(project)) continue;
           const item =
@@ -509,7 +509,15 @@ const make = Effect.gen(function* () {
             item.source === "manual"
               ? item.redactedSummary.replace(/^\[[^\]]+\] /, "").split(": ", 1)[0]
               : item.redactedSummary;
-          building.set(project, title || item.redactedSummary || item.incidentKey);
+          const question = history.some(
+            (op) => op.projectId === project && op.workItemId !== id && op.intake === "pending",
+          )
+            ? yield* questionOf(project, item.requestId)
+            : undefined;
+          building.set(project, {
+            building: title || item.redactedSummary || item.incidentKey,
+            ...(question ? { question } : {}),
+          });
         }
         const comparisons = yield* boardComparisons(sql.value, history);
         const operations = yield* Effect.forEach(
@@ -567,9 +575,9 @@ const make = Effect.gen(function* () {
               !op.controlHold &&
               !held.has(op.workItemId)
             ) {
-              const title = building.get(op.projectId);
+              const ahead = building.get(op.projectId);
               const builder = waiting.get(op.projectId);
-              if (title) op.queueWait = { building: title };
+              if (ahead) op.queueWait = ahead;
               else if (builder) op.waitingForBuilder = builder;
               else if (!active.has(op.projectId) && running.size >= MAX_PARALLEL_BUILDS)
                 op.queueWait = { running: running.size };

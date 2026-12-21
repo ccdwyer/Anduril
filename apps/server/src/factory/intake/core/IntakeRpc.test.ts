@@ -40,6 +40,7 @@ import { mobileRefusal } from "../manual/MobileVerifierReadiness.ts";
 import * as PayloadRedactor from "../redaction/PayloadRedactor.ts";
 import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import { ANSWER_LIMIT_MS } from "../../execution/TurnTimeLimit.ts";
 import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
@@ -676,10 +677,35 @@ describe("C2-3 IntakeRpc", () => {
           other.operations?.find((op) => op.workItemId === polledItem.workItemId)?.queueWait,
           { building: "Checkout regression" },
         );
+        yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
+        yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+          status,created_at_ms,updated_at_ms) VALUES ('asks',${PROJECT_ALPHA},${requestId},'outer','running',1,1)`;
+        yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+          provider_family,model,status,project_id,request_id,thread_id,created_at_ms,updated_at_ms)
+          VALUES('asks','asks','build','step','asks:build','codex','m','dispatched',${PROJECT_ALPHA},${requestId},'builder',1,1)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+          ('q','builder','user_input','pending','2096-10-02T07:07:00.000Z',NULL,'{"responseCapability":{"type":"live"}}')`;
+        const asking = yield* rpc.listWorkItems(
+          { projectId: PROJECT_ALPHA, includeOperations: true },
+          PM_ALICE_SESSION,
+        );
+        const askedAtMs = Date.parse("2096-10-02T07:07:00.000Z");
+        // Only the reader's own wait names the question, with what its build's card already sends.
+        assert.deepStrictEqual(
+          asking.operations?.find((op) => op.workItemId === polledItem.workItemId)
+            ?.queueWait as unknown,
+          {
+            building: "Checkout regression",
+            question: { threadId: "builder", askedAtMs, answerByMs: askedAtMs + ANSWER_LIMIT_MS },
+          },
+        );
         activeProjects.clear();
         for (const id of ["other", "third", "fourth"])
           activeProjects.set(ProjectId.make(id), WorkItemId.make(id));
         assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, { running: 3 });
+        yield* sql`DELETE FROM factory_dispatch_outbox WHERE dispatch_id='asks'`;
+        yield* sql`DELETE FROM factory_execution_correlations WHERE correlation_id='asks'`;
         activeProjects.delete(ProjectId.make("other"));
         activeProjects.set(PROJECT_ALPHA, WorkItemId.make("unavailable"));
         assert.isUndefined((yield* loadBoard).operations?.[0]?.queueWait);
