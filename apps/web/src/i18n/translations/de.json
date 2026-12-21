@@ -15288,6 +15288,9 @@
   "ac74882bc491df69": "Unbestätigt",
   "06b5b2cd4513d5ae": "Noch keine Anfragen.",
   "2c9c07e2ed475f36": "Agenten stoppen",
+  "29ddd2c875e003b2": "Factory ist eingefroren, deshalb können keine Agenten starten. Versuche es erneut, sobald die Sperre aufgehoben ist.",
+  "88b81d31c41a5bc8": "Factory läuft aus. Bereits laufende Agenten arbeiten weiter, aber neue können nicht starten. Versuche es erneut, sobald Factory wieder läuft.",
+  "36a5cd5b7df767ae": "Anduril konnte nicht prüfen, ob Agenten starten dürfen. Deshalb kann gerade keiner starten. Versuche es erneut. Wenn das so bleibt, wende dich an einen Serveradministrator.",
   "c26ebf6faeb9afc2": [
     "Abgerechnet von ",
     ["who"],

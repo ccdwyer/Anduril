@@ -16307,6 +16307,9 @@
   "ac74882bc491df69": "Brak potwierdzenia",
   "06b5b2cd4513d5ae": "Nie ma jeszcze żadnych zleceń.",
   "2c9c07e2ed475f36": "Zatrzymaj agentów",
+  "29ddd2c875e003b2": "Factory jest wstrzymane, więc żaden agent nie może się uruchomić. Spróbuj ponownie po zniesieniu blokady.",
+  "88b81d31c41a5bc8": "Factory w trybie opróżniania. Działający agenci kontynuują pracę, ale nowi nie mogą się uruchomić. Spróbuj ponownie po wznowieniu Factory.",
+  "36a5cd5b7df767ae": "Anduril nie mógł sprawdzić, czy agenci mogą się uruchomić, więc teraz żaden się nie uruchomi. Spróbuj ponownie. Jeśli problem się powtarza, zwróć się do administratora serwera.",
   "c26ebf6faeb9afc2": [
     "Rozliczone przez ",
     ["who"],

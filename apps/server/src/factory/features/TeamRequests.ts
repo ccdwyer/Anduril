@@ -126,11 +126,17 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   const stops = new Map<string, Set<Latch.Latch>>();
   const requestKey = ({ projectId, actorId, requestId }: RequestKey) =>
     dispatchKey("team", projectId, actorId, requestId);
-  const buildsOpen = Effect.fn("TeamRequests.buildsOpen")(function* (projectId: ProjectId) {
-    return (
-      (yield* buildsDecision(sql, projectId)) === null &&
-      (yield* readInstalledControlMode(sql)) === "open"
+  const startHold = Effect.fn("TeamRequests.startHold")(function* (projectId: ProjectId) {
+    const builds = yield* buildsDecision(sql, projectId);
+    if (builds === "unreadable" || builds === "unchecked") return "unreadable";
+    if (builds !== null) return "builds_off";
+    const mode = yield* readInstalledControlMode(sql).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not read the factory control, so team agents stay off", { cause }),
+      ),
+      Effect.orElseSucceed(() => "unreadable" as const),
     );
+    return mode === "open" ? null : mode;
   });
   const access = Effect.fn("TeamRequests.access")(function* (
     session: Session,
@@ -230,7 +236,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         current.actorId === actorId &&
         current.canStart &&
         (yield* sessionActive(session)) &&
-        (yield* buildsOpen(projectId)) &&
+        (yield* startHold(projectId)) === null &&
         (yield* store.readConfig(projectId)).revision === revision &&
         !(yield* store.stopRequested(key))
       );
@@ -371,7 +377,9 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       !(yield* sessionActive(session))
     )
       return refused("denied");
-    const buildsEnabled = yield* buildsOpen(projectId);
+    const hold = yield* startHold(projectId);
+    const paused = hold === null || hold === "builds_off" ? {} : { paused: hold };
+    const disabled = { ...refused("disabled"), ...paused };
     if (command.action === "save") {
       const checkouts: TeamBinding[] = [];
       const descriptions = new Map<string, string>();
@@ -393,7 +401,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       inventory = teamInventory(live, checkouts);
     }
     if (command.action === "start") {
-      if (!buildsEnabled) return refused("disabled");
+      if (hold !== null) return disabled;
       if (command.tasks.some((task) => !config.checkouts.some((c) => c.key === task.key)))
         return refused("denied");
       return yield* lock.withPermit(
@@ -426,7 +434,8 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
     const catalog: FactoryTeamCatalog = {
       admin,
       canStart,
-      buildsEnabled,
+      buildsEnabled: hold === null,
+      ...paused,
       revision,
       targets: [...inventory].flatMap(([id, { binding, selected, live }]) => {
         if (!admin && !selected) return [];
@@ -435,7 +444,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
       }),
     };
     if (command.action === "plan") {
-      if (!buildsEnabled) return refused("disabled");
+      if (hold !== null) return disabled;
       const projects = [
         ...new Map(
           config.checkouts.map(({ key, title, description }) => [key, { key, title, description }]),

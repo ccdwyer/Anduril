@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import type {
   EnvironmentId,
   FactoryTeamCommand,
+  FactoryTeamPause,
   FactoryTeamResponse,
   ProjectId,
   SteeringAuthorId,
@@ -130,7 +131,7 @@ function RequestPanel({
       } else if (reply?.error === "changed") {
         setError(gt`The team projects changed. Refresh and review them again.`);
       } else if (reply?.error === "disabled") {
-        setError(gt`Turn on builds in Project setup before starting agents.`);
+        setError(startHoldText(gt, reply.paused));
       } else if (reply?.error === "offline") {
         setError(
           gt`A computer is unavailable. Check that Anduril is open, an agent is signed in and package file changes are saved in Git.`,
@@ -345,7 +346,7 @@ function RequestPanel({
                   <p className="text-muted-foreground">
                     {catalog.buildsEnabled
                       ? gt`AI suggestions may incur charges. You review the plan before agents start.`
-                      : gt`Turn on builds in Project setup before starting agents.`}
+                      : startHoldText(gt, catalog.paused)}
                   </p>
                 )}
                 {catalog.admin && (
@@ -568,7 +569,7 @@ function Review({
         })}
         <p className="text-sm text-muted-foreground">
           {!catalog.buildsEnabled
-            ? gt`Turn on builds in Project setup before starting agents.`
+            ? startHoldText(gt, catalog.paused)
             : gt`One agent per selected project will work in a separate copy. Usage charges may apply. Nothing merges automatically.`}
         </p>
       </DialogPanel>
@@ -583,6 +584,19 @@ function Review({
       </DialogFooter>
     </>
   );
+}
+
+function startHoldText(gt: ReturnType<typeof useGT>, paused: FactoryTeamPause | undefined) {
+  switch (paused) {
+    case "freeze":
+      return gt`Factory is frozen, so no agents can start. Try again after the freeze is lifted.`;
+    case "drain":
+      return gt`Factory is draining. Agents already running continue, but no new ones can start. Try again after Factory resumes.`;
+    case "unreadable":
+      return gt`Anduril could not check whether agents are allowed to start, so none can start now. Try again. If this continues, ask a server administrator.`;
+    case undefined:
+      return gt`Turn on builds in Project setup before starting agents.`;
+  }
 }
 
 function activeAgent(agent: Agent) {
