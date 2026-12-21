@@ -264,16 +264,17 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           const setupBoard = page.url();
           const board = new URL(setupBoard);
           board.hash = "";
+          NodeAssert.equal(board.pathname, "/workflows");
+          NodeAssert.ok(board.searchParams.get("factoryProject"));
           await running.stop();
           running = start();
           const freshLink = await running.pairing;
           await page.goto(freshLink);
-          // Pairing replaces the URL with "/" before reloading. Let that reload open the
-          // saved project's draft so it cannot interrupt the navigation back to the Board.
-          await page.waitForURL(
-            (url) => url.pathname.startsWith("/draft/") && !url.hash.includes("token="),
-          );
-          enter("Return to the saved project Board");
+          // Pairing replaces the URL with "/" before reloading. Let that reload open the owner's
+          // Board so it cannot interrupt the navigation below.
+          await page.waitForURL((url) => url.href === board.href);
+          await text("Use this repository").waitFor();
+          enter("Return to the unfinished setup on the Board");
           await page.goto(setupBoard);
           await text("Use this repository").waitFor();
           NodeAssert.ok(!page.url().includes("token="));
