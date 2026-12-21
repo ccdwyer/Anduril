@@ -7,7 +7,9 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  RunId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   fileBasename,
   isWindowsDrivePath,
@@ -338,8 +340,16 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
+        // A restart that ends a turn says why in its own notice. Any other one is not the reason,
+        // and may hold text that is not for this computer.
+        const endedBy = IdAllocator.derive.runSignalTurnItem({
+          runId: RunId.make(turnId),
+          signal: "server-recovery",
+        });
         const error = read.items.findLast(
-          (item) => item.type === "error" && item.runId === turnId,
+          (item) =>
+            item.runId === turnId &&
+            (status === "cancelled" ? item.itemId === endedBy : item.type === "error"),
         )?.text;
         return {
           ending: status === "failed" ? "failed" : "stopped",
