@@ -23,7 +23,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { webToolProblemMessage } from "../../components/onboarding/ComputerChecks";
 import { Button } from "../../components/ui/button";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -313,30 +313,32 @@ export async function publishSecondReview(
     );
 }
 
-/** One action from project setup: dry-run the recommended workflow and publish it if it passes. */
-export function PublishRecommendedWorkflow({
-  environmentId,
-  projectId,
-  actorId,
-  onPublished,
-  onFailed,
-}: {
-  environmentId: EnvironmentId;
-  projectId: ProjectId;
-  actorId: string;
-  onPublished: () => void;
-  onFailed?: () => void;
-}) {
+/** Dry-runs the recommended workflow and publishes it if it passes. */
+export function useRecommendedWorkflow(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  actorId: string,
+  enabled = true,
+) {
   const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
   const [queries] = useState(createAuthoringQueries);
-  const drafts = useEnvironmentQuery(queries.listDrafts({ environmentId, input: { projectId } }));
+  const drafts = useEnvironmentQuery(
+    enabled ? queries.listDrafts({ environmentId, input: { projectId } }) : null,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const mounted = useRef<HTMLSpanElement>(null);
+  const mounted = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop a publish whose caller has left the page.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const publish = async () => {
-    if (busy || drafts.isPending) return;
+    if (busy || drafts.isPending) return false;
     setBusy(true);
     setError(undefined);
     const published = await (async () => {
@@ -402,12 +404,29 @@ export function PublishRecommendedWorkflow({
       else setError(cause instanceof Error ? cause.message : gt`Action failed`);
     });
     setBusy(false);
-    if (published) onPublished();
+    return !!published;
+  };
+  return { publish, busy, error, pending: drafts.isPending };
+}
+
+/** One action from project setup: dry-run the recommended workflow and publish it if it passes. */
+export function PublishRecommendedWorkflow({
+  workflow: { publish: run, busy, error, pending },
+  onPublished,
+  onFailed,
+}: {
+  workflow: ReturnType<typeof useRecommendedWorkflow>;
+  onPublished: () => void;
+  onFailed?: () => void;
+}) {
+  const gt = useGT();
+  const publish = async () => {
+    if (await run()) onPublished();
     else onFailed?.();
   };
   return (
-    <span ref={mounted} className="inline-flex flex-wrap items-center gap-2">
-      <Button size="xs" disabled={busy || drafts.isPending} onClick={() => void publish()}>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button size="xs" disabled={busy || pending} onClick={() => void publish()}>
         {busy ? gt`Working…` : gt`Publish recommended workflow`}
       </Button>
       {error && (

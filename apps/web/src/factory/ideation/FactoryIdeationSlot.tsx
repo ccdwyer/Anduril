@@ -36,6 +36,7 @@ import { submitManualPmPush } from "../intake/intakeRpc";
 import { approvedSubmitInput } from "@t3tools/shared/factoryApprovedSubmission";
 import { MobileVerifierNotice } from "../intake/MobileVerifierNotice";
 import { factoryLocation } from "../workspace/factoryLocation";
+import { IdleBuilderNotice } from "../workspace/IdleBuilderNotice";
 import {
   acceptFactoryIdeationVersion,
   approveFactoryIdeationDrafts,
@@ -619,7 +620,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
           <p className="text-muted-foreground">
             {manual
               ? gt`Factory runs the project’s commands. A person judges the criteria.`
-              : gt`Choose a platform. On the next screen, enter the exact text you want to see. For more changes, choose “Add ticket” for each one.`}
+              : gt`Choose a platform. Put the exact words you want to see in quotes to skip retyping them on the next screen. For more changes, choose “Add ticket” for each one.`}
           </p>
         ) : null}
         <label className="block space-y-1">
@@ -636,7 +637,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             placeholder={
               manual
                 ? gt`Example: Show usage when I run the tool without arguments.`
-                : gt`Example: Add a welcome message above the sign-in button.`
+                : gt`Example: Show “Free shipping” above the cart.`
             }
             rows={2}
             size="sm"
@@ -944,7 +945,20 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
       {questions.length > 0 && showQuestions ? (
         <PmQuestionsCard
           cost={
-            <BuildCost environmentId={environmentId} projectId={projectId} requestId={requestId} />
+            <>
+              <BuildCost
+                environmentId={environmentId}
+                projectId={projectId}
+                requestId={requestId}
+              />
+              {roster.data?.idleBuilder && (
+                <IdleBuilderNotice
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  computer={roster.data.idleBuilder}
+                />
+              )}
+            </>
           }
           key={revision}
           questions={questions}

@@ -932,6 +932,65 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("names a waiting builder only to someone who can choose where builds run", () =>
+  Effect.gen(function* () {
+    yield* runRolesMigrations();
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    const store = yield* ProjectRoleStore.ProjectRoleStore;
+    const rpc = yield* RolesRpc.RolesRpc;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("alpha");
+    const serverOwner = SteeringAuthorId.make("server-owner");
+    const projectOwner = SteeringAuthorId.make("project-owner");
+    const pm = SteeringAuthorId.make("pm");
+    for (const actorId of [serverOwner, projectOwner, pm])
+      yield* store.registerPrincipal({
+        actorId,
+        subject: actorId,
+        displayName: actorId,
+        globalOperator: actorId === serverOwner,
+      });
+    yield* store.setRole({ projectId, actorId: projectOwner, role: "owner" });
+    yield* store.setRole({ projectId, actorId: pm, role: "pm" });
+    yield* sql`INSERT INTO factory_fleet_workers(worker_id,host_name,os,labels_json,allowed_project_ids_json,
+      capabilities_json,interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms)
+      VALUES ('builder','workshop','macos','{"dispatch":"distributed"}','["alpha"]',
+      '["node.build"]',0,1,'active','one_worker_per_project',0)`;
+    yield* sql`INSERT INTO factory_builder_reports(worker_id,route,signed_in,reported_at_ms)
+      VALUES ('builder','{"projectId":"alpha","model":"gpt-5.4"}',1,0)`;
+    const read = (actorId: SteeringAuthorId, operates = true) => {
+      const session = {
+        subject: actorId,
+        scopes: operates ? [AuthOrchestrationOperateScope] : [AuthOrchestrationReadScope],
+      };
+      return Effect.all([
+        rpc.listProjectMembers({ projectId, readinessFor: actorId }, session),
+        rpc.listProjectMembers({ projectId, submissionFor: actorId }, session),
+      ]);
+    };
+    for (const result of yield* read(serverOwner))
+      assert.strictEqual(result.idleBuilder, "workshop");
+    for (const hidden of [
+      yield* read(projectOwner),
+      yield* read(pm),
+      yield* read(serverOwner, false),
+    ])
+      for (const result of hidden) {
+        assert.notProperty(result, "idleBuilder");
+        assert.notInclude(JSON.stringify(result), "workshop");
+      }
+  }).pipe(
+    Effect.provide(makeTestLayer()),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({
+        T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+        T3CODE_FACTORY_DEFAULT_MODEL: "gpt-5.4",
+      }),
+    ),
+  ),
+);
 it.effect("checks local headless slots without registering, reserving or exposing a worker", () =>
   Effect.gen(function* () {
     yield* runRolesMigrations();

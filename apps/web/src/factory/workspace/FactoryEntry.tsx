@@ -39,7 +39,7 @@ import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/quer
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useEnvironmentProviders } from "../../state/environments";
 import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
-import { PublishRecommendedWorkflow } from "../authoring/IntakeStarter";
+import { PublishRecommendedWorkflow, useRecommendedWorkflow } from "../authoring/IntakeStarter";
 import { factoryRolesEnvironment, setFactoryProjectRole } from "../fleet/fleetRpc";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
@@ -58,6 +58,7 @@ import { TechnicalDetails } from "../TechnicalDetails";
 import { BuildsSetup } from "./BuildsSetup";
 import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
+import { IdleBuilderNotice } from "./IdleBuilderNotice";
 
 const isRolesError = Schema.is(FactoryRolesError);
 
@@ -552,6 +553,13 @@ function ProjectSetup({
     owner && !canSaveConnection && !verifierUnavailable && setup.webBuild !== "configured";
   const globalOperator = principal?.actorId === setup.actorId && principal.globalOperator;
   const author = globalOperator || isWorkflowAuthoringAdmin(roles);
+  // Shared by the repository and workflow steps: guided setup hides the first once it is saved.
+  const recommended = useRecommendedWorkflow(
+    environmentId,
+    setup.projectId,
+    setup.actorId,
+    author && setup.workflowVersion === null,
+  );
   const pendingOwnership = !projectOwner && roster.canBecomeOwner;
   const confirmFirst = gt`Confirm ownership first.`;
   const assignOwner = projectOwner ? undefined : gt`Assign a project owner first.`;
@@ -691,11 +699,17 @@ function ProjectSetup({
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const checks = projectChecks(roster);
   const commandsReady = checks.commandsReady && !setup.isolationProblem && !setup.webToolProblem;
-  const workflowChecks =
-    !!checks.choice &&
-    (!checks.other || commandsReady) &&
-    (!checks.web || webReady) &&
-    (!checks.phone || checks.phoneReady);
+  const offeredWebBuild =
+    checks.web &&
+    canSaveConnection &&
+    setup.webVerifier &&
+    browserReady &&
+    setup.webBuild === "missing"
+      ? setup.webBuildCommand
+      : undefined;
+  const otherChecksReady =
+    !!checks.choice && (!checks.other || commandsReady) && (!checks.phone || checks.phoneReady);
+  const workflowChecks = otherChecksReady && (!checks.web || webReady);
   const products = (
     <ProjectProductsSetup
       environmentId={environmentId}
@@ -819,13 +833,14 @@ function ProjectSetup({
             requiredChecks={checks.other}
             simplified={simplified && !setup.repository}
             refresh={refresh}
-            webBuildCommand={
-              checks.web &&
-              canSaveConnection &&
-              setup.webVerifier &&
-              browserReady &&
-              setup.webBuild === "missing"
-                ? setup.webBuildCommand
+            webBuildCommand={offeredWebBuild}
+            publishWorkflow={
+              author &&
+              setup.workflowVersion === null &&
+              otherChecksReady &&
+              !recommended.pending &&
+              (!checks.web || webReady || !!offeredWebBuild)
+                ? recommended.publish
                 : undefined
             }
           />
@@ -1007,9 +1022,7 @@ function ProjectSetup({
           )}
           {author && workflowChecks && setup.workflowVersion === null && (
             <PublishRecommendedWorkflow
-              environmentId={environmentId}
-              projectId={setup.projectId}
-              actorId={setup.actorId}
+              workflow={recommended}
               onPublished={() => refresh(true)}
               onFailed={() => refresh(false)}
             />
@@ -1461,6 +1474,13 @@ function ProjectSetup({
     return (
       <>
         {checklist}
+        {roster.idleBuilder && (
+          <IdleBuilderNotice
+            environmentId={environmentId}
+            projectId={setup.projectId}
+            computer={roster.idleBuilder}
+          />
+        )}
         {setup.repository && setup.localRepository && (
           <p className="text-muted-foreground">{gt`After approval, choose “Add to my project” to update this folder.`}</p>
         )}

@@ -8,7 +8,7 @@ Open **Designer** as a project owner. If the project has no owner and you’re t
 
 If prompted, choose **Open project setup**. Review the detected folder, base branch and build command, then choose **Use this repository and verify web builds**.
 
-Choose **Publish recommended workflow**, either under **Default workflow** in project setup or in **Designer**. Factory validates the workflow, saves a draft and runs a simulation without starting a provider, then publishes it if the simulation passes. If a check fails, nothing is published and Factory shows what to fix. The workflow builds the approved change, verifies the web page and asks an owner to approve delivery.
+Choose **Publish recommended workflow**, either under **Default workflow** in project setup or in **Designer**. When you confirm the repository with **Use this folder and check builds**, Factory also publishes this workflow if none is published yet. Factory validates the workflow, saves a draft and runs a simulation without starting a provider, then publishes it if the simulation passes. If a check fails, nothing is published and Factory shows what to fix. The workflow builds the approved change, verifies the web page and asks an owner to approve delivery.
 
 To start a request yourself, choose **New request**. To let a PM queue work, choose **Review PM submission access** to open **Team**. Publishing alone does not grant submission access.
 
