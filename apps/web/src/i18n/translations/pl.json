@@ -30155,6 +30155,7 @@
   "7d5f3147ea86bbcf": "Wyniki kontroli pojawią się tutaj automatycznie.",
   "9a846ab3fcde34c3": "Jeszcze nie sprawdzono",
   "fb07fdb9bde3d245": "Wcześniejszy wynik",
+  "5f9b186ebaf8ac4d": "Ten wynik pochodzi z wcześniejszej próby, a nie z tej kompilacji.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "Nie wszystkie sprawdzenia zakończyły się pomyślnie",
   "dd34c1e866688727": ["Sprawdzenia zakończone pomyślnie, uchylone: ", ["waived"]],

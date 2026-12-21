@@ -28505,6 +28505,7 @@
   "7d5f3147ea86bbcf": "Prüfergebnisse erscheinen hier automatisch.",
   "9a846ab3fcde34c3": "Noch nicht geprüft",
   "fb07fdb9bde3d245": "Früheres Ergebnis",
+  "5f9b186ebaf8ac4d": "Dieses Ergebnis stammt von einem früheren Versuch, nicht von diesem Build.",
   "0aad0f0a003a51b2": "Die Prüfeinstellungen haben sich seit diesem Ergebnis geändert. Prüfe den Build vor der Freigabe erneut.",
   "0d07dc7391a6d86e": "Nicht alle Checks bestanden",
   "dd34c1e866688727": ["Checks bestanden, ", ["waived"], " ausgenommen"],

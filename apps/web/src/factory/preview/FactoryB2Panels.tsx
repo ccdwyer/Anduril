@@ -27,6 +27,8 @@ import {
   approvalWaitsForCheck,
   remoteProofText,
   checkReportedProof,
+  isResultOfBuild,
+  withResultsOfBuild,
   matchesAcceptedChecks,
   requestProgressText,
 } from "@t3tools/shared/factoryInbox";
@@ -451,12 +453,12 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (currentCandidate || stoppedCandidate) &&
     correlation.intentRevision === recorded?.acceptance.intentRevision &&
     candidates.data?.verification?.status === "verified" &&
-    recorded?.verdicts.every(
-      (record) =>
-        record.attemptId === candidate.attemptId &&
-        record.headRevision === candidate.headSha &&
-        record.buildId === candidate.buildId,
-    );
+    recorded?.verdicts.every((record) => isResultOfBuild(record, candidate));
+  const reportedBuild = currentCandidate || stoppedCandidate ? candidate : null;
+  const ownResults = reportedBuild
+    ? recorded?.verdicts.filter((record) => isResultOfBuild(record, reportedBuild))
+    : recorded?.verdicts;
+  const earlierBuild = !!recorded?.verdicts.length && !ownResults?.length;
   const earlierSettings =
     boundCandidate &&
     (verificationJob?.reverify === "settings_changed" ||
@@ -997,7 +999,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     : undefined;
 
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
-  const shownReport =
+  const checkedReport =
     report && proofWithdrawn && !verifiedReport
       ? checkReportedProof(
           {
@@ -1009,6 +1011,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           undefined,
         )
       : report;
+  const shownReport =
+    checkedReport && reportedBuild && !earlierBuild
+      ? withResultsOfBuild(checkedReport, reportedBuild)
+      : checkedReport;
   const updating =
     building ||
     checking ||
@@ -1112,6 +1118,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
       />
     ) : null;
+  const earlierProof = new Set(
+    recorded?.verdicts
+      .filter((record) => !ownResults?.includes(record))
+      .flatMap((record) => record.artifactIds),
+  );
   const renderEvidence = (approved = false) => (
     <>
       {earlierReviews.map((decision) => {
@@ -1141,7 +1152,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       })}
       {showsReport ? (
         <VerdictSummaryTable
-          earlierSettings={earlierSettings && !approved}
+          earlierResult={
+            earlierBuild ? "other_build" : earlierSettings && !approved ? "settings" : undefined
+          }
           waitsForCheck={waitsForCheck}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
@@ -1150,10 +1163,12 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           verdicts={shownReport.verdicts}
           accounting={shownReport.accounting}
           acceptance={shownReport.acceptance}
-          canGrantException={!readOnly && (props.reviewOpen ? canApprove : canOperate)}
+          canGrantException={
+            !readOnly && !earlierBuild && (props.reviewOpen ? canApprove : canOperate)
+          }
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
-          onAskForFix={askForFix}
+          onAskForFix={earlierBuild ? undefined : askForFix}
           onGrantException={handleGrantException}
         />
       ) : null}
@@ -1162,10 +1177,14 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
-          {...(earlierSettings && !approved
+          {...(earlierBuild || (earlierSettings && !approved)
             ? { currentArtifactIds: new Set<string>() }
             : artifactsQuery.data?.currentArtifactIds
-              ? { currentArtifactIds: new Set(artifactsQuery.data.currentArtifactIds) }
+              ? {
+                  currentArtifactIds: new Set(
+                    artifactsQuery.data.currentArtifactIds.filter((id) => !earlierProof.has(id)),
+                  ),
+                }
               : {})}
           unavailableArtifactIds={new Set(artifactsQuery.data?.unavailableArtifactIds)}
           canAnnotate={({ binding }) =>
@@ -1191,11 +1210,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     </>
   );
 
-  // The review shows proof on request; a failed or blocked check opens it.
+  // The review shows proof on request; a failed or blocked check of this build opens it.
   const renderCheckDetails = (approved = false, open = false) =>
     showsReport || showsArtifacts || earlierReviews.length > 0 || captures ? (
       <details
-        open={open || (!approved && showsReport && previousFailure)}
+        open={!earlierBuild && (open || (!approved && showsReport && previousFailure))}
         data-testid="check-details"
         className="text-xs"
       >

@@ -27048,6 +27048,7 @@
   "7d5f3147ea86bbcf": "검사 결과가 여기에 자동으로 표시됩니다.",
   "9a846ab3fcde34c3": "아직 확인하지 않음",
   "fb07fdb9bde3d245": "이전 결과",
+  "5f9b186ebaf8ac4d": "이 결과는 이 빌드가 아니라 이전 시도의 결과입니다.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "일부 검사를 통과하지 못함",
   "dd34c1e866688727": ["검사 통과, ", ["waived"], "개 면제"],

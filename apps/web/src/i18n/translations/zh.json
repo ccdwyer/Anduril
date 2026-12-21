@@ -26421,6 +26421,7 @@
   "7d5f3147ea86bbcf": "检查结果会自动显示在这里。",
   "9a846ab3fcde34c3": "尚未检查",
   "fb07fdb9bde3d245": "之前的结果",
+  "5f9b186ebaf8ac4d": "此结果来自之前的尝试，而不是此构建。",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "并非所有检查都通过",
   "dd34c1e866688727": ["检查已通过，", ["waived"], " 项已豁免"],
