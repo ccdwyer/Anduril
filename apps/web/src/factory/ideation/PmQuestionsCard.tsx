@@ -12,6 +12,7 @@ import {
   decodeVisibleAnswer,
   encodeVisibleAnswer,
   visibleCriterion,
+  withoutOuterQuotes,
   projectCriterionQuestion,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -385,13 +386,16 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
   const filledEntries = editable
     .filter((q) => effectiveAnswer(q).trim().length > 0)
-    .map((q) => ({
-      questionId: q.questionId,
-      answerText:
+    .map((q) => {
+      const answer =
         shape === "action" && q === guidedQuestion
           ? actionAnswer(actionText.trim(), sequence, true)
-          : effectiveAnswer(q).trim(),
-    }));
+          : effectiveAnswer(q).trim();
+      return {
+        questionId: q.questionId,
+        answerText: props.guided ? withoutOuterQuotes(answer) : answer,
+      };
+    });
 
   const recommendedCount = editable.filter((q) => {
     const rec = recommendedOf(q);
@@ -411,12 +415,14 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const multiple = !!oneStep && extra.length > 0;
   const [customCheck, setCustomCheck] = useState<string>();
   const [confirmed, setConfirmed] = useState<string>();
-  const answers = [filledEntries[0]?.answerText ?? "", ...extra.map((t) => t.text)];
+  const added = extra.map((t) => ({ ...t, text: withoutOuterQuotes(t.text) }));
+  const answers = [filledEntries[0]?.answerText ?? "", ...added.map((t) => t.text)];
   const decoded = multiple ? answers.map(decodeVisibleAnswer) : [];
   const incompleteTicket = decoded.indexOf(null);
   const checks = decoded.filter((c) => c !== null);
   const { required, suggestion } = featureCheckPlan(checks);
-  const whole = customCheck ?? suggestion;
+  const typedWhole = customCheck ?? suggestion;
+  const whole = withoutOuterQuotes(typedWhole);
   const needsConfirmation = required || whole.length > 0;
   const combined = decodeVisibleAnswer(whole);
   const duplicate =
@@ -466,7 +472,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
         filledEntries,
         [
           { id: "1", title: oneStep.title, text: encodeVisibleAnswer(check), dependsOn: [] },
-          ...extra.map((t) => ({
+          ...added.map((t) => ({
             id: t.id,
             title: decodeVisibleAnswer(t.text)!.text,
             text: encodeVisibleAnswer(decodeVisibleAnswer(t.text)!),
@@ -512,9 +518,12 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                 : shape === "action" && q === guidedQuestion
                   ? gt`What text should we look for after the last step?`
                   : platform &&
-                      q.text ===
-                        `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`
-                    ? gt`What exact text should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen? Enter the visible text without quotation marks.`
+                      [
+                        `Which exact words should appear on the ${platform} start screen?`,
+                        // Stored by servers from before quotes were accepted.
+                        `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
+                      ].includes(q.text)
+                    ? gt`Which exact words should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen?`
                     : q.text;
             const rec = recommendedOf(q);
             const isOpen = q.status === "open";
@@ -684,7 +693,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                         <p
                           role={invalid ? "alert" : undefined}
                           className={invalid ? "text-destructive" : "text-muted-foreground"}
-                        >{gt`Use one line, up to 256 characters, without double quotes or backslashes.`}</p>
+                        >{gt`One line, up to 256 characters. Quotes around it are fine. Double quotes or backslashes inside it are not.`}</p>
                       )}
                     </>
                   )
@@ -844,7 +853,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   <p className="text-muted-foreground">{gt`Use only text and buttons the tickets above add or the app already has.`}</p>
                   <TicketCheck
                     id="whole-feature"
-                    value={whole}
+                    value={typedWhole}
                     web={guidedPlatform === "web"}
                     busy={busy}
                     onChange={setCustomCheck}

@@ -455,6 +455,10 @@ it("saves the ticked files in two clicks and moves on to the repository", async 
   state.setup = { ...config, projectId, status: "unbound", expectedUpdatedAtMs: null };
   await screen.rerender(<RepositorySetup {...props} />);
   await expect.element(screen.getByRole("button", { name: "Use this repository" })).toHaveFocus();
+  await expect.element(screen.getByText("First version saved.")).toBeVisible();
+  state.setup = { ...config, projectId, status: "configured", expectedUpdatedAtMs: 1 };
+  await screen.rerender(<RepositorySetup {...props} />);
+  await expect.element(screen.getByText("First version saved.")).not.toBeInTheDocument();
 });
 
 it("explains the ignore file only while it is chosen, and counts what the list leaves out", async () => {

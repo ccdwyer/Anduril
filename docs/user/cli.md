@@ -29,9 +29,11 @@ You can also use the command line.
 - `anduril serve --web-checks` enables building and web checks for this run only.
 - `anduril up --web-checks` saves the service choice in `service.env` across restarts and upgrades. It keeps your existing network access choices and leaves remote access off on a new installation. Include the same `--base-dir` if you use a custom home. The command asks before restarting in a terminal unless you pass `--yes`. Without a terminal it restarts without asking.
 
+The switches to turn things off are under **Building and web checks are on**, at the end of **Computer setup**.
+
 **Turn off web checks** holds builds that need them. After you use the button, `anduril up --no-web-checks` also leaves building on. Running `anduril up` without either web flag preserves the saved choice.
 
-**Turn off building** in **Computer setup** returns ordinary chats to your own settings. Builds running now are interrupted. A job already running on a linked computer finishes there. Waiting Factory work is held until you turn building on again.
+**Turn off building** returns ordinary chats to your own settings. Builds running now are interrupted. A job already running on a linked computer finishes there. Waiting Factory work is held until you turn building on again.
 
 Administrator settings take precedence. To keep Factory off whatever the button says, set `T3CODE_FACTORY=0` in [service.env](./background-service.md#configure-the-service-environment) and run `anduril service restart`. For a terminal server, set `ANDURIL_FACTORY=0` in its environment before starting it again.
 

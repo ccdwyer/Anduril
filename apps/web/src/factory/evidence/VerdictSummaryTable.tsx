@@ -11,7 +11,7 @@ import type {
   SuiteAccounting,
   VerdictRecord,
 } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -225,18 +225,12 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
               {props.earlierSettings
                 ? gt`Check settings changed since this result. Verify again before approving.`
                 : !acceptance.accepted
-                  ? gt`Run not accepted`
+                  ? gt`Not all checks passed`
                   : accounting.excepted > 0
-                    ? gt`${plural(
-                        { waived: accounting.excepted },
-                        {
-                          one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
-                          other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
-                        },
-                      )}`
+                    ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
                     : props.waitsForCheck
                       ? earlierChecksPassedText(gt)
-                      : gt`Run accepted`}
+                      : gt`Checks passed`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">

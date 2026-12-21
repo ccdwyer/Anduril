@@ -3734,6 +3734,7 @@
     ]
   ],
   "6759fba8b9afeca6": "Mais ferramentas do Factory",
+  "f6ee25ee0bdfadfe": "Sua mudança foi compilada e passou nas verificações. Experimente e depois aprove ou devolva.",
   "7f3a13d788af05d3": "Equipe e configurações",
   "8107a9dde7704f75": "Resultado do build desconhecido",
   "094c3250d2163d3e": "O computador que fazia este build perdeu o contato, então o resultado é desconhecido. Talvez já tenha sido cobrado. Nada de novo foi iniciado, e reconectar não vai continuá-lo. Um proprietário do projeto pode abrir Detalhes da execução, aceitar o custo estimado e iniciar de novo. Iniciar de novo pode custar uma segunda vez.",
@@ -5056,6 +5057,7 @@
   "f250c082e3abc867": "Salvar pausado",
   "dc8d89d0bc97ad42": ["Atual: ", ["model"], " (", ["provider"], ")"],
   "76f8a77bc531753a": "definido pelo servidor",
+  "5b5e8eeb6741f795": ["Recomendamos ", ["model"], ". Use este modelo ou escolha outro."],
   "eda69b8defba2f8e": "Nenhum modelo escolhido ainda.",
   "d1922e7731a23fc4": [
     "Preço por milhão de tokens em USD, usado para acompanhar o custo dos builds: entrada ",
@@ -14922,6 +14924,9 @@
   "c3fa3a8a429c4fe2": "Ativar verificações web",
   "bcf8b8453fcd7634": "Ativar e escolher uma pasta",
   "8abae1c65c69e02c": "Ativar compilações e verificações web",
+  "dae5d24785055223": "As compilações estão ativadas",
+  "a9b569b3ab3b72fd": "As compilações e as verificações web estão ativadas",
+  "7e74defcc392a249": "As verificações web estão ativadas",
   "db3e9ec18c5ecd16": "Desativar as compilações devolve aos chats comuns as suas próprias configurações. As compilações em andamento são interrompidas. O trabalho do Factory em espera fica retido até você ativá-las novamente.",
   "a64f707d1b5781ef": "Desativar compilações",
   "3cf07a7c669ef60f": [
@@ -14970,11 +14975,10 @@
     ". Peça ajuda ao proprietário do projeto."
   ],
   "bc9fbd81f5ee05c2": "Não foi possível verificar os arquivos do projeto. Confira se você tem acesso a esta pasta.",
+  "1a728061621a2f67": "Esta pasta ainda não tem uma versão salva. O quadro pode salvar a primeira na próxima etapa.",
   "01f7b9c38e212066": "Esta pasta tem um histórico do Git salvo.",
-  "ddd2a892e7594eb1": "Faça o primeiro commit no seu aplicativo Git e verifique novamente.",
   "252e66a18b87b593": "Salve no Git as alterações nos arquivos de pacotes e verifique novamente.",
   "99879b64a3f2c01e": "O Git ignora um dos arquivos de pacotes deste projeto, então as cópias dos agentes não o incluirão. Pergunte ao proprietário do projeto como configurá-lo.",
-  "c6c5ea69ebae6dc6": "Para executar agentes aqui, escolha uma pasta que você clonou com o Git. Se usar a pasta apenas para o Quadro da equipe, você pode pular esta etapa.",
   "84802fa067694a4b": "Nenhum arquivo de pacotes compatível requer instalação.",
   "89af3cf6ba8fd72f": "Só continue se confiar neste projeto. O Anduril vai preparar os pacotes aqui e copiá-los para os novos espaços de trabalho dos agentes neste computador.",
   "e950a7d5416aa1ef": "Usar pacotes instalados",
@@ -14984,7 +14988,7 @@
   "b8d2dce0dc267d5a": ["Veja do que ", ["computer"], " precisa para trabalhar no seu projeto."],
   "1172051990d3746e": "Verifique as ferramentas e os agentes neste computador.",
   "b5fc2a5cedd95aab": "4. Confirm ownership on the Board",
-  "2e824af2697b8b3d": "Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.",
+  "c18581470fcc7f60": "Veja o que o primeiro proprietário pode fazer e confirme o repositório. Depois, o quadro mostra a próxima etapa.",
   "e879de5a6a364b13": "Continue to ownership",
   "e0e378506725072b": "Adicione uma pasta de projeto para verificar as dependências.",
   "7ef4a8cdca97975e": "Este computador está pronto para trabalhar neste projeto.",
@@ -15244,6 +15248,7 @@
   "d2a7061242932401": "Não foi possível confirmar o repositório. Verifique o acesso ao projeto e atualize a página.",
   "427142dbde21162f": "Esta pasta não é uma cópia de trabalho do Git.",
   "8ca1e0084af944ae": "O administrador do servidor gerencia o vínculo com este repositório.",
+  "6faa9ff361c2d56b": "Primeira versão salva.",
   "ed5b74230605f7c2": "Escolher outra pasta",
   "4697ad64a101b39a": "Peça ao administrador permissão para alterar o controle de versão e atualize a página.",
   "d70bbb06fcb511a1": "Salvar uma primeira versão",
@@ -23686,6 +23691,7 @@
     ", que paga por ele."
   ],
   "aeb6a0fa7edee0cd": ["Fazer build em ", ["computer"]],
+  "cd727b859ec14af6": "O custo depende de quanto o modelo de IA lê e escreve, então só é conhecido depois do build.",
   "b1432771612bf0cb": "Primeiro conecte o outro computador abaixo.",
   "3603a3df4e5d14e1": "Adicionar trabalhador de compilação e copiar comando",
   "4c4c727f8bad2288": "Verificando se há perguntas sem resposta…",
@@ -23699,8 +23705,8 @@
   "35f476e1d5249cbb": "Peça ao autor da solicitação ou a um gerente de projeto para continuar no chat original.",
   "ad2333e1c37d8e07": "Atualize para verificar o resumo.",
   "e9d3186b85d5e4fc": "Reduza a descrição para no máximo 2.048 caracteres.",
-  "8ce64dd6d5b3a67f": "Coloque entre aspas as palavras exatas que você quer ver para não precisar digitá-las de novo na próxima tela. Para mais mudanças, escolha “Adicionar ticket” para cada uma.",
-  "d998b5b596c1bf8d": "Escolha uma plataforma. Coloque entre aspas as palavras exatas que você quer ver para não precisar digitá-las de novo na próxima tela. Para mais mudanças, escolha “Adicionar ticket” para cada uma.",
+  "3c0a203a90f6c9f0": "Coloque entre aspas as palavras exatas que você quer ver. Assim você não precisa digitá-las de novo na próxima página. Para mais mudanças, escolha “Adicionar ticket” para cada uma.",
+  "bb43b4cf296071c8": "Escolha uma plataforma. Coloque entre aspas as palavras exatas que você quer ver. Assim você não precisa digitá-las de novo na próxima página. Para mais mudanças, escolha “Adicionar ticket” para cada uma.",
   "601f908a1d9b5dd6": "Descreva a correção",
   "867dadf05189c61a": "Descreva a alteração",
   "6f4cf5e3a9be55a2": "Descreva a primeira alteração de texto na tela inicial",
@@ -23766,10 +23772,10 @@
   "14b012dc42b03eeb": "Nenhuma pergunta nesta rodada.",
   "6db0dc0107efb125": "Que resultado uma pessoa deve procurar nesta compilação?",
   "3219a68cdd427d91": "Qual texto devemos procurar após a última etapa?",
-  "6b49cc86972b7764": [
-    "Qual é o texto exato que deve aparecer na tela inicial de ",
+  "d8a1f2ea46ddd603": [
+    "Quais palavras exatas devem aparecer na tela inicial de ",
     ["platform"],
-    "? Digite o texto sem aspas."
+    "?"
   ],
   "a27f4299d30f4fd2": "Precisa de resposta",
   "8add4081e25298b3": "Respondida",
@@ -23786,6 +23792,7 @@
   "f342dbbc862537d1": "Aguardando o autor da solicitação.",
   "73623be934ca54f3": "Texto exato",
   "28920a262ae27efa": "Escreva sua resposta…",
+  "30e6179e000e7745": "Uma única linha, até 256 caracteres. Pode ficar entre aspas. Dentro dela não pode haver aspas duplas nem barras invertidas.",
   "854a8a8053bd5a62": "Rótulo do botão",
   "3d2301d36eff7684": ["Rótulo da etapa ", ["number"]],
   "4c4f4382c900fbda": "Rótulo do botão, exatamente como aparece",
@@ -23797,7 +23804,6 @@
   "aac70bab90f34fd8": "O texto desaparece",
   "64b6d56a41238b30": "Continua ausente após recarregar",
   "59792b19c79cf797": "Continua aparecendo após recarregar",
-  "ce6722340563ba18": "Use uma única linha de até 256 caracteres, sem aspas duplas nem barras invertidas.",
   "4dde6e227a015639": ["Respondida por ", ["who"]],
   "ab4f7fc8fb374eb9": "Substituir resposta",
   "d7cfde9331d32b39": "Somente o PM responsável pode substituir respostas de YEET/produto.",
@@ -26824,18 +26830,6 @@
   "c74b300f2cab62dd": "Adicionar caixa",
   "df5659c530aeb93c": "As setas movem a marcação em foco. Segure Shift para 10 pixels ou Alt para redimensionar uma caixa. Enter edita o comentário. Delete remove a marcação.",
   "2bea9681168f2677": "Vereditos da verificação",
-  "0467469446981c8f": "Execução não aceita",
-  "2eeb2191b5b9580d": [
-    [
-      "waived",
-      "plural",
-      {
-        "one": ["Execução aceita com ", ["waived"], " critério dispensado"],
-        "other": ["Execução aceita com ", ["waived"], " critérios dispensados"]
-      }
-    ]
-  ],
-  "c03566be9c75d0e7": "Execução aceita",
   "f3c38718a1467cda": ["Revisão da solicitação ", ["rev"]],
   "3387f376971405ad": "Ver detalhes da verificação",
   "53493be3e4aab7b2": ["Total: ", ["count"]],
@@ -28515,10 +28509,10 @@
   "2b0caebdd2af36f3": "Peça a um proprietário que configure a verificação do navegador para este projeto.",
   "2d8a76196f6e5ef1": "Atualizando o build conforme o comentário da revisão",
   "d5f6734ba7387218": [["spent"], " gastos de ", ["limit"]],
-  "2565ca9b02c2ef2e": "Gastos e limite indisponíveis.",
+  "122728faa4937834": "Não foi possível carregar os gastos.",
+  "df57764f3f60b9cf": "Nenhum limite de gastos foi definido para este projeto.",
   "729bdff2488e6046": "Factory aberta",
   "50aef7f113003b89": "Agentes ·",
-  "6aefed9c4168420b": "O custo deste build ainda é desconhecido.",
   "e659122878d50ad0": "Você pode escrever agora. O build começa quando a configuração terminar.",
   "a03de85e71a1e1cd": "Retomando o trabalho. Pode levar até 5 minutos.",
   "b487f69759ed704b": "Aguardando revisão",
@@ -28528,6 +28522,9 @@
   "9a846ab3fcde34c3": "Ainda não verificado",
   "fb07fdb9bde3d245": "Resultado anterior",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "0d07dc7391a6d86e": "Nem todas as verificações passaram",
+  "dd34c1e866688727": ["Verificações aprovadas, dispensadas: ", ["waived"]],
+  "f932f388907dace5": "Verificações aprovadas",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
   "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
   "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",

@@ -188,6 +188,24 @@ describe("answer, accept and queue", () => {
     ]);
   });
 
+  it.each(['"Welcome back"', "\u201cWelcome back\u201d", "\u201eWelcome back\u201c"])(
+    "sends and checks the words inside the quotes of %s",
+    async (answerText) => {
+      const { deps, calls } = fakeServer();
+      await answerAndAccept(deps, {
+        projectId,
+        requestId,
+        session: session(),
+        answer: { ...answer, answerText },
+        mayQueue: true,
+      });
+      expect(calls.answers).toMatchObject([{ answers: [{ answerText: "Welcome back" }] }]);
+      expect(calls.accepts).toMatchObject([
+        { shownCriterion: visibleCriterion({ text: "Welcome back" }) },
+      ]);
+    },
+  );
+
   it("freezes but never queues for someone without submit access", async () => {
     const { deps, calls } = fakeServer();
     const outcome = await answerAndAccept(deps, {
@@ -296,6 +314,17 @@ describe("answer, accept and queue", () => {
     expect(calls.answers).toHaveLength(1);
     expect(calls.accepts).toEqual([]);
     expect(calls.queues).toEqual([]);
+  });
+
+  it.each([
+    ["visible-web-1", "\u201cSaved\u201d\nSave\nreload", "Saved\nSave\nreload"],
+    ["visible-web-1", '"Buy" or "Pay"', '"Buy" or "Pay"'],
+    ["visible-web-1", '"', '"'],
+    ["another-question", '"Welcome back"', '"Welcome back"'],
+  ])("takes off only quotes around all the words (%s: %s)", async (questionId, typed, sent) => {
+    const { deps, calls } = fakeServer();
+    await answerOnly(deps, { session: session(), answer: { questionId, answerText: typed } });
+    expect(calls.answers).toMatchObject([{ answers: [{ answerText: sent }] }]);
   });
 
   it("finds the work item the owner's frozen brief queued, and nothing else", () => {

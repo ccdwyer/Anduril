@@ -3757,6 +3757,7 @@
     ]
   ],
   "6759fba8b9afeca6": "Plus d’outils Factory",
+  "f6ee25ee0bdfadfe": "Votre changement est compilé et a réussi ses vérifications. Essayez-le, puis approuvez-le ou renvoyez-le.",
   "7f3a13d788af05d3": "Équipe et paramètres",
   "8107a9dde7704f75": "Résultat du build inconnu",
   "094c3250d2163d3e": "L’ordinateur qui réalisait ce build a perdu le contact, le résultat est donc inconnu. Il a peut-être déjà été facturé. Rien de nouveau n’a été lancé, et le reconnecter ne le fera pas reprendre. Un propriétaire du projet peut ouvrir Détails de l’exécution, accepter le coût estimé, puis relancer. Relancer peut coûter une deuxième fois.",
@@ -5050,6 +5051,7 @@
   "f250c082e3abc867": "Enregistrer en pause",
   "dc8d89d0bc97ad42": ["Actuel : ", ["model"], " (", ["provider"], ")"],
   "76f8a77bc531753a": "défini par le serveur",
+  "5b5e8eeb6741f795": ["Nous recommandons ", ["model"], ". Utilisez-le ou choisissez-en un autre."],
   "eda69b8defba2f8e": "Aucun modèle choisi pour l’instant.",
   "d1922e7731a23fc4": [
     "Prix par million de tokens en USD, pour suivre le coût des builds : entrée ",
@@ -14934,6 +14936,9 @@
   "c3fa3a8a429c4fe2": "Activer les vérifications web",
   "bcf8b8453fcd7634": "Activer et choisir un dossier",
   "8abae1c65c69e02c": "Activer les builds et les contrôles web",
+  "dae5d24785055223": "Les builds sont activés",
+  "a9b569b3ab3b72fd": "Les builds et les vérifications web sont activés",
+  "7e74defcc392a249": "Les vérifications web sont activées",
   "db3e9ec18c5ecd16": "Désactiver les builds rend aux discussions ordinaires vos propres réglages. Les builds en cours sont interrompus. Le travail de Factory en attente est retenu jusqu’à ce que vous les réactiviez.",
   "a64f707d1b5781ef": "Désactiver les builds",
   "3cf07a7c669ef60f": [
@@ -14986,11 +14991,10 @@
     ". Demandez de l’aide au propriétaire du projet."
   ],
   "bc9fbd81f5ee05c2": "Impossible de vérifier les fichiers du projet. Vérifiez que ce dossier est accessible.",
+  "1a728061621a2f67": "Ce dossier n’a pas encore de version enregistrée. Le tableau peut en enregistrer une première à l’étape suivante.",
   "01f7b9c38e212066": "Ce dossier contient un historique Git enregistré.",
-  "ddd2a892e7594eb1": "Créez un premier commit dans votre application Git, puis relancez la vérification.",
   "252e66a18b87b593": "Enregistrez dans Git les modifications des fichiers de paquets, puis relancez la vérification.",
   "99879b64a3f2c01e": "Git ignore l’un des fichiers de paquets de ce projet : les copies des agents ne le contiendront donc pas. Demandez au propriétaire du projet comment le configurer.",
-  "c6c5ea69ebae6dc6": "Pour exécuter des agents ici, choisissez un dossier que vous avez cloné avec Git. Si ce dossier sert uniquement au Tableau de l’équipe, vous pouvez ignorer cette étape.",
   "84802fa067694a4b": "Aucun fichier de paquets pris en charge ne nécessite d’installation.",
   "89af3cf6ba8fd72f": "Ne continuez que si vous faites confiance à ce projet. Anduril préparera les paquets ici et les copiera dans les nouveaux espaces de travail des agents sur cet ordinateur.",
   "e950a7d5416aa1ef": "Utiliser les paquets installés",
@@ -15004,7 +15008,7 @@
   ],
   "1172051990d3746e": "Vérifiez les outils et les agents sur cet ordinateur.",
   "b5fc2a5cedd95aab": "4. Confirm ownership on the Board",
-  "2e824af2697b8b3d": "Review what the first owner can do, then confirm the repository. Computer setup will reopen for the remaining checks.",
+  "c18581470fcc7f60": "Regardez ce que le premier propriétaire peut faire, puis confirmez le dépôt. Le tableau affiche ensuite l’étape suivante.",
   "e879de5a6a364b13": "Continue to ownership",
   "e0e378506725072b": "Ajoutez un dossier de projet pour vérifier ses dépendances.",
   "7ef4a8cdca97975e": "Cet ordinateur est prêt pour ce projet.",
@@ -15267,6 +15271,7 @@
   "d2a7061242932401": "Impossible de confirmer le dépôt. Vérifiez l’accès au projet et actualisez la page.",
   "427142dbde21162f": "Ce dossier n’est pas une copie de travail Git.",
   "8ca1e0084af944ae": "L’administrateur du serveur gère l’association à ce dépôt.",
+  "6faa9ff361c2d56b": "Première version enregistrée.",
   "ed5b74230605f7c2": "Choisir un autre dossier",
   "4697ad64a101b39a": "Demandez à l’administrateur le droit de modifier le dépôt, puis actualisez la page.",
   "d70bbb06fcb511a1": "Enregistrer une première version",
@@ -23762,6 +23767,7 @@
     ", qui le paie."
   ],
   "aeb6a0fa7edee0cd": ["Construire sur ", ["computer"]],
+  "cd727b859ec14af6": "Le coût dépend de ce que le modèle d’IA lit et écrit. Il n’est donc connu qu’après le build.",
   "b1432771612bf0cb": "Connectez d’abord l’autre ordinateur ci-dessous.",
   "3603a3df4e5d14e1": "Ajouter un worker de build et copier la commande",
   "4c4c727f8bad2288": "Recherche de questions sans réponse…",
@@ -23775,8 +23781,8 @@
   "35f476e1d5249cbb": "Demandez à l’auteur de la demande ou à un chef de projet de poursuivre dans la discussion d’origine.",
   "ad2333e1c37d8e07": "Actualisez pour vérifier le descriptif.",
   "e9d3186b85d5e4fc": "Limitez la description à 2 048 caractères.",
-  "8ce64dd6d5b3a67f": "Mettez entre guillemets les mots exacts que vous voulez voir pour ne pas les retaper à l’écran suivant. Pour d’autres changements, choisissez « Ajouter un ticket » pour chacun.",
-  "d998b5b596c1bf8d": "Choisissez une plateforme. Mettez entre guillemets les mots exacts que vous voulez voir pour ne pas les retaper à l’écran suivant. Pour d’autres changements, choisissez « Ajouter un ticket » pour chacun.",
+  "3c0a203a90f6c9f0": "Mettez entre guillemets les mots exacts que vous voulez voir. Vous n’aurez pas à les retaper à la page suivante. Pour d’autres changements, choisissez « Ajouter un ticket » pour chacun.",
+  "bb43b4cf296071c8": "Choisissez une plateforme. Mettez entre guillemets les mots exacts que vous voulez voir. Vous n’aurez pas à les retaper à la page suivante. Pour d’autres changements, choisissez « Ajouter un ticket » pour chacun.",
   "601f908a1d9b5dd6": "Décrivez la correction",
   "867dadf05189c61a": "Décrivez la modification",
   "6f4cf5e3a9be55a2": "Décrivez la première modification du texte de l’écran d’accueil",
@@ -23842,10 +23848,10 @@
   "14b012dc42b03eeb": "Aucune question dans ce tour.",
   "6db0dc0107efb125": "Quel résultat faut-il rechercher dans cette version ?",
   "3219a68cdd427d91": "Quel texte rechercher après la dernière étape ?",
-  "6b49cc86972b7764": [
-    "Quel texte exact doit apparaître sur l’écran d’accueil (",
+  "d8a1f2ea46ddd603": [
+    "Quels mots exacts doivent apparaître sur l’écran d’accueil (",
     ["platform"],
-    ") ? Saisissez-le sans guillemets."
+    ") ?"
   ],
   "a27f4299d30f4fd2": "Réponse requise",
   "8add4081e25298b3": "Répondu",
@@ -23862,6 +23868,7 @@
   "f342dbbc862537d1": "En attente de l’auteur de la demande.",
   "73623be934ca54f3": "Texte exact",
   "28920a262ae27efa": "Saisissez votre réponse…",
+  "30e6179e000e7745": "Une seule ligne, 256 caractères maximum. Vous pouvez la mettre entre guillemets. Pas de guillemets doubles ni de barres obliques inverses à l’intérieur.",
   "854a8a8053bd5a62": "Libellé du bouton",
   "3d2301d36eff7684": ["Libellé de l’étape ", ["number"]],
   "4c4f4382c900fbda": "Libellé du bouton, exactement comme affiché",
@@ -23873,7 +23880,6 @@
   "aac70bab90f34fd8": "Le texte disparaît",
   "64b6d56a41238b30": "Toujours absent après actualisation",
   "59792b19c79cf797": "Toujours affiché après rechargement",
-  "ce6722340563ba18": "Utilisez une seule ligne de 256 caractères maximum, sans guillemets doubles ni barres obliques inverses.",
   "4dde6e227a015639": ["Répondu par ", ["who"]],
   "ab4f7fc8fb374eb9": "Remplacer la réponse",
   "d7cfde9331d32b39": "Seul le PM chargé de la demande peut remplacer les réponses YEET/produit.",
@@ -26893,18 +26899,6 @@
   "c74b300f2cab62dd": "Ajouter un cadre",
   "df5659c530aeb93c": "Les touches fléchées déplacent la marque sélectionnée. Maintenez Maj pour 10 pixels ou Alt pour redimensionner un cadre. Entrée modifie le commentaire. Suppr supprime la marque.",
   "2bea9681168f2677": "Verdicts de vérification",
-  "0467469446981c8f": "Exécution non acceptée",
-  "2eeb2191b5b9580d": [
-    [
-      "waived",
-      "plural",
-      {
-        "one": ["Exécution acceptée avec ", ["waived"], " critère dérogé"],
-        "other": ["Exécution acceptée avec ", ["waived"], " critères dérogés"]
-      }
-    ]
-  ],
-  "c03566be9c75d0e7": "Exécution acceptée",
   "f3c38718a1467cda": ["Révision de la demande ", ["rev"]],
   "3387f376971405ad": "Voir les détails de la vérification",
   "53493be3e4aab7b2": ["Total : ", ["count"]],
@@ -28592,10 +28586,10 @@
   "2b0caebdd2af36f3": "Demandez à un propriétaire de configurer la vérification du navigateur pour ce projet.",
   "2d8a76196f6e5ef1": "Mise à jour du build suite au commentaire de revue",
   "d5f6734ba7387218": [["spent"], " dépensés sur ", ["limit"]],
-  "2565ca9b02c2ef2e": "Dépenses et plafond indisponibles.",
+  "122728faa4937834": "Impossible de charger les dépenses.",
+  "df57764f3f60b9cf": "Aucun plafond de dépenses n’est défini pour ce projet.",
   "729bdff2488e6046": "Factory ouverte",
   "50aef7f113003b89": "Agents ·",
-  "6aefed9c4168420b": "Le coût de ce build n’est pas encore connu.",
   "e659122878d50ad0": "Vous pouvez la rédiger maintenant. Le build démarrera une fois la configuration terminée.",
   "a03de85e71a1e1cd": "Reprise en cours. Cela peut prendre jusqu’à 5 minutes.",
   "b487f69759ed704b": "En attente de révision",
@@ -28605,6 +28599,9 @@
   "9a846ab3fcde34c3": "Pas encore vérifié",
   "fb07fdb9bde3d245": "Résultat précédent",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
+  "0d07dc7391a6d86e": "Toutes les vérifications n’ont pas réussi",
+  "dd34c1e866688727": ["Vérifications réussies, dérogations : ", ["waived"]],
+  "f932f388907dace5": "Vérifications réussies",
   "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
   "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
   "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",

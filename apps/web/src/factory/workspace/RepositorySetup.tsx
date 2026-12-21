@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
+import { CheckIcon } from "lucide-react";
 import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -121,6 +122,7 @@ function OwnerSetup({
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
   const setup = query.data?.repositorySetup;
   const saved = useRef<string | null>(null);
+  const [firstSaved, setFirstSaved] = useState<string | null>(null);
   const nextControl = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saving a first version replaces the focused button after the folder is rechecked.
   useEffect(() => {
@@ -180,12 +182,19 @@ function OwnerSetup({
         disabled={query.isPending}
         onSaved={() => {
           saved.current = setup.repoPath;
+          setFirstSaved(setup.repoPath);
         }}
         reload={reload}
       />
     );
   return (
     <>
+      {firstSaved === setup.repoPath && setup.status !== "configured" && (
+        <p role="status" className="flex items-center gap-1.5">
+          <CheckIcon aria-hidden className="size-3.5 text-success" />
+          {gt`First version saved.`}
+        </p>
+      )}
       <RepositoryForm
         key={JSON.stringify([setup.repoPath, setup.status === "managed"])}
         setup={setup}
