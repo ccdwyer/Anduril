@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -412,7 +418,7 @@ export const FACTORY_NOTIFICATIONS_PLUGIN = TrimmedNonEmptyString.make(
   "factory.action.notifications",
 );
 export const NotificationRule = Schema.Struct({
-  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered"]),
+  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered", "waiting"]),
   target: TrimmedNonEmptyString,
   workflowId: Schema.optional(TrimmedNonEmptyString),
   nodeId: Schema.optional(TrimmedNonEmptyString),
@@ -616,6 +622,9 @@ export const FactoryPluginsListResult = Schema.Struct({
       Schema.Struct({
         id: Schema.String,
         format: Schema.Literals(["generic", "slack"]),
+        /** Without a set `appUrl`, messages to it hold a path instead of a link. Absent on servers
+         * without this setting and the "waiting" trigger. */
+        appUrl: ForwardCompatibleOptional(Schema.Literals(["set", "missing", "invalid"])),
       }),
     ),
   ),

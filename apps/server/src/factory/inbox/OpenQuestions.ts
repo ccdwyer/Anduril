@@ -17,6 +17,7 @@ export interface OpenQuestion {
   /** The request whose builder asked: for a feature, the ticket's own request. */
   readonly requestId: FactoryRequestId;
   readonly threadId: ThreadId;
+  readonly questionId: string;
   readonly askedAtMs: number;
   /** Null when nothing stops the turn at a known time. */
   readonly answerByMs: number | null;
@@ -29,6 +30,8 @@ export interface OpenQuestion {
 export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* (
   sql: SqlClient.SqlClient,
   serverStartedAtMs = 0,
+  /** Reads every project without it. */
+  projectIds?: readonly string[],
 ) {
   const installed = yield* sql`SELECT 1 FROM sqlite_schema WHERE type IN ('table','index')
     AND name IN ('factory_dispatch_outbox','factory_dispatch_pending_by_project','factory_interpreter_runs',
@@ -43,6 +46,7 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
     } & Parameters<typeof decodeTurnSpans>[0]
   >`
     SELECT d.project_id AS projectId,d.request_id AS requestId,q.thread_id AS threadId,
+      q.runtime_request_id AS questionId,
       CAST(ROUND(unixepoch(q.created_at,'subsec')*1000) AS INTEGER) AS askedAtMs,
       d.created_at_ms AS turnStartedAtMs,
       ${stepLimitColumn(sql)},
@@ -54,27 +58,31 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
       AND c.project_id=d.project_id AND c.request_id=d.request_id
     LEFT JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id
     WHERE d.status='dispatched' AND d.settled_at_ms IS NULL
+      AND ${projectIds ? sql`d.project_id IN ${sql.in(projectIds)}` : sql`TRUE`}
       AND q.payload_json->>'$.responseCapability.type' IS NOT 'not_resumable'
     ORDER BY askedAtMs,q.runtime_request_id`;
   const nowMs = yield* Clock.currentTimeMillis;
-  return rows.map(({ projectId, requestId, threadId, askedAtMs, ...turn }): OpenQuestion => {
-    const spans = decodeTurnSpans(turn);
-    const timed =
-      turn.turnStartedAtMs >= serverStartedAtMs || continuedSince(spans, serverStartedAtMs);
-    const { deadlineMs } = turnClock(
-      {
-        startMs: turn.turnStartedAtMs,
-        limitMs: timed ? (turn.limitMs ?? DEFAULT_TURN_TIMEOUT_MS) : Infinity,
-        spans,
-      },
-      nowMs,
-    );
-    return {
-      projectId,
-      requestId,
-      threadId,
-      askedAtMs,
-      answerByMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
-    };
-  });
+  return rows.map(
+    ({ projectId, requestId, threadId, questionId, askedAtMs, ...turn }): OpenQuestion => {
+      const spans = decodeTurnSpans(turn);
+      const timed =
+        turn.turnStartedAtMs >= serverStartedAtMs || continuedSince(spans, serverStartedAtMs);
+      const { deadlineMs } = turnClock(
+        {
+          startMs: turn.turnStartedAtMs,
+          limitMs: timed ? (turn.limitMs ?? DEFAULT_TURN_TIMEOUT_MS) : Infinity,
+          spans,
+        },
+        nowMs,
+      );
+      return {
+        projectId,
+        requestId,
+        threadId,
+        questionId,
+        askedAtMs,
+        answerByMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
+      };
+    },
+  );
 });

@@ -11,6 +11,7 @@ import {
   isUnknownUnionMember,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
+import { FactoryPluginsListResult } from "./factoryPlugins.ts";
 
 const at = "2026-10-05T00:00:00.000Z";
 const Shape = Schema.Union([
@@ -49,6 +50,21 @@ describe("ForwardCompatibleOptional", () => {
 
   it("encodes back to JSON after dropping a value it cannot read", () => {
     expect(encodeSettings(fromWire(Settings)({ mode: "future" }))).toEqual({});
+  });
+
+  it("keeps the plugins answer readable when a destination's appUrl has an unknown state", () => {
+    const answer = fromWire(FactoryPluginsListResult)({
+      plugins: [],
+      bindings: [],
+      notificationTargets: [
+        { id: "team", format: "slack", appUrl: "future" },
+        { id: "ops", format: "generic", appUrl: "invalid" },
+      ],
+    });
+    expect(answer.notificationTargets).toEqual([
+      { id: "team", format: "slack" },
+      { id: "ops", format: "generic", appUrl: "invalid" },
+    ]);
   });
 });
 
