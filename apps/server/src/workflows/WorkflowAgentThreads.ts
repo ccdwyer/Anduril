@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { makeStartHold } from "../factory/steering/FactoryDrainControl.ts";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -36,6 +37,7 @@ import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
   isProjectPath,
   launchOnContinue,
+  TEAM_REQUEST_WORKFLOW,
   WORKFLOW_TURN_ID,
   WorkflowAgentError,
   WorkflowAgents,
@@ -75,6 +77,7 @@ const make = Effect.gen(function* () {
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const startHold = yield* makeStartHold;
   const scope = yield* Effect.scope;
   // The step records its turn only once `start` returns, so a slow or down tracker must not
   // hold that up or cost the step its agent.
@@ -185,6 +188,9 @@ const make = Effect.gen(function* () {
   });
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
+      // A Team request keeps a refused start for good, so it is left to its own checks.
+      const held = input.origin.workflow === TEAM_REQUEST_WORKFLOW ? null : yield* startHold.reason;
+      if (held !== null) return yield* new WorkflowAgentError({ reason: held });
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);

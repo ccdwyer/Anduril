@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { ProjectId } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,7 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import { runFactorySteeringMigrations } from "../factory/steering/SteeringMigrations.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2649,6 +2651,70 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
         });
       }),
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a freeze holds schedules and new issues, and each starts once when it ends", () =>
+  Effect.gen(function* () {
+    const { boot, forge, database } = yield* harness();
+    const inDatabase = <A, E>(use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+      Effect.provide(use, database);
+    yield* inDatabase(runFactorySteeringMigrations());
+    const setMode = (mode: "open" | "drain" | "freeze") =>
+      inDatabase(
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`INSERT INTO factory_steering_control_changes
+            (mode, previous_mode, set_by, role, set_at, reason)
+            VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`,
+        ),
+      );
+    const renameMode = (from: string, to: string) =>
+      inDatabase(
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`ALTER TABLE factory_steering_control_changes
+            RENAME COLUMN ${sql(from)} TO ${sql(to)}`,
+        ),
+      );
+    const started = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      yield* workflows.sweep;
+      yield* workflows.sweep;
+      const runs = yield* workflows.list();
+      return ["nightly", "triage"].map(
+        (name) => runs.filter((run) => run.workflow === name).length,
+      );
+    });
+    const onFactory = (T3CODE_FACTORY: boolean) =>
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY }),
+      );
+    yield* boot(
+      Effect.gen(function* () {
+        assert.deepStrictEqual(yield* started, [0, 0]);
+        yield* setMode("freeze");
+        for (const [index, hours] of [1, 2, 3].entries()) {
+          yield* TestClock.adjust("70 minutes");
+          forge.open.push(issueAt(`${index}`, `1970-01-01T0${hours}:00:00.000Z`));
+          assert.deepStrictEqual(yield* started, [0, 0]);
+        }
+        // A mode that cannot be read holds them as well.
+        yield* renameMode("mode", "unread");
+        assert.deepStrictEqual(yield* started, [0, 0]);
+        yield* renameMode("unread", "mode");
+        // Drain stops new Factory requests, not workflows.
+        yield* setMode("drain");
+        assert.deepStrictEqual(yield* started, [1, 3]);
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(yield* started, [1, 3]);
+      }),
+    ).pipe(onFactory(true));
+    // Without Factory the same record means nothing.
+    yield* setMode("freeze");
+    yield* TestClock.adjust("70 minutes");
+    assert.deepStrictEqual(yield* boot(started).pipe(onFactory(false)), [2, 3]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

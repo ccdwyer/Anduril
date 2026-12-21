@@ -5,7 +5,7 @@ import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
-import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
+import { CONTROLS_UNREADABLE, FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { begunOutsideBuild, makeRequestOf, partOfBuild } from "./requestMembership.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
@@ -20,7 +20,6 @@ export const STOCK_SEND_DEFERRED =
 /** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
-export const CONTROLS_UNREADABLE = "Could not verify Factory controls. Try again.";
 
 /** What a typed message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
 const chatPause = Effect.fn("Factory.chatPause")(function* (threadId: string, projectId: string) {

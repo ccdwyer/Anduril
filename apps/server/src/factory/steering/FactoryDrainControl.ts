@@ -5,6 +5,7 @@ import {
   FactoryAttemptId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -89,6 +90,9 @@ export class FactoryDrainControl extends Context.Service<
 export const FACTORY_FROZEN =
   "The factory is frozen. A new turn can start once a global operator lifts the freeze, or the environment owner where project roles are off.";
 
+/** Shown as is where the mode or another pause could not be read, so nothing starts. */
+export const CONTROLS_UNREADABLE = "Could not verify Factory controls. Try again.";
+
 /** The control mode in force; `open` until one is set. */
 export const readControlMode = (sql: SqlClient.SqlClient) =>
   sql<{ readonly mode: string }>`
@@ -102,6 +106,30 @@ export const readControlMode = (sql: SqlClient.SqlClient) =>
           : "freeze",
     ),
   );
+
+/**
+ * For work the server starts by itself: a workflow step, or a schedule. `reason` says why none may
+ * start now. Without Factory it is always null and reads nothing.
+ */
+export const makeStartHold = Effect.gen(function* () {
+  const factoryOn = yield* Config.Boolean("T3CODE_FACTORY").pipe(
+    Config.withDefault(false),
+    Effect.orDie,
+  );
+  const sql = yield* SqlClient.SqlClient;
+  const reason: Effect.Effect<string | null> = factoryOn
+    ? readControlMode(sql).pipe(
+        Effect.map((mode) => (mode === "freeze" ? FACTORY_FROZEN : null)),
+        Effect.catch((cause) =>
+          Effect.as(
+            Effect.logWarning("Started nothing: the factory freeze could not be read", { cause }),
+            CONTROLS_UNREADABLE,
+          ),
+        ),
+      )
+    : Effect.succeed(null);
+  return { factoryOn, reason };
+});
 
 // Standalone execution stores can run without steering. Once installed, a missing
 // or unreadable control table must fail closed.
