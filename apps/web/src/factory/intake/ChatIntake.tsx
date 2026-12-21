@@ -18,6 +18,7 @@ import { useGT } from "gt-react";
 import { useContext, type ReactNode } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
+import { useAccessUnanswered } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
 import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
@@ -115,47 +116,6 @@ export function ChatIntake(props: ChatIntakeProps) {
     submission?.projectId !== projectId
       ? null
       : submission.access;
-  const blocked =
-    caller.isPending || brief.isPending || access.isPending ? (
-      gt`Checking approval and project access…`
-    ) : !principal ? (
-      gt`Could not confirm your Factory account. Refresh to check access.`
-    ) : !canQueue ? (
-      gt`Ask a project owner for intake access.`
-    ) : permission === "role_required" ? (
-      <>
-        {gt`You can draft a brief. Ask a project owner for permission to submit work.`}{" "}
-        <Link
-          className="underline"
-          {...factoryLocation(environmentId, projectId, "board")}
-          hash="factory-submit-access"
-        >
-          {gt`Project setup`}
-        </Link>
-      </>
-    ) : permission === "read_only" || !allowed ? (
-      gt`This is a read-only connection. Ask the administrator for permission to operate.`
-    ) : permission !== "allowed" ? (
-      gt`Permission check unavailable. Refresh or contact the server administrator.`
-    ) : brief.error ||
-      !session ||
-      session.projectId !== projectId ||
-      session.requestId !== requestId ||
-      (props.quick &&
-        (session.sessionId !== props.quick.sessionId ||
-          session.intentRevision !== props.quick.revision ||
-          session.frozenCriteriaSha256 !== props.quick.hash)) ? (
-      gt`No verified brief for this chat. Approve a brief here, then refresh.`
-    ) : session.ownerActorId !== principal.actorId ? (
-      gt`Only the person who started this brief can queue it.`
-    ) : session.questions.some((question) => question.status === "open") ? (
-      gt`Answer pending questions`
-    ) : session.stage !== "ready_for_build" ||
-      !session.frozenCriteria?.length ||
-      !session.frozenCriteriaSha256 ||
-      !/^[a-f0-9]{64}$/.test(session.frozenCriteriaSha256) ? (
-      gt`Approve the current brief in this chat, then refresh.`
-    ) : null;
   const actorKey = JSON.stringify([
     "factory-manual-push",
     environmentId,
@@ -163,6 +123,47 @@ export function ChatIntake(props: ChatIntakeProps) {
     requestId,
     principal?.actorId,
   ]);
+  const checking = useAccessUnanswered(environmentId, actorKey, [caller, brief, access]);
+  const blocked = checking ? (
+    gt`Checking approval and project access…`
+  ) : !principal ? (
+    gt`Could not confirm your Factory account. Refresh to check access.`
+  ) : !canQueue ? (
+    gt`Ask a project owner for intake access.`
+  ) : permission === "role_required" ? (
+    <>
+      {gt`You can draft a brief. Ask a project owner for permission to submit work.`}{" "}
+      <Link
+        className="underline"
+        {...factoryLocation(environmentId, projectId, "board")}
+        hash="factory-submit-access"
+      >
+        {gt`Project setup`}
+      </Link>
+    </>
+  ) : permission === "read_only" || !allowed ? (
+    gt`This is a read-only connection. Ask the administrator for permission to operate.`
+  ) : permission !== "allowed" ? (
+    gt`Permission check unavailable. Refresh or contact the server administrator.`
+  ) : brief.error ||
+    !session ||
+    session.projectId !== projectId ||
+    session.requestId !== requestId ||
+    (props.quick &&
+      (session.sessionId !== props.quick.sessionId ||
+        session.intentRevision !== props.quick.revision ||
+        session.frozenCriteriaSha256 !== props.quick.hash)) ? (
+    gt`No verified brief for this chat. Approve a brief here, then refresh.`
+  ) : session.ownerActorId !== principal.actorId ? (
+    gt`Only the person who started this brief can queue it.`
+  ) : session.questions.some((question) => question.status === "open") ? (
+    gt`Answer pending questions`
+  ) : session.stage !== "ready_for_build" ||
+    !session.frozenCriteria?.length ||
+    !session.frozenCriteriaSha256 ||
+    !/^[a-f0-9]{64}$/.test(session.frozenCriteriaSha256) ? (
+    gt`Approve the current brief in this chat, then refresh.`
+  ) : null;
   const refreshBrief = () => {
     caller.refresh();
     if (canQueue) {

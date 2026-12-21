@@ -1,9 +1,19 @@
 import "../../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { FactoryRolesError, FACTORY_ROLES_WS_METHODS } from "@t3tools/contracts";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import {
+  type FactoryIdeationSessionView,
+  FactoryRequestId,
+  FactoryRolesError,
+  FACTORY_IDEATION_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { RegistryContext } from "@effect/atom-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -15,11 +25,16 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  dropConnection,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { PublishedStarterStatus } from "../authoring/IntakeStarter";
+import { ChatIntake } from "../intake/ChatIntake";
+import { MobileVerifierNotice } from "../intake/MobileVerifierNotice";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -75,4 +90,263 @@ it("reaches Factory sign-in from an existing chat in one action and retains the 
     request: thread.id,
   });
   expect(workspace.query()).toBeNull();
+});
+
+const alice = SteeringAuthorId.make("alice");
+const bob = SteeringAuthorId.make("bob");
+
+/** An open "New work item" form, filled from the brief Alice approved. Drafts outlive a test. */
+async function approvedForm(chat: string) {
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const person = { id: alice, access: "allowed" as "allowed" | "role_required" | null };
+  const reply = { held: null as Promise<void> | null, waiting: 0 };
+  const answer = <A,>(value: () => A) =>
+    Effect.promise(async () => {
+      reply.waiting++;
+      await reply.held;
+      reply.waiting--;
+      return value();
+    });
+  stack.use(installFakeEnvironment([]));
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+      answer(() => ({
+        principal: {
+          actorId: person.id,
+          displayName: person.id,
+          rolesByProject: { [PROJECT_ID]: ["pm"] },
+          globalOperator: false,
+        },
+      })),
+    ),
+  );
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+      answer(() => ({
+        members: [],
+        submission: { actorId: person.id, projectId: PROJECT_ID, access: person.access },
+      })).pipe(
+        Effect.filterOrFail(
+          () => person.access !== null,
+          () => new FactoryRolesError({ reason: "store", message: "Roles are unavailable" }),
+        ),
+      ),
+    ),
+  );
+  const session = (id: string): FactoryIdeationSessionView => ({
+    sessionId: `ideation:${id}`,
+    projectId: PROJECT_ID,
+    requestId: id,
+    ownerActorId: alice,
+    stage: "ready_for_build",
+    currentVersion: 1,
+    intentRevision: 1,
+    shortPathOfferedVersion: null,
+    shortPathReason: null,
+    shortPathSelected: false,
+    yoloEnabled: false,
+    yeetEnabled: false,
+    yoloBuilt: false,
+    yeetBuilt: false,
+    yoloSensitive: [],
+    ownerWaitStartedAtMs: null,
+    updateWaitStartedAtMs: null,
+    approvedDraftIds: [],
+    frozenCriteria: [
+      {
+        platform: "web",
+        criterionId: "greeting",
+        title: "Welcome banner",
+        setup: "",
+        steps: [],
+        expectedObservations: ["Welcome back"],
+      },
+    ],
+    frozenCriteriaSha256: "a".repeat(64),
+    createdAtMs: 0,
+    updatedAtMs: 0,
+    questions: [],
+    versions: [],
+    engineerNotes: [],
+    annotations: [],
+  });
+  stack.use(
+    answerRpc(FACTORY_IDEATION_WS_METHODS.getSession, (input: { readonly requestId: string }) =>
+      answer(() => ({ session: session(input.requestId) })),
+    ),
+  );
+  const chatForm = (id: string) => (
+    <RegistryContext value={registry}>
+      <ChatIntake
+        environmentId={ENVIRONMENT_ID}
+        projectId={PROJECT_ID}
+        requestId={FactoryRequestId.make(id)}
+        defaultOpen
+      />
+    </RegistryContext>
+  );
+  const screen = stack.use(await render(chatForm(chat)));
+  await screen.getByRole("button", { name: "Use approved brief" }).click();
+  const title = screen.getByRole("textbox", { name: "Title" });
+  await title.fill("Greet people");
+  const field = title.element();
+  expect(document.activeElement).toBe(field);
+  const hold = () => {
+    const held = Promise.withResolvers<void>();
+    reply.held = held.promise;
+    return async () => {
+      reply.held = null;
+      await act(() => held.resolve());
+      await vi.waitFor(() => expect(reply.waiting).toBe(0));
+    };
+  };
+  const resources = stack.move();
+  return {
+    screen,
+    person,
+    field,
+    title,
+    reply,
+    hold,
+    show: (id: string) => screen.rerender(chatForm(id)),
+    /** Repeats both checks as their timers do, and holds the replies until released. */
+    recheck: async () => {
+      const release = hold();
+      await act(() => {
+        registry.refresh(
+          factoryRolesEnvironment.whoami({ environmentId: ENVIRONMENT_ID, input: {} }),
+        );
+        registry.refresh(
+          factoryRolesEnvironment.listProjectMembers({
+            environmentId: ENVIRONMENT_ID,
+            input: { projectId: PROJECT_ID, submissionFor: alice },
+          }),
+        );
+      });
+      await vi.waitFor(() => expect(reply.waiting).toBe(2));
+      return release;
+    },
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+it("keeps the field a member is typing in while their access is checked again", async () => {
+  await using form = await approvedForm("recheck");
+  const release = await form.recheck();
+  expect(document.activeElement).toBe(form.field);
+  await userEvent.keyboard(" by name");
+  await release();
+  expect(document.activeElement).toBe(form.field);
+  expect(form.title.element()).toHaveProperty("value", "Greet people by name");
+});
+
+it.for([
+  { end: "says no", access: "role_required", shown: "Ask a project owner for permission" },
+  { end: "fails", access: null, shown: "Permission check unavailable" },
+] as const)(
+  "removes the form when a repeated access check $end",
+  async ({ end, access, shown }) => {
+    await using form = await approvedForm(end);
+    const release = await form.recheck();
+    form.person.access = access;
+    await release();
+    await vi.waitFor(() => expect(form.title.query()).toBeNull());
+    expect(form.screen.container.textContent).toContain(shown);
+  },
+);
+
+it.for([
+  {
+    name: "Open project setup",
+    ask: { readinessFor: alice },
+    status: (
+      <PublishedStarterStatus
+        environmentId={ENVIRONMENT_ID}
+        projectId={PROJECT_ID}
+        actorId={alice}
+        version={1}
+        onReload={() => {}}
+      >
+        Active version
+      </PublishedStarterStatus>
+    ),
+  },
+  {
+    name: "Refresh",
+    ask: { submissionFor: alice },
+    status: (
+      <MobileVerifierNotice
+        environmentId={ENVIRONMENT_ID}
+        projectId={PROJECT_ID}
+        platform="ios"
+        actorId={alice}
+      />
+    ),
+  },
+])(
+  "keeps focus on “$name” while project access is checked again",
+  async ({ name, ask, status }) => {
+    using _environment = installFakeEnvironment([]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+    const held = Promise.withResolvers<void>();
+    let checks = 0;
+    using _members = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+      Effect.promise(async () => {
+        if (++checks > 1) await held.promise;
+        const person = { actorId: alice, projectId: PROJECT_ID };
+        return {
+          members: [],
+          submission: { ...person, access: "allowed" },
+          mobileVerifiers: { ios: "missing", android: null },
+          readiness: { ...person, workflowVersion: 1, execution: true },
+        };
+      }),
+    );
+    await using screen = await render(<RegistryContext value={registry}>{status}</RegistryContext>);
+    const control = screen.getByText(name, { exact: true });
+    await expect.element(control).toBeVisible();
+    const element = control.element();
+    if (!(element instanceof HTMLElement)) throw new Error("Not focusable");
+    element.focus();
+    await act(() =>
+      registry.refresh(
+        factoryRolesEnvironment.listProjectMembers({
+          environmentId: ENVIRONMENT_ID,
+          input: { projectId: PROJECT_ID, ...ask },
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(checks).toBe(2));
+    expect(document.activeElement).toBe(element);
+    held.resolve();
+  },
+);
+
+it("waits for the running checks before it shows another chat's brief", async () => {
+  await using form = await approvedForm("first");
+  const brief = form.screen.getByRole("button", { name: "Use approved brief" });
+  await form.show("second");
+  await expect.element(brief).toBeVisible();
+  await form.show("first");
+  const release = await form.recheck();
+  await form.show("second");
+  expect(brief.query()).toBeNull();
+  await release();
+  await expect.element(brief).toBeVisible();
+});
+
+it("never shows one member's form while a new connection checks who is signed in", async () => {
+  await using form = await approvedForm("reconnect");
+  const release = form.hold();
+  form.person.id = bob;
+  dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Dropped" }));
+  await vi.waitFor(() => expect(form.reply.waiting).toBeGreaterThan(0));
+  expect(form.title.query()).toBeNull();
+  await release();
+  await vi.waitFor(() =>
+    expect(form.screen.container.textContent).toContain("Only the person who started this brief"),
+  );
+  expect(form.title.query()).toBeNull();
 });
