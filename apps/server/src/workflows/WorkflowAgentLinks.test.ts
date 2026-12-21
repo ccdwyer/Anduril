@@ -424,16 +424,19 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
-it.effect("a turn that failed there reports the turn's error, not only its status", () =>
+it.effect.each([
+  ["failed", "error", "failed"],
+  ["cancelled", "system_notice", "stopped"],
+] as const)("a turn that %s there reports why, not only its status", ([status, type, ending]) =>
   Effect.gen(function* () {
     const failure = {
       ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
       itemId: "item-error",
       creationSource: "server",
-      type: "error",
-      status: "failed",
+      type,
+      status: status === "failed" ? "failed" : "completed",
     };
-    const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
+    const page = readPage({ recentRuns: [threadRun("turn-1", status)], items: [failure] });
     const there = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
       t3_thread_read: [page, page, page],
@@ -444,8 +447,11 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
       ),
       there.layer,
     );
-    assert.equal(result.ending, "failed");
-    assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
+    assert.equal(result.ending, ending);
+    assert.match(
+      result.detail,
+      /^(failed|cancelled): .*Codex exited with code 1: connection reset/,
+    );
 
     // The error comes with the status read: ending the step costs no extra call.
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);

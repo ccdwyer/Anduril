@@ -1,6 +1,11 @@
-import type { OrchestrationV2Run } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 
 import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
@@ -179,6 +184,66 @@ export const QUEUED_BY_FACTORY =
 
 /** The pause when the look itself failed. */
 export const UNCHECKED_PAUSE: QueuePause = { queueHeld: true, queueHeldReason: "unchecked" };
+
+/** Whether a workflow run, here or on a linked computer, opened this chat or the one it is a subagent of. */
+const inWorkflowStep = Effect.fn("Factory.inWorkflowStep")(function* (threadId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const steps = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads t
+    JOIN orchestration_v2_projection_threads root
+      ON root.thread_id = json_extract(t.payload_json, '$.lineage.rootThreadId')
+    WHERE t.thread_id = ${threadId}
+      AND json_extract(root.payload_json, '$.workflowRun') IS NOT NULL`;
+  return steps.length > 0;
+});
+
+/**
+ * Why a restart may not go on with a step's turn in a chat outside Factory, such as one a linked
+ * computer opened under a drain. The turn was accepted before, so only a freeze holds it.
+ */
+export const stepRestartRefusal = Effect.fn("Factory.stepRestartRefusal")(function* (
+  threadId: string,
+) {
+  if (!(yield* inWorkflowStep(threadId))) return null;
+  return (yield* readControlMode(yield* SqlClient.SqlClient)) === "freeze" ? FACTORY_FROZEN : null;
+});
+
+type RestartedMessageHold =
+  | (QueuePause & { readonly ended?: undefined })
+  | { readonly ended: string };
+
+/**
+ * What a restart does with an agent's or a schedule's message whose turn had not begun: null sends
+ * it again, a pause keeps it until somebody presses Resume. A workflow step's turn ends instead, so
+ * its run pauses where it was started; a message left here could be sent after that run is over.
+ */
+export const restartedMessageHold = Effect.fn("Factory.restartedMessageHold")(
+  function* (
+    { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    message: OrchestrationV2ConversationMessage,
+  ): Effect.fn.Return<RestartedMessageHold | null, SqlError, SqlClient.SqlClient> {
+    const { factoryOn } = yield* makeStartHold;
+    // A running build goes on after a restart, and nobody could resume a queue in its chats.
+    if (!factoryOn || (yield* (yield* makeRequestOf)(id))?.factoryStep) return null;
+    const pause = yield* waitingMessagePause({ ...message, messageId: message.id }, projectId).pipe(
+      Effect.orElseSucceed(() => UNCHECKED_PAUSE),
+    );
+    if (!(yield* inWorkflowStep(id))) return pause;
+    const refusal = yield* stepRestartRefusal(id).pipe(
+      Effect.orElseSucceed(() => CONTROLS_UNREADABLE),
+    );
+    if (refusal === null && pause === null) return null;
+    // Kept in the chat, so it tells the past: the freeze may be over when somebody reads it.
+    const why =
+      refusal === FACTORY_FROZEN
+        ? "Factory was frozen"
+        : refusal === null
+          ? "Factory held new turns in this chat"
+          : "Factory's settings couldn't be checked";
+    return { ended: `Not sent again after a restart, because ${why}.` };
+  },
+  Effect.orElseSucceed((): RestartedMessageHold => UNCHECKED_PAUSE),
+);
 
 /** The parts of a message that show who sent it. */
 interface TurnMessage {

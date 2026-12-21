@@ -224,6 +224,7 @@ import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuar
 import {
   chatTurnRefusal,
   isPassingWorkflowRefusal,
+  stepRestartRefusal,
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
   QUEUED_BY_FACTORY,
@@ -1994,7 +1995,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // A person's or an agent's own send is the client and MCP gates' to judge.
       if (command.creationSource !== "provider" && command.creationSource !== "server") return null;
-      if (!(yield* factoryOn) || !(yield* isBuilderThread(command.threadId))) return null;
+      if (!(yield* factoryOn)) return null;
+      if (!(yield* isBuilderThread(command.threadId)))
+        return command.restartContinuationOfRunId === undefined
+          ? null
+          : yield* stepRestartRefusal(command.threadId);
       // A steer joins the open turn its dispatch already priced; one that cannot is refused later.
       if (isFactorySteerMessage(command.messageId) && command.dispatchMode.type === "steer_active")
         return null;

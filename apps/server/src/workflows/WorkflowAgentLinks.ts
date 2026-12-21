@@ -338,8 +338,10 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
+        // A turn a restart ended has no error, but a notice that says why.
+        const why = status === "cancelled" ? ["error", "system_notice"] : ["error"];
         const error = read.items.findLast(
-          (item) => item.type === "error" && item.runId === turnId,
+          (item) => why.includes(item.type) && item.runId === turnId,
         )?.text;
         return {
           ending: status === "failed" ? "failed" : "stopped",

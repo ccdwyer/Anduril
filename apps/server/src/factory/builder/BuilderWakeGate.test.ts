@@ -38,10 +38,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import {
   makeMessage,
   makeRun,
@@ -529,6 +531,8 @@ interface Chat {
   /** Named by the workflow it is a step of. */
   readonly workflow?: string;
   /** It names a workflow, but its lineage does not call it a step. */
+  /** Opened under a drain, so outside Factory. */
+  readonly stock?: boolean;
   readonly unmarked?: true;
   /** Who sent the message its cut-off run answers; by default whoever made the chat. */
   readonly startedBy?: {
@@ -548,6 +552,7 @@ const openChat = (chat: Chat) =>
     const threadId = ThreadId.make(chat.id);
     const runId = RunId.make(`run:${chat.id}`);
     if (chat.spawner !== undefined) yield* recordThreadSpawner(chat.id, chat.spawner);
+    if (chat.stock) yield* setDrain("drain");
     const [parentThreadId, relationshipToParent] = chat.parent ?? [null, null];
     const maker = parentThreadId ?? chat.spawner;
     const { createdBy, senderThreadId, scheduledTaskId } = chat.startedBy ?? {
@@ -577,7 +582,7 @@ const openChat = (chat: Chat) =>
               : {
                   workflowRun: {
                     environmentId: EnvironmentId.make("environment"),
-                    runId: "workflow-run",
+                    runId: chat.stock ? `${chat.id}-run` : "workflow-run",
                     workflow: chat.workflow,
                     step: "draft",
                   },
@@ -602,7 +607,8 @@ const openChat = (chat: Chat) =>
     });
     const [row] = yield* sql<{ readonly role: string }>`
       SELECT role FROM factory_thread_roles WHERE thread_id = ${chat.id}`;
-    assert.strictEqual(row?.role, "builder", chat.id);
+    assert.strictEqual(row?.role, chat.stock ? undefined : "builder", chat.id);
+    if (chat.stock) yield* setDrain("open");
   });
 
 /** The build whose step is `STEP`, all of its turns over, on a server that allows builds. */
@@ -1370,6 +1376,140 @@ it.effect(
         ),
       ),
     ),
+);
+
+// A restart sends an agent's or a schedule's message again when no provider had taken it.
+it.effect.each(["open", "drain", "freeze", "unreadable", "builds off"] as const)(
+  "after a restart with Factory %s, holds an unsent message as every other sender's",
+  (mode) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* openBuild;
+      const person = { createdBy: "user", creationSource: "web" } as const;
+      const linked = { made: agentMade, workflow: "review" } as const;
+      const scheduled = { ...person, scheduledTaskId: ScheduledTaskId.make("nightly") };
+      const chats: Record<string, readonly [Partial<Chat>, Partial<MessageDispatch>]> = {
+        agent: [{}, agentMade],
+        schedule: [{}, scheduled],
+        person: [{}, person],
+        "outside-factory": [{ stock: true }, agentMade],
+        linked: [linked, agentMade],
+        "linked-team": [{ ...linked, workflow: TEAM_REQUEST_WORKFLOW }, agentMade],
+        "linked-subagent": [{ made: agentMade, parent: ["linked", "subagent"] }, agentMade],
+        "linked-under-a-drain": [{ ...linked, stock: true }, agentMade],
+        "build-subagent": [{ made: agentMade, parent: [STEP, "subagent"] }, agentMade],
+      };
+      for (const [id, [chat, from]] of Object.entries(chats)) {
+        // Only the first message of all is a person's to send again.
+        if (id === "person") yield* createThread(ThreadId.make(id), true);
+        else yield* openChat({ id, ...chat });
+        yield* orchestrator.dispatch({
+          ...message(ThreadId.make(id), "unsent", agentMade),
+          ...from,
+        });
+      }
+      // Stopped as planned while Factory was open; the hold comes while the server is down.
+      yield* recovery.prepareForShutdown;
+      yield* recovery.reconcile("shutdown");
+      if (mode === "unreadable")
+        yield* sql`ALTER TABLE factory_steering_control_changes RENAME TO lost`;
+      else if (mode === "builds off")
+        yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = 'project:project'`;
+      else yield* setDrain(mode);
+      if (mode === "builds off")
+        yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+          VALUES ('project', 'owner', 'owner', 0)`;
+      yield* recovery.recover;
+
+      const after = (id: string) =>
+        Effect.gen(function* () {
+          const { runs, turnItems } = yield* store.getThreadRecords(ThreadId.make(id), [
+            "runs",
+            "turnItems",
+          ]);
+          const run = runs.toSorted((left, right) => left.ordinal - right.ordinal).at(-1)!;
+          const resends = yield* outbox.listByCommandId(
+            CommandId.make(`command:restart-resend:${run.id}`),
+          );
+          const sent = resends.filter(({ status }) => status === "pending").length;
+          const notice = turnItems.find((item) => item.type === "system_notice");
+          return run.status === "queued"
+            ? `waits: ${run.queueHeld === true ? (run.queueHeldReason ?? "no reason") : "not held"}`
+            : run.status === "cancelled"
+              ? `ends: ${notice?.type === "system_notice" ? notice.message : ""}`
+              : `sent ${sent}`;
+        });
+      const result = Object.fromEntries(
+        yield* Effect.forEach(Object.keys(chats), (id) =>
+          Effect.map(after(id), (state) => [id, state] as const),
+        ),
+      );
+      const [waits, ends] = {
+        open: ["sent 1", "sent 1"],
+        drain: ["sent 1", "sent 1"],
+        freeze: [
+          "waits: frozen",
+          "ends: Not sent again after a restart, because Factory was frozen.",
+        ],
+        unreadable: [
+          "waits: unchecked",
+          "ends: Not sent again after a restart, because Factory's settings couldn't be checked.",
+        ],
+        "builds off": [
+          "waits: builds_off",
+          "ends: Not sent again after a restart, because Factory held new turns in this chat.",
+        ],
+      }[mode] as [string, string];
+      assert.deepEqual(result, {
+        agent: waits,
+        schedule: waits,
+        // A planned restart sends a person's own first message, also under a freeze.
+        person: "sent 1",
+        "outside-factory": "sent 1",
+        linked: ends,
+        "linked-team": ends,
+        "linked-subagent": ends,
+        // Builds off hold nothing in a chat outside Factory.
+        "linked-under-a-drain": mode === "builds off" ? "sent 1" : ends,
+        "build-subagent": "sent 1",
+      });
+      if (mode !== "freeze") return;
+
+      // The end of the freeze and another restart start nothing; Resume sends it once.
+      yield* setDrain("open");
+      yield* recovery.recover;
+      yield* orchestrator.resumeQueuedRuns;
+      assert.strictEqual(yield* after("agent"), "waits: frozen");
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("resume:agent"),
+        threadId: ThreadId.make("agent"),
+      });
+      const { runs } = yield* store.getThreadRecords(ThreadId.make("agent"), ["runs"]);
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        ["cancelled", "starting"],
+      );
+    }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "goes on with a step's turn outside Factory after a restart, but not under a freeze",
+  () =>
+    Effect.gen(function* () {
+      yield* openBuild;
+      yield* openChat({ id: "step", made: agentMade, workflow: "review", stock: true });
+      yield* openChat({ id: "chat", stock: true });
+      yield* setDrain("freeze");
+      assert.include(yield* send(continuation("step", "frozen")), FACTORY_FROZEN);
+      assert.strictEqual(yield* send(continuation("chat")), "started");
+      yield* setDrain("drain");
+      assert.strictEqual(yield* send(continuation("step", "drain")), "started");
+    }).pipe(Effect.provide(bothGates)),
 );
 
 it.effect("starts one turn when two answers to a question arrive at once", () =>
