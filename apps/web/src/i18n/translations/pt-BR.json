@@ -15227,6 +15227,9 @@
   "ac74882bc491df69": "Sem confirmação",
   "06b5b2cd4513d5ae": "Ainda não há solicitações.",
   "2c9c07e2ed475f36": "Parar agentes",
+  "29ddd2c875e003b2": "A Factory está congelada, então nenhum agente pode iniciar. Tente novamente depois que o congelamento for encerrado.",
+  "88b81d31c41a5bc8": "Factory em drenagem. Os agentes em execução continuam, mas novos agentes não podem iniciar. Tente novamente depois que a Factory for retomada.",
+  "36a5cd5b7df767ae": "O Anduril não conseguiu verificar se os agentes podem iniciar, então nenhum pode iniciar agora. Tente novamente. Se o problema continuar, fale com um administrador do servidor.",
   "c26ebf6faeb9afc2": [
     "Liquidado por ",
     ["who"],

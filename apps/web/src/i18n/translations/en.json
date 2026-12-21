@@ -14905,6 +14905,9 @@
   "ac74882bc491df69": "Unconfirmed",
   "06b5b2cd4513d5ae": "No requests yet.",
   "2c9c07e2ed475f36": "Stop agents",
+  "29ddd2c875e003b2": "Factory is frozen, so no agents can start. Try again after the freeze is lifted.",
+  "88b81d31c41a5bc8": "Factory is draining. Agents already running continue, but no new ones can start. Try again after Factory resumes.",
+  "36a5cd5b7df767ae": "Anduril could not check whether agents are allowed to start, so none can start now. Try again. If this continues, ask a server administrator.",
   "c26ebf6faeb9afc2": [
     "Settled by ",
     ["who"],

@@ -15065,6 +15065,9 @@
   "ac74882bc491df69": "Obekräftat",
   "06b5b2cd4513d5ae": "Inga förfrågningar än.",
   "2c9c07e2ed475f36": "Stoppa agenter",
+  "29ddd2c875e003b2": "Factory är fryst, så inga agenter kan starta. Försök igen när frysningen har hävts.",
+  "88b81d31c41a5bc8": "Factory töms. Agenter som redan körs fortsätter, men inga nya kan starta. Försök igen när Factory har återupptagits.",
+  "36a5cd5b7df767ae": "Anduril kunde inte kontrollera om agenter får starta, så ingen kan starta just nu. Försök igen. Kontakta en serveradministratör om problemet kvarstår.",
   "c26ebf6faeb9afc2": [
     "Reglerad av ",
     ["who"],

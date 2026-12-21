@@ -15244,6 +15244,9 @@
   "ac74882bc491df69": "Non confirmé",
   "06b5b2cd4513d5ae": "Aucune demande pour le moment.",
   "2c9c07e2ed475f36": "Arrêter les agents",
+  "29ddd2c875e003b2": "Factory est gelé, aucun agent ne peut donc démarrer. Réessayez une fois le gel levé.",
+  "88b81d31c41a5bc8": "Factory en vidange. Les agents déjà lancés continuent, mais aucun nouvel agent ne peut démarrer. Réessayez une fois que Factory aura repris.",
+  "36a5cd5b7df767ae": "Anduril n’a pas pu vérifier si les agents sont autorisés à démarrer. Aucun ne peut donc démarrer pour le moment. Réessayez. Si le problème persiste, contactez un administrateur du serveur.",
   "c26ebf6faeb9afc2": [
     "Réglé par ",
     ["who"],

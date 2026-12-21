@@ -15199,6 +15199,9 @@
   "ac74882bc491df69": "Sin confirmar",
   "06b5b2cd4513d5ae": "Aún no hay solicitudes.",
   "2c9c07e2ed475f36": "Detener agentes",
+  "29ddd2c875e003b2": "Factory está en pausa, así que ningún agente puede empezar. Inténtalo de nuevo cuando se levante la pausa.",
+  "88b81d31c41a5bc8": "Factory en vaciado. Los agentes que ya están en marcha continúan, pero no pueden empezar otros nuevos. Inténtalo de nuevo cuando Factory se reanude.",
+  "36a5cd5b7df767ae": "Anduril no pudo comprobar si los agentes pueden empezar, así que ninguno puede hacerlo ahora. Inténtalo de nuevo. Si el problema continúa, consulta a un administrador del servidor.",
   "c26ebf6faeb9afc2": [
     "Liquidado por ",
     ["who"],
