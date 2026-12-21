@@ -15112,7 +15112,7 @@
   "f1ad5ccb4f51da4b": "Primeira versão",
   "9aee0772ac3ad971": "Estes arquivos serão salvos",
   "d4d3f6a41d093816": [["selected"], " de ", ["total"], " arquivos"],
-  "91f706c7cb7a6991": "Arquivos que podem conter uma senha também ficam fora das versões futuras, a menos que você os marque. Nenhum dos seus arquivos é alterado.",
+  "3c2b2d78ef3264c3": "Arquivos não marcados que podem conter uma senha e arquivos maiores que 10 MB também ficam fora das versões futuras. Nenhum dos seus arquivos é alterado.",
   "05bc15645bad7941": "“.gitignore” é um arquivo novo. Ele mantém fora das versões futuras as pastas que podem ser geradas de novo e os arquivos “.env”.",
   "b27fe1f72b955135": ["Não incluído: ", ["folders"]],
   "c9921b2260e629fa": "Cada versão mostra quem a salvou. O nome é usado somente neste projeto.",
@@ -15146,7 +15146,6 @@
     ["folders"],
     ". Indique o que você não precisa em um arquivo “.gitignore” e tente novamente."
   ],
-  "ed5b74230605f7c2": "Escolher outra pasta",
   "c40243920b89562f": "Use a pasta do projeto inteiro ou uma pasta fora dele.",
   "54391d6d5fa9c866": ["Abrir ", ["project"]],
   "76952972b672cc31": "Repositório salvo. A verificação no navegador ainda não está ativada. Ative-a em Verificação no navegador.",
@@ -23680,7 +23679,6 @@
     ["action"],
     "” acima para descrever uma alteração e revisar o plano antes do início do trabalho."
   ],
-  "644bbf6984efe5e2": "Conectar uma conta de IA",
   "2c8c9a1ce8afccb3": "Nenhuma conta de IA está pronta para novas solicitações.",
   "e1e1a83c18186492": "Não há um modelo de chat disponível para novas solicitações. Peça ao administrador do servidor que ative um.",
   "c452b16de2206e9c": "Esta conexão não pode iniciar chats. Peça ao administrador permissão para operar.",

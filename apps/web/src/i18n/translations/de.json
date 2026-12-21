@@ -15165,7 +15165,7 @@
   "f1ad5ccb4f51da4b": "Erste Version",
   "9aee0772ac3ad971": "Diese Dateien werden gespeichert",
   "d4d3f6a41d093816": [["selected"], " von ", ["total"], " Dateien"],
-  "91f706c7cb7a6991": "Dateien, die ein Passwort enthalten könnten, bleiben auch aus späteren Versionen heraus, wenn du sie nicht auswählst. Keine deiner Dateien wird geändert.",
+  "3c2b2d78ef3264c3": "Nicht ausgewählte Dateien, die ein Passwort enthalten könnten, und Dateien über 10 MB bleiben auch aus späteren Versionen heraus. Keine deiner Dateien wird geändert.",
   "05bc15645bad7941": "„.gitignore“ ist eine neue Datei. Sie hält Ordner, die neu erzeugt werden können, und „.env“-Dateien aus späteren Versionen heraus.",
   "b27fe1f72b955135": ["Ausgelassen: ", ["folders"]],
   "c9921b2260e629fa": "Jede Version zeigt, wer sie gespeichert hat. Der Name wird nur für dieses Projekt verwendet.",
@@ -15198,7 +15198,6 @@
     ["folders"],
     ". Trage in eine „.gitignore“-Datei ein, was du nicht brauchst, und versuche es erneut."
   ],
-  "ed5b74230605f7c2": "Anderen Ordner auswählen",
   "c40243920b89562f": "Verwende den Ordner des ganzen Projekts oder einen Ordner außerhalb davon.",
   "54391d6d5fa9c866": [["project"], " öffnen"],
   "76952972b672cc31": "Repository gespeichert. Die Browserprüfung ist noch nicht eingeschaltet. Schalte sie unter Browserprüfung ein.",
@@ -23688,7 +23687,6 @@
     ["action"],
     "“, um eine Änderung zu beschreiben und den Plan vor Arbeitsbeginn zu prüfen."
   ],
-  "644bbf6984efe5e2": "KI-Konto verbinden",
   "2c8c9a1ce8afccb3": "Für neue Anfragen ist noch kein KI-Konto bereit.",
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",

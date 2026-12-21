@@ -77,12 +77,18 @@ const holdsSecret = async (path: string, content: Buffer) => {
   return SECRET_NAME.test(name) || scanned(content);
 };
 const OVERLAP = 16 * 1024;
-/** Searches all of a text file, a piece at a time so that the server keeps answering. */
 const scanned = async (content: Buffer) => {
   const order = content.subarray(0, 2).toString("hex");
   const wide = order === "fffe" ? "utf-16le" : order === "feff" ? "utf-16be" : null;
   const text = wide ? Buffer.from(new TextDecoder(wide).decode(content)) : content;
-  if (text.includes(0)) return false;
+  if (await search(text)) return true;
+  if (!text.includes(0)) return false;
+  // UTF-16 text without a mark: every other byte of a password is zero.
+  const letters = text.filter((byte) => byte !== 0);
+  return letters.length < text.length * 0.75 && search(letters);
+};
+/** Searches all of the content, a piece at a time so that the server keeps answering. */
+const search = async (text: Uint8Array) => {
   for (let start = 0; start < text.length; start += limits.scan) {
     const { passed } = scanCheckpointPayload({
       sourceCommit: "",
@@ -348,7 +354,7 @@ const readFolder = async (
   const kept = await keptByIgnore(
     root,
     args,
-    files.flatMap((file) => (file.hold === "secret" ? file.path : [])),
+    files.flatMap((file) => (file.hold ? file.path : [])),
   );
   const suggested = NodeFS.lstatSync(NodePath.join(root, ".gitignore"), { throwIfNoEntry: false })
     ? null
@@ -469,8 +475,9 @@ export const saveFirstVersion = async (
         GIT_COMMITTER_EMAIL: email,
       },
     );
-    const secrets = listing.files.filter((f) => f.hold === "secret" && !ticked.has(f.path));
-    if (secrets.length) {
+    // Too large counts as well: nothing searched that file.
+    const held = listing.files.filter((f) => f.hold && !ticked.has(f.path));
+    if (held.length) {
       const exclude = NodePath.resolve(
         root,
         await git(root, ["rev-parse", "--git-path", "info/exclude"], env),
@@ -478,8 +485,8 @@ export const saveFirstVersion = async (
       await NodeFSP.mkdir(NodePath.dirname(exclude), { recursive: true });
       await NodeFSP.appendFile(
         exclude,
-        "\n# Left out of the first version because they may hold a password.\n" +
-          secrets.map((f) => excludeLine(f.path) + "\n").join(""),
+        "\n# Left out of the first version: may hold a password, or too large to search for one.\n" +
+          held.map((f) => excludeLine(f.path) + "\n").join(""),
       );
     }
     if (listing.suggested && ticked.has(".gitignore")) {

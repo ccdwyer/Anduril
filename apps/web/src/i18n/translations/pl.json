@@ -16188,7 +16188,7 @@
   "f1ad5ccb4f51da4b": "Pierwsza wersja",
   "9aee0772ac3ad971": "Te pliki zostaną zapisane",
   "d4d3f6a41d093816": ["Pliki: ", ["selected"], " z ", ["total"]],
-  "91f706c7cb7a6991": "Pliki, które mogą zawierać hasło, nie trafią też do późniejszych wersji, chyba że je zaznaczysz. Żaden z Twoich plików się nie zmieni.",
+  "3c2b2d78ef3264c3": "Niezaznaczone pliki, które mogą zawierać hasło, oraz pliki większe niż 10 MB nie trafią też do późniejszych wersji. Żaden z Twoich plików się nie zmieni.",
   "05bc15645bad7941": "„.gitignore” to nowy plik. Dzięki niemu foldery, które można utworzyć ponownie, i pliki „.env” nie trafią do późniejszych wersji.",
   "b27fe1f72b955135": ["Pominięto: ", ["folders"]],
   "c9921b2260e629fa": "Każda wersja pokazuje, kto ją zapisał. Ta nazwa jest używana tylko w tym projekcie.",
@@ -16223,7 +16223,6 @@
     ["folders"],
     ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
   ],
-  "ed5b74230605f7c2": "Wybierz inny folder",
   "c40243920b89562f": "Użyj folderu całego projektu albo folderu poza nim.",
   "54391d6d5fa9c866": ["Otwórz ", ["project"]],
   "76952972b672cc31": "Repozytorium zapisane. Sprawdzenie w przeglądarce nie jest jeszcze włączone. Włącz je w sekcji Sprawdzenie w przeglądarce.",
@@ -25189,7 +25188,6 @@
     ["action"],
     "” powyżej, aby opisać zmianę i sprawdzić plan przed rozpoczęciem pracy."
   ],
-  "644bbf6984efe5e2": "Połącz konto AI",
   "2c8c9a1ce8afccb3": "Żadne konto AI nie jest gotowe na nowe zgłoszenia.",
   "e1e1a83c18186492": "Brak modelu czatu dla nowych zgłoszeń. Poproś administratora serwera o włączenie modelu.",
   "c452b16de2206e9c": "To połączenie nie może rozpoczynać czatów. Poproś administratora o uprawnienia do obsługi.",

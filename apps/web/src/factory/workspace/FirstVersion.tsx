@@ -194,8 +194,8 @@ export function FirstVersion({
           />
         ))}
       </div>
-      {secrets.some((file) => !ticked.has(file.path) && !file.keptByIgnore) && (
-        <p>{gt`Files that may hold a password stay out of later versions too, unless you tick them. None of your files change.`}</p>
+      {[...secrets, ...large].some((file) => !ticked.has(file.path) && !file.keptByIgnore) && (
+        <p>{gt`Unticked files that may hold a password, and files larger than 10 MB, stay out of later versions too. None of your files change.`}</p>
       )}
       {listing.suggestedIgnore && (
         <p>{gt`“.gitignore” is a new file. It keeps folders that can be made again, and “.env” files, out of later versions.`}</p>

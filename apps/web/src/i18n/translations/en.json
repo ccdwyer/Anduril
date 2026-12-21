@@ -14790,7 +14790,7 @@
   "f1ad5ccb4f51da4b": "First version",
   "9aee0772ac3ad971": "These files will be saved",
   "d4d3f6a41d093816": [["selected"], " of ", ["total"], " files"],
-  "91f706c7cb7a6991": "Files that may hold a password stay out of later versions too, unless you tick them. None of your files change.",
+  "3c2b2d78ef3264c3": "Unticked files that may hold a password, and files larger than 10 MB, stay out of later versions too. None of your files change.",
   "05bc15645bad7941": "“.gitignore” is a new file. It keeps folders that can be made again, and “.env” files, out of later versions.",
   "b27fe1f72b955135": ["Left out: ", ["folders"]],
   "c9921b2260e629fa": "Every version shows who saved it. It is used for this project only.",
@@ -14823,7 +14823,6 @@
     ["folders"],
     ". Name what you do not need in a “.gitignore” file, then try again."
   ],
-  "ed5b74230605f7c2": "Choose another folder",
   "c40243920b89562f": "Use the folder of the whole project, or a folder outside it.",
   "54391d6d5fa9c866": ["Open ", ["project"]],
   "76952972b672cc31": "Repository saved. The browser check is not on yet. Turn it on under Browser check.",
@@ -23324,7 +23323,6 @@
     ["action"],
     "” above to describe a change and review the plan before work starts."
   ],
-  "644bbf6984efe5e2": "Connect an AI account",
   "2c8c9a1ce8afccb3": "No AI account is ready for new requests.",
   "e1e1a83c18186492": "No chat model is available for new requests. Ask the server administrator to enable one.",
   "c452b16de2206e9c": "This connection cannot start chats. Ask the administrator for permission to operate.",

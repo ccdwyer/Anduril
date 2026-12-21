@@ -15129,7 +15129,7 @@
   "f1ad5ccb4f51da4b": "Première version",
   "9aee0772ac3ad971": "Ces fichiers seront enregistrés",
   "d4d3f6a41d093816": [["selected"], " fichiers sur ", ["total"]],
-  "91f706c7cb7a6991": "Les fichiers susceptibles de contenir un mot de passe restent aussi en dehors des versions suivantes, sauf si vous les cochez. Aucun de vos fichiers n’est modifié.",
+  "3c2b2d78ef3264c3": "Les fichiers non cochés susceptibles de contenir un mot de passe et les fichiers de plus de 10 Mo restent aussi en dehors des versions suivantes. Aucun de vos fichiers n’est modifié.",
   "05bc15645bad7941": "« .gitignore » est un nouveau fichier. Il garde les dossiers qui peuvent être recréés et les fichiers « .env » en dehors des versions suivantes.",
   "b27fe1f72b955135": ["Non inclus : ", ["folders"]],
   "c9921b2260e629fa": "Chaque version indique qui l’a enregistrée. Le nom est utilisé pour ce projet uniquement.",
@@ -15163,7 +15163,6 @@
     ["folders"],
     ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
   ],
-  "ed5b74230605f7c2": "Choisir un autre dossier",
   "c40243920b89562f": "Utilisez le dossier du projet entier ou un dossier en dehors de celui-ci.",
   "54391d6d5fa9c866": ["Ouvrir ", ["project"]],
   "76952972b672cc31": "Dépôt enregistré. La vérification dans le navigateur n’est pas encore activée. Active-la sous Vérification dans le navigateur.",
@@ -23750,7 +23749,6 @@
     ["action"],
     " » en haut pour décrire une modification et vérifier le plan avant le début du travail."
   ],
-  "644bbf6984efe5e2": "Connecter un compte d’IA",
   "2c8c9a1ce8afccb3": "Aucun compte d’IA n’est prêt pour de nouvelles demandes.",
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",

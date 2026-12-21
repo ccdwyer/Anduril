@@ -14950,7 +14950,7 @@
   "f1ad5ccb4f51da4b": "Första versionen",
   "9aee0772ac3ad971": "De här filerna sparas",
   "d4d3f6a41d093816": [["selected"], " av ", ["total"], " filer"],
-  "91f706c7cb7a6991": "Filer som kan innehålla ett lösenord hålls även utanför senare versioner, om du inte markerar dem. Ingen av dina filer ändras.",
+  "3c2b2d78ef3264c3": "Omarkerade filer som kan innehålla ett lösenord och filer större än 10 MB hålls även utanför senare versioner. Ingen av dina filer ändras.",
   "05bc15645bad7941": "”.gitignore” är en ny fil. Den håller mappar som kan skapas på nytt och ”.env”-filer utanför senare versioner.",
   "b27fe1f72b955135": ["Utelämnat: ", ["folders"]],
   "c9921b2260e629fa": "Varje version visar vem som sparade den. Namnet används bara för det här projektet.",
@@ -14983,7 +14983,6 @@
     ["folders"],
     ". Ange det du inte behöver i en ”.gitignore”-fil och försök igen."
   ],
-  "ed5b74230605f7c2": "Välj en annan mapp",
   "c40243920b89562f": "Använd mappen för hela projektet eller en mapp utanför det.",
   "54391d6d5fa9c866": ["Öppna ", ["project"]],
   "76952972b672cc31": "Repositoriet sparades. Webbläsarkontrollen är inte påslagen än. Slå på den under Webbläsarkontroll.",
@@ -23481,7 +23480,6 @@
     ["action"],
     "” ovan för att beskriva en ändring och granska planen innan arbetet börjar."
   ],
-  "644bbf6984efe5e2": "Anslut ett AI-konto",
   "2c8c9a1ce8afccb3": "Inget AI-konto är redo för nya förfrågningar.",
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",

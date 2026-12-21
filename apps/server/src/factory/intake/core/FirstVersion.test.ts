@@ -132,9 +132,11 @@ it("takes a likely secret only when it is ticked, and leaves a very large file o
   assert.isFalse(NodeFS.existsSync(root + "/.git"));
   assert.deepStrictEqual(await save("index.html", "server.key"), { status: "saved" });
   assert.deepStrictEqual(tracked(), ["index.html", "server.key"]);
+  // Nobody searched it for secrets, so a later "git add ." must not take it either.
+  assert.strictEqual(git("status", "--porcelain"), "?? .gitignore");
 });
 
-it("looks for secrets in all of a long or UTF-16 text, and says when the ignore file keeps one", async () => {
+it("looks for secrets in all of a long, binary or UTF-16 file, and says when the ignore file keeps one", async () => {
   write({
     ".gitignore": "*.pem\n!keep.pem\n",
     "keep.pem": "x",
@@ -145,17 +147,23 @@ it("looks for secrets in all of a long or UTF-16 text, and says when the ignore 
     "app.keystore": "x",
   });
   NodeFS.writeFileSync(root + "/wide.txt", Buffer.from("\uFEFF" + TOKEN, "utf16le"));
+  NodeFS.writeFileSync(root + "/unmarked.txt", Buffer.from(TOKEN, "utf16le"));
+  NodeFS.writeFileSync(root + "/app.db", Buffer.from("\0\x01" + TOKEN + "\0\xff", "latin1"));
+  NodeFS.writeFileSync(root + "/photo.png", Buffer.from("\x89PNG\0\0\0\rIHDR\0", "latin1"));
   const listing = await ready();
   assert.deepStrictEqual(
     listing.files.map((f) => [f.path, f.hold, f.keptByIgnore]),
     [
       [".gitignore", undefined, undefined],
+      ["app.db", "secret", undefined],
       ["app.keystore", "secret", undefined],
       ["clean.txt", undefined, undefined],
       ["edge.txt", "secret", undefined],
       ["keep.pem", "secret", true],
       ["long.txt", "secret", undefined],
+      ["photo.png", undefined, undefined],
       ["prod.env", "secret", undefined],
+      ["unmarked.txt", "secret", undefined],
       ["wide.txt", "secret", undefined],
     ],
   );
