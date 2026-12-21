@@ -632,12 +632,17 @@ export function CandidateReview({
       isPending(d) &&
       d.headRevision === candidate.headSha &&
       d.build === candidate.buildId &&
-      (d.sendBack?.candidateId === candidate.candidateId || liveGates.includes(d)) &&
+      (d.sendBack?.candidateId === candidate.candidateId || runGates.includes(d)) &&
       (may(d, "approve") || may(d, "reject")),
   );
+  // Answered by somebody else: a note this viewer had not sent yet is offered back there.
+  const answered = [...liveGates, ...runGates].find((d) => !isPending(d));
+  const releases = answerable.filter((d) => liveGates.includes(d));
   const main =
+    releases.find((d) => may(d, "approve")) ??
     answerable.find((d) => may(d, "approve")) ??
     answerable.find((d) => d.sendBack) ??
+    releases[0] ??
     answerable[0];
   const otherDecisions = visibleDecisions.filter(
     (d) => isPending(d) && d !== main && d !== releaseGate,
@@ -1045,6 +1050,48 @@ export function CandidateReview({
   );
   const bugfixProof = job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />;
   const bugfixProven = job?.bugfixProof?.outcome === "proven";
+  const holdLine = hold && (
+    <>
+      {hold}
+      {!conflictingPr && !approval && pinnedGate ? (
+        <>
+          {" "}
+          · <code>{pinnedGate}</code>
+        </>
+      ) : null}
+      {!conflictingPr && hold === prompt && approvers.length > 0 ? (
+        <> {gt`Can approve: ${{ names: approvers.join(", ") }}`}</>
+      ) : conflictingPr || !target || !needsPermission ? (
+        holdOwner
+      ) : null}
+    </>
+  );
+  const deliveryStep = () => {
+    if (merged && !conflictingPr) return deliveredLabel;
+    if (!ready) return null;
+    if (movedBase) return gt`This approval applies only to the earlier build.`;
+    if (hold) return holdLine;
+    if (localReady) return gt`Approved. Add it to your project next.`;
+    const githubAction = canPrepare
+      ? needsUpdate
+        ? prepareLabel
+        : gt`Approved. Open a pull request on GitHub next.`
+      : canDeliver
+        ? retry
+          ? gt`Retry delivery`
+          : gt`Review delivery`
+        : canCheck
+          ? gt`Check pull request`
+          : null;
+    return canApprove ? (
+      githubAction
+    ) : (
+      <>
+        {githubAction} {gt`A project approver must deliver this build.`}
+      </>
+    );
+  };
+  const next = approval && deliveryStep();
   const delivery = (
     <>
       {trustedLink && prUrl ? (
@@ -1153,7 +1200,7 @@ export function CandidateReview({
           {hold}
           {holdOwner}
         </p>
-      ) : merged ? (
+      ) : merged && !next ? (
         <p role="status">{deliveredLabel}</p>
       ) : null}
       {merged && localReady && run.localDelivery && undo ? (
@@ -1221,21 +1268,10 @@ export function CandidateReview({
                 onAdd={() => void addLocal()}
               />
             </>
-          ) : hold && main && hold === prompt ? null : hold ? (
-            <p className="min-w-0 wrap-anywhere">
-              {hold}
-              {!conflictingPr && !approval && pinnedGate ? (
-                <>
-                  {" "}
-                  · <code>{pinnedGate}</code>
-                </>
-              ) : null}
-              {!conflictingPr && hold === prompt && approvers.length > 0 ? (
-                <> {gt`Can approve: ${{ names: approvers.join(", ") }}`}</>
-              ) : conflictingPr || !target || !needsPermission ? (
-                holdOwner
-              ) : null}
-            </p>
+          ) : hold ? (
+            next || (main && hold === prompt) ? null : (
+              <p className="min-w-0 wrap-anywhere">{holdLine}</p>
+            )
           ) : approval ? (
             confirming ? (
               <div className="space-y-2">
@@ -1314,32 +1350,6 @@ export function CandidateReview({
       ) : null}
     </>
   );
-  const deliveryStep = () => {
-    if (merged && !conflictingPr) return deliveredLabel;
-    if (!ready) return null;
-    if (movedBase) return gt`This approval applies only to the earlier build.`;
-    if (hold) return hold;
-    if (localReady) return gt`Approved. Add it to your project next.`;
-    const githubAction = canPrepare
-      ? needsUpdate
-        ? prepareLabel
-        : gt`Approved. Open a pull request on GitHub next.`
-      : canDeliver
-        ? retry
-          ? gt`Retry delivery`
-          : gt`Review delivery`
-        : canCheck
-          ? gt`Check pull request`
-          : null;
-    return canApprove ? (
-      githubAction
-    ) : (
-      <>
-        {githubAction} {gt`A project approver must deliver this build.`}
-      </>
-    );
-  };
-  const next = approval && deliveryStep();
   const stoppedOrRestarted = !!restartStatus || (!merged && !!stoppedNotice) || readOnly;
   const showsDecision =
     !stoppedOrRestarted || !!main || !!approval || !!merged || !!prNumber || parked || !!shownError;
@@ -1476,7 +1486,7 @@ export function CandidateReview({
       {showsDecision && (
         <BuildDecision
           rules={drawer}
-          decision={main ?? approval}
+          decision={main ?? approval ?? answered}
           fillCorrection={fillCorrection}
           confirmations={confirmations}
           reason={reason}

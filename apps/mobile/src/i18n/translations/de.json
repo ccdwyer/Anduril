@@ -15118,7 +15118,7 @@
   "c1baf750607109fa": "Hier beenden",
   "b7991fc888de06db": "Diesen Build genehmigen",
   "e2ee9daefbd375d6": "Beim Zurücksenden wird mit deiner Anmerkung ein neuer Build gestartet. Alle Prüfungen laufen erneut und du prüfst das Ergebnis. Die Kosten sind unbekannt und werden auf das Budget dieser Anfrage angerechnet.",
-  "714d205e12775737": "Hier beenden schließt die Anfrage ohne Auslieferung oder neuen Build ab.",
+  "3b5ec4aab60b505f": "„Hier beenden“ beendet diese Anfrage. Deinem Projekt wird nichts hinzugefügt und es startet kein neuer Build.",
   "47779fde57dd5606": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was sich durch dieses Ticket geändert hat.",
   "42880b93c1c1ac1e": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was sich durch diese Funktion geändert hat.",
   "d0721e2d2bb93dce": "Diese Prüfung war schon vor dem Build erfolgreich. Sie zeigt daher nicht, was diese Änderung bewirkt hat.",

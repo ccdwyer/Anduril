@@ -14831,7 +14831,7 @@
   "c1baf750607109fa": "Stop here",
   "b7991fc888de06db": "Approve this build",
   "e2ee9daefbd375d6": "Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.",
-  "714d205e12775737": "Stop here ends this request without delivering the build or starting another one.",
+  "3b5ec4aab60b505f": "Stop here ends this request. Nothing is added to your project and no new build starts.",
   "47779fde57dd5606": "This check already passed before the build, so it can't show what this ticket changed.",
   "42880b93c1c1ac1e": "This check already passed before the build, so it can't show what this feature changed.",
   "d0721e2d2bb93dce": "This check already passed before the build, so it can't show what this change did.",

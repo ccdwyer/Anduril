@@ -14916,7 +14916,7 @@
   "c1baf750607109fa": "Avsluta här",
   "b7991fc888de06db": "Godkänn det här bygget",
   "e2ee9daefbd375d6": "När du skickar tillbaka startar ett nytt bygge med din kommentar. Kontrollerna körs igen och du får granska resultatet. Kostnaden är okänd och belastar budgeten för begäran.",
-  "714d205e12775737": "Avsluta här stänger begäran utan att leverera bygget eller starta ett nytt.",
+  "3b5ec4aab60b505f": "”Avsluta här” avslutar den här begäran. Inget läggs till i ditt projekt och inget nytt bygge startas.",
   "47779fde57dd5606": "Kontrollen godkändes redan före bygget och visar därför inte vad det här ärendet ändrade.",
   "42880b93c1c1ac1e": "Kontrollen godkändes redan före bygget och visar därför inte vad den här funktionen ändrade.",
   "d0721e2d2bb93dce": "Kontrollen godkändes redan före bygget och visar därför inte vilken effekt ändringen hade.",

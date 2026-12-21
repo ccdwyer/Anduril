@@ -16205,7 +16205,7 @@
   "c1baf750607109fa": "Zakończ tutaj",
   "b7991fc888de06db": "Zatwierdź tę kompilację",
   "e2ee9daefbd375d6": "Odesłanie uruchomi nową kompilację z Twoją uwagą. Testy zostaną powtórzone, a wynik trafi do Twojej oceny. Koszt jest nieznany i obciąży budżet tego zlecenia.",
-  "714d205e12775737": "Zakończ tutaj zamyka zlecenie bez dostarczenia tej wersji i bez tworzenia nowej.",
+  "3b5ec4aab60b505f": "„Zakończ tutaj” zamyka to zlecenie. Nic nie zostanie dodane do projektu i nie rozpocznie się nowa kompilacja.",
   "47779fde57dd5606": "Ten test przechodził już przed kompilacją, więc nie pokazuje, co zmieniło to zgłoszenie.",
   "42880b93c1c1ac1e": "Ten test przechodził już przed kompilacją, więc nie pokazuje, co zmieniła ta funkcja.",
   "d0721e2d2bb93dce": "Ten test przechodził już przed kompilacją, więc nie pokazuje efektu tej zmiany.",

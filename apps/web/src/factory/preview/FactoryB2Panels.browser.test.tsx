@@ -673,6 +673,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     try {
       await using screen = await render(panel());
       const image = screen.getByRole("img", { name: "Proof private" });
+      await screen.getByText("Check details").click();
       await screen.getByRole("button", { name: "Preview private" }).click();
       await expect.element(image).toBeVisible();
       fixture.actorId = "another-owner";
@@ -1077,6 +1078,25 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.previews = { cards: [preview] };
     fixture.report = report(false, "current");
     await using screen = await render(panel());
+    const sendBack = screen.getByTestId(`decision-send-back-toggle-${decisionId}`);
+    const openNote = async () => {
+      await expect.element(sendBack).toBeVisible();
+      if (sendBack.element().getAttribute("aria-expanded") !== "true")
+        await userEvent.click(sendBack);
+    };
+    const expectRejectable = async () => {
+      const reject = screen.getByTestId(`decision-reject-button-${decisionId}`);
+      if (!reject.query()) await openNote();
+      await expect.element(reject).toBeVisible();
+    };
+    const openChecks = async () => {
+      if (!screen.getByTestId("check-details").element().hasAttribute("open"))
+        await userEvent.click(screen.getByText("Check details"));
+    };
+    const approveWithNote = async () => {
+      await userEvent.click(approve);
+      await userEvent.click(screen.getByTestId(`decision-approve-with-note-button-${decisionId}`));
+    };
     await screen.rerender(<FactoryB2Panels {...panel().props} progress="revising" />);
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
       "Earlier result",
@@ -1100,7 +1120,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await screen.rerender(panel());
     const link = screen.getByRole("link", { name: "Open web preview" });
     const approve = screen.getByTestId(`decision-approve-button-${decisionId}`);
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     // The prior query result can remain in the cache as a reviewer switches context.
     await screen.rerender(panel(FactoryRequestId.make("other")));
     expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
@@ -1111,7 +1131,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
     await screen.rerender(panel());
     await expect.element(screen.getByTestId("verdict-summary-table")).toBeVisible();
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
     const workerPreview = { ...preview, stepId: "step:build" };
@@ -1240,6 +1260,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const clear = vi.spyOn(window, "clearInterval");
     try {
       await screen.rerender(panel());
+      await openChecks();
       await expect.element(screen.getByText("Earlier version, replaced")).toBeVisible();
       expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
       fixture.candidate = null;
@@ -1342,13 +1363,15 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         ],
       };
       await screen.rerender(panel(requestId, projectId, next));
+      await openChecks();
       await userEvent.click(screen.getByText("Earlier version, replaced"));
       await expect.element(screen.getByText("Earlier approval reason").first()).toBeVisible();
       fixture.decisions = {
         decisions: [{ ...initialDecisions.decisions[0], decisionId: "dec:ship", runId: next }],
       };
       await screen.rerender(panel(requestId, projectId, next));
-      await userEvent.click(screen.getByRole("button", { name: "OpenReview" }));
+      expect(screen.container.textContent).toContain("Another decision is open: Review");
+      await userEvent.click(screen.getByRole("button", { name: "Go to this decision" }));
       await expect.element(screen.getByTestId("decision-approve-button-dec:ship")).toBeVisible();
     } finally {
       fixture.report = report(true, "current");
@@ -1408,13 +1431,13 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.candidate = blockedProject("failed", "Expected usage instructions, got no output.");
     await screen.rerender(panel());
     expect(approve.query()).toBeNull();
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     await expect
       .element(screen.getByText("Expected usage instructions, got no output."))
       .toBeVisible();
     expect(screen.container.textContent).toContain("Project checks did not pass");
     expect(screen.container.textContent).toContain(
-      "Review the failed checks below before deciding what to do.",
+      "Review the failed checks above before deciding what to do.",
     );
     const failureReason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
     await userEvent.type(failureReason, "Show usage when no arguments are given.");
@@ -1476,9 +1499,10 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: /Return a nonzero code/ }));
     await expect.element(approve).toBeVisible();
     const reason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+    await openNote();
     await userEvent.type(reason, "Reviewed");
     fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
-    await userEvent.click(approve);
+    await approveWithNote();
     expect(fixture.decide.mock.lastCall?.[2]).toMatchObject({
       decisionId,
       projectJudgment: { candidateId: "candidate", criterionIds: ["one", "two"] },
@@ -1637,6 +1661,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         .element(remote.getByRole("link", { name: "View recorded proof 1" }))
         .toHaveAttribute("href", "/api/factory/evidence/capture/content");
       expect(fixture.openBuild).toHaveBeenCalledTimes(opens);
+      await userEvent.click(remote.getByTestId(`decision-send-back-toggle-${decisionId}`));
       await userEvent.fill(
         remote.getByTestId(`decision-rationale-input-${decisionId}`),
         "My unfinished note",
@@ -1662,8 +1687,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         ],
       };
       await remote.rerender(slot(true));
-      expect(remote.container.textContent).toContain("Looks good.");
       expect(remote.container.textContent).toContain("My unfinished note");
+      await userEvent.click(remote.getByTestId("decision-drawer-toggle"));
+      expect(remote.container.textContent).toContain("Looks good.");
       fixture.openBuild.mockResolvedValueOnce(AsyncResult.success({ localhostPort: 9123 }));
       await remote.getByRole("button", { name: "I’m at the server computer" }).click();
       await expect
@@ -1765,11 +1791,12 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         continue;
       }
       const input = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+      await openNote();
       await userEvent.type(input, "Reviewed");
       await expect.element(approve).toBeEnabled();
       await expect.element(reject).toBeEnabled();
       fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
-      await userEvent.click(approve);
+      await approveWithNote();
       expect(fixture.decide.mock.lastCall?.[2]).toMatchObject({ decisionId, action: "approve" });
       await userEvent.clear(input);
     }
@@ -1778,19 +1805,20 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.roles = ["owner"];
     await screen.rerender(panel());
     const rationale = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+    await openNote();
     await userEvent.type(rationale, "First owner's assessment");
     await expect.element(approve).toBeEnabled();
     fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
-    await userEvent.click(approve);
+    await approveWithNote();
     await expect.element(screen.getByText("Action failed")).toBeVisible();
     await expect.element(rationale).toHaveValue("First owner's assessment");
     const lost = fixture.decide.mock.lastCall?.[2];
     fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
-    await userEvent.click(approve);
+    await approveWithNote();
     expect(fixture.decide.mock.lastCall?.[2]).toEqual(lost);
     await userEvent.type(rationale, " with edits");
     fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
-    await userEvent.click(approve);
+    await approveWithNote();
     expect(fixture.decide.mock.lastCall?.[2].commandId).not.toBe(lost.commandId);
     fixture.snapshots = {
       usage: { runId, frames: 0, bytes: 0, pausedReason: null },
@@ -1815,10 +1843,12 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     fixture.actorId = "owner";
     fixture.access = access("allowed");
     expect(screen.getByText("Action failed").query()).toBeNull();
-    expect((rationale.element() as HTMLTextAreaElement).value).toBe("");
-    await expect.element(approve).toBeDisabled();
     await screen.rerender(panel());
-    await expect.element(approve).toBeDisabled();
+    await userEvent.click(approve);
+    await expect.element(rationale).toHaveValue("");
+    await expect
+      .element(screen.getByTestId(`decision-approve-with-note-button-${decisionId}`))
+      .toBeDisabled();
     const acceptance = screen.getByTestId("verdict-acceptance-banner");
     const review = screen.getByTestId("candidate-review");
     expect(review.element().textContent).toContain("Verified");
@@ -1846,9 +1876,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(link.query()).toBeNull();
       expect(publish.query()).toBeNull();
       expect(acceptance.element().textContent).toContain("Not all checks passed");
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     const checked = report(true, "current");
     const waived = { ...checked.accounting, passed: 0, excepted: 1 };
@@ -1901,7 +1929,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(acceptance.element().textContent).toContain("Not all checks passed");
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     fixture.correlationError = null;
     await screen.rerender(panel());
     await expect.element(link).toBeVisible();
@@ -1922,9 +1950,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
       expect(acceptance.element().textContent).toContain("Not all checks passed");
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     fixture.candidate = candidate;
     fixture.reportError = "Proof is unavailable";
@@ -1932,7 +1958,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(review.element().textContent).toContain("Blocked");
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     fixture.reportError = null;
     const empty = {
       ...report(false, "current"),
@@ -1960,9 +1986,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(counts).toContain("Passed: 0");
       expect(counts).toContain("Blocked: 1");
       if (patch.executed === false) expect(counts).toContain("Executed: 0");
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     for (const inconsistent of [
       ...[
@@ -2012,9 +2036,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
       expect(acceptance.element().textContent).toContain("Not all checks passed");
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     for (const missing of [
       empty,
@@ -2026,9 +2048,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(review.element().textContent).toContain("Blocked");
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     fixture.report = report(true, "current");
     await screen.rerender(panel());
@@ -2043,7 +2063,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(approve.query()).toBeNull();
     expect(acceptance.element().textContent).toContain("Not all checks passed");
     expect(review.element().textContent).toContain("Blocked");
-    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expectRejectable();
     expect(screen.container.textContent).toContain("access to this build’s proof");
     expect(screen.container.textContent).not.toContain("check the preview host");
     const verifyAgain = screen.getByRole("button", { name: "Verify again" });
@@ -2083,9 +2103,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         attemptId === "previous" ? "Verified" : "Failed",
       );
       expect(approve.query()).toBeNull();
-      await expect
-        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
-        .toBeVisible();
+      await expectRejectable();
     }
     for (const attemptId of ["previous", "attempt"]) {
       fixture.report = {

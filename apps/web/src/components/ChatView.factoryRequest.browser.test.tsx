@@ -721,11 +721,16 @@ it("offers only the request box on the New request page", async () => {
 });
 
 it.each([
-  ["a finished workflow chat", workflowThread.id, "Message Thread thread-finished-workflow"],
-  ["a request that already exists", blockedRequests[0]!.thread.id, "Message Thread blocked-0"],
-  ["a builder's question", askingThread.id, "Which colour should the button be?"],
-  ["a build that runs before the request list says so", chatB.id, "Factory steering"],
-])("keeps the chat box for %s behind a New request link", async (_, id, shown) => {
+  ["a finished workflow chat", workflowThread.id, "Message Thread thread-finished-workflow", true],
+  [
+    "a request that already exists",
+    blockedRequests[0]!.thread.id,
+    "Message Thread blocked-0",
+    false,
+  ],
+  ["a builder's question", askingThread.id, "Which colour should the button be?", true],
+  ["a build that runs before the request list says so", chatB.id, "Factory steering", true],
+])("keeps the chat box for %s behind a New request link", async (_, id, shown, planning) => {
   using _environment = ownerEnvironment();
   using _composer = id === chatB.id ? activeComposer() : undefined;
   const router = getRouter(
@@ -733,7 +738,8 @@ it.each([
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(page.getByTestId("factory-ideation-slot")).toBeVisible();
+  const requestBox = expect.element(page.getByTestId("factory-ideation-slot"));
+  await (planning ? requestBox.toBeVisible() : requestBox.not.toBeVisible());
   await expect
     .element(page.getByLabelText(shown).or(page.getByText(shown)).first())
     .toBeInTheDocument();

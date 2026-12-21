@@ -56,8 +56,7 @@ export function BuildDecision(props: BuildDecisionProps) {
     decide,
   } = useDecisionActions(props.rules);
   const key = decision ? draftKey(decision) : "";
-  const [box, setBox] = useState<{ key: string; mode: "approve" | "send" } | null>(null);
-  const mode = box?.key === key ? box.mode : null;
+  const [box, setBox] = useState<{ key: string; mode: "approve" | "send" | null } | null>(null);
   const note = useRef<HTMLTextAreaElement>(null);
   const focusNote = useRef(false);
   const nextStatus = useRef<HTMLDivElement>(null);
@@ -79,6 +78,8 @@ export function BuildDecision(props: BuildDecisionProps) {
   const ticket = reviewTicket(fix, ticketById[key]);
   const draft = rationaleById[key] ?? "";
   const noted = !!draft.trim();
+  // An unfinished note stays in view when the review opens again.
+  const mode = box?.key === key ? box.mode : noted ? "send" : null;
   const busy = busyDecisionId !== null;
   const approvalNeedsNote = !!decision && needsDecisionNote(decision, "approve");
   const boxId = `build-decision-note-${decision?.decisionId ?? ""}`;
@@ -129,7 +130,7 @@ export function BuildDecision(props: BuildDecisionProps) {
                 aria-expanded={mode === "send"}
                 aria-controls={boxId}
                 disabled={busy}
-                onClick={() => (mode === "send" ? setBox(null) : openBox("send"))}
+                onClick={() => (mode === "send" ? setBox({ key, mode: null }) : openBox("send"))}
               >
                 {fix ? gt`Send back` : gt`Reject`}
               </Button>
@@ -182,9 +183,10 @@ export function BuildDecision(props: BuildDecisionProps) {
                   rows={2}
                   maxLength={decision.sendBack ? 1000 : undefined}
                   value={draft}
-                  onChange={(event) =>
-                    setRationaleById((prev) => ({ ...prev, [key]: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    setBox({ key, mode });
+                    setRationaleById((prev) => ({ ...prev, [key]: event.target.value }));
+                  }}
                   placeholder={
                     mode === "send" ? gt`For example: make the heading bigger` : undefined
                   }

@@ -15094,7 +15094,7 @@
   "c1baf750607109fa": "Terminar aquí",
   "b7991fc888de06db": "Aprobar esta compilación",
   "e2ee9daefbd375d6": "Al devolverla se crea otra compilación con tu nota. Se repiten las comprobaciones y podrás revisar el resultado. El coste se desconoce y se descuenta del presupuesto de esta solicitud.",
-  "714d205e12775737": "Terminar aquí cierra la solicitud sin entregar la compilación ni iniciar otra.",
+  "3b5ec4aab60b505f": "«Terminar aquí» cierra esta solicitud. No se añade nada a tu proyecto ni se inicia otra compilación.",
   "47779fde57dd5606": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con este ticket.",
   "42880b93c1c1ac1e": "Esta comprobación ya se superaba antes de la compilación, así que no muestra qué cambió con esta función.",
   "d0721e2d2bb93dce": "Esta comprobación ya se superaba antes de la compilación, así que no muestra el efecto de este cambio.",

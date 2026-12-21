@@ -1182,9 +1182,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   );
 
   // The review shows proof on request; a failed or blocked check opens it.
-  const renderCheckDetails = (approved: boolean, open: boolean) =>
+  const renderCheckDetails = (approved = false, open = false) =>
     showsReport || showsArtifacts || earlierReviews.length > 0 || captures ? (
-      <details open={open} data-testid="check-details" className="text-xs">
+      <details
+        open={open || (!approved && showsReport && previousFailure)}
+        data-testid="check-details"
+        className="text-xs"
+      >
         <summary className="cursor-pointer font-medium">{gt`Check details`}</summary>
         <div className="space-y-2 pt-2">
           {renderEvidence(approved)}
@@ -1239,7 +1243,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             </div>
           )}
           {alerts}
-          {renderCheckDetails(false, !!previousFailure)}
+          {renderCheckDetails()}
           {otherPreviews}
           {!waiting && visibleDecisions.length > 0 && (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
@@ -1334,7 +1338,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                 )}
               </section>
             ) : (
-              renderCheckDetails(approved, open || (!approved && updating && !!previousFailure))
+              renderCheckDetails(approved, open)
             )
           }
           confirmations={
