@@ -279,6 +279,23 @@ it("refuses to drop staged content that is nowhere else", async () => {
   assert.isFalse(NodeFS.existsSync(root + "/.gitignore"));
 });
 
+it("does not wait on a pipe or read outside the folder to compare staged content", async () => {
+  git("init", "-q");
+  const large = "x".repeat(11 * 1024 * 1024);
+  write({ "pipe.txt": "x", "src/a.txt": "x", "same.bin": large, "size.bin": large });
+  git("add", "--all");
+  NodeFS.rmSync(root + "/pipe.txt");
+  NodeChildProcess.execFileSync("mkfifo", [root + "/pipe.txt"]);
+  NodeFS.renameSync(root + "/src", home + "/src");
+  NodeFS.symlinkSync(home + "/src", root + "/src");
+  write({ "size.bin": large + "x" });
+  assert.deepStrictEqual(await listFirstVersion(root), {
+    status: "refused",
+    reason: "staged",
+    folders: ["pipe.txt", "size.bin", "src/a.txt"],
+  } as never);
+});
+
 it("leaves a repository as it was when the commit cannot be made", async () => {
   git("init", "-q", "-b", "trunk");
   write({ "index.html": "x", ".env": "A=1", ".git/info/exclude": "mine\n" });

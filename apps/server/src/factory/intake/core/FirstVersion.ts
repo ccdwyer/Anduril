@@ -252,6 +252,19 @@ const listPaths = async ({ root, gitDir }: Place, args: ReadonlyArray<string>) =
   };
 };
 
+/** Never waits: opening a named pipe put in a file's place would otherwise hang for good. */
+const openFile = async (file: string) => {
+  // Windows has neither flag; a missing one counts as 0.
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
+  const handle = await NodeFSP.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  const stat = await handle.stat();
+  if (stat.isFile()) return { handle, stat };
+  await handle.close();
+  throw new Error("This is not an ordinary file.");
+};
+const within = (root: string, path: string) =>
+  path === root || path.startsWith(root + NodePath.sep);
+
 const stagedFiles = (root: string) => git(root, ["ls-files", "--stage", "-z"]);
 /** Staged content that a new index would drop for good, because the folder does not hold it. */
 const stagedOnly = async (root: string, staged: string) => {
@@ -259,26 +272,34 @@ const stagedOnly = async (root: string, staged: string) => {
   for (const entry of staged.split("\0").filter(Boolean)) {
     const path = entry.slice(entry.indexOf("\t") + 1);
     const id = entry.split(" ")[1]!;
-    if (!(await holds(NodePath.join(root, path), id).catch(() => false))) lost.push(path);
+    if (!(await holds(root, path, id).catch(() => false))) lost.push(path);
   }
   return lost;
 };
-const holds = async (file: string, id: string) => {
+const holds = async (root: string, path: string, id: string) => {
   const blob = (size: number) =>
     NodeCrypto.createHash(id.length === 64 ? "sha256" : "sha1").update(`blob ${size}\0`);
   if (id === blob(0).digest("hex")) return true;
-  const stat = await NodeFSP.lstat(file);
-  if (stat.size > limits.file) {
-    const hash = blob(stat.size);
-    for await (const part of NodeFS.createReadStream(file)) hash.update(part);
-    return hash.digest("hex") === id;
-  }
-  const content = stat.isSymbolicLink()
-    ? Buffer.from(await NodeFSP.readlink(file))
-    : await NodeFSP.readFile(file);
+  const file = NodePath.join(root, path);
+  if (!within(root, await NodeFSP.realpath(NodePath.dirname(file)))) return false;
   // Git may have changed the line endings when it staged the file.
-  const lines = Buffer.from(content.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
-  return [content, lines].some((c) => blob(c.length).update(c).digest("hex") === id);
+  const matches = (content: Buffer) =>
+    [content, Buffer.from(content.toString("latin1").replaceAll("\r\n", "\n"), "latin1")].some(
+      (c) => blob(c.length).update(c).digest("hex") === id,
+    );
+  if ((await NodeFSP.lstat(file)).isSymbolicLink())
+    return matches(Buffer.from(await NodeFSP.readlink(file)));
+  const { handle, stat } = await openFile(file);
+  try {
+    if (stat.size <= limits.file) return matches(await handle.readFile());
+    // Read a large file only when it can be the same one.
+    if (Number(await git(root, ["cat-file", "-s", id])) !== stat.size) return false;
+    const hash = blob(stat.size);
+    for await (const part of handle.createReadStream({ autoClose: false })) hash.update(part);
+    return hash.digest("hex") === id;
+  } finally {
+    await handle.close();
+  }
 };
 
 interface Listing {
@@ -311,7 +332,7 @@ const readFolder = async (
   if (listed.cut || paths.length > limits.files)
     return refused("too_many", largest(paths.map((path) => [path, 1])));
 
-  const inside = (path: string) => path === root || path.startsWith(root + NodePath.sep);
+  const inside = (path: string) => within(root, path);
   const entries: Array<{ path: string; file: string; stat: NodeFS.Stats }> = [];
   const nested: string[] = [];
   for (const path of paths.toSorted()) {
@@ -323,12 +344,12 @@ const readFolder = async (
     else if (path.includes("\uFFFD")) leftOut.add(path);
   }
   if (nested.length) return refused("contains_repository", nested.slice(0, 3));
-  const staged = place.gitDir ? await stagedFiles(root) : "";
-  const lost = await stagedOnly(root, staged);
-  if (lost.length) return refused("staged", lost.slice(0, 3));
   const counted = entries.filter((e) => e.stat.isFile() && e.stat.size <= limits.file);
   if (counted.reduce((sum, e) => sum + e.stat.size, 0) > limits.total)
     return refused("too_big", largest(counted.map((e) => [e.path, e.stat.size])));
+  const staged = place.gitDir ? await stagedFiles(root) : "";
+  const lost = await stagedOnly(root, staged);
+  if (lost.length) return refused("staged", lost.slice(0, 3));
 
   const hash = NodeCrypto.createHash("sha256");
   const note = (...parts: ReadonlyArray<unknown>) => hash.update(JSON.stringify(parts) + "\n");
@@ -358,12 +379,8 @@ const readFolder = async (
       if (to) await NodeFSP.symlink(link, to);
       continue;
     }
-    const handle = await NodeFSP.open(
-      file,
-      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-    );
+    const { handle, stat: now } = await openFile(file);
     try {
-      const now = await handle.stat();
       if (now.size > limits.file) {
         note(path, "too_large", now.size, now.mtimeMs);
         files.push({ path, bytes: now.size, hold: "too_large" });
