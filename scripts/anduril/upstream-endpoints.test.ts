@@ -12,6 +12,8 @@ describe("isScannedPath", () => {
       "apps/mobile-nitro/ios/ReactNitro/ReactNitro.entitlements",
       "apps/mobile-nitro/android/app/src/main/AndroidManifest.xml",
       "packages/shared/src/connectAuth.ts",
+      "scripts/build-desktop-artifact.ts",
+      "apps/desktop/gnome-extension/metadata.json",
     ]) {
       expect(isScannedPath(file), file).toBe(true);
     }
