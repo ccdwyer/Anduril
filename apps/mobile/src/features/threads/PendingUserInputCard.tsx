@@ -379,13 +379,16 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         })}
       </ScrollView>
       {props.error !== null ? (
-        <Notice
-          message={props.error}
-          icon="exclamationmark.circle"
-          iconTone="danger"
-          onDismiss={props.onDismissError}
-          dismissLabel={gt`Dismiss error`}
-        />
+        // Shrinks with the question, so large text never pushes the buttons out of the card.
+        <ScrollView bounces={false} className="min-h-0" style={{ flexGrow: 0, flexShrink: 1 }}>
+          <Notice
+            message={props.error}
+            icon="exclamationmark.circle"
+            iconTone="danger"
+            onDismiss={props.onDismissError}
+            dismissLabel={gt`Dismiss error`}
+          />
+        </ScrollView>
       ) : null}
       <View className="flex-row items-center gap-3">
         <ControlPill
