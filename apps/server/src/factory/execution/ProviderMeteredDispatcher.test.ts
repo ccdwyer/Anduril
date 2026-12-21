@@ -94,6 +94,7 @@ import { makeLiveAgentTurnTransportLayer } from "./ExecutionRuntime.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "./LocalCoordinatorWorker.ts";
 import { executionDefaults } from "./MemberProviders.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
+import { BUILDER_QUESTION_LOST } from "./FactoryThreadGuards.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 import * as WorktreeSessionCoordinator from "./WorktreeSessionCoordinator.ts";
 
@@ -4990,7 +4991,7 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
   const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   let turn = 0;
-  let mode: "interrupted" | "restart" | "limit" | "bad output" = "interrupted";
+  let mode: "interrupted" | "restart" | "limit" | "lost question" | "bad output" = "interrupted";
   const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
     dispatchTurn: () =>
       Effect.sync(() => {
@@ -5007,7 +5008,9 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
                   errorMessage:
                     "the server restarted during this turn, and its continuation was stopped",
                 }
-              : {}),
+              : mode === "lost question"
+                ? { errorMessage: BUILDER_QUESTION_LOST }
+                : {}),
           usage: { inputTokens: 5, outputTokens: 1, cachedInputTokens: 0 },
         };
       }),
@@ -5060,6 +5063,12 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
       "Factory restarted too often and stopped trying to continue. Estimated cost kept for this step: $0.",
     );
     assert.include(limit.message, "Starting again costs another turn.");
+    mode = "lost question";
+    const lost = yield* Effect.flip(dispatcher.dispatchStep(step("lost")));
+    assert.strictEqual(
+      lost.message,
+      "The server went down while the builder waited for an answer, so this build stopped. Start it again to get a new question. Its recorded usage is kept.",
+    );
     mode = "bad output";
     const malformed = yield* Effect.flip(
       dispatcher.dispatchStep(step("four", { outputSchema: OutputSchema })),

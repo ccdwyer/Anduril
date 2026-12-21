@@ -1,11 +1,11 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { type DesktopUpdateState, EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
-import type { UpdateEverythingRow } from "./updateEverything.logic";
+import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    restarts: [] as ReadonlyArray<RestartingMachine>,
+    threads: [] as ReadonlyArray<object>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -39,6 +41,17 @@ vi.mock("../../env", async (importOriginal) => ({
     return mocks.isElectron;
   },
 }));
+vi.mock(import("~/state/threads"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      environmentThreadsAtom: (() => Atom.make(() => mocks.threads)) as never,
+    },
+  };
+});
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
@@ -51,7 +64,7 @@ vi.mock("./useUpdateEverything", async () => {
         providerCount: 0,
         rows: mocks.rows,
         machines: [],
-        restarts: [],
+        restarts: mocks.restarts,
       };
     },
   };
@@ -134,6 +147,33 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it.each([
+    [[null], "1 running thread will be interrupted and can resume after the restart."],
+    [
+      [null, { kind: "user_input", blocking: false }, { kind: "user_input", blocking: true }],
+      "2 running threads will be interrupted and can resume after the restart. 1 thread is waiting for your answer or approval and won't resume by itself after the restart. Answer it first.",
+    ],
+    [
+      [{ kind: "user_input" }, { kind: "command" }],
+      "2 threads are waiting for your answer or approval and won't resume by themselves after the restart. Answer them first.",
+    ],
+  ])("says which threads a restart cannot resume (%j)", async (requests, text) => {
+    const environmentId = EnvironmentId.make(`env-${requests.length}`);
+    setup(null, {
+      hasUpdates: true,
+      rows: [{ environmentId, label: "This Mac", app: "server", skipped: null, providers: [] }],
+    });
+    mocks.restarts = [{ environmentId, continuesThreads: true }];
+    mocks.threads = requests.map((pendingRuntimeRequest) => ({
+      status: "running",
+      pendingRuntimeRequest,
+    }));
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    await expect.element(page.getByText(text, { exact: true })).toBeVisible();
   });
 
   it("still surfaces the update button for remote or provider updates when desktop updates are disabled", async () => {

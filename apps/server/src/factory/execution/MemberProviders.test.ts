@@ -5,6 +5,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RUN_STOPPED_BY_USER_REASON,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -47,6 +48,7 @@ import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as Ledger from "./ExecutionLedgerStore.ts";
 import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
 import { makeLiveAgentTurnTransportLayer } from "./ExecutionRuntime.ts";
+import { BUILDER_QUESTION_LOST } from "./FactoryThreadGuards.ts";
 import {
   allowsMemberProviderReservation,
   builderModelChoices,
@@ -1248,6 +1250,30 @@ describe("member provider routing", () => {
       message: "the builder asked a question that was not answered",
     },
     {
+      name: "question lost with the server",
+      status: "cancelled",
+      continued: false,
+      failure: undefined,
+      message:
+        "The server went down while the builder waited for an answer, so this build stopped. Start it again to get a new question.",
+    },
+    {
+      name: "question that ran out of time before the server went down",
+      status: "cancelled",
+      continued: false,
+      failure: undefined,
+      stop: "Factory dispatch dispatch interrupted before completion.",
+      message: "the builder asked a question that was not answered",
+    },
+    {
+      name: "question open when a person stopped it",
+      status: "cancelled",
+      continued: false,
+      failure: undefined,
+      stop: RUN_STOPPED_BY_USER_REASON,
+      message: null,
+    },
+    {
       name: "question answered",
       status: "interrupted",
       continued: false,
@@ -1278,7 +1304,8 @@ describe("member provider routing", () => {
     },
   ] as const)(
     "records in plain words why a started turn ended ($name)",
-    ({ name, status, continued, failure, message }) => {
+    ({ name, status, continued, failure, message, ...row }) => {
+      const stop = "stop" in row ? row.stop : undefined;
       const metering = Layer.mergeAll(
         Ledger.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
@@ -1319,10 +1346,21 @@ describe("member provider routing", () => {
                     turnTokenUsage: { usageStatus: "complete", inputTokens: 100, outputTokens: 0 },
                   },
                 ],
-                turnItems:
-                  failure === undefined
-                    ? []
-                    : [{ type: "error", runId: last.id, threadId: "thread", failure }],
+                turnItems: [
+                  ...(failure
+                    ? [{ type: "error", runId: last.id, threadId: "thread", failure }]
+                    : []),
+                  ...(stop
+                    ? [
+                        {
+                          type: "run_interrupt_request",
+                          runId: last.id,
+                          message: stop,
+                          startedAt: null,
+                        },
+                      ]
+                    : []),
+                ],
               } as never),
           }),
         ),
@@ -1341,12 +1379,19 @@ describe("member provider routing", () => {
         const sql = yield* SqlClient.SqlClient;
         if (name.startsWith("question")) {
           yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns(provider_turn_id,thread_id,run_attempt_id)`;
-          yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,provider_turn_id,kind,status)`;
+          yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,provider_turn_id,kind,status,payload_json)`;
           yield* sql`CREATE TABLE factory_steering_answers(thread_id,runtime_request_id)`;
           yield* sql`INSERT INTO orchestration_v2_projection_provider_turns VALUES
             ('native','thread','attempt'),('earlier','thread','attempt-0')`;
           yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
-            ('q','thread','native','user_input','cancelled'),('q0','thread','earlier','user_input','expired')`;
+            ('q','thread','native','user_input','cancelled',${JSON.stringify({
+              responseCapability: {
+                type: "not_resumable",
+                reason: name.includes("server")
+                  ? BUILDER_QUESTION_LOST
+                  : "The run was interrupted.",
+              },
+            })}),('q0','thread','earlier','user_input','expired',NULL)`;
           if (name === "question answered")
             yield* sql`INSERT INTO factory_steering_answers VALUES ('thread','q')`;
         }

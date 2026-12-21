@@ -9296,10 +9296,27 @@
     ["serverLabel"],
     "? It will close and relaunch on that machine."
   ],
+  "999ce76e2fd25398": ["Update ", ["serverLabel"], "?"],
   "ac329b6947fa24ff": ["Update the server on ", ["serverLabel"], " manually to ", ["version"], "."],
   "791034d8f578b489": "Copy update command",
   "bbcecf4812943489": "Update",
   "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is waiting for your answer or approval and won't resume by itself after the restart. Answer it first."
+        ],
+        "other": [
+          ["count"],
+          " threads are waiting for your answer or approval and won't resume by themselves after the restart. Answer them first."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Switch tracks in About → Update track",
   "048a22fa4de22f96": "Update the desktop app on that machine to update this server.",
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],

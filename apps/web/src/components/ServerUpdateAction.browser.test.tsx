@@ -18,6 +18,7 @@ const testState = vi.hoisted(() => ({
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
   serverVersions: new Map<string, string>(),
+  threads: [] as ReadonlyArray<object>,
 }));
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
@@ -50,6 +51,17 @@ vi.mock(import("~/state/entities"), async (original) => ({
       ]),
     )) as never,
 }));
+vi.mock(import("~/state/threads"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      environmentThreadsAtom: (() => Atom.make(() => testState.threads)) as never,
+    },
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => testState.updateServer) as never,
@@ -61,6 +73,7 @@ vi.mock(import("./ui/toast"), async (original) => {
 
 import { resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import {
   ServerUpdateAction,
   ServerUpdatesAction,
@@ -99,6 +112,7 @@ function setup(): Disposable {
   testState.toast.mockReset();
   testState.clipboard.mockReset();
   testState.serverVersions.clear();
+  testState.threads = [];
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
   resetConfirmDialogForTests();
@@ -205,6 +219,36 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
+
+  it("warns about a thread that waits for an answer before it updates", async () => {
+    using _state = setup();
+    testState.threads = [{ status: "running", pendingRuntimeRequest: { kind: "user_input" } }];
+    testState.updateServer.mockResolvedValue(success());
+    await using screen = await renderUpdate(
+      <>
+        <ServerUpdateAction
+          environmentId={"env-waiting" as EnvironmentId}
+          serverLabel="Test server"
+          selfUpdate="boot-service"
+          targetVersion="0.0.31"
+        />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await click(screen, "Update");
+    await expect
+      .element(
+        page.getByText(
+          "1 thread is waiting for your answer or approval and won't resume by itself after the restart. Answer it first.",
+        ),
+      )
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    expect(testState.updateServer).not.toHaveBeenCalled();
+    await click(screen, "Update");
+    await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+    await vi.waitFor(() => expect(testState.updateServer).toHaveBeenCalledOnce());
+  });
 });
 
 describe("ServerUpdatesAction", () => {

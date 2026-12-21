@@ -9521,6 +9521,7 @@
     ["serverLabel"],
     " ? Elle va se fermer et se relancer sur cette machine."
   ],
+  "999ce76e2fd25398": ["Mettre à jour ", ["serverLabel"], " ?"],
   "ac329b6947fa24ff": [
     "Mettez à jour manuellement le serveur sur ",
     ["serverLabel"],
@@ -9531,6 +9532,22 @@
   "791034d8f578b489": "Copier la commande de mise à jour",
   "bbcecf4812943489": "Mettre à jour",
   "0f653542ff9c0cae": [["action"], " pour ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " fil attend votre réponse ou votre approbation et ne reprendra pas de lui-même après le redémarrage. Répondez-y d’abord."
+        ],
+        "other": [
+          ["count"],
+          " fils attendent votre réponse ou votre approbation et ne reprendront pas d’eux-mêmes après le redémarrage. Répondez-y d’abord."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Changez de canal dans À propos → Canal de mise à jour",
   "048a22fa4de22f96": "Mettez à jour l’app desktop sur cette machine pour mettre à jour ce serveur.",
   "8df5e79b235d946a": ["Régénération… (", ["count"], ")"],

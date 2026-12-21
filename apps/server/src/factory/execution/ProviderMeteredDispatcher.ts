@@ -68,7 +68,11 @@ import { isolationAvailable, isolationProblem } from "../verification/CandidateI
 import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
 import { readSavedBuilderModel } from "./BuilderModel.ts";
 import { defaultModelUnsetMessage } from "./MemberProviders.ts";
-import { BUILDER_THREAD_DELETED, RESTART_LIMIT } from "./FactoryThreadGuards.ts";
+import {
+  BUILDER_QUESTION_LOST,
+  BUILDER_THREAD_DELETED,
+  RESTART_LIMIT,
+} from "./FactoryThreadGuards.ts";
 import {
   ExecutionLedgerStore,
   isExecutionStopped,
@@ -1298,17 +1302,19 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               ? `${RESTART_LIMIT}. Estimated cost kept for this step: ${record.costUsd == null ? "unknown" : "$" + record.costUsd}. Starting again costs another turn.`
               : record.errorMessage === BUILDER_THREAD_DELETED
                 ? `${BUILDER_THREAD_DELETED}. Try starting again.`
-                : neverRan(record)
-                  ? (record.errorMessage ?? "The turn never started. Nothing was charged.")
-                  : record.status === "interrupted"
-                    ? `The provider turn was stopped before it finished${record.errorMessage ? `: ${record.errorMessage.replace(/\.$/, "")}` : ""}. Its recorded usage is kept. Start again when you are ready.`
-                    : record.status === "timed_out"
-                      ? "The provider turn did not finish within the step's time limit. Its recorded usage is kept. Start again, or ask for a longer time limit if it keeps happening."
-                      : record.errorMessage?.startsWith(OWNER_SETTLED)
-                        ? `A project owner accepted the estimated cost of $${record.costUsd ?? 0} for this turn because its result could not be confirmed ("${record.errorMessage.slice(record.errorMessage.indexOf(": ") + 2)}"). Starting again can cost a second time.`
-                        : record.status === "failed"
-                          ? `The provider turn failed after it was sent: ${(record.errorMessage ?? "no reason given").replace(/\.$/, "")}. It may have been charged; its recorded usage is kept. If the error was temporary, such as a rate limit or outage, try starting again. Otherwise check the provider in Settings → Providers, then start again.`
-                          : `Dispatch ${record.dispatchId} is ${record.status}. Review the provider receipt before starting another attempt.`,
+                : record.errorMessage === BUILDER_QUESTION_LOST
+                  ? `${BUILDER_QUESTION_LOST} Its recorded usage is kept.`
+                  : neverRan(record)
+                    ? (record.errorMessage ?? "The turn never started. Nothing was charged.")
+                    : record.status === "interrupted"
+                      ? `The provider turn was stopped before it finished${record.errorMessage ? `: ${record.errorMessage.replace(/\.$/, "")}` : ""}. Its recorded usage is kept. Start again when you are ready.`
+                      : record.status === "timed_out"
+                        ? "The provider turn did not finish within the step's time limit. Its recorded usage is kept. Start again, or ask for a longer time limit if it keeps happening."
+                        : record.errorMessage?.startsWith(OWNER_SETTLED)
+                          ? `A project owner accepted the estimated cost of $${record.costUsd ?? 0} for this turn because its result could not be confirmed ("${record.errorMessage.slice(record.errorMessage.indexOf(": ") + 2)}"). Starting again can cost a second time.`
+                          : record.status === "failed"
+                            ? `The provider turn failed after it was sent: ${(record.errorMessage ?? "no reason given").replace(/\.$/, "")}. It may have been charged; its recorded usage is kept. If the error was temporary, such as a rate limit or outage, try starting again. Otherwise check the provider in Settings → Providers, then start again.`
+                            : `Dispatch ${record.dispatchId} is ${record.status}. Review the provider receipt before starting another attempt.`,
         }),
       );
     }

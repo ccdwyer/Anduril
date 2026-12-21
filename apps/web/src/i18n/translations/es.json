@@ -9515,6 +9515,7 @@
     ["serverLabel"],
     "? Se cerrará y se volverá a abrir en esa máquina."
   ],
+  "999ce76e2fd25398": ["¿Actualizar ", ["serverLabel"], "?"],
   "ac329b6947fa24ff": [
     "Actualiza manualmente el servidor de ",
     ["serverLabel"],
@@ -9525,6 +9526,22 @@
   "791034d8f578b489": "Copiar comando de actualización",
   "bbcecf4812943489": "Actualizar",
   "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
+  "7274bb7dcfecd5e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " hilo espera tu respuesta o aprobación y no se reanudará solo tras el reinicio. Respóndelo primero."
+        ],
+        "other": [
+          ["count"],
+          " hilos esperan tu respuesta o aprobación y no se reanudarán solos tras el reinicio. Respóndelos primero."
+        ]
+      }
+    ]
+  ],
   "f8725d62bc72896d": "Cambia de canal en Acerca de → Canal de actualizaciones",
   "048a22fa4de22f96": "Actualiza la app de escritorio en esa máquina para actualizar este servidor.",
   "8df5e79b235d946a": ["Regenerando… (", ["count"], ")"],
