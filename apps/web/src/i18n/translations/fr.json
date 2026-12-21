@@ -3696,7 +3696,7 @@
   "dbd1df6ba1f7b7fa": "Compilation en cours",
   "68502bac879512df": "Vérification du build",
   "e9c26e96842600df": "Relecture de la spécification",
-  "f1ae2de1e76193fe": "Workflow en cours",
+  "8d1b980fb4314aeb": "Travail en cours",
   "78ce700222a80783": "Vérification en file d’attente",
   "bd7e6dbacf4ad276": "Vérification du build",
   "2faec29ad09e6a3e": "Build vérifié",
@@ -3707,7 +3707,6 @@
   "60551befe279013d": "Restauration en cours",
   "3ce55987c48d072a": "Approuvé · pas encore ajouté à votre projet",
   "c3f1af1fc7c04c01": "Approuvé · pas encore fusionné sur GitHub",
-  "f5da396e26d1216b": "Workflow terminé",
   "6255f8bf0fadaffd": "Un opérateur global relance Factory pour tous les projets de ce serveur. Ce travail démarrera alors tout seul. Vous n’avez pas besoin de le soumettre à nouveau.",
   "7b2e56b4290e9c21": "Imputation au budget en attente",
   "8a8c422bd691ad31": "Impossible de reprendre après la revue",
@@ -3768,17 +3767,17 @@
     ["check"],
     " » démarre dès qu’un ordinateur capable de l’exécuter est libre."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "La vérification « ",
     ["check"],
     " » n’a pas pu s’exécuter sur ",
     ["computer"],
-    ", votre code n’a donc pas encore été vérifié."
+    ", elle n’a donc pas encore vérifié votre code."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "La vérification « ",
     ["check"],
-    " » n’a pas pu s’exécuter, votre code n’a donc pas encore été vérifié."
+    " » n’a pas pu s’exécuter, elle n’a donc pas encore vérifié votre code."
   ],
   "38b471b9d3539140": "C’était le dernier essai, le build se termine donc.",
   "431355f5fc2c85a0": "Un propriétaire du projet peut corriger cela et relancer la vérification.",
@@ -3819,7 +3818,6 @@
   "cd2e898735821557": "Impossible de charger les flux de travail publiés. Actualisez la page pour réessayer.",
   "4766f19033d97a41": "Actualisez le tableau. Si le statut reste indisponible, demandez à un opérateur du projet de vérifier cette demande sur le tableau.",
   "5bac37a60d216a04": "Le travail à distance reste suspendu jusqu’au redémarrage de ce serveur. Les résultats des tâches en cours peuvent être inconnus.",
-  "a8f758902a174e85": "En attente à l’étape d’approbation",
   "b482e172faf4bd88": "Aucune décision ne vous est attribuée. Demandez à un propriétaire du projet de vérifier qui peut examiner cette exécution.",
   "d0dc7f36e5b880d2": "Ouvrez « Vérifier la compilation » pour savoir pourquoi la vérification s’est arrêtée et comment continuer.",
   "94dc0748f4e9bfe2": "Vérification bloquée",
@@ -15152,10 +15150,8 @@
   "2b7df57e7ab8f7dd": "L’application mobile ne sera pas contrôlée.",
   "da6a35b5b8b69d2e": "Je comprends que Factory n’ouvrira pas le projet et ne le testera pas directement. Factory exécute les contrôles du projet. Une personne doit confirmer chaque résultat avant d’approuver.",
   "496183f264fe9734": "Impossible de confirmer votre choix. Actualisez la configuration du projet et réessayez.",
-  "8a1b4ff65170ebf0": "En attente d’envoi",
   "af5b5ebf88ac87e3": ["Reporté jusqu’à ", ["time"], ". Il démarrera alors de lui-même."],
   "4b01ea58ff8e0431": "Reporté jusqu’à ce que quelqu’un le reprenne.",
-  "669cf578ca294636": "Démarrage du workflow",
   "421034deb2b9c06e": "Échec du démarrage, nouvelle tentative en attente",
   "434454a0d31e8eab": "Échec du démarrage",
   "59edaa5e2bd5c4ec": "Vérifications de workflow distantes",
@@ -15329,7 +15325,7 @@
   "fe4e0f5ac42a1099": "Voir la décision en attente",
   "5b0a554718245884": "Vérifiez les limites du projet et de la demande avant de lancer une autre tentative.",
   "00ebadb1fb3a0d8d": "Cette étape s’est arrêtée. Inspectez l’activité et les preuves avant de réessayer depuis le chat.",
-  "9649292ea1e29877": "Cette vérification n’a pas pu s’exécuter, votre code n’a donc pas encore été vérifié. Le tableau et le chat montrent comment corriger cela.",
+  "068afdccc3bda298": "Cette vérification n’a pas pu s’exécuter, elle n’a donc pas encore vérifié votre code. Le tableau et le chat montrent comment corriger cela.",
   "6cd2333cf1811a0e": "Les entrées de branche affichent leur propre progression. La jonction confirme que toutes les branches sont terminées.",
   "226b9a39db13b99c": " · Coût inconnu",
   "3b6c6200b0393926": " (estimation)",
@@ -26029,6 +26025,7 @@
   "b134f0b607456aad": "Activité récente",
   "912406d43ab5e5f1": "Priorité élevée",
   "b18e3e588eda37c4": "Approuvée",
+  "76bb5f63b60dc7d5": "Terminé",
   "73817aabe8802800": "Saisissez une condition. Laisser ce champ vide restaure la dernière expression.",
   "b3081c5079ca60d9": "Utilisez au maximum 4 096 caractères par expression.",
   "f017b3cf2a9bc469": "Fermez la valeur entre guillemets avec un guillemet correspondant.",
@@ -26952,6 +26949,7 @@
   "c6bada71bd146587": "Un approbateur du projet doit livrer ce build.",
   "641abc6d6aaf8e16": "Modification annulée dans votre projet",
   "fb8c71d09b0d04b1": "Le builder a une question",
+  "26690e6582440adc": "En attente de démarrage",
   "ca40fc0b2ea325b8": "L’approbation est suspendue. Terminez la revue en attente avant de continuer.",
   "48206698327a38b9": "En attente de l’approbation de cette compilation par le propriétaire du projet.",
   "2a84586a41d145c7": "En attente de l’approbation de cette compilation par un approbateur du projet.",
@@ -27044,6 +27042,7 @@
   "374268e5cc4865ef": "Réussi pour cette version",
   "f7440da0a9251920": "Échec pour cette version",
   "09daca09cffcb128": "Approuvé. Ouvrez maintenant une pull request sur GitHub.",
+  "80ea8602711c7e36": "Le build a réussi ses propres vérifications. Une vérification ultérieure n’a pas encore été exécutée.",
   "b4907f95d108ebbb": "Factory demandera une fusion squash uniquement si la revue GitHub et les contrôles de CI ont réussi.",
   "dd89eeb1de6f4f36": "Cela créera ou réutilisera une pull request et demandera une fusion squash une fois la revue GitHub et la CI réussies.",
   "423bf0fb5c489b8d": "Confirmer",

@@ -3589,7 +3589,7 @@
   "dbd1df6ba1f7b7fa": "Building",
   "68502bac879512df": "Verifying build",
   "e9c26e96842600df": "Reviewing spec",
-  "f1ae2de1e76193fe": "Workflow running",
+  "8d1b980fb4314aeb": "Working on it",
   "78ce700222a80783": "Verification queued",
   "bd7e6dbacf4ad276": "Checking build",
   "2faec29ad09e6a3e": "Verified build",
@@ -3600,7 +3600,6 @@
   "60551befe279013d": "Rollback in progress",
   "3ce55987c48d072a": "Approved · not yet added to your project",
   "c3f1af1fc7c04c01": "Approved · not yet merged on GitHub",
-  "f5da396e26d1216b": "Workflow completed",
   "6255f8bf0fadaffd": "A global operator resumes Factory for every project on this server. This work then starts on its own. You do not need to submit again.",
   "7b2e56b4290e9c21": "Budget charge pending",
   "8a8c422bd691ad31": "Could not resume after review",
@@ -3661,17 +3660,17 @@
     ["check"],
     "” starts when a computer that can run it is free."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "The check “",
     ["check"],
     "” could not run on ",
     ["computer"],
-    ", so your code has not been checked yet."
+    ", so it has not checked your code yet."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "The check “",
     ["check"],
-    "” could not run, so your code has not been checked yet."
+    "” could not run, so it has not checked your code yet."
   ],
   "38b471b9d3539140": "That was the last try, so the build ends.",
   "431355f5fc2c85a0": "A project owner can fix this and run the check again.",
@@ -3708,7 +3707,6 @@
   "cd2e898735821557": "Could not load published workflows. Refresh to try again.",
   "4766f19033d97a41": "Refresh the board. If status stays unavailable, ask a project operator to check this request on the board.",
   "5bac37a60d216a04": "Remote work is stopped until this server restarts. The results of running jobs may be unknown.",
-  "a8f758902a174e85": "Waiting at gate",
   "b482e172faf4bd88": "No decision is listed for you. Ask a project owner to check who can review this run.",
   "d0dc7f36e5b880d2": "Open Review build to see why verification stopped and what to do next.",
   "94dc0748f4e9bfe2": "Verification blocked",
@@ -14814,10 +14812,8 @@
   "2b7df57e7ab8f7dd": "The phone app won’t be checked.",
   "da6a35b5b8b69d2e": "I understand that Factory won’t open or test the project itself. It runs the project’s own checks. A person must confirm each result before approving.",
   "496183f264fe9734": "Could not confirm your choice. Refresh project setup and try again.",
-  "8a1b4ff65170ebf0": "Awaiting dispatch",
   "af5b5ebf88ac87e3": ["Deferred until ", ["time"], ". It starts by itself then."],
   "4b01ea58ff8e0431": "Deferred until someone resumes it.",
-  "669cf578ca294636": "Starting workflow",
   "421034deb2b9c06e": "Start failed, retry pending",
   "434454a0d31e8eab": "Failed to start",
   "59edaa5e2bd5c4ec": "Remote workflow checks",
@@ -14990,7 +14986,7 @@
   "fe4e0f5ac42a1099": "View pending decision",
   "5b0a554718245884": "Check the project and request limits before starting another attempt.",
   "00ebadb1fb3a0d8d": "This step stopped. Inspect the activity and evidence before retrying from chat.",
-  "9649292ea1e29877": "This check could not run, so your code has not been checked yet. The Board and the chat show how to fix it.",
+  "068afdccc3bda298": "This check could not run, so it has not checked your code yet. The Board and the chat show how to fix it.",
   "6cd2333cf1811a0e": "Branch entries show their own progress. The join confirms that all branches finished.",
   "226b9a39db13b99c": " · Cost unknown",
   "3b6c6200b0393926": " (estimate)",
@@ -25541,6 +25537,7 @@
   "b134f0b607456aad": "Recent activity",
   "912406d43ab5e5f1": "High priority",
   "b18e3e588eda37c4": "Approved",
+  "76bb5f63b60dc7d5": "Finished",
   "73817aabe8802800": "Enter a condition. Leaving this field empty restores the last expression.",
   "b3081c5079ca60d9": "Use at most 4096 characters per expression.",
   "f017b3cf2a9bc469": "Close the quoted value with a matching quote.",
@@ -26454,6 +26451,7 @@
   "c6bada71bd146587": "A project approver must deliver this build.",
   "641abc6d6aaf8e16": "Undone in your project",
   "fb8c71d09b0d04b1": "The builder has a question",
+  "26690e6582440adc": "Waiting to start",
   "ca40fc0b2ea325b8": "Approval is on hold. Resolve the outstanding review before continuing.",
   "48206698327a38b9": "Waiting for the project owner to approve this build.",
   "2a84586a41d145c7": "Waiting for a project approver to approve this build.",
@@ -26546,6 +26544,7 @@
   "374268e5cc4865ef": "Passed on this build",
   "f7440da0a9251920": "Failed on this build",
   "09daca09cffcb128": "Approved. Open a pull request on GitHub next.",
+  "80ea8602711c7e36": "The build’s own checks passed. A later check has not run yet.",
   "b4907f95d108ebbb": "Factory will request a squash merge only if GitHub review and CI have passed.",
   "dd89eeb1de6f4f36": "This will create or reuse a pull request and request a squash merge after GitHub review and CI pass.",
   "423bf0fb5c489b8d": "Confirm",

@@ -4348,7 +4348,7 @@
   "dbd1df6ba1f7b7fa": "Budowanie",
   "68502bac879512df": "Weryfikacja kompilacji",
   "e9c26e96842600df": "Przegląd specyfikacji",
-  "f1ae2de1e76193fe": "Przepływ pracy w toku",
+  "8d1b980fb4314aeb": "Praca w toku",
   "78ce700222a80783": "Weryfikacja w kolejce",
   "bd7e6dbacf4ad276": "Sprawdzanie kompilacji",
   "2faec29ad09e6a3e": "Zweryfikowana kompilacja",
@@ -4359,7 +4359,6 @@
   "60551befe279013d": "Wycofywanie w toku",
   "3ce55987c48d072a": "Zatwierdzono · jeszcze nie dodano do projektu",
   "c3f1af1fc7c04c01": "Zatwierdzono · jeszcze nie scalono w GitHubie",
-  "f5da396e26d1216b": "Przepływ pracy ukończony",
   "6255f8bf0fadaffd": "Operator globalny wznawia Factory dla wszystkich projektów na tym serwerze. Ta praca rozpocznie się wtedy sama. Nie musisz przesyłać jej ponownie.",
   "7b2e56b4290e9c21": "Oczekujące obciążenie budżetu",
   "8a8c422bd691ad31": "Nie udało się wznowić pracy po przeglądzie",
@@ -4422,17 +4421,17 @@
     ["check"],
     "” rozpocznie się, gdy zwolni się komputer, który może je uruchomić."
   ],
-  "1e3fa0bc87a147ce": [
+  "adc1200bcf480f5e": [
     "Sprawdzenie „",
     ["check"],
     "” nie mogło uruchomić się na komputerze ",
     ["computer"],
-    ", więc Twój kod nie został jeszcze sprawdzony."
+    ", więc nie sprawdziło jeszcze Twojego kodu."
   ],
-  "0bda10d6102471c1": [
+  "2a40365dd130a301": [
     "Sprawdzenie „",
     ["check"],
-    "” nie mogło się uruchomić, więc Twój kod nie został jeszcze sprawdzony."
+    "” nie mogło się uruchomić, więc nie sprawdziło jeszcze Twojego kodu."
   ],
   "38b471b9d3539140": "To była ostatnia próba, więc kompilacja się kończy.",
   "431355f5fc2c85a0": "Właściciel projektu może to naprawić i uruchomić sprawdzenie ponownie.",
@@ -4473,7 +4472,6 @@
   "cd2e898735821557": "Nie udało się wczytać opublikowanych przepływów pracy. Odśwież widok, aby spróbować ponownie.",
   "4766f19033d97a41": "Odśwież tablicę. Jeśli status nadal jest niedostępny, poproś operatora projektu o sprawdzenie tego zgłoszenia na tablicy.",
   "5bac37a60d216a04": "Praca zdalna jest wstrzymana do ponownego uruchomienia tego serwera. Wyniki trwających zadań mogą być nieznane.",
-  "a8f758902a174e85": "Oczekuje na etapie zatwierdzania",
   "b482e172faf4bd88": "Nie ma decyzji do podjęcia przez Ciebie. Poproś właściciela projektu o sprawdzenie, kto może zweryfikować to uruchomienie.",
   "d0dc7f36e5b880d2": "Otwórz „Sprawdź kompilację”, aby dowiedzieć się, dlaczego weryfikacja została zatrzymana i co zrobić dalej.",
   "94dc0748f4e9bfe2": "Weryfikacja zablokowana",
@@ -16211,10 +16209,8 @@
   "2b7df57e7ab8f7dd": "Aplikacja mobilna nie zostanie sprawdzona.",
   "da6a35b5b8b69d2e": "Rozumiem, że Factory nie otworzy ani nie przetestuje samego projektu. Uruchomi kontrole zdefiniowane w projekcie. Przed zatwierdzeniem człowiek musi potwierdzić każdy wynik.",
   "496183f264fe9734": "Nie udało się potwierdzić wyboru. Odśwież ustawienia projektu i spróbuj ponownie.",
-  "8a1b4ff65170ebf0": "Oczekuje na przekazanie",
   "af5b5ebf88ac87e3": ["Odłożone do ", ["time"], ". Wtedy uruchomi się samo."],
   "4b01ea58ff8e0431": "Odłożone, dopóki ktoś tego nie wznowi.",
-  "669cf578ca294636": "Uruchamianie przepływu pracy",
   "421034deb2b9c06e": "Nie udało się uruchomić, oczekuje na ponowną próbę",
   "434454a0d31e8eab": "Nie udało się uruchomić",
   "59edaa5e2bd5c4ec": "Zdalne sprawdzenia przepływów pracy",
@@ -16389,7 +16385,7 @@
   "fe4e0f5ac42a1099": "Zobacz oczekującą decyzję",
   "5b0a554718245884": "Sprawdź limity projektu i zlecenia przed rozpoczęciem kolejnej próby.",
   "00ebadb1fb3a0d8d": "Ten krok się zatrzymał. Sprawdź aktywność i dowody przed ponowieniem z czatu.",
-  "9649292ea1e29877": "To sprawdzenie nie mogło się uruchomić, więc Twój kod nie został jeszcze sprawdzony. Tablica i czat pokazują, jak to naprawić.",
+  "068afdccc3bda298": "To sprawdzenie nie mogło się uruchomić, więc nie sprawdziło jeszcze Twojego kodu. Tablica i czat pokazują, jak to naprawić.",
   "6cd2333cf1811a0e": "Wpisy gałęzi pokazują własny postęp. Złączenie potwierdza, że wszystkie gałęzie się zakończyły.",
   "226b9a39db13b99c": " · Koszt nieznany",
   "3b6c6200b0393926": " (szacunek)",
@@ -27599,6 +27595,7 @@
   "b134f0b607456aad": "Ostatnia aktywność",
   "912406d43ab5e5f1": "Wysoki priorytet",
   "b18e3e588eda37c4": "Zatwierdzone",
+  "76bb5f63b60dc7d5": "Zakończono",
   "73817aabe8802800": "Wpisz warunek. Pozostawienie tego pola pustego przywraca ostatnie wyrażenie.",
   "b3081c5079ca60d9": "Użyj maksymalnie 4096 znaków na wyrażenie.",
   "f017b3cf2a9bc469": "Zamknij wartość w cudzysłowie pasującym cudzysłowem.",
@@ -28533,6 +28530,7 @@
   "c6bada71bd146587": "Tę kompilację musi dostarczyć osoba zatwierdzająca w projekcie.",
   "641abc6d6aaf8e16": "Cofnięto w projekcie",
   "fb8c71d09b0d04b1": "Builder ma pytanie",
+  "26690e6582440adc": "Czeka na rozpoczęcie",
   "ca40fc0b2ea325b8": "Zatwierdzanie jest wstrzymane. Aby kontynuować, zakończ oczekującą weryfikację.",
   "48206698327a38b9": "Oczekiwanie na zatwierdzenie tej kompilacji przez właściciela projektu.",
   "2a84586a41d145c7": "Oczekiwanie na zatwierdzenie tej kompilacji przez osobę zatwierdzającą w projekcie.",
@@ -28631,6 +28629,7 @@
   "374268e5cc4865ef": "Sukces w tej kompilacji",
   "f7440da0a9251920": "Niepowodzenie w tej kompilacji",
   "09daca09cffcb128": "Zatwierdzono. Teraz otwórz pull request w GitHubie.",
+  "80ea8602711c7e36": "Kompilacja przeszła własne sprawdzenia. Późniejsze sprawdzenie jeszcze się nie uruchomiło.",
   "b4907f95d108ebbb": "Factory poprosi o scalenie metodą squash tylko po zatwierdzeniu zmian w GitHubie i pomyślnym przejściu kontroli CI.",
   "dd89eeb1de6f4f36": "Spowoduje to utworzenie lub ponowne użycie pull requesta i prośbę o scalenie metodą squash po zatwierdzeniu w GitHubie i pomyślnym przejściu CI.",
   "423bf0fb5c489b8d": "Potwierdź",
