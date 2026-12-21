@@ -631,12 +631,17 @@ export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: T
 export const answerText = (gt: Translate) =>
   gt({ context: "verb, opens the builder's question to answer it" })`Answer`;
 
-/** What the wait costs: the build's own time limit keeps running while the question is open. */
+/**
+ * What the wait costs: the build's own time limit keeps running while the question is open.
+ * Null for people who may not answer; they get no Answer button either.
+ */
 export function answerDeadlineText(
   question: NonNullable<FactoryWorkItemOperation["question"]>,
+  canAnswer: boolean,
   gt: Translate,
   formatTime: (atMs: number) => string,
 ) {
+  if (!canAnswer) return null;
   if (question.answerByMs === undefined)
     return gt`The build waits for the answer and stops if it takes too long.`;
   return gt`Answer by ${{ time: formatTime(question.answerByMs) }} or this build stops.`;

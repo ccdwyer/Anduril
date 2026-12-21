@@ -63,10 +63,10 @@ export function AnswerDeadline({
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  if (!useCanAnswer(environmentId)) return null;
+  const canAnswer = useCanAnswer(environmentId);
   return (
     <>
-      {answerDeadlineText(question, gt, (atMs) =>
+      {answerDeadlineText(question, canAnswer, gt, (atMs) =>
         formatShortTimestamp(new Date(atMs).toISOString(), timestampFormat),
       )}
     </>

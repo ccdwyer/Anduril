@@ -2118,7 +2118,8 @@ function ThreadDetailBody(
                         policy={props.serverConfig?.managedPolicy}
                       />
                     ) : null}
-                    {composerError !== null ? (
+                    {composerError !== null &&
+                    (activeUserInputRequestId === null || userInputCollapsed) ? (
                       <Animated.View
                         className="shrink-0"
                         entering={FadeInDown.duration(180)}
@@ -2235,6 +2236,8 @@ function ThreadDetailBody(
                             onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
                             onSubmit={props.onSubmitUserInput}
                             onDismiss={props.onDismissUserInput}
+                            error={composerError}
+                            onDismissError={() => clearThreadComposerError(selectedThreadKey)}
                           />
                         ) : null}
                       </Animated.View>

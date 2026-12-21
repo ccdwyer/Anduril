@@ -30,12 +30,12 @@ export function AnswerQuestion({
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  if (!useEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
+  const canAnswer = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const deadline = answerDeadlineText(question, canAnswer, gt, formatTime);
+  if (deadline === null) return null;
   return (
     <>
-      <Text className="text-warning-foreground">
-        {answerDeadlineText(question, gt, formatTime)}
-      </Text>
+      <Text className="text-warning-foreground">{deadline}</Text>
       <Button
         label={answerText(gt)}
         tone="primary"

@@ -158,7 +158,7 @@ export function FactoryInboxScreen() {
         return (
           <View
             key={JSON.stringify([environmentId, item.workItemId])}
-            className="overflow-hidden rounded-2xl"
+            className="overflow-hidden rounded-2xl bg-grouped-card"
           >
             <ListActionRow
               label={title}
@@ -173,7 +173,7 @@ export function FactoryInboxScreen() {
               }
             />
             {operation?.question && !needsUpdate(needsYou) ? (
-              <View className="gap-3 bg-grouped-card px-4 pb-4">
+              <View className="gap-3 px-4 pb-4">
                 <AnswerQuestion environmentId={environmentId} question={operation.question} />
               </View>
             ) : null}
