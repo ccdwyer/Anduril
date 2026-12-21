@@ -1,5 +1,6 @@
 import { requestProgressText } from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
+import { formatRelativeElapsed } from "@t3tools/client-runtime/relative-time";
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { FactoryActivityView } from "@t3tools/shared/factoryActivity";
@@ -12,7 +13,6 @@ import { useLiveRegion } from "../../hooks/useLiveRegion";
 import {
   formatDateTimeTimestamp,
   formatElapsedDurationLabel,
-  formatRelativeElapsed,
   formatShortTimestamp,
 } from "../../timestampFormat";
 import { activityPanelView } from "./activityView";
