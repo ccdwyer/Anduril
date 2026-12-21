@@ -12,6 +12,8 @@ const decodeThreadIds = Schema.decodeUnknownEffect(
 export interface ThreadRequest {
   readonly requestId: string;
   readonly running: boolean;
+  /** The thread is a Factory step's own, or a subagent under one, not a person's chat. */
+  readonly factoryStep: boolean;
   readonly threadIds: ReadonlyArray<string>;
 }
 
@@ -26,6 +28,7 @@ export const makeRequestOf = Effect.gen(function* () {
     const [row] = yield* sql<{
       readonly request_id: string;
       readonly running: number;
+      readonly factory_step: number | null;
       readonly thread_ids: string;
     }>`
       WITH RECURSIVE up (thread_id, payload_json) AS (
@@ -39,6 +42,7 @@ export const makeRequestOf = Effect.gen(function* () {
       ),
       root AS (
         SELECT up.thread_id, role.request_key,
+          role.creation_path = 'server/root' AND role.thread_id <> role.request_key AS factory_step,
           CASE WHEN json_extract(payload_json, '$.lineage.workflowStep') = 1
             THEN json_extract(payload_json, '$.workflowRun.runId') END AS workflow_run_id
         FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id
@@ -72,6 +76,7 @@ export const makeRequestOf = Effect.gen(function* () {
           WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
             AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
         ) AS running,
+        root.factory_step,
         (SELECT json_group_array(thread_id) FROM request_threads) AS thread_ids
       FROM root
       -- A root the drain kept stock is no factory request.
@@ -85,6 +90,7 @@ export const makeRequestOf = Effect.gen(function* () {
     return {
       requestId: row.request_id,
       running: row.running === 1,
+      factoryStep: row.factory_step === 1,
       threadIds,
     } satisfies ThreadRequest;
   });

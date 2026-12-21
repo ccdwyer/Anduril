@@ -225,6 +225,83 @@ it.effect.each(["pm", "builder", "child"])(
     }).pipe(Effect.provide(layerWith())),
 );
 
+it.effect.each(["completed", "failed", "interrupted"])(
+  "refuses a person's message to a Factory step whose turn has ended (%s)",
+  (ended) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+      const said = (input: ReturnType<typeof command>) =>
+        gate
+          .guard(
+            input,
+            session,
+          )(Effect.succeed("sent"))
+          .pipe(
+            Effect.catchTags({
+              OrchestrationV2DispatchCommandError: (error) => Effect.succeed(error.message),
+            }),
+          );
+      yield* thread("pm");
+      yield* thread("step");
+      yield* thread("step-child", { root: "step" });
+      yield* thread("other");
+      yield* sql`INSERT INTO factory_thread_roles
+        (thread_id,role,request_key,root_thread_id,creation_path,written_by,written_at)
+        VALUES ('pm','builder','pm','pm','web/root','test',0),
+          ('step','builder','pm','step','server/root','test',0),
+          ('step-child','builder','pm','step','provider/subagent','test',0),
+          ('other','builder','other','other','web/root','test',0)`;
+      yield* run("step", ended);
+      const late = [
+        ...["web", "mobile"].flatMap((creationSource) =>
+          ["step", "step-child"].map((target) =>
+            command("message.dispatch", target, { createdBy: "user", creationSource }),
+          ),
+        ),
+        command("delegated_task.request", "", { parentThreadId: "step" }),
+        ...[
+          "queue.resume",
+          "queued-run.edit",
+          "queued-run.start",
+          "queued-message.promote-to-steer",
+          "prepared-run.retry",
+        ].map((type) => command(type, "step")),
+      ];
+      const refusesAll = Effect.forEach(late, (input) =>
+        Effect.map(said(input), (answer) =>
+          assert.strictEqual(answer, FactoryStockSendGate.FACTORY_STEP_ENDED, input.type),
+        ),
+      );
+      yield* refusesAll;
+      for (const chat of ["pm", "other"])
+        assert.strictEqual(yield* said(command("message.dispatch", chat)), "sent", chat);
+      for (const type of ["run.interrupt", "queued-run.cancel"])
+        assert.strictEqual(yield* said(command(type, "step")), "sent", type);
+
+      // Upstream accepted it while the step ran: the retry only reads its receipt.
+      const accepted = command("message.dispatch", "step");
+      yield* sql`INSERT INTO orchestration_v2_command_receipts (
+          command_id, thread_id, command_type, accepted_at, result_sequence, status
+        ) VALUES (${accepted.commandId}, 'step', 'message.dispatch', '2026-12-06', 1, 'accepted')`;
+      assert.strictEqual(yield* said(accepted), "sent");
+
+      // Reopening or unfreezing would not let the message through, so neither is suggested.
+      yield* sql`INSERT INTO factory_collab_shared (project, request, settled_through)
+        VALUES ('project', 'pm', 3)`;
+      yield* sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES ('freeze', 'open', 'owner', 'owner', '0', 'review')`;
+      yield* refusesAll;
+
+      yield* sql`DROP TABLE factory_thread_roles`;
+      assert.strictEqual(
+        yield* said(command("message.dispatch", "step")),
+        "Could not verify Factory controls. Try again.",
+      );
+    }).pipe(Effect.provide(layerWith())),
+);
+
 it.effect("keeps Stop, answers to the agent and queue cancels open", () =>
   Effect.gen(function* () {
     yield* runningRequest;

@@ -54,6 +54,10 @@ const STOCK_SEND_DEFERRED =
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
 
+/** Shown as is: only the Factory may start another turn on a step's thread, as one it prices. */
+export const FACTORY_STEP_ENDED =
+  "This chat belongs to a Factory step that has ended, so your message was not sent. Continue on the Factory Board or in the request's chat.";
+
 /** Shown to the client as is when the question closed before the answer arrived. */
 export const ANSWER_TOO_LATE =
   "This answer came too late, so it was not sent. The builder had already stopped or moved on. Open the Factory board to check the build or start it again.";
@@ -228,17 +232,19 @@ export const layer = Layer.effect(
         const reason =
           held !== null
             ? STOCK_SEND_STOPPED
-            : pause !== null
-              ? pause === "settled"
-                ? STOCK_SEND_SETTLED
-                : STOCK_SEND_DEFERRED
-              : request?.running
-                ? STOCK_SEND_REFUSED
-                : request !== null && (yield* readControlMode(sql)) === "freeze"
-                  ? FACTORY_FROZEN
-                  : request !== null
-                    ? yield* buildsRefusal(target)
-                    : null;
+            : request?.factoryStep && !request.running
+              ? FACTORY_STEP_ENDED
+              : pause !== null
+                ? pause === "settled"
+                  ? STOCK_SEND_SETTLED
+                  : STOCK_SEND_DEFERRED
+                : request?.running
+                  ? STOCK_SEND_REFUSED
+                  : request !== null && (yield* readControlMode(sql)) === "freeze"
+                    ? FACTORY_FROZEN
+                    : request !== null
+                      ? yield* buildsRefusal(target)
+                      : null;
         if (reason === null || LAUNCH_ON_REPLAY.has(command.type)) return reason;
         const replay = yield* sql`
           SELECT 1 FROM orchestration_v2_command_receipts
