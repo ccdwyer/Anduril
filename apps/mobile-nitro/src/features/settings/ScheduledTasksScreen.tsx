@@ -30,6 +30,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { scheduledTaskPause } from "@t3tools/client-runtime/state/thread-workflows";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   AuthOrchestrationOperateScope,
@@ -62,6 +63,7 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { resumeQueue } from "../../state/threadRun.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -224,7 +226,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
-      {tasks.map((task) => (
+      {tasks.map((task) => {
+        const pause = scheduledTaskPause(task, m);
+        return (
         <View
           key={task.id}
           layout={{
@@ -249,7 +253,11 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {task.blockedByPolicy}
               </Text>
             ) : null}
-            {task.lastRunError ? (
+            {pause ? (
+              <Text fontSize={14} color={theme.secondary}>
+                {pause.text}
+              </Text>
+            ) : task.lastRunError ? (
               <Text fontSize={14} color={theme.danger} numberOfLines={2}>
                 {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>
@@ -262,6 +270,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               ...(task.threadId === null || scheduledTaskThreadMode(task) === "new_thread"
                 ? []
                 : [{ id: "thread", title: m(msg("Open thread")) }]),
+              ...(pause
+                ? [{ id: "resume", title: m(msg("Resume queue")), disabled: !canOperate }]
+                : []),
               {
                 id: "toggle",
                 title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
@@ -283,11 +294,16 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 ]).then((choice) => {
                   if (choice === 1) void act(task, "delete");
                 });
-              } else if (id === "toggle" || id === "run") void act(task, id);
+              } else if (id === "resume" && pause)
+                void resumeQueue({ environmentId, threadId: pause.threadId }).then((outcome) =>
+                  alertFailure(m(msg("Could not resume queue")), outcome),
+                );
+              else if (id === "toggle" || id === "run") void act(task, id);
             }}
           />
         </View>
-      ))}
+        );
+      })}
       {canOperate ? (
         <ActionRow
           key="new"

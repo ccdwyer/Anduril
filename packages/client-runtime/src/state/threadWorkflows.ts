@@ -2,10 +2,11 @@ import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import { mSource, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
@@ -289,6 +290,40 @@ export function queuePause(
         ? null
         : resolve(msg("Updates from background work are waiting.")),
   };
+}
+
+/** What a scheduled task shows while Factory holds the message of its last run in a chat. */
+export function scheduledTaskPause(
+  task: Pick<ScheduledTask, "enabled" | "lastRunWaiting" | "schedule" | "threadId">,
+  resolve: M = mSource,
+) {
+  const waiting = task.lastRunWaiting;
+  if (waiting === undefined) return null;
+  const reason = Object.entries(QUEUE_HELD_TEXT).find(([known]) => known === waiting.reason)?.[1];
+  const sentences = [
+    resolve(reason ?? msg("Paused by Factory. Select Resume to send.")),
+    ...(waiting.otherQueued > 0
+      ? [
+          resolve(
+            msg`${plural(
+              { count: waiting.otherQueued },
+              {
+                one: part`This also sends ${{ count: waiting.otherQueued }} other waiting message.`,
+                other: part`This also sends ${{ count: waiting.otherQueued }} other waiting messages.`,
+              },
+            )}`,
+          ),
+        ]
+      : []),
+    // A run due in another chat is not behind this message, and the other schedules have no next time.
+    ...(task.enabled &&
+    task.threadId === waiting.threadId &&
+    task.schedule.type !== "once" &&
+    task.schedule.type !== "webhook"
+      ? [resolve(msg("Runs due while it waits are skipped."))]
+      : []),
+  ];
+  return { threadId: waiting.threadId, text: sentences.join(" ") };
 }
 
 /** A move inserts before the destination's successor. Null appends, undefined disables. */

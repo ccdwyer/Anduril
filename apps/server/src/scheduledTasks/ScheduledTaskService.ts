@@ -270,6 +270,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
+  readonly pending_outcome_thread_id: ThreadId | null;
   readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
@@ -649,6 +650,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        pending_outcome_thread_id,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -660,12 +662,40 @@ export const layer = Layer.effect(
       ORDER BY created_at DESC, task_id ASC
     `.pipe(NodeSqliteClient.readOnly);
 
+    /** How a run's message waits for Factory, or null when it does not. */
+    const waitingForFactory = Effect.fn("ScheduledTaskService.waitingForFactory")(function* (
+      threadId: ThreadId,
+      messageId: MessageId,
+    ) {
+      const records = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      const queued = records.runs.filter((run) => run.status === "queued");
+      const run = queued.find((candidate) => candidate.userMessageId === messageId);
+      return run?.queueHeld !== true || run.queueHeldReason === undefined
+        ? null
+        : { threadId, reason: run.queueHeldReason, otherQueued: queued.length - 1 };
+    });
+
     const listRows = Effect.fn("ScheduledTaskService.listRows")(function* () {
       const rows = yield* selectAllRows();
       const origin = yield* readWebhookOrigin;
       return yield* Effect.forEach(
         rows,
-        (row) => decodeRow(row, origin).pipe(Effect.map(withPolicy)),
+        Effect.fnUntraced(function* (row) {
+          const task = withPolicy(yield* decodeRow(row, origin));
+          const { pending_outcome_thread_id: threadId, pending_outcome_message_id: messageId } =
+            row;
+          // Any other error came after this run, such as a failed gate script in a new chat.
+          const waits =
+            row.last_run_queued === 1 &&
+            (row.last_run_error === null || row.last_run_error === HELD_OCCURRENCE_ERROR);
+          if (!waits || threadId === null || messageId === null) return task;
+          const lastRunWaiting = yield* waitingForFactory(threadId, messageId).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          return lastRunWaiting === null ? task : { ...task, lastRunWaiting };
+        }),
         { concurrency: 1 },
       );
     });
@@ -695,6 +725,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        pending_outcome_thread_id,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -1145,6 +1176,9 @@ export const layer = Layer.effect(
             AND last_run_queued != ${queued ? 1 : 0}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
+      let shown: Effect.Success<ReturnType<typeof waitingForFactory>> = null;
+      const showsElse = (waiting: typeof shown) =>
+        waiting?.reason !== shown?.reason || waiting?.otherQueued !== shown?.otherQueued;
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
@@ -1166,7 +1200,7 @@ export const layer = Layer.effect(
         if (current === undefined) return yield* finished;
         // A declined steer, or one the turn ended without reading, requeues the message as its
         // own run; Send now moves it into the running turn.
-        const movedToNewRun = Stream.merge(
+        const movedOrHeld = Stream.merge(
           threadManagement.streamStoredEventsFrom({
             threadId,
             afterSequence,
@@ -1178,12 +1212,15 @@ export const layer = Layer.effect(
             eventType: "run.updated",
           }),
         ).pipe(
-          Stream.filter(
-            ({ event }) =>
-              (event.type === "run.created" || event.type === "run.updated") &&
-              event.payload.userMessageId === messageId &&
-              event.payload.id !== runId,
-          ),
+          Stream.filterEffect(({ event }) => {
+            if (event.type !== "run.created" && event.type !== "run.updated")
+              return Effect.succeed(false);
+            const { userMessageId, id, queueHeldReason } = event.payload;
+            if (userMessageId === messageId && id !== runId) return Effect.succeed(true);
+            return queued && (shown !== null || queueHeldReason !== undefined)
+              ? waitingForFactory(threadId, messageId).pipe(Effect.map(showsElse))
+              : Effect.succeed(false);
+          }),
           Stream.runHead,
           Effect.as(null),
         );
@@ -1191,7 +1228,9 @@ export const layer = Layer.effect(
         // A run that already ended is recorded below in one write, so it never reads as
         // succeeded with Queued cleared in between.
         if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
-          const changed = yield* markQueued(queued);
+          const waiting = queued ? yield* waitingForFactory(threadId, messageId) : null;
+          const changed = (yield* markQueued(queued)) || showsElse(waiting);
+          shown = waiting;
           if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
         }
         const run = yield* Effect.raceFirst(
@@ -1203,7 +1242,7 @@ export const layer = Layer.effect(
               untilStarted: queued,
             })
             .pipe(Effect.map(({ run }) => run)),
-          movedToNewRun,
+          movedOrHeld,
         );
         if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
           continue;
@@ -1247,7 +1286,7 @@ export const layer = Layer.effect(
               );
             // The delivery and checkpoint have settled. Allow the terminal reaction to commit
             // a follow-up without watching an orphaned pending item forever.
-            const settled = yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
+            const settled = yield* Effect.raceFirst(movedOrHeld, unreadSettled).pipe(
               Effect.timeoutOption("30 seconds"),
             );
             if (Option.isSome(settled) || (yield* readMessageRunId) !== runId) continue;

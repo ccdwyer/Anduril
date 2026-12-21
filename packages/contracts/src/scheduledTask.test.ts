@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskSchedule, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import {
+  ScheduledTask,
+  ScheduledTaskListResult,
+  ScheduledTaskSchedule,
+  ScheduledTaskUpsertSchedule,
+} from "./scheduledTask.ts";
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
@@ -32,6 +37,43 @@ it.each(["literal", "{{body.bad", "{{unknown.field}}"])(
     ).toThrow();
   },
 );
+
+it("keeps a task in the list whichever side is older than the other's waiting run", () => {
+  const task = {
+    id: "nightly",
+    title: "Nightly",
+    prompt: "Check",
+    enabled: true,
+    schedule: { type: "interval", everyMs: 60_000 },
+    projectId: "project",
+    threadId: "chat",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: "2026-09-17T00:00:00.000Z",
+    updatedAt: "2026-09-17T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "succeeded",
+    lastRunError: null,
+    runCount: 1,
+  };
+  const read = (lastRunWaiting: unknown) =>
+    Schema.decodeUnknownSync(ScheduledTaskListResult)({ tasks: [{ ...task, lastRunWaiting }] })
+      .tasks[0];
+  const waiting = { threadId: "chat", reason: "from a newer server", otherQueued: 1 };
+  expect(read(waiting)?.lastRunWaiting).toEqual(waiting);
+  expect(read("from a newer server")).toMatchObject({ id: "nightly" });
+
+  // A released app's task has no such field.
+  const { lastRunWaiting: _, ...released } = ScheduledTask.fields;
+  expect(
+    Schema.decodeUnknownSync(Schema.Struct(released))({ ...task, lastRunWaiting: waiting }).id,
+  ).toBe("nightly");
+});
 
 describe("WebhookFilterPath", () => {
   it.each(["body", "headers.x-event", "body.items[].name", "body.[].id"])(

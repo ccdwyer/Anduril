@@ -65,6 +65,7 @@ const state = vi.hoisted(() => ({
   pendingPhase: null as "connecting" | "connected" | null,
   tasksLoaded: true,
   remove: vi.fn(),
+  resume: vi.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -89,6 +90,7 @@ function setup() {
   state.pendingPhase = null;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
+  state.resume.mockReset().mockReturnValue(Effect.succeed({ sequence: 1 }));
   state.tasks = [task];
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
@@ -169,6 +171,10 @@ vi.mock(import("../../state/threads"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    threadEnvironment: {
+      ...actual.threadEnvironment,
+      resumeThreadQueue: { ...actual.threadEnvironment.resumeThreadQueue, run: state.resume },
+    },
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
   };
 });
@@ -253,6 +259,32 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("names the freeze a run waits for, and resumes the chat it waits in", async () => {
+    setup();
+    const waitsIn = ThreadId.make("chat-before-the-move");
+    state.tasks = [
+      {
+        ...task,
+        lastRunStatus: "failed",
+        lastRunError: "A previous occurrence is held in the thread queue.",
+        lastRunWaiting: { threadId: waitsIn, reason: "frozen", otherQueued: 0 },
+      },
+    ];
+    await using _screen = await render(<ScheduledTasksSettings />);
+    await expect.element(page.getByText("Waiting", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("Paused because Factory was frozen. Select Resume to send."))
+      .toBeVisible();
+    expect(page.getByText("Failed").query()).toBeNull();
+    expect(page.getByText(/previous occurrence/).query()).toBeNull();
+    await page.getByRole("button", { name: "Resume queue" }).click();
+    expect(state.resume).toHaveBeenCalledOnce();
+    expect(state.resume.mock.calls[0]?.[1]).toEqual({
+      environmentId,
+      input: { threadId: waitsIn },
+    });
+  });
+
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(

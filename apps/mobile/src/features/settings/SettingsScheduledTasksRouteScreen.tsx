@@ -73,6 +73,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { scheduledTaskPause } from "@t3tools/client-runtime/state/thread-workflows";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -1710,6 +1711,11 @@ function EnvironmentTasks({
     }
   };
 
+  const resumeQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+    label: "scheduled task resume queue",
+    reportFailure: false,
+  });
+
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     const result =
@@ -1757,7 +1763,9 @@ function EnvironmentTasks({
           ) : null}
         </>
       ) : (
-        visibleTasks?.map((task, index) => (
+        visibleTasks?.map((task, index) => {
+          const pause = scheduledTaskPause(task, m);
+          return (
           <View
             key={task.id}
             className={
@@ -1789,7 +1797,9 @@ function EnvironmentTasks({
                   {task.blockedByPolicy}
                 </Text>
               ) : null}
-              {task.lastRunError ? (
+              {pause ? (
+                <Text className="text-sm text-foreground-muted">{pause.text}</Text>
+              ) : task.lastRunError ? (
                 <Text className="text-sm text-danger-foreground" numberOfLines={2}>
                   <T>
                     Last run failed: <Var>{task.lastRunError}</Var>
@@ -1802,6 +1812,9 @@ function EnvironmentTasks({
                 { id: "edit", title: gt`Edit` },
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
+                  : []),
+                ...(pause
+                  ? [{ id: "resume", title: gt`Resume queue`, attributes: { disabled: !canOperate } }]
                   : []),
                 {
                   id: "toggle",
@@ -1838,6 +1851,11 @@ function EnvironmentTasks({
                       onPress: () => void act(task, "delete"),
                     },
                   ]);
+                } else if (action === "resume" && pause) {
+                  void resumeQueue({
+                    environmentId,
+                    input: { threadId: pause.threadId },
+                  }).then((result) => failure(gt`Could not resume queue`, result));
                 } else if (action === "toggle" || action === "run") {
                   void act(task, action);
                 }
@@ -1857,7 +1875,8 @@ function EnvironmentTasks({
               </Pressable>
             </Menu>
           </View>
-        ))
+          );
+        })
       )}
     </SettingsSection>
   );
