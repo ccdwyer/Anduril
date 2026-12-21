@@ -264,9 +264,12 @@ async function interpreterOf(file) {
 }
 // How sh, bash, dash, zsh and env name the program behind exit code 126 or 127. Tools print
 // similar lines about files, so only a shell's own last line counts. On Linux, env names itself by
-// the path it was started with.
+// the path it was started with, and the env of newer Ubuntu versions adds a hint after its error.
 export function missingProgram(stderr) {
-  const line = stderr.toString("utf8").trimEnd().split("\n").at(-1);
+  const lines = stderr.toString("utf8").trimEnd().split("\n");
+  if (/^(?:\/[^\s:]+\/)?env: use -\[v\]S to pass options in shebang lines$/.test(lines.at(-1)))
+    lines.pop();
+  const line = lines.at(-1) ?? "";
   if (line.length > 300) return;
   return programName(
     (

@@ -2058,7 +2058,15 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     const { config, calls } = await coordinator(t, f, renewed);
     expect(await once(config, signal())).toBe(true);
     expect(calls.map((c) => c.operation)).toEqual(["pull", "renew", "abandon"]);
-    expect(calls.at(-1).body).toEqual({ jobId: "job", leaseToken: "lease", ...report });
+    // Every system words this in its own way, so a failure shows what this one said.
+    const said =
+      report.program &&
+      NodeChildProcess.spawnSync(f.executable, { cwd: f.repository, encoding: "utf8" }).stderr;
+    expect(calls.at(-1).body, said || undefined).toEqual({
+      jobId: "job",
+      leaseToken: "lease",
+      ...report,
+    });
   });
   it.each([
     [
@@ -2074,6 +2082,24 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     ["GNU env, not executable", "/usr/bin/env: ‘./tool’: Permission denied", "tool"],
     ["macOS env, not found", "env: no-such-tool: No such file or directory", "no-such-tool"],
     ["macOS env, not executable", "env: ./tool: Permission denied", "tool"],
+    ...["env", "/usr/bin/env"].flatMap((env) =>
+      ["'no-such-tool'", "‘no-such-tool’"].map((name) => [
+        `Rust ${env}, ${name} and a hint`,
+        `${env}: ${name}: No such file or directory\n${env}: use -[v]S to pass options in shebang lines`,
+        "no-such-tool",
+      ]),
+    ),
+    [
+      "another tool before the hint of env",
+      "cat: settings.json: No such file or directory\nenv: use -[v]S to pass options in shebang lines",
+      undefined,
+    ],
+    [
+      "env before another hint",
+      "env: 'no-such-tool': No such file or directory\nenv: use another option",
+      undefined,
+    ],
+    ["the hint of env alone", "env: use -[v]S to pass options in shebang lines", undefined],
     ["bash, not found", "/work/check: line 2: no-such-tool: command not found", "no-such-tool"],
     ["bash, no such path", "/work/check: line 2: ./tool: No such file or directory", "tool"],
     ["bash, not executable", "/work/check: line 2: ./tool: Permission denied", "tool"],
