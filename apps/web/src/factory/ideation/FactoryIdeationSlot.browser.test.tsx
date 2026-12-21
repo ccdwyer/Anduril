@@ -50,6 +50,8 @@ const fixture = vi.hoisted(() => ({
   approve: vi.fn(),
   submitAccess: "role_required",
   phones: undefined as string[] | undefined,
+  roles: ["pm"],
+  projectSetup: undefined as Record<string, unknown> | undefined,
   mobileVerifiers: undefined as Record<"ios" | "android", string | null> | undefined,
   queue: vi.fn(),
   idleBuilder: undefined as string | undefined,
@@ -60,7 +62,11 @@ vi.mock(import("../../state/session"), async (original) => ({
   useEnvironmentScopeDenied: () => !fixture.writable && !fixture.scopeChecking,
 }));
 vi.mock("../fleet/fleetRpc", () => ({
-  factoryRolesEnvironment: { whoami: () => "identity", listProjectMembers: () => "access" },
+  factoryRolesEnvironment: {
+    whoami: () => "identity",
+    listProjectMembers: ({ input }: { input: { readinessFor?: string } }) =>
+      input.readinessFor ? "setup" : "access",
+  },
 }));
 vi.mock(import("../intake/ChatIntake"), async (original) => ({
   ...(await original()),
@@ -116,9 +122,10 @@ vi.mock("../../state/query", () => ({
         ...common,
         data: fixture.identityError
           ? null
-          : { principal: { actorId: fixture.actor, rolesByProject: { alpha: ["pm"] } } },
+          : { principal: { actorId: fixture.actor, rolesByProject: { alpha: fixture.roles } } },
         error: fixture.identityError ? "Offline" : null,
       };
+    if (key === "setup") return { ...common, error: null, data: fixture.projectSetup };
     if (key === "access")
       return {
         ...common,
@@ -366,6 +373,99 @@ it("places keyboard input in the brief and then the single wording question from
     fixture.start.mockClear();
     fixture.unanswered = false;
     fixture.failure = "";
+  }
+});
+
+const websiteSetup = (more: Record<string, unknown> = {}) => ({
+  readiness: { actorId: "alice", projectId: "alpha", webBuild: "configured" },
+  ...more,
+});
+
+it.each([
+  ["saved", "owner", websiteSetup({ projectProducts: { choice: "web", phones: [] } })],
+  ["guessed", "owner", websiteSetup()],
+  ["guessed", "pm", websiteSetup()],
+] as const)("asks for no platform on a %s website project (%s)", async (known, role, setup) => {
+  fixture.failure = "not_found";
+  fixture.roles = [role];
+  fixture.projectSetup = setup;
+  fixture.mobileVerifiers = { ios: "missing", android: "missing" };
+  fixture.start.mockReset().mockResolvedValue(AsyncResult.success({}));
+  try {
+    await using screen = await render(slot());
+    const radios = screen.getByRole("radio");
+    await screen.getByTestId("factory-ideation-brief").fill(fixture.brief);
+    expect(radios.query()).toBeNull();
+    expect(screen.container.textContent).not.toContain("Choose a platform");
+    const note = screen.getByText("This will be built as a website.");
+    const change = screen.getByText("Change", { exact: true });
+    if (known === "saved") {
+      expect(note.query()).toBeNull();
+      expect(change.query()).toBeNull();
+    } else await expect.element(note).toBeVisible();
+    await screen.getByTestId("factory-ideation-start-btn").click();
+    expect(fixture.start.mock.calls[0]?.[2]).toEqual({
+      projectId: "alpha",
+      requestId: "chat",
+      brief: fixture.brief,
+      platform: "web",
+    });
+    if (known === "guessed" && role === "owner")
+      expect(change.element().getAttribute("href")).toMatch(/section=board.*#factory-products$/);
+    if (role === "pm") {
+      // Only an owner can change the project type, so anyone else corrects this request here.
+      await screen.getByTestId("factory-ideation-brief").fill(fixture.brief);
+      await change.click();
+      expect(radios.elements()).toHaveLength(3);
+      await expect.element(screen.getByRole("radio", { name: "Web" })).toHaveFocus();
+      await expect.element(screen.getByTestId("factory-ideation-brief")).toHaveValue(fixture.brief);
+    }
+  } finally {
+    fixture.failure = "";
+    fixture.roles = ["pm"];
+    fixture.projectSetup = undefined;
+    fixture.mobileVerifiers = undefined;
+    fixture.start.mockReset();
+  }
+});
+
+it.each([
+  ["types", websiteSetup(), "missing"],
+  ["picks iOS", websiteSetup(), "missing"],
+  ["has a phone check", websiteSetup(), "worker"],
+  [
+    "has a phone project",
+    { readiness: { ...websiteSetup().readiness, webBuild: "missing", suggestedProducts: "phone" } },
+    "missing",
+  ],
+  [
+    "sees another member's setup",
+    { readiness: { ...websiteSetup().readiness, actorId: "bob" } },
+    "missing",
+  ],
+] as const)("keeps the platform choices when someone %s", async (what, setup, ios) => {
+  fixture.failure = "not_found";
+  fixture.mobileVerifiers = { ios, android: "missing" };
+  const early = what === "types" || what === "picks iOS";
+  // The answer about the project arrives after they started.
+  fixture.projectSetup = early ? undefined : setup;
+  try {
+    await using screen = await render(slot());
+    const radios = screen.getByRole("radio");
+    if (what === "types") await screen.getByTestId("factory-ideation-brief").fill("Show");
+    if (what === "picks iOS") await screen.getByRole("radio", { name: "iOS" }).click();
+    const before = radios.elements().length;
+    fixture.projectSetup = setup;
+    await screen.rerender(slot());
+    expect(before).toBeGreaterThan(1);
+    expect(radios.elements()).toHaveLength(before);
+    expect(screen.container.textContent).toContain("Choose a platform");
+    if (what === "picks iOS")
+      await expect.element(screen.getByRole("radio", { name: "iOS" })).toBeChecked();
+  } finally {
+    fixture.failure = "";
+    fixture.projectSetup = undefined;
+    fixture.mobileVerifiers = undefined;
   }
 });
 

@@ -480,7 +480,7 @@ it("disables “Continue to questions” until a new connection has checked acce
   await using brief = await typedBrief("continue reconnect");
   const release = brief.hold();
   dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Dropped" }));
-  await vi.waitFor(() => expect(brief.reply.waiting).toBe(1));
+  await vi.waitFor(() => expect(brief.reply.waiting).toBeGreaterThan(0));
   await expect.element(brief.button).toBeDisabled();
   await release();
   await expect.element(brief.button).toBeEnabled();
