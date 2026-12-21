@@ -65,7 +65,7 @@ For code delivery, retain the builder and the owner's release gate from Build an
 
 Owners and operators can configure Sentry and Bugsnag under **Connections**. Supply names of project-scoped server secrets. Save paused while checking the source, then enable automatic intake when matching events should start work. Incident intake uses the project intake workflow.
 
-For notifications, enable Factory on the server and set `T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON` to an array of server-managed destinations. Example with an inert address follows.
+For notifications, enable Factory on the server and set `ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON` to an array of server-managed destinations. Example with an inert address follows.
 
 ```json
 [
@@ -74,16 +74,25 @@ For notifications, enable Factory on the server and set `T3CODE_FACTORY_NOTIFICA
     "id": "team",
     "format": "generic",
     "url": "https://example.invalid/events",
+    "appUrl": "https://anduril.example.invalid",
     "quietHours": { "start": "22:00", "end": "07:00", "timeZone": "America/New_York" }
   }
 ]
 ```
 
-Use `slack` for an incoming Slack webhook on hooks.slack.com. Keep real URLs in server configuration. Select the destination alias and an approval, failure/budget, completion or step-entry trigger. Optionally filter by workflow and node. Check delivery receipts before acting on an uncertain send.
+Use `slack` for an incoming Slack webhook on hooks.slack.com. Keep real URLs in server configuration. Select the destination alias and a trigger: someone has to act, approval, failure/budget, completion or step entry. Optionally filter by workflow and node. Check delivery receipts before acting on an uncertain send.
+
+The optional `appUrl` is the address where that destination's readers open Anduril. It turns the path in a message into a link that opens the request. Give an HTTPS address only, without a path, a user name, a query or a fragment. With any other `appUrl`, messages are still sent, but without a link, and the page names the destination.
+
+**Someone has to act** sends the agent's questions and checks that couldn't run, for the whole project. Each one is sent once to each destination, with the request's title, what to do and until when. It never includes the question, its answers or the check's output. Titles can come from anyone who can open an issue in a connected service, so a webhook receiver should treat `alert.subject` as untrusted text. Existing rules don't send these; add a rule for them. Nothing is sent after someone answers or runs the check again, or once the time is up. If you change the rules or a destination comes back, what still waits is sent to the destinations that haven't had it.
+
+More kinds of alerts can follow, so a webhook receiver should ignore an `alert.kind` it doesn't know.
 
 A budget cap that is reached and a verification that ends blocked go to every active failure/budget rule with no workflow or node filter. A blocked verification names the candidate, the reason and a link to the run. If the same candidate blocks again for the same reason, Factory sends one more alert marked repeated, then only records it. Reruns stay manual. Without such a rule and a working destination, these alerts reach no one: the board says so, and `anduril doctor` lists the projects whose recent alerts were not delivered.
 
-The optional `quietHours` setting uses two distinct 24-hour times and an IANA time zone. Delivery pauses at the start time and resumes at the end time. Other destinations keep receiving alerts. Factory discards pending reminders for decisions that close overnight.
+The optional `quietHours` setting uses two distinct 24-hour times and an IANA time zone. Delivery pauses at the start time and resumes at the end time. Other destinations keep receiving alerts. Factory discards pending reminders for decisions that close overnight. A question waits up to 30 minutes, so its time can run out before quiet hours end.
+
+Nothing is sent while builds are frozen. Alerts that still apply are sent once builds resume.
 
 ## Verification boundaries
 
