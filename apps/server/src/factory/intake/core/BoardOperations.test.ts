@@ -45,6 +45,7 @@ import { readBoardOperations as snapshot } from "./BoardOperations.ts";
 import { readBoardOperations } from "./BoardOperations.testSupport.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as IntakeStore from "./IntakeStore.ts";
+import { ANSWER_LIMIT_MS } from "../../execution/TurnTimeLimit.ts";
 
 it.effect("counts only the current verified release card and removes its owner on correction", () =>
   Effect.gen(function* () {
@@ -1336,7 +1337,8 @@ it.effect("shows the builder's open question and when its turn runs out of time"
     yield* runFactorySteeringMigrations();
     yield* runOrgPolicyMigrations();
     yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
-    yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, payload_json TEXT)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
     yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
       idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
       last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
@@ -1359,20 +1361,27 @@ it.effect("shows the builder's open question and when its turn runs out of time"
       provider_family,model,status,project_id,request_id,thread_id,turn_id,created_at_ms,updated_at_ms)
       VALUES('d','corr','build','step','run:build','codex','m','dispatched','alpha','root','builder','turn',${startedAtMs},1)`;
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
-      ('q','builder','user_input','pending','2096-10-02T07:07:00.000Z','{"responseCapability":{"type":"live"}}'),
-      ('approval','builder','command','pending','2096-10-02T07:06:00.000Z','{}')`;
+      ('q','builder','user_input','pending','2096-10-02T07:07:00.000Z',NULL,'{"responseCapability":{"type":"live"}}'),
+      ('approval','builder','command','pending','2096-10-02T07:06:00.000Z',NULL,'{}')`;
     const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
     const question = readBoardOperations(sql, item.projectId, [item]).pipe(
       Effect.map(([op]) => op?.question),
     );
     const asked = { threadId: "builder", askedAtMs: Date.parse("2096-10-02T07:07:00.000Z") };
+    const answerByMs = asked.askedAtMs + ANSWER_LIMIT_MS;
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    // Older than this server process: a restart ended the working limit, not the answer limit.
+    yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1`;
+    assert.deepStrictEqual((yield* question) as unknown, { ...asked, answerByMs });
+    // A question the builder works past ends with the turn, so a continued turn promises no time.
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET payload_json=
+      '{"responseCapability":{"type":"message"},"nativeRequestRef":{"nativeId":"async:q"}}' WHERE kind='user_input'`;
+    assert.deepStrictEqual((yield* question) as unknown, asked);
+    yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=${startedAtMs}`;
     assert.deepStrictEqual((yield* question) as unknown, {
       ...asked,
       answerByMs: startedAtMs + 600_000,
     });
-    // Older than this server process: a restart moved the deadline, so none is promised.
-    yield* sql`UPDATE factory_dispatch_outbox SET created_at_ms=1`;
-    assert.deepStrictEqual((yield* question) as unknown, asked);
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
     assert.isUndefined(yield* question);
     yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='pending'`;

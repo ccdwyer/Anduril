@@ -105,7 +105,14 @@ import {
   DEFAULT_MAX_REPAIR_ROUNDS,
   repairLimitRefusal,
 } from "./RepairRounds.ts";
-import { DEFAULT_TURN_TIMEOUT_MS } from "./TurnTimeLimit.ts";
+import {
+  ANSWER_LIMIT_MS,
+  DEFAULT_TURN_TIMEOUT_MS,
+  NO_SPANS,
+  readTurnSpans,
+  turnClock,
+  waitedMs,
+} from "./TurnTimeLimit.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
   LOCAL_COORDINATOR_WORKER_ID,
@@ -567,6 +574,8 @@ export interface AgentTurnDispatchRequest {
     threadId: string,
     turnId: string,
   ) => Effect.Effect<void, AgentTurnTransportError>;
+  /** Whether an interrupted wait ended because the turn used up its working time. */
+  readonly timeLimitReached?: () => boolean;
   readonly dispatchId: string;
   readonly correlationId: string;
   readonly projectId: string;
@@ -589,7 +598,7 @@ export interface AgentTurnDispatchResult {
   readonly threadId: string;
   readonly turnId: string;
   readonly text: string;
-  readonly status: "completed" | "failed" | "interrupted";
+  readonly status: "completed" | "failed" | "interrupted" | "timed_out";
   readonly usage?: TurnTokenUsage | null;
   readonly errorMessage?: string | null;
 }
@@ -638,6 +647,15 @@ export interface AgentTransport {
       "dispatchId" | "correlationId" | "stepId" | "model" | "providerInstanceId"
     >,
   ) => Effect.Effect<AgentTurnDispatchResult | null, AgentTurnTransportError>;
+  /** Stop an accepted turn that no wait watches any more. The same key stops it only once. */
+  readonly stopAcceptedTurn?: (
+    record: Pick<DispatchOutboxRecord, "dispatchId"> & {
+      readonly projectId: string;
+      readonly threadId: string;
+      readonly turnId: string;
+    },
+    key: string,
+  ) => Effect.Effect<void>;
   readonly dispatchTurn: (
     request: AgentTurnDispatchRequest,
   ) => Effect.Effect<AgentTurnDispatchResult, AgentTurnTransportError>;
@@ -944,6 +962,42 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       ),
     );
 
+  // Unreadable questions count as none, so an error never gives a turn more time.
+  const readSpans = (dispatchId: string) =>
+    Option.isNone(ambientSql)
+      ? Effect.succeed(NO_SPANS)
+      : readTurnSpans(ambientSql.value, dispatchId).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("factory.execution.turn-questions-unreadable", {
+              dispatchId,
+              cause,
+            }).pipe(Effect.as(NO_SPANS)),
+          ),
+        );
+
+  /** Ends when a question went unanswered too long or, with true, when the working time is used up. */
+  const turnExpired = Effect.fn("ProviderMeteredDispatcher.turnExpired")(function* (
+    { dispatchId, createdAtMs: startMs }: DispatchOutboxRecord,
+    limitMs: number,
+  ) {
+    let sleptMs = 0;
+    let used = false;
+    let sleepMs = Math.min(limitMs, ANSWER_LIMIT_MS);
+    while (sleepMs > 0) {
+      yield* Effect.sleep(Duration.millis(sleepMs));
+      sleptMs += sleepMs;
+      const spans = yield* readSpans(dispatchId);
+      // The wall clock can be set back. Time slept still counts.
+      const nowMs = Math.max(yield* currentTimeMs(), startMs + sleptMs);
+      const { deadlineMs, remainingMs } = turnClock({ startMs, limitMs, spans }, nowMs);
+      used = remainingMs <= 0;
+      // An answer restarts the work unseen, so wake before the work left could run out.
+      sleepMs = Math.min(deadlineMs - nowMs, Math.max(1_000, remainingMs), ANSWER_LIMIT_MS);
+    }
+    return used;
+  });
+
   const settle = Effect.fn("ProviderMeteredDispatcher.settle")(function* (
     record: DispatchOutboxRecord,
     tariffs: ReadonlyArray<ProviderModelTariff>,
@@ -1010,7 +1064,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 tariffVersion: pricing.tariffVersion,
               },
         costUsd: pricing.costUsd,
-        durationMs: unclaimed ? 0 : Math.max(0, endedAtMs - record.createdAtMs),
+        durationMs: unclaimed
+          ? 0
+          : Math.max(
+              0,
+              endedAtMs -
+                record.createdAtMs -
+                waitedMs(yield* readSpans(record.dispatchId), record.createdAtMs, endedAtMs),
+            ),
         pricingSource: pricing.pricingSource,
         errorMessage: settlement.errorMessage ?? null,
         nowMs: settledAtMs,
@@ -1075,6 +1136,24 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   });
 
   const activeDispatches = new Set<string>();
+  // After a restart no timer watches the turn, but an unanswered question must still end it.
+  const stopUnanswered = Effect.fn("ProviderMeteredDispatcher.stopUnanswered")(function* (
+    record: DispatchOutboxRecord,
+  ) {
+    const { projectId, threadId, turnId, dispatchId, createdAtMs: startMs } = record;
+    if (!transport.stopAcceptedTurn || !projectId || !threadId || !turnId) return;
+    if (activeDispatches.has(dispatchId)) return;
+    const spans = yield* readSpans(dispatchId);
+    const nowMs = yield* currentTimeMs();
+    const { deadlineMs } = turnClock({ startMs, limitMs: Infinity, spans }, nowMs);
+    if (deadlineMs > nowMs) return;
+    // Passes and servers share one key. It changes every five minutes, because a refused key stays refused.
+    const round = Math.floor((nowMs - deadlineMs) / 300_000);
+    yield* transport.stopAcceptedTurn(
+      { dispatchId, projectId, threadId, turnId },
+      `${deadlineMs}:${round}`,
+    );
+  });
   const startedAtMs = yield* currentTimeMs();
   const recover = Effect.fn("ProviderMeteredDispatcher.recover")(function* (
     original: DispatchOutboxRecord,
@@ -1128,7 +1207,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           ),
         ),
       );
-    if (observed === null) return record;
+    if (observed === null) {
+      yield* stopUnanswered(record);
+      return record;
+    }
     if (observed.threadId !== record.threadId || observed.turnId !== record.turnId) {
       return yield* pendingOutcome(
         record.dispatchId,
@@ -1418,12 +1500,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             }),
           ),
         );
+      let timeLimitReached = false;
       const launch = Effect.suspend(() => {
         checkingLaunch = route.verifiesLaunch === true;
         return route.dispatchTurn({
           ...request,
           ...selected,
           onAccepted: markAccepted,
+          timeLimitReached: () => timeLimitReached,
           verifyLaunch: verifyLaunch(Effect.void),
           verifyContinuation: verifyLaunch,
         });
@@ -1431,7 +1515,15 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       const turnOutcome = yield* (
         input.nodeId === REVIEW_NODE_ID ? Effect.andThen(verifyLaunch(Effect.void), launch) : launch
       ).pipe(
-        Effect.timeoutOption(Duration.millis(input.timeoutMs)),
+        Effect.asSome,
+        Effect.raceFirst(
+          turnExpired(reserved, input.timeoutMs).pipe(
+            Effect.map((used) => {
+              timeLimitReached = used;
+              return Option.none();
+            }),
+          ),
+        ),
         Effect.catch((err) =>
           Effect.gen(function* () {
             if (
