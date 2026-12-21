@@ -13,7 +13,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { isHomeDraftOpen } from "../../homeDraft";
+import { isHomeOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -191,8 +191,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       onClick={(event) => {
         // Modified clicks open another tab or window.
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        // Home would replace itself with this same draft, leaving a duplicate Back stop.
-        if (isHomeDraftOpen(router)) event.preventDefault();
+        // Home would replace itself with this same page, leaving a duplicate Back stop.
+        if (isHomeOpen(router)) event.preventDefault();
       }}
       to="/"
     >
