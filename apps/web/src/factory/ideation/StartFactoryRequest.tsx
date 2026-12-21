@@ -6,6 +6,7 @@ import {
   CommandId,
   EnvironmentAuthorizationError,
   OrchestrationDispatchCommandError,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { Link, type RouterHistory, useNavigate, useRouter } from "@tanstack/react-router";
@@ -28,13 +29,14 @@ import { useCanSetUpComputer } from "../../components/onboarding/ComputerSetupHo
 import { Button } from "../../components/ui/button";
 import { newThreadId, randomUUID } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
-import { useServerConfigs } from "../../state/entities";
+import { readThreadShell, useServerConfigs } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ConnectAiAccount } from "../workspace/ConnectAiAccount";
+import { findUnsentRequest } from "./unsentInput";
 
 const RequestControl = createContext<{
   id: string | undefined;
@@ -248,6 +250,25 @@ export function StartFactoryRequest({
   }
   const start = async () => {
     if (busy) return;
+    const open = (threadId: ThreadId) =>
+      navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+        hash: "factory-plan-change",
+      });
+    const unsent =
+      !retry &&
+      findUnsentRequest(
+        environmentId,
+        projectId,
+        actorId,
+        (id) =>
+          readThreadShell(scopeThreadRef(environmentId, ThreadId.make(id)))?.archivedAt === null,
+      );
+    if (unsent) {
+      await open(ThreadId.make(unsent));
+      return;
+    }
     const source = button.current;
     // A lost response must retry the same empty chat without sending a provider turn.
     const command =
@@ -282,11 +303,7 @@ export function StartFactoryRequest({
         refusal = gt`The server refused the new chat: ${reason} If this keeps happening, tell the server administrator.`;
       }
       if (source && source === button.current && AsyncResult.isSuccess(result)) {
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(environmentId, command.input.threadId)),
-          hash: "factory-plan-change",
-        });
+        await open(command.input.threadId);
         opened = true;
       }
     } catch {
@@ -308,7 +325,7 @@ export function StartFactoryRequest({
           {attempt?.refusal ?? gt`Could not open the request. Try again to resume the same chat.`}
         </span>
       )}
-      <span className="hidden text-xs group-has-[[data-setup-required]]/workspace:inline">{gt`You can write it now. The build starts when setup is finished.`}</span>
+      <span className="hidden text-xs group-has-[[data-setup-required='']]/workspace:inline">{gt`You can write it now. The build starts when setup is finished.`}</span>
       <Button
         key={actorId}
         ref={button}

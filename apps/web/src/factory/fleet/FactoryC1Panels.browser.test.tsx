@@ -697,7 +697,8 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
   it.each([
     ["darwin", "macos"],
     ["linux", "linux"],
-    ["windows", "windows"],
+    // Windows can't run workers yet, so its server offers a command for another computer.
+    ["windows", "macos"],
   ])("uses the local %s coordinator for a one-click worker command", async (platform, os) => {
     using _snapshot = setupSnapshot(0);
     fixture.coordinatorUrl = "http://127.0.0.1:3773";

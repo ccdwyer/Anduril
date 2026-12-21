@@ -10,6 +10,8 @@ If someone already runs Anduril, open the invitation they sent you in your brows
 
 ### Before you start
 
+**Factory builds need macOS or Linux.** On Windows you can chat with agents, but Factory can’t build or run its checks there yet. A Windows PC can still open an invitation in its browser.
+
 Allow about **15 GB of free space** and **3 to 5 minutes on a fast connection** for the first build, after installing the tools. Open Terminal on macOS or Linux, or PowerShell on Windows. Run one command at a time and wait for it to finish.
 
 1. **Git** downloads the code. [Choose your operating system on Git’s install page](https://git-scm.com/install/) and follow the instructions. Open a new terminal and run `git --version`. Look for version 2.45 or newer.

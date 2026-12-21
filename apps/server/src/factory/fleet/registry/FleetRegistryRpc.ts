@@ -546,6 +546,11 @@ const make = Effect.gen(function* () {
     "FleetRegistryRpc.enrollWorker",
   )(function* (input, session) {
     yield* requireOperatorForScope(session, input.allowedProjectIds ?? null);
+    if (input.os === "windows")
+      return yield* new FactoryFleetError({
+        reason: "invalid_input",
+        message: "Windows PCs can't run Factory work yet. Use a Mac or Linux computer.",
+      });
     const enrolled = yield* registry
       .enroll({
         ...(input.oneTimeSetup ? { oneTimeSetup: true } : {}),

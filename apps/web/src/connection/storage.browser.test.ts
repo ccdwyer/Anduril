@@ -5,7 +5,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { readUnsentInput, saveUnsentInput, unsentKey } from "../factory/ideation/unsentInput";
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import { layerEnvironmentOwnedDataCleanup } from "./platform";
 import * as ConnectionStorage from "./storage";
 
 describe("IndexedDB query cache", () => {
@@ -42,5 +44,34 @@ describe("IndexedDB thread cache", () => {
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
+
+describe("browser data of a server that is signed out", () => {
+  it.effect("removes unsent Factory text of that server only", () =>
+    Effect.gen(function* () {
+      const keys = ["local", "other"].map((id) => unsentKey(id, "chat", "alice"));
+      for (const key of keys)
+        saveUnsentInput(key, {
+          projectId: "alpha",
+          input: { text: "Not sent yet", fromApproval: false },
+          editingVersion: undefined,
+          wording: undefined,
+          platform: undefined,
+          answers: undefined,
+          base: null,
+          previous: null,
+        });
+      window.dispatchEvent(new Event("pagehide"));
+      const stored = () => Object.keys(localStorage).filter((key) => key.includes('"alice"'));
+      expect(stored()).toHaveLength(2);
+      const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+      yield* cleanup.clear(EnvironmentId.make("local"));
+      expect(stored()).toHaveLength(1);
+      expect(keys.map((key) => readUnsentInput(key)?.input.text)).toEqual([
+        undefined,
+        "Not sent yet",
+      ]);
+    }).pipe(Effect.provide(layerEnvironmentOwnedDataCleanup)),
   );
 });

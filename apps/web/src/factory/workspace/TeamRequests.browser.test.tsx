@@ -191,6 +191,32 @@ it("keeps prior requests accessible while builds are off and blocks new billable
   expect(page.getByRole("link", { name: "Open chat" }).all()).toHaveLength(2);
 });
 
+it("says that Factory is frozen, draining or could not be checked instead of blaming the builds switch", async () => {
+  for (const [paused, reason] of [
+    ["freeze", /Factory is frozen/],
+    ["drain", /Factory is draining/],
+    ["unreadable", /could not check whether agents are allowed/],
+  ] as const) {
+    const send = vi
+      .fn<typeof teamRequest>()
+      .mockResolvedValueOnce({ catalog })
+      .mockResolvedValueOnce({ catalog, plan })
+      .mockResolvedValueOnce({ error: "disabled", paused })
+      .mockResolvedValue({ catalog: { ...catalog, buildsEnabled: false, paused } });
+    await using screen = await render(<TeamRequests {...owner} request={send} />);
+    await screen.getByRole("button", { name: "Team request" }).click();
+    await userEvent.fill(page.getByLabelText("What would you like to change?"), prompt);
+    await button("Suggest projects").click();
+    await button("Start agents").click();
+    await expect.element(page.getByRole("alert").getByText(reason)).toBeVisible();
+    expect(readPendingStart(owner)).toBeUndefined();
+    await button("Refresh").click();
+    await expect.element(button("Suggest projects")).toBeDisabled();
+    await expect.element(page.getByText(reason)).toBeVisible();
+    expect(page.getByText(/Turn on builds/).query()).toBeNull();
+  }
+});
+
 it("offers to stop an unconfirmed agent whose chat is known and says when one never started", async () => {
   const [website, shop] = request.children;
   const lost = { ...website!, status: "unknown" as const };

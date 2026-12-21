@@ -4962,6 +4962,7 @@
   "c3af8bb8022b12cf": "Be projektägaren installera webbläsaren under Datorkonfiguration.",
   "ed9d5ce04402a177": "Bara en projektägare kan ändra inställningarna för webbläsarkontrollen.",
   "54ce0dab8e53ae30": "Slå på webbläsarkontrollen",
+  "f9911ff624aaf6b8": "Factory kan inte bygga i Windows än. Du kan fortfarande chatta med agenter här. Kör Anduril på en Mac eller Linux-dator för att bygga.",
   "67edc1a9181fa3ba": "Bekräfta först att du tar över som projektägare.",
   "315790cf67ebd396": "Köa ett bygge",
   "1cc155b7a36851b7": "Publicera en förhandsvisning",
@@ -5020,6 +5021,7 @@
   "be96d7f7d8689bc5": "Publicera det rekommenderade arbetsflödet i designverktyget",
   "2bee80adb3908c9b": "En dator med en ledig plats som kör byggena.",
   "f1e1a553d7dd463f": "Väntar på en ledig byggplats",
+  "89d45e899aa05b3d": "Byggen kräver en Mac- eller Linux-dator.",
   "9342c8f7d77c11e7": "Arbetare för fjärrkontroller",
   "d6bb6e3092093af2": "AI-kontot som dina byggen körs på och debiteras.",
   "644bbf6984efe5e2": "Anslut ett AI-konto",
@@ -8895,6 +8897,15 @@
   "c65de112b48a66ed": "Lägg till parkopplingslänk",
   "bc8ab792af1d656f": "Kör på din dator:",
   "0ba14e4e920cfa00": "Eller ladda ned skrivbordsappen",
+  "724f725d2ad0418e": [
+    "Börja med att ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "bygga Anduril från källkoden"
+    },
+    ". Kör sedan:"
+  ],
   "0e79b7a6508a6286": "Sedan",
   "b323b2c8fdb3736c": [
     "Hoppa över installationen om du redan har ",
@@ -14946,10 +14957,52 @@
   "8ca1e0084af944ae": "Serveradministratören hanterar kopplingen till kodarkivet.",
   "ed5b74230605f7c2": "Välj en annan mapp",
   "4697ad64a101b39a": "Be administratören om behörighet att ändra i versionshanteringen och uppdatera sedan vyn.",
-  "23fe393e3c366f16": "Initiera Git",
-  "febb8a539ec75f8a": "Det gick inte att bekräfta Git-initieringen. Uppdatera vyn för att kontrollera mappen innan du försöker igen.",
+  "d70bbb06fcb511a1": "Spara en första version",
+  "f1ad5ccb4f51da4b": "Första versionen",
+  "4032da560f536adb": "Välj filerna som ska sparas",
+  "d4d3f6a41d093816": [["selected"], " av ", ["total"], " filer"],
+  "3c2b2d78ef3264c3": "Omarkerade filer som kan innehålla ett lösenord och filer större än 10 MB hålls även utanför senare versioner. Ingen av dina filer ändras.",
+  "05bc15645bad7941": "”.gitignore” är en ny fil. Den håller mappar som kan skapas på nytt och ”.env”-filer utanför senare versioner.",
+  "39df15763b6d1f61": ["Utelämnat: ", ["folders"], " och ", ["count"], " till"],
+  "b27fe1f72b955135": ["Utelämnat: ", ["folders"]],
+  "c9921b2260e629fa": "Varje version visar vem som sparade den. Namnet används bara för det här projektet.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Spara ", ["count"], " fil"],
+        "other": ["Spara ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Kan innehålla ett lösenord",
+  "8edca143bfc250fa": "Större än 10 MB",
+  "766cff40d6ed286f": "Kan innehålla ett lösenord. Din ”.gitignore”-fil behåller den, så en senare version kan innehålla den.",
+  "e80e4e8cd5815f9e": ["Den här mappen är en del av ett större projekt: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "Det finns ett annat projekt med egna sparade versioner i den här mappen: ",
+    ["folders"],
+    ". Välj en mapp med ett enda projekt."
+  ],
+  "2f4993ec32c5feec": [
+    "Det finns fler än 2 000 filer här, de flesta i: ",
+    ["folders"],
+    ". Ange det du inte behöver i en ”.gitignore”-fil och försök igen."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git har en annan, köad kopia av: ",
+    ["folders"],
+    ". Gör den första commiten själv med Git så att kopian inte går förlorad."
+  ],
+  "a6d630fd77c5e03a": [
+    "De här filerna är tillsammans större än 200 MB, det mesta i: ",
+    ["folders"],
+    ". Ange det du inte behöver i en ”.gitignore”-fil och försök igen."
+  ],
+  "c40243920b89562f": "Använd mappen för hela projektet eller en mapp utanför det.",
+  "54391d6d5fa9c866": ["Öppna ", ["project"]],
   "76952972b672cc31": "Repositoriet sparades. Webbläsarkontrollen är inte påslagen än. Slå på den under Webbläsarkontroll.",
-  "9dcdc65ff049253b": "Skapa den första committen i den här mappen och uppdatera sedan sidan.",
   "d27a0fbd784120dc": "Använd den här mappen och kontrollera byggen",
   "aa04e51f972501d1": ["Använd det här repot och verifiera webbbyggen med ", ["command"]],
   "00eec2afbfeff281": "Använd det här kodarkivet",
@@ -14966,6 +15019,10 @@
   "31e83b96a3b07799": "Ingen observation registrerad.",
   "3fec8407d59d72df": ["Kontrollen använder steg från ", ["names"], "."],
   "2b80626e54790dcc": "Välj ett ärende att bygga om.",
+  "042a78149fb38967": "Det gick inte att läsa den här mappen. Uppdatera och försök igen.",
+  "43ff3478639b2c6d": "Det gick inte att bekräfta den första versionen. Uppdatera för att kontrollera mappen innan du försöker igen.",
+  "293001d9b41826d1": "Något i den här mappen har ändrats. Kontrollera den nya listan och spara igen.",
+  "fce20df752fd6f57": "Den här mappen har ingen sparad version ännu. Varje bygge utgår från en, så spara en först. Du väljer filerna och inget laddas upp.",
   "d992ea261c767c2b": [
     "Byggen körs på den här servern. ",
     ["computer"],
@@ -15069,6 +15126,9 @@
   "ac74882bc491df69": "Obekräftat",
   "06b5b2cd4513d5ae": "Inga förfrågningar än.",
   "2c9c07e2ed475f36": "Stoppa agenter",
+  "29ddd2c875e003b2": "Factory är fryst, så inga agenter kan starta. Försök igen när frysningen har hävts.",
+  "88b81d31c41a5bc8": "Factory töms. Agenter som redan körs fortsätter, men inga nya kan starta. Försök igen när Factory har återupptagits.",
+  "36a5cd5b7df767ae": "Anduril kunde inte kontrollera om agenter får starta, så ingen kan starta just nu. Försök igen. Kontakta en serveradministratör om problemet kvarstår.",
   "c26ebf6faeb9afc2": [
     "Reglerad av ",
     ["who"],
@@ -23169,7 +23229,7 @@
   "8b1f3e04b036f01a": "Värdnamn",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (endast React-Web)",
-  "f9dce2cceb5ee909": "Windows (interaktiv webbläsare)",
+  "0df1d5b6e4cba08a": "Windows-datorer kan inte utföra Factory-arbete än. Använd en Mac eller Linux-dator.",
   "a94fc5cea7b7c96d": "Interaktiva platser",
   "b430193849d8735b": "Platser utan gränssnitt",
   "ba6ceb0ade4176c8": "Funktioner (kommaseparerade)",
@@ -23442,7 +23502,6 @@
     ["action"],
     "” ovan för att beskriva en ändring och granska planen innan arbetet börjar."
   ],
-  "644bbf6984efe5e2": "Anslut ett AI-konto",
   "2c8c9a1ce8afccb3": "Inget AI-konto är redo för nya förfrågningar.",
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",

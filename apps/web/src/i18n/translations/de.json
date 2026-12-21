@@ -5059,6 +5059,7 @@
   "c3af8bb8022b12cf": "Bitte den Projektinhaber, den Browser unter „Computer einrichten“ zu installieren.",
   "ed9d5ce04402a177": "Nur ein Projekteigentümer kann die Einstellungen der Browserprüfung ändern.",
   "54ce0dab8e53ae30": "Browserprüfung einschalten",
+  "f9911ff624aaf6b8": "Factory kann unter Windows noch nicht bauen. Du kannst hier trotzdem mit Agenten chatten. Führe Anduril für Builds auf einem Mac oder Linux-Computer aus.",
   "67edc1a9181fa3ba": "Bestätige zuerst deine Inhaberschaft.",
   "315790cf67ebd396": "Build einreihen",
   "1cc155b7a36851b7": "Vorschau veröffentlichen",
@@ -5117,6 +5118,7 @@
   "be96d7f7d8689bc5": "Empfohlenen Workflow im Designer veröffentlichen",
   "2bee80adb3908c9b": "Ein Computer mit einem freien Platz, der die Builds ausführt.",
   "f1e1a553d7dd463f": "Warten auf einen freien Build-Platz",
+  "89d45e899aa05b3d": "Builds brauchen einen Mac oder einen Linux-Computer.",
   "9342c8f7d77c11e7": "Worker für Remote-Prüfungen",
   "d6bb6e3092093af2": "Das KI-Konto, über das deine Builds laufen und abgerechnet werden.",
   "644bbf6984efe5e2": "KI-Konto verbinden",
@@ -9060,6 +9062,15 @@
   "c65de112b48a66ed": "Kopplungslink hinzufügen",
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
   "0ba14e4e920cfa00": "Oder lade die Desktop-App herunter",
+  "724f725d2ad0418e": [
+    "Erstelle zuerst ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Anduril aus dem Quellcode"
+    },
+    ". Führe dann aus:"
+  ],
   "0e79b7a6508a6286": "Dann",
   "b323b2c8fdb3736c": [
     "Überspringe die Installation, wenn du ",
@@ -15161,10 +15172,52 @@
   "8ca1e0084af944ae": "Der Serveradministrator verwaltet diese Repository-Zuordnung.",
   "ed5b74230605f7c2": "Anderen Ordner auswählen",
   "4697ad64a101b39a": "Bitte den Administrator um Schreibzugriff auf die Versionsverwaltung und aktualisiere dann die Ansicht.",
-  "23fe393e3c366f16": "Git initialisieren",
-  "febb8a539ec75f8a": "Die Git-Initialisierung konnte nicht bestätigt werden. Aktualisiere die Ansicht, um den Ordner vor einem erneuten Versuch zu prüfen.",
+  "d70bbb06fcb511a1": "Erste Version speichern",
+  "f1ad5ccb4f51da4b": "Erste Version",
+  "4032da560f536adb": "Wähle die Dateien zum Speichern aus",
+  "d4d3f6a41d093816": [["selected"], " von ", ["total"], " Dateien"],
+  "3c2b2d78ef3264c3": "Nicht ausgewählte Dateien, die ein Passwort enthalten könnten, und Dateien über 10 MB bleiben auch aus späteren Versionen heraus. Keine deiner Dateien wird geändert.",
+  "05bc15645bad7941": "„.gitignore“ ist eine neue Datei. Sie hält Ordner, die neu erzeugt werden können, und „.env“-Dateien aus späteren Versionen heraus.",
+  "39df15763b6d1f61": ["Ausgelassen: ", ["folders"], " und ", ["count"], " weitere"],
+  "b27fe1f72b955135": ["Ausgelassen: ", ["folders"]],
+  "c9921b2260e629fa": "Jede Version zeigt, wer sie gespeichert hat. Der Name wird nur für dieses Projekt verwendet.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei speichern"],
+        "other": [["count"], " Dateien speichern"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Könnte ein Passwort enthalten",
+  "8edca143bfc250fa": "Größer als 10 MB",
+  "766cff40d6ed286f": "Könnte ein Passwort enthalten. Deine „.gitignore“-Datei behält sie, daher kann eine spätere Version sie enthalten.",
+  "e80e4e8cd5815f9e": ["Dieser Ordner gehört zu einem größeren Projekt: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "In diesem Ordner liegt ein weiteres Projekt mit eigenen gespeicherten Versionen: ",
+    ["folders"],
+    ". Wähle einen Ordner mit nur einem Projekt."
+  ],
+  "2f4993ec32c5feec": [
+    "Hier liegen mehr als 2.000 Dateien, die meisten in: ",
+    ["folders"],
+    ". Trage in eine „.gitignore“-Datei ein, was du nicht brauchst, und versuche es erneut."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git hält eine andere, vorgemerkte Fassung bereit von: ",
+    ["folders"],
+    ". Mach den ersten Commit selbst mit Git, damit diese Fassung nicht verloren geht."
+  ],
+  "a6d630fd77c5e03a": [
+    "Diese Dateien sind zusammen größer als 200 MB, das meiste davon in: ",
+    ["folders"],
+    ". Trage in eine „.gitignore“-Datei ein, was du nicht brauchst, und versuche es erneut."
+  ],
+  "c40243920b89562f": "Verwende den Ordner des ganzen Projekts oder einen Ordner außerhalb davon.",
+  "54391d6d5fa9c866": [["project"], " öffnen"],
   "76952972b672cc31": "Repository gespeichert. Die Browserprüfung ist noch nicht eingeschaltet. Schalte sie unter Browserprüfung ein.",
-  "9dcdc65ff049253b": "Erstelle den ersten Commit in diesem Ordner und aktualisiere die Ansicht.",
   "d27a0fbd784120dc": "Diesen Ordner verwenden und Builds prüfen",
   "aa04e51f972501d1": [
     "Dieses Repository verwenden und Web-Builds mit ",
@@ -15185,6 +15238,10 @@
   "31e83b96a3b07799": "Keine Beobachtung erfasst.",
   "3fec8407d59d72df": ["Diese Prüfung verwendet Schritte aus ", ["names"], "."],
   "2b80626e54790dcc": "Wähle ein Ticket für einen neuen Build aus.",
+  "042a78149fb38967": "Dieser Ordner konnte nicht gelesen werden. Aktualisiere die Ansicht und versuche es erneut.",
+  "43ff3478639b2c6d": "Die erste Version konnte nicht bestätigt werden. Aktualisiere die Ansicht, um den Ordner vor einem erneuten Versuch zu prüfen.",
+  "293001d9b41826d1": "In diesem Ordner hat sich etwas geändert. Prüfe die neue Liste und speichere erneut.",
+  "fce20df752fd6f57": "Dieser Ordner hat noch keine gespeicherte Version. Jeder Build geht von einer aus, speichere also zuerst eine. Du wählst die Dateien aus, und nichts wird hochgeladen.",
   "d992ea261c767c2b": [
     "Builds laufen auf diesem Server. ",
     ["computer"],
@@ -15288,6 +15345,9 @@
   "ac74882bc491df69": "Unbestätigt",
   "06b5b2cd4513d5ae": "Noch keine Anfragen.",
   "2c9c07e2ed475f36": "Agenten stoppen",
+  "29ddd2c875e003b2": "Factory ist eingefroren, deshalb können keine Agenten starten. Versuche es erneut, sobald die Sperre aufgehoben ist.",
+  "88b81d31c41a5bc8": "Factory läuft aus. Bereits laufende Agenten arbeiten weiter, aber neue können nicht starten. Versuche es erneut, sobald Factory wieder läuft.",
+  "36a5cd5b7df767ae": "Anduril konnte nicht prüfen, ob Agenten starten dürfen. Deshalb kann gerade keiner starten. Versuche es erneut. Wenn das so bleibt, wende dich an einen Serveradministrator.",
   "c26ebf6faeb9afc2": [
     "Abgerechnet von ",
     ["who"],
@@ -23376,7 +23436,7 @@
   "8b1f3e04b036f01a": "Hostname",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (nur React-Web)",
-  "f9dce2cceb5ee909": "Windows (interaktiver Browser)",
+  "0df1d5b6e4cba08a": "Windows-PCs können noch keine Factory-Arbeit ausführen. Verwende einen Mac oder Linux-Computer.",
   "a94fc5cea7b7c96d": "Interaktive Slots",
   "b430193849d8735b": "Headless-Slots",
   "ba6ceb0ade4176c8": "Fähigkeiten (durch Kommas getrennt)",
@@ -23649,7 +23709,6 @@
     ["action"],
     "“, um eine Änderung zu beschreiben und den Plan vor Arbeitsbeginn zu prüfen."
   ],
-  "644bbf6984efe5e2": "KI-Konto verbinden",
   "2c8c9a1ce8afccb3": "Für neue Anfragen ist noch kein KI-Konto bereit.",
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",

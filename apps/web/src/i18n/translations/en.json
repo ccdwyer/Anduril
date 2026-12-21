@@ -4903,6 +4903,7 @@
   "c3af8bb8022b12cf": "Ask the project owner to install the browser in Computer setup.",
   "ed9d5ce04402a177": "Only a project owner can change the browser check settings.",
   "54ce0dab8e53ae30": "Turn on the browser check",
+  "f9911ff624aaf6b8": "Factory can't build on Windows yet. You can still chat with agents here. For builds, run Anduril on a Mac or Linux computer.",
   "67edc1a9181fa3ba": "Confirm ownership first.",
   "315790cf67ebd396": "Queue a build",
   "1cc155b7a36851b7": "Publish a preview",
@@ -4961,6 +4962,7 @@
   "be96d7f7d8689bc5": "Publish the recommended workflow in Designer",
   "2bee80adb3908c9b": "A computer with a free slot that runs the builds.",
   "f1e1a553d7dd463f": "Waiting for a build slot",
+  "89d45e899aa05b3d": "Builds need a Mac or Linux computer.",
   "9342c8f7d77c11e7": "Workers for remote checks",
   "d6bb6e3092093af2": "The AI account your builds run on and charge.",
   "644bbf6984efe5e2": "Connect an AI account",
@@ -8823,6 +8825,16 @@
   "c65de112b48a66ed": "Add pairing link",
   "bc8ab792af1d656f": "Run on your computer:",
   "0ba14e4e920cfa00": "Or download the desktop app",
+  "724f725d2ad0418e": [
+    "First",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "build Anduril from source"
+    },
+    ". Then run:"
+  ],
   "0e79b7a6508a6286": "Then",
   "b323b2c8fdb3736c": [
     "Skip the install if you already have",
@@ -14786,10 +14798,52 @@
   "8ca1e0084af944ae": "The server administrator manages this repository binding.",
   "ed5b74230605f7c2": "Choose another folder",
   "4697ad64a101b39a": "Ask the administrator for permission to change source control, then refresh.",
-  "23fe393e3c366f16": "Initialize Git",
-  "febb8a539ec75f8a": "Could not confirm Git initialization. Refresh to check the folder before trying again.",
+  "d70bbb06fcb511a1": "Save a first version",
+  "f1ad5ccb4f51da4b": "First version",
+  "4032da560f536adb": "Choose the files to save",
+  "d4d3f6a41d093816": [["selected"], " of ", ["total"], " files"],
+  "3c2b2d78ef3264c3": "Unticked files that may hold a password, and files larger than 10 MB, stay out of later versions too. None of your files change.",
+  "05bc15645bad7941": "“.gitignore” is a new file. It keeps folders that can be made again, and “.env” files, out of later versions.",
+  "39df15763b6d1f61": ["Left out: ", ["folders"], " and ", ["count"], " more"],
+  "b27fe1f72b955135": ["Left out: ", ["folders"]],
+  "c9921b2260e629fa": "Every version shows who saved it. It is used for this project only.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Save ", ["count"], " file"],
+        "other": ["Save ", ["count"], " files"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "This may hold a password",
+  "8edca143bfc250fa": "Larger than 10 MB",
+  "766cff40d6ed286f": "This may hold a password. Your “.gitignore” file keeps it, so a later version can include it.",
+  "e80e4e8cd5815f9e": ["This folder is part of a larger project: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "There is another project with its own saved versions in this folder: ",
+    ["folders"],
+    ". Choose a folder with one project in it."
+  ],
+  "2f4993ec32c5feec": [
+    "There are more than 2,000 files here, most of them in: ",
+    ["folders"],
+    ". Name what you do not need in a “.gitignore” file, then try again."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git holds a different, staged copy of: ",
+    ["folders"],
+    ". Make the first commit with Git yourself, so that this copy is not lost."
+  ],
+  "a6d630fd77c5e03a": [
+    "These files are larger than 200 MB together, most of it in: ",
+    ["folders"],
+    ". Name what you do not need in a “.gitignore” file, then try again."
+  ],
+  "c40243920b89562f": "Use the folder of the whole project, or a folder outside it.",
+  "54391d6d5fa9c866": ["Open ", ["project"]],
   "76952972b672cc31": "Repository saved. The browser check is not on yet. Turn it on under Browser check.",
-  "9dcdc65ff049253b": "Create the first commit in this folder, then refresh.",
   "d27a0fbd784120dc": "Use this folder and check builds",
   "aa04e51f972501d1": ["Use this repository and verify web builds with ", ["command"]],
   "00eec2afbfeff281": "Use this repository",
@@ -14806,6 +14860,10 @@
   "31e83b96a3b07799": "No observation recorded.",
   "3fec8407d59d72df": ["This check uses steps from: ", ["names"], "."],
   "2b80626e54790dcc": "Choose a ticket to rebuild.",
+  "042a78149fb38967": "Could not read this folder. Refresh and try again.",
+  "43ff3478639b2c6d": "Could not confirm the first version. Refresh to check the folder before trying again.",
+  "293001d9b41826d1": "Something in this folder changed. Check the new list and save again.",
+  "fce20df752fd6f57": "This folder has no saved version yet. Each build starts from one, so save one first. You choose the files, and nothing is uploaded.",
   "d992ea261c767c2b": [
     "Builds run on this server. ",
     ["computer"],
@@ -14909,6 +14967,9 @@
   "ac74882bc491df69": "Unconfirmed",
   "06b5b2cd4513d5ae": "No requests yet.",
   "2c9c07e2ed475f36": "Stop agents",
+  "29ddd2c875e003b2": "Factory is frozen, so no agents can start. Try again after the freeze is lifted.",
+  "88b81d31c41a5bc8": "Factory is draining. Agents already running continue, but no new ones can start. Try again after Factory resumes.",
+  "36a5cd5b7df767ae": "Anduril could not check whether agents are allowed to start, so none can start now. Try again. If this continues, ask a server administrator.",
   "c26ebf6faeb9afc2": [
     "Settled by ",
     ["who"],
@@ -23016,7 +23077,7 @@
   "8b1f3e04b036f01a": "Host name",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (React-Web only)",
-  "f9dce2cceb5ee909": "Windows (Interactive Browser)",
+  "0df1d5b6e4cba08a": "Windows PCs can't run Factory work yet. Use a Mac or Linux computer.",
   "a94fc5cea7b7c96d": "Interactive slots",
   "b430193849d8735b": "Headless slots",
   "ba6ceb0ade4176c8": "Capabilities (comma-separated)",
@@ -23285,7 +23346,6 @@
     ["action"],
     "” above to describe a change and review the plan before work starts."
   ],
-  "644bbf6984efe5e2": "Connect an AI account",
   "2c8c9a1ce8afccb3": "No AI account is ready for new requests.",
   "e1e1a83c18186492": "No chat model is available for new requests. Ask the server administrator to enable one.",
   "c452b16de2206e9c": "This connection cannot start chats. Ask the administrator for permission to operate.",

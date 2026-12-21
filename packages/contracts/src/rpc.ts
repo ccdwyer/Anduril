@@ -75,6 +75,10 @@ import {
   FactoryPluginsSetModelPriceInput,
   FactoryPluginsSetModelPriceResult,
   FactoryPluginsSetBuildsInput,
+  FactoryFirstVersion,
+  FactoryFirstVersionInput,
+  FactorySaveFirstVersionInput,
+  FactorySaveFirstVersionResult,
   FactoryPluginsSetBuildsResult,
 } from "./factoryPlugins.ts";
 import {
@@ -3314,6 +3318,17 @@ const WsFactoryPluginsSetBuildsRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setBuild
   error: factoryPluginError,
 });
 
+const WsFactoryPluginsFirstVersionRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.firstVersion, {
+  payload: FactoryFirstVersionInput,
+  success: FactoryFirstVersion,
+  error: factoryPluginError,
+});
+const WsFactoryPluginsSaveFirstVersionRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.saveFirstVersion, {
+  payload: FactorySaveFirstVersionInput,
+  success: FactorySaveFirstVersionResult,
+  error: factoryPluginError,
+});
+
 const factoryPreviewError = Schema.Union([FactoryPreviewError, EnvironmentAuthorizationError]);
 const WsFactoryPreviewListByRequestRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.listByRequest, {
   payload: FactoryPreviewListByRequestInput,
@@ -4480,6 +4495,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryPluginsSetEnabledRpc,
   WsFactoryPluginsSetModelPriceRpc,
   WsFactoryPluginsSetBuildsRpc,
+  WsFactoryPluginsFirstVersionRpc,
+  WsFactoryPluginsSaveFirstVersionRpc,
   WsFactoryPreviewListByRequestRpc,
   WsFactoryOpenBuildRpc,
   WsFactoryPreviewPublishRpc,

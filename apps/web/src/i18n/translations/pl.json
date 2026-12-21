@@ -5725,6 +5725,7 @@
   "c3af8bb8022b12cf": "Poproś właściciela projektu o zainstalowanie przeglądarki w sekcji Konfiguracja komputera.",
   "ed9d5ce04402a177": "Tylko właściciel projektu może zmienić ustawienia sprawdzenia w przeglądarce.",
   "54ce0dab8e53ae30": "Włącz sprawdzenie w przeglądarce",
+  "f9911ff624aaf6b8": "Factory nie może jeszcze budować w systemie Windows. Nadal możesz tu rozmawiać z agentami. Aby budować, uruchom Anduril na Macu lub komputerze z Linuksem.",
   "67edc1a9181fa3ba": "Najpierw potwierdź przejęcie projektu.",
   "315790cf67ebd396": "Dodawanie kompilacji do kolejki",
   "1cc155b7a36851b7": "Publikowanie podglądu",
@@ -5783,6 +5784,7 @@
   "be96d7f7d8689bc5": "Opublikuj zalecany przepływ pracy w projektancie",
   "2bee80adb3908c9b": "Komputer z wolnym miejscem, który uruchamia kompilacje.",
   "f1e1a553d7dd463f": "Oczekiwanie na wolne miejsce do kompilacji",
+  "89d45e899aa05b3d": "Kompilacje wymagają komputera Mac lub Linux.",
   "9342c8f7d77c11e7": "Procesy robocze do zdalnych kontroli",
   "d6bb6e3092093af2": "Konto AI, na którym działają i są rozliczane Twoje kompilacje.",
   "644bbf6984efe5e2": "Połącz konto AI",
@@ -9769,6 +9771,15 @@
   "c65de112b48a66ed": "Dodaj link parowania",
   "bc8ab792af1d656f": "Uruchom na swoim komputerze:",
   "0ba14e4e920cfa00": "Albo pobierz aplikację desktopową",
+  "724f725d2ad0418e": [
+    "Najpierw ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "zbuduj Anduril z kodu źródłowego"
+    },
+    ". Następnie uruchom:"
+  ],
   "0e79b7a6508a6286": "Potem",
   "b323b2c8fdb3736c": [
     "Pomiń instalację, jeśli masz już ",
@@ -16184,10 +16195,54 @@
   "8ca1e0084af944ae": "Powiązaniem tego repozytorium zarządza administrator serwera.",
   "ed5b74230605f7c2": "Wybierz inny folder",
   "4697ad64a101b39a": "Poproś administratora o uprawnienia do wprowadzania zmian w systemie kontroli wersji, a następnie odśwież widok.",
-  "23fe393e3c366f16": "Zainicjuj Git",
-  "febb8a539ec75f8a": "Nie udało się potwierdzić inicjalizacji Git. Odśwież widok, aby sprawdzić folder przed ponowną próbą.",
+  "d70bbb06fcb511a1": "Zapisz pierwszą wersję",
+  "f1ad5ccb4f51da4b": "Pierwsza wersja",
+  "4032da560f536adb": "Wybierz pliki do zapisania",
+  "d4d3f6a41d093816": ["Pliki: ", ["selected"], " z ", ["total"]],
+  "3c2b2d78ef3264c3": "Niezaznaczone pliki, które mogą zawierać hasło, oraz pliki większe niż 10 MB nie trafią też do późniejszych wersji. Żaden z Twoich plików się nie zmieni.",
+  "05bc15645bad7941": "„.gitignore” to nowy plik. Dzięki niemu foldery, które można utworzyć ponownie, i pliki „.env” nie trafią do późniejszych wersji.",
+  "39df15763b6d1f61": ["Pominięto: ", ["folders"], " i jeszcze ", ["count"]],
+  "b27fe1f72b955135": ["Pominięto: ", ["folders"]],
+  "c9921b2260e629fa": "Każda wersja pokazuje, kto ją zapisał. Ta nazwa jest używana tylko w tym projekcie.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zapisz ", ["count"], " plik"],
+        "few": ["Zapisz ", ["count"], " pliki"],
+        "many": ["Zapisz ", ["count"], " plików"],
+        "other": ["Zapisz ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Może zawierać hasło",
+  "8edca143bfc250fa": "Większy niż 10 MB",
+  "766cff40d6ed286f": "Może zawierać hasło. Twój plik „.gitignore” go zachowuje, więc może trafić do późniejszej wersji.",
+  "e80e4e8cd5815f9e": ["Ten folder jest częścią większego projektu: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "W tym folderze jest inny projekt z własnymi zapisanymi wersjami: ",
+    ["folders"],
+    ". Wybierz folder z jednym projektem."
+  ],
+  "2f4993ec32c5feec": [
+    "Jest tu ponad 2000 plików, większość w: ",
+    ["folders"],
+    ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git ma inną, przygotowaną do zatwierdzenia kopię: ",
+    ["folders"],
+    ". Zrób pierwszy commit samodzielnie w Git, aby ta kopia nie przepadła."
+  ],
+  "a6d630fd77c5e03a": [
+    "Te pliki mają razem ponad 200 MB, większość w: ",
+    ["folders"],
+    ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
+  ],
+  "c40243920b89562f": "Użyj folderu całego projektu albo folderu poza nim.",
+  "54391d6d5fa9c866": ["Otwórz ", ["project"]],
   "76952972b672cc31": "Repozytorium zapisane. Sprawdzenie w przeglądarce nie jest jeszcze włączone. Włącz je w sekcji Sprawdzenie w przeglądarce.",
-  "9dcdc65ff049253b": "Utwórz pierwszy commit w tym folderze, a następnie odśwież widok.",
   "d27a0fbd784120dc": "Użyj tego folderu i sprawdź kompilacje",
   "aa04e51f972501d1": ["Użyj tego repozytorium i weryfikuj buildy webowe poleceniem ", ["command"]],
   "00eec2afbfeff281": "Użyj tego repozytorium",
@@ -16204,6 +16259,10 @@
   "31e83b96a3b07799": "Nie zarejestrowano obserwacji.",
   "3fec8407d59d72df": ["Ten test wykorzystuje kroki ze zgłoszeń ", ["names"], "."],
   "2b80626e54790dcc": "Wybierz zgłoszenie do ponownego zbudowania.",
+  "042a78149fb38967": "Nie udało się odczytać tego folderu. Odśwież i spróbuj ponownie.",
+  "43ff3478639b2c6d": "Nie udało się potwierdzić pierwszej wersji. Odśwież, aby sprawdzić folder przed ponowną próbą.",
+  "293001d9b41826d1": "Coś się zmieniło w tym folderze. Sprawdź nową listę i zapisz ponownie.",
+  "fce20df752fd6f57": "Ten folder nie ma jeszcze zapisanej wersji. Każda kompilacja zaczyna się od takiej wersji, więc najpierw ją zapisz. Pliki wybierasz samodzielnie i nic nie jest przesyłane.",
   "d992ea261c767c2b": [
     "Kompilacje działają na tym serwerze. ",
     ["computer"],
@@ -16307,6 +16366,9 @@
   "ac74882bc491df69": "Brak potwierdzenia",
   "06b5b2cd4513d5ae": "Nie ma jeszcze żadnych zleceń.",
   "2c9c07e2ed475f36": "Zatrzymaj agentów",
+  "29ddd2c875e003b2": "Factory jest wstrzymane, więc żaden agent nie może się uruchomić. Spróbuj ponownie po zniesieniu blokady.",
+  "88b81d31c41a5bc8": "Factory w trybie opróżniania. Działający agenci kontynuują pracę, ale nowi nie mogą się uruchomić. Spróbuj ponownie po wznowieniu Factory.",
+  "36a5cd5b7df767ae": "Anduril nie mógł sprawdzić, czy agenci mogą się uruchomić, więc teraz żaden się nie uruchomi. Spróbuj ponownie. Jeśli problem się powtarza, zwróć się do administratora serwera.",
   "c26ebf6faeb9afc2": [
     "Rozliczone przez ",
     ["who"],
@@ -24875,7 +24937,7 @@
   "8b1f3e04b036f01a": "Nazwa hosta",
   "5d155d394a2d3276": "mac-runner-02",
   "53bb7aa883cbe69e": "Linux (tylko React-Web)",
-  "f9dce2cceb5ee909": "Windows (przeglądarka interaktywna)",
+  "0df1d5b6e4cba08a": "Komputery z systemem Windows nie mogą jeszcze wykonywać pracy Factory. Użyj Maca lub komputera z Linuksem.",
   "a94fc5cea7b7c96d": "Miejsca interaktywne",
   "b430193849d8735b": "Miejsca bez interfejsu",
   "ba6ceb0ade4176c8": "Możliwości (oddzielone przecinkami)",
@@ -25148,7 +25210,6 @@
     ["action"],
     "” powyżej, aby opisać zmianę i sprawdzić plan przed rozpoczęciem pracy."
   ],
-  "644bbf6984efe5e2": "Połącz konto AI",
   "2c8c9a1ce8afccb3": "Żadne konto AI nie jest gotowe na nowe zgłoszenia.",
   "e1e1a83c18186492": "Brak modelu czatu dla nowych zgłoszeń. Poproś administratora serwera o włączenie modelu.",
   "c452b16de2206e9c": "To połączenie nie może rozpoczynać czatów. Poproś administratora o uprawnienia do obsługi.",
