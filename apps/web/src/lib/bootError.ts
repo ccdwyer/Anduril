@@ -1,8 +1,8 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "anduril triage";
-// Boot code runs before the app chunk loads, so it imports no runtime modules: APP_REPOSITORY_URL.
-const APP_REPOSITORY_URL = "https://github.com/ccdwyer/Anduril";
+// Boot code runs before the app chunk loads, so it imports no runtime modules: Vite fills this in.
+const APP_REPOSITORY_URL = import.meta.env.APP_REPOSITORY_URL;
 const DOWNLOAD_URL = `${APP_REPOSITORY_URL}/releases`;
 const ISSUE_URL = `${APP_REPOSITORY_URL}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";

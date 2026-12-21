@@ -7,7 +7,7 @@ import {
   FactoryVerifyHeadRun,
   VerifierPlatform,
 } from "@t3tools/contracts";
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -864,8 +864,7 @@ const tryCheck = Command.make("try-check", {
   ),
 );
 
-const restoreGuide =
-  "How to restore: https://github.com/ccdwyer/Anduril/blob/main/docs/user/restore.md";
+const restoreGuide = `How to restore: ${appUserDocUrl("restore.md")}`;
 
 const backupLocation = Effect.fn("cli.factory.backupLocation")(function* (
   name: string,

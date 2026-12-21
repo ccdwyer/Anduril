@@ -23,6 +23,7 @@ import {
   type WorkerOs,
   type ProjectId,
 } from "@t3tools/contracts";
+import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
 import { builderMismatchText } from "@t3tools/shared/factoryInbox";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Equal from "effect/Equal";
@@ -875,7 +876,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                       className="text-info underline"
                       target="_blank"
                       rel="noreferrer"
-                      href="https://github.com/ccdwyer/Anduril/blob/main/docs/factory/distributed-checks.md#optional-codex-builders"
+                      href={`${APP_REPOSITORY_URL}/blob/main/docs/factory/distributed-checks.md#optional-codex-builders`}
                     >{gt`Set up a builder`}</a>
                   </p>
                 )}
