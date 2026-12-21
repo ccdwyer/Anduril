@@ -1666,3 +1666,166 @@ describe("member provider routing", () => {
     },
   );
 });
+
+it.effect.each<{
+  readonly name: string;
+  readonly asks?: boolean;
+  readonly stoppedByPerson?: boolean;
+  readonly dismissed?: boolean;
+  readonly stopAt: number;
+  readonly status: string;
+  readonly says: string;
+}>([
+  {
+    name: "time limit",
+    stopAt: 300,
+    status: "timed_out",
+    says: "did not finish within the step's time limit",
+  },
+  {
+    name: "unanswered question",
+    asks: true,
+    stopAt: 1800,
+    status: "interrupted",
+    says: "the builder asked a question that was not answered",
+  },
+  {
+    name: "time limit after a dismissed question",
+    asks: true,
+    dismissed: true,
+    stopAt: 310,
+    status: "timed_out",
+    says: "did not finish within the step's time limit",
+  },
+  {
+    name: "a person's stop still under way",
+    stoppedByPerson: true,
+    stopAt: 300,
+    status: "interrupted",
+    says: "was stopped before it finished",
+  },
+])(
+  "the live transport waits for the dispatcher's clock and keeps why it stopped: $name",
+  (turn) => {
+    const interrupts: Array<{ readonly at: number; readonly commandId: string }> = [];
+    let launched: Record<string, unknown> | undefined;
+    let request: Record<string, unknown> | undefined;
+    let ended = false;
+    const run = () => ({
+      ...launched,
+      status: ended ? "interrupted" : "running",
+      activeAttemptId: "attempt",
+    });
+    const transport = makeLiveAgentTurnTransportLayer({ forceEnabled: true }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderRegistry, { getProviders: Effect.succeed([provider("codex")]) }),
+          Layer.mock(ThreadLaunchService, {
+            launch: (input) =>
+              Effect.sync(() => {
+                launched = {
+                  id: "accepted",
+                  threadId: input.threadId,
+                  userMessageId: input.initialMessage?.messageId,
+                  providerInstanceId: input.modelSelection.instanceId,
+                  modelSelection: input.modelSelection,
+                };
+                return { threadId: input.threadId, projection: { runs: [run()] } } as never;
+              }),
+          }),
+          Layer.mock(ThreadManagementService, {
+            getProjectThreadRecords: () =>
+              Effect.sync(
+                () =>
+                  ({
+                    runs: [run()],
+                    messages: [],
+                    turnItems: request ? [request] : [],
+                    providerTurns: [{ model: req.model, runAttemptId: "attempt" }],
+                  }) as never,
+              ),
+            waitForThread: ({ timeoutMs }) =>
+              ended
+                ? Effect.succeed({ timedOut: false, run: run() } as never)
+                : Effect.sleep(timeoutMs).pipe(Effect.as({ timedOut: true, run: run() } as never)),
+            interruptThread: ({ commandId, reason }) =>
+              Effect.map(DateTime.now, (startedAt) => {
+                interrupts.push({ at: DateTime.toEpochMillis(startedAt) / 1000, commandId });
+                request = {
+                  type: "run_interrupt_request",
+                  runId: "accepted",
+                  message: reason,
+                  startedAt,
+                };
+                return { type: "interrupt_requested" } as never;
+              }),
+          }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* runExecutionLedgerMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE factory_steering_answers(thread_id TEXT, runtime_request_id TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns(provider_turn_id TEXT, thread_id TEXT,
+      run_attempt_id TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT,
+      updated_at TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT,
+      provider_turn_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+      const dispatcher = yield* ProviderMeteredDispatcher;
+      const store = yield* Ledger.ExecutionLedgerStore;
+      const step = dispatcher.dispatchStep({ ...req, projectId, requestId, timeoutMs: 300_000 });
+      const first = yield* Effect.forkChild(Effect.flip(step), { startImmediately: true });
+      yield* TestClock.adjust("1 millis");
+      const [open] = yield* store.listRecoverableDispatches();
+      assert.isDefined(open?.threadId);
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns VALUES ('turn',${open!.threadId},'attempt')`;
+      if (turn.asks)
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q',${open!.threadId},'turn',
+        'user_input','pending','1970-01-01T00:00:00.001Z',NULL,'{"responseCapability":{"type":"live"}}')`;
+      const close = Effect.gen(function* () {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='cancelled',resolved_at=${now}
+        WHERE status='pending'`;
+      });
+      if (turn.stoppedByPerson)
+        request = {
+          type: "run_interrupt_request",
+          runId: "accepted",
+          message: "Stopped by user.",
+          startedAt: yield* DateTime.now,
+        };
+      for (let second = 0; second < 1900 && first.pollUnsafe() === undefined; second++) {
+        if (turn.dismissed && second === 10) yield* close;
+        yield* TestClock.adjust("1 second");
+      }
+      assert.strictEqual((yield* Fiber.join(first)).reason, "outcome_unknown");
+      assert.lengthOf(interrupts, 1);
+      assert.closeTo(interrupts[0]!.at, turn.stopAt, 2);
+      yield* close;
+      ended = true;
+      yield* dispatcher.reconcileDispatches();
+      const settled = Option.getOrThrow(yield* store.getDispatchById(open!.dispatchId));
+      assert.strictEqual(settled.status, turn.status);
+      assert.include((yield* Effect.flip(step)).message, turn.says);
+      // A turn continued by a restart is stopped through the same interrupt, under a repeatable command.
+      const port = yield* AgentTurnTransportPort;
+      const accepted = {
+        dispatchId: open!.dispatchId,
+        projectId,
+        threadId: open!.threadId!,
+        turnId: "accepted",
+      };
+      yield* port.stopAcceptedTurn!(accepted, "key");
+      yield* port.stopAcceptedTurn!(accepted, "key");
+      assert.deepStrictEqual(
+        interrupts.slice(1).map(({ commandId }) => commandId),
+        Array.from({ length: 2 }, () => `factory-int:${open!.dispatchId}:key`),
+      );
+    }).pipe(
+      Effect.provide(dispatcherLayer.pipe(Layer.provideMerge(transport), Layer.provideMerge(db))),
+      config(),
+    );
+  },
+);

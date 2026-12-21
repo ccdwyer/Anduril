@@ -35,6 +35,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -5263,3 +5264,272 @@ it.effect(
     );
   },
 );
+
+const turnRecordTables = Effect.fn("turnRecordTables")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT PRIMARY KEY,
+    thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY,
+    thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
+});
+const manyQuestions = Array.from({ length: 40 }, (_, i) => [
+  [10 + 30 * i, "ask", `q${i}`] as const,
+  [30 + 30 * i, "answer", `q${i}`] as const,
+]).flat();
+
+type TurnEvent = readonly [
+  second: number,
+  event: "ask" | "ask async" | "answer" | "cancel" | "lose" | "subagent" | "subagent done",
+  id: string,
+];
+it.effect.each<{
+  readonly name: string;
+  readonly limit?: number;
+  readonly events: ReadonlyArray<TurnEvent>;
+  readonly unreadableAt?: number;
+  readonly finish?: number;
+  readonly worked?: number;
+  readonly stop?: number;
+}>([
+  {
+    name: "answered after ten minutes, then finished",
+    events: [
+      [60, "ask", "q"],
+      [660, "answer", "q"],
+    ],
+    finish: 800,
+    worked: 200,
+  },
+  { name: "never answered", events: [[60, "ask", "q"]], stop: 1860 },
+  {
+    name: "never answered with a longer limit",
+    limit: 3600,
+    events: [[60, "ask", "q"]],
+    stop: 1860,
+  },
+  { name: "many short questions", events: manyQuestions, stop: 880 },
+  {
+    name: "answered in the last second",
+    events: [
+      [60, "ask", "q"],
+      [1859, "answer", "q"],
+    ],
+    stop: 2099,
+  },
+  {
+    name: "asked late",
+    events: [
+      [290, "ask", "q"],
+      [900, "answer", "q"],
+    ],
+    stop: 910,
+  },
+  {
+    name: "a second question keeps the first one's deadline",
+    events: [
+      [60, "ask", "q"],
+      [120, "ask", "other"],
+      [200, "answer", "other"],
+    ],
+    stop: 1860,
+  },
+  {
+    name: "cancelled question",
+    events: [
+      [60, "ask", "q"],
+      [120, "cancel", "q"],
+    ],
+    stop: 360,
+  },
+  {
+    name: "question lost with its session",
+    events: [
+      [60, "ask", "q"],
+      [120, "lose", "q"],
+    ],
+    stop: 300,
+  },
+  { name: "question that does not block", events: [[60, "ask async", "q"]], stop: 300 },
+  {
+    name: "subagent still working",
+    events: [
+      [30, "subagent", "s"],
+      [60, "ask", "q"],
+    ],
+    stop: 300,
+  },
+  {
+    name: "subagent finished during the question",
+    events: [
+      [30, "subagent", "s"],
+      [60, "ask", "q"],
+      [100, "subagent done", "s"],
+      [700, "answer", "q"],
+    ],
+    finish: 800,
+    worked: 200,
+  },
+  { name: "unreadable questions", events: [[60, "ask", "q"]], unreadableAt: 100, stop: 300 },
+])("a turn's clock leaves out the wait for an answer: $name", (turn) => {
+  const { events, limit = 300 } = turn;
+  let launches = 0;
+  let stoppedAt: number | undefined;
+  const recorded: MockBudgetState["recorded"] = [];
+  const play = Effect.fnUntraced(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    let second = 0;
+    for (const [at, event, id] of events) {
+      yield* Effect.sleep(Duration.seconds(at - second));
+      second = at;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      if (event === "ask" || event === "ask async") {
+        const native = event === "ask" ? id : `async:${id}`;
+        const capability = event === "ask" ? "live" : "message";
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES (${id},'thread',
+          'user_input','pending',${now},NULL,json_object('nativeRequestRef',json_object('nativeId',${native}),
+          'responseCapability',json_object('type',${capability})))`;
+      } else if (event === "subagent") {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES (${id},'thread','subagent',
+          'running',${now},json_object('startedAt',${now},'completedAt',NULL))`;
+      } else if (event === "subagent done") {
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET status='completed',updated_at=${now},
+          payload_json=json_set(payload_json,'$.completedAt',${now}) WHERE turn_item_id=${id}`;
+      } else if (event === "answer") {
+        yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved',resolved_at=${now}
+          WHERE runtime_request_id=${id}`;
+      } else {
+        const lost = event === "lose";
+        yield* sql`UPDATE orchestration_v2_projection_runtime_requests
+          SET status=${lost ? "pending" : "cancelled"},resolved_at=${lost ? null : now},
+            payload_json=json_set(payload_json,'$.responseCapability.type','not_resumable')
+          WHERE runtime_request_id=${id}`;
+      }
+    }
+  });
+  return Effect.gen(function* () {
+    yield* runExecutionLedgerMigrations();
+    yield* turnRecordTables();
+    const sql = yield* SqlClient.SqlClient;
+    const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+    const dispatch = yield* Effect.forkChild(
+      Effect.result(
+        dispatcher.dispatchStep({
+          correlationId: "corr",
+          projectId: ProjectId.make("project"),
+          requestId: FactoryRequestId.make("request"),
+          nodeId: "build",
+          stepId: "build",
+          attemptId: "attempt",
+          providerFamily: "codex",
+          model: "gpt-5-codex",
+          prompt: "build",
+          timeoutMs: limit * 1000,
+        }),
+      ),
+      { startImmediately: true },
+    );
+    const script = yield* Effect.forkChild(play(), { startImmediately: true });
+    for (let second = 0; second < 2200 && dispatch.pollUnsafe() === undefined; second++) {
+      if (second === turn.unreadableAt)
+        yield* sql`DROP TABLE orchestration_v2_projection_runtime_requests`;
+      yield* TestClock.adjust("1 second");
+    }
+    yield* Fiber.interrupt(script);
+    const result = yield* Fiber.join(dispatch);
+    assert.strictEqual(launches, 1);
+    if (turn.stop === undefined) {
+      assert.isUndefined(stoppedAt);
+      assert.strictEqual(Result.getOrThrow(result).durationMs, turn.worked! * 1000);
+      assert.deepStrictEqual(
+        recorded.map((charge) => [charge.turnsDelta, charge.durationMsDelta]),
+        [[1, turn.worked! * 1000]],
+      );
+      return;
+    }
+    // The timer may notice an answer up to a second late, never early.
+    assert.isAtLeast(stoppedAt ?? 0, turn.stop);
+    assert.isAtMost(stoppedAt ?? Infinity, turn.stop + 1);
+    assert.strictEqual(result._tag === "Failure" && result.failure.reason, "outcome_unknown");
+    assert.isEmpty(recorded);
+  }).pipe(
+    Effect.provide(
+      ProviderMeteredDispatcher.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+            makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 10 }),
+            Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+              dispatchTurn: (request) =>
+                Effect.gen(function* () {
+                  launches++;
+                  yield* request.onAccepted!("thread", "turn");
+                  if (turn.finish === undefined) return yield* Effect.never;
+                  yield* Effect.sleep(Duration.seconds(turn.finish));
+                  return {
+                    threadId: "thread",
+                    turnId: "turn",
+                    text: "ok",
+                    status: "completed" as const,
+                  };
+                }).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.map(Clock.currentTimeMillis, (now) => {
+                      stoppedAt = now / 1000;
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  );
+});
+
+it.effect("stops a continued turn once when its question stays unanswered for 30 minutes", () => {
+  const stops: string[] = [];
+  const base = Layer.mergeAll(
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+    makeMockBudgetLayer({ recorded: [], allowed: true, maxTurns: 10 }),
+    Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+      dispatchTurn: () => Effect.die("no turn may start"),
+      readAcceptedTurn: () => Effect.succeed(null),
+      stopAcceptedTurn: (record, key) =>
+        Effect.sync(() => void stops.push(`${record.dispatchId}/${record.turnId}/${key}`)),
+    }),
+  ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
+  return Effect.gen(function* () {
+    yield* runExecutionLedgerMigrations();
+    yield* turnRecordTables();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,project_id,request_id,node_id,
+      step_id,attempt_id,provider_family,model,input_digest,thread_id,turn_id,status,created_at_ms,updated_at_ms)
+      VALUES ('d','c','p','r','n','s','a','codex','gpt-5-codex','digest','thread','turn','dispatched',0,0)`;
+    // Two servers, each with its own passes.
+    const server = Layer.build(Layer.fresh(ProviderMeteredDispatcher.layer)).pipe(
+      Effect.map(Context.get(ProviderMeteredDispatcher.ProviderMeteredDispatcher)),
+    );
+    const servers = yield* Effect.all([server, server]);
+    const pass = Effect.forEach(servers, (server) => server.reconcileDispatches());
+    yield* TestClock.adjust("6 hours");
+    yield* pass;
+    assert.isEmpty(stops, "a turn that asks nothing has no answer limit");
+    const asked = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q','thread','user_input',
+      'pending',${asked},NULL,'{"responseCapability":{"type":"live"}}')`;
+    yield* TestClock.adjust("1799 seconds");
+    yield* pass;
+    assert.isEmpty(stops);
+    yield* TestClock.adjust("1 second");
+    yield* pass;
+    yield* TestClock.adjust("5 seconds");
+    yield* pass;
+    assert.lengthOf(stops, 4);
+    assert.lengthOf([...new Set(stops)], 1, "one command, whoever sends it");
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='cancelled',resolved_at=${asked}`;
+    yield* TestClock.adjust("1 hour");
+    yield* pass;
+    assert.lengthOf(stops, 4);
+  }).pipe(Effect.provide(base));
+});

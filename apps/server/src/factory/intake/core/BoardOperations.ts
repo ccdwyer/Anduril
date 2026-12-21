@@ -712,7 +712,9 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   }
   const questions = new Map<string, OpenQuestion>();
   const shownRequests = new Set(rows.map((row) => spendKey([row.projectId, row.requestId])));
-  for (const question of yield* readOpenQuestions(sql).pipe(Effect.mapError(storeError))) {
+  for (const question of yield* readOpenQuestions(sql, startedAtMs).pipe(
+    Effect.mapError(storeError),
+  )) {
     const own = spendKey([question.projectId, question.requestId]);
     const parent = parents.get(own);
     // A ticket without its own card asks on its feature's.
@@ -913,10 +915,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             op.question = {
               threadId: question.threadId,
               askedAtMs: question.askedAtMs,
-              // A turn resumed by a restart no longer ends at its first deadline.
-              ...(question.turnStartedAtMs >= startedAtMs
-                ? { answerByMs: question.answerByMs }
-                : {}),
+              ...(question.answerByMs === null ? {} : { answerByMs: question.answerByMs }),
             };
           }
           return workerPaused

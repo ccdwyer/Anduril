@@ -343,6 +343,7 @@ export function makeReviewTransport(
         return yield* observed(view, pinned(view)).pipe(db);
       },
     ),
+    ...(local.stopAcceptedTurn ? { stopAcceptedTurn: local.stopAcceptedTurn } : {}),
     loadBuilderPatch: Effect.fn("ReviewTransport.loadBuilderPatch")(function* (receipt) {
       const jobId = jobFor(receipt.dispatchId, true);
       if (receipt.turnId !== jobId || receipt.threadId !== ids(jobId).threadId)

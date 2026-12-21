@@ -96,7 +96,10 @@ import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 
 import { BUILDER_THREAD_DELETED, RESTART_LIMIT } from "./FactoryThreadGuards.ts";
 import { readBuildsPin } from "./BuildsSwitch.ts";
+import { TURN_TIME_LIMIT } from "./TurnTimeLimit.ts";
 
+// The dispatcher ends the turn: only it leaves out the time spent waiting for an answer.
+const UNTIL_ENDED_MS = Number.MAX_SAFE_INTEGER;
 const CARRIED_SEND_WAIT_MS = 10 * 60_000;
 const CARRIED_SEND_POLL = Duration.seconds(1);
 const UNENDED_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -184,6 +187,39 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
       );
       const orchestrator = yield* Effect.serviceOption(OrchestratorV2);
+      const interruptTurn = Effect.fn("ExecutionRuntime.interruptTurn")(function* (
+        target: Pick<
+          Parameters<typeof threads.interruptThread>[0],
+          "projectId" | "threadId" | "runId" | "reason"
+        >,
+        key: string,
+        timeoutMs = 5_000,
+      ) {
+        // A durable interrupt would veto restart recovery as if the owner had pressed Stop.
+        if (yield* shuttingDown) return;
+        yield* threads
+          .interruptThread({
+            ...target,
+            commandId: CommandId.make(`factory-int:${key}`),
+            followRestart: true,
+          })
+          .pipe(Effect.interruptible, Effect.timeout(Duration.millis(timeoutMs)), Effect.ignore);
+      });
+      const stopRequest = (
+        target: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+        runId: RunId,
+      ) =>
+        turnRecords(target, ["turnItems"], {
+          turnItemRunId: runId,
+          turnItemTypes: ["run_interrupt_request"],
+        }).pipe(
+          Effect.map(({ turnItems }) =>
+            turnItems.find((item) => item.type === "run_interrupt_request" && item.runId === runId),
+          ),
+          Effect.interruptible,
+          Effect.timeout("5 seconds"),
+          Effect.catchCause(() => Effect.undefined),
+        );
       // A deleted builder thread keeps its projection, so its turn still settles from what it recorded.
       const turnRecords = <K extends ProjectionRecordField>(
         target: { readonly projectId: ProjectId; readonly threadId: ThreadId },
@@ -301,6 +337,13 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         );
         const quoted = failure ? ` ("${failure.message.replace(/\.$/, "")}")` : "";
         if (lastRun.status !== "failed") {
+          const stop = yield* stopRequest(target, lastRun.id);
+          const limitedAt =
+            stop?.type === "run_interrupt_request" &&
+            stop.message === TURN_TIME_LIMIT &&
+            stop.startedAt !== null
+              ? DateTime.formatIso(stop.startedAt)
+              : null;
           // A dismissed or answered question left a record; one that lapsed with the turn did not.
           const unanswered = sql
             ? yield* sql`
@@ -309,11 +352,13 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                   ON t.provider_turn_id=q.provider_turn_id AND t.thread_id=q.thread_id
                 WHERE q.thread_id=${target.threadId} AND t.run_attempt_id=${lastRun.activeAttemptId}
                   AND q.kind='user_input' AND q.status IN ('cancelled','expired')
+                  ${limitedAt ? sql`AND q.resolved_at>=${limitedAt}` : sql``}
                   AND NOT EXISTS (SELECT 1 FROM factory_steering_answers a
                     WHERE a.thread_id=q.thread_id AND a.runtime_request_id=q.runtime_request_id)
               `.pipe(Effect.orElseSucceed(() => []))
             : [];
           if (unanswered.length) return "the builder asked a question that was not answered";
+          if (limitedAt) return TURN_TIME_LIMIT;
           return continued
             ? "the server restarted during this turn, and its continuation was stopped"
             : undefined;
@@ -499,12 +544,17 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         if (lastRun.status !== "completed") {
           const status =
             lastRun.status === "failed" ? ("failed" as const) : ("interrupted" as const);
+          const reason = unclaimed
+            ? undefined
+            : yield* endedReason(target, lastRun, chain.length > 1);
+          if (reason === TURN_TIME_LIMIT)
+            return { ...receipt, text: "", status: "timed_out" as const };
           return {
             ...receipt,
             text: "",
             status,
             ...(!unclaimed
-              ? optionalReason(yield* endedReason(target, lastRun, chain.length > 1))
+              ? optionalReason(reason)
               : {
                   errorMessage:
                     status === "failed"
@@ -701,6 +751,20 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               : result;
           },
         ),
+        stopAcceptedTurn: Effect.fn("ExecutionRuntime.stopAcceptedTurn")(function* (
+          { dispatchId, projectId, threadId, turnId },
+          key,
+        ) {
+          yield* interruptTurn(
+            {
+              projectId: ProjectId.make(projectId),
+              threadId: ThreadId.make(threadId),
+              runId: RunId.make(turnId),
+              reason: `Factory dispatch ${dispatchId} interrupted before completion.`,
+            },
+            `${dispatchId}:${key}`,
+          );
+        }),
         dispatchTurn: Effect.fn("ExecutionRuntime.AgentTurnTransport.dispatchTurn")(
           function* (request) {
             if (!providers || !launches) return yield* unavailable.dispatchTurn(request);
@@ -910,24 +974,20 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
 
             const interruptActiveTurn = Effect.fn("ExecutionRuntime.interruptActiveTurn")(
               function* (reason: string, activeRunId: RunId = runId) {
-                // A durable interrupt would veto restart recovery as if the owner had pressed Stop.
-                if (yield* shuttingDown) return;
-                yield* threads
-                  .interruptThread({
+                // The later request replaces the earlier one, so keep a person's stop a stop.
+                const limited =
+                  request.timeLimitReached?.() === true &&
+                  (yield* stopRequest({ projectId, threadId }, activeRunId)) === undefined;
+                yield* interruptTurn(
+                  {
                     projectId,
-                    commandId: CommandId.make(
-                      `factory-int:${hash.slice(0, 24)}:${NodeCrypto.randomUUID().slice(0, 8)}`,
-                    ),
                     threadId,
                     runId: activeRunId,
-                    followRestart: true,
-                    reason,
-                  })
-                  .pipe(
-                    Effect.interruptible,
-                    Effect.timeout(Duration.millis(Math.min(request.timeoutMs, 5_000))),
-                    Effect.ignore,
-                  );
+                    reason: limited ? TURN_TIME_LIMIT : reason,
+                  },
+                  `${hash.slice(0, 24)}:${NodeCrypto.randomUUID().slice(0, 8)}`,
+                  Math.min(request.timeoutMs, 5_000),
+                );
               },
             );
 
@@ -946,7 +1006,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 projectId,
                 threadId,
                 runId,
-                timeoutMs: request.timeoutMs,
+                timeoutMs: UNTIL_ENDED_MS,
               })
               .pipe(
                 Effect.onError(() =>
@@ -1002,7 +1062,7 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                     projectId,
                     threadId,
                     runId: carriedRunId,
-                    timeoutMs: request.timeoutMs,
+                    timeoutMs: UNTIL_ENDED_MS,
                   })
                   .pipe(
                     Effect.onError(() =>
