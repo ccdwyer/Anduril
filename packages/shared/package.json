@@ -511,6 +511,10 @@
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
     },
+    "./testing/factorySecretNames": {
+      "types": "./src/testing/factorySecretNames.ts",
+      "import": "./src/testing/factorySecretNames.ts"
+    },
     "./testing/gitRepositoryEnv": {
       "types": "./src/testing/gitRepositoryEnv.ts",
       "import": "./src/testing/gitRepositoryEnv.ts"

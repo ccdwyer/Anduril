@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise native implicit environment inheritance in a fresh process.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
-import { withoutFactorySecrets } from "@t3tools/shared/HostProcess";
+import { isFactoryServerOnlyKey, withoutFactorySecrets } from "@t3tools/shared/HostProcess";
+import { factorySecretNames } from "@t3tools/shared/testing/factorySecretNames";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Command } from "effect/cli";
 import * as Effect from "effect/Effect";
@@ -53,38 +55,42 @@ it("points web checks at the same home using the server's launch mode", () => {
   );
 });
 
-const privateKeys = [
-  "T3CODE_FACTORY_QUEUE_POSTGRES_URL",
-  "T3CODE_FACTORY_REDIS_URL",
-  "T3CODE_FACTORY_NATS_TOKEN",
-  "T3CODE_FACTORY_NATS_URL",
-  "T3CODE_FACTORY_SNAPSHOT_S3",
-  "T3CODE_FACTORY_VAULT_KV_V2",
-  "T3CODE_FACTORY_OIDC",
-  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_SECRET",
-  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL",
-  "FACTORY_LIVE_SFU_TOKEN",
-  "FACTORY_LIVE_SFU_URL",
-  "FACTORY_WORKER_SIGNING_SECRET",
-  "T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON",
-  "T3_FACTORY_VAULT_MASTER_KEY_HEX",
-  "T3_FACTORY_AUDIT_HMAC_KEY",
-  "T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY",
-  "T3_FACTORY_TENANT_SECRET_TEST",
-  "FACTORY_INTAKE_TEST",
-  "FACTORY_SECRET_TEST",
-  "t3code_factory_new_token",
-];
 const publicEnv = {
   T3CODE_FACTORY_DEFAULT_MODEL: "test-model",
   T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+  ANDURIL_FACTORY_DEFAULT_MODEL: "test-model",
 };
-const canaries = Object.fromEntries(privateKeys.map((name) => [name, "disposable-canary"]));
+const canaries = Object.fromEntries(factorySecretNames.map((name) => [name, "disposable-canary"]));
 
 it("filters explicit child environments without modifying the source", () => {
   const source = { ...publicEnv, ...canaries };
   expect(withoutFactorySecrets(source)).toEqual(publicEnv);
   expect(source).toEqual({ ...publicEnv, ...canaries });
+});
+
+it("classifies every setting the same under the name people set and the name the server reads", () => {
+  const root = NodeURL.fileURLToPath(new URL("../../../../", import.meta.url));
+  const sources = NodeFS.globSync(["apps/server/src/**/*.ts", "packages/*/src/**/*.ts"], {
+    cwd: root,
+  }).map((file) => NodeFS.readFileSync(root + file, "utf8"));
+  const names = new Set(
+    sources.flatMap((text) =>
+      Array.from(text.matchAll(/\b(?:T3CODE|ANDURIL)_([A-Z0-9_]+)\b/g), ([, name]) => name!),
+    ),
+  );
+  expect(names).toContain("FACTORY_NATS_TOKEN");
+  expect(
+    [...names].filter(
+      (name) =>
+        isFactoryServerOnlyKey(`T3CODE_${name}`) !== isFactoryServerOnlyKey(`ANDURIL_${name}`),
+    ),
+  ).toEqual([]);
+  // A Factory setting the server itself treats as secret must be on the rule.
+  const redacted = sources.flatMap((text) =>
+    Array.from(text.matchAll(/Redacted\("(\w*FACTORY_\w+)"/g), ([, name]) => name!),
+  );
+  expect(redacted).toContain("T3CODE_FACTORY_REDIS_URL");
+  expect(redacted.filter((name) => !isFactoryServerOnlyKey(name))).toEqual([]);
 });
 
 it("keeps server configuration available while an implicitly spawned build inherits no credentials", () => {
@@ -96,7 +102,8 @@ it("keeps server configuration available while an implicitly spawned build inher
     import * as ConfigProvider from "effect/ConfigProvider";
     import * as Effect from "effect/Effect";
     import { isolateFactoryEnvironment, serverValue } from "./ServerEnvironment.ts";
-    const keys = ${JSON.stringify(privateKeys)};
+    import { scrubBuildText } from "./plugins/verifiers/MobileBuild.ts";
+    const keys = ${JSON.stringify(factorySecretNames)};
     if (serverValue("FACTORY_LIVE_SFU_TOKEN") !== "disposable-canary") throw Error("fallback");
     const provider = isolateFactoryEnvironment();
     for (const name of keys) {
@@ -107,6 +114,8 @@ it("keeps server configuration available while an implicitly spawned build inher
     const child = execFileSync(process.execPath, ["-e",
       "if (Object.values(process.env).includes('disposable-canary') || process.env.T3CODE_FACTORY_DEFAULT_MODEL !== 'test-model') process.exit(1); process.stdout.write('ok')"
     ]);
+    const log = scrubBuildText("found disposable-canary", { env: process.env, home: "/home/dev" });
+    if (log !== "found [redacted]") throw Error(log);
     process.stdout.write(child);
   `;
   expect(
