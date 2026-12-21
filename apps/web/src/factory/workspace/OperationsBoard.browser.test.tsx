@@ -2028,6 +2028,45 @@ describe("Factory operations board", () => {
       checkout.verification = "verified";
     }
   });
+  it("warns on the Board that a passed check was already true, and never says verified alone", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const change = (alreadyTrue: boolean, judgedBy?: string) => {
+      checkout.unprovenChange = {
+        candidateId: "candidate",
+        checks: [{ criterionId: "visible", alreadyTrue }],
+        ...(judgedBy && { judgedBy }),
+      };
+    };
+    try {
+      const board = () => (
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      );
+      change(false);
+      await using screen = await render(board());
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      for (const [alreadyTrue, judgedBy, text] of [
+        [false, undefined, "Factory is still checking whether this was already true"],
+        [true, undefined, "The check passed, but this was already true before the build."],
+        [true, "someone-who-left", "Judged by a person"],
+      ] as const) {
+        change(alreadyTrue, judgedBy);
+        await screen.rerender(board());
+        expect(ticket.element().textContent).toContain(text);
+        expect(ticket.element().textContent).not.toMatch(/Verified|checks passed/i);
+      }
+    } finally {
+      delete checkout.unprovenChange;
+    }
+  });
   it("lets an owner choose automatic, bug or not a bug, and shows why it is a bug", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
       string,

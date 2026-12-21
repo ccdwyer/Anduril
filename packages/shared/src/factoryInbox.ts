@@ -10,6 +10,7 @@ import {
   type FactoryCheckComparison,
   type FactoryFeatureProgress,
   type FactoryIntakeListWorkItemsResult,
+  type FactoryUnprovenChange,
   type FactoryWorkItem,
   type FactoryWorkItemOperation,
   type ProjectId,
@@ -326,7 +327,10 @@ export function ticketStatus(
     case "shared":
       return gt`Waiting for ${{ step }} to finish editing the same files.`;
     case "verified":
-      return gt`Verified`;
+      return t.checks?.some((check) => check.comparison?.state === "already_true")
+        ? // Its check says below that it shows no change, so the ticket never reads as verified.
+          gt`Checked`
+        : gt`Verified`;
     case "queued":
       return gt`Queued`;
     case "building":
@@ -589,6 +593,28 @@ export function personLookText(
   return judge && judge !== judgedBy ? gt`Judged by ${{ judge }}` : gt`Judged by a person`;
 }
 
+/** Stands in for "verified" while the passed checks don't show what the build changed. */
+export function unprovenChangeText(
+  change: FactoryUnprovenChange,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  if (change.judgedBy) return personLookText({ judgedBy: change.judgedBy }, gt, name);
+  return change.checks.some((check) => check.alreadyTrue)
+    ? alreadyTrueText(gt)
+    : stillComparingText(gt);
+}
+export const alreadyTrueText = (gt: Translate) =>
+  gt`The check passed, but this was already true before the build.`;
+export const stillComparingText = (gt: Translate) =>
+  gt`The check passed. Factory is still checking whether this was already true before the build.`;
+
+/** Phones can't show a build, so they say where a person looks at it, or that waiting helps too. */
+export const lookOnWebText = (change: FactoryUnprovenChange | undefined, gt: Translate) =>
+  change && change.checks.every((check) => !check.alreadyTrue)
+    ? gt`Factory is still checking whether this was already true before the build. Wait a few minutes, or open the web app, look at this build and tick what you see.`
+    : gt`Open the web app to look at this build. You can tick what you see and approve it there.`;
+
 /** No approval of a run can be given while a check of that run has not run. */
 export const approvalWaitsForCheck = (
   waiting: boolean,
@@ -655,10 +681,21 @@ export function remoteCheckText(
   return quiet ? waiting + " " + gt`No recent response.` : waiting;
 }
 
-export function remoteProofText(notice: FactoryWorkItemOperation["buildNotice"], gt: Translate) {
+export function remoteProofText(
+  op:
+    | Pick<FactoryWorkItemOperation, "buildNotice" | "personLook" | "unprovenChange">
+    | null
+    | undefined,
+  gt: Translate,
+) {
+  const notice = op?.buildNotice;
   if (!notice || typeof notice === "string" || notice[0] !== "locations") return null;
   const [, builder, checks] = notice;
-  const summary = gt`Built on ${{ worker: builder ?? gt`this server` }}. Verified on this server.`;
+  const worker = builder ?? gt`this server`;
+  const summary =
+    op.personLook || op.unprovenChange
+      ? gt`Built on ${{ worker }}. Checked on this server.`
+      : gt`Built on ${{ worker }}. Verified on this server.`;
   return checks.length
     ? summary + " " + gt`Extra checks on ${{ workers: checks.join(", ") }}.`
     : summary;
@@ -790,7 +827,9 @@ export function runProgress(
         ? gt`Verification queued`
         : gt`Checking build`;
     case "verified":
-      return gt`Verified build`;
+      return ticket.operation?.unprovenChange
+        ? unprovenChangeText(ticket.operation.unprovenChange, gt, name)
+        : gt`Verified build`;
     case "answered":
       return gt`Review submitted`;
     case "pr":
@@ -1012,8 +1051,8 @@ export function comparisonMessage(result: FactoryCheckComparison, gt: Translate,
   if (result.state === "not_already_true") return null;
   if (result.state === "already_true")
     return canOpen
-      ? gt`This was already true before the build, so the check can't show what changed. Look at the build yourself before you decide.`
-      : gt`This was already true before the build, so the check can't show what changed.`;
+      ? gt`The check passed, but this was already true before the build. Look at the build yourself before you decide.`
+      : alreadyTrueText(gt);
   return result.state === "comparing"
     ? gt`Comparing with the starting version…`
     : result.reason === "build"

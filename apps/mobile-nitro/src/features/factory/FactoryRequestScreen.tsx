@@ -7,6 +7,7 @@ import {
 import {
   type DecisionRecordView,
   type EnvironmentId,
+  type FactoryUnprovenChange,
   type SteeringDecisionAction,
   ThreadId,
 } from "@t3tools/contracts";
@@ -16,6 +17,7 @@ import {
   approvalWaitsForCheck,
   itemText,
   needsDecisionNote,
+  lookOnWebText,
   remoteProofText,
 } from "@t3tools/shared/factoryInbox";
 import { msg, t } from "gt-i18n";
@@ -55,6 +57,7 @@ function DecisionCard(props: {
   readonly state: DecisionCardState;
   readonly releases: boolean;
   readonly names: MemberNames;
+  readonly unproven: FactoryUnprovenChange | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -128,11 +131,7 @@ function DecisionCard(props: {
         <View layout={{ gap: 8, paddingTop: 4 }}>
           {state.looksOnWeb ? (
             <Text fontSize={14} color={theme.foreground}>
-              {m(
-                msg(
-                  "Open the web app to look at this build. You can tick what you see and approve it there.",
-                ),
-              )}
+              {lookOnWebText(props.unproven, t)}
             </Text>
           ) : null}
           {state.notice === undefined ? null : (
@@ -296,7 +295,7 @@ export function FactoryRequestScreen() {
     workUpdate ||
     needsUpdate(decisionsResult.value) ||
     (access.kind === "member" && needsUpdate(access.principal));
-  const location = !update && remoteProofText(operation?.buildNotice, t);
+  const location = !update && remoteProofText(operation, t);
   const settled = !update && operation?.intake === "settled";
   const viewer =
     !update && workResult._tag === "Success" && access.kind === "member" ? access.principal : null;
@@ -350,7 +349,9 @@ export function FactoryRequestScreen() {
             viewer,
             settled,
             queued: queuedFor(outbox, environmentId, decision),
-            needsLook: !!operation?.personLook && !operation.personLook.judgedBy,
+            needsLook:
+              !!operation?.unprovenChange ||
+              (!!operation?.personLook && !operation.personLook.judgedBy),
           });
           return (
             <DecisionCard
@@ -361,6 +362,7 @@ export function FactoryRequestScreen() {
               state={view.state}
               releases={view.releases}
               names={names}
+              unproven={operation?.unprovenChange}
             />
           );
         })

@@ -4,6 +4,7 @@ import {
   checkFailedText,
   earlierChecksPassedText,
   personLookText,
+  unprovenChangeText,
   remoteOutcome,
   statusText,
 } from "@t3tools/shared/factoryInbox";
@@ -207,11 +208,11 @@ function verificationLabel(
   roster: Roster,
 ) {
   const { verification, checkPause } = operation ?? {};
-  if (operation?.personLook)
-    return personLookText(operation.personLook, gt, (id) => {
-      const member = roster.find(id);
-      return member && memberDisplayName(member);
-    });
+  const name = (id: string) => {
+    const member = roster.find(id);
+    return member && memberDisplayName(member);
+  };
+  if (operation?.personLook) return personLookText(operation.personLook, gt, name);
   if (checkPause && (verification === "verified" || verification === "project_checks_passed"))
     return earlierChecksPassedText(gt);
   switch (verification) {
@@ -221,7 +222,9 @@ function verificationLabel(
     case "project_checks_passed":
       return gt`Project checks passed`;
     case "verified":
-      return gt`Verified build`;
+      return operation?.unprovenChange
+        ? unprovenChangeText(operation.unprovenChange, gt, name)
+        : gt`Verified build`;
     case "pending":
       return buildNoticeText(operation, gt) ?? gt`Verification queued`;
     case "running":

@@ -11,7 +11,9 @@ import {
 import { memberDisplayName } from "@t3tools/client-runtime/state/factory-collaboration";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  lookOnWebText,
   remoteProofText,
+  unprovenChangeText,
   needsDecisionNote,
   personLookText,
   reviewDecisionText,
@@ -280,6 +282,10 @@ function Decision({
     gt,
     (id) => memberDisplayName(review.access.members, id),
   );
+  const unproven =
+    review.row.operation?.unprovenChange?.candidateId === candidate.manifest.candidateId
+      ? review.row.operation.unprovenChange
+      : undefined;
   const checks = candidate.projectJudgment?.commands ?? candidate.projectChecks ?? [];
   return (
     <>
@@ -343,6 +349,13 @@ function Decision({
       {!report && <Text>{gt`Status unavailable`}</Text>}
       {look && !judgment.confirmed && (
         <Text className="font-t3-medium">{gt`Open the web app to look at this build. You can tick what you see and approve it there.`}</Text>
+      )}
+      {unproven && (
+        <Text className="font-t3-medium">
+          {unproven.judgedBy
+            ? unprovenChangeText(unproven, gt, (id) => memberDisplayName(review.access.members, id))
+            : lookOnWebText(unproven, gt)}
+        </Text>
       )}
       {!look &&
         judgment?.criteria.map((c) => (
@@ -626,7 +639,7 @@ export function FactoryReview({
       });
     return () => controller.abort();
   }, [registry, environmentId, actor, key, opened, inspect, session]);
-  const location = remoteProofText(operation?.buildNotice, gt);
+  const location = remoteProofText(operation, gt);
   return (
     <>
       <Text className="text-foreground-muted">

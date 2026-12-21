@@ -201,6 +201,8 @@ export function reviewActions(review: Review) {
   const approved =
     (!op.comparisonCandidateId || op.comparisonCandidateId === build.candidateId) &&
     !candidate.projectJudgment &&
+    // The server wants a person's tick for these, and this app can't show them the build.
+    !op.unprovenChange &&
     !candidate.verification?.bugfixProof &&
     !op.reverify &&
     !candidate.verification?.reverify &&

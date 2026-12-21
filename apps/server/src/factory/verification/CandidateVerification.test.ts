@@ -29,6 +29,7 @@ import {
   WorkerId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -50,6 +51,7 @@ import {
 } from "../plugins/host/CandidateVerifierPresets.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
+import { COMPARISON_LIMIT_MS, shownChanges } from "./ShownChanges.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
@@ -1636,6 +1638,7 @@ const setupComparison = Effect.gen(function* () {
   yield* sql`INSERT INTO factory_plugin_project_bindings(project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
         VALUES('project','factory.verifier.web',1,${config},'{}',0)`;
   yield* runFactoryFeatureMigrations();
+  yield* runFactorySteeringMigrations();
   yield* setupCandidate({ ...baseCandidate, baseSha: "parent-result" });
   yield* sql`INSERT INTO factory_builds_switches(scope,enabled,updated_by,updated_at_ms) VALUES ('server',1,'owner',1),('project:project',1,'owner',1)`;
   yield* sql`INSERT INTO factory_evidence_criteria VALUES ('checkout','request',1,'web','Checkout','Checkout is visible',${"a".repeat(64)},'["build"]',0)`;
@@ -1702,6 +1705,16 @@ it.effect(
     ) VALUES ('pass-2','new-check','new-request','new-run','new-attempt',1,'web','1','pass',1,
       'visible','visible','["screenshot"]',1001,1,'head','build')`;
       yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+      const order = Effect.map(pendingComparisons(sql), (rows) =>
+        rows.map((row) => row.candidate_id),
+      );
+      assert.deepEqual(yield* order, ["new", "candidate"]);
+      // Somebody who can't tick waits for this result, so it goes before a newer build's.
+      yield* sql`INSERT INTO factory_steering_decisions(decision_id,card_json,state,opened_at,request_id)
+        VALUES('gate:run:review:release',
+          '{"binding":{"intentRevision":1,"headRevision":"head","build":"build"}}','open','1','request')`;
+      assert.deepEqual(yield* order, ["candidate", "new"]);
+      yield* sql`UPDATE factory_steering_decisions SET state='closed'`;
       const reads: string[] = [];
       const next = compareNext("unused", () =>
         Effect.succeed([{ criterionId: "checkout", state: "already_true" }]),
@@ -1741,6 +1754,57 @@ it.effect(
     ),
 );
 
+it.effect("the Board says what an unfinished comparison means, and for how long", () =>
+  Effect.gen(function* () {
+    const sql = yield* setupComparison;
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* recordPass(sql, "pass-1", 1);
+    const op = {
+      projectId: ProjectId.make("project"),
+      verification: "verified",
+      reviewCandidateId: "candidate",
+    };
+    const read = (finished = false) =>
+      Effect.map(
+        Effect.all([boardComparisons(sql, [op]), shownChanges(sql, ["candidate"])]),
+        ([saved, shown]) =>
+          withComparisons({ ...op, finished }, saved, shown.get("candidate")).comparisons?.[0],
+      );
+    const unproven = Effect.map(
+      shownChanges(sql, ["candidate"]),
+      (shown) => shown.get("candidate")?.unproven,
+    );
+    yield* sql`UPDATE factory_evidence_verdicts SET recorded_at_ms=${yield* Clock.currentTimeMillis}`;
+    yield* TestClock.adjust(COMPARISON_LIMIT_MS - 1);
+    assert.deepEqual(yield* read(), { criterionId: "checkout", state: "comparing" });
+    assert.deepEqual(yield* unproven, {
+      candidateId: "candidate",
+      checks: [{ criterionId: "checkout", alreadyTrue: false }],
+    });
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* read(), {
+      criterionId: "checkout",
+      state: "not_compared",
+      reason: "timeout",
+    });
+    assert.isUndefined(yield* unproven);
+    // Builds that ended before comparisons existed keep saying nothing.
+    assert.isUndefined(yield* read(true));
+    // A server that stopped while comparing left this row, and nothing finishes it after a merge.
+    yield* sql`INSERT INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state)
+      SELECT p.candidate_id,v.criterion_id,v.verdict_id,p.digest,'comparing'
+      FROM factory_candidate_verifier_presets p,factory_evidence_verdicts v`;
+    assert.deepEqual(yield* read(true), {
+      criterionId: "checkout",
+      state: "not_compared",
+      reason: "timeout",
+    });
+  }).pipe(
+    Effect.provide(inMemoryLedger),
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+  ),
+);
+
 it.effect.each([
   "already_true",
   "not_already_true",
@@ -1770,6 +1834,7 @@ it.effect.each([
     const evidence = passEvaluation("pass-1");
     const started = yield* Deferred.make<void>();
     let launches = 0;
+    const seen: unknown[] = [];
     const next = compareNext("unused", (input) =>
       Effect.gen(function* () {
         assert.strictEqual(input.baseSha, "parent-result");
@@ -1798,7 +1863,11 @@ it.effect.each([
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(FactoryCoordinator, {
-            notifyStatusChange: () => Effect.void,
+            notifyStatusChange: (requestId) =>
+              sql`SELECT ${requestId} AS request,state FROM factory_check_comparisons`.pipe(
+                Effect.orDie,
+                Effect.map((rows) => void seen.push(...rows)),
+              ),
             currentIntentRevision: () => Effect.succeed(ids.intentRevision),
           }),
           Layer.mock(VerdictPort, {
@@ -1875,6 +1944,13 @@ it.effect.each([
     }
     yield* next;
     const result = yield* read;
+    // An open review learns of the saved result at once, not at its next refresh.
+    assert.deepEqual(
+      seen,
+      ["replacement", "priority", "pause"].includes(scenario)
+        ? []
+        : [{ request: "request", state: result?.state }],
+    );
     assert.strictEqual(launches, scenario === "restart" ? 2 : 1);
     if (scenario === "replacement") assert.isUndefined(result);
     else if (scenario === "priority" || scenario === "pause")

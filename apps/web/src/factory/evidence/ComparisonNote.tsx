@@ -24,4 +24,21 @@ export function ComparisonNote({
   );
 }
 
+/** One of several sentences in the space of the longest, so nothing moves when it changes. */
+export function SteadyText({ options, shown }: { options: readonly string[]; shown: string }) {
+  return (
+    <span className="grid">
+      {[...new Set([...options, shown])].map((text) => (
+        <span
+          key={text}
+          aria-hidden={text !== shown}
+          className={`col-start-1 row-start-1 ${text === shown ? "" : "invisible"}`}
+        >
+          {text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export { comparisonFor } from "@t3tools/shared/factoryInbox";

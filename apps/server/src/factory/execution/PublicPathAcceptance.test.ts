@@ -916,6 +916,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     | "featureBlocked"
     | "intake"
     | "verification"
+    | "comparison"
     | "approval"
     | "review"
     | "landing"
@@ -975,6 +976,14 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
         WHERE j.candidate_id=? AND j.status NOT IN ('pending','running') AND NOT EXISTS (
           SELECT 1 FROM factory_fleet_leases l
           WHERE l.request_id=m.request_id AND l.step_id=m.step_id AND l.active=1
+        )`,
+      // Approving a passed website check waits until Factory knows whether it shows a change.
+      comparison: `SELECT 1 FROM factory_check_comparisons a
+        JOIN factory_evidence_verdicts v ON v.verdict_id=a.verdict_id AND v.invalidated_at_ms IS NULL
+        JOIN factory_candidate_verifier_presets p ON p.candidate_id=a.candidate_id AND p.digest=a.preset
+        WHERE a.candidate_id=? AND a.state<>'comparing' AND v.generation=(
+          SELECT MAX(generation) FROM factory_evidence_verdicts
+          WHERE criterion_id=v.criterion_id AND run_id=v.run_id
         )`,
       approval:
         "SELECT 1 FROM factory_approval_wakeups WHERE decision_id=? AND status IN ('completed','failed')",
@@ -2694,6 +2703,7 @@ it.live.each(["merge", "squash"] as const)(
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       const before = yield* pm["factory.decisions.listForRequest"]({ requestId });
       const gate = before.decisions.find((decision) => decision.state === "open");
       assert.isDefined(gate);
@@ -2928,6 +2938,7 @@ it.live("runs the approved request in a leased Git worktree with a local builder
       assert.deepStrictEqual(manifest.changedPaths, ["index.html"]);
       assert.strictEqual(trace.checkpoints.at(-1)?.status, "waiting_approval");
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       const verified = yield* pm["factory.execution.getCandidateManifest"]({
         candidateId: manifest.candidateId,
       });
@@ -4549,6 +4560,7 @@ it.live.each(["missing", "changed"] as const)(
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       const readVerification = () =>
         admin["factory.execution.getCandidateManifest"]({ candidateId: manifest.candidateId }).pipe(
           Effect.map(({ verification }) => verification),
@@ -5424,6 +5436,7 @@ it.live.each(actionCases)(
           [{ verdict: "pass", executed: true }],
           shown,
         );
+        yield* waitForCommit(server.home, "comparison", manifest.candidateId);
         yield* approve;
         return;
       }
@@ -5492,6 +5505,7 @@ it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) 
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       const checked = yield* pm["factory.execution.getCandidateManifest"]({
         candidateId: manifest.candidateId,
       });
@@ -5861,6 +5875,7 @@ it.live(
         correlationId: correlation.correlationId,
       });
       yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       // The canvas path leaves version 2 published and version 1 active after its rollback.
       const next = yield* prepareRevision(
         admin,
@@ -5922,6 +5937,7 @@ it.live("keeps an unrelated push on the base parked when the PR merge does not l
       correlationId: correlation.correlationId,
     });
     yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    yield* waitForCommit(server.home, "comparison", manifest.candidateId);
     const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
     const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
     assert.isDefined(gate);
@@ -6003,6 +6019,7 @@ it.live("keeps verified evidence with the project's current owners only", ({ tas
       correlationId: correlation.correlationId,
     });
     yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    yield* waitForCommit(server.home, "comparison", manifest.candidateId);
     const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
     const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
     assert.isDefined(gate);
@@ -6107,6 +6124,7 @@ const approveRelease = Effect.fn("PublicPath.approveRelease")(function* (
     correlationId: correlation.correlationId,
   });
   yield* waitForCommit(server.home, "verification", manifest.candidateId);
+  if (platform === "web") yield* waitForCommit(server.home, "comparison", manifest.candidateId);
   const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
   const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
   assert.isDefined(gate, `No open release gate for ${text}`);
@@ -6201,6 +6219,7 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
           correlationId: correlation.correlationId,
         });
         yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        yield* waitForCommit(server.home, "comparison", manifest.candidateId);
         const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
         const gate = decisions.find(
           (d) => d.state === "open" && d.headRevision === manifest.headSha,
@@ -6758,6 +6777,7 @@ it.live(
       );
       // The Android binding has no criterion to check, so the emulator is never touched.
       assert.isEmpty(adbCalls(), shown);
+      yield* waitForCommit(server.home, "comparison", manifest.candidateId);
       const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
       const gate = decisions.find((decision) => decision.state === "open");
       assert.isDefined(gate, shown);
@@ -6992,6 +7012,7 @@ it.live(
       });
       const { candidateId } = manifest;
       yield* waitForCommit(server.home, "verification", candidateId);
+      yield* waitForCommit(server.home, "comparison", candidateId);
       const readVerification = () =>
         admin["factory.execution.getCandidateManifest"]({ candidateId }).pipe(
           Effect.map(({ verification }) => verification),
@@ -7047,6 +7068,7 @@ it.live(
       assert.isFalse(rerun.replayed);
       assert.isTrue((yield* admin["factory.execution.rerunCandidateVerification"](again)).replayed);
       yield* waitForCommit(server.home, "verification", candidateId);
+      yield* waitForCommit(server.home, "comparison", candidateId);
       const reverified = yield* readVerification();
       assert.strictEqual(reverified?.status, "verified");
       assert.isUndefined(reverified?.reverify);
@@ -7376,6 +7398,7 @@ it.live("refuses every answer to an approval opened beside a check that did not 
     const review = yield* boardUntil(admin, requestId, (op) => (op?.pendingApprovals ?? 0) > 0);
     assert.strictEqual(review?.pendingApprovals, 1, JSON.stringify(review));
     assert.isDefined((yield* readGate)?.sendBack);
+    yield* waitForCommit(server.home, "comparison", manifest.candidateId);
     const { decision } = yield* admin["factory.decisions.decide"]({
       ...command,
       action: "approve",

@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
@@ -51,6 +52,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as ServerConfig from "../../../config.ts";
 import { rerunCandidateVerification } from "../../verification/CandidateRerun.ts";
+import { runBugfixProofMigrations } from "../../verification/BugfixProofMigrations.ts";
+import { COMPARISON_LIMIT_MS, shownChanges } from "../../verification/ShownChanges.ts";
 import { ArtifactStorePort } from "../artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "../verdicts/VerdictPort.ts";
 import * as ArtifactStore from "../artifacts/ArtifactStore.ts";
@@ -1913,6 +1916,243 @@ it.effect.each(["ticked", "already judged"] as const)(
       ),
     );
   },
+);
+
+/** A verified website build whose settings are recorded, so its check is compared with the starting version. */
+const comparedRelease = (shape: "release" | "approve_pr" | "dec" = "release") =>
+  Effect.gen(function* () {
+    const release = yield* verifiedRelease(
+      OWNER,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runFactoryPluginMigrations();
+        yield* sql`INSERT INTO factory_plugins (
+            name, version, kind, capabilities_json, secret_names_json, config_schema_json, registered_at_ms
+          ) VALUES ('factory.verifier.web', '1', 'verifier', '[]', '[]', '{}', 0)`;
+        yield* bindVerifier("web", "committed", 1, 0);
+      }).pipe(Effect.orDie),
+      shape === "release" ? "pm" : "intake",
+      shape,
+    );
+    const { sql, rpc, candidate, criterion, manifest, decisionId, proof, runId } = release;
+    const passAgain = release.verdicts.submit({
+      criterionId: criterion.criterionId,
+      requestId: REQUEST_ID,
+      runId,
+      attemptId: ATTEMPT_1,
+      intentRevision: REV_0,
+      headRevision: manifest.headSha,
+      buildId: manifest.buildId,
+      pluginName: "factory.verifier.web",
+      pluginVersion: "1.0.0",
+      verdict: "pass",
+      executed: true,
+      expectedSummary: criterion.expectationText,
+      observedSummary: "Checkout is visible",
+      artifactIds: [proof.artifactId],
+    });
+    if (shape !== "dec")
+      yield* waitingRun(shape === "release" ? "review" : "approve_pr", decisionId);
+    const { candidateId } = candidate;
+    const compared = (state: string, verdict?: string) =>
+      sql`INSERT OR REPLACE INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state,reason)
+        SELECT p.candidate_id,v.criterion_id,COALESCE(${verdict ?? null},v.verdict_id),p.digest,${state},
+          CASE WHEN ${state}='not_compared' THEN 'build' END
+        FROM factory_candidate_verifier_presets p,factory_evidence_verdicts v
+        WHERE p.candidate_id=${candidateId} AND v.generation=(SELECT MAX(generation) FROM factory_evidence_verdicts)`;
+    const ticked = { candidateId, criterionIds: [String(criterion.criterionId)] };
+    const approve = (projectJudgment?: typeof ticked, card = decisionId) =>
+      rpc.decide(
+        {
+          commandId: SteeringCommandId.make(
+            card === decisionId ? "cmd:compared" : "cmd:compared-again",
+          ),
+          decisionId: card,
+          action: "approve",
+          seenBinding: {
+            intentRevision: REV_0,
+            headRevision: TrimmedNonEmptyString.make(manifest.headSha),
+            build: TrimmedNonEmptyString.make(manifest.buildId),
+          },
+          ...(projectJudgment ? { projectJudgment } : {}),
+          rationale: "",
+          alternativesConsidered: [],
+        },
+        {
+          subject: "user:owner",
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        },
+      );
+    const change = Effect.map(shownChanges(sql, [candidateId]), (builds) =>
+      builds.get(candidateId),
+    );
+    return { ...release, compared, ticked, approve, change, passAgain };
+  });
+
+const ALREADY_TRUE = "The check passed, but this was already true before the build.";
+const STILL_COMPARING =
+  "The check passed. Factory is still checking whether this was already true before the build. Wait a few minutes";
+
+it.effect.each(
+  (["release", "approve_pr", "dec"] as const).flatMap((shape) =>
+    (
+      [
+        ["not true before", "not_already_true", 0, null],
+        ["already true before", "already_true", 0, ALREADY_TRUE],
+        ["already true before, long ago", "already_true", COMPARISON_LIMIT_MS, ALREADY_TRUE],
+        ["not compared yet", null, COMPARISON_LIMIT_MS - 1, STILL_COMPARING],
+        ["still comparing", "comparing", COMPARISON_LIMIT_MS - 1, STILL_COMPARING],
+        ["never compared in time", null, COMPARISON_LIMIT_MS, null],
+        ["not finished in time", "comparing", COMPARISON_LIMIT_MS, null],
+        ["impossible to compare", "not_compared", 0, null],
+      ] as const
+    ).map((row) => [shape, ...row] as const),
+  ),
+)("a %s card approves a check that was %s", ([shape, , state, waitedMs, refusal]) =>
+  Effect.gen(function* () {
+    const { sql, compared, approve, ticked, change, decisions, decisionId } =
+      yield* comparedRelease(shape);
+    if (state) yield* compared(state);
+    yield* TestClock.adjust(waitedMs);
+    if (refusal === null) {
+      assert.isUndefined((yield* change)?.unproven);
+      assert.strictEqual((yield* approve()).decision.action, "approve");
+      assert.isEmpty(yield* sql`SELECT * FROM factory_project_judgments`);
+      return;
+    }
+    for (const tick of [
+      undefined,
+      { ...ticked, candidateId: "another-build" },
+      { ...ticked, criterionIds: [] },
+      { ...ticked, criterionIds: ["another-check"] },
+    ]) {
+      const refused = yield* Effect.flip(approve(tick));
+      assert.strictEqual(refused.reason, "stale_binding");
+      assert.include(refused.message, refusal);
+      // Phones and older apps show only this sentence, so it names what the person can do.
+      assert.include(refused.message, "in the web app");
+    }
+    assert.strictEqual(
+      Option.getOrThrow(yield* decisions.getDecisionView(decisionId)).state,
+      "open",
+    );
+    assert.isUndefined((yield* change)?.unproven?.judgedBy);
+    assert.strictEqual((yield* approve(ticked)).decision.action, "approve");
+    assert.strictEqual((yield* change)?.unproven?.judgedBy, OWNER);
+  }).pipe(Effect.provide(proofLayer)),
+);
+
+it.effect.each([
+  ["already_true", "not_already_true"],
+  ["not_already_true", "already_true"],
+] as const)(
+  "a build checked again after a comparison said %s waits for the new one",
+  ([before, after]) =>
+    Effect.gen(function* () {
+      const { compared, approve, ticked, change, passAgain } = yield* comparedRelease();
+      yield* compared(before);
+      yield* TestClock.adjust(COMPARISON_LIMIT_MS);
+      yield* passAgain;
+      // The old result belongs to the old check, and the time starts again with the new one.
+      assert.isFalse((yield* change)?.unproven?.checks[0]?.alreadyTrue);
+      assert.include((yield* Effect.flip(approve())).message, STILL_COMPARING);
+      yield* compared(after);
+      if (after === "already_true")
+        assert.include((yield* Effect.flip(approve())).message, ALREADY_TRUE);
+      // A tick made while it was still needed is accepted either way.
+      yield* approve(ticked);
+      assert.strictEqual(
+        (yield* change)?.unproven?.judgedBy,
+        after === "already_true" ? OWNER : undefined,
+      );
+    }).pipe(Effect.provide(proofLayer)),
+);
+
+it.effect("a tick counts only for the pass of the check it was given for", () =>
+  Effect.gen(function* () {
+    const { compared, approve, ticked, change, passAgain, decisions, manifest, stepId } =
+      yield* comparedRelease("dec");
+    yield* compared("already_true");
+    yield* approve(ticked);
+    assert.strictEqual((yield* change)?.unproven?.judgedBy, OWNER);
+    yield* TestClock.adjust(1);
+    yield* passAgain;
+    yield* compared("already_true");
+    assert.lengthOf((yield* change)?.unproven?.checks ?? [], 1);
+    assert.isUndefined((yield* change)?.unproven?.judgedBy);
+
+    const again = SteeringDecisionId.make("dec:proof-review-again");
+    yield* decisions.open({
+      decisionId: again,
+      requestId: REQUEST_ID,
+      projectId: TrimmedNonEmptyString.make(manifest.projectId),
+      stepId,
+      sourceThreadId: ThreadId.make(REQUEST_ID),
+      title: TrimmedNonEmptyString.make("Approve build"),
+      owner: OWNER,
+      permittedActions: ["approve", "reject"],
+      scopeStepIds: [stepId],
+      binding: {
+        intentRevision: REV_0,
+        headRevision: TrimmedNonEmptyString.make(manifest.headSha),
+        build: TrimmedNonEmptyString.make(manifest.buildId),
+      },
+      supersedes: null,
+    });
+    assert.include((yield* Effect.flip(approve(undefined, again))).message, ALREADY_TRUE);
+    yield* approve(ticked, again);
+    assert.strictEqual((yield* change)?.unproven?.judgedBy, OWNER);
+  }).pipe(Effect.provide(proofLayer)),
+);
+
+it.effect("an approval already given stays valid when a later comparison finds no change", () =>
+  Effect.gen(function* () {
+    const { compared, approve, decisions, decisionId } = yield* comparedRelease();
+    yield* compared("not_already_true");
+    yield* approve();
+    yield* compared("already_true");
+    assert.isTrue(Option.getOrThrow(yield* decisions.getDecisionView(decisionId)).approvalValid);
+  }).pipe(Effect.provide(proofLayer)),
+);
+
+it.effect.each([
+  "bug fix",
+  "bug fix without proof, checked again as an ordinary change",
+  "waived check",
+  "project commands",
+  "ticket of a feature",
+  "ticket sentence on a combined build",
+  "whole-feature sentence",
+] as const)("only checks that must show the change need a tick (%s)", (kind) =>
+  Effect.gen(function* () {
+    const { sql, compared, change, candidate } = yield* comparedRelease();
+    yield* compared("already_true");
+    assert.isDefined((yield* change)?.unproven);
+    yield* runFactoryFeatureMigrations();
+    if (kind.startsWith("bug fix")) {
+      const proven = kind === "bug fix";
+      yield* runBugfixProofMigrations();
+      yield* sql`INSERT INTO factory_bugfix_proofs VALUES(${candidate.candidateId},'proj:proof',${REQUEST_ID},
+        'run:proof',${ATTEMPT_1},'a',${candidate.headSha},${proven ? "proven" : "unproven"},
+        ${proven ? null : "base_did_not_run"},'','[]','[]','{"testFiles":[]}',0)`;
+    }
+    if (kind === "waived check")
+      yield* sql`UPDATE factory_evidence_verdicts SET verdict='exception'`;
+    if (kind === "project commands")
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+    if (kind === "ticket of a feature")
+      yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+          request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,parent_request_id,created_at_ms,updated_at_ms)
+        VALUES('child','feature','proj:proof','one',1,0,${REQUEST_ID},'w',${"a".repeat(64)},'[]','{}','planned','parent',0,0)`;
+    if (kind.endsWith("combined build") || kind.startsWith("whole"))
+      yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected)
+        VALUES('feature','proj:proof',${REQUEST_ID},'[]','combined','base',1)`;
+    if (kind === "whole-feature sentence")
+      yield* sql`UPDATE factory_evidence_criteria SET scope_step_ids_json='["whole-feature"]'`;
+    if (kind === "whole-feature sentence" || kind.startsWith("bug fix without"))
+      assert.isDefined((yield* change)?.unproven);
+    else assert.isUndefined((yield* change)?.unproven);
+  }).pipe(Effect.provide(proofLayer)),
 );
 
 const bindVerifier = (platform: "web" | "ios", preset: string, enabled: 0 | 1, atMs: number) =>

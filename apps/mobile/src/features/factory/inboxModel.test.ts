@@ -7,7 +7,7 @@ import {
   type FactoryIntakeListWorkItemsResult,
 } from "@t3tools/contracts";
 import { getGT } from "gt-react-native/testing";
-import { comparisonFor, inboxQueue, inboxRows } from "@t3tools/shared/factoryInbox";
+import { comparisonFor, inboxQueue, inboxRows, lookOnWebText } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";
 import {
   answered,
@@ -675,6 +675,26 @@ describe("phone inbox", () => {
     };
     expect(comparisonFor(operation, "step")?.state).toBe("already_true");
     expect(reviewActions({ ...r, row: { ...r.row, operation } })?.approve).toBe(false);
+  });
+  it("offers no approval on the phone while a passed check doesn't show the change", async () => {
+    const r = review();
+    const gt = await getGT();
+    expect(reviewActions(r)).toMatchObject({ approve: true, reject: true });
+    for (const [alreadyTrue, text] of [
+      [false, "Wait a few minutes, or open the web app"],
+      [true, "Open the web app to look at this build."],
+    ] as const) {
+      const unprovenChange = {
+        candidateId: "candidate",
+        checks: [{ criterionId: "step", alreadyTrue }],
+      };
+      const operation = { ...r.row.operation!, unprovenChange };
+      expect(reviewActions({ ...r, row: { ...r.row, operation } })).toMatchObject({
+        approve: false,
+        reject: true,
+      });
+      expect(lookOnWebText(unprovenChange, gt)).toContain(text);
+    }
   });
   it("requires matching visible proof, project authority and all web prerequisites", () => {
     const r = review();

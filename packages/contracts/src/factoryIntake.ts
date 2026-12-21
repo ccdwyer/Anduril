@@ -204,6 +204,24 @@ export const FactoryCheckComparison = Schema.Struct({
 });
 export type FactoryCheckComparison = typeof FactoryCheckComparison.Type;
 
+/**
+ * Passed checks of a build that don't show what it changed: they passed before it too, or Factory is
+ * still finding out. The server then approves this build only with a person's tick for each.
+ */
+export const FactoryUnprovenChange = Schema.Struct({
+  candidateId: Schema.String,
+  checks: Schema.Array(
+    Schema.Struct({
+      criterionId: Schema.String,
+      /** False while Factory is still comparing. Not a list of values: those would lock out older apps. */
+      alreadyTrue: Schema.Boolean,
+    }),
+  ),
+  /** The account that ticked all of them when it approved this build. */
+  judgedBy: Schema.optionalKey(Schema.String),
+});
+export type FactoryUnprovenChange = typeof FactoryUnprovenChange.Type;
+
 export const FactoryFeatureProgress = Schema.Struct({
   id: Schema.String,
   generation: NonNegativeInt,
@@ -375,6 +393,7 @@ export const FactoryWorkItemOperation = Schema.Struct({
   fixesRequested: Schema.optionalKey(NonNegativeInt),
   /** The page opens, and a person judges the change. `judgedBy` is the account that has done so. */
   personLook: Schema.optionalKey(Schema.Struct({ judgedBy: Schema.optionalKey(Schema.String) })),
+  unprovenChange: Schema.optionalKey(FactoryUnprovenChange),
   /** This viewer can review the current build now, also when a check failed. */
   reviewOpen: Schema.optionalKey(Schema.Boolean),
   /** A reviewer ended the run. The note is sent to project owners only. */

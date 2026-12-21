@@ -1597,7 +1597,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const locations = "Built on Studio. Verified on this server. Extra checks on Lab.";
     expect(screen.getByTestId("candidate-review").element().textContent).toContain(locations);
     expect(screen.getByTestId("verdict-summary-table").element().textContent).toContain(locations);
-    const already = "This was already true before the build, so the check can't show what changed.";
+    const already = "The check passed, but this was already true before the build.";
     const advice = `${already} Look at the build yourself before you decide.`;
     // Said once where the build is tried; the proof table keeps the bare fact.
     expect(screen.getByText(advice, { exact: true }).all()).toHaveLength(1);
