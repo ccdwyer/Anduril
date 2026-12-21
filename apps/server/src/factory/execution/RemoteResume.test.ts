@@ -12,9 +12,14 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { makeFakeLeaseStore, makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -123,6 +128,17 @@ it.effect.each([
     state,deadline_ms,ok,output_sha256,created_at_ms,updated_at_ms)
     VALUES (${job},${projectId},'req','corr',${dispatch},${role === "builder" ? "build.codex" : "review.codex"},'hash','revision','fixture',1,4000,'passed',4100,1,'output',110,200)`;
       yield* Effect.gen(function* () {
+        const changes = yield* (yield* FactoryCoordinator.FactoryCoordinator).openBoardChanges;
+        const nextBoardChange = Effect.gen(function* () {
+          const change = yield* changes.pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.timeoutOption("1 second"),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(change);
+        });
         const scan = yield* makeRemoteResume(300);
         yield* roles.setRole({ actorId, projectId, role: "owner" });
         yield* scan;
@@ -150,8 +166,11 @@ it.effect.each([
         yield* scan;
         expect(calls).toBe(1);
         yield* sql`UPDATE factory_distributed_jobs SET request_id='req'`;
+        expect(yield* nextBoardChange).toEqual(Option.none());
         const rival = yield* makeRemoteResume(300);
         yield* Effect.all([scan, rival], { concurrency: 2 });
+        // An open Board learns about the saved receipt without waiting for its fallback read.
+        expect(yield* nextBoardChange).toEqual(Option.some([{ projectId }]));
         yield* scan;
         expect(calls).toBe(2);
         expect(yield* sql`SELECT status FROM factory_workflow_starter_runs`).toEqual([
@@ -167,9 +186,11 @@ it.effect.each([
           yield* sql`SELECT turns_used,duration_ms_used,cost_usd_used FROM factory_interpreter_step_budgets`,
         ).toEqual([{ turns_used: 1, duration_ms_used: 20, cost_usd_used: 0.1 }]);
       }).pipe(
+        Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
             runtime(),
+            FactoryCoordinator.layer,
             Layer.succeed(
               ProjectRolePort,
               "submitOnly" in scenario
