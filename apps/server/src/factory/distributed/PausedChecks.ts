@@ -92,6 +92,19 @@ export const readOpenChecks = Effect.fn("PausedChecks.readOpen")(function* (
   return open;
 });
 
+/** The step a run waits at for someone to run its check again. */
+export const readPausedNode = Effect.fn("PausedChecks.readPausedNode")(function* (
+  sql: SqlClient.SqlClient,
+  runId: string,
+) {
+  if (!(yield* present(sql))) return null;
+  const [row] = yield* sql<{ readonly node_id: string }>`SELECT p.node_id
+    FROM factory_paused_checks p JOIN factory_interpreter_runs r ON ${openCheck(sql)}
+    WHERE p.run_id=${runId} AND p.paused_at_ms IS NOT NULL
+    ORDER BY p.paused_at_ms,p.node_id LIMIT 1`;
+  return row?.node_id ?? null;
+});
+
 /**
  * The request behind a run that may pause here. A parent waits in place for its tickets and for the
  * workflows it starts, so a pause there would hold the project. Those end as before.
