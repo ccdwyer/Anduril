@@ -642,6 +642,34 @@ describe("Candidate review from chat", () => {
       screen.getByTestId("decision-record-drawer").element().contains(document.activeElement),
     ).toBe(true);
   });
+  it("names each step when a build has more than one approval", async () => {
+    reset();
+    state.approved = false;
+    state.decide.mockResolvedValue(AsyncResult.success({}));
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const box = screen.getByTestId("build-decision");
+    await expect.element(box).not.toMatchTextContent("Update checkout");
+    const first = "gate:run:approve_pr:decision-7";
+    await userEvent.click(screen.getByTestId(`decision-approve-button-${first}`));
+    await userEvent.fill(screen.getByTestId(`decision-rationale-input-${first}`), "Looks right");
+    await userEvent.click(screen.getByRole("button", { name: "Approve with this note" }));
+    expect(state.decide).toHaveBeenCalledOnce();
+    state.approved = true;
+    state.waiver = "first";
+    state.extraCard = "deploy_open";
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(box).toMatchTextContent("Waive check");
+    const second = "gate:run:deploy:gate.deploy";
+    await userEvent.click(screen.getByTestId(`decision-approve-button-${second}`));
+    await expect.element(screen.getByTestId(`decision-rationale-input-${second}`)).toHaveValue("");
+    // The earlier step still open beside a later one that is already approved.
+    state.approved = false;
+    state.extraCard = "deploy";
+    await screen.rerender(reviewSlot());
+    await expect.element(box).toMatchTextContent("Update checkout");
+    await expect.element(box).not.toMatchTextContent("Waive check");
+  });
   it("names who can approve instead of offering a button that can't work", async () => {
     reset();
     state.repo = "";
