@@ -708,6 +708,10 @@ describe("C2-3 IntakeRpc", () => {
         assert.deepStrictEqual((yield* loadBoard).operations?.[0]?.queueWait, { running: 3 });
         yield* sql`DELETE FROM factory_dispatch_outbox WHERE dispatch_id='asks'`;
         yield* sql`DELETE FROM factory_execution_correlations WHERE correlation_id='asks'`;
+        yield* sql`DROP TABLE orchestration_v2_projection_runtime_requests`;
+        yield* sql`DROP TABLE orchestration_v2_projection_turn_items`;
+        yield* sql`DROP TABLE orchestration_v2_projection_runs`;
+        yield* sql`DROP TABLE orchestration_events`;
         activeProjects.delete(ProjectId.make("other"));
         activeProjects.set(PROJECT_ALPHA, WorkItemId.make("unavailable"));
         assert.isUndefined((yield* loadBoard).operations?.[0]?.queueWait);
