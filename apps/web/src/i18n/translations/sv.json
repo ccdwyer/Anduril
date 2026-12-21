@@ -23436,6 +23436,8 @@
     ["action"],
     "” ovan för att beskriva en ändring och granska planen innan arbetet börjar."
   ],
+  "644bbf6984efe5e2": "Anslut ett AI-konto",
+  "2c8c9a1ce8afccb3": "Inget AI-konto är redo för nya förfrågningar.",
   "e1e1a83c18186492": "Det finns ingen chattmodell för nya förfrågningar. Be serveradministratören att aktivera en.",
   "c452b16de2206e9c": "Den här anslutningen kan inte starta chattar. Be administratören om behörighet att hantera.",
   "892d27d03a414906": [

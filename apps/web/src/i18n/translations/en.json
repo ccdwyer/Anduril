@@ -23279,6 +23279,8 @@
     ["action"],
     "” above to describe a change and review the plan before work starts."
   ],
+  "644bbf6984efe5e2": "Connect an AI account",
+  "2c8c9a1ce8afccb3": "No AI account is ready for new requests.",
   "e1e1a83c18186492": "No chat model is available for new requests. Ask the server administrator to enable one.",
   "c452b16de2206e9c": "This connection cannot start chats. Ask the administrator for permission to operate.",
   "892d27d03a414906": [
