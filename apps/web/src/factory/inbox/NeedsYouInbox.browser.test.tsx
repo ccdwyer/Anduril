@@ -502,7 +502,7 @@ it("lists a builder's question with the way to answer it", async () => {
   );
   const row = screen.getByTestId("needs-you-asked");
   await expect.element(row.getByText("The builder has a question")).toBeVisible();
-  const deadline = row.getByText(/^Answer by .* or this build stops\.$/);
+  const deadline = row.getByText(/^Answer by .*\. After that, this build stops if/);
   await expect.element(deadline).toBeVisible();
   // The deadline is what counts, so the time already waited does not compete with it.
   expect(deadline.element()).toHaveClass("text-warning-foreground", "font-medium");
@@ -1020,6 +1020,109 @@ it("notifies once when a build waits for my approval or a check couldn't run, in
   await serverSends([]);
   await expect.poll(() => closeToast.mock.calls).toEqual([["toast"]]);
   expect(sent).toHaveLength(3);
+});
+
+it("reminds once, while the app is open, that a builder's question is about to close", async () => {
+  using _environment = installFakeEnvironment([]);
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  using _whoami = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+    Effect.succeed({ principal: { ...principal("olga"), globalOperator: true } }),
+  );
+  const minute = 60_000;
+  const asked = (id: string, remindInMinutes: number | null, owner = "olga", needsYou = {}) => {
+    const { item, operation } = waiting(id, ProjectId.make("alpha"), t0, owner);
+    const remindAtMs = t0 + (remindInMinutes ?? 5) * minute;
+    const question = {
+      threadId: `builder-${id}`,
+      askedAtMs: t0,
+      answerByMs: remindAtMs + 10 * minute,
+      ...(remindInMinutes !== null && { remindAtMs }),
+    };
+    return {
+      item,
+      operation: {
+        ...operation,
+        question,
+        needsYou: { ...operation.needsYou, kind: "status", reason: "running", ...needsYou },
+      },
+    };
+  };
+  const mine = asked("mine", 5);
+  let rows: { item: unknown; operation: unknown }[] = [
+    mine,
+    asked("answered", 5),
+    asked("before-opening", -1),
+    asked("older-server", null),
+    asked("asleep", 5, "olga", { heldUntilMs: t0 + 60 * minute }),
+    asked("others", 5, "zed"),
+  ];
+  let answer = Promise.withResolvers<void>();
+  answer.resolve();
+  const reads = vi.fn(() =>
+    Effect.promise(async () => {
+      await answer.promise;
+      return {
+        workItems: rows.map((row) => row.item),
+        operations: rows.map((row) => row.operation),
+      };
+    }),
+  );
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () => Stream.never);
+  const sent: { title: string; body: string | undefined; close: () => void; click: () => void }[] =
+    [];
+  class TestNotification extends EventTarget {
+    static permission = "granted";
+    close = vi.fn();
+    constructor(title: string, options: NotificationOptions) {
+      super();
+      const click = () => this.dispatchEvent(new Event("click"));
+      sent.push({ title, body: options.body, close: this.close, click });
+    }
+  }
+  using _notification = stubGlobal("Notification", TestNotification);
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  using _focusWindow = vi.spyOn(window, "focus").mockImplementation(() => undefined);
+  stack.defer(registry.mount(environmentSummaries.connectedEnvironmentIdsAtom));
+  await expect
+    .poll(() => registry.get(environmentSummaries.connectedEnvironmentIdsAtom))
+    .toEqual([ENVIRONMENT_ID]);
+  using _timers = fakeTimers({ now: t0 });
+  stack.defer(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, notificationMode: "notifications" });
+  const navigate = vi.fn();
+  stack.defer(
+    startWaitNotifications(registry, {
+      state: { matches: [], location: { search: {} } },
+      navigate,
+    } as unknown as AnyRouter),
+  );
+  await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(4 * minute + 50_000);
+  expect(sent).toEqual([]);
+
+  // Answered just before the reminder is due, and nothing told this app yet.
+  rows = rows.filter(({ item }) => (item as typeof mine.item).workItemId !== "answered");
+  answer = Promise.withResolvers();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(sent).toEqual([]);
+  answer.resolve();
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]?.title).toMatch(/^The builder’s question closes at \d+:\d\d/);
+  expect(sent[0]?.body).toBe(
+    "Summary mine\nAfter that, the build stops if it still waits for the answer. Starting it again costs another turn.",
+  );
+  sent[0]!.click();
+  expect(navigate).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: "builder-mine" },
+  });
+  await vi.advanceTimersByTimeAsync(7 * minute);
+  expect(sent).toHaveLength(1);
+  rows = [];
+  await vi.advanceTimersByTimeAsync(minute);
+  expect(sent[0]?.close).toHaveBeenCalled();
 });
 
 it("asks who I am once, and again only when a build starts, until I have a role", async () => {

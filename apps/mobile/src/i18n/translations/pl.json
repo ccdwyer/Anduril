@@ -12504,9 +12504,19 @@
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
   "ea9110feed1fe2c3": "Tablica Factory",
-  "4c0cef8cc8a229d9": ["Odpowiedz do ", ["time"], ", inaczej „", ["title"], "” się zatrzyma."],
-  "4adbe7d6f1ade387": "Kompilacja czeka na odpowiedź i zatrzyma się, jeśli potrwa to zbyt długo.",
-  "a0ec2d5a4a081763": ["Odpowiedz do ", ["time"], ", inaczej ta kompilacja się zatrzyma."],
+  "a5b99c718d949f88": [
+    "Odpowiedz do ",
+    ["time"],
+    ". Potem „",
+    ["title"],
+    "” zatrzyma się, jeśli nadal będzie czekać na odpowiedź."
+  ],
+  "c12de0e071dcf317": "Odpowiedz, dopóki builder jeszcze pracuje. Potem pytanie zostanie zamknięte.",
+  "cbd2cb4971af0921": [
+    "Odpowiedz do ",
+    ["time"],
+    ". Potem ta kompilacja zatrzyma się, jeśli nadal będzie czekać na odpowiedź."
+  ],
   "5c8b555bec069929": "Odpowiedz",
   "11cccede51709dd6": "Ta kompilacja zatrzymała się, zanim odpowiedziano na pytanie buildera. Na odpowiedź tutaj jest już za późno: wysłana teraz wiadomość nie dotrze do kompilacji. Otwórz tablicę Factory, aby uruchomić kompilację ponownie.",
   "053322d31afcd8d2": "Otwieranie w przeglądarce plików...",

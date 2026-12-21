@@ -11430,9 +11430,19 @@
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
   "ea9110feed1fe2c3": "Factory-tavla",
-  "4c0cef8cc8a229d9": ["Svara senast ", ["time"], ", annars stoppas ”", ["title"], "”."],
-  "4adbe7d6f1ade387": "Bygget väntar på svaret och stoppas om det tar för lång tid.",
-  "a0ec2d5a4a081763": ["Svara senast ", ["time"], ", annars stoppas bygget."],
+  "a5b99c718d949f88": [
+    "Svara senast ",
+    ["time"],
+    ". Därefter stoppas ”",
+    ["title"],
+    "” om det fortfarande väntar på svaret."
+  ],
+  "c12de0e071dcf317": "Svara medan byggaren fortfarande arbetar. Därefter stängs frågan.",
+  "cbd2cb4971af0921": [
+    "Svara senast ",
+    ["time"],
+    ". Därefter stoppas bygget om det fortfarande väntar på svaret."
+  ],
   "5c8b555bec069929": "Svara",
   "11cccede51709dd6": "Bygget stoppades innan byggarens fråga hade besvarats. Det är för sent att svara här: ett meddelande som skickas nu når inte bygget. Öppna Factory-tavlan för att starta bygget igen.",
   "053322d31afcd8d2": "Öppnar i filvisaren...",

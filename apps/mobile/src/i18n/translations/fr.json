@@ -11573,9 +11573,19 @@
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
   "ea9110feed1fe2c3": "Tableau Factory",
-  "4c0cef8cc8a229d9": ["Répondez avant ", ["time"], ", sinon « ", ["title"], " » s’arrêtera."],
-  "4adbe7d6f1ade387": "Le build attend la réponse et s’arrête si elle tarde trop.",
-  "a0ec2d5a4a081763": ["Répondez avant ", ["time"], ", sinon ce build s’arrêtera."],
+  "a5b99c718d949f88": [
+    "Répondez avant ",
+    ["time"],
+    ". Ensuite, « ",
+    ["title"],
+    " » s’arrêtera s’il attend encore la réponse."
+  ],
+  "c12de0e071dcf317": "Répondez pendant que le builder travaille encore. Ensuite, la question se ferme.",
+  "cbd2cb4971af0921": [
+    "Répondez avant ",
+    ["time"],
+    ". Ensuite, ce build s’arrêtera s’il attend encore la réponse."
+  ],
   "5c8b555bec069929": "Répondre",
   "11cccede51709dd6": "Ce build s’est arrêté avant que la question du builder ait reçu une réponse. Il est trop tard pour répondre ici : un message envoyé maintenant n’atteint pas le build. Ouvrez le tableau Factory pour relancer le build.",
   "053322d31afcd8d2": "Ouverture dans la visionneuse de fichiers...",

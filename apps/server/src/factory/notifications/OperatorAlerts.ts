@@ -125,6 +125,7 @@ export const raiseOperatorAlertLogged = (input: OperatorAlertInput) =>
 
 const waitReason: Record<PersonWaitKind, string> = {
   question_asked: "The builder asked a question.",
+  question_reminder: "The builder's question closes soon.",
   check_paused: "A check could not run.",
 };
 
@@ -134,13 +135,26 @@ const waitReason: Record<PersonWaitKind, string> = {
  */
 const queueWait = Effect.fn("OperatorAlerts.queueWait")(function* (
   sql: SqlClient.SqlClient,
-  { projectId, kind, key, requestId, runId }: PersonWait,
+  { projectId, kind, key, requestId, runId, toldByMs }: PersonWait,
   usable: string,
   ownerHasAccess: boolean,
 ) {
   const now = yield* Clock.currentTimeMillis;
+  // A first alert that was held back or sent late already names the time, so nothing follows it.
+  const rules = sql`${unfilteredRules(sql, projectId, usable, "waiting")}
+    ${
+      toldByMs === undefined
+        ? sql``
+        : sql`AND EXISTS (SELECT 1 FROM factory_operator_alerts a
+            JOIN factory_notification_events told ON told.checkpoint=-a.seq AND told.event=a.kind
+              AND told.target=rule.value->>'target' AND told.fingerprint=rule.value->>'fingerprint'
+            WHERE a.project_id=${projectId} AND a.kind='question_asked' AND a.subject=${key}
+              AND told.state IN ('delivered','rejected','unknown') AND told.attempted_ms<=${toldByMs})`
+    }`;
   yield* sql.withTransaction(
     Effect.gen(function* () {
+      // Nobody to remind is no undelivered alert.
+      if (toldByMs !== undefined && !(yield* sql`SELECT 1 ${rules} LIMIT 1`).length) return;
       const [prior] = yield* sql<{ seq: number }>`SELECT seq FROM factory_operator_alerts
         WHERE project_id=${projectId} AND kind=${kind} AND subject=${key} ORDER BY seq LIMIT 1`;
       const seq =
@@ -159,7 +173,7 @@ const queueWait = Effect.fn("OperatorAlerts.queueWait")(function* (
           (policy_seq,project_id,run_id,workflow_id,node_id,target,fingerprint,event,checkpoint,at_ms)
         SELECT p.seq,${projectId},${runId ?? requestId},'operator',NULL,rule.value->>'target',
           rule.value->>'fingerprint',${kind},${-seq},${now}
-        ${unfilteredRules(sql, projectId, usable, "waiting")}
+        ${rules}
         ON CONFLICT(checkpoint,target,event) DO UPDATE SET state='pending',
           policy_seq=excluded.policy_seq,at_ms=excluded.at_ms,fingerprint=excluded.fingerprint,
           attempted_ms=CASE WHEN fingerprint=excluded.fingerprint THEN attempted_ms END

@@ -4,7 +4,9 @@ import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/sta
 import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
 import type { AnyRouter } from "@tanstack/react-router";
 import {
+  AuthOrchestrationOperateScope,
   FACTORY_ROLES_WS_METHODS,
+  QUESTION_REMINDER_MIN_LEFT_MS,
   type EnvironmentId,
   type ProjectPrincipal,
   type ThreadId,
@@ -13,15 +15,17 @@ import { inboxRows, type Row } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
-import { CircleAlertIcon, ShieldQuestionIcon } from "lucide-react";
+import { CircleAlertIcon, MessageCircleQuestionIcon, ShieldQuestionIcon } from "lucide-react";
 
 import { toastManager } from "../../components/ui/toast";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { getClientSettings, subscribeClientSettings } from "../../hooks/useSettings";
 import { environmentSummaries } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScopeDenied } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { formatShortTimestamp } from "../../timestampFormat";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -69,7 +73,18 @@ function waitOf(environmentId: EnvironmentId, { item, operation, needsYou }: Row
     : null;
 }
 
-/** Tells the person once when a build waits for their approval, or when a check couldn't run. */
+/** The builder's question on this row. Its key lasts until the question closes. */
+function questionOf(environmentId: EnvironmentId, { operation }: Row) {
+  const question = operation?.question;
+  return question
+    ? { ...question, key: `${environmentId}:${question.threadId}:question:${question.askedAtMs}` }
+    : null;
+}
+
+/**
+ * Tells the person once when a build waits for their approval, when a check couldn't run, or when
+ * little time is left to answer a builder's question.
+ */
 export function startWaitNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
@@ -78,8 +93,10 @@ export function startWaitNotifications(
   /** Every wait each person has seen here, so one that comes back into the list stays quiet. */
   const seenBy = new Map<
     string,
-    { keys: Set<string>; held: Set<string>; fromMs?: number | undefined }
+    { keys: Set<string>; held: Set<string>; armed: Set<string>; fromMs?: number | undefined }
   >();
+  /** Reads the list again when the next reminder is due, so an answered question stays quiet. */
+  const reminders = new Map<EnvironmentId, ReturnType<typeof setTimeout>>();
   /** Closes what is on screen for a wait. */
   const shown = new Map<string, () => void>();
 
@@ -94,20 +111,49 @@ export function startWaitNotifications(
   const present = async (
     environmentId: EnvironmentId,
     row: Row,
-    { kind, key }: NonNullable<ReturnType<typeof waitOf>>,
+    { kind, key }: { kind: "approval" | "check" | "question"; key: string },
   ) => {
     const { item } = row;
+    const question = kind === "question" ? row.operation?.question : undefined;
     const m = await getMessages();
     // The wait can end while the messages load.
     if (!shown.has(key)) return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const {
+      notificationMode: mode,
+      inAppNotificationsEnabled,
+      timestampFormat,
+    } = getClientSettings();
     if (hasNotificationSound(mode))
       void playNotificationSound("input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
-    const title = kind === "approval" ? m(msg("Ready to approve")) : m(msg("A check couldn’t run"));
+    const time =
+      question?.answerByMs === undefined
+        ? ""
+        : formatShortTimestamp(new Date(question.answerByMs).toISOString(), timestampFormat);
+    const title =
+      kind === "approval"
+        ? m(msg("Ready to approve"))
+        : kind === "check"
+          ? m(msg("A check couldn’t run"))
+          : m(msg`The builder’s question closes at ${{ time }}`);
+    const consequence =
+      kind === "question"
+        ? m(
+            msg(
+              "After that, the build stops if it still waits for the answer. Starting it again costs another turn.",
+            ),
+          )
+        : null;
     const requestId = requestOf(row);
     const open = () => {
+      if (question) {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(environmentId, question.threadId)),
+        });
+        return;
+      }
       const chat = requestId && scopeThreadRef(environmentId, requestId);
       const thread = chat ? registry.get(environmentThreadShells.threadShellAtom(chat)) : null;
       // An approval is given in the request's chat. The board has the button to run a check again.
@@ -126,20 +172,41 @@ export function startWaitNotifications(
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const { threadId } = (router.state.matches.at(-1)?.params ?? {}) as { threadId?: string };
       const reading =
-        requestId !== undefined &&
-        (threadId === requestId || router.state.location.search.request === requestId);
+        (question !== undefined && threadId === question.threadId) ||
+        (requestId !== undefined &&
+          (threadId === requestId || router.state.location.search.request === requestId));
       if (!inAppNotificationsEnabled || reading) return;
-      const Icon = kind === "approval" ? ShieldQuestionIcon : CircleAlertIcon;
+      const Icon =
+        kind === "approval"
+          ? ShieldQuestionIcon
+          : kind === "check"
+            ? CircleAlertIcon
+            : MessageCircleQuestionIcon;
       const toastId = toastManager.add({
         type: "warning",
         title,
-        description: item.redactedSummary,
+        description: consequence ? (
+          <>
+            {item.redactedSummary}
+            <br />
+            {consequence}
+          </>
+        ) : (
+          item.redactedSummary
+        ),
+        // The last chance to answer stays until the person closes it or the question ends.
+        ...(question && { timeout: 0 }),
         data: {
           hideCopyButton: true,
           leadingIcon: <Icon aria-hidden className="size-4 text-warning-foreground" />,
         },
         actionProps: {
-          children: kind === "approval" ? m(msg("Review build")) : m(msg("Open board")),
+          children:
+            kind === "approval"
+              ? m(msg("Review build"))
+              : kind === "check"
+                ? m(msg("Open board"))
+                : m(msg({ context: "verb, opens the builder's question to answer it" })`Answer`),
           onClick: () => {
             toastManager.close(toastId);
             open();
@@ -157,7 +224,7 @@ export function startWaitNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: item.redactedSummary,
+        body: consequence ? `${item.redactedSummary}\n${consequence}` : item.redactedSummary,
         tag: threadNotificationTag(environmentId, key as ThreadId),
         silent: true,
       });
@@ -179,18 +246,27 @@ export function startWaitNotifications(
     me: ProjectPrincipal,
     isHidden: (row: Row) => boolean,
     startedAtMs: number | undefined,
+    { timestamp: readAtMs, waiting: reading }: { timestamp: number; waiting: boolean },
   ) => {
+    const isMine = (row: Row) =>
+      // The rule behind "Waiting on you": an operator could act for anyone, but isn't asked to.
+      personalWait(row.needsYou, { ...me, globalOperator: false }, row.item.projectId);
     const waits = rows.flatMap((row) => {
       const wait = waitOf(environmentId, row);
-      // The rule behind "Waiting on you": an operator could act for anyone, but isn't asked to.
-      const mine = personalWait(row.needsYou, { ...me, globalOperator: false }, row.item.projectId);
-      return wait && mine ? [{ row, wait, hidden: isHidden(row) }] : [];
+      return wait && isMine(row) ? [{ row, wait, hidden: isHidden(row) }] : [];
     });
-    const open = new Set(waits.flatMap(({ wait, hidden }) => (hidden ? [] : [wait.key])));
+    const questions = rows.flatMap((row) => {
+      const question = questionOf(environmentId, row);
+      return question && isMine(row) ? [{ row, question, hidden: isHidden(row) }] : [];
+    });
+    const open = new Set([
+      ...waits.flatMap(({ wait, hidden }) => (hidden ? [] : [wait.key])),
+      ...questions.flatMap(({ question, hidden }) => (hidden ? [] : [question.key])),
+    ]);
     close((key) => key.startsWith(`${environmentId}:`) && !open.has(key));
     const person = `${environmentId}:${me.actorId}`;
     const first = !seenBy.has(person);
-    const seen = seenBy.get(person) ?? { keys: new Set(), held: new Set() };
+    const seen = seenBy.get(person) ?? { keys: new Set(), held: new Set(), armed: new Set() };
     seenBy.set(person, seen);
     seen.fromMs ??= startedAtMs;
     for (const { row, wait, hidden } of waits) {
@@ -209,6 +285,42 @@ export function startWaitNotifications(
       shown.set(wait.key, () => {});
       void present(environmentId, row, wait);
     }
+
+    clearTimeout(reminders.get(environmentId));
+    reminders.delete(environmentId);
+    let nextMs = Infinity;
+    const now = Date.now();
+    for (const { row, question, hidden } of questions) {
+      const { key, answerByMs, remindAtMs } = question;
+      if (seen.keys.has(key) || answerByMs === undefined || remindAtMs === undefined) continue;
+      if (now < remindAtMs) {
+        seen.armed.add(key);
+        nextMs = Math.min(nextMs, remindAtMs);
+        continue;
+      }
+      // Opened after the reminder was due: the question is in the list and its count.
+      if (!seen.armed.has(key)) continue;
+      if (readAtMs < remindAtMs) {
+        nextMs = now;
+        continue;
+      }
+      seen.keys.add(key);
+      if (
+        hidden ||
+        row.needsYou.heldUntilMs !== undefined ||
+        answerByMs - now < QUESTION_REMINDER_MIN_LEFT_MS ||
+        readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+      )
+        continue;
+      shown.set(key, () => {});
+      void present(environmentId, row, { kind: "question", key });
+    }
+    // A read under way ends in another look.
+    if (nextMs === Infinity || reading) return;
+    reminders.set(
+      environmentId,
+      setTimeout(() => registry.refresh(inboxQuery(environmentId, me.actorId)), nextMs - now),
+    );
   };
 
   const watch = (environmentId: EnvironmentId) => {
@@ -258,10 +370,17 @@ export function startWaitNotifications(
             value.principal,
             value.isHidden,
             value.startedAtMs,
+            value.list,
           );
       },
       { immediate: true },
     );
+  };
+  const unwatch = (environmentId: EnvironmentId) => {
+    watched.get(environmentId)?.();
+    watched.delete(environmentId);
+    clearTimeout(reminders.get(environmentId));
+    reminders.delete(environmentId);
   };
 
   const sync = () => {
@@ -270,11 +389,8 @@ export function startWaitNotifications(
     const connected = new Set(
       enabled ? registry.get(environmentSummaries.connectedEnvironmentIdsAtom) : [],
     );
-    for (const [environmentId, stop] of watched) {
-      if (connected.has(environmentId)) continue;
-      stop();
-      watched.delete(environmentId);
-    }
+    for (const environmentId of watched.keys())
+      if (!connected.has(environmentId)) unwatch(environmentId);
     for (const environmentId of connected)
       if (!watched.has(environmentId)) watched.set(environmentId, watch(environmentId));
     if (!enabled) {
@@ -289,7 +405,8 @@ export function startWaitNotifications(
   sync();
 
   return () => {
-    for (const stop of [...stops, ...watched.values()]) stop();
+    for (const stop of stops) stop();
+    for (const environmentId of watched.keys()) unwatch(environmentId);
     close(() => true);
   };
 }

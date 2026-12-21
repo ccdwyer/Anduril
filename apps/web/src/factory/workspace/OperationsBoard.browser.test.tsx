@@ -1710,7 +1710,7 @@ describe("Factory operations board", () => {
       await userEvent.click(card);
       const ticket = page.getByTestId("board-ticket");
       await expect
-        .element(ticket.getByText(/^Answer by .*8:17.* or this build stops\.$/))
+        .element(ticket.getByText(/^Answer by .*8:17.*\. After that, this build stops if/))
         .toBeVisible();
       const answer = ticket.getByRole("link", { name: "Answer" });
       expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
@@ -1749,7 +1749,9 @@ describe("Factory operations board", () => {
       const ticket = page.getByTestId("board-ticket");
       const answer = ticket.getByRole("link", { name: "Answer" });
       await expect.element(answer).toBeVisible();
-      expect(ticket.element().textContent).toMatch(/Answer by .*8:17.* or “Blue sky” stops\./);
+      expect(ticket.element().textContent).toMatch(
+        /Answer by .*8:17.*\. After that, “Blue sky” stops if/,
+      );
       expect(answer.element().getAttribute("href")).toBe("/env%3Aboard/builder");
       op.queueWait = { building: "Blue sky", question };
       await screen.rerender(<div key="no-deadline">{board}</div>);
