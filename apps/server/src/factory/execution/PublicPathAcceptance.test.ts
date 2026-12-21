@@ -2452,7 +2452,8 @@ it.live(
       }).pipe(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
-          until: (operation) => operation?.run === "failed" && operation.runError != null,
+          until: (operation) =>
+            operation?.run === "failed" && operation.runError != null && !operation.finishing,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("250 millis"),
           times: 120,
@@ -4697,7 +4698,8 @@ it.live(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
           until: (operation) =>
-            (operation?.run === "failed" && operation.runError != null) || operation?.head != null,
+            (operation?.run === "failed" && operation.runError != null && !operation.finishing) ||
+            operation?.head != null,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
           times: 300,
@@ -4771,7 +4773,8 @@ it.live(
           until: (operation) =>
             (operation?.run !== "running" &&
               operation?.run !== "starting" &&
-              (operation?.run !== "failed" || operation.runError != null)) ||
+              (operation?.run !== "failed" ||
+                (operation.runError != null && !operation.finishing))) ||
             starts().length > startsBefore.length,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
@@ -7025,7 +7028,8 @@ it.live("shows that nothing ran when a worker refuses a remote check's snapshot"
       Effect.repeat({
         until: (operation) =>
           (Boolean(operation?.restartable) || operation?.run === "failed") &&
-          (operation?.runError ?? operation?.startError) != null,
+          (operation?.runError ?? operation?.startError) != null &&
+          !operation?.finishing,
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
         schedule: Schedule.spaced("250 millis"),
         times: 120,

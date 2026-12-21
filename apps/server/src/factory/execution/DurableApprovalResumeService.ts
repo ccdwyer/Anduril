@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic wakeup claimer identifiers.
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryIntakeError, FactoryRunId } from "@t3tools/contracts";
+import { FactoryIntakeError, FactoryRunId, ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -19,6 +19,7 @@ import {
   type InterpretedRunRecord,
   type InterpretedRunStatus,
 } from "../interpreter/WorkflowInterpreterPort.ts";
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
 import {
   ExecutionLedgerStore,
@@ -122,6 +123,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const interpreter = yield* WorkflowInterpreterPort;
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
   // N-1: In-process concurrency guard so overlapping drains never concurrently resume the same run.
   const inFlightRunIds = new Set<string>();
   const heartbeatIntervalMs = Math.max(50, Math.floor(options.claimHeartbeatIntervalMs ?? 20_000));
@@ -292,6 +294,9 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
                 return yield* staleWakeup;
               const updated =
                 current.outerRunId !== null && (yield* syncOuterRunStatus(current.outerRunId, run));
+              // Board restarts read the starter receipt, so an open Board needs this commit.
+              if (updated && Option.isSome(coordinator))
+                yield* coordinator.value.notifyProjectChange(ProjectId.make(before.projectId));
               // A stopped workflow blocks later delivery, but cannot undo a dispatched or landed merge.
               if (
                 current.pendingDelivery !== "merge" &&

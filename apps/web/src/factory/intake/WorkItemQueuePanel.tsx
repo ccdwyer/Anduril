@@ -266,6 +266,12 @@ export function failedRunNextStep(
   noProvider = false,
 ) {
   const notice = buildNoticeText(operation, gt);
+  if (notice && operation?.finishing && operation.runError)
+    return (
+      <>
+        {gt`Reason:`} {operation.runError} {notice}
+      </>
+    );
   if (notice) return notice;
   if (operation?.stoppedStartAction === "retry") return startFailureNextStep(operation, gt);
   if (operation?.restoreWorkflow)

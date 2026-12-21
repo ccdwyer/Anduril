@@ -7,6 +7,7 @@ import {
   FactoryAttemptId,
   FactoryRequestId,
   FactoryRunId,
+  IntakeOutboxId,
   ProjectId,
   SteeringAuthorId,
   WorkItemId,
@@ -16,8 +17,11 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -26,6 +30,7 @@ import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
 import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
+import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
 import { IntakeStorePort } from "./IntakeStorePort.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
@@ -1190,4 +1195,87 @@ it.effect("only a live continuation of the current feature ticket confirms its m
     yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted'`;
     assert.deepInclude((yield* read).tickets[0], { state: "failed", restartStopped: true });
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("shows why a run failed while its starter catches up, then offers the restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'root',1,1)`;
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,attempts,claimed_at_ms,created_at_ms,updated_at_ms)
+      VALUES ('out','ticket','alpha','key','build',1,'{}','claimed',1,1,1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('outer','build',1,'key','alpha','pending',1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','outer','run','running',1,1)`;
+    // The interpreter commits its failure before the starter saves the same reason on its receipt.
+    const reason = 'Step "build" stopped: The provider turn was stopped before it finished.';
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      current_node_id,completed_node_ids_json,execution_context_json,failure_reason,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('run','alpha','build',1,${"a".repeat(64)},'[]','["build"]','{}','{}','key',
+        'failed','build','[]','{}',${reason},1,1,1)`;
+    const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
+    const owner = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("alice"), [
+      [item.projectId, "owner"],
+    ]);
+    const member = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("bob"));
+    const shown = Effect.map(owner, ([op]) => ({
+      run: op?.run,
+      runError: op?.runError,
+      restartable: op?.restartable,
+      finishing: op?.finishing,
+    }));
+    assert.deepStrictEqual(yield* shown, {
+      run: "failed",
+      runError: reason,
+      restartable: null,
+      finishing: true,
+    });
+    const [seen] = yield* member;
+    assert.isNull(seen?.runError);
+    assert.strictEqual(seen?.finishing, true);
+
+    const changes = yield* (yield* FactoryCoordinator.FactoryCoordinator).openBoardChanges;
+    const store = yield* IntakeStorePort;
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='failed',error_message=${reason},ended_at_ms=2
+      WHERE run_id='outer'`;
+    yield* store.markOutboxDispatched({
+      outboxId: IntakeOutboxId.make("out"),
+      workflowRunId: FactoryRunId.make("outer"),
+    });
+    const tick = yield* changes.pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.timeoutOption("1 second"),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* Fiber.join(tick), Option.some([{ projectId: item.projectId }]));
+    assert.deepStrictEqual(yield* shown, {
+      run: "failed",
+      runError: reason,
+      restartable: "run",
+      finishing: undefined,
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      IntakeStore.layer.pipe(
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  ),
 );
