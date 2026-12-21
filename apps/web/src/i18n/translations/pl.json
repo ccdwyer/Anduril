@@ -5793,7 +5793,7 @@
   "270cccb273fa8ebd": "Ktoś może zgłaszać pracę",
   "df6ecb01e01de1a1": "Co najmniej jedna osoba musi mieć prawo wysyłania zgłoszeń do Factory.",
   "bf4b4f047e597dcc": "Nikt nie może jeszcze wysyłać pracy.",
-  "19b914968ee04ba4": "Gdy buildy są włączone, agenci AI uruchamiają i edytują kod w kopiach roboczych tego projektu. Po wyłączeniu nie rozpoczynają się nowe buildy ani testy, a kolejne wiadomości, które wpiszesz w czatach należących do pracy Factory w tym projekcie, są odrzucane. Pierwsza tura czatu lub przepływu pracy nadal się wykonuje. Praca, która już się zaczęła, może się dokończyć.",
+  "c8c1ba7c51cb65c1": "Gdy buildy są włączone, agenci AI uruchamiają i edytują kod w kopiach roboczych tego projektu. Po wyłączeniu nie rozpoczynają się nowe buildy ani testy, a kolejne wiadomości od osób, agentów i zaplanowanych zadań w czatach należących do pracy Factory w tym projekcie, są odrzucane. Pierwsza tura czatu lub przepływu pracy nadal się wykonuje. Praca, która już się zaczęła, może się dokończyć.",
   "44dd1fbb365d2266": "Miejsce, w którym Factory przechowuje zrzuty ekranu i logi pokazujące, że każda kompilacja zadziałała.",
   "46d0a9146c44cfe2": "Miejsce, w którym Factory umieszcza aplikację z każdej kompilacji, abyś mógł ją wypróbować.",
   "ac2df8787b1c1e4e": "Poproś administratora serwera o wybranie katalogu, w którym serwer może zapisywać dane. Sprawdź, czy w ścieżce nie ma plików ani uszkodzonych dowiązań.",

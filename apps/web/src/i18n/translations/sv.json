@@ -5030,7 +5030,7 @@
   "270cccb273fa8ebd": "Någon kan skicka in arbete",
   "df6ecb01e01de1a1": "Minst en person måste få skicka förfrågningar till Factory.",
   "bf4b4f047e597dcc": "Ingen kan skicka in arbete ännu.",
-  "19b914968ee04ba4": "När byggen är på kör och redigerar AI-agenter kod i projektets arbetskopior. När du slår av dem startar inga nya byggen eller kontroller, och fler meddelanden som du skriver i chattar som hör till projektets Factory-arbete nekas. Den första turen i en chatt eller ett arbetsflöde körs ändå. Arbete som redan har börjat kan bli klart.",
+  "c8c1ba7c51cb65c1": "När byggen är på kör och redigerar AI-agenter kod i projektets arbetskopior. När du slår av dem startar inga nya byggen eller kontroller, och fler meddelanden från personer, agenter och schemalagda uppgifter i chattar som hör till projektets Factory-arbete nekas. Den första turen i en chatt eller ett arbetsflöde körs ändå. Arbete som redan har börjat kan bli klart.",
   "44dd1fbb365d2266": "Där Factory sparar skärmbilder och loggar som visar att varje bygge fungerade.",
   "46d0a9146c44cfe2": "Där Factory lägger appen från varje bygge så att du kan prova den.",
   "ac2df8787b1c1e4e": "Be serveradministratören att välja en katalog som servern kan skriva till. Kontrollera om det finns filer eller trasiga länkar i sökvägen.",

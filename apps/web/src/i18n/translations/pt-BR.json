@@ -5128,7 +5128,7 @@
   "270cccb273fa8ebd": "Alguém pode enviar trabalho",
   "df6ecb01e01de1a1": "Pelo menos uma pessoa precisa poder enviar solicitações ao Factory.",
   "bf4b4f047e597dcc": "Ninguém pode enviar trabalho ainda.",
-  "19b914968ee04ba4": "Com as builds ligadas, agentes de IA executam e editam código nas cópias de trabalho deste projeto. Ao desligá-las, novas builds e verificações não começam, e novas mensagens que você digitar em chats que fazem parte do trabalho da Factory neste projeto são recusadas. O primeiro turno de um chat ou de um workflow ainda é executado. O trabalho já iniciado pode terminar.",
+  "c8c1ba7c51cb65c1": "Com as builds ligadas, agentes de IA executam e editam código nas cópias de trabalho deste projeto. Ao desligá-las, novas builds e verificações não começam, e novas mensagens de pessoas, agentes e tarefas agendadas em chats que fazem parte do trabalho da Factory neste projeto são recusadas. O primeiro turno de um chat ou de um workflow ainda é executado. O trabalho já iniciado pode terminar.",
   "44dd1fbb365d2266": "Onde o Factory guarda as capturas de tela e os logs que mostram que cada build funcionou.",
   "46d0a9146c44cfe2": "Onde o Factory coloca o app de cada build para você experimentar.",
   "ac2df8787b1c1e4e": "Peça ao administrador do servidor que escolha um diretório no qual o servidor possa gravar. Verifique se há arquivos ou links quebrados no caminho.",

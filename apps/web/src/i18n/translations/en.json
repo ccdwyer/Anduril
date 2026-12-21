@@ -4971,7 +4971,7 @@
   "270cccb273fa8ebd": "Someone can submit work",
   "df6ecb01e01de1a1": "At least one person must be allowed to send requests to Factory.",
   "bf4b4f047e597dcc": "No one can submit work yet.",
-  "19b914968ee04ba4": "When builds are on, AI agents run and edit code in this project's working copies. Turning them off stops new builds and checks, and refuses further messages you type in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Work that already started may finish.",
+  "c8c1ba7c51cb65c1": "When builds are on, AI agents run and edit code in this project's working copies. Turning them off stops new builds and checks, and refuses further messages from people, agents and scheduled tasks in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Work that already started may finish.",
   "44dd1fbb365d2266": "Where Factory keeps the screenshots and logs that show each build worked.",
   "46d0a9146c44cfe2": "Where Factory puts each build's app so you can try it.",
   "ac2df8787b1c1e4e": "Ask the server administrator to choose a directory the server can write to. Check the path for files or broken links.",
