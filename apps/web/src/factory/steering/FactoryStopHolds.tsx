@@ -201,7 +201,7 @@ export function FactoryStopHolds(props: {
       : gt`Factory controls`;
   const restriction =
     controlMode === "freeze"
-      ? gt`Factory frozen. After a restart, a running build may start another paid turn. New builds wait until a global operator lifts the freeze, or the environment owner where project roles are off.`
+      ? gt`Factory frozen. New builds, workflows and tasks due on a schedule wait until a global operator lifts the freeze, or the environment owner where project roles are off. Chats you start during a freeze still run and cost money. Chats from before wait. After a restart, a running build may start another paid turn.`
       : controlMode === "drain"
         ? gt`Factory draining. Existing requests can continue. New requests cannot start.`
         : null;

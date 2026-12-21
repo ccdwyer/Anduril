@@ -37,6 +37,7 @@ import {
   workflowQuestionKey,
 } from "@t3tools/contracts";
 
+import { makeStartHold } from "../factory/steering/FactoryDrainControl.ts";
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -132,6 +133,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
+  const startHold = yield* makeStartHold;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
@@ -1010,8 +1012,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
-    yield* fireSchedules;
-    yield* fireOpened;
+    // Held, both keep their place: the times a schedule missed make one run afterwards.
+    if ((yield* startHold.reason) === null) {
+      yield* fireSchedules;
+      yield* fireOpened;
+    }
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.

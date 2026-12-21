@@ -1188,7 +1188,7 @@ function ProjectSetup({
     {
       id: "factory-execution",
       label: gt`Build switch`,
-      why: gt`When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.`,
+      why: gt`When builds are on, AI agents run and edit code in this project's working copies. Turning them off stops new builds and checks, and refuses further messages you type in chats that belong to this project's Factory work. A chat's or a workflow's first turn still runs. Work that already started may finish.`,
       ready: setup.execution,
       responsible:
         setup.executionPinned ||
