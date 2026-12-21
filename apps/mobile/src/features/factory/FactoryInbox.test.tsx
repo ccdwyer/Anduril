@@ -1,7 +1,91 @@
-import { act, useState } from "react";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+
+const session = vi.hoisted(() => ({ scopes: new Set<string>(), dispatch: vi.fn() }));
+vi.mock("react-native", () => ({
+  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("@react-navigation/native", () => ({
+  StackActions: { push: (name: string, params: object) => ({ name, params }) },
+  useNavigation: () => ({ dispatch: session.dispatch }),
+}));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: ({ children }: { children: ReactNode }) => <p>{children}</p>,
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button onClick={onPress}>{label}</button>
+  ),
+}));
+vi.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
+vi.mock("./useOpenFactory", () => ({ useOpenFactory: () => null }));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: (_environmentId: string, scope: string) => session.scopes.has(scope),
+}));
+
+import { AnswerQuestion } from "./BuilderQuestion";
 import { useOpenedItem } from "./useOpenedItem";
+
+it("offers Answer and the server's deadline only to people who may answer", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("env");
+  const threadId = ThreadId.make("factory:builder");
+  const answerByMs = new Date(2026, 11, 19, 20, 37).getTime();
+  const show = (question: { threadId: ThreadId; askedAtMs: number; answerByMs?: number }) =>
+    act(() =>
+      // A new key re-reads the mocked permission.
+      root.render(
+        <AnswerQuestion
+          key={session.scopes.size}
+          environmentId={environmentId}
+          question={question}
+        />,
+      ),
+    );
+  try {
+    show({ threadId, askedAtMs: 0, answerByMs });
+    expect(container.textContent).toBe("");
+    session.scopes.add(AuthOrchestrationOperateScope);
+    show({ threadId, askedAtMs: 0, answerByMs });
+    expect(container.textContent).toMatch(/^Answer by 8:37\sPM or this build stops\.Answer$/);
+    show({ threadId, askedAtMs: 0 });
+    expect(container.textContent).toBe(
+      "The build waits for the answer and stops if it takes too long.Answer",
+    );
+    act(() => container.querySelector("button")!.click());
+    expect(session.dispatch).toHaveBeenCalledWith({
+      name: "Thread",
+      params: { environmentId, threadId },
+    });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("drops an opened question once it is answered, then holds the review that follows", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Screen({ current }: { current?: string }) {
+    const { row } = useOpenedItem(current, true, (opened) => opened.startsWith("question"));
+    return <>{row ?? "gone"}</>;
+  }
+  const show = (current?: string) => {
+    act(() => root.render(<Screen {...(current ? { current } : {})} />));
+    return container.textContent;
+  };
+  try {
+    expect(show("question 1")).toBe("question 1");
+    expect(show("question 2")).toBe("question 2");
+    expect(show()).toBe("gone");
+    expect(show("review 1")).toBe("review 1");
+    expect(show("review 2")).toBe("review 1");
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it("keeps the opened build and note when polling updates a row, then removes it before the reply", async () => {
   const reply = Promise.withResolvers<void>();

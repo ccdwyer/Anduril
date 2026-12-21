@@ -29,6 +29,7 @@ import { useAppForeground } from "../../lib/appState";
 import { knownServers } from "./inboxModel";
 import { homeInboxCountAtom, inboxAccessAtom, inboxAtom, identity } from "./inboxRpc";
 import { useOpenedItem } from "./useOpenedItem";
+import { AnswerQuestion } from "./BuilderQuestion";
 import { FactoryReview } from "./FactoryReview";
 
 function Page({ title, children }: { title: string; children: ReactNode }) {
@@ -144,7 +145,7 @@ export function FactoryInboxScreen() {
         const title = inboxTitle(row, gt);
         const queue = inboxQueue(row, gt);
         const detail = [
-          updateDetail(needsYou) ?? (queue !== title ? queue : null),
+          updateDetail(needsYou) ?? (queue !== title && !operation?.question ? queue : null),
           label,
           row.projectName,
           slaLabel(needsYou.sla.state, gt),
@@ -171,6 +172,11 @@ export function FactoryInboxScreen() {
                 )
               }
             />
+            {operation?.question && !needsUpdate(needsYou) ? (
+              <View className="gap-3 bg-grouped-card px-4 pb-4">
+                <AnswerQuestion environmentId={environmentId} question={operation.question} />
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -199,6 +205,7 @@ export function FactoryItemScreen({
   const { row, note, setNote } = useOpenedItem(
     rows.find((r) => r.environmentId === environmentId && r.item.workItemId === workItemId),
     !!server,
+    (opened) => !!opened.operation?.question,
   );
   return (
     <Page title={gt`Review build`}>

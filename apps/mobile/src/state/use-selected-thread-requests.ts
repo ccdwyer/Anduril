@@ -1,5 +1,11 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 
 import { useEnvironmentServerConfig } from "./entities";
 import {
@@ -38,6 +44,7 @@ import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
   appendUnsentAnswers,
+  isBuilderThread,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
@@ -60,6 +67,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
+import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { readEnvironmentScope } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
@@ -190,8 +198,10 @@ function returnUnsentAnswersToThreadDraft(
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests that resolved meanwhile.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
-  returnUnsentAnswersToThreadDraft(environmentId, threadId, unansweredRequestIds);
-  pruneResolvedRequestDrafts(environmentId, threadId, pendingRequestIds, unansweredRequestIds);
+  // Sent as a message, a late answer would start a paid turn that no longer belongs to the build.
+  const returned = isBuilderThread(threadId) ? [] : unansweredRequestIds;
+  returnUnsentAnswersToThreadDraft(environmentId, threadId, returned);
+  pruneResolvedRequestDrafts(environmentId, threadId, pendingRequestIds, returned);
 });
 
 /**
@@ -403,6 +413,21 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
+  /** Shows why the server refused; the typed answer stays with its question. */
+  const showRefusal = (
+    threadKey: string,
+    requestId: RuntimeRequestId,
+    result: AtomCommandResult<unknown, unknown>,
+    fallback: string,
+  ) => {
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    setThreadComposerError(
+      threadKey,
+      thrownErrorMessage(squashAtomCommandFailure(result), m) ?? fallback,
+      requestId,
+    );
+  };
+
   const onSubmitUserInput = async () => {
     if (
       !selectedThreadShell ||
@@ -462,6 +487,7 @@ export function useSelectedThreadRequests() {
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
+    clearThreadComposerError(threadKey, activePendingUserInput.requestId);
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await respondToUserInput({
       environmentId: selectedThreadShell.environmentId,
@@ -476,6 +502,12 @@ export function useSelectedThreadRequests() {
       },
     });
     userInputResponsesInFlight.current.delete(responseKey);
+    showRefusal(
+      threadKey,
+      activePendingUserInput.requestId,
+      result,
+      m(msg("Failed to submit user input.")),
+    );
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
@@ -498,6 +530,8 @@ export function useSelectedThreadRequests() {
       return;
     }
 
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    clearThreadComposerError(threadKey, activePendingUserInput.requestId);
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await dismissUserInput({
       environmentId: selectedThreadShell.environmentId,
@@ -506,6 +540,12 @@ export function useSelectedThreadRequests() {
         requestId: activePendingUserInput.requestId,
       },
     });
+    showRefusal(
+      threadKey,
+      activePendingUserInput.requestId,
+      result,
+      m(msg("Failed to dismiss the question.")),
+    );
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );

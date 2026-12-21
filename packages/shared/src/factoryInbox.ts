@@ -628,6 +628,23 @@ export function queueWaitText(wait: FactoryWorkItemOperation["queueWait"], gt: T
   return gt`This computer is already running ${{ count: wait.running }} builds. This waits its turn and starts automatically.`;
 }
 
+export const answerText = (gt: Translate) =>
+  gt({ context: "verb, opens the builder's question to answer it" })`Answer`;
+
+/** What the wait costs: the build's own time limit keeps running while the question is open. */
+export function answerDeadlineText(
+  question: NonNullable<FactoryWorkItemOperation["question"]>,
+  gt: Translate,
+  formatTime: (atMs: number) => string,
+) {
+  if (question.answerByMs === undefined)
+    return gt`The build waits for the answer and stops if it takes too long.`;
+  return gt`Answer by ${{ time: formatTime(question.answerByMs) }} or this build stops.`;
+}
+
+export const questionLapsedText = (gt: Translate) =>
+  gt`This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.`;
+
 export function statusText(
   ticket: Ticket,
   gt: Translate,

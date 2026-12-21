@@ -22,6 +22,7 @@ import {
   useEnvironmentServerConfig,
   useThreadReportedModelSelection,
 } from "../../state/entities";
+import { LapsedQuestionNotice } from "../factory/BuilderQuestion";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
@@ -1200,8 +1201,12 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  const questionLapsed = useAtomValue(
+    environmentThreadDetails.builderQuestionLapsedAtom(props.selectedThreadDetailRef),
+  );
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
+    questionLapsed ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
@@ -2151,6 +2156,20 @@ function ThreadDetailBody(
                         <ThreadCreationFailedCard
                           reason={props.creationState.reason}
                           onEditTask={props.creationState.onEditTask}
+                        />
+                      </Animated.View>
+                    ) : null}
+                    {questionLapsed ? (
+                      <Animated.View
+                        className="shrink-0 px-4"
+                        style={{ paddingBottom: composerBottomInset }}
+                        entering={FadeInDown.duration(220)}
+                        exiting={FadeOut.duration(140)}
+                      >
+                        <LapsedQuestionNotice
+                          environmentId={props.environmentId}
+                          projectId={props.selectedThread.projectId}
+                          requestId={props.selectedThread.lineage.rootThreadId}
                         />
                       </Animated.View>
                     ) : null}

@@ -42,12 +42,15 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./t
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
+  isBuilderThread,
+  questionLapsed,
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
 const NO_FORK = Atom.make(null);
+const NOT_LAPSED = Atom.make(false);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -903,6 +906,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
   );
+  const questionLapsedAtomFamily = structureFamily(
+    "environment-thread-question-lapsed",
+    () => questionLapsed,
+  );
 
   const lastVisitedAtAtomFamily = Atom.family((key: string) =>
     Atom.make(
@@ -974,6 +981,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    /** Whether a Factory builder stopped before its question was answered; false in other threads. */
+    builderQuestionLapsedAtom: (ref: ScopedThreadRef | null) =>
+      ref !== null && isBuilderThread(ref.threadId)
+        ? questionLapsedAtomFamily(threadKey(ref))
+        : NOT_LAPSED,
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),

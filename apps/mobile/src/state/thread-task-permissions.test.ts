@@ -24,7 +24,7 @@ import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
-import { DateTime } from "effect";
+import { Cause, DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -264,6 +264,7 @@ import {
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
@@ -283,6 +284,7 @@ beforeEach(() => {
   state.questionDrafts = {};
   state.compactModel = null;
   state.compactDueAt = "";
+  state.thread.id = "thread";
   state.thread.latestRun = null;
   state.projection = null;
   state.serverConfig = {
@@ -790,6 +792,88 @@ describe("mobile task permissions", () => {
       expect(threadDraftWrites).not.toEqual([]);
     },
   );
+
+  it.each(["thread", "factory:builder"])(
+    "shows why the server refused an answer in %s and keeps what was typed",
+    async (threadId) => {
+      state.grantedEnvironments.add("secondary");
+      state.thread.id = threadId;
+      state.draft.text = "";
+      const requestId = RuntimeRequestId.make(`refused-${threadId}`);
+      const reason = "This question was already answered, so this answer was not sent.";
+      state.pendingRequests = {
+        approvals: [],
+        userInputs: [
+          {
+            requestId,
+            createdAt: "2026-09-05T00:00:00.000Z",
+            responseCapability: "live",
+            dismissible: false,
+            questions: [state.question],
+          },
+        ],
+      };
+      state.answer.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(reason))));
+      useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+        requestId,
+        state.question.id,
+        "Above the name",
+      );
+      await useSelectedThreadRequests().onSubmitUserInput();
+
+      const key = `secondary:${threadId}`;
+      expect(appAtomRegistry.get(threadComposerErrorsAtom)[key]?.message).toBe(reason);
+      expect(useSelectedThreadRequests().activePendingUserInputAnswers).toEqual({
+        language: "Above the name",
+      });
+      expect(state.draft.text).toBe("");
+
+      await useSelectedThreadRequests().onSubmitUserInput();
+      expect(appAtomRegistry.get(threadComposerErrorsAtom)).not.toHaveProperty([key]);
+    },
+  );
+
+  it("never turns a builder's late answer into a message, even while it is being sent", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.thread.id = "factory:builder";
+    state.draft.text = "";
+    const requestId = RuntimeRequestId.make("late");
+    state.pendingRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [state.question],
+        },
+      ],
+    };
+    const reply = Promise.withResolvers<unknown>();
+    state.answer.mockReturnValueOnce(reply.promise);
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+      requestId,
+      state.question.id,
+      "Above the name",
+    );
+    const sending = useSelectedThreadRequests().onSubmitUserInput();
+
+    const announce = makeThreadRequestsResolvedAnnouncer(
+      EnvironmentId.make("secondary"),
+      ThreadId.make("factory:builder"),
+    );
+    announce([{ id: requestId, status: "pending" }]);
+    announce([{ id: requestId, status: "expired" }]);
+    reply.resolve(AsyncResult.failure(Cause.fail(new Error("This answer came too late."))));
+    await sending;
+
+    expect(state.draft.text).toBe("");
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(
+      appAtomRegistry.get(threadComposerErrorsAtom)["secondary:factory:builder"]?.message,
+    ).toBe("This answer came too late.");
+  });
 
   it("keeps answer drafts editable after revocation while blocking their submission", async () => {
     state.pendingRequests = {

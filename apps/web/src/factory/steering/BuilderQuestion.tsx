@@ -7,7 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { answerDeadlineText, answerText, questionLapsedText } from "@t3tools/shared/factoryInbox";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
@@ -48,7 +48,7 @@ export function AnswerButton({
         />
       }
     >
-      {gt({ context: "verb, opens the builder's question to answer it" })`Answer`}
+      {answerText(gt)}
     </Button>
   );
 }
@@ -64,10 +64,13 @@ export function AnswerDeadline({
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   if (!useCanAnswer(environmentId)) return null;
-  if (question.answerByMs === undefined)
-    return <>{gt`The build waits for the answer and stops if it takes too long.`}</>;
-  const time = formatShortTimestamp(new Date(question.answerByMs).toISOString(), timestampFormat);
-  return <>{gt`Answer by ${{ time }} or this build stops.`}</>;
+  return (
+    <>
+      {answerDeadlineText(question, gt, (atMs) =>
+        formatShortTimestamp(new Date(atMs).toISOString(), timestampFormat),
+      )}
+    </>
+  );
 }
 
 /** The chat strip while the builder waits; its own chat shows the question right below. */
@@ -94,7 +97,9 @@ export function BuilderQuestionStatus({
                 to="/$environmentId/$threadId"
                 params={buildThreadRouteParams(scopeThreadRef(environmentId, question.threadId))}
                 className="text-info underline"
-              >{gt({ context: "verb, opens the builder's question to answer it" })`Answer`}</Link>
+              >
+                {answerText(gt)}
+              </Link>
               {" · "}
             </>
           )}
@@ -102,22 +107,6 @@ export function BuilderQuestionStatus({
         </>
       )}
     </span>
-  );
-}
-
-const ENDED = new Set(["interrupted", "failed", "cancelled"]);
-
-/** Whether the thread's last turn ended with its question still open. */
-export function questionLapsed(
-  projection: Pick<ThreadStructure, "runs" | "runtimeRequests"> | null,
-) {
-  const run = projection?.runs.at(-1);
-  const question = projection?.runtimeRequests.findLast((request) => request.kind === "user_input");
-  return (
-    run !== undefined &&
-    ENDED.has(run.status) &&
-    question?.responseCapability.type === "live" &&
-    (question.status === "cancelled" || question.status === "expired")
   );
 }
 
@@ -138,7 +127,7 @@ export function LapsedQuestionNotice({
       data-testid="factory-question-lapsed"
       className="mb-2 rounded-md border border-warning/32 bg-warning-surface px-3 py-2 text-xs text-warning-foreground wrap-anywhere"
     >
-      {gt`This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.`}{" "}
+      {questionLapsedText(gt)}{" "}
       <Link
         {...factoryLocation(environmentId, projectId, "board", requestId)}
         className="underline"

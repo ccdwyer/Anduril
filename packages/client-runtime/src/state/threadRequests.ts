@@ -535,6 +535,25 @@ export function makeThreadRequestsResolvedAnnouncer(
   };
 }
 
+/** Factory starts a builder in its own thread, which takes no ordinary messages from a client. */
+export const isBuilderThread = (threadId: ThreadId): boolean => threadId.startsWith("factory:");
+
+const ENDED = new Set(["interrupted", "failed", "cancelled"]);
+
+/** Whether the thread's last turn ended with its question still open. */
+export function questionLapsed(
+  projection: Pick<ThreadStructure, "runs" | "runtimeRequests"> | null,
+): boolean {
+  const run = projection?.runs.at(-1);
+  const question = projection?.runtimeRequests.findLast((request) => request.kind === "user_input");
+  return (
+    run !== undefined &&
+    ENDED.has(run.status) &&
+    question?.responseCapability.type === "live" &&
+    (question.status === "cancelled" || question.status === "expired")
+  );
+}
+
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
 ): PendingThreadRequests {
