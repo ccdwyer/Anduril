@@ -5,7 +5,7 @@ import { BUILDER_UNMETERED_TURN } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
-import { makeRequestOf, partOfBuild } from "./requestMembership.ts";
+import { begunOutsideBuild, makeRequestOf, partOfBuild } from "./requestMembership.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
 /** Shown to the client as is once a project owner settled the request. */
@@ -28,9 +28,13 @@ export const STOCK_SEND_STOPPED =
 export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   threadId: string,
   projectId: string,
+  continuedRunId: string | undefined,
 ) {
   const sql = yield* SqlClient.SqlClient;
   if (yield* partOfBuild(threadId)) return BUILDER_UNMETERED_TURN;
+  // A build's agent can message a person's chat; that work must not go on without a price.
+  if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
+    return BUILDER_UNMETERED_TURN;
   if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
   const request = yield* (yield* makeRequestOf)(threadId);
   if (request === null) return BUILDER_UNMETERED_TURN;

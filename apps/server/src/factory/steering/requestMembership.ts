@@ -48,8 +48,14 @@ export const lineageQuery = (sql: SqlClient.SqlClient, threadId: string) =>
   SELECT (SELECT role FROM factory_thread_roles WHERE thread_id = ${threadId}) AS role,
     MAX(up.next_id IS NULL AND json_extract(up.payload_json, '$.createdBy') = 'user'
         AND COALESCE(role.request_key = up.thread_id, 1))
-      AND NOT MAX(COALESCE(${stepThread(sql, "up.payload_json")}, 0)) AS own
+      AND NOT MAX(COALESCE(${stepThread(sql, "up.payload_json")}, 0))
+      -- An agent's fork records only its source, not who made it. No thread has two origins.
+      AND NOT MAX(json_extract(up.payload_json, '$.lineage.relationshipToParent') IS 'fork'
+          AND json_extract(up.payload_json, '$.createdBy') IS NOT 'user')
+      AND NOT MAX(json_extract(up.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+          AND s.thread_id IS NOT NULL) AS own
   FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id
+  LEFT JOIN factory_thread_spawners s ON s.thread_id = up.thread_id
 `;
 
 /**
@@ -62,6 +68,39 @@ export const partOfBuild = Effect.fn("FactoryRequestMembership.partOfBuild")(fun
 ) {
   const [row] = yield* lineageQuery(yield* SqlClient.SqlClient, threadId);
   return row?.role === "builder" && row.own !== 1;
+});
+
+/** The message that began a run, through the restart continuations in between. By key only too. */
+export const runStarterQuery = (sql: SqlClient.SqlClient, threadId: string, runId: string) =>
+  sql<{ readonly created_by: string; readonly sender: string | null }>`
+  WITH RECURSIVE chain (message_id, continued_id) AS (
+    SELECT json_extract(payload_json, '$.userMessageId'),
+      json_extract(payload_json, '$.restartContinuationOfRunId')
+    FROM orchestration_v2_projection_runs WHERE run_id = ${runId} AND thread_id = ${threadId}
+    UNION
+    SELECT json_extract(r.payload_json, '$.userMessageId'),
+      json_extract(r.payload_json, '$.restartContinuationOfRunId')
+    FROM chain JOIN orchestration_v2_projection_runs r
+      ON r.run_id = chain.continued_id AND r.thread_id = ${threadId}
+  )
+  SELECT json_extract(m.payload_json, '$.createdBy') AS created_by,
+    json_extract(m.payload_json, '$.senderThreadId') AS sender
+  FROM chain JOIN orchestration_v2_projection_messages m
+    ON m.message_id = chain.message_id AND m.thread_id = ${threadId}
+  WHERE chain.continued_id IS NULL
+`;
+
+/** Whether a person, or an agent of a person's own chat, began this run. Unknown counts as no. */
+export const begunOutsideBuild = Effect.fn("FactoryRequestMembership.begunOutsideBuild")(function* (
+  threadId: string,
+  runId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [starter] = yield* runStarterQuery(sql, threadId, runId);
+  if (starter?.created_by === "user") return true;
+  if (starter === undefined || starter.sender === null) return false;
+  const [sender] = yield* lineageQuery(sql, starter.sender);
+  return sender?.own === 1;
 });
 
 /**

@@ -40,8 +40,10 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
+  makeMessage,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -56,7 +58,7 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
 import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
-import { lineageQuery } from "../steering/requestMembership.ts";
+import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { BUILDER_UNMETERED_TURN } from "./BuilderSessions.ts";
 import { recordThreadSpawner } from "./ThreadRoles.ts";
@@ -518,6 +520,11 @@ interface Chat {
   readonly parent?: readonly [string, "subagent" | "fork"];
   readonly spawner?: string;
   readonly workflow?: true;
+  /** Who sent the message its cut-off run answers; by default whoever made the chat. */
+  readonly startedBy?: {
+    readonly createdBy: "user" | "agent" | "system";
+    readonly senderThreadId?: string;
+  };
 }
 const agentMade = { createdBy: "agent", creationSource: "mcp" } as const;
 const serverMade = { createdBy: "system", creationSource: "server" } as const;
@@ -531,6 +538,12 @@ const openChat = (chat: Chat) =>
     const runId = RunId.make(`run:${chat.id}`);
     if (chat.spawner !== undefined) yield* recordThreadSpawner(chat.id, chat.spawner);
     const [parentThreadId, relationshipToParent] = chat.parent ?? [null, null];
+    const maker = parentThreadId ?? chat.spawner;
+    const { createdBy, senderThreadId } = chat.startedBy ?? {
+      createdBy: chat.made?.createdBy ?? "user",
+      senderThreadId: chat.made === undefined ? undefined : maker,
+    };
+    const run = makeRun(threadId, runId, now, { status: "cancelled", completedAt: now });
     yield* sink.write({
       events: [
         threadCreatedEvent(
@@ -559,11 +572,17 @@ const openChat = (chat: Chat) =>
               : {}),
           }),
         ),
-        runEvent(
-          `run:${chat.id}`,
-          "run.created",
-          makeRun(threadId, runId, now, { status: "cancelled", completedAt: now }),
+        messageUpdatedEvent(
+          `asked:${chat.id}`,
+          makeMessage(threadId, run.userMessageId, now, {
+            role: "user",
+            createdBy,
+            ...(senderThreadId === undefined
+              ? {}
+              : { senderThreadId: ThreadId.make(senderThreadId) }),
+          }),
         ),
+        runEvent(`run:${chat.id}`, "run.created", run),
       ],
     });
     const [row] = yield* sql<{ readonly role: string }>`
@@ -705,6 +724,10 @@ it.effect(
         { id: "step-spawned", made: agentMade, spawner: STEP },
         { id: "step-spawned-subagent", made: agentMade, parent: ["step-spawned", "subagent"] },
         { id: "step-fork-spawned", made: agentMade, spawner: "step-fork" },
+        // A step's agent can fork a chat it can read; the fork names the chat, not the agent.
+        { id: "agent-fork", made: agentMade, parent: ["ordinary", "fork"] },
+        { id: "agent-fork-subagent", made: agentMade, parent: ["agent-fork", "subagent"] },
+        { id: "agent-fork-of-its-fork", parent: ["agent-fork", "fork"] },
       ];
       // Where the record does not say who began the work, it counts as a build's.
       const unknown: ReadonlyArray<Chat> = [
@@ -713,6 +736,7 @@ it.effect(
         { id: "workflow-chat", made: serverMade, workflow: true },
         { id: "parent-missing", parent: ["deleted", "fork"] },
         { id: "spawner-missing", made: agentMade },
+        { id: "two-origins", made: agentMade, parent: ["ordinary", "subagent"], spawner: STEP },
         { id: "loop-a", made: agentMade },
         { id: "loop-b", made: agentMade },
         { id: "someone-elses-request" },
@@ -783,63 +807,121 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* openBuild;
-      const chat = "paused";
-      yield* openChat({ id: chat });
-      yield* askQuestion(chat);
-      yield* sql`INSERT INTO factory_threads (thread_id, request_id, step_id, label)
-        VALUES (${chat}, ${chat}, 'step:chat', 'chat')`;
-      yield* sql`INSERT INTO factory_steering_stops (command_id, payload_json, request_id, attempt_id, state, received_at)
-        VALUES ('stop', '{}', ${chat}, 'attempt', 'delivered', '0')`;
       const collab = (column: string) => ({
-        on: sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)}) VALUES ('project', ${chat}, 1)`,
+        on: (chat: string) =>
+          sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)}) VALUES ('project', ${chat}, 1)`,
         off: sql`DELETE FROM factory_collab_shared`,
       });
       const builds = (scope: string) => ({
-        on: sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = ${scope}`,
+        on: () => sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = ${scope}`,
         off: sql`UPDATE factory_builds_switches SET enabled = 1`,
       });
+      // As while a server starts: the state is there but cannot be read.
+      const unreadable = (table: string, column: string) => ({
+        on: () => sql`ALTER TABLE ${sql(table)} RENAME COLUMN ${sql(column)} TO unread`,
+        off: sql`ALTER TABLE ${sql(table)} RENAME COLUMN unread TO ${sql(column)}`,
+      });
+      const stop = {
+        on: (chat: string) =>
+          sql`INSERT INTO factory_steering_stop_holds (command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state)
+            VALUES ('stop', ${chat}, 'step:chat', '0', 'attempt', 1, 'holding')`,
+        off: sql`DELETE FROM factory_steering_stop_holds`,
+      };
       const pauses = [
         ["This factory request was settled", collab("settled_through")],
         ["This factory request is deferred", collab("deferred_at_ms")],
-        [FACTORY_FROZEN, { on: setDrain("freeze"), off: setDrain("open") }],
+        [FACTORY_FROZEN, { on: () => setDrain("freeze"), off: setDrain("open") }],
         ["Builds are not allowed on this server", builds("server")],
         ["Builds are switched off for this project", builds("project:project")],
-        [
-          "This step was stopped",
-          {
-            on: sql`INSERT INTO factory_steering_stop_holds (command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state)
-              VALUES ('stop', ${chat}, 'step:chat', '0', 'attempt', 1, 'holding')`,
-            off: sql`DELETE FROM factory_steering_stop_holds`,
-          },
-        ],
-        // As while a server starts: the switches cannot be read, then the settled state.
-        [
-          "could not be checked",
-          {
-            on: sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unread`,
-            off: sql`ALTER TABLE factory_builds_switches RENAME COLUMN unread TO enabled`,
-          },
-        ],
-        [
-          BUILDER_UNMETERED_TURN,
-          {
-            on: sql`ALTER TABLE factory_collab_shared RENAME COLUMN settled_through TO unread`,
-            off: sql`ALTER TABLE factory_collab_shared RENAME COLUMN unread TO settled_through`,
-          },
-        ],
+        ["This step was stopped", stop],
+        ["could not be checked", unreadable("factory_builds_switches", "enabled")],
+        [BUILDER_UNMETERED_TURN, unreadable("factory_collab_shared", "settled_through")],
       ] as const;
       for (const [index, [reason, pause]] of pauses.entries()) {
+        const chat = `paused-${index}`;
+        yield* openChat({ id: chat });
+        yield* askQuestion(chat);
+        yield* sql`INSERT INTO factory_threads (thread_id, request_id, step_id, label)
+          VALUES (${chat}, ${chat}, 'step:chat', 'chat')`;
+        if (index === 0)
+          yield* sql`INSERT INTO factory_steering_stops (command_id, payload_json, request_id, attempt_id, state, received_at)
+            VALUES ('stop', '{}', ${chat}, 'attempt', 'delivered', '0')`;
         for (const command of [
-          continuation(chat, `paused-${index}`),
-          answerBy(chat, "user", "question", `paused-${index}`),
+          continuation(chat, "paused"),
+          answerBy(chat, "user", "question", "paused"),
         ]) {
-          assert.include(yield* send(command, pause.on), reason, command.type);
+          assert.include(yield* send(command, pause.on(chat)), reason, command.type);
           yield* pause.off;
         }
         assert.strictEqual(yield* questionStatus(chat), "pending", reason);
+        assert.strictEqual(yield* send(continuation(chat)), "started", reason);
+        assert.strictEqual(yield* send(answerBy(chat, "user")), "started", reason);
+        assert.strictEqual(yield* questionStatus(chat), "resolved", reason);
       }
-      assert.strictEqual(yield* send(answerBy(chat, "user")), "started");
-      assert.strictEqual(yield* questionStatus(chat), "resolved");
+    }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "continues a person's chat only when a build's agent did not begin the cut-off turn",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      yield* openBuild;
+      yield* openChat({ id: "helper" });
+      yield* openChat({ id: "step-subagent", made: agentMade, parent: [STEP, "subagent"] });
+      const byAgentOf = (senderThreadId?: string) => ({
+        createdBy: "agent" as const,
+        ...(senderThreadId === undefined ? {} : { senderThreadId }),
+      });
+      const starters: ReadonlyArray<
+        readonly [string, NonNullable<Chat["startedBy"]>, "started" | "refused"]
+      > = [
+        ["person", { createdBy: "user" }, "started"],
+        ["own-agent", byAgentOf("begun-by-own-agent"), "started"],
+        ["other-chats-agent", byAgentOf("helper"), "started"],
+        ["step", byAgentOf(STEP), "refused"],
+        ["step-subagent", byAgentOf("step-subagent"), "refused"],
+        // As from the command line, an outside client or a linked computer.
+        ["unnamed-agent", byAgentOf(), "refused"],
+        ["unknown-thread", byAgentOf("deleted"), "refused"],
+        ["server", { createdBy: "system" }, "refused"],
+        ["lost-message", { createdBy: "user" }, "refused"],
+      ];
+      for (const [name, startedBy, expected] of starters) {
+        const id = `begun-by-${name}`;
+        yield* openChat({ id, startedBy });
+        if (name === "lost-message")
+          yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${id}`;
+        // A second restart cuts off the continuation, whose own message names no one.
+        const threadId = ThreadId.make(id);
+        const again = makeRun(threadId, RunId.make(`again:${id}`), now, {
+          ordinal: 2,
+          status: "cancelled",
+          completedAt: now,
+          restartContinuationOfRunId: RunId.make(`run:${id}`),
+        });
+        yield* sink.write({
+          events: [
+            messageUpdatedEvent(
+              `again-asked:${id}`,
+              makeMessage(threadId, again.userMessageId, now, {
+                role: "user",
+                createdBy: "agent",
+                creationSource: "server",
+              }),
+            ),
+            runEvent(`again:${id}`, "run.created", again),
+          ],
+        });
+        const outcome = yield* send({
+          ...continuation(id),
+          restartContinuationOfRunId: again.id,
+        } as Unpriced);
+        if (expected === "started") assert.strictEqual(outcome, "started", name);
+        else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
+      }
     }).pipe(Effect.provide(bothGates)),
 );
 
@@ -864,17 +946,26 @@ it.effect("starts one turn when two answers to a question arrive at once", () =>
   }).pipe(Effect.provide(bothGates)),
 );
 
-it.effect("reads a chat's origin by key, since every such send waits for it", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const plan = yield* sql<{ readonly detail: string }>`
+it.effect(
+  "reads a chat's origin and a run's starter by key, since every such send waits for it",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The walks themselves are a few rows; every table is searched by its index.
+      const unindexed = (detail: string) => /^SCAN (?!(?:up|chain)\b)|AUTOMATIC/.test(detail);
+      const lineage = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN ${lineageQuery(sql, "chat")}`;
-    const steps = plan.map(({ detail }) => detail);
-    // `up` is the walk itself, at most 64 rows; every table is searched by its index.
-    const scans = steps.filter((detail) => /^SCAN (?!up\b)|AUTOMATIC/.test(detail));
-    assert.deepStrictEqual(scans, [], steps.join("\n"));
-    assert.isAtLeast(steps.filter((detail) => detail.startsWith("SEARCH")).length, 6);
-  }).pipe(Effect.provide(bothGates)),
+      const starter = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN ${runStarterQuery(sql, "chat", "run")}`;
+      for (const [plan, searches] of [
+        [lineage, 7],
+        [starter, 3],
+      ] as const) {
+        const steps = plan.map(({ detail }) => detail);
+        assert.deepStrictEqual(steps.filter(unindexed), [], steps.join("\n"));
+        assert.isAtLeast(steps.filter((detail) => detail.startsWith("SEARCH")).length, searches);
+      }
+    }).pipe(Effect.provide(bothGates)),
 );
 
 // The orchestrator lets a carried correction and a restart continuation through on their shape

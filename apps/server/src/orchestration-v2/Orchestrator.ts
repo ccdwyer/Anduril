@@ -1999,7 +1999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
         ? BUILDER_UNMETERED_TURN
-        : yield* chatTurnRefusal(command.threadId, projectId);
+        : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
     (effect) =>
       effect.pipe(
