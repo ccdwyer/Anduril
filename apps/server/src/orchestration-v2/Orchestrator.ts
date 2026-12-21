@@ -2033,21 +2033,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.orElseSucceed(() => uncheckedTurnRefusal(command)),
       ),
   );
-  // The client gate judged a typed message when it was sent; Factory may have been frozen since.
-  const typedMessagePause = Effect.fn("Orchestrator.typedMessagePause")(
+  // A typed or scheduled message was judged when it was sent; Factory may have been frozen since.
+  // A schedule's next fresh run passes other holds, so this is all that stops it.
+  const queuedMessagePause = Effect.fn("Orchestrator.queuedMessagePause")(
     function* (
       { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
       message: OrchestrationV2ConversationMessage,
     ) {
+      const scheduled = message.scheduledTaskId !== undefined;
       if (
-        message.createdBy !== "user" ||
-        message.creationSource === "provider" ||
-        message.creationSource === "server" ||
-        message.scheduledTaskId !== undefined
+        !scheduled &&
+        (message.createdBy !== "user" ||
+          message.creationSource === "provider" ||
+          message.creationSource === "server")
       )
         return null;
       if (!(yield* factoryOn) || !(yield* isBuilderThread(id))) return null;
-      return yield* waitingMessagePause(id, projectId);
+      return yield* waitingMessagePause(id, projectId, scheduled ? "agent" : "person");
     },
     Effect.provideService(SqlClient.SqlClient, factoryDatabase),
     Effect.orElseSucceed(() => UNCHECKED_PAUSE),
@@ -3181,7 +3183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const factoryPause =
         queuedMessage === undefined
           ? null
-          : yield* typedMessagePause(projection.thread, queuedMessage);
+          : yield* queuedMessagePause(projection.thread, queuedMessage);
       if (worktreeMissing || instanceDisabled || providerFailed || factoryPause !== null) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =

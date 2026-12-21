@@ -104,7 +104,7 @@ export const makeLinkedStartHold = Effect.gen(function* () {
 const chatPause = Effect.fn("Factory.chatPause")(function* (
   threadId: string,
   projectId: string,
-  typed: boolean,
+  sender: TurnSender,
 ) {
   const sql = yield* SqlClient.SqlClient;
   if ((yield* (yield* makeHeldThreadOf)(threadId)) !== null) return STOCK_SEND_STOPPED;
@@ -113,7 +113,7 @@ const chatPause = Effect.fn("Factory.chatPause")(function* (
   const pause = yield* requestPause(sql, request.requestId);
   if (pause !== null) return pause === "settled" ? STOCK_SEND_SETTLED : STOCK_SEND_DEFERRED;
   if ((yield* readControlMode(sql)) === "freeze") return FACTORY_FROZEN;
-  return yield* buildsRefusal(threadId, projectId, typed ? "person" : "server");
+  return yield* buildsRefusal(threadId, projectId, sender);
 });
 
 /**
@@ -131,21 +131,23 @@ export const chatTurnRefusal = Effect.fn("Factory.chatTurnRefusal")(function* (
   // A build's agent can message a person's chat; that work must not go on without a price.
   if (continuedRunId !== undefined && !(yield* begunOutsideBuild(threadId, continuedRunId)))
     return BUILDER_UNMETERED_TURN;
-  return yield* chatPause(threadId, projectId, typed);
+  return yield* chatPause(threadId, projectId, typed ? "person" : "server");
 });
 
 /** A paused queue. After someone's Stop it has no reason, like the pause a Stop makes itself. */
 type QueuePause = Pick<OrchestrationV2Run, "queueHeld" | "queueHeldReason">;
 
 /**
- * How a message a person typed is paused now that it is next in the queue, or null if it may start.
+ * How a message a person typed or a schedule sent is paused now that it is next in the queue, or
+ * null if it may start.
  * Sending it was judged before a freeze, a deferral or an owner that came while it waited.
  */
 export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(function* (
   threadId: string,
   projectId: string,
+  sender: TurnSender,
 ) {
-  const refusal = yield* chatPause(threadId, projectId, true);
+  const refusal = yield* chatPause(threadId, projectId, sender);
   const pause = (queueHeldReason?: QueuePause["queueHeldReason"]): QueuePause => ({
     queueHeld: true,
     queueHeldReason,
@@ -205,7 +207,7 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
       AND NOT EXISTS (SELECT 1 FROM factory_thread_spawners s WHERE s.thread_id = t.thread_id)`;
   return chat === undefined
     ? BUILDER_UNMETERED_TURN
-    : yield* chatPause(message.threadId, projectId, false);
+    : yield* chatPause(message.threadId, projectId, "server");
 });
 
 /** What a failed check answers. It refuses every turn, but the engine may send its own again. */
