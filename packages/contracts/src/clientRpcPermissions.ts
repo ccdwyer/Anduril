@@ -23,7 +23,6 @@ import { FACTORY_EXECUTION_WS_METHODS } from "./factoryExecution.ts";
 import { FACTORY_ERROR_WATCH_WS_METHODS } from "./factoryErrorWatch.ts";
 import { FACTORY_FLEET_WS_METHODS } from "./factoryFleet.ts";
 import { FACTORY_IDEATION_WS_METHODS } from "./factoryIdeation.ts";
-import { FACTORY_IDEATION_ROUND_WS_METHODS } from "./factoryIdeationRound.ts";
 import { FACTORY_MOBILE_DELIVERY_WS_METHODS } from "./factoryMobileDelivery.ts";
 import { FACTORY_IMPROVEMENT_WS_METHODS } from "./factoryImprovement.ts";
 import { FACTORY_INTAKE_WS_METHODS } from "./factoryIntake.ts";
@@ -131,7 +130,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_IDEATION_WS_METHODS.setYolo]: AuthOrchestrationOperateScope,
   [FACTORY_IDEATION_WS_METHODS.setYeet]: AuthOrchestrationOperateScope,
   [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: AuthOrchestrationOperateScope,
-  [FACTORY_IDEATION_ROUND_WS_METHODS.runRound]: AuthOrchestrationOperateScope,
   [FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt]: AuthOrchestrationOperateScope,
   // Error watch decisions; the handler also requires a project owner.
   [FACTORY_ERROR_WATCH_WS_METHODS.decide]: AuthOrchestrationOperateScope,

@@ -738,6 +738,66 @@ describe("IdeationRpc", () => {
         assert.isTrue(Exit.isFailure(malloryListExit));
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it.effect("still opens a request that agent planning rounds wrote to, and lets it go on", () =>
+    Effect.gen(function* () {
+      yield* seedPrincipals;
+      const rpc = yield* IdeationRpc;
+      const engine = yield* IdeationEngine;
+      const roles = yield* ProjectRolePort;
+      const sql = yield* SqlClient.SqlClient;
+      const sessionId = "sess:rounds";
+      yield* roles.bindRequestProject(FactoryRequestId.make("req:rounds"), PROJ_A);
+      yield* engine.startSession({
+        sessionId,
+        projectId: PROJ_A,
+        requestId: "req:rounds",
+        ownerActorId: "pm-alice",
+      });
+      yield* sql`UPDATE factory_ideation_sessions
+        SET stage = 'feasibility', current_version = 1, short_path_reason = 'Touches three services.'`;
+      const report = { affectedAreas: [{ path: "src/export.ts", change: "New endpoint." }] };
+      yield* sql`INSERT INTO factory_ideation_versions (
+          version_id, session_id, stage, version_number, content_json, content_sha256, created_at_ms
+        ) VALUES ('v1', ${sessionId}, 'feasibility', 1, ${JSON.stringify(report)}, ${SHA_ART}, 1)`;
+      yield* sql`INSERT INTO factory_ideation_questions (
+          question_id, session_id, stage, text, audience, owner_decides, created_at_ms, updated_at_ms
+        ) VALUES ('round-0123456789-1', ${sessionId}, 'feasibility', 'Is the replica safe?',
+          'engineer', 0, 1, 1)`;
+      for (const status of ["running", "recorded", "escalated", "malformed", "failed"])
+        yield* sql`INSERT INTO factory_ideation_rounds (
+            session_id, round_key, stage, node_id, status, brief, prompt, turns_used, cost_usd,
+            created_at_ms, updated_at_ms
+          ) VALUES (${sessionId}, ${status}, 'feasibility', 'feasibility', ${status},
+            'Export orders.', 'Refine this.', 1, 0.2, 1, 1)`;
+
+      const { session } = yield* rpc.getSession({ requestId: "req:rounds" }, SESSION_ALICE);
+      assert.strictEqual(session.stage, "feasibility");
+      assert.strictEqual(session.shortPathReason, "Touches three services.");
+      assert.deepStrictEqual(
+        session.versions.map((version) => version.content),
+        [report],
+      );
+      assert.deepStrictEqual(
+        session.questions.map((question) => [question.text, question.audience, question.status]),
+        [["Is the replica safe?", "engineer", "open"]],
+      );
+
+      const answered = yield* rpc.submitAnswers(
+        { sessionId, answers: [{ questionId: "round-0123456789-1", answerText: "Yes" }] },
+        SESSION_BOB_ENG,
+      );
+      assert.strictEqual(answered.session.questions[0]?.answeredBy, "eng-bob");
+      const accepted = yield* rpc.acceptVersion(
+        { sessionId, stage: "feasibility", versionNumber: 1 },
+        SESSION_ALICE,
+      );
+      assert.strictEqual(accepted.session.stage, "plan");
+      const [rounds] = yield* sql<{ readonly n: number }>`
+        SELECT COUNT(*) AS n FROM factory_ideation_rounds`;
+      assert.strictEqual(rounds?.n, 5);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 const roleAwareLayer = IdeationRpcLayer.pipe(
@@ -866,6 +926,13 @@ describe("IdeationRpc screenshot annotations with the role-aware artifact store"
       assert.lengthOf(sessionForBob.session.annotations, 0);
       const listedForBob = yield* rpc.listScreenshotAnnotations(feedback, SESSION_BOB_ENG);
       assert.lengthOf(listedForBob.annotations, 0);
+
+      // The request's owner is no exception.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE factory_ideation_sessions SET owner_actor_id = 'eng-bob'`;
+      const sessionForOwner = yield* rpc.getSession({ requestId: "req:shot" }, SESSION_BOB_ENG);
+      assert.strictEqual(sessionForOwner.session.ownerActorId, "eng-bob");
+      assert.lengthOf(sessionForOwner.session.annotations, 0);
     }).pipe(Effect.provide(roleAwareLayer)),
   );
 });

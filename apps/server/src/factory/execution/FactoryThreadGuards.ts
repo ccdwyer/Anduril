@@ -60,8 +60,8 @@ export const holdsFactorySession = (worktreePath: string): boolean => {
     )?.[1];
     return (
       gitdir !== undefined &&
-      ["factory-session", "factory-ideation"].some((marker) =>
-        NodeFS.existsSync(NodePath.join(NodePath.resolve(worktreePath, gitdir.trim()), marker)),
+      NodeFS.existsSync(
+        NodePath.join(NodePath.resolve(worktreePath, gitdir.trim()), "factory-session"),
       )
     );
   } catch {

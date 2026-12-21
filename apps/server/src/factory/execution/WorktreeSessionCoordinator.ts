@@ -50,8 +50,6 @@ const LOCKFILE_CANDIDATES = [
 ] as const;
 
 const GIT_TIMEOUT_MS = 60_000;
-const SCRATCH_DIR = "ideation";
-const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 // One streamed record past this (a path is far shorter) stops git, so it cannot hold memory.
 const GIT_MAX_RECORD_CHARS = 64 * 1024;
@@ -129,43 +127,6 @@ export interface CleanupWorktreeSessionInput {
   readonly workspacePath: string;
 }
 
-/**
- * Ideation reads the project in a detached checkout at `<worktreeRoot>/ideation/<session>`.
- * It has no branch and no correlation row, so no candidate, push or PR can come from it.
- */
-export interface ScratchWorkspaceTarget {
-  readonly repoPath: string;
-  readonly worktreeRoot: string;
-  readonly sessionId: string;
-}
-
-export interface PrepareScratchWorkspaceInput extends ScratchWorkspaceTarget {
-  /** A full commit id, fixed for the session, so later merges never move what it reads. */
-  readonly baseSha: string;
-  readonly verifyLease: Effect.Effect<void, { readonly message: string }>;
-}
-
-export interface ScratchWorkspace {
-  readonly sessionId: string;
-  readonly workspacePath: string;
-  readonly baseSha: string;
-  readonly reused: boolean;
-}
-
-export interface CleanupScratchWorkspaceInput extends ScratchWorkspaceTarget {
-  /** Fails while a turn may still run in the checkout, which is then kept. */
-  readonly assertIdle: Effect.Effect<void, { readonly message: string }>;
-}
-
-export interface ListedScratchWorkspace {
-  readonly workspacePath: string;
-  /** Null when neither a marker nor a pending start proves Factory made it. */
-  readonly sessionId: string | null;
-  /** Git added it but the start stopped before the marker was written. */
-  readonly interrupted: boolean;
-  readonly headSha: string | null;
-}
-
 export class WorktreeSessionCoordinator extends Context.Service<
   WorktreeSessionCoordinator,
   {
@@ -190,15 +151,6 @@ export class WorktreeSessionCoordinator extends Context.Service<
     readonly cleanupSession: (
       input: CleanupWorktreeSessionInput,
     ) => Effect.Effect<{ readonly removed: boolean }, WorktreeSessionError>;
-    readonly prepareScratchWorkspace: (
-      input: PrepareScratchWorkspaceInput,
-    ) => Effect.Effect<ScratchWorkspace, WorktreeSessionError>;
-    readonly cleanupScratchWorkspace: (
-      input: CleanupScratchWorkspaceInput,
-    ) => Effect.Effect<{ readonly removed: boolean }, WorktreeSessionError>;
-    readonly listScratchWorkspaces: (
-      input: Omit<ScratchWorkspaceTarget, "sessionId">,
-    ) => Effect.Effect<ReadonlyArray<ListedScratchWorkspace>, WorktreeSessionError>;
   }
 >()("t3/factory/execution/WorktreeSessionCoordinator") {}
 
@@ -627,7 +579,6 @@ export const resolveProjectBase = (repoPath: string, branch: string, localDelive
 const sessionMarker = Effect.fn("WorktreeSessionCoordinator.sessionMarker")(function* (
   repo: string,
   workspace: string,
-  name: "factory-session" | "factory-ideation" = "factory-session",
 ) {
   const common = yield* runGitChecked(
     repo,
@@ -654,7 +605,7 @@ const sessionMarker = Effect.fn("WorktreeSessionCoordinator.sessionMarker")(func
         ) !== dotGit
       )
         throw ownershipError();
-      return NodePath.join(admin, name);
+      return NodePath.join(admin, "factory-session");
     },
     catch: ownershipError,
   });
@@ -664,7 +615,6 @@ const sessionMarker = Effect.fn("WorktreeSessionCoordinator.sessionMarker")(func
 const pendingSessionFile = Effect.fn("WorktreeSessionCoordinator.pendingSessionFile")(function* (
   repo: string,
   workspace: string,
-  folder: "factory-pending" | "factory-ideation-pending" = "factory-pending",
 ) {
   const common = yield* runGitChecked(
     repo,
@@ -672,7 +622,8 @@ const pendingSessionFile = Effect.fn("WorktreeSessionCoordinator.pendingSessionF
     "locate project metadata",
   );
   return yield* Effect.try({
-    try: () => NodePath.join(NodeFS.realpathSync(common), folder, NodePath.basename(workspace)),
+    try: () =>
+      NodePath.join(NodeFS.realpathSync(common), "factory-pending", NodePath.basename(workspace)),
     catch: ownershipError,
   });
 });
@@ -1513,254 +1464,11 @@ const make = Effect.gen(function* () {
     return { removed: true };
   });
 
-  const scratchTarget = Effect.fn("WorktreeSessionCoordinator.scratchTarget")(function* (
-    input: ScratchWorkspaceTarget,
-    create: boolean,
-  ) {
-    if (
-      input.repoPath.trim().length === 0 ||
-      input.worktreeRoot.trim().length === 0 ||
-      input.sessionId.trim().length === 0 ||
-      input.sessionId.includes("\0")
-    )
-      return yield* new WorktreeSessionError({
-        reason: "invalid_input",
-        message: "repoPath, worktreeRoot and sessionId must be non-empty.",
-      });
-    const repoRoot = yield* Effect.try({
-      try: () => NodeFS.realpathSync(NodePath.resolve(input.repoPath)),
-      catch: (cause) =>
-        new WorktreeSessionError({
-          reason: "invalid_input",
-          message: `Invalid repoPath: ${String(cause)}`,
-        }),
-    });
-    if (
-      !NodePath.isAbsolute(input.repoPath) ||
-      (yield* runGitChecked(repoRoot, ["rev-parse", "--show-toplevel"], "verify project root")) !==
-        repoRoot
-    )
-      return yield* ownershipError();
-    const slug = sanitizeSegment(input.sessionId);
-    if (slug === "." || slug === ".." || slug.toLowerCase() === ".git")
-      return yield* ownershipError();
-    const root = yield* assertContainedPath(
-      input.worktreeRoot,
-      NodePath.join(input.worktreeRoot, SCRATCH_DIR),
-      create ? repoRoot : undefined,
-    );
-    if (!create && !NodeFS.existsSync(root)) return { repoRoot, root, workspacePath: null };
-    const workspacePath = yield* assertContainedPath(
-      root,
-      NodePath.join(root, slug),
-      create ? repoRoot : undefined,
-    );
-    return { repoRoot, root, workspacePath };
-  });
-
-  const scratchOwner = Effect.fn("WorktreeSessionCoordinator.scratchOwner")(function* (
-    repoRoot: string,
-    workspacePath: string,
-  ) {
-    const marker = yield* sessionMarker(repoRoot, workspacePath, "factory-ideation");
-    const marked = yield* Effect.sync(() => {
-      try {
-        return NodeFS.lstatSync(marker).isFile() ? NodeFS.readFileSync(marker, "utf8") : null;
-      } catch {
-        return null;
-      }
-    });
-    const pendingFile = yield* pendingSessionFile(
-      repoRoot,
-      workspacePath,
-      "factory-ideation-pending",
-    );
-    if (marked !== null) return { sessionId: marked, interrupted: false, pendingFile };
-    const pending = yield* readPendingSession(pendingFile);
-    return { sessionId: pending, interrupted: pending !== null, pendingFile };
-  });
-
-  // Exit 1 is a detached HEAD. A checkout someone moved onto a branch is no longer disposable.
-  const requireDetached = (workspacePath: string) =>
-    runGit(workspacePath, ["symbolic-ref", "-q", "HEAD"]).pipe(
-      Effect.flatMap(({ code }) => (code === 1 ? Effect.void : Effect.fail(ownershipError()))),
-    );
-
-  const prepareScratchWorkspace: WorktreeSessionCoordinator["Service"]["prepareScratchWorkspace"] =
-    Effect.fn("WorktreeSessionCoordinator.prepareScratchWorkspace")(function* (input) {
-      if (!FULL_COMMIT_ID.test(input.baseSha))
-        return yield* new WorktreeSessionError({
-          reason: "invalid_input",
-          message: "Ideation reads one pinned commit. Pass its full commit id, not a branch.",
-        });
-      const target = yield* scratchTarget(input, true);
-      const workspacePath = target.workspacePath;
-      if (workspacePath === null) return yield* ownershipError();
-      if (
-        (yield* runGitChecked(
-          target.repoRoot,
-          ["rev-parse", "--verify", "--end-of-options", `${input.baseSha}^{commit}`],
-          "verify the pinned base",
-        )) !== input.baseSha
-      )
-        return yield* ownershipError();
-      const verifyLease = input.verifyLease.pipe(
-        Effect.mapError(
-          ({ message }) => new WorktreeSessionError({ reason: "stale_fence", message }),
-        ),
-      );
-      yield* verifyLease;
-      const pendingFile = yield* pendingSessionFile(
-        target.repoRoot,
-        workspacePath,
-        "factory-ideation-pending",
-      );
-      if (NodeFS.existsSync(workspacePath)) {
-        const owner = yield* scratchOwner(target.repoRoot, workspacePath);
-        if (owner.sessionId !== input.sessionId) return yield* ownershipError();
-        yield* requireDetached(workspacePath);
-        const head = yield* runGitChecked(
-          workspacePath,
-          ["rev-parse", "HEAD"],
-          "read scratch HEAD",
-        );
-        const status = yield* runGitChecked(
-          workspacePath,
-          [
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-            "--ignored",
-          ],
-          "status on scratch checkout",
-        );
-        if (!owner.interrupted && head === input.baseSha && status.length === 0)
-          return {
-            sessionId: input.sessionId,
-            workspacePath,
-            baseSha: input.baseSha,
-            reused: true,
-          };
-        // Nothing in a scratch checkout is kept: what a turn left behind is rebuilt from the base.
-        yield* verifyLease;
-        yield* runGitChecked(
-          target.repoRoot,
-          ["worktree", "remove", "--force", "--", workspacePath],
-          "remove the stale scratch checkout",
-        );
-      } else {
-        const pending = yield* readPendingSession(pendingFile);
-        if (pending !== null && pending !== input.sessionId) return yield* ownershipError();
-      }
-      yield* Effect.try({
-        try: () => {
-          NodeFS.mkdirSync(NodePath.dirname(pendingFile), { recursive: true, mode: 0o700 });
-          NodeFS.writeFileSync(pendingFile, input.sessionId, { mode: 0o600 });
-        },
-        catch: ownershipError,
-      });
-      yield* verifyLease;
-      yield* runGitChecked(
-        target.repoRoot,
-        ["worktree", "add", "--detach", "--", workspacePath, input.baseSha],
-        "worktree add scratch checkout",
-      );
-      const finalPath = yield* assertContainedPath(target.root, workspacePath);
-      const marker = yield* sessionMarker(target.repoRoot, finalPath, "factory-ideation");
-      yield* Effect.try({
-        try: () => NodeFS.writeFileSync(marker, input.sessionId, { flag: "wx", mode: 0o600 }),
-        catch: ownershipError,
-      });
-      yield* Effect.sync(() => NodeFS.rmSync(pendingFile, { force: true }));
-      return {
-        sessionId: input.sessionId,
-        workspacePath: finalPath,
-        baseSha: input.baseSha,
-        reused: false,
-      };
-    });
-
-  const cleanupScratchWorkspace: WorktreeSessionCoordinator["Service"]["cleanupScratchWorkspace"] =
-    Effect.fn("WorktreeSessionCoordinator.cleanupScratchWorkspace")(function* (input) {
-      const target = yield* scratchTarget(input, false);
-      const workspacePath = target.workspacePath;
-      if (workspacePath === null) return { removed: false };
-      if (!NodeFS.existsSync(workspacePath)) {
-        const pendingFile = yield* pendingSessionFile(
-          target.repoRoot,
-          workspacePath,
-          "factory-ideation-pending",
-        );
-        if ((yield* readPendingSession(pendingFile)) === input.sessionId)
-          yield* Effect.sync(() => NodeFS.rmSync(pendingFile, { force: true }));
-        return { removed: false };
-      }
-      const owner = yield* scratchOwner(target.repoRoot, workspacePath);
-      if (owner.sessionId !== input.sessionId) return yield* ownershipError();
-      yield* requireDetached(workspacePath);
-      yield* input.assertIdle.pipe(
-        Effect.mapError(
-          ({ message }) =>
-            new WorktreeSessionError({
-              reason: "stale_fence",
-              message: `Workspace kept. ${message}`,
-            }),
-        ),
-      );
-      yield* runGitChecked(
-        target.repoRoot,
-        ["worktree", "remove", "--force", "--", workspacePath],
-        "worktree remove scratch checkout",
-      );
-      yield* Effect.sync(() => NodeFS.rmSync(owner.pendingFile, { force: true }));
-      return { removed: true };
-    });
-
-  const listScratchWorkspaces: WorktreeSessionCoordinator["Service"]["listScratchWorkspaces"] =
-    Effect.fn("WorktreeSessionCoordinator.listScratchWorkspaces")(function* (input) {
-      const target = yield* scratchTarget({ ...input, sessionId: "list" }, false);
-      if (target.workspacePath === null) return [];
-      const root = target.root;
-      const porcelain = yield* runGitChecked(
-        target.repoRoot,
-        ["worktree", "list", "--porcelain"],
-        "list worktrees",
-      );
-      const listed: Array<ListedScratchWorkspace> = [];
-      for (const block of porcelain.split("\n\n")) {
-        const lines = block.split("\n");
-        const listedPath = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-        if (listedPath === undefined) continue;
-        const workspacePath = yield* Effect.sync(() => {
-          try {
-            return NodeFS.realpathSync(listedPath);
-          } catch {
-            return null;
-          }
-        });
-        if (workspacePath === null || NodePath.dirname(workspacePath) !== root) continue;
-        const owner = yield* scratchOwner(target.repoRoot, workspacePath).pipe(
-          Effect.orElseSucceed(() => ({ sessionId: null, interrupted: false })),
-        );
-        listed.push({
-          workspacePath,
-          sessionId: owner.sessionId,
-          interrupted: owner.interrupted,
-          headSha: lines.find((line) => line.startsWith("HEAD "))?.slice(5) ?? null,
-        });
-      }
-      return listed;
-    });
-
   return WorktreeSessionCoordinator.of({
     prepareSession,
     verifyWorkspace,
     finalizeCandidate,
     cleanupSession,
-    prepareScratchWorkspace,
-    cleanupScratchWorkspace,
-    listScratchWorkspaces,
   });
 });
 

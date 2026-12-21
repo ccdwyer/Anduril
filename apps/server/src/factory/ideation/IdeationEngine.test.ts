@@ -886,7 +886,7 @@ describe("IdeationEngine", () => {
   );
 
   it.effect(
-    "enforces Short Path eligibility (0 open questions, owning PM only, exact version) and escalates on needs_plan",
+    "enforces Short Path eligibility (0 open questions, owning PM only, exact version) and one draft",
     () =>
       Effect.gen(function* () {
         const engine = yield* IdeationEngine;
@@ -1004,20 +1004,6 @@ describe("IdeationEngine", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(twoDraftsExit));
-
-        // Escalate cleanly to plan via needsPlan
-        const escalated = yield* engine.recordRoundOutput({
-          sessionId: "sess:sp",
-          stage: "draft",
-          needsPlan: {
-            needed: true,
-            reason: "Requires both backend schema migration and UI update",
-          },
-          nowMs: 1700,
-        });
-        assert.isTrue(escalated.escalatedToPlan);
-        assert.strictEqual(escalated.session.stage, "plan");
-        assert.isFalse(escalated.session.shortPathSelected);
       }).pipe(Effect.provide(testLayer)),
   );
 
