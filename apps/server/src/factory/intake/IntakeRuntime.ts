@@ -95,6 +95,7 @@ import * as C2Gateways from "./IntakeGateways.ts";
 
 import type { IntakePluginAdapter } from "./core/IntakePluginRegistryPort.ts";
 
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { WorkflowExecutionBridge, WorkflowStarterPort } from "../workflows/WorkflowStarterPort.ts";
 
 export type {
@@ -286,6 +287,13 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
       ),
     ),
   );
+  const forwardAmbientThreads = Layer.unwrap(
+    Effect.serviceOption(ThreadManagementService).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(ThreadManagementService, opt.value) : Layer.empty,
+      ),
+    ),
+  );
   const forwardAmbientExecutionLedger = Layer.unwrap(
     Effect.serviceOption(ExecutionLedgerStore).pipe(
       Effect.map((opt) =>
@@ -402,6 +410,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
         layerIntakeOutboxWorker,
         layerIntakePoller,
         forwardAmbientFactoryCoordinator,
+        forwardAmbientThreads,
         layerProjectRoles,
         forwardAmbientWorkflowBridge,
       ),

@@ -76,6 +76,7 @@ import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 
 import { isFactoryContinuationOf } from "../steering/SteeringMessageIds.ts";
 
+import { readRequestName } from "../intake/core/RequestName.ts";
 import { dispatchHash } from "./DispatchIdentity.ts";
 
 import {
@@ -950,13 +951,25 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 worktreePath: request.workspacePath.trim(),
               };
 
+              const name =
+                request.role === "builder" && sql !== undefined
+                  ? yield* readRequestName(sql, projectId, request.requestId).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("Could not name a builder chat", {
+                          threadId,
+                          cause,
+                        }).pipe(Effect.as(null)),
+                      ),
+                    )
+                  : null;
               if (request.verifyLaunch) yield* request.verifyLaunch;
               const launched = yield* launches
                 .launch({
                   commandId,
                   threadId,
                   projectId,
-                  title: `Factory ${request.role ?? request.stepId}`,
+                  title:
+                    name === null ? `Factory ${request.role ?? request.stepId}` : `Build: ${name}`,
                   titleRenamed: true,
                   modelSelection: {
                     instanceId,
