@@ -20,8 +20,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
 import { BUILDER_QUESTION_LOST } from "../factory/execution/FactoryThreadGuards.ts";
+import { partOfBuild } from "../factory/steering/requestMembership.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -297,11 +297,13 @@ export const make = Effect.gen(function* () {
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
-      // A builder's answer by message would start a turn no factory dispatch priced; its run ends
-      // instead and the factory dispatches the step again.
+      // A build's answer by message would start a turn no factory dispatch priced; its run ends
+      // instead and the factory dispatches the step again. Keeping a chat's question open is not
+      // leave to answer it: the answer's own command decides that.
       const builder = Option.isSome(factoryDatabase)
-        ? yield* isBuilderThread(projection.thread.id).pipe(
+        ? yield* partOfBuild(projection.thread.id).pipe(
             Effect.provideService(SqlClient.SqlClient, factoryDatabase.value),
+            Effect.orElseSucceed(() => true),
           )
         : false;
       const questionItems = new Map(

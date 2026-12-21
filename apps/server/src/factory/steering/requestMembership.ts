@@ -18,6 +18,53 @@ export interface ThreadRequest {
 }
 
 /**
+ * The one test for a Factory step's own thread, over its role row and projection payload. A
+ * workflow step's chat is created the same way, but Factory does not run it.
+ */
+const stepThread = (sql: SqlClient.SqlClient, payload: string) =>
+  sql.literal(`(role.creation_path = 'server/root' AND role.thread_id <> role.request_key
+    AND json_extract(${payload}, '$.lineage.workflowStep') IS NOT 1)`);
+
+/** Real chains are a few threads long; a longer one, or a loop, has no top we can trust. */
+const MAX_LINEAGE = 64;
+
+/** Runs on the send path, so it reads by key only; a test pins its plan. */
+export const lineageQuery = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql<{ readonly role: string | null; readonly own: number | null }>`
+  WITH RECURSIVE up (thread_id, payload_json, next_id, depth) AS (
+    SELECT t.thread_id, t.payload_json,
+      COALESCE(json_extract(t.payload_json, '$.lineage.parentThreadId'), s.spawner_thread_id), 1
+    FROM orchestration_v2_projection_threads t
+    LEFT JOIN factory_thread_spawners s ON s.thread_id = t.thread_id
+    WHERE t.thread_id = ${threadId}
+    UNION ALL
+    SELECT t.thread_id, t.payload_json,
+      COALESCE(json_extract(t.payload_json, '$.lineage.parentThreadId'), s.spawner_thread_id),
+      up.depth + 1
+    FROM up JOIN orchestration_v2_projection_threads t ON t.thread_id = up.next_id
+    LEFT JOIN factory_thread_spawners s ON s.thread_id = t.thread_id
+    WHERE up.depth < ${MAX_LINEAGE}
+  )
+  SELECT (SELECT role FROM factory_thread_roles WHERE thread_id = ${threadId}) AS role,
+    MAX(up.next_id IS NULL AND json_extract(up.payload_json, '$.createdBy') = 'user'
+        AND COALESCE(role.request_key = up.thread_id, 1))
+      AND NOT MAX(COALESCE(${stepThread(sql, "up.payload_json")}, 0)) AS own
+  FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id
+`;
+
+/**
+ * Whether a thread's unpriced turns could be a build's work; unlike `factoryStep`, through forks
+ * and agent-started threads too. It is a person's own only when the walk ends at a top-level
+ * thread a person made for its own request: a gap, a loop or any other top hides its origin.
+ */
+export const partOfBuild = Effect.fn("FactoryRequestMembership.partOfBuild")(function* (
+  threadId: string,
+) {
+  const [row] = yield* lineageQuery(yield* SqlClient.SqlClient, threadId);
+  return row?.role === "builder" && row.own !== 1;
+});
+
+/**
  * From upstream's projection and immutable roles, which commit with each command.
  * The request: the thread's subagent chain up to its first non-subagent thread (or a workflow
  * step's whole run), and every subagent below. A fork or side chat starts its own request.
@@ -42,9 +89,7 @@ export const makeRequestOf = Effect.gen(function* () {
       ),
       root AS (
         SELECT up.thread_id, role.request_key,
-          -- A workflow step's chat is created the same way, but Factory does not run it.
-          role.creation_path = 'server/root' AND role.thread_id <> role.request_key
-            AND json_extract(up.payload_json, '$.lineage.workflowStep') IS NOT 1 AS factory_step,
+          ${stepThread(sql, "up.payload_json")} AS factory_step,
           CASE WHEN json_extract(payload_json, '$.lineage.workflowStep') = 1
             THEN json_extract(payload_json, '$.workflowRun.runId') END AS workflow_run_id
         FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id

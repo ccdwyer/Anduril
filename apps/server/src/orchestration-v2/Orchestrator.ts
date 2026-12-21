@@ -221,6 +221,7 @@ import {
   openFactoryWorkOf,
 } from "../factory/execution/FactoryThreadGuards.ts";
 import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
+import { chatTurnRefusal } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1966,41 +1967,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
     );
   // Builder containment: a run the server or a provider starts on a builder thread is one Factory
-  // reserved and priced. Runs are created only in dispatchMessage, so a message a command makes for
-  // itself (a pull-request watch wake, an answer, idle compaction) is held to this too.
-  const unmeteredBuilderTurn = Effect.fn("Orchestrator.unmeteredBuilderTurn")(
+  // reserved and priced, also when a command makes the message itself (a watch wake, an answer).
+  // A person's own chat has the builder role too: there alone, a restart continuation and that
+  // person's answer may start unpriced.
+  const unmeteredTurnRefusal = Effect.fn("Orchestrator.unmeteredTurnRefusal")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
       projectId: string,
+      personAnswer: boolean,
     ) {
       // A person's or an agent's own send is the client and MCP gates' to judge.
-      if (command.creationSource !== "provider" && command.creationSource !== "server")
-        return false;
-      if (!(yield* factoryOn) || !(yield* isBuilderThread(command.threadId))) return false;
+      if (command.creationSource !== "provider" && command.creationSource !== "server") return null;
+      if (!(yield* factoryOn) || !(yield* isBuilderThread(command.threadId))) return null;
       // A steer joins the open turn its dispatch already priced; one that cannot is refused later.
       if (isFactorySteerMessage(command.messageId) && command.dispatchMode.type === "steer_active")
-        return false;
+        return null;
       // Charged to the corrected step's or the restarted run's dispatch; the send gate prices both.
-      if (factoryContinuationAttemptOf(command.messageId) !== null) return false;
+      if (factoryContinuationAttemptOf(command.messageId) !== null) return null;
       const continued = command.restartContinuationOfRunId;
       if (
         continued !== undefined &&
         (yield* isMeteredRun(factoryDatabase, projectId, command.threadId, continued))
       )
-        return false;
+        return null;
       const reserved = yield* reservedDispatch(
         factoryDatabase,
         projectId,
         command.messageId,
         command.threadId,
       );
-      return reserved === undefined;
+      if (reserved !== undefined) return null;
+      return continued === undefined && !personAnswer
+        ? BUILDER_UNMETERED_TURN
+        : yield* chatTurnRefusal(command.threadId, projectId);
     },
     (effect) =>
       effect.pipe(
         Effect.provideService(SqlClient.SqlClient, factoryDatabase),
         // An unreadable check refuses, like the send gate.
-        Effect.orElseSucceed(() => true),
+        Effect.orElseSucceed(() => BUILDER_UNMETERED_TURN),
       ),
   );
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -8587,6 +8592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    personAnswer = false,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -8612,11 +8618,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
-    if (yield* unmeteredBuilderTurn(command, projection.thread.projectId)) {
+    const unmetered = yield* unmeteredTurnRefusal(
+      command,
+      projection.thread.projectId,
+      personAnswer,
+    );
+    if (unmetered !== null) {
       return yield* new OrchestratorCommandRejectedError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: BUILDER_UNMETERED_TURN,
+        cause: unmetered,
       });
     }
     const launchNotice = isLaunchCompletion(command);
@@ -13999,7 +14010,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
-        yield* dispatchMessage(answer, events, effects);
+        // The server's stamp on the answer, not a message id a sender could choose.
+        yield* dispatchMessage(answer, events, effects, command.createdBy === "user");
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;

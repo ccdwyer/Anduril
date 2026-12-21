@@ -1486,13 +1486,16 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
 // B7-2: a builder's question that lost its provider must not become answerable by message: the
 // answer would start a turn no factory dispatch priced. Its run ends, and the factory re-drives it.
 it.effect.each([
-  { builder: true, trigger: "startup" },
-  { builder: true, trigger: "shutdown" },
-  { builder: false, trigger: "startup" },
-  { builder: false, trigger: "shutdown" },
+  { builder: true, record: "a build's", trigger: "startup" },
+  { builder: true, record: "a build's", trigger: "shutdown" },
+  { builder: true, record: "an unreadable", trigger: "startup" },
+  { builder: false, record: "no", trigger: "startup" },
+  { builder: false, record: "no", trigger: "shutdown" },
+  { builder: false, record: "a person's own chat's", trigger: "startup" },
+  { builder: false, record: "a person's own chat's", trigger: "shutdown" },
 ] as const)(
-  "recovers a lost question as answerable by message only off a builder (builder $builder, $trigger)",
-  ({ builder, trigger }) =>
+  "recovers a lost question as answerable by message only off a builder ($record role record, $trigger)",
+  ({ builder, record, trigger }) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
@@ -1549,13 +1552,18 @@ it.effect.each([
           questions: [{ id: "q1", header: "Pick", question: "Which approach?", options: [] }],
         },
       });
-      if (builder) {
+      if (record !== "no") {
         yield* sql`
           INSERT INTO factory_thread_roles (
             thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
-          ) VALUES (${threadId}, 'builder', 'request', ${threadId}, 'execution', 'server', 0)
+          ) VALUES (
+            ${threadId}, 'builder', ${builder ? "request" : threadId}, ${threadId},
+            ${builder ? "execution" : "web/root"}, 'server', 0
+          )
         `;
       }
+      if (record === "an unreadable")
+        yield* sql`ALTER TABLE factory_thread_spawners RENAME TO factory_thread_spawners_gone`;
 
       yield* recovery.reconcile(trigger);
 
