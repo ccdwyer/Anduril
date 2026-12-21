@@ -78,7 +78,10 @@ interface CandidateReviewProps {
   /** What a person confirms before approving. Approve stays away until `drawer.canDecide` allows it. */
   confirmations: ReactNode;
   location?: string | null;
-  tryBuild?: ReactNode;
+  /** The trial steps, with the button that publishes a preview among them. */
+  renderTryBuild?: ((publish: ReactNode) => ReactNode) | null;
+  /** Who a published preview reaches; absent when previews aren't set up. */
+  previewHost?: "local" | "external" | "invalid" | undefined;
   readOnly: boolean;
   building: boolean;
   notice?: string | null | undefined;
@@ -126,7 +129,8 @@ export function CandidateReview({
   opinion,
   confirmations,
   location,
-  tryBuild,
+  renderTryBuild,
+  previewHost,
   building,
   readOnly,
   notice,
@@ -852,6 +856,32 @@ export function CandidateReview({
         setActivity(null);
       });
   };
+  const reach =
+    previewHost === "local"
+      ? gt`Opens only on the server computer, for 24 hours.`
+      : previewHost === "external"
+        ? gt`Anyone who can open its web address can see it. Anduril doesn’t ask them to sign in.`
+        : null;
+  const trial =
+    !merged &&
+    !stale &&
+    verification?.status === "verified" &&
+    renderTryBuild?.(
+      ready && publishAllowed && !judgment && reach ? (
+        <div className="space-y-1">
+          <Button
+            size="compact"
+            variant="outline"
+            aria-describedby={`preview-reach-${candidate.buildId}`}
+            disabled={busy}
+            onClick={publish}
+          >{gt`Publish preview`}</Button>
+          <p id={`preview-reach-${candidate.buildId}`} className="text-muted-foreground">
+            {reach}
+          </p>
+        </div>
+      ) : null,
+    );
   const deliveredLabel = undo?.completed
     ? requestProgressText("undone", gt)
     : run.localDelivery
@@ -1490,10 +1520,11 @@ export function CandidateReview({
           >{gt`Go to this decision`}</Button>
         </p>
       ))}
-      {!merged && !stale && verification?.status === "verified" && tryBuild}
+      {trial}
       {showsDecision && (
         <BuildDecision
-          rules={drawer}
+          // The trial steps above already say which checks can't show a change.
+          rules={trial ? { ...drawer, approvalNote: () => null } : drawer}
           decision={main ?? approval ?? answered}
           title={severalSteps ? main.title : null}
           fillCorrection={fillCorrection}
@@ -1508,14 +1539,6 @@ export function CandidateReview({
       )}
       {!evidenceFirst && evidence}
       {previews}
-      {ready && publishAllowed && !judgment ? (
-        <Button
-          size="compact"
-          variant="outline"
-          disabled={busy}
-          onClick={publish}
-        >{gt`Publish preview`}</Button>
-      ) : null}
       {!projectChecksFailed && projectChecks}
       {bugfixProven && bugfixProof}
       <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">

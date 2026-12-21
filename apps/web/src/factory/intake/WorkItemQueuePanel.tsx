@@ -337,7 +337,7 @@ export function failedRunNextStep(
             {gt`Builder’s note:`} <bdi>{note}</bdi>{" "}
           </>
         )}
-        {gt`Open the request and choose Revise spec to change the request or its check first.`}
+        {gt`To change the request or its check first, open the request and choose “Change the request”.`}
       </span>
     );
   }
@@ -531,13 +531,13 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
 
   return (
     <section
-      aria-label={gt`Intake work-item queue`}
+      aria-label={gt`Requests`}
       data-testid="work-item-queue-panel"
       className="space-y-3 [overflow-wrap:anywhere] rounded-lg border border-border bg-background p-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-foreground">{gt`Intake work items`}</span>
+          <span className="font-semibold text-foreground">{gt`Requests`}</span>
           <span
             aria-live="polite"
             data-testid="work-item-count"
@@ -615,7 +615,7 @@ function ProjectQueue(props: WorkItemQueuePanelProps) {
               {gt`Request`} · {gt`No tickets yet`}
             </>
           ) : (
-            gt`No intake work items to display.`
+            gt`No requests to display.`
           )}
         </p>
       ) : (

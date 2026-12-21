@@ -540,7 +540,7 @@ describe("C2-2 ManualPmPushPlugin", () => {
         const noRepository = yield* manual.submit(pinned, actor).pipe(Effect.flip);
         assert.match(
           noRepository.message,
-          /project owner.*Project setup.*Repository and base branch/i,
+          /project owner.*Project setup.*Project folder and branch/i,
         );
         assert.isEmpty(yield* sql`SELECT * FROM factory_intake_outbox`);
         assert.isEmpty(yield* sql`SELECT * FROM factory_work_items`);

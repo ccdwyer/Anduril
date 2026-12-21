@@ -140,7 +140,7 @@ const blockedRequests = (
     [{ execution: "pr_changes_requested", prUrl }, "GitHub · Changes requested", prUrl],
     [{ execution: "pr_conflict", prUrl }, "Resolve conflicts", prUrl],
     [{ execution: "pr_closed", prUrl }, "Closed", prUrl],
-    [{ repositoryHold: true }, "Repository and base branch", "#factory-repository"],
+    [{ repositoryHold: true }, "Project folder and branch", "#factory-repository"],
     [{ webVerifierHold: "server" }, "Verification blocked", "#factory-web-verifier"],
     [{ controlHold: "drain" }, "New requests paused", "section=board"],
     [{ workerPaused: true }, "Paused on this server", "section=connections"],
