@@ -15077,7 +15077,7 @@
   "445015f5cc88bac5": "Aktualisiere die Ansicht, um das Ergebnis zu prüfen, bevor du handelst.",
   "ae5c594130a957ab": "Zustellung unbestätigt",
   "e74c1a03c78ad3f4": "Das Ziel hat dieses Ereignis möglicherweise erhalten. Suche in seinem Verlauf nach der Lauf-ID, bevor du manuell sendest. Factory versucht es nicht erneut.",
-  "a6754024b1e6ff25": "Nicht gesendet. Bitte einen Operator, den Zugriff des Regelinhabers und das Ziel zu prüfen, und speichere dann die Regeln für künftige Ereignisse.",
+  "83ef99ae0941da7c": "Nicht gesendet. Bitte einen Operator, den Zugriff des Regelinhabers und das Ziel zu prüfen, und speichere dann die Regeln für künftige Ereignisse. Wenn das Projekt nicht gelesen werden konnte, versucht Factory es von selbst erneut.",
   "a1a707b01d8e7f5f": "Der Endpunkt hat eine Fehlerantwort zurückgegeben. Prüfe die Protokolle des Ziels und die Serverkonfiguration.",
   "29dee37f2f93f5d4": "Abgebrochen",
   "f8612c454b47ae55": "Die Regeln wurden vor der Zuteilung geändert.",

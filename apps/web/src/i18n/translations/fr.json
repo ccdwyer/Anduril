@@ -15044,7 +15044,7 @@
   "445015f5cc88bac5": "Actualisez pour vérifier le résultat avant d’agir.",
   "ae5c594130a957ab": "Livraison non confirmée",
   "e74c1a03c78ad3f4": "La destination a peut-être reçu cet événement. Recherchez l’ID de l’exécution dans son historique avant d’envoyer manuellement. Factory ne réessaiera pas.",
-  "a6754024b1e6ff25": "Non envoyé. Demandez à un opérateur de vérifier l’accès du propriétaire de la règle et la destination, puis enregistrez les règles pour les événements futurs.",
+  "83ef99ae0941da7c": "Non envoyé. Demandez à un opérateur de vérifier l’accès du propriétaire de la règle et la destination, puis enregistrez les règles pour les événements futurs. Si le projet n’a pas pu être lu, Factory réessaie automatiquement.",
   "a1a707b01d8e7f5f": "Le point de terminaison a renvoyé une réponse d’échec. Vérifiez les journaux de la destination et la configuration du serveur.",
   "29dee37f2f93f5d4": "Annulé",
   "f8612c454b47ae55": "Les règles ont changé avant l’envoi.",

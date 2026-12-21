@@ -90,7 +90,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       "held",
       [
         gt`Held`,
-        gt`Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events.`,
+        gt`Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events. If the project couldn’t be read, Factory tries again by itself.`,
       ],
     ],
     [

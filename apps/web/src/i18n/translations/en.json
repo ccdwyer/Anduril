@@ -14703,7 +14703,7 @@
   "445015f5cc88bac5": "Refresh to check the outcome before taking action.",
   "ae5c594130a957ab": "Delivery unconfirmed",
   "e74c1a03c78ad3f4": "The destination may have received this event. Check its history for the run ID before sending manually. Factory will not retry.",
-  "a6754024b1e6ff25": "Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events.",
+  "83ef99ae0941da7c": "Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events. If the project couldn’t be read, Factory tries again by itself.",
   "a1a707b01d8e7f5f": "The endpoint returned a non-success response. Check the destination logs and server configuration.",
   "29dee37f2f93f5d4": "Canceled",
   "f8612c454b47ae55": "Rules changed before dispatch.",

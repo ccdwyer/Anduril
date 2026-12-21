@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -595,7 +601,7 @@ export const FactoryPluginsListResult = Schema.Struct({
         format: Schema.Literals(["generic", "slack"]),
         /** Without a set `appUrl`, messages to it hold a path instead of a link. Absent on servers
          * without this setting and the "waiting" trigger. */
-        appUrl: Schema.optionalKey(Schema.Literals(["set", "missing", "invalid"])),
+        appUrl: ForwardCompatibleOptional(Schema.Literals(["set", "missing", "invalid"])),
       }),
     ),
   ),

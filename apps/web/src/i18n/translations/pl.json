@@ -16100,7 +16100,7 @@
   "445015f5cc88bac5": "Odśwież, aby sprawdzić wynik przed podjęciem działań.",
   "ae5c594130a957ab": "Dostarczenie niepotwierdzone",
   "e74c1a03c78ad3f4": "Miejsce docelowe mogło otrzymać to zdarzenie. Przed ręcznym wysłaniem sprawdź w jego historii ID uruchomienia. Factory nie ponowi próby.",
-  "a6754024b1e6ff25": "Nie wysłano. Poproś operatora o sprawdzenie dostępu właściciela reguły i miejsca docelowego, a następnie zapisz reguły dla przyszłych zdarzeń.",
+  "83ef99ae0941da7c": "Nie wysłano. Poproś operatora o sprawdzenie dostępu właściciela reguły i miejsca docelowego, a następnie zapisz reguły dla przyszłych zdarzeń. Jeśli nie udało się odczytać projektu, Factory spróbuje ponownie automatycznie.",
   "a1a707b01d8e7f5f": "Punkt końcowy zwrócił odpowiedź oznaczającą niepowodzenie. Sprawdź logi miejsca docelowego i konfigurację serwera.",
   "29dee37f2f93f5d4": "Anulowano",
   "f8612c454b47ae55": "Reguły zmieniły się przed przydzieleniem.",

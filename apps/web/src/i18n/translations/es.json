@@ -14996,7 +14996,7 @@
   "445015f5cc88bac5": "Actualiza para comprobar el resultado antes de actuar.",
   "ae5c594130a957ab": "Entrega sin confirmar",
   "e74c1a03c78ad3f4": "Puede que el destino haya recibido este evento. Busca el ID de la ejecución en su historial antes de enviarlo manualmente. Factory no lo volverá a intentar.",
-  "a6754024b1e6ff25": "No enviado. Pide a un operador que verifique el acceso y el destino del propietario de la regla, y guarda las reglas para los eventos futuros.",
+  "83ef99ae0941da7c": "No enviado. Pide a un operador que verifique el acceso y el destino del propietario de la regla, y guarda las reglas para los eventos futuros. Si no se pudo leer el proyecto, Factory lo vuelve a intentar por sí solo.",
   "a1a707b01d8e7f5f": "El endpoint devolvió una respuesta de error. Revisa los registros del destino y la configuración del servidor.",
   "29dee37f2f93f5d4": "Cancelado",
   "f8612c454b47ae55": "Las reglas cambiaron antes del despacho.",

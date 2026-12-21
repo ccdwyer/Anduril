@@ -14862,7 +14862,7 @@
   "445015f5cc88bac5": "Uppdatera för att kontrollera resultatet innan du agerar.",
   "ae5c594130a957ab": "Leveransen är obekräftad",
   "e74c1a03c78ad3f4": "Destinationen kan ha tagit emot den här händelsen. Sök efter körnings-ID:t i dess historik innan du skickar manuellt. Factory försöker inte igen.",
-  "a6754024b1e6ff25": "Inte skickat. Be en operatör att verifiera regelägarens åtkomst och destinationen och spara sedan reglerna för framtida händelser.",
+  "83ef99ae0941da7c": "Inte skickat. Be en operatör att verifiera regelägarens åtkomst och destinationen och spara sedan reglerna för framtida händelser. Om projektet inte kunde läsas försöker Factory igen av sig själv.",
   "a1a707b01d8e7f5f": "Slutpunkten returnerade ett svar som inte indikerar framgång. Kontrollera destinationens loggar och serverkonfigurationen.",
   "29dee37f2f93f5d4": "Avbruten",
   "f8612c454b47ae55": "Reglerna ändrades före utskick.",

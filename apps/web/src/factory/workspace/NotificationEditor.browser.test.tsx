@@ -52,6 +52,7 @@ it("isolates unsaved project rules and hides invalid destinations while retainin
   await expect.element(screen.getByLabelText("Workflow ID")).toHaveValue("");
   expect(panel.element().innerHTML).not.toContain("private");
   expect(panel.element().textContent).toContain("Factory will not retry");
+  expect(panel.element().textContent).toContain("Factory tries again by itself");
   expect(panel.element().textContent).toContain("Superseded");
   expect(panel.element().textContent).toContain("Quiet hours");
   expect(panel.element().textContent).toContain("Factory will recheck the rule owner");
