@@ -32,6 +32,9 @@ import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePoll
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { productsManifest, readProjectProducts } from "../../roles/ProjectProducts.ts";
 import { projectCheckManifest } from "../../execution/ProjectCheckSettings.ts";
+import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
+import { reviewMigration } from "../../distributed/ReviewMigration.ts";
+import { distributedEventsMigration } from "../../distributed/EventsMigration.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -804,6 +807,49 @@ it.effect("only a project owner chooses the default model and what the project m
     );
     assert.strictEqual(off.reason, "invalid_config");
     assert.isTrue((yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow).enabled);
+
+    // A build waiting for a computer set up for the old model stops with the change that outdates it.
+    yield* runFactoryExecutionMigrations();
+    yield* runFleetMigrations();
+    yield* distributedMigration;
+    yield* reviewMigration;
+    yield* distributedEventsMigration;
+    const pin = { projectId, contentSha256: "a".repeat(64), capability: "node.build" };
+    const builder = { workerId: "workshop", model: "gpt-5-codex" };
+    yield* sql`INSERT INTO factory_builder_choices VALUES(${projectId},'workshop','Workshop',${JSON.stringify({ ...pin, ...builder })})`;
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,created_at_ms,updated_at_ms)
+      VALUES('waiting','corr','build','build','attempt','codex','gpt-5-codex','dispatched',1,1)`;
+    yield* JobStore.enqueueReview(
+      {
+        ...pin,
+        jobId: "waiting",
+        stepId: "waiting",
+        requestId: "request",
+        runId: "corr",
+        actionId: "build.codex",
+        version: 1,
+        revision: "b".repeat(40),
+        timeoutMs: 60_000,
+      },
+      { ...builder, prompt: "Build it." },
+    );
+    yield* rpc.bindPluginProject(
+      {
+        projectId,
+        pluginName,
+        expectedUpdatedAtMs: saved.binding.updatedAtMs,
+        config: { providerFamily: "codex", model: "gpt-5.3-codex" },
+      },
+      session("user:alice"),
+    );
+    assert.strictEqual((yield* JobStore.status("waiting"))?.state, "cancelled");
+    assert.deepStrictEqual(yield* sql`SELECT error_message FROM factory_dispatch_outbox`, [
+      {
+        error_message:
+          "The project's default model changed before this build started. Nothing was charged.",
+      },
+    ]);
 
     const listed = (subject: string) =>
       rpc

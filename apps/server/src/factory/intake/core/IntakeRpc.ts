@@ -42,7 +42,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import { waitingBuilders } from "../../distributed/BuilderChoice.ts";
+import { buildLocations, waitingBuilders } from "../../distributed/BuilderChoice.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -404,6 +404,9 @@ const make = Effect.gen(function* () {
             () => new Map<string, NonNullable<FactoryWorkItemOperation["waitingForBuilder"]>>(),
           ),
         );
+        const locations = yield* buildLocations(sql.value).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
         const held = yield* readBuildHolds(sql.value, {
           includeDispatched: true,
           visibleIds: history
@@ -546,6 +549,8 @@ const make = Effect.gen(function* () {
               )
                 op.queueWait = { running: slots, workerSlotsFull: true };
             }
+            if (locations && (op.restartable === "start" || op.restartable === "run"))
+              op.restartsOn = locations.get(op.projectId) ?? null;
             op.requester ??= submitters.get(op.workItemId) ?? null;
             const item = itemsById.get(op.workItemId);
             const signals = bugSignals.get(op.projectId);

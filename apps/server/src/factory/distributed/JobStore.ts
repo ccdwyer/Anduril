@@ -17,6 +17,7 @@ import {
   ReviewResult,
   WorkerOffer,
 } from "./Protocol.ts";
+import type { ReviewRoute } from "./AgentRoutes.ts";
 
 const isAgent = (action: string) => action === "review.codex" || action === "build.codex";
 const isPg = (sql: SqlClient.SqlClient) =>
@@ -330,6 +331,10 @@ export const enqueueReview = Effect.fn("JobStore.enqueueReview")(function* <E = 
   input: ReviewInput,
   snapshot?: Uint8Array,
   verifyAfterStaging?: Effect.Effect<void, E>,
+  /** Queues the job inside the caller's transaction, so its last check and the insert are one step. */
+  admit: (
+    queue: Effect.Effect<JobView, JobStoreError, SqlClient.SqlClient>,
+  ) => Effect.Effect<JobView, JobStoreError | E, SqlClient.SqlClient> = (queue) => queue,
 ) {
   if (!isJobSpec(job) || !isAgent(job.actionId) || !isReviewInput(input))
     return yield* refused("conflict", "Invalid review specification.");
@@ -337,7 +342,7 @@ export const enqueueReview = Effect.fn("JobStore.enqueueReview")(function* <E = 
   const review = { ...input };
   const staged = yield* stage(spec, snapshot);
   if (staged && verifyAfterStaging) yield* verifyAfterStaging;
-  return yield* insert(spec, review, staged);
+  return yield* admit(insert(spec, review, staged));
 });
 
 export const reviewResult = Effect.fn("JobStore.reviewResult")(function* (jobId: string) {
@@ -419,6 +424,37 @@ export const cancelQueuedBuilds = Effect.fn("JobStore.cancelQueuedBuilds")(funct
       updated_at_ms=${yield* queueTime} WHERE state='queued' AND job_id IN ${sql.in(ids.slice(i, i + 500))}`;
   }
 });
+// Ends builds nobody has picked up unless they are for this builder. Never touches a running build,
+// so nothing it cancels was sent or charged. Returns the dispatches it stopped.
+export const cancelQueuedBuildsExcept = Effect.fn("JobStore.cancelQueuedBuildsExcept")(
+  function* (projectId: string, builder: ReviewRoute | null) {
+    const sql = yield* SqlClient.SqlClient;
+    if (!isPg(sql)) {
+      const [present] = yield* sql`SELECT 1 AS present FROM sqlite_master
+        WHERE type = 'table' AND name = 'factory_distributed_snapshots'`;
+      if (!present) return [];
+    }
+    const now = yield* expire(sql`project_id=${projectId}`);
+    const input = (key: "workerId" | "model") =>
+      isPg(sql)
+        ? sql`r.input_json::jsonb->>${sql.literal(`'${key}'`)}`
+        : sql`json_extract(r.input_json,${`$.${key}`})`;
+    const kept = builder
+      ? sql`content_sha256=${builder.contentSha256} AND capability=${builder.capability}
+          AND ${builder.syncFromCoordinator ? sql`` : sql`NOT`} EXISTS (
+            SELECT 1 FROM factory_distributed_snapshots s WHERE s.job_id=factory_distributed_jobs.job_id)
+          AND job_id IN (SELECT r.job_id FROM factory_distributed_reviews r
+            WHERE ${input("workerId")}=${builder.workerId} AND ${input("model")}=${builder.model})`
+      : sql`FALSE`;
+    const rows = yield* sql<{ step_id: string }>`UPDATE factory_distributed_jobs
+ SET state='cancelled',lease_digest=NULL,updated_at_ms=${now}
+ WHERE state='queued' AND action_id='build.codex' AND project_id=${projectId} AND NOT (${kept})
+ RETURNING step_id`;
+    return rows.map((row) => row.step_id);
+  },
+  atomic,
+  sanitize,
+);
 // A removed worker can no longer renew or report, so end its leases now rather than at expiry.
 // Agent jobs pinned to it can never start elsewhere, so cancel those too.
 export const endForRemovedWorker = Effect.fn("JobStore.endForRemovedWorker")(

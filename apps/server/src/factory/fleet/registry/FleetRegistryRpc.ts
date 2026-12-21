@@ -948,7 +948,14 @@ const make = Effect.gen(function* () {
     const workers = yield* registry
       .listWorkers({ projectId: input.projectId })
       .pipe(Effect.mapError(mapRegistryError));
-    yield* chooseBuilder(sql.value, input.projectId, input.workerId, workers).pipe(
+    const queue = Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue);
+    yield* chooseBuilder(
+      sql.value,
+      input.projectId,
+      input.workerId,
+      workers,
+      Option.getOrElse(queue, () => sql.value),
+    ).pipe(
       Effect.mapError((error) =>
         isFleetError(error)
           ? error

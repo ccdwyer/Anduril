@@ -3885,6 +3885,8 @@
   "26f6b01fee433051": "Não é um bug (escolha do proprietário)",
   "66385a1e874f5b05": "Este build não está mais com falha, então não foi iniciado novamente. Alguém pode já tê-lo iniciado.",
   "94cfa3d70deafd25": "É necessária uma nova compilação paga.",
+  "93f306ab6a6fedd1": "A compilação será feita neste servidor.",
+  "4b4e919dfada8c70": ["A compilação será feita em ", ["computer"], "."],
   "cc47dd4b045185bd": "Já conferi. Iniciar nova execução",
   "15326f65f05bfd49": "Revisar reinício",
   "4f8fcf64d19b88df": "Tentar novamente sem alterações (pago)",
@@ -23389,7 +23391,7 @@
   "3344e3f27ad04784": "Confirme o repositório no quadro. Depois, em Quadro → Configuração do projeto → Modelo padrão, escolha um modelo Codex com o esforço padrão.",
   "64ac3bd203d46f97": "Onde executar as compilações?",
   "696fd68faa5169e0": "O administrador do servidor fixou o local das compilações.",
-  "319b44a1178df402": "As compilações na fila usam sua escolha ao iniciar. O trabalho já enviado permanece onde está.",
+  "aeb1b0ab160ae519": "Mudar isto interrompe as compilações que nenhum computador recebeu ainda. Nada é cobrado, e um proprietário do projeto pode iniciá-las novamente. As compilações já recebidas permanecem onde estão.",
   "a33c74ab851a7dcd": [
     ["computer"],
     " foi removido. Escolha um computador para retomar as compilações."

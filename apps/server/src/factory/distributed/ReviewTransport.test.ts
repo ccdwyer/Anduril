@@ -29,6 +29,7 @@ import { distributedMigration } from "./Migration.ts";
 import { distributedReasonMigration } from "./ReasonMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { routeReviews } from "./ReviewRouting.ts";
+import { chooseBuilder } from "./BuilderChoice.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { makeReviewTransport } from "./ReviewTransport.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
@@ -54,6 +55,7 @@ const offer = {
     },
   ],
 };
+const changed = "The build computer changed before this build started. Nothing was charged.";
 const local: AgentTurnTransportPort["Service"] = {
   dispatchTurn: () => Effect.die("Unexpected local provider launch"),
   readAcceptedTurn: () => Effect.die("Unexpected local readback"),
@@ -110,47 +112,24 @@ const fixture = Effect.gen(function* () {
   return { transport, request, revision, sql, workspacePath, git };
 });
 
-it.effect(
-  "holds the builder choice across reservation, even when changing back to this server",
-  () =>
-    Effect.gen(function* () {
-      const { request, sql } = yield* fixture;
-      let selected: typeof route | null = route;
-      const transport = makeReviewTransport(
-        {
-          ...local,
-          dispatchTurn: () =>
-            Effect.succeed({
-              threadId: "local",
-              turnId: "local",
-              text: "built",
-              status: "completed",
-            }),
-        },
-        sql,
-        [],
-        [],
-        sql,
-        () => Effect.succeed(selected),
-      );
-      const build = { ...request, role: "builder", preparationKey: {} };
+it.effect("refuses a turn when the builder changed after it was prepared, in both directions", () =>
+  Effect.gen(function* () {
+    const { request, sql } = yield* fixture;
+    let selected: typeof route | null = route;
+    const transport = makeReviewTransport(local, sql, [], [], sql, () => Effect.succeed(selected));
+    const refuses = Effect.fn(function* (dispatchId: string, next: typeof route | null) {
+      const build = { ...request, dispatchId, role: "builder", preparationKey: {} };
       yield* transport.preflight!(build);
-      selected = null;
-      const clock = yield* Clock.Clock;
-      const waiter = yield* transport
-        .dispatchTurn(build)
-        .pipe(
-          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.interrupt }),
-          Effect.forkChild,
-        );
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)));
-      assert.equal((yield* Jobs.queued(route.projectId))[0]?.workerId, route.workerId);
-      const next = { ...build, dispatchId: "another", preparationKey: {} };
-      yield* transport.preflight!(next);
-      selected = route;
-      assert.equal((yield* transport.dispatchTurn(next)).threadId, "local");
-      assert.lengthOf(yield* Jobs.list(route.projectId), 1);
-    }).pipe(config, Effect.scoped, Effect.provide(db)),
+      selected = next;
+      const refused = yield* Effect.flip(transport.dispatchTurn(build));
+      assert.strictEqual(refused.rejectedBeforeLaunch, "provider_failed");
+      assert.strictEqual(refused.message, changed);
+    });
+    yield* refuses("to-this-server", null);
+    yield* refuses("to-a-computer", route);
+    yield* refuses("to-a-new-version", { ...route, contentSha256: "b".repeat(64) });
+    assert.lengthOf(yield* Jobs.list(route.projectId), 0);
+  }).pipe(config, Effect.scoped, Effect.provide(db)),
 );
 
 it.effect("waits before polling a review when the coordinator clock is ahead of the queue", () =>
@@ -546,6 +525,8 @@ it.live(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ demo: workspacePath }),
+          T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+          T3CODE_FACTORY_DEFAULT_MODEL: route.model,
         }),
       );
       const transport = yield* routeReviews(local, sql, sql).pipe(trusted);
@@ -597,7 +578,86 @@ it.live(
       });
       assert.equal((yield* Fiber.join(dispatch)).status, "completed");
       assert.lengthOf(yield* Jobs.list(route.projectId), 1);
+
+      // Switching away while the next build waits ends that wait, with the reason and no charge.
+      yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+        provider_family,model,status,created_at_ms,updated_at_ms)
+        VALUES('waiting','corr','node','node','waiting-1','codex',${route.model},'dispatched',1,1)`;
+      const queued = yield* Deferred.make<void>();
+      const waiting = yield* transport
+        .dispatchTurn({
+          ...build,
+          dispatchId: "waiting",
+          preparationKey: {},
+          onAccepted: () => Deferred.succeed(queued, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(trusted, Effect.forkChild);
+      yield* Deferred.await(queued).pipe(Effect.timeout("3 seconds"));
+      yield* chooseBuilder(sql, "demo", null, []).pipe(trusted);
+      assert.deepInclude(yield* Fiber.join(waiting), {
+        status: "interrupted",
+        errorMessage: changed,
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          cancelledBeforePickup: true,
+        },
+      });
+      assert.isNull(yield* Jobs.claim(back));
     }).pipe(Effect.scoped, Effect.provide(db)),
+);
+
+it.live.each([
+  { setting: [{ ...route, workerId: "admin" }], ends: "admin" },
+  { setting: [], ends: "this server" },
+  { setting: "invalid", ends: "refused" },
+])("follows the administrator's builder setting over a saved choice ($ends)", ({ setting, ends }) =>
+  Effect.gen(function* () {
+    const { sql, request, workspacePath } = yield* fixture;
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* sql`INSERT INTO factory_builder_choices VALUES('demo','worker','Workshop',${JSON.stringify(route)})`;
+    const settings = Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({
+        env: {
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ demo: workspacePath }),
+          T3CODE_FACTORY_REMOTE_BUILDERS: JSON.stringify(setting),
+        },
+      }),
+    );
+    const here = {
+      ...local,
+      dispatchTurn: () =>
+        Effect.succeed({
+          threadId: "local",
+          turnId: "local",
+          text: "",
+          status: "completed" as const,
+        }),
+    };
+    const transport = yield* routeReviews(here, sql, sql).pipe(settings);
+    const queued = yield* Deferred.make<string>();
+    const dispatch = transport
+      .dispatchTurn({
+        ...request,
+        role: "builder",
+        preparationKey: {},
+        onAccepted: () => Deferred.succeed(queued, "queued").pipe(Effect.asVoid),
+      })
+      .pipe(
+        settings,
+        Effect.as("this server"),
+        Effect.orElseSucceed(() => "refused"),
+      );
+    const outcome = yield* Effect.raceFirst(dispatch, Deferred.await(queued));
+    assert.strictEqual(outcome, ends === "admin" ? "queued" : ends);
+    assert.deepEqual(
+      (yield* Jobs.queued("demo")).map((job) => job.workerId),
+      ends === "admin" ? ["admin"] : [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(db)),
 );
 
 it.live("refuses a clean checkout that advances after builder preflight", () =>

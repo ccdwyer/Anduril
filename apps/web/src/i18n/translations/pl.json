@@ -4562,6 +4562,8 @@
   "26f6b01fee433051": "To nie błąd (decyzja właściciela)",
   "66385a1e874f5b05": "Ta kompilacja nie jest już w stanie błędu, więc nie została uruchomiona ponownie. Ktoś mógł ją już uruchomić.",
   "94cfa3d70deafd25": "Wymagana jest nowa płatna kompilacja.",
+  "93f306ab6a6fedd1": "Kompilacja uruchomi się na tym serwerze.",
+  "4b4e919dfada8c70": ["Kompilacja uruchomi się na komputerze ", ["computer"], "."],
   "cc47dd4b045185bd": "Sprawdzono. Uruchom od nowa",
   "15326f65f05bfd49": "Rozważ ponowne uruchomienie",
   "4f8fcf64d19b88df": "Ponów bez zmian (płatna kompilacja)",
@@ -24890,7 +24892,7 @@
   "3344e3f27ad04784": "Potwierdź repozytorium na tablicy. Następnie w sekcji Tablica → Konfiguracja projektu → Model domyślny wybierz model Codex z domyślnym poziomem wysiłku.",
   "64ac3bd203d46f97": "Gdzie kompilować?",
   "696fd68faa5169e0": "Administrator serwera ustalił miejsce kompilacji.",
-  "319b44a1178df402": "Oczekujące kompilacje użyją wyboru w chwili startu. Wysłane zadania pozostają na miejscu.",
+  "aeb1b0ab160ae519": "Zmiana zatrzymuje kompilacje, których żaden komputer jeszcze nie odebrał. Nic nie zostanie naliczone, a właściciel projektu może uruchomić je ponownie. Odebrane już kompilacje pozostają na miejscu.",
   "a33c74ab851a7dcd": ["Usunięto ", ["computer"], ". Wybierz komputer, aby wznowić kompilacje."],
   "35f38d87f5d3f5c6": [
     "Konfiguracja ",

@@ -1240,6 +1240,18 @@ it("lets an owner start a failed build again from the receipt, once per click", 
     .toBeVisible();
   await expect.element(again).toBeEnabled();
 
+  // A stopped build says where the next one goes, since that computer gets the project's files.
+  const stopped = "The build computer changed before this build started. Nothing was charged.";
+  for (const [restartsOn, where] of [
+    [null, "It will build on this server."],
+    ["Workshop", "It will build on Workshop."],
+  ] as const) {
+    state.operations = [{ ...failedRun, restartable: "run", runError: stopped, restartsOn }];
+    await screen.rerender(view());
+    expect(receipt.element().textContent).toContain(stopped);
+    await expect.element(screen.getByText(where)).toBeVisible();
+  }
+
   state.operations = [
     {
       ...failedRun,

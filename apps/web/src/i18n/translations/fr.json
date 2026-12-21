@@ -3908,6 +3908,8 @@
   "26f6b01fee433051": "Pas un bug (choix du propriétaire)",
   "66385a1e874f5b05": "Ce build n’est plus en échec, il n’a donc pas été relancé. Quelqu’un l’a peut-être déjà relancé.",
   "94cfa3d70deafd25": "Une nouvelle compilation payante est nécessaire.",
+  "93f306ab6a6fedd1": "Le build s’exécutera sur ce serveur.",
+  "4b4e919dfada8c70": ["Le build s’exécutera sur ", ["computer"], "."],
   "cc47dd4b045185bd": "J’ai vérifié. Relancer",
   "15326f65f05bfd49": "Examiner la relance",
   "4f8fcf64d19b88df": "Réessayer sans modification (payant)",
@@ -23459,7 +23461,7 @@
   "3344e3f27ad04784": "Confirmez le dépôt sur le tableau. Dans Tableau → Configuration du projet → Modèle par défaut, choisissez ensuite un modèle Codex avec l’effort par défaut.",
   "64ac3bd203d46f97": "Où lancer les builds ?",
   "696fd68faa5169e0": "L’administrateur du serveur a imposé l’emplacement des builds.",
-  "319b44a1178df402": "Les builds en attente utilisent votre choix au démarrage. Le travail déjà envoyé reste en place.",
+  "aeb1b0ab160ae519": "Modifier ce choix arrête les builds qu’aucun ordinateur n’a encore pris en charge. Rien n’est facturé et un propriétaire du projet peut les relancer. Les builds déjà pris en charge restent où ils sont.",
   "a33c74ab851a7dcd": [
     ["computer"],
     " a été supprimé. Choisissez un ordinateur pour reprendre les builds."

@@ -12,11 +12,12 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import { memberProviderPins } from "../execution/MemberProviders.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
 import { resolveServerProjectWorkspaceBinding } from "../execution/ProjectWorkspaceBinding.ts";
 import { builderSetting, reviewRoutes, ReviewRoute } from "./AgentRoutes.ts";
+import * as JobStore from "./JobStore.ts";
 
 type Sql = SqlClient.SqlClient;
 type Builder = NonNullable<FactoryFleetListWorkersResult["builder"]>;
@@ -95,6 +96,26 @@ export const waitingBuilders = Effect.fn("BuilderChoice.waitingBuilders")(functi
   return waiting;
 });
 
+/** The computer each project builds on. A project that is missing builds on this server. */
+export const buildLocations = Effect.fn("BuilderChoice.buildLocations")(function* (sql: Sql) {
+  const setting = yield* builderSetting;
+  if (setting === null) return undefined;
+  if (!setting)
+    return new Map(
+      (yield* choices(sql)).map((row): [string, string] => [row.project_id, row.name]),
+    );
+  const hosts = setting.length
+    ? yield* sql<{ worker_id: string; host_name: string }>`
+        SELECT worker_id, host_name FROM factory_fleet_workers`
+    : [];
+  return new Map(
+    setting.map((r): [string, string] => [
+      r.projectId,
+      hosts.find((w) => w.worker_id === r.workerId)?.host_name ?? r.workerId,
+    ]),
+  );
+});
+
 export const usesRemoteBuilder = Effect.fn("BuilderChoice.usesRemoteBuilder")(function* (
   sql: Sql,
   project: string,
@@ -151,7 +172,77 @@ export const savedBuilder = Effect.fn("BuilderChoice.savedBuilder")(function* (
     reviews.some((r) => r.workerId === route.workerId)
   )
     return yield* unavailable(choice.name);
+  const { requiredModel, eligible } = yield* projectModel(sql, project);
+  if (!eligible || requiredModel !== route.model)
+    return yield* new FactoryFleetError({
+      reason: "invalid_input",
+      message: `This project's default model no longer matches ${choice.name}. Change it back on the Board, or choose another computer in Connections → Workers.`,
+    });
   return route;
+});
+
+export const BUILDER_CHANGED = "The build computer changed before this build started.";
+const MODEL_CHANGED = "The project's default model changed before this build started.";
+
+/**
+ * Stops builds nobody has picked up that no longer match where this project builds, and tells their
+ * waiting runs why. Must run in a state transaction with the change, or with the pickup it guards.
+ */
+const cancelStaleBuilds = Effect.fn("BuilderChoice.cancelStaleBuilds")(function* (
+  sql: Sql,
+  queue: Sql,
+  project: string,
+) {
+  const setting = yield* builderSetting;
+  // An unreadable setting is no instruction to cancel. Callers refuse to hand out work instead.
+  if (setting === null) return;
+  const cancel = Effect.fn(function* (builder: ReviewRoute | null, reason: string) {
+    const stopped = yield* JobStore.cancelQueuedBuildsExcept(project, builder).pipe(
+      Effect.provideService(SqlClient.SqlClient, queue),
+    );
+    if (stopped.length)
+      yield* sql`UPDATE factory_dispatch_outbox SET error_message=${`${reason} Nothing was charged.`}
+        WHERE settled_at_ms IS NULL AND ${sql.in("dispatch_id", stopped)}`;
+  });
+  if (setting)
+    return yield* cancel(setting.find((r) => r.projectId === project) ?? null, BUILDER_CHANGED);
+  const [choice] = yield* choices(sql, project);
+  if (!choice) return yield* cancel(null, BUILDER_CHANGED);
+  const route = yield* decode(choice.route);
+  yield* cancel(route, BUILDER_CHANGED);
+  const { requiredModel, eligible } = yield* projectModel(sql, project);
+  if (!eligible || requiredModel !== route.model) yield* cancel(null, MODEL_CHANGED);
+});
+
+/** The same, when someone changes where or how a project builds. */
+export const stopStaleBuilds = (sql: Sql, queue: Sql, project: string) => {
+  const stop = cancelStaleBuilds(sql, queue, project);
+  // A separate queue that is down must not keep the old choice. Pickup cancels what is left.
+  return queue === sql
+    ? stop
+    : stop.pipe(
+        Effect.timeout("2 seconds"),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not cancel waiting builds", { cause }),
+        ),
+      );
+};
+
+/** Whether this worker may still take a build, read in the transaction that hands it out. */
+export const mayTakeBuild = Effect.fn("BuilderChoice.mayTakeBuild")(function* (
+  sql: Sql,
+  queue: Sql,
+  project: string,
+  workerId: string,
+) {
+  yield* cancelStaleBuilds(sql, queue, project);
+  const setting = yield* builderSetting;
+  if (setting !== undefined)
+    return !!setting?.some((r) => r.projectId === project && r.workerId === workerId);
+  return yield* savedBuilder(sql, project, yield* reviewRoutes).pipe(
+    Effect.map((route) => route?.workerId === workerId),
+    Effect.catchTags({ FactoryFleetError: () => Effect.succeed(false) }),
+  );
 });
 
 export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function* (
@@ -242,27 +333,32 @@ export const builderOptions = Effect.fn("BuilderChoice.builderOptions")(function
   return { builder, pins };
 });
 
-export const chooseBuilder = Effect.fn("BuilderChoice.chooseBuilder")(function* (
-  sql: Sql,
-  project: string,
-  workerId: WorkerId | null,
-  workers: readonly WorkerDescriptor[],
-) {
-  if ((yield* builderSetting) !== undefined) return yield* unavailable();
-  if (workerId === null) {
-    yield* sql`DELETE FROM factory_builder_choices WHERE project_id=${project}`;
-    return;
-  }
-  const binding = yield* resolveServerProjectWorkspaceBinding(project, Option.some(sql));
-  const result = yield* builderOptions(
-    sql,
-    project,
-    workers,
-    !!binding?.repoPath && !binding.requiresConfirmation,
-  );
-  const route = result?.pins.get(workerId);
-  const worker = workers.find((w) => w.workerId === workerId);
-  if (!route || !worker) return yield* unavailable();
-  yield* sql`INSERT INTO factory_builder_choices(project_id,worker_id,name,route) VALUES(${project},${workerId},${worker.hostName},${route})
+export const chooseBuilder = Effect.fn("BuilderChoice.chooseBuilder")(
+  function* (
+    sql: Sql,
+    project: string,
+    workerId: WorkerId | null,
+    workers: readonly WorkerDescriptor[],
+    queue: Sql = sql,
+  ) {
+    if ((yield* builderSetting) !== undefined) return yield* unavailable();
+    if (workerId === null) {
+      yield* sql`DELETE FROM factory_builder_choices WHERE project_id=${project}`;
+      return yield* stopStaleBuilds(sql, queue, project);
+    }
+    const binding = yield* resolveServerProjectWorkspaceBinding(project, Option.some(sql));
+    const result = yield* builderOptions(
+      sql,
+      project,
+      workers,
+      !!binding?.repoPath && !binding.requiresConfirmation,
+    );
+    const route = result?.pins.get(workerId);
+    const worker = workers.find((w) => w.workerId === workerId);
+    if (!route || !worker) return yield* unavailable();
+    yield* sql`INSERT INTO factory_builder_choices(project_id,worker_id,name,route) VALUES(${project},${workerId},${worker.hostName},${route})
   ON CONFLICT(project_id) DO UPDATE SET worker_id=excluded.worker_id,name=excluded.name,route=excluded.route`;
-});
+    yield* stopStaleBuilds(sql, queue, project);
+  },
+  (effect, sql) => sql.withTransaction(effect),
+);

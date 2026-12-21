@@ -3886,6 +3886,8 @@
   "26f6b01fee433051": "No es un error (decisión del propietario)",
   "66385a1e874f5b05": "Esta compilación ya no está fallida, así que no se volvió a iniciar. Puede que alguien ya la haya iniciado.",
   "94cfa3d70deafd25": "Se requiere una nueva compilación de pago.",
+  "93f306ab6a6fedd1": "Se compilará en este servidor.",
+  "4b4e919dfada8c70": ["Se compilará en ", ["computer"], "."],
   "cc47dd4b045185bd": "Ya lo comprobé. Iniciar otra ejecución",
   "15326f65f05bfd49": "Revisar reinicio",
   "4f8fcf64d19b88df": "Reintentar sin cambios (de pago)",
@@ -23373,7 +23375,7 @@
   "3344e3f27ad04784": "Confirma el repositorio en el tablero. Luego elige un modelo de Codex con el esfuerzo predeterminado en Tablero → Configuración del proyecto → Modelo predeterminado.",
   "64ac3bd203d46f97": "¿Dónde quieres compilar?",
   "696fd68faa5169e0": "El administrador del servidor ha fijado dónde se compila.",
-  "319b44a1178df402": "Las compilaciones en cola usarán tu selección al comenzar. El trabajo ya enviado no se mueve.",
+  "aeb1b0ab160ae519": "Al cambiar esto se detienen las compilaciones que ningún equipo ha recogido todavía. No se cobra nada y un propietario del proyecto puede volver a iniciarlas. Las que ya se han recogido se quedan donde están.",
   "a33c74ab851a7dcd": [
     "Se eliminó ",
     ["computer"],

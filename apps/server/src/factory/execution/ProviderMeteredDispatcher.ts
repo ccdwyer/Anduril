@@ -682,7 +682,10 @@ const neverRan = ({ usage }: DispatchOutboxRecord) =>
   usage !== null &&
   "cancelledBeforePickup" in usage &&
   usage.cancelledBeforePickup === true;
-const nothingCharged = (message: string) => `${message} No turn was sent, so nothing was charged.`;
+const nothingCharged = (message: string) =>
+  message.endsWith("Nothing was charged.")
+    ? message
+    : `${message} No turn was sent, so nothing was charged.`;
 
 /**
  * What a refusal means for its step. A settled receipt replays on every retry of its attempt, and a
