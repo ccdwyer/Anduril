@@ -58,6 +58,7 @@ import { dispatchHash } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
+import { CONTROLS_UNREADABLE } from "../steering/chatTurns.ts";
 import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
 import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
@@ -523,6 +524,8 @@ interface Chat {
   readonly spawner?: string;
   /** Named by the workflow it is a step of. */
   readonly workflow?: string;
+  /** It names a workflow, but its lineage does not call it a step. */
+  readonly unmarked?: true;
   /** Who sent the message its cut-off run answers; by default whoever made the chat. */
   readonly startedBy?: {
     readonly createdBy: "user" | "agent" | "system";
@@ -563,7 +566,7 @@ const openChat = (chat: Chat) =>
               rootThreadId: ThreadId.make(
                 relationshipToParent === "subagent" ? parentThreadId! : chat.id,
               ),
-              ...(chat.workflow === undefined ? {} : { workflowStep: true }),
+              ...(chat.workflow === undefined || chat.unmarked ? {} : { workflowStep: true }),
             },
             ...(chat.workflow === undefined
               ? {}
@@ -761,6 +764,7 @@ it.effect(
         },
         { id: "workflow-from-a-link", made: agentMade, workflow: "review" },
         { id: "team-request", made: serverMade, workflow: TEAM_REQUEST_WORKFLOW },
+        { id: "workflow-by-name", made: serverMade, workflow: "review", unmarked: true },
         { id: "below-a-workflow", made: agentMade, spawner: "workflow-below-a-chat" },
         { id: "parent-missing", parent: ["deleted", "fork"] },
         { id: "spawner-missing", made: agentMade },
@@ -912,7 +916,8 @@ it.effect(
         assert.strictEqual(yield* send(answerBy(chat, "user")), "started", reason);
         assert.strictEqual(yield* questionStatus(chat), "resolved", reason);
 
-        // The workflow engine repeats the same command, so a pause must not leave it refused.
+        // The workflow engine repeats the same command, so neither a pause nor a failed read may
+        // leave it refused.
         const step = `workflow-paused-${index}`;
         const request = "workflow:workflow-run";
         yield* openChat({ id: step, made: serverMade, workflow: "review" });
@@ -921,12 +926,23 @@ it.effect(
         yield* pause.on(request);
         assert.include(yield* send(engineTurn(step)), reason, "at the send gate");
         yield* pause.off;
-        assert.include(yield* send(engineTurn(step), pause.on(request)), reason, "after it");
+        assert.include(
+          yield* send(engineTurn(step), pause.on(request)),
+          reason === BUILDER_UNMETERED_TURN ? CONTROLS_UNREADABLE : reason,
+          "after it",
+        );
         yield* pause.off;
-        const again = yield* send(engineTurn(step));
-        if (reason === BUILDER_UNMETERED_TURN) assert.include(again, "previously rejected");
-        else assert.strictEqual(again, "started", reason);
+        assert.strictEqual(yield* send(engineTurn(step)), "started", reason);
       }
+      // A chat that is not the engine's own is no pause: that refusal is kept.
+      yield* openChat({ id: "not-its-own", made: serverMade, workflow: "review" });
+      const named = (workflow: string) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.workflowRun.workflow', ${workflow})
+        WHERE thread_id = 'not-its-own'`;
+      const refused = yield* send(engineTurn("not-its-own"), named(TEAM_REQUEST_WORKFLOW));
+      assert.include(refused, BUILDER_UNMETERED_TURN);
+      yield* named("review");
+      assert.include(yield* send(engineTurn("not-its-own")), "previously rejected");
     }).pipe(Effect.provide(bothGates)),
 );
 

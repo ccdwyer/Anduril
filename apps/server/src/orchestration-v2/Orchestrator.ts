@@ -214,7 +214,7 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../factory/builder/BuilderSessions.ts";
+import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
 import { isMeteredRun, reservedDispatch } from "../factory/execution/DispatchIdentity.ts";
 import {
   factoryWorkDeleteRefusal,
@@ -223,7 +223,8 @@ import {
 import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
 import {
   chatTurnRefusal,
-  isWorkflowTurnPause,
+  isPassingWorkflowRefusal,
+  uncheckedTurnRefusal,
   workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -2011,11 +2012,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? yield* workflowTurnRefusal(command, projectId)
         : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
-    (effect) =>
+    (effect, command) =>
       effect.pipe(
         Effect.provideService(SqlClient.SqlClient, factoryDatabase),
         // An unreadable check refuses, like the send gate.
-        Effect.orElseSucceed(() => BUILDER_UNMETERED_TURN),
+        Effect.orElseSucceed(() => uncheckedTurnRefusal(command)),
       ),
   );
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -8638,7 +8639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: unmetered,
-        ...(isWorkflowTurnPause(command, unmetered) ? { retryable: true } : {}),
+        ...(isPassingWorkflowRefusal(command, unmetered) ? { retryable: true } : {}),
       });
     }
     const launchNotice = isLaunchCompletion(command);

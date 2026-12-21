@@ -20,6 +20,7 @@ export const STOCK_SEND_DEFERRED =
 /** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
 export const STOCK_SEND_STOPPED =
   "This step was stopped. Let it run again from the factory composer.";
+export const CONTROLS_UNREADABLE = "Could not verify Factory controls. Try again.";
 
 /** What a typed message meets in this chat: someone's Stop, a pause of its request, freeze or builds off. */
 const chatPause = Effect.fn("Factory.chatPause")(function* (threadId: string, projectId: string) {
@@ -80,6 +81,7 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
     SELECT 1 FROM orchestration_v2_projection_threads t
     JOIN factory_thread_roles role ON role.thread_id = t.thread_id
     WHERE t.thread_id = ${message.threadId} AND role.creation_path = 'server/root'
+      AND json_extract(t.payload_json, '$.lineage.workflowStep') IS 1
       AND json_extract(t.payload_json, '$.workflowRun.workflow') <> ${TEAM_REQUEST_WORKFLOW}
       AND NOT EXISTS (SELECT 1 FROM factory_thread_spawners s WHERE s.thread_id = t.thread_id)`;
   return chat === undefined
@@ -87,6 +89,13 @@ export const workflowTurnRefusal = Effect.fn("Factory.workflowTurnRefusal")(func
     : yield* chatPause(message.threadId, projectId);
 });
 
-/** A pause ends, and the engine then sends the same turn again, so its refusal must not be kept. */
-export const isWorkflowTurnPause = (message: TurnMessage, refusal: string) =>
+/** What a failed check answers. It refuses every turn, but the engine may send its own again. */
+export const uncheckedTurnRefusal = (message: TurnMessage) =>
+  fromWorkflowEngine(message) ? CONTROLS_UNREADABLE : BUILDER_UNMETERED_TURN;
+
+/**
+ * A pause or a failed read ends, and the engine then sends the same turn again, so that refusal
+ * must not be kept. One for a turn that is not allowed is.
+ */
+export const isPassingWorkflowRefusal = (message: TurnMessage, refusal: string) =>
   refusal !== BUILDER_UNMETERED_TURN && fromWorkflowEngine(message);
