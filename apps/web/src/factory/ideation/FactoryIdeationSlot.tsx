@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { Activity, useContext, useEffect, useId, useState } from "react";
+import { Activity, useContext, useEffect, useEffectEvent, useId, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
@@ -54,7 +54,12 @@ import {
   submitFactoryIdeationAnswers,
 } from "./ideationRpc";
 import { STAGE_LABELS, type IdeationShortPathOffer } from "./ideationTypes";
-import { unsentByChat } from "./unsentInput";
+import {
+  followUnsentInput,
+  readUnsentInput,
+  saveUnsentInput,
+  unsentKey as unsentKeyOf,
+} from "./unsentInput";
 import { factoryOrgEnvironment } from "../org/orgRpc";
 import { requestCost } from "../workspace/operationsModel";
 import { PmDraftApproveCard } from "./PmDraftApproveCard";
@@ -226,8 +231,8 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
   const writable = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const readOnly = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
 
-  const unsentKey = JSON.stringify([environmentId, requestId, props.actorId]);
-  const [unsent] = useState(() => unsentByChat.get(unsentKey));
+  const unsentKey = unsentKeyOf(environmentId, requestId, props.actorId);
+  const [unsent] = useState(() => readUnsentInput(unsentKey));
   const [{ text: brief, fromApproval }, setInput] = useState(
     unsent?.input ?? { text: "", fromApproval: false },
   );
@@ -256,29 +261,59 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
   const reason =
     failure && typeof failure === "object" && "reason" in failure ? failure.reason : null;
   const [previous, setPrevious] = useState(unsent ? unsent.previous : current);
+  // After a reload only the revision is known until the session loads again.
+  const [restoredBase, setRestoredBase] = useState(unsent?.base ?? null);
+  const { sessionId: baseId, intentRevision: baseRevision } = previous ?? restoredBase ?? {};
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep unsent input in the store that outlives this chat's panel
   useEffect(() => {
-    if (!brief && editingVersion === undefined && wording === undefined && !answers)
-      unsentByChat.delete(unsentKey);
-    else
-      unsentByChat.set(unsentKey, {
-        input: { text: brief, fromApproval },
-        editingVersion,
-        wording,
-        platform: selectedPlatform,
-        previous,
-        answers,
-      });
+    saveUnsentInput(
+      unsentKey,
+      !brief && editingVersion === undefined && wording === undefined && !answers
+        ? undefined
+        : {
+            projectId,
+            input: { text: brief, fromApproval },
+            editingVersion,
+            wording,
+            platform: selectedPlatform,
+            previous,
+            base:
+              baseId === undefined || baseRevision === undefined
+                ? null
+                : { sessionId: baseId, intentRevision: baseRevision },
+            answers,
+          },
+    );
   }, [
     unsentKey,
+    projectId,
     brief,
     fromApproval,
     editingVersion,
     wording,
     selectedPlatform,
     previous,
+    baseId,
+    baseRevision,
     answers,
   ]);
+  const applyUnsent = useEffectEvent((next: typeof unsent) => {
+    if (
+      saving ||
+      (next && (next.base?.sessionId !== baseId || next.base?.intentRevision !== baseRevision))
+    )
+      return false;
+    setInput(next?.input ?? { text: "", fromApproval: false });
+    setEditingVersion(next?.editingVersion);
+    setWording(next?.wording);
+    setAnswers(next?.answers);
+    setPlatform(next?.platform);
+    // Text goes away when the other tab sent it, so show where the request is now.
+    if (!next) sessionQuery.refresh();
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- another tab can change or send the same unsent text
+  useEffect(() => followUnsentInput(unsentKey, (next) => applyUnsent(next)), [unsentKey]);
   const unavailable = !current && reason !== "not_found" && reason !== "not_permitted";
   const session = unavailable ? previous : current;
   const visibleQuestion = session?.questions.find((q) =>
@@ -311,9 +346,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     );
   }
   const revisionChanged =
-    session?.sessionId !== previous?.sessionId ||
-    session?.intentRevision !== previous?.intentRevision;
-  if (revisionChanged || session?.updatedAtMs !== previous?.updatedAtMs) setPrevious(session);
+    !unavailable && (session?.sessionId !== baseId || session?.intentRevision !== baseRevision);
+  if (revisionChanged || session?.updatedAtMs !== previous?.updatedAtMs) {
+    setPrevious(session);
+    setRestoredBase(null);
+  }
   if (wording !== undefined) {
     const moved =
       previous &&
@@ -323,7 +360,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
       setWording(undefined);
   }
   if (
-    !previous &&
+    baseId === undefined &&
     session?.ownerActorId === props.actorId &&
     visibleQuestion &&
     trimmedBrief &&
@@ -334,7 +371,7 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
     setEditingVersion(null);
     setError(null);
   } else if (
-    (revisionChanged && (!editing || session?.sessionId !== previous?.sessionId)) ||
+    (revisionChanged && (!editing || session?.sessionId !== baseId)) ||
     (reason === "not_permitted" && (brief || selectedPlatform || editing))
   ) {
     setEditingVersion(undefined);

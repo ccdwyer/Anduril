@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { readUnsentInput, saveUnsentInput, unsentKey } from "../ideation/unsentInput";
 import { authorizationTarget, FactoryIdentity } from "./FactoryIdentity";
 
 const http = vi.hoisted(() => vi.fn<typeof import("../factoryHttp").fetchFactoryHttp>());
@@ -14,6 +15,21 @@ const state = "a".repeat(43);
 const redirectUri = location.origin + "/factory-oidc-callback.html";
 const authorizationUrl =
   "https://identity.example/authorize?" + new URLSearchParams({ state, redirect_uri: redirectUri });
+
+const saveUnsent = () => {
+  const key = unsentKey("local", "chat", "Alice");
+  saveUnsentInput(key, {
+    projectId: "alpha",
+    input: { text: "Not sent yet", fromApproval: false },
+    editingVersion: undefined,
+    wording: undefined,
+    platform: undefined,
+    answers: undefined,
+    base: null,
+    previous: null,
+  });
+  return key;
+};
 
 it("rejects another origin, insecure authorization and ambiguous state", () => {
   for (const url of [
@@ -79,8 +95,10 @@ it.each([false, true])(
         code: "one-time",
       });
       expect(close).toHaveBeenCalledOnce();
+      const unsent = saveUnsent();
       await userEvent.click(screen.getByText("Sign out"));
       await expect.element(screen.getByText("Sign in with SSO")).toBeVisible();
+      expect(readUnsentInput(unsent)).toBeUndefined();
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(actions()).toEqual([
         "status",
@@ -277,6 +295,20 @@ it("retries a lost status on return without changing accounts or discarding a dr
   await expect.element(screen.getByText("Sign in with SSO")).toBeDisabled();
   expect(actions()).toEqual(["status", "status", "status"]);
   expect(refresh).toHaveBeenCalled();
+});
+
+it("removes unsent text when neither the sign-out nor the check after it is answered", async () => {
+  http
+    .mockReset()
+    .mockResolvedValueOnce(Response.json(signedIn()))
+    .mockRejectedValue(new Error("Disconnected"));
+  await using screen = await render(
+    <FactoryIdentity dirty={false} environmentId={EnvironmentId.make("local")} refresh={vi.fn()} />,
+  );
+  const unsent = saveUnsent();
+  await userEvent.click(screen.getByText("Sign out"));
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  expect(readUnsentInput(unsent)).toBeUndefined();
 });
 
 it("checks the paired session instead of replaying a sign-out when the response is lost", async () => {
