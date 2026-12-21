@@ -227,6 +227,11 @@ export class ExecutionRpc extends Context.Service<
       input: { readonly candidateId: string; readonly ownerOnly?: boolean },
       session: ProjectRoleSession,
     ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
+    /** Running a paused worker check again needs what retrying a project check needs. */
+    readonly authorizeCheckRerun: (
+      input: { readonly projectId: string; readonly requestId: string },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
     /** Verifying a head runs the project's verifiers, as a rerun does: it needs `steer`. */
     readonly authorizeVerifyHead: (
       input: { readonly projectId: string },
@@ -1081,6 +1086,19 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       return { actorId: principal.actorId };
     });
 
+  const authorizeCheckRerun: ExecutionRpc["Service"]["authorizeCheckRerun"] = Effect.fn(
+    "ExecutionRpc.authorizeCheckRerun",
+  )(function* ({ projectId, requestId }, session) {
+    const principal = yield* resolveAuthenticatedActor(session);
+    if (!principal.rolesByProject[ProjectId.make(projectId)]?.includes("owner"))
+      return yield* new ExecutionRpcError({
+        reason: "not_permitted",
+        message: "Only a project owner can restart a project check.",
+      });
+    yield* assertProjectAndRequestAccess({ session, projectId, requestId, action: "steer" });
+    return { actorId: principal.actorId };
+  });
+
   const authorizeCandidateRerun: ExecutionRpc["Service"]["authorizeCandidateRerun"] = Effect.fn(
     "ExecutionRpc.authorizeCandidateRerun",
   )(function* (input, session) {
@@ -1098,14 +1116,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         message: "Candidate manifest not found.",
       });
     }
-    if (
-      input.ownerOnly &&
-      !principal.rolesByProject[ProjectId.make(manifest.value.projectId)]?.includes("owner")
-    )
-      return yield* new ExecutionRpcError({
-        reason: "not_permitted",
-        message: "Only a project owner can restart a project check.",
-      });
+    if (input.ownerOnly) return yield* authorizeCheckRerun(manifest.value, session);
     yield* assertProjectAndRequestAccess({
       session,
       projectId: manifest.value.projectId,
@@ -1153,6 +1164,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
 
   return ExecutionRpc.of({
     authorizeCandidateRerun,
+    authorizeCheckRerun,
     authorizeVerifyHead,
     authorizeVerifyHeadRead,
     authorizeDispatchSettlement,

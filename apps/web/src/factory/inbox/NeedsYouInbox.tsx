@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { InboxBadge, useInboxRows } from "./InboxBadge";
 import {
+  checkPauseText,
   slaLabel,
   waited,
   inboxTitle,
@@ -25,6 +26,7 @@ import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { RerunCheck } from "../intake/RerunCheck";
 import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
 import { memberDisplayName, memberName } from "../org/memberName";
 import { AnswerButton, AnswerDeadline } from "../steering/BuilderQuestion";
@@ -246,6 +248,11 @@ export function NeedsYouInbox({
                     </p>
                   )}
                   {needsYou.kind === "budget" && op?.budgetHold && <p>{budgetNextStep(op, gt)}</p>}
+                  {op?.checkPause?.waiting && (
+                    <p className="whitespace-pre-line">
+                      {checkPauseText(op.checkPause, gt).action}
+                    </p>
+                  )}
                   {op && failed === "run" && <p>{failedRunNextStep(op, gt)}</p>}
                   {op && failed === "start" && <p>{startFailureNextStep(op, gt)}</p>}
                   {op?.mobileVerifierPlatform && op.mobileVerifierHold && (
@@ -285,6 +292,11 @@ export function NeedsYouInbox({
                           size="compact"
                         />
                       )}
+                      <RerunCheck
+                        environmentId={environmentId}
+                        operation={op}
+                        refresh={query.refresh}
+                      />
                       {raiseLimit && (
                         <Button
                           size="compact"
@@ -304,7 +316,11 @@ export function NeedsYouInbox({
                       )}
                       <Button
                         size="compact"
-                        variant={op?.question || raiseLimit ? "outline" : "default"}
+                        variant={
+                          op?.question || raiseLimit || op?.checkPause?.canRerun
+                            ? "outline"
+                            : "default"
+                        }
                         onClick={() => onOpenChat(requestId, item.projectId)}
                       >
                         {gt`Open chat`}

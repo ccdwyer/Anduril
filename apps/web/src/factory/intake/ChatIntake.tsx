@@ -25,6 +25,7 @@ import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import { factoryIdeationEnvironment } from "../ideation/ideationRpc";
 import { MobileVerifierHelp } from "./MobileVerifierNotice";
 import { ManualPushComposer } from "./ManualPushComposer";
+import { RerunCheck } from "./RerunCheck";
 import { RestartBuild } from "./RestartBuild";
 import { healthBeforeQueue, useServerHealth, WorkersLink } from "./serverHealth";
 import { useRefetchOnRequestActivity } from "./useRefetchOnRequestActivity";
@@ -257,12 +258,16 @@ export function ChatIntake(props: ChatIntakeProps) {
     );
     const ticket = projectTickets({ workItems: [item], operations }, projectId)[0];
     const operation = ticket?.operation;
+    const receiptAction = {
+      environmentId,
+      operation,
+      refresh: props.refreshQueue ?? queue.refresh,
+    };
     const action = (
-      <RestartBuild
-        environmentId={environmentId}
-        operation={operation}
-        refresh={props.refreshQueue ?? queue.refresh}
-      />
+      <>
+        <RestartBuild {...receiptAction} />
+        <RerunCheck {...receiptAction} />
+      </>
     );
     if (operations?.length && !operation)
       return {

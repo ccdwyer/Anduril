@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { openCheck } from "../distributed/PausedChecks.ts";
 import { readOpenQuestions } from "./OpenQuestions.ts";
 import { actingFor, boardWaits, firstWait, oldestFirst, rowFromWaits } from "./NeedsYou.ts";
 import type { SlaPolicy } from "./SlaState.ts";
@@ -159,7 +160,7 @@ export const readWaitingRequestIds = Effect.fn("Inbox.readWaitingRequestIds")(fu
     (yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
       ('factory_steering_holds','factory_steering_blocked_escalations','factory_steering_stop_holds',
        'factory_steering_decisions','factory_execution_correlations','factory_workflow_starter_runs',
-       'factory_approval_wakeups')`).map((row) => row.name),
+       'factory_approval_wakeups','factory_paused_checks')`).map((row) => row.name),
   );
   type Row = { readonly request_id: string };
   const rows: Row[] = [];
@@ -202,6 +203,11 @@ export const readWaitingRequestIds = Effect.fn("Inbox.readWaitingRequestIds")(fu
       ...(yield* sql<Row>`SELECT c.request_id FROM factory_approval_wakeups a
         JOIN factory_execution_correlations c ON c.correlation_id=a.correlation_id
         WHERE (a.status='failed' OR (a.status='pending' AND ${refused("a.last_error")})) AND ${running}`),
+    );
+  if (tables.has("factory_paused_checks"))
+    rows.push(
+      ...(yield* sql<Row>`SELECT p.request_id FROM factory_paused_checks p
+        JOIN factory_interpreter_runs r ON ${openCheck(sql)} WHERE p.paused_at_ms IS NOT NULL`),
     );
   return [...new Set(rows.map((row) => row.request_id))];
 });

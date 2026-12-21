@@ -55,6 +55,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
 import { BugKindChoice, bugTicketLabel } from "../intake/BugKindChoice";
+import { RerunCheck } from "../intake/RerunCheck";
 import { RestartBuild } from "../intake/RestartBuild";
 import { VerifyHeadAction } from "../execution/VerifyHeadAction";
 import { fetchFactoryHttp } from "../factoryHttp";
@@ -553,7 +554,7 @@ function TicketPanel({
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {item.redactedSummary || item.incidentKey}
           </SheetDescription>
-          {guidance ? <p className="text-xs leading-5">{guidance}</p> : null}
+          {guidance ? <p className="text-xs leading-5 whitespace-pre-line">{guidance}</p> : null}
           {op?.question && (
             <p className="text-xs leading-5">
               <AnswerDeadline environmentId={environmentId} question={op.question} />
@@ -643,6 +644,7 @@ function TicketPanel({
             <p className="w-full text-xs text-muted-foreground">{gt`The files stay in your project. To undo the change, open chat and choose “Undo this change” in Review build.`}</p>
           )}
           <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
+          <RerunCheck environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           {actorId &&
             request &&
             op?.settlementRevision != null &&

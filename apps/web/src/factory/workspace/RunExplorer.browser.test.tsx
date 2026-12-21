@@ -58,7 +58,11 @@ vi.mock(import("../activity/FactoryActivityPanel"), () => ({
   FactoryActivityPanel: () => <div>Request activity</div>,
 }));
 vi.mock(import("../preview/FactoryB2Panels"), () => ({
-  FactoryB2Panels: ({ runId }) => <div data-testid="review">{runId}</div>,
+  FactoryB2Panels: ({ runId, waitsForCheck }) => (
+    <div data-testid="review" data-waits-for-check={waitsForCheck}>
+      {runId}
+    </div>
+  ),
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -231,6 +235,37 @@ describe("Factory run explorer", () => {
     state.trace = { ...restart, runs: restart.runs.slice(1) };
     await screen.rerender(view());
     expect(runs.query()).toBeNull();
+  });
+  it("shows a paused check as not run, and only while live", async () => {
+    state.trace = {
+      ...trace,
+      pausedCheck: "build",
+      waitsForCheck: true,
+      completed: [],
+      checkpoints: [
+        { seq: 1, nodeId: "build", status: "running", atMs: 20, completedCount: 0 },
+        { seq: 2, nodeId: "review", status: "running", atMs: 30, completedCount: 0 },
+      ],
+    };
+    await using screen = await render(<RunExplorer {...props} />);
+    const check = screen.getByTestId("trace-node-build");
+    await expect.element(check.getByText("Check couldn’t run")).toBeVisible();
+    await userEvent.click(check);
+    await expect.element(screen.getByText(/^This check could not run, so your code/)).toBeVisible();
+    const review = screen.getByTestId("review");
+    const openReview = screen.getByRole("button", { name: "Review build & approvals" });
+    await userEvent.click(openReview);
+    await expect.element(review).toHaveAttribute("data-waits-for-check", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Previous checkpoint" }));
+    await expect.element(check.getByText("Running")).toBeVisible();
+
+    // The check runs again. An approval beside it still can't be given.
+    const { pausedCheck: _paused, ...again } = state.trace;
+    state.trace = again;
+    await screen.rerender(<RunExplorer {...props} key="again" />);
+    await expect.element(check.getByText("Check couldn’t run")).not.toBeInTheDocument();
+    await userEvent.click(openReview);
+    await expect.element(review).toHaveAttribute("data-waits-for-check", "true");
   });
   it("opens the matching step from activity and leaves unknown step IDs as text", async () => {
     state.trace = {
