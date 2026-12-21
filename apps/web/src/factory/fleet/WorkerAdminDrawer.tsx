@@ -762,6 +762,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       <p role="status">{notice.message}</p>
     ) : null;
   const builder = props.onChooseBuilder && props.projectId ? props.builder : undefined;
+  const builderNeeded =
+    !!builder &&
+    !builder.fixed &&
+    !builder.selected &&
+    !builder.choices.some((choice) => choice.status === "ready");
   const chooseBuilder = async (id: WorkerDescriptor["workerId"] | null) => {
     if (!props.onChooseBuilder || mutationsDisabled || !builder || builder.fixed) return;
     setBusyKey("builder");
@@ -793,6 +798,76 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
             : gt`Copy setup command`}
     </Button>
   );
+  const setupReceipt = issuedEnrollment && (
+    <div
+      key={issuedEnrollment.credentialId}
+      ref={revealWorkerActions}
+      data-testid="enroll-token-banner"
+      className="space-y-1.5 rounded-md border border-primary/40 bg-primary/5 p-2 text-2xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-foreground">{issuedEnrollment.worker.hostName}</strong>
+        <Button
+          size="compact"
+          variant="outline"
+          type="button"
+          data-testid="enroll-token-copy-button"
+          disabled={mutationsDisabled}
+          onClick={() => void copyCommand(issuedEnrollment.command, issuedEnrollment.credentialId)}
+        >
+          {issuedEnrollment.copied ? gt`Copied` : gt`Copy command`}
+        </Button>
+        <Button
+          size="compact"
+          variant="outline"
+          type="button"
+          data-testid="enroll-token-dismiss-button"
+          onClick={clearToken}
+        >
+          {gt`Dismiss`}
+        </Button>
+        {setupDeadline !== null && <SetupExpiry deadline={setupDeadline} />}
+      </div>
+      {issuedEnrollment.copied === false && (
+        <p
+          role="alert"
+          className="text-destructive"
+        >{gt`Select the command and copy it manually.`}</p>
+      )}
+      <p>
+        {issuedEnrollment.builder
+          ? gt`Paste the command in a terminal on the other computer. Sign in to Codex there, then choose the computer above.`
+          : issuedEnrollment.runsOn === "installer"
+            ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
+            : issuedEnrollment.runsOn === "this-server"
+              ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
+              : issuedEnrollment.runsOn === "refused-here"
+                ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
+                : issuedEnrollment.runsOn === "powershell"
+                  ? gt`Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.`
+                  : gt`Download the Anduril source code on the worker, open its folder in a terminal and run this command.`}
+      </p>
+      {issuedEnrollment.copied === false ? (
+        <Textarea
+          data-testid="worker-setup-command"
+          aria-label={gt`Copy command`}
+          readOnly
+          spellCheck={false}
+          ref={busyKey === "enroll" ? undefined : focusManualCopy}
+          onFocus={(event) => event.currentTarget.select()}
+          value={issuedEnrollment.command}
+        />
+      ) : issuedEnrollment.builder ? null : (
+        <code
+          data-testid="worker-setup-command"
+          className="block select-all break-all rounded border border-border bg-background p-2 font-mono"
+        >
+          {issuedEnrollment.command}
+        </code>
+      )}
+    </div>
+  );
+  const builderReceipt = builder && issuedEnrollment?.builder ? setupReceipt : null;
   const removalNote = (
     <div
       data-testid="worker-revocation-honest-note"
@@ -863,8 +938,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                       ? (worker) => handleReissueSetup(worker, builder.setupModel)
                       : undefined
                   }
+                  copied={builderReceipt ? issuedEnrollment?.worker.workerId : undefined}
                 />
               )}
+              {builderReceipt}
               <div
                 data-testid="worker-admin-enroll-form"
                 className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5"
@@ -1129,7 +1206,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     environmentId={props.environmentId}
                     projectId={props.projectId}
                     disabled={mutationsDisabled}
-                    collapsed={!("reason" in setup)}
+                    collapsed={!("reason" in setup) || builderNeeded}
                     repositoryConfirmed={props.repositoryConfirmed}
                     onRoute={props.onRouteCheck}
                   />
@@ -1177,82 +1254,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 {needsManifest && !addCheckFirst && enrollButton}
                 {!feedbackWorker && feedback}
 
-                {issuedEnrollment !== null ? (
-                  <div
-                    data-testid="enroll-token-banner"
-                    className="space-y-1.5 rounded-md border border-primary/40 bg-primary/5 p-2 text-2xs"
-                  >
-                    <div
-                      key={issuedEnrollment.credentialId}
-                      ref={revealWorkerActions}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      <strong className="text-foreground">
-                        {issuedEnrollment.worker.hostName}
-                      </strong>
-                      <Button
-                        size="compact"
-                        variant="outline"
-                        type="button"
-                        data-testid="enroll-token-copy-button"
-                        disabled={mutationsDisabled}
-                        onClick={() =>
-                          void copyCommand(issuedEnrollment.command, issuedEnrollment.credentialId)
-                        }
-                      >
-                        {issuedEnrollment.copied ? gt`Copied` : gt`Copy command`}
-                      </Button>
-                      <Button
-                        size="compact"
-                        variant="outline"
-                        type="button"
-                        data-testid="enroll-token-dismiss-button"
-                        onClick={clearToken}
-                      >
-                        {gt`Dismiss`}
-                      </Button>
-                      {setupDeadline !== null && <SetupExpiry deadline={setupDeadline} />}
-                    </div>
-                    {issuedEnrollment.copied === false && (
-                      <p
-                        role="alert"
-                        className="text-destructive"
-                      >{gt`Select the command and copy it manually.`}</p>
-                    )}
-                    <p>
-                      {issuedEnrollment.builder
-                        ? gt`Paste the command in a terminal on the other computer. Sign in to Codex there, then choose the computer above.`
-                        : issuedEnrollment.runsOn === "installer"
-                          ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
-                          : issuedEnrollment.runsOn === "this-server"
-                            ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
-                            : issuedEnrollment.runsOn === "refused-here"
-                              ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
-                              : issuedEnrollment.runsOn === "powershell"
-                                ? gt`Windows needs a separate download. Get the Anduril source code on the worker, open its folder in PowerShell and run this command.`
-                                : gt`Download the Anduril source code on the worker, open its folder in a terminal and run this command.`}
-                    </p>
-                    {issuedEnrollment.copied === false ? (
-                      <Textarea
-                        key={issuedEnrollment.credentialId}
-                        data-testid="worker-setup-command"
-                        aria-label={gt`Copy command`}
-                        readOnly
-                        spellCheck={false}
-                        ref={busyKey === "enroll" ? undefined : focusManualCopy}
-                        onFocus={(event) => event.currentTarget.select()}
-                        value={issuedEnrollment.command}
-                      />
-                    ) : issuedEnrollment.builder ? null : (
-                      <code
-                        data-testid="worker-setup-command"
-                        className="block select-all break-all rounded border border-border bg-background p-2 font-mono"
-                      >
-                        {issuedEnrollment.command}
-                      </code>
-                    )}
-                  </div>
-                ) : null}
+                {!builderReceipt && setupReceipt}
               </div>
 
               {workers.length > 0 ? (
@@ -1537,6 +1539,7 @@ function BuilderPicker({
   canEnroll,
   enroll,
   reissue,
+  copied,
 }: {
   nameOf: (worker: WorkerDescriptor) => string;
   builder: NonNullable<WorkerAdminDrawerProps["builder"]>;
@@ -1548,6 +1551,8 @@ function BuilderPicker({
   canEnroll: boolean;
   enroll: (trigger: HTMLElement) => Promise<void>;
   reissue: ((worker: WorkerDescriptor) => Promise<void>) | undefined;
+  /** The computer whose setup command is still on screen. */
+  copied: WorkerDescriptor["workerId"] | undefined;
 }) {
   const gt = useGT();
   const { selected, choices, setupModel, fixed } = builder;
@@ -1721,7 +1726,7 @@ function BuilderPicker({
                     />
                   </>
                 )}
-                {unused && status === "setup" && setupModel && reissue && (
+                {unused && status === "setup" && setupModel && reissue && workerId !== copied && (
                   <Button
                     type="button"
                     variant="outline"

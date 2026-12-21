@@ -433,6 +433,36 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     },
   );
 
+  it.each(["setup", "ready"] as const)(
+    "keeps adding a check closed until a builder is ready (%s)",
+    async (status) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.globalOperator = true;
+      fixture.checkSetup = { reason: "no_routes" };
+      fixture.builder = {
+        fixed: false,
+        selected: null,
+        setupModel: "demo-model",
+        choices: [{ workerId: "host-0", status }],
+      };
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        const check = screen.getByText("Add a check", { exact: true });
+        await expect.element(check).toBeVisible();
+        expect(check.element().closest("details")?.open).toBe(status === "ready");
+      } finally {
+        fixture.globalOperator = false;
+        fixture.checkSetup = undefined;
+        fixture.builder = undefined;
+      }
+    },
+  );
+
   it("shows a reader the project's quarantined tests, and says when checks fail on the list", async () => {
     using _snapshot = setupSnapshot(0);
     fixture.restricted = true;
