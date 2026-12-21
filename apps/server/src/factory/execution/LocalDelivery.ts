@@ -5,10 +5,11 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   FactoryRequestId,
+  type FactoryWorkItem,
   CHAT_RELEASE_DECISION_SUFFIX,
   nextIntakeRestartKey,
 } from "@t3tools/contracts";
-import { readRequestName } from "../intake/core/RequestName.ts";
+import { nameWorkItems } from "../intake/core/RequestName.ts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { ExecutionCorrelationRecord, ExecutionLedgerStore } from "./ExecutionLedgerStore.ts";
@@ -95,12 +96,12 @@ export const movedLocalBase = Effect.fn("LocalDelivery.movedBase")(function* (
     return;
   const tip = yield* Effect.promise(() => conflictingLocalTip(row).catch(() => undefined));
   if (!tip) return;
-  const [added] = yield* sql<{ requestId: string }>`
-    SELECT c.request_id AS requestId FROM factory_execution_correlations c
+  const added = yield* sql<Pick<FactoryWorkItem, "idempotencyKey" | "source" | "redactedSummary">>`
+    SELECT w.idempotency_key AS idempotencyKey,w.source,w.redacted_summary AS redactedSummary FROM factory_execution_correlations c
     JOIN factory_work_items w ON w.project_id=c.project_id AND w.request_id=c.request_id
     WHERE c.project_id=${projectId} AND c.status='merged' AND c.local_delivery IS NOT NULL
       AND c.merge_commit_sha=${tip} AND c.base_branch=${row.baseBranch} LIMIT 1`;
-  const title = added ? yield* readRequestName(sql, projectId, added.requestId) : null;
+  const title = (yield* nameWorkItems(sql, added))[0]?.name ?? null;
   if (row.settled) return { workItemId: null, title, restartStatus: "settled" as const };
   return { workItemId: row.workItemId, title };
 });

@@ -6,6 +6,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -79,21 +80,6 @@ export const readStoredText = Effect.fn("RequestName.readStoredText")(function* 
   return feature ? yield* textOf(feature.request) : null;
 });
 
-/** What people first asked for, from the current revision of each request. */
-const readOwnWords = (
-  sql: SqlClient.SqlClient,
-  projectIds: ReadonlyArray<string>,
-  requestIds: ReadonlyArray<string>,
-) =>
-  sql<{ projectId: string; requestId: string; text: string }>`
-    SELECT s.project_id AS projectId,s.request_id AS requestId,q.why_it_matters AS text
-    FROM factory_ideation_sessions s CROSS JOIN factory_ideation_questions q
-      ON q.session_id=s.session_id AND q.question_id IN ('visible-web-'||s.intent_revision,
-        'visible-ios-'||s.intent_revision,'visible-android-'||s.intent_revision)
-    WHERE s.project_id IN (SELECT value FROM json_each(${JSON.stringify(projectIds)}))
-      AND s.request_id IN (SELECT value FROM json_each(${JSON.stringify(requestIds)}))
-      AND q.why_it_matters<>''`;
-
 /**
  * The person's own words for a request. The queued text of a feature starts with its first ticket,
  * so the approved request comes first; a ticket has no such request and uses its own title.
@@ -103,8 +89,12 @@ export const readRequestName = Effect.fn("RequestName.read")(function* (
   projectId: string,
   requestId: string,
 ) {
-  const [own] = yield* readOwnWords(sql, [projectId], [requestId]);
-  if (own) return requestName(own.text);
+  const [own] = yield* sql<{ text: string }>`SELECT q.why_it_matters AS text
+    FROM factory_ideation_sessions s JOIN factory_ideation_questions q
+      ON q.session_id=s.session_id AND q.question_id IN ('visible-web-'||s.intent_revision,
+        'visible-ios-'||s.intent_revision,'visible-android-'||s.intent_revision)
+    WHERE s.project_id=${projectId} AND s.request_id=${requestId} LIMIT 1`;
+  if (own?.text) return requestName(own.text);
   const [ticket] = yield* sql<{ text: string }>`SELECT c.title AS text
     FROM factory_feature_children f JOIN factory_evidence_criteria c ON c.request_id=f.request_id
     WHERE f.project_id=${projectId} AND f.request_id=${requestId}
@@ -113,27 +103,35 @@ export const readRequestName = Effect.fn("RequestName.read")(function* (
   return requestName((yield* readStoredText(sql, projectId, requestId)) ?? "");
 });
 
-/** Adds the name each item's chat has, with one read for the whole list. Boards ask for it often. */
-export const nameWorkItems = Effect.fn("RequestName.nameWorkItems")(function* (
+const encodeKeys = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+type NamedItem = Pick<FactoryWorkItem, "idempotencyKey" | "source" | "redactedSummary">;
+
+/**
+ * Adds the person's own words to each item, with one read for the whole list: boards ask often.
+ * They come from the revision that was queued, never from a newer draft nobody has approved.
+ */
+export const nameWorkItems = Effect.fn("RequestName.nameWorkItems")(function* <T extends NamedItem>(
   sql: SqlClient.SqlClient,
-  items: ReadonlyArray<FactoryWorkItem>,
+  items: ReadonlyArray<T>,
 ) {
-  const key = (projectId: string, requestId: string) => JSON.stringify([projectId, requestId]);
-  const requestIds = items.flatMap((item) => (item.requestId ? [item.requestId] : []));
-  const own = yield* readOwnWords(
-    sql,
-    [...new Set(items.map((item) => item.projectId))],
-    requestIds,
-  ).pipe(
+  const queued = yield* sql<{ key: string; text: string }>`
+    SELECT o.idempotency_key AS key,q.why_it_matters AS text
+    FROM factory_intake_outbox o CROSS JOIN factory_ideation_questions q
+      ON q.session_id=o.payload_json->>'$.specId' AND q.question_id IN (
+        'visible-web-'||(o.payload_json->>'$.intentRevision'),
+        'visible-ios-'||(o.payload_json->>'$.intentRevision'),
+        'visible-android-'||(o.payload_json->>'$.intentRevision'))
+    WHERE o.idempotency_key IN
+      (SELECT value FROM json_each(${encodeKeys(items.map((item) => item.idempotencyKey))}))
+      AND q.why_it_matters<>''`.pipe(
     Effect.catch((cause) =>
       Effect.as(Effect.logWarning("Could not read the names of requests", { cause }), []),
     ),
   );
-  const words = new Map(own.map((row) => [key(row.projectId, row.requestId), row.text]));
-  return items.map((item): FactoryWorkItem => {
-    const text = item.requestId && words.get(key(item.projectId, item.requestId));
+  const words = new Map(queued.map(({ key, text }) => [key, text]));
+  return items.map((item): T & { readonly name?: string } => {
     const name =
-      (text ? requestName(text) : null) ??
+      requestName(words.get(item.idempotencyKey) ?? "") ??
       requestName(storedText(item.source, item.redactedSummary));
     return name === null ? item : { ...item, name };
   });
