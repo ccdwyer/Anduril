@@ -245,6 +245,8 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     ...ProjectCreatePayload.fields,
+    // Setup of a team project: refuses the home folder and every folder around it.
+    teamProject: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("project.update"),
@@ -274,6 +276,7 @@ export class ProjectMutationError extends Schema.TaggedError<ProjectMutationErro
   {
     commandId: CommandId,
     message: Schema.String,
+    reason: Schema.optional(Schema.Literal("personal_folder")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

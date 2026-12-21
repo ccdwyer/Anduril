@@ -1020,19 +1020,23 @@ it("lets an administrator connect an AI account from the Board and refreshes the
       </>,
       { router: "/#factory-default-model" },
     );
-    const agent = screen.getByRole("link", { name: "Set up an agent" });
-    await expect.element(agent).toBeVisible();
+    const connect = screen.getByRole("button", { name: "Connect an AI account" });
+    const step = () => {
+      const model = screen.container.querySelector("#factory-default-model")!;
+      return connect.elements().filter((button) => model.contains(button));
+    };
+    await expect.poll(() => step().length).toBe(1);
+    await expect.element(step()[0]!).toBeVisible();
     const control = screen.container.querySelector("#factory-new-request")!;
     expect(control.textContent).toContain("No AI account is ready");
     expect(control.textContent).not.toContain("Ask the server administrator");
     expect(control.querySelector("a")).toBeNull();
-    const connect = screen.getByRole("button", { name: "Connect an AI account" }).elements();
-    await userEvent.click(connect.find((button) => control.contains(button))!);
+    await userEvent.click(connect.elements().find((button) => control.contains(button))!);
     state.modelChoices = [
       { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
     ];
     await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
-    await expect.element(agent).not.toBeInTheDocument();
+    await expect.poll(() => step().length).toBe(0);
   } finally {
     state.noChatModel = false;
   }
@@ -2975,6 +2979,34 @@ it.each(["header", "inline"])(
     expect(row.textContent).not.toContain("A browser is needed");
   },
 );
+it("connects an AI account from its step, for whoever may set up the computer", async () => {
+  setup();
+  state.provider = "unsupported";
+  await using screen = await render(
+    <>
+      {setupBoard()}
+      <ComputerSetupHost />
+    </>,
+    { router: "/#factory-default-model" },
+  );
+  const step = screen.getByText("Your AI provider account");
+  await expect.element(step).toBeVisible();
+  const row = () => step.element().nextElementSibling!;
+  expect(row().textContent).toContain("Ask the server administrator to connect a provider");
+  expect(row().querySelector("button")).toBeNull();
+  state.maintain = true;
+  await act(state.change);
+  expect(row().textContent).not.toContain("Connect a provider");
+  await userEvent.click(screen.getByRole("button", { name: "Connect an AI account" }));
+  state.provider = "configured";
+  await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+  await expect.poll(() => row().textContent).toContain("Configured");
+  // Another account cannot settle a server list that already names several.
+  state.provider = "ambiguous";
+  await act(state.change);
+  expect(row().textContent).toContain("Several providers match");
+});
+
 it("waits for a cold browser launch without suggesting installation", async () => {
   setup();
   state.webBuild = "configured";
@@ -3550,13 +3582,16 @@ it("guides a local owner from connecting an agent to consenting to builds on the
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
   };
-  await using screen = await render(setupBoard());
-  const connect = screen.getByRole("link", { name: "Set up an agent" });
-  await expect.element(connect).toBeVisible();
-  expect(connect.element().getAttribute("href")).toBe("/welcome#agents:env");
+  await using screen = await render(
+    <>
+      {setupBoard()}
+      <ComputerSetupHost />
+    </>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Connect an AI account" }));
   expect(screen.getByRole("switch").query()).toBeNull();
   state.provider = "configured";
-  await act(state.change);
+  await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
   await expect.element(screen.getByRole("switch")).toBeVisible();
   await expect
     .element(screen.getByText("Switching on also allows builds on this server."))
@@ -3567,6 +3602,17 @@ it("guides a local owner from connecting an agent to consenting to builds on the
   await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
   await expect.element(screen.getByRole("switch")).toBeVisible();
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("keeps the link to the agents for an owner who may not set up the computer", async () => {
+  readyProject();
+  state.provider = "unsupported";
+  state.modelChoices = [];
+  await using screen = await render(setupBoard());
+  const connect = screen.getByRole("link", { name: "Set up an agent" });
+  await expect.element(connect).toBeVisible();
+  expect(connect.element().getAttribute("href")).toBe("/welcome#agents:env");
+  expect(screen.getByRole("button", { name: "Connect an AI account" }).query()).toBeNull();
 });
 
 it("orders setup so Next never offers a step before the step it depends on", async () => {
@@ -3640,6 +3686,28 @@ it("opens unfinished setup for the owner who has the next step and keeps finishe
   readyProject();
   await using finished = await render(setupBoard());
   expect(finished.container.querySelector("details")?.open).toBe(false);
+});
+
+it("closes the checklist after the last guided step unless the owner asked to see every setting", async () => {
+  readyProject();
+  state.maintain = true;
+  state.execution = false;
+  await using screen = await render(setupBoard());
+  const details = () => screen.getByText("Project setup").element().closest("details");
+  await vi.waitFor(() => expect(details()?.open).toBe(true));
+  await expect.element(screen.getByRole("button", { name: "Show all" })).toBeVisible();
+  state.execution = true;
+  await act(state.change);
+  expect(details()?.open).toBe(false);
+  expect(details()?.textContent).toContain("Ready to build");
+
+  state.execution = false;
+  await act(state.change);
+  expect(details()?.open).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+  state.execution = true;
+  await act(state.change);
+  expect(details()?.open).toBe(true);
 });
 
 it("leads a PM with starting a request once setup is finished, and says who finishes it before", async () => {

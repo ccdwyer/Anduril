@@ -15,6 +15,7 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -777,6 +778,50 @@ it.layer(layerTest)("ProjectService", (it) => {
         defaultModelSelection: modelSelection,
       });
     }),
+  );
+
+  it.effect("a team project cannot take the home folder, a folder around it or a link to one", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-home-" }),
+      );
+      const home = `${root}/people/ada`;
+      yield* fileSystem.makeDirectory(`${home}/shop`, { recursive: true });
+      yield* fileSystem.symlink(home, `${home}/shop/home`);
+      yield* fileSystem.symlink(`${root}/people`, `${root}/everyone`);
+      let count = 0;
+      const create = (workspaceRoot: string, teamProject: boolean) => {
+        const key = `home:${++count}`;
+        return service
+          .create({
+            commandId: CommandId.make(`command:${key}`),
+            projectId: ProjectId.make(`project:${key}`),
+            title: "Shop",
+            workspaceRoot,
+            ...(teamProject ? { teamProject } : {}),
+          })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      };
+      for (const folder of [
+        home,
+        `${home}/shop/home`,
+        `${root}/people`,
+        `${root}/everyone`,
+        root,
+        "/",
+      ]) {
+        const error = yield* create(folder, true).pipe(Effect.flip);
+        assert.equal(
+          error._tag === "ProjectInvalidError" && error.reason,
+          "personal_folder",
+          folder,
+        );
+      }
+      assert.equal((yield* create(`${home}/shop`, true)).workspaceRoot, `${home}/shop`);
+      assert.equal((yield* create(home, false)).workspaceRoot, home);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("rejects a workspace another active project holds", () =>

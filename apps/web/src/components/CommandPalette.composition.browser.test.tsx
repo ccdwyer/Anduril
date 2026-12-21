@@ -3,8 +3,15 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
-import { ThreadId, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ThreadId,
+  EnvironmentId,
+  ProjectId,
+  ProjectMutationError,
+} from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -39,7 +46,10 @@ const scopes = vi.hoisted(() => ({
       (command?: {
         readonly environmentId: EnvironmentId;
         readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
-      }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
+      }) => Promise<
+        | { _tag: "Success"; value: Partial<EnvironmentProject> }
+        | AsyncResult.Failure<unknown, ProjectMutationError>
+      >
     >(),
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
@@ -306,7 +316,11 @@ it("opens the picked folder on its own Board without starting a chat or adding i
   const created = scopes.addProject.mock.calls[0]?.[0];
   expect(created).toMatchObject({
     environmentId,
-    input: { workspaceRoot: "/workspace/team", createWorkspaceRootIfMissing: false },
+    input: {
+      workspaceRoot: "/workspace/team",
+      createWorkspaceRootIfMissing: false,
+      teamProject: true,
+    },
   });
   expect(screen.router?.state.location.search).toMatchObject({
     env: environmentId,
@@ -314,6 +328,39 @@ it("opens the picked folder on its own Board without starting a chat or adding i
     section: "board",
   });
   expect(scopes.openDraft).not.toHaveBeenCalled();
+});
+
+it("asks for the website's own folder when the server refuses the home folder", async () => {
+  setup();
+  using toast = vi.spyOn(toastManager, "add");
+  scopes.addProject.mockResolvedValue(
+    AsyncResult.failure(
+      Cause.fail(
+        new ProjectMutationError({
+          commandId: CommandId.make("command:home"),
+          message: "refused",
+          reason: "personal_folder",
+        }),
+      ),
+    ),
+  );
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace",
+  });
+  await using screen = await render(
+    <CommandPalette>
+      <TeamProjectSetup environmentId={environmentId} />
+    </CommandPalette>,
+    { router: "/welcome" },
+  );
+  await screen.getByRole("button", { name: "Choose folder" }).click();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Choose your project’s folder first" }),
+    ),
+  );
+  expect(screen.router?.state.location.pathname).toBe("/welcome");
 });
 
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
