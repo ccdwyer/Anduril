@@ -211,7 +211,7 @@ export const liveFeatureProgress = Effect.fn("FeatureRecovery.liveFeatureProgres
       JOIN factory_dispatch_outbox d ON d.correlation_id=c.correlation_id
         AND d.project_id=c.project_id AND d.request_id=c.request_id
       WHERE t.start_attempted=1 AND d.input_digest IS NOT NULL
-        AND ((c.status='running' AND d.status IN ('dispatched','interrupted','completed'))
+        AND ((c.status='running' AND d.status IN ('dispatched','interrupted','timed_out','completed'))
           OR (c.status='completed' AND d.status='completed'))
         AND d.turn_id IS NOT NULL AND (t.run_id IS NULL OR t.run_id=s.run_id)
         AND (d.status='dispatched' OR NOT EXISTS (SELECT 1 FROM factory_dispatch_outbox newer
@@ -223,14 +223,14 @@ export const liveFeatureProgress = Effect.fn("FeatureRecovery.liveFeatureProgres
         AND r.payload_json->>'userMessageId'='message:restart-continuation:' || chain.run
     )
     SELECT t.ticket_id AS ticket,t.revision,t.request_id AS request,CASE WHEN a.active=1 THEN a.attempt_id END AS attempt,NULL AS dependency,
-      chain.dispatch='interrupted' AS stopped,r.status='completed' AS checking
+      chain.dispatch IN ('interrupted','timed_out') AS stopped,r.status='completed' AS checking
     FROM chain JOIN children t ON t.child_key=chain.child
     JOIN orchestration_v2_projection_runs r ON r.run_id=chain.run AND r.thread_id=chain.thread
     JOIN factory_attempts a ON a.request_id=t.request_id AND a.run_id=r.run_id
     WHERE chain.continued=1 AND (
       (chain.dispatch='dispatched' AND r.status='running' AND a.active=1) OR
       (chain.dispatch IN ('dispatched','completed') AND r.status='completed' AND a.active=0) OR
-      (chain.dispatch='interrupted' AND r.status='interrupted' AND a.active=0))
+      (chain.dispatch IN ('interrupted','timed_out') AND r.status='interrupted' AND a.active=0))
     UNION ALL
     SELECT t.ticket_id,t.revision,t.request_id,NULL,dep.value,0,0 FROM children t,json_each(t.depends_on_json) dep
     WHERE t.status='planned' AND t.start_attempted=0 AND t.last_error IS NULL

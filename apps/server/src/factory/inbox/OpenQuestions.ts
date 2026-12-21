@@ -4,8 +4,10 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  continuedSince,
   DEFAULT_TURN_TIMEOUT_MS,
   decodeTurnSpans,
+  stepLimitColumn,
   turnClock,
   turnSpanColumns,
 } from "../execution/TurnTimeLimit.ts";
@@ -22,7 +24,7 @@ export interface OpenQuestion {
 
 /**
  * Questions of running metered turns, oldest first. A turn that started before `serverStartedAtMs`
- * was continued by a restart, so only an unanswered question still ends it.
+ * keeps its step's limit once this server continued it. Until then only an unanswered question ends it.
  */
 export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* (
   sql: SqlClient.SqlClient,
@@ -31,23 +33,19 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
   const installed = yield* sql`SELECT 1 FROM sqlite_schema WHERE type IN ('table','index')
     AND name IN ('factory_dispatch_outbox','factory_dispatch_pending_by_project','factory_interpreter_runs',
       'factory_execution_correlations','orchestration_v2_projection_runtime_requests',
-      'orchestration_v2_projection_turn_items')`;
-  if (installed.length < 6) return [];
+      'orchestration_v2_projection_turn_items','orchestration_v2_projection_runs','orchestration_events')`;
+  if (installed.length < 8) return [];
   // A finished turn stays 'dispatched', so the status index would walk every turn ever run.
   const rows = yield* sql<
     Omit<OpenQuestion, "answerByMs"> & {
       readonly turnStartedAtMs: number;
-      readonly limitMs: number;
-      readonly questionSpans: string;
-      readonly workSpans: string;
-    }
+      readonly limitMs: number | null;
+    } & Parameters<typeof decodeTurnSpans>[0]
   >`
     SELECT d.project_id AS projectId,d.request_id AS requestId,q.thread_id AS threadId,
       CAST(ROUND(unixepoch(q.created_at,'subsec')*1000) AS INTEGER) AS askedAtMs,
       d.created_at_ms AS turnStartedAtMs,
-      COALESCE((SELECT n.value->>'$.budget.maxDurationMs'
-        FROM json_each(r.definition_snapshot_json,'$.nodes') n
-        WHERE n.value->>'$.nodeId'=d.node_id LIMIT 1),${DEFAULT_TURN_TIMEOUT_MS}) AS limitMs,
+      ${stepLimitColumn(sql)},
       ${turnSpanColumns(sql)}
     FROM factory_dispatch_outbox d INDEXED BY factory_dispatch_pending_by_project
     JOIN orchestration_v2_projection_runtime_requests q ON q.thread_id=d.thread_id
@@ -60,11 +58,14 @@ export const readOpenQuestions = Effect.fn("Inbox.readOpenQuestions")(function* 
     ORDER BY askedAtMs,q.runtime_request_id`;
   const nowMs = yield* Clock.currentTimeMillis;
   return rows.map(({ projectId, requestId, threadId, askedAtMs, ...turn }): OpenQuestion => {
+    const spans = decodeTurnSpans(turn);
+    const timed =
+      turn.turnStartedAtMs >= serverStartedAtMs || continuedSince(spans, serverStartedAtMs);
     const { deadlineMs } = turnClock(
       {
         startMs: turn.turnStartedAtMs,
-        limitMs: turn.turnStartedAtMs >= serverStartedAtMs ? turn.limitMs : Infinity,
-        spans: decodeTurnSpans(turn),
+        limitMs: timed ? (turn.limitMs ?? DEFAULT_TURN_TIMEOUT_MS) : Infinity,
+        spans,
       },
       nowMs,
     );

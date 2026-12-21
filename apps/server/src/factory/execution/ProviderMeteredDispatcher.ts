@@ -107,11 +107,13 @@ import {
 } from "./RepairRounds.ts";
 import {
   ANSWER_LIMIT_MS,
+  continuedSince,
   DEFAULT_TURN_TIMEOUT_MS,
   NO_SPANS,
+  pausedMs,
+  readStepLimit,
   readTurnSpans,
   turnClock,
-  waitedMs,
 } from "./TurnTimeLimit.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
@@ -655,6 +657,8 @@ export interface AgentTransport {
       readonly turnId: string;
     },
     key: string,
+    /** The step's working time is used up, rather than an answer overdue. */
+    timeLimit: boolean,
   ) => Effect.Effect<void>;
   readonly dispatchTurn: (
     request: AgentTurnDispatchRequest,
@@ -976,6 +980,20 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           ),
         );
 
+  // While the limit is unreadable only an unanswered question ends the turn. The next pass retries.
+  const stepLimit = (dispatchId: string) =>
+    Option.isNone(ambientSql)
+      ? Effect.succeed(Infinity)
+      : readStepLimit(ambientSql.value, dispatchId).pipe(
+          Effect.map((limitMs) => limitMs ?? defaultTimeoutMs),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("factory.execution.step-limit-unreadable", {
+              dispatchId,
+              cause,
+            }).pipe(Effect.as(Infinity)),
+          ),
+        );
+
   /** Ends when a question went unanswered too long or, with true, when the working time is used up. */
   const turnExpired = Effect.fn("ProviderMeteredDispatcher.turnExpired")(function* (
     { dispatchId, createdAtMs: startMs }: DispatchOutboxRecord,
@@ -1070,7 +1088,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               0,
               endedAtMs -
                 record.createdAtMs -
-                waitedMs(yield* readSpans(record.dispatchId), record.createdAtMs, endedAtMs),
+                pausedMs(yield* readSpans(record.dispatchId), record.createdAtMs, endedAtMs),
             ),
         pricingSource: pricing.pricingSource,
         errorMessage: settlement.errorMessage ?? null,
@@ -1136,8 +1154,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   });
 
   const activeDispatches = new Set<string>();
-  // After a restart no timer watches the turn, but an unanswered question must still end it.
-  const stopUnanswered = Effect.fn("ProviderMeteredDispatcher.stopUnanswered")(function* (
+  const startedAtMs = yield* currentTimeMs();
+  // Recovery can continue a turn before this layer is built, but not before the process starts.
+  const serverStartedAtMs = Math.min(startedAtMs, Math.floor(performance.timeOrigin));
+  // After a restart no timer watches the turn. Its step's limit and an unanswered question still end it.
+  const stopOverdue = Effect.fn("ProviderMeteredDispatcher.stopOverdue")(function* (
     record: DispatchOutboxRecord,
   ) {
     const { projectId, threadId, turnId, dispatchId, createdAtMs: startMs } = record;
@@ -1145,16 +1166,21 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
     if (activeDispatches.has(dispatchId)) return;
     const spans = yield* readSpans(dispatchId);
     const nowMs = yield* currentTimeMs();
-    const { deadlineMs } = turnClock({ startMs, limitMs: Infinity, spans }, nowMs);
+    const limitMs = continuedSince(spans, serverStartedAtMs)
+      ? yield* stepLimit(dispatchId)
+      : Infinity;
+    const { deadlineMs, remainingMs } = turnClock({ startMs, limitMs, spans }, nowMs);
     if (deadlineMs > nowMs) return;
+    const timeLimit = remainingMs <= 0;
     // Passes and servers share one key. It changes every five minutes, because a refused key stays refused.
     const round = Math.floor((nowMs - deadlineMs) / 300_000);
     yield* transport.stopAcceptedTurn(
       { dispatchId, projectId, threadId, turnId },
-      `${deadlineMs}:${round}`,
+      // A question asked after the limit moves the deadline with the clock.
+      `${timeLimit ? `limit-${spans.downtime.length}` : deadlineMs}:${round}`,
+      timeLimit,
     );
   });
-  const startedAtMs = yield* currentTimeMs();
   const recover = Effect.fn("ProviderMeteredDispatcher.recover")(function* (
     original: DispatchOutboxRecord,
     tariffs: ReadonlyArray<ProviderModelTariff>,
@@ -1208,7 +1234,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         ),
       );
     if (observed === null) {
-      yield* stopUnanswered(record);
+      yield* stopOverdue(record);
       return record;
     }
     if (observed.threadId !== record.threadId || observed.turnId !== record.turnId) {

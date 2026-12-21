@@ -754,13 +754,31 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
         stopAcceptedTurn: Effect.fn("ExecutionRuntime.stopAcceptedTurn")(function* (
           { dispatchId, projectId, threadId, turnId },
           key,
+          timeLimit,
         ) {
+          const target = {
+            projectId: ProjectId.make(projectId),
+            threadId: ThreadId.make(threadId),
+          };
+          const runId = RunId.make(turnId);
+          const records = yield* turnRecords(target, ["runs"], {
+            runIds: [runId],
+            includeRestartContinuations: true,
+          }).pipe(Effect.option);
+          // The next pass tries again, so the saved reason is never a guess.
+          if (Option.isNone(records)) return;
+          const earlier = yield* stopRequest(target, records.value.runs.at(-1)?.id ?? runId);
+          // The later request replaces the earlier one, so keep a person's stop a stop.
+          const limited =
+            timeLimit &&
+            (earlier?.type !== "run_interrupt_request" || earlier.message === TURN_TIME_LIMIT);
           yield* interruptTurn(
             {
-              projectId: ProjectId.make(projectId),
-              threadId: ThreadId.make(threadId),
-              runId: RunId.make(turnId),
-              reason: `Factory dispatch ${dispatchId} interrupted before completion.`,
+              ...target,
+              runId,
+              reason: limited
+                ? TURN_TIME_LIMIT
+                : `Factory dispatch ${dispatchId} interrupted before completion.`,
             },
             `${dispatchId}:${key}`,
           );

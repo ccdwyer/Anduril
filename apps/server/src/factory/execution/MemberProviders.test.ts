@@ -64,6 +64,7 @@ import {
   layer as dispatcherLayer,
   type AgentTurnDispatchRequest,
 } from "./ProviderMeteredDispatcher.ts";
+import { TURN_TIME_LIMIT } from "./TurnTimeLimit.ts";
 
 const projectId = ProjectId.make("project");
 const requestId = FactoryRequestId.make("request");
@@ -1773,6 +1774,8 @@ it.effect.each<{
       updated_at TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT,
       provider_turn_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
       const dispatcher = yield* ProviderMeteredDispatcher;
       const store = yield* Ledger.ExecutionLedgerStore;
       const step = dispatcher.dispatchStep({ ...req, projectId, requestId, timeoutMs: 300_000 });
@@ -1817,12 +1820,23 @@ it.effect.each<{
         threadId: open!.threadId!,
         turnId: "accepted",
       };
-      yield* port.stopAcceptedTurn!(accepted, "key");
-      yield* port.stopAcceptedTurn!(accepted, "key");
+      const saved = () => (request as { readonly message: string } | undefined)?.message;
+      request = undefined;
+      for (let pass = 0; pass < 2; pass++) {
+        yield* port.stopAcceptedTurn!(accepted, "key", true);
+        assert.strictEqual(saved(), TURN_TIME_LIMIT);
+      }
       assert.deepStrictEqual(
         interrupts.slice(1).map(({ commandId }) => commandId),
         Array.from({ length: 2 }, () => `factory-int:${open!.dispatchId}:key`),
       );
+      // Neither an overdue answer nor a person's earlier stop is reported as the time limit.
+      request = undefined;
+      yield* port.stopAcceptedTurn!(accepted, "answer", false);
+      assert.notStrictEqual(saved(), TURN_TIME_LIMIT);
+      request = { type: "run_interrupt_request", runId: "accepted", message: "Stopped by user." };
+      yield* port.stopAcceptedTurn!(accepted, "late", true);
+      assert.notStrictEqual(saved(), TURN_TIME_LIMIT);
     }).pipe(
       Effect.provide(dispatcherLayer.pipe(Layer.provideMerge(transport), Layer.provideMerge(db))),
       config(),
