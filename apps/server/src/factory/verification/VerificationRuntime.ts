@@ -429,6 +429,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                 servingLedger.value,
                 FactoryRequestId.make(candidate.requestId),
                 candidate.runId,
+                "web",
               ).pipe(
                 Effect.map((current) => {
                   const candidateStep = candidate.stepId?.startsWith("preview:") ?? false;

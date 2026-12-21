@@ -525,7 +525,7 @@ const make = Effect.gen(function* () {
           Effect.fnUntraced(function* ({ retryingVerification: _, reviewCandidateId, ...listed }) {
             // The review's verifier-settings check, without its proof reads: boards poll.
             const reverify =
-              listed.verification === "verified" &&
+              (listed.verification === "verified" || listed.personLook) &&
               reviewCandidateId &&
               listed.requestId &&
               !finished(listed)

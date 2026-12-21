@@ -3,6 +3,7 @@ import {
   needsDecisionNote,
   checkApprovalWaitsText,
   earlierChecksPassedText,
+  personLookText,
   requestProgressText,
   reviewDecisionText,
 } from "@t3tools/shared/factoryInbox";
@@ -15,6 +16,7 @@ import {
   chatReleaseDecisionId,
   decisionGateRole,
   FactoryExecutionError,
+  isPersonLook,
   isReleaseGateRole,
   TrimmedNonEmptyString,
   type DecisionRecordView,
@@ -430,15 +432,25 @@ export function CandidateReview({
       </>
     );
   const judgment = candidates.data?.projectJudgment;
+  const look = !!judgment && isPersonLook(judgment);
   const projectPassed =
     job?.status === "project_checks_passed" &&
-    !!judgment?.commands.length &&
-    judgment.commands.every((c) => c.status === "passed");
+    !!judgment &&
+    (look ||
+      (judgment.commands.length > 0 && judgment.commands.every((c) => c.status === "passed")));
+  // A website a person judges has the same page proof as a verified build.
+  const proven = job?.status === "verified" || (look && projectPassed);
+  const lookStatus =
+    look &&
+    personLookText(judgment.confirmed ? { judgedBy: judgment.confirmed.actor } : {}, gt, (id) => {
+      const member = roster.data?.members?.find(
+        (m) => m.projectId === projectId && m.actorId === id,
+      );
+      return member && memberDisplayName(member);
+    });
   // Approved builds keep their approval when verifier settings change later; only lost proof blocks them.
   const reverify =
-    job?.status === "verified" && (!approval || job.reverify === "proof_lost")
-      ? job.reverify
-      : undefined;
+    job && proven && (!approval || job.reverify === "proof_lost") ? job.reverify : undefined;
   const proofIssue = reverify
     ? {
         status: "blocked" as const,
@@ -448,17 +460,15 @@ export function CandidateReview({
           verifier_off: gt`Verification this build needs is turned off for this project. Ask a project owner to turn it on in Project setup, then verify the build again.`,
         }[reverify],
       }
-    : judgment
+    : judgment && !look
       ? null
       : proofBlock(candidate, run.intentRevision);
   // Proof read before the job finished may still describe the previous run.
-  const proofStale =
-    !reverify && job?.status === "verified" && proofIssue?.status === "blocked" && proofRefreshing;
+  const proofStale = !reverify && proven && proofIssue?.status === "blocked" && proofRefreshing;
   const issue = proofStale ? null : proofIssue;
   const verification = proofStale
     ? { status: "running", detail: null }
-    : (issue?.status && job?.status === "verified") ||
-        (issue?.status === "blocked" && job?.status === "failed")
+    : (issue?.status && proven) || (issue?.status === "blocked" && job?.status === "failed")
       ? issue
       : job;
   const keyFor = (saved: FactoryExecutionCorrelationView) =>
@@ -737,7 +747,7 @@ export function CandidateReview({
     !stale &&
     !stopped &&
     (job?.status === "blocked" ||
-      (job?.status === "verified" &&
+      (proven &&
         (!!issue?.proofUnavailable ||
           reverify === "proof_lost" ||
           reverify === "settings_changed")));
@@ -784,7 +794,7 @@ export function CandidateReview({
       });
   };
   const publish = async () => {
-    if (!ready || busy || !publishAllowed || judgment) return;
+    if (!ready || busy || !publishAllowed || (judgment && !look)) return;
     setActivity("busy");
     setConfirmation(null);
     const submit = async () => {
@@ -1001,40 +1011,49 @@ export function CandidateReview({
       data-testid="candidate-review"
     >
       <div className="flex flex-wrap items-center gap-2">
-        {!judgment && <strong>{gt`Verification`}</strong>}
+        {(!judgment || look) && <strong>{gt`Verification`}</strong>}
         <span role="status">
           {stale
             ? gt`Build superseded`
-            : judgment && verification?.status === "blocked"
+            : judgment && !look && verification?.status === "blocked"
               ? gt`Project checks did not pass`
-              : waitsForCheck && (projectPassed || verification?.status === "verified")
-                ? earlierChecksPassedText(gt)
-                : projectPassed
-                  ? gt`Project checks passed`
-                  : verification?.status === "failed"
-                    ? gt`Failed`
-                    : verification?.status === "blocked"
-                      ? gt`Blocked`
-                      : notice &&
-                          (verification?.status === "pending" || verification?.status === "running")
-                        ? notice
-                        : verification?.status === "pending"
-                          ? progress === "resuming"
-                            ? requestProgressText("resuming", gt)
-                            : gt`Queued for verification`
-                          : verification?.status === "running"
-                            ? gt`Verifying`
-                            : verification?.status === "verified"
-                              ? gt`Verified`
-                              : gt`Unknown`}{" "}
-          {!judgment && verification?.detail && blockedDetail(verification.detail)}
+              : lookStatus && verification?.status === "project_checks_passed"
+                ? lookStatus
+                : waitsForCheck && (projectPassed || verification?.status === "verified")
+                  ? earlierChecksPassedText(gt)
+                  : projectPassed && !look
+                    ? gt`Project checks passed`
+                    : verification?.status === "failed"
+                      ? gt`Failed`
+                      : verification?.status === "blocked"
+                        ? gt`Blocked`
+                        : notice &&
+                            (verification?.status === "pending" ||
+                              verification?.status === "running")
+                          ? notice
+                          : verification?.status === "pending"
+                            ? progress === "resuming"
+                              ? requestProgressText("resuming", gt)
+                              : gt`Queued for verification`
+                            : verification?.status === "running"
+                              ? gt`Verifying`
+                              : verification?.status === "verified"
+                                ? gt`Verified`
+                                : gt`Unknown`}{" "}
+          {(!judgment || (look && verification?.status === "blocked")) &&
+            verification?.detail &&
+            blockedDetail(verification.detail)}
         </span>
         {refreshButton}
       </div>
       {!stale && verification?.status === "verified" && location && (
         <p className="wrap-anywhere">{location}</p>
       )}
-      {!merged && !stale && verification?.status === "verified" && tryBuild}
+      {!merged &&
+        !stale &&
+        (verification?.status === "verified" ||
+          (look && verification?.status === "project_checks_passed")) &&
+        tryBuild}
       {!!candidates.data?.projectChecks?.length && (
         <ProjectCheckResults
           key={candidate.candidateId}
@@ -1156,7 +1175,9 @@ export function CandidateReview({
                 ? gt`Review what happened below. Ask for a fix or stop this request in Decisions.`
                 : gt`Review the failed checks below before deciding what to do.`
               : judgment && verification?.status !== "blocked"
-                ? gt`Review the project commands and their results before delivery.`
+                ? look
+                  ? gt`Somebody who can approve has to open this build and tick what they see.`
+                  : gt`Review the project commands and their results before delivery.`
                 : verification?.status === "verified" && issue
                   ? issue.detail
                   : verification?.status === "blocked"
@@ -1289,7 +1310,7 @@ export function CandidateReview({
       ) : null}
       {ready ? (
         <div className="flex flex-wrap items-center gap-2">
-          {publishAllowed && !judgment ? (
+          {publishAllowed && (!judgment || look) ? (
             <Button
               size="compact"
               variant="outline"
@@ -1310,7 +1331,8 @@ export function CandidateReview({
             />
           ) : localReady && run.baseBranch ? (
             <>
-              {judgment?.confirmed && (
+              {lookStatus && <p>{lookStatus}</p>}
+              {judgment?.confirmed && !look && (
                 <p>
                   {gt`Project checks passed`} · {judgment.commands.map((c) => c.command).join(", ")}
                   . {gt`A person judged each criterion.`}

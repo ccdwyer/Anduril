@@ -15,6 +15,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  lookSentence,
   SteeringAuthorId,
   SteeringDecisionId,
   ThreadId,
@@ -80,7 +81,12 @@ interface MockEnvState {
   /** The approval is the chat request's release gate, as a background review needs. */
   chatGate?: boolean;
   /** Overrides the card the decision id reads back as; a gate id otherwise reads as its gate. */
-  decisionCard?: { stepId?: string; requiredRole?: "gate_approver" | "pm" | null; owner?: string };
+  decisionCard?: {
+    stepId?: string;
+    requiredRole?: "gate_approver" | "pm" | null;
+    owner?: string;
+    decidedBy?: string;
+  };
   /** Gate cards the request lists, by id, with the role each needs and when it opened. */
   runGates?: Record<
     string,
@@ -242,6 +248,7 @@ const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
       action: decided === "open" ? null : decided,
       openedAtMs: seeded?.openedAtMs ?? 1_000,
       decidedAt: decided === "open" ? null : 2_000,
+      ...(card?.decidedBy ? { decidedBy: SteeringAuthorId.make(card.decidedBy) } : {}),
       approvalValid: decided === "approve" && !seeded?.invalid,
     };
   }
@@ -4548,6 +4555,98 @@ describe("GitHubPrDeliveryService", () => {
       }).pipe(Effect.provide(makeTestLayer(state)));
     },
   );
+
+  it.effect.each([
+    "ticked",
+    "nobody looked",
+    "ticked in another approval",
+    "ticked by somebody else",
+    "ticked, but the page proof is gone",
+  ] as const)("delivers a website a person judges only with their tick (%s)", (tick) => {
+    const state: MockEnvState = {
+      decisionApproved: true,
+      decisionCard: { decidedBy: "pm-1" },
+      verdictAccepted: tick !== "ticked, but the page proof is gone",
+      executedCount: 1,
+      artifactValid: true,
+      remotePrs: [],
+      createCalls: 0,
+      mergeCalls: 0,
+      failReadbackAmbiguous: false,
+      keepJobStatus: true,
+    };
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+      yield* ledger.createCorrelation({
+        correlationId: "corr-pr-1",
+        projectId: "proj-1",
+        requestId: "req-pr-1",
+        intentRevision: 1,
+      });
+      const { candidateId } = yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
+        candidateId: "cand-pr-1",
+        correlationId: "corr-pr-1",
+        projectId: "proj-1",
+        requestId: "req-pr-1",
+        runId: "run-1",
+        stepId: "step-build",
+        attemptId: "att-1",
+        workerId: "w-1",
+        leaseId: "lease-1",
+        leaseFence: 1,
+        baseSha: "base-sha-0",
+        headSha: "head-sha-1",
+        branchName: "factory/corr-pr-1",
+        workspacePath: "/tmp/wt",
+        buildId: "build-1",
+        buildDigest: "d".repeat(64),
+        changedPaths: ["src/banner.ts"],
+      });
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+      yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,
+        title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+        VALUES('c-1','req-pr-1',1,'web','Banner',${lookSentence + "The banner is green"},
+        ${"0".repeat(64)},'["step:verify"]',1)`;
+      const decisionId = SteeringDecisionId.make("gate:run-1:approve:dec-1");
+      if (tick !== "nobody looked")
+        yield* sql`INSERT INTO factory_project_judgments VALUES
+          (${tick === "ticked in another approval" ? "another" : decisionId},${candidateId},
+          ${tick === "ticked by somebody else" ? "pm-2" : "pm-1"},1,'["c-1"]')`;
+      const request = {
+        correlationId: "corr-pr-1",
+        repo: "org/app",
+        baseBranch: "main",
+        title: "Update banner",
+        summary: "Done",
+        decisionId,
+        viewerActorId: SteeringAuthorId.make("pm-1"),
+        expectedHeadSha: "head-sha-1",
+        expectedBuildId: "build-1",
+        expectedIntentRevision: FactoryIntentRevision.make(1),
+      };
+      if (tick === "ticked") {
+        const { body } = yield* delivery.deliverMergedPr(request);
+        assert.include(body, "The computer did not check the change itself.");
+        assert.notInclude(body, "Verif");
+        assert.strictEqual(state.mergeCalls, 1);
+        return;
+      }
+      for (const attempt of [
+        Effect.asVoid(delivery.openPr(request)),
+        Effect.asVoid(delivery.deliverMergedPr(request)),
+      ])
+        assert.strictEqual((yield* Effect.flip(attempt)).reason, "eligibility_failed");
+      assert.deepStrictEqual(
+        [state.pushCalls ?? 0, state.createCalls, state.mergeCalls],
+        [0, 0, 0],
+      );
+    }).pipe(Effect.provide(makeTestLayer(state)));
+  });
 
   it.effect.each([
     "pending",

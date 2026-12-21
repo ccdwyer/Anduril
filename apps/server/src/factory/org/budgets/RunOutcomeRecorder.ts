@@ -88,6 +88,14 @@ export const recordTerminalRunOutcome = Effect.fn("RunOutcomeRecorder.record")(
         LIMIT 1
       `;
       if (outstanding !== undefined) return "deferred" as const;
+      // A person judges these builds, so a passing check says nothing about the change.
+      const [judged] = yield* sql`
+        SELECT 1 FROM factory_candidate_jobs j
+        JOIN factory_candidate_manifests m ON m.candidate_id = j.candidate_id
+        WHERE m.run_id = ${runId} AND j.status = 'project_checks_passed'
+        LIMIT 1
+      `;
+      if (judged !== undefined) return "skipped" as const;
     }
 
     let requestId = Option.getOrUndefined(decodeRequestId(run.execution_context_json))?.requestId;

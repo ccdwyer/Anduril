@@ -542,7 +542,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         };
       }
       const reverify =
-        verification.status === "verified" &&
+        (verification.status === "verified" || verification.look) &&
         options.candidateReverify &&
         (yield* options.candidateReverify(manifest, {
           actorId: principal.actorId,

@@ -33,6 +33,7 @@ import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";
 import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
+import { personLookCriteria } from "./PersonLook.ts";
 import { readBugfixProof } from "../verification/BugfixProof.ts";
 import { buildsDecision, buildsOffMessage, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
@@ -568,6 +569,8 @@ export class ExecutionLedgerStore extends Context.Service<
           readonly status: string;
           readonly detail: string | null;
           readonly bugfixProof?: FactoryBugfixProofView;
+          /** A website whose page check passed. A person still has to judge the change. */
+          readonly look?: true;
         }
       | undefined,
       ExecutionLedgerError
@@ -2703,6 +2706,16 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       SELECT intent_revision AS intentRevision,status,detail FROM factory_candidate_jobs WHERE candidate_id=${candidateId}
     `;
         if (!job) return undefined;
+        if (job.status === "project_checks_passed") {
+          const [manifest] = yield* sql<{ requestId: string }>`
+            SELECT request_id AS requestId FROM factory_candidate_manifests WHERE candidate_id=${candidateId}`;
+          const criteria = manifest
+            ? yield* personLookCriteria(sql, manifest.requestId, job.intentRevision).pipe(
+                Effect.orElseSucceed(() => []),
+              )
+            : [];
+          return criteria.length ? { ...job, look: true as const } : job;
+        }
         const bugfixProof = yield* readBugfixProof(candidateId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );

@@ -474,7 +474,10 @@ export const layerWith = (
                         ...(movedBase ? { movedBase } : {}),
                         projectChecks,
                         ...reviews,
-                        ...(projectJudgment ? { projectJudgment } : {}),
+                        // Before its page check has passed, a website has nothing for a person to judge.
+                        ...(projectJudgment && (projectJudgment.passed || !projectJudgment.look)
+                          ? { projectJudgment }
+                          : {}),
                       };
                     }),
                   ),

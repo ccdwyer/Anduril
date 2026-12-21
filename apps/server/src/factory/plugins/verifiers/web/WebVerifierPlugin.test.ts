@@ -18,6 +18,7 @@ import {
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
+  visibleCriterion,
   type CriterionSpec,
   type WebVerifierPresetConfig,
 } from "@t3tools/contracts";
@@ -196,6 +197,46 @@ it.effect(
     }).pipe(Effect.provide(testLayer));
   },
 );
+
+it("leaves the change to a person and still fails a page that is broken or empty", () => {
+  const criterion = makeWebCriterion(
+    "crit:look",
+    "Make the order button green",
+    visibleCriterion({ text: 'The "Order" button is green', look: true }).expectedObservations[0]!,
+  );
+  const opened = {
+    url: "http://127.0.0.1:4173/",
+    httpStatus: 200,
+    title: "Shop",
+    domHtml: "",
+    visibleText: "Order",
+    consoleErrors: [],
+    networkErrors: [],
+    layoutIssues: [],
+    screenshotPng: MINIMAL_PNG_BYTES,
+    elements: {},
+    assertionsExecuted: 1,
+  };
+  const check = (change: Partial<typeof opened>) =>
+    WebVerifierPlugin.evaluateWebCriterionObservation(criterion, {
+      ...opened,
+      ...change,
+    });
+  const passed = check({});
+  assert.strictEqual(passed.verdict, "pass");
+  assert.include(passed.observedSummary, "The computer did not check the change itself.");
+  for (const [change, reason] of [
+    [{ httpStatus: 500 }, "HTTP status 500"],
+    [{ consoleErrors: ["boom"] }, "console errors: boom"],
+    [{ networkErrors: ["404 /app.css"] }, "network errors: 404 /app.css"],
+    [{ visibleText: " " }, "the page is empty"],
+  ] as const) {
+    const failed = check(change as Partial<typeof opened>);
+    assert.strictEqual(failed.verdict, "fail");
+    assert.include(failed.observedSummary, reason);
+  }
+  assert.strictEqual(check({ screenshotPng: new Uint8Array() }).verdict, "blocked");
+});
 
 it.effect("returns blocked (never pass) when target git headRevision mismatches", () => {
   const fakeB2 = makeFakeB2Layer();

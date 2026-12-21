@@ -3,6 +3,7 @@ import {
   type FactoryLeaseFence,
   type LeaseId,
   LOCAL_COORDINATOR_WORKER_ID,
+  parsePersonLook,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -24,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../config.ts";
 import { projectPlan, commandName } from "../execution/ProjectJudgment.ts";
+import { LOOK_WAITS } from "../execution/PersonLook.ts";
 import { recoverChecks, nextCheck, runProjectCheck } from "./ProjectChecks.ts";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
@@ -517,6 +519,8 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
           if (missing) return yield* finish("blocked", missing.detail);
           if (bugfix.status !== "verified") return yield* finish(bugfix.status, bugfix.note);
           const notes = bugfix.note ? [...coverage.notes, bugfix.note] : coverage.notes;
+          if (criteria.some((criterion) => parsePersonLook(criterion.expectationText) !== null))
+            return yield* finish("project_checks_passed", [LOOK_WAITS, ...notes].join(" "));
           return yield* finish("verified", notes.join(" ") || null);
         }),
       );

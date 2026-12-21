@@ -15,6 +15,7 @@ import {
   FACTORY_NOTIFICATIONS_PLUGIN,
   FactoryAttemptId,
   LOCAL_COORDINATOR_WORKER_ID,
+  lookSentence,
   FactoryIntentRevision,
   FactoryStepId,
   NonNegativeInt,
@@ -338,6 +339,37 @@ it.effect.each([
       const job = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
       assert.strictEqual(job?.status, expected);
     }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("a website a person judges ends as a page check, never as verified", () =>
+  Effect.gen(function* () {
+    yield* setupVerifiableCandidate;
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    const expectation = TrimmedNonEmptyString.make(lookSentence + "The order button is green");
+    yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,platform,
+      title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+      VALUES('checkout','request',1,'web','Button',${expectation},${"a".repeat(64)},'["build"]',0)`;
+    const evaluation = passEvaluation("pass-1");
+    const status = yield* verifyWith(() =>
+      recordPass(sql, "pass-1", 1).pipe(
+        Effect.as(
+          evidenceFrom({
+            ...evaluation,
+            criteria: [{ ...evaluation.criteria[0]!, expectationText: expectation }],
+          }),
+        ),
+      ),
+    );
+    assert.strictEqual(status, "project_checks_passed");
+    assert.deepInclude(yield* ledger.getCandidateVerification(baseCandidate.candidateId), {
+      status: "project_checks_passed",
+      detail: "The page opens without errors. Nobody has checked the change yet.",
+      look: true,
+    });
+    // Lost proof can be made again without a new build. Intact proof cannot be thrown away.
+    assert.strictEqual((yield* Effect.flip(rerun("intact"))).reason, "not_blocked");
+  }).pipe(Effect.provide(inMemoryLedger)),
 );
 
 it.effect.each([

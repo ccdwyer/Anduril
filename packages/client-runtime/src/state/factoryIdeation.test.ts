@@ -6,6 +6,8 @@ import {
   type FactoryIdeationSessionView,
   type FactoryIdeationSubmitAnswersInput,
   type FactoryIntakeSubmitManualPushInput,
+  encodeVisibleAnswer,
+  parsePersonLook,
   ProjectId,
   SteeringAuthorId,
   visibleCriterion,
@@ -205,6 +207,27 @@ describe("answer, accept and queue", () => {
       ]);
     },
   );
+
+  it("freezes the sentence a person judges, quotes and all, and never as words to find", async () => {
+    const sentence = 'The "Order" button is green';
+    const send = async (text: string) => {
+      const { deps, calls } = fakeServer();
+      await answerAndAccept(deps, {
+        projectId,
+        requestId,
+        session: session(),
+        answer: { ...answer, answerText: encodeVisibleAnswer({ text, look: true }) },
+        mayQueue: true,
+      });
+      return calls.accepts;
+    };
+    const shown = `The page opens without errors. A person looks for: ${sentence}`;
+    expect(await send(sentence)).toMatchObject([
+      { shownCriterion: { steps: ["Open the start screen."], expectedObservations: [shown] } },
+    ]);
+    expect(parsePersonLook(shown)).toBe(sentence);
+    for (const text of ["", "two\nlines", "x".repeat(257)]) expect(await send(text)).toEqual([]);
+  });
 
   it("freezes but never queues for someone without submit access", async () => {
     const { deps, calls } = fakeServer();

@@ -14,6 +14,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  lookSentence,
   ProjectId,
   SteeringAuthorId,
   SteeringCommandId,
@@ -1242,6 +1243,115 @@ it.effect("lists which proof backs the current verdicts and which proof has no s
       [...(tampered.unavailableArtifactIds ?? [])].toSorted(),
       [earlier.artifactId, current.artifactId].toSorted(),
     );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a website a person judges reads accepted only after their tick for that build", () =>
+  Effect.gen(function* () {
+    const artifacts = yield* ArtifactStorePort;
+    const verdicts = yield* VerdictPort;
+    const rpc = yield* EvidenceRpc.EvidenceRpc;
+    const sql = yield* SqlClient.SqlClient;
+    const session = {
+      subject: "user:owner",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const criterionId = CriterionId.make("crit:look");
+    const text = `${lookSentence}The order button is green`;
+    yield* verdicts.freezeCriteria({
+      requestId: REQUEST_ID,
+      intentRevision: REV_0,
+      criteria: [
+        {
+          criterionId,
+          requestId: REQUEST_ID,
+          intentRevision: REV_0,
+          platform: "web",
+          title: TrimmedNonEmptyString.make("Green button"),
+          expectationText: TrimmedNonEmptyString.make(text),
+          textSha256: sha256(new TextEncoder().encode(text)),
+          scopeStepIds: [STEP_A],
+          createdAtMs: 1_700_000_000_000,
+        },
+      ],
+    });
+    const picture = yield* artifacts.record({
+      requestId: REQUEST_ID,
+      runId: RUN_ID,
+      stepId: STEP_A,
+      kind: "screenshot",
+      mimeType: "image/png",
+      binding: {
+        buildId: TrimmedNonEmptyString.make("build:look"),
+        headRevision: TrimmedNonEmptyString.make("head-look"),
+        attemptId: ATTEMPT_1,
+        criterionId,
+        toolCallId: TrimmedNonEmptyString.make("tool:web"),
+        contentSha256: sha256(MINIMAL_PNG_BYTES),
+        intentRevision: REV_0,
+        viewers: [OWNER],
+      },
+      bytes: MINIMAL_PNG_BYTES,
+    });
+    yield* verdicts.submit({
+      requestId: REQUEST_ID,
+      runId: RUN_ID,
+      criterionId,
+      attemptId: ATTEMPT_1,
+      intentRevision: REV_0,
+      pluginName: "factory.verifier.web",
+      pluginVersion: "1.0.0",
+      verdict: "pass",
+      executed: true,
+      expectedSummary: "The page opens",
+      observedSummary: "The page opens",
+      artifactIds: [picture.artifactId],
+    });
+    const waits = "The page opens without errors. Nobody has checked the change yet.";
+    const read = rpc
+      .getRunReport({ requestId: REQUEST_ID, runId: RUN_ID }, session)
+      .pipe(Effect.map((report) => report.acceptance));
+    assert.include((yield* read).blockingReasons, waits, "no release to record a tick");
+    yield* Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      const { correlationId } = yield* ledger.createCorrelation({
+        projectId: "project:look",
+        requestId: REQUEST_ID,
+        pmThreadId: REQUEST_ID,
+        interpretedRunId: RUN_ID,
+        intentRevision: REV_0,
+      });
+      yield* ledger.recordCandidateManifest({
+        candidateId: "cand:look",
+        baselineFindings: [],
+        correlationId,
+        projectId: "project:look",
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_A,
+        attemptId: ATTEMPT_1,
+        workerId: "worker",
+        leaseId: "lease",
+        leaseFence: 1,
+        headSha: "head-look",
+        baseSha: "base",
+        branchName: "candidate",
+        workspacePath: "/fixture",
+        buildId: "build:look",
+        buildDigest: "digest-look",
+        changedPaths: ["index.html"],
+        status: "committed",
+      });
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed',intent_revision=0`;
+      const waiting = yield* read;
+      assert.isFalse(waiting.accepted);
+      assert.include(waiting.blockingReasons, waits);
+      yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:look','cand:look','owner',1,'["crit:other"]')`;
+      assert.isFalse((yield* read).accepted, "A tick for other sentences read accepted");
+      yield* sql`UPDATE factory_project_judgments SET criteria='["crit:look"]'`;
+      assert.isTrue((yield* read).accepted);
+    }).pipe(Effect.provide(Ledger.layerWith({ checkBuilds: false })));
   }).pipe(Effect.provide(testLayer)),
 );
 

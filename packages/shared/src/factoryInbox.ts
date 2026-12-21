@@ -516,6 +516,21 @@ export const checkApprovalWaitsText = (gt: Translate) =>
 export const earlierChecksPassedText = (gt: Translate) =>
   gt`The build’s own checks passed. A later check has not run yet.`;
 
+/**
+ * A website build whose page opens while a person judges the change. It never reads as verified.
+ * `judgedBy` is an account id, named the way the caller names other people.
+ */
+export function personLookText(
+  { judgedBy }: NonNullable<FactoryWorkItemOperation["personLook"]>,
+  gt: Translate,
+  name?: (actorId: string) => string | null | undefined,
+) {
+  if (!judgedBy) return gt`The page opens without errors. Nobody has checked the change yet.`;
+  const judge = name?.(judgedBy);
+  // An unresolved account id is not a name.
+  return judge && judge !== judgedBy ? gt`Judged by ${{ judge }}` : gt`Judged by a person`;
+}
+
 /** No approval of a run can be given while a check of that run has not run. */
 export const approvalWaitsForCheck = (
   waiting: boolean,
@@ -736,7 +751,7 @@ export function runProgress(
     case "completed":
       return ticket.operation?.releaseAction === "approve" &&
         ticket.operation.head &&
-        ticket.operation.verification === "verified" &&
+        (ticket.operation.verification === "verified" || ticket.operation.personLook?.judgedBy) &&
         ticket.operation.prNumber == null
         ? ticket.operation.deliveryTarget === "local"
           ? gt`Approved · not yet added to your project`

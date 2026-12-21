@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   FactoryExecutionError,
   FactoryRequestId,
+  lookSentence,
   ProjectId,
   ThreadId,
   type FactoryGitHubObservation,
@@ -42,6 +43,9 @@ const state = vi.hoisted(() => ({
   canRevert: true,
   canSteer: false,
   judged: false,
+  judge: "owner",
+  /** A website build whose sentence only a person can judge. */
+  look: false,
   projectChecks: [] as Array<import("@t3tools/contracts").ProjectCheck>,
   retryCheck: vi.fn(),
   rerun: vi.fn(),
@@ -219,7 +223,9 @@ vi.mock(import("../../state/query"), async (original) => ({
       const data = {
         acceptance: {
           ...scope,
-          accepted: !state.previousReport && state.status === "verified",
+          accepted:
+            !state.previousReport &&
+            (state.status === "verified" || (state.look && state.judged && !state.unreadProof)),
           blockingReasons: [],
         },
         accounting: {
@@ -357,16 +363,26 @@ vi.mock(import("../../state/query"), async (original) => ({
                   projectJudgment:
                     state.status === "project_checks_passed"
                       ? {
-                          commands: [
-                            {
-                              command: "npm run check",
-                              status: "passed",
-                              changed: [],
-                              changedCount: 0,
-                            },
+                          commands: state.look
+                            ? []
+                            : [
+                                {
+                                  command: "npm run check",
+                                  status: "passed",
+                                  changed: [],
+                                  changedCount: 0,
+                                },
+                              ],
+                          criteria: [
+                            state.look
+                              ? {
+                                  id: "checkout",
+                                  title: "Checkout",
+                                  expectation: `${lookSentence}The button is green`,
+                                }
+                              : { id: "help", title: "Help", expectation: "Display usage" },
                           ],
-                          criteria: [{ id: "help", title: "Help", expectation: "Display usage" }],
-                          ...(state.judged ? { confirmed: { actor: "owner", atMs: 123 } } : {}),
+                          ...(state.judged ? { confirmed: { actor: state.judge, atMs: 123 } } : {}),
                         }
                       : undefined,
                   checkoutFolder: "Storefront",
@@ -510,6 +526,8 @@ describe("Candidate review from chat", () => {
     vi.clearAllMocks();
     state.access = "ready";
     state.judged = false;
+    state.judge = "owner";
+    state.look = false;
     state.projectChecks = [];
     state.savedRevert = null;
     state.status = "verified";
@@ -792,6 +810,33 @@ describe("Candidate review from chat", () => {
       }
     },
   );
+  it("adds a website a person judges only with their tick, and names them", async () => {
+    reset();
+    state.repo = "";
+    state.status = "project_checks_passed";
+    state.look = true;
+    state.judge = "owner-123";
+    state.ownerName = "Ada";
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const review = screen.getByTestId("candidate-review");
+    const add = review.getByRole("button", { name: "Add to my project" });
+    await expect
+      .element(
+        review.getByText("The page opens without errors. Nobody has checked the change yet."),
+      )
+      .toBeVisible();
+    expect(add.query()).toBeNull();
+    state.judged = true;
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(add).toBeEnabled();
+    expect(review.element().textContent).toContain("Judged by Ada");
+    expect(review.element().textContent).not.toMatch(/Verified|checks passed/i);
+    // The tick never stands in for the page check's own proof.
+    state.unreadProof = true;
+    await screen.rerender(slot);
+    expect(add.query()).toBeNull();
+  });
   it("offers to add a verified approved local build to the project", async () => {
     reset();
     state.repo = "";

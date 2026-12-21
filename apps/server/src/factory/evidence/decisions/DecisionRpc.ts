@@ -305,7 +305,7 @@ const makeRpc = Effect.gen(function* () {
       JOIN factory_candidate_jobs j ON j.candidate_id = m.candidate_id
       WHERE m.request_id = ${card.requestId} AND m.project_id = ${card.project}
         AND m.head_sha = ${card.headRevision} AND m.build_id = ${card.build}
-        AND j.status = 'verified' AND j.intent_revision = ${card.intentRevision}
+        AND j.status IN ('verified','project_checks_passed') AND j.intent_revision = ${card.intentRevision}
       ORDER BY m.created_at_ms DESC LIMIT 1`;
     if (!candidate) return false;
     const { acceptance } = yield* verdicts.value.evaluateRun({
@@ -534,14 +534,16 @@ const makeRpc = Effect.gen(function* () {
         message:
           "The request changed after this build was made, so it cannot be approved. Review the current request.",
       });
+    let judged: { candidateId: string; ids: string[] } | undefined;
     if (job.status === "project_checks_passed") {
       const judgment = yield* readProjectJudgment(sql, candidate);
+      // Another gate of the workflow may need the same look first. Only the release records it.
+      const lookGate = judgment?.look && !namedRelease;
       const confirmation = input.projectJudgment;
       const ids = judgment?.criteria.map((c) => c.id) ?? [];
       const selected = new Set(confirmation?.criterionIds);
       if (
-        !namedRelease ||
-        !pmOrigin ||
+        (!lookGate && (!namedRelease || !pmOrigin)) ||
         Option.isNone(yield* resolveProjectRoles()) ||
         !judgment?.passed ||
         !confirmation ||
@@ -554,9 +556,12 @@ const makeRpc = Effect.gen(function* () {
         return yield* new FactoryDecisionError({
           decisionId: input.decisionId,
           reason: "stale_binding",
-          message: "Review this build and confirm each unchecked criterion individually.",
+          message: judgment?.look
+            ? "A person has to look at this build first. Open it in the web app, tick what you see and approve again. If there is nothing to tick, refresh the page or update the app."
+            : "Review this build and confirm each unchecked criterion individually.",
         });
-      return { judged: { candidateId: candidate.candidateId, ids }, passedEveryCheck: false };
+      if (!lookGate) judged = { candidateId: candidate.candidateId, ids };
+      if (!judgment.look) return { judged, passedEveryCheck: false };
     }
     if (Option.isNone(artifacts) || Option.isNone(verdicts)) return yield* stale();
     const { required } = yield* mobileCoverage(
@@ -611,7 +616,7 @@ const makeRpc = Effect.gen(function* () {
         reason: "stale_binding",
         message: unchecked.detail,
       });
-    return { judged: undefined, passedEveryCheck: proof.waivedCriteriaCount === 0 };
+    return { judged, passedEveryCheck: proof.waivedCriteriaCount === 0 };
   });
 
   const decide: DecisionRpc["Service"]["decide"] = Effect.fn("DecisionRpc.decide")(

@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 
 import {
   CriterionId,
+  parsePersonLook,
   parseWebExpectation,
   type CriterionPlatform,
   type CriterionSpec,
@@ -88,6 +89,7 @@ export interface ParsedCriterion {
 export const parseCriteriaText = (text: string) => {
   const criteria: Array<ParsedCriterion> = [];
   const warnings: Array<string> = [];
+  let needsPerson = false;
   for (const raw of text.split(/\r?\n/)) {
     let line = raw.trim();
     if (line === "" || line.startsWith("#")) continue;
@@ -96,6 +98,7 @@ export const parseCriteriaText = (text: string) => {
     const platform = tag ? (tag[1]!.toLowerCase() as CriterionPlatform) : null;
     if (tag) line = line.slice(tag[0].length).trim();
     if (line === "") continue;
+    if (parsePersonLook(line) !== null) needsPerson = true;
     criteria.push({ text: line.slice(0, MAX_CRITERION_LENGTH), platform });
     if (
       parseVisibleAssertion(line) === null &&
@@ -106,7 +109,7 @@ export const parseCriteriaText = (text: string) => {
         `"${line}" is not in the supported grammar, so the verifiers will report it as blocked. Write it as 'The screen shows "…"' or 'After tapping "…", the page shows "…"'.`,
       );
   }
-  return { criteria, warnings };
+  return { criteria, warnings, needsPerson };
 };
 
 interface GitResult {
@@ -456,6 +459,11 @@ export const startVerifyHead = Effect.fn("VerifyHead.startVerifyHead")(function*
   const parsed = parseCriteriaText(input.criteria);
   if (parsed.criteria.length === 0)
     return yield* fail("invalid_input", "Write at least one acceptance criterion, one per line.");
+  if (parsed.needsPerson)
+    return yield* fail(
+      "invalid_input",
+      "Nobody looks at a build that is verified this way. Write criteria the verifiers can check, or build this as a request and look at it before you approve it.",
+    );
   if (parsed.criteria.length > MAX_CRITERIA)
     return yield* fail("invalid_input", `Verify at most ${MAX_CRITERIA} criteria at once.`);
 
