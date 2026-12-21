@@ -5561,6 +5561,18 @@
   "be7bb078fd34f60d": "Pausado porque não foi possível verificar as configurações da Factory. Selecione Retomar para enviar.",
   "79439ef13d052933": "Fila pausada",
   "d7f4958d0b69ea24": "Há atualizações do trabalho em segundo plano aguardando.",
+  "d251412257587a71": "Pausado pela Factory. Selecione Retomar para enviar.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Isso também envia ", ["count"], " outra mensagem em espera."],
+        "other": ["Isso também envia ", ["count"], " outras mensagens em espera."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "As execuções previstas durante a espera são ignoradas.",
   "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "da591440b6b0d949": "Não foi possível carregar a atividade anterior.",
   "716d2957c562c136": "O histórico de trabalho mudou. Tente carregá-lo novamente.",
@@ -21213,6 +21225,7 @@
   "b8a4f85c2d1fe38e": ["Não foi possível carregar as tarefas agendadas: ", ["environments"]],
   "8e9ec7138b378b59": ["Nenhuma tarefa em ", ["environments"]],
   "ee29435a561b86a5": "Não agendada",
+  "a82edf0369f84f78": "Aguardando",
   "91c0fe1419e4a850": "em menos de um minuto",
   "7137f6f0bd5b92f5": ["em ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["em ", ["hours"], " h"],
@@ -21259,6 +21272,7 @@
   "cb7082b43eca91e3": "Carregando tarefas agendadas…",
   "5c31830a0107114a": ["Excluir \"", ["title"], "\"?"],
   "916cac37cfe13e64": "Isso não pode ser desfeito.",
+  "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "b0526919863fa87e": "Não foi possível atualizar a tarefa agendada",
   "93efe2d31392f93f": "Pausada",
   "1c4e8f979f5fe1f0": "Aguardando",
@@ -21378,6 +21392,7 @@
       "i": 1
     }
   ],
+  "2b424b167a92b266": "Retomar fila",
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Excluir",
   "bb8f728be563f991": [
@@ -23605,6 +23620,7 @@
   "984ea9784f9af416": "O Windows exige um download separado. Baixe o código-fonte do Anduril no worker, abra a pasta no PowerShell e execute este comando.",
   "9eec459476425905": "Baixe o código-fonte do Anduril no worker, abra a pasta no terminal e execute este comando.",
   "201d23b39a70d0df": "Retomar",
+  "bde386df45224a5e": "Retomar agendamento",
   "434e56cd74e98446": "Pausar",
   "43d4267bd43faa49": ["Atribuição: ", ["_gt_1"], ". Para mudar, registre o worker novamente."],
   "162ed838cf7fc4bf": "Mostrar um novo comando",

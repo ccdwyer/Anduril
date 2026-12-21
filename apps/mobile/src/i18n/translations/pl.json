@@ -2849,6 +2849,7 @@
   "b1da843da12c2933": ["Last run failed: ", ["error"]],
   "8e922e5211799412": ["Akcje dla ", ["title"]],
   "201d23b39a70d0df": "Wznów",
+  "bde386df45224a5e": "Wznów harmonogram",
   "ee3624f690dee81b": "Uruchom teraz",
   "fd18f42dccbb6610": "Usunąć zadanie?",
   "323911d52a848a99": "Nowe zaplanowane zadanie",
@@ -3888,6 +3889,20 @@
   "43d4ed1d0f0b2b36": "Otwórz nadrzędny",
   "79439ef13d052933": "Kolejka wstrzymana",
   "d7f4958d0b69ea24": "Aktualizacje z pracy w tle czekają.",
+  "d251412257587a71": "Wstrzymane przez Factory. Wybierz Wznów, aby wysłać.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekującej wiadomości."],
+        "few": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."],
+        "many": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."],
+        "other": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Uruchomienia przypadające w czasie oczekiwania są pomijane.",
   "9df6e76c54408bf3": "Wznów kolejkę",
   "5ac735f4140f3a07": ["Could not send queued message. ", ["reason"]],
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",

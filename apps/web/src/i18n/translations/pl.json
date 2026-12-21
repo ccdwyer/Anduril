@@ -6240,6 +6240,20 @@
   "be7bb078fd34f60d": "Wstrzymano, ponieważ nie udało się sprawdzić ustawień Factory. Wybierz Wznów, aby wysłać.",
   "79439ef13d052933": "Kolejka wstrzymana",
   "d7f4958d0b69ea24": "Aktualizacje z pracy w tle czekają.",
+  "d251412257587a71": "Wstrzymane przez Factory. Wybierz Wznów, aby wysłać.",
+  "a2369056a6c73aa3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekującej wiadomości."],
+        "few": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."],
+        "many": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."],
+        "other": ["Spowoduje to też wysłanie jeszcze ", ["count"], " oczekujących wiadomości."]
+      }
+    ]
+  ],
+  "31f6923f028c0b63": "Uruchomienia przypadające w czasie oczekiwania są pomijane.",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy się zmieniła. Spróbuj ją wczytać ponownie.",
@@ -22647,6 +22661,7 @@
   "b8a4f85c2d1fe38e": ["Nie udało się wczytać zaplanowanych zadań: ", ["environments"]],
   "8e9ec7138b378b59": ["Brak zadań na ", ["environments"]],
   "ee29435a561b86a5": "Nie zaplanowano",
+  "a82edf0369f84f78": "Czeka",
   "91c0fe1419e4a850": "za niecałą minutę",
   "7137f6f0bd5b92f5": ["za ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["za ", ["hours"], " godz."],
@@ -22693,6 +22708,7 @@
   "cb7082b43eca91e3": "Ładowanie zaplanowanych zadań…",
   "5c31830a0107114a": ["Usunąć „", ["title"], "”?"],
   "916cac37cfe13e64": "Tego nie można cofnąć.",
+  "4fb2612d7b539d95": "Nie udało się wznowić kolejki",
   "b0526919863fa87e": "Nie udało się zaktualizować zaplanowanego zadania",
   "93efe2d31392f93f": "Wstrzymano",
   "1c4e8f979f5fe1f0": "Nasłuchiwanie",
@@ -22816,6 +22832,7 @@
       "i": 1
     }
   ],
+  "2b424b167a92b266": "Wznów kolejkę",
   "f2a687289f3b3c81": "Dostawy",
   "fdf273ca647a967f": "Usuń",
   "bb8f728be563f991": [
@@ -25112,6 +25129,7 @@
   "984ea9784f9af416": "Windows wymaga osobnego pobrania. Pobierz kod źródłowy Anduril na komputer roboczy, otwórz jego folder w PowerShell i wykonaj to polecenie.",
   "9eec459476425905": "Pobierz kod źródłowy Anduril na komputer roboczy, otwórz jego folder w terminalu i wykonaj to polecenie.",
   "201d23b39a70d0df": "Wznów",
+  "bde386df45224a5e": "Wznów harmonogram",
   "434e56cd74e98446": "Wstrzymaj",
   "43d4267bd43faa49": ["Przydzielanie: ", ["_gt_1"], ". Zmiana wymaga ponownej rejestracji."],
   "162ed838cf7fc4bf": "Pokaż nowe polecenie",

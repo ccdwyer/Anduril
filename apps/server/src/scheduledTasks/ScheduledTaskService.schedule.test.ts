@@ -12,10 +12,12 @@ import {
   ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -264,6 +266,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       expect(blocked?.lastRunError).toBe(
         "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.",
       );
+      // Nothing but Factory gives a hold a reason to show.
+      expect(blocked?.lastRunWaiting).toBeUndefined();
       expect(yield* queuedOccurrences).toBe(1);
 
       // The prior run can finish while the poll is looking up its held occurrence.
@@ -660,4 +664,174 @@ it.effect("a dispatch that never returns does not stop other due tasks", () =>
       expect(yield* Ref.get(launched)).toContain("Healthy");
     }).pipe(Effect.provide(serviceLayer));
   }),
+);
+
+it.effect("shows why Factory holds a run, skips due times behind it, and sends it once", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const threadId = ThreadId.make("thread:frozen");
+    const projectId = ProjectId.make("project-frozen-thread");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    } as const;
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const activeTurnEnds = yield* Deferred.make<void>();
+    const sql = yield* SqlClient.SqlClient;
+    const factoryMode = (mode: "open" | "drain" | "freeze") =>
+      sql`INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-07-01', 'test')`;
+    const serviceLayer = makeScheduledTaskServiceLayer({
+      sql,
+      adapters: [
+        makeCapturingCodexAdapter(capturedTurns, {
+          response: "ok",
+          modelSelection,
+          holdTurn: Deferred.await(activeTurnEnds),
+        }),
+      ],
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      decorateLaunch: (real) => ({ ...real, isNonGitProject: () => Effect.succeed(false) }),
+    });
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const now = yield* DateTime.now;
+      const send = (id: string, createdBy: "user" | "agent") =>
+        threadManagement.sendToThread({
+          commandId: CommandId.make(`command:${id}`),
+          projectId,
+          threadId,
+          messageId: MessageId.make(`message:${id}`),
+          text: id,
+          attachments: [],
+          modelSelection,
+          createdBy,
+          creationSource: createdBy === "user" ? "web" : "mcp",
+          mode: "queue",
+        });
+
+      // Stands in for the server's worker: what one event queued runs before the next is read.
+      yield* threadManagement.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+        Stream.runForEach(() => effectWorker.drain()),
+        Effect.forkScoped,
+      );
+      const afterTurns = (count: number) =>
+        threadManagement
+          .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.map(({ event }) => event.type === "run.updated" && event.payload.id),
+            Stream.changes,
+            Stream.take(count),
+            Stream.runDrain,
+          );
+
+      // A chat opened under a drain is an ordinary one.
+      yield* factoryMode("drain");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:frozen:thread"),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: makeThread(threadId, now, { projectId }),
+          },
+        ],
+      });
+      yield* send("active", "user");
+      const { task } = yield* service.upsert(
+        yield* decodeUpsertInput({
+          id: "scheduled-task:frozen-thread",
+          title: "Check progress",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      const listed = (matches: (current: typeof task) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks[0]!),
+          Stream.filter(matches),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const pollAfterAMinute = Effect.gen(function* () {
+        const [before] = (yield* service.list()).tasks;
+        yield* TestClock.adjust("61 seconds");
+        yield* Effect.flatten(Ref.get(runDueWork));
+        return yield* listed(
+          (current) =>
+            current.lastRunStatus !== "running" && current.nextRunAt !== before?.nextRunAt,
+        );
+      });
+      const scheduledMessages = threadManagement
+        .getThreadRecords(threadId, ["messages"])
+        .pipe(
+          Effect.map(
+            ({ messages }) =>
+              messages.filter((message) => message.scheduledTaskId === task.id).length,
+          ),
+        );
+
+      expect((yield* pollAfterAMinute).lastRunQueued).toBe(true);
+      expect((yield* service.list()).tasks[0]?.lastRunWaiting).toBeUndefined();
+
+      yield* factoryMode("freeze");
+      yield* Deferred.succeed(activeTurnEnds, undefined);
+      yield* afterTurns(1);
+      // The page hears of the pause, and of what else Resume would send.
+      const held = yield* listed((current) => current.lastRunWaiting !== undefined);
+      expect(held.lastRunWaiting).toEqual({ threadId, reason: "frozen", otherQueued: 0 });
+      yield* send("from an agent", "agent");
+      yield* listed((current) => current.lastRunWaiting?.otherQueued === 1);
+
+      yield* factoryMode("open");
+      const skipped = yield* pollAfterAMinute;
+      expect(yield* scheduledMessages).toBe(1);
+      expect(skipped.lastRunWaiting).toEqual({ threadId, reason: "frozen", otherQueued: 1 });
+
+      const resume = (id: string) =>
+        threadManagement.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`command:${id}`),
+          threadId,
+        });
+      yield* resume("resume");
+      yield* listed((current) => current.lastRunWaiting === undefined);
+      yield* afterTurns(2);
+      yield* resume("resume-again");
+      yield* afterTurns(3);
+      const sent = (yield* Ref.get(capturedTurns)).map(({ text }) => text.split("\n").at(-1));
+      expect(sent).toEqual(["active", "Check progress", "from an agent"]);
+    }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+  }).pipe(
+    Effect.provide(SqlitePersistence.layerMemory),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+    ),
+  ),
 );
