@@ -4,11 +4,13 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { readNeedsYou, readWaitingRequestIds } from "./NeedsYouRead.ts";
+import { readOpenQuestions } from "./OpenQuestions.ts";
 
 const policy = { dueSoonMs: 10 * 60_000, overdueMs: 30 * 60_000 };
 const t0 = 1_765_540_800_000;
@@ -234,14 +236,40 @@ describe("readWaitingRequestIds", () => {
         yield* starter("merged", "[budget_cap_reached]");
         yield* correlation("checkout");
         yield* starter("checkout", "The checkout is unavailable.");
+        yield* correlation("question");
+        yield* sql`CREATE TABLE factory_interpreter_runs(run_id TEXT, definition_snapshot_json TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, payload_json TEXT)`;
+        yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+          provider_family,model,status,project_id,request_id,thread_id,created_at_ms,updated_at_ms)
+          VALUES('d','corr-question','build','step','a','codex','m','dispatched','alpha','req-question','builder',1,1)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+          VALUES ('q','builder','user_input','pending',${iso(t0)},'{}')`;
         assert.deepStrictEqual((yield* readWaitingRequestIds(sql)).toSorted(), [
           "req-approval-budget",
           "req-budget",
           "req-debit",
           "req-member",
+          "req-question",
           "req-resume-failed",
           "req-unconfirmed",
         ]);
+
+        const statements: Statement.Statement<unknown>[] = [];
+        assert.lengthOf(
+          yield* readOpenQuestions(sql).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              statements.push(statement);
+              return Effect.succeed(statement);
+            }),
+          ),
+          1,
+        );
+        const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${statements.at(-1)!}`;
+        // Every finished turn keeps its 'dispatched' status, so only this partial index stays small.
+        assert.include(
+          plan.map((row) => row.detail).join("\n"),
+          "d USING INDEX factory_dispatch_pending_by_project",
+        );
       }),
     ),
   );

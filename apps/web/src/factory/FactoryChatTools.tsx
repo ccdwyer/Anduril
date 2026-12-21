@@ -43,6 +43,7 @@ import { factoryRolesEnvironment } from "./fleet/fleetRpc";
 import { FactoryFSlot } from "./f/FactoryFSlot";
 import { FactoryIdeationSlot } from "./ideation/FactoryIdeationSlot";
 import { FactoryLiveViewingSlot } from "./liveViewing/FactoryLiveViewingSlot";
+import { BuilderQuestionStatus } from "./steering/BuilderQuestion";
 import type { FactoryComposerConnection } from "./steering/FactoryComposerSlot";
 import { ChatProjectSetup, FactoryEntry } from "./workspace/FactoryEntry";
 
@@ -128,6 +129,7 @@ export function FactoryChatTools(props: Props) {
     tickets.find((t) => t.operation?.runId && t.operation.runId === run?.interpretedRunId) ??
     tickets[0];
   const operation = ticket?.operation ?? null;
+  const question = props.offline ? undefined : operation?.question;
   const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
   const progress = current === "rebuild" && !writable ? "blocked" : current;
   const notice =
@@ -496,7 +498,14 @@ export function FactoryChatTools(props: Props) {
   return (
     <div className="min-w-0 text-xs">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1">
-        {!open &&
+        {question ? (
+          <BuilderQuestionStatus
+            environmentId={environmentId}
+            question={question}
+            viewedThreadId={props.activeThreadId}
+          />
+        ) : (
+          !open &&
           (canPlan ? (
             <ChatProjectSetup
               environmentId={environmentId}
@@ -506,7 +515,8 @@ export function FactoryChatTools(props: Props) {
             />
           ) : (
             summary()
-          ))}
+          ))
+        )}
         <button
           type="button"
           ref={toggle}

@@ -13,6 +13,7 @@ import { factoryRolesEnvironment } from "../factory/fleet/fleetRpc";
 import { FactoryChatTools } from "../factory/FactoryChatTools";
 import { FactoryAccessIssue } from "../factory/workspace/FactoryEntry";
 import { useFactoryAccessRemoved } from "../factory/useFactoryAccessRemoved";
+import { LapsedQuestionNotice, questionLapsed } from "../factory/steering/BuilderQuestion";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
 import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
@@ -1845,6 +1846,9 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const answersBuilderQuestion =
+    activePendingUserInput !== null &&
+    activePendingUserInput.responseCapability !== "not_resumable";
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -4647,8 +4651,22 @@ export default function ChatView(props: ChatViewProps) {
                                 requestId={factoryRequestId}
                               />
                             ) : null}
+                            {composerMounted &&
+                            activeThread &&
+                            factoryRequestId &&
+                            factoryRequestId !== activeThread.id &&
+                            !usesFactoryComposer(factoryComposer) &&
+                            questionLapsed(serverProjection) ? (
+                              <LapsedQuestionNotice
+                                environmentId={activeThread.environmentId}
+                                projectId={activeThread.projectId}
+                                requestId={factoryRequestId}
+                              />
+                            ) : null}
+                            {/* The builder waits for an answer, which only the stock composer can send. */}
                             {!composerMounted ? null : activeThread &&
                               factoryRequestId &&
+                              !answersBuilderQuestion &&
                               usesFactoryComposer(factoryComposer) ? (
                               <FactoryComposerSlot
                                 connection={factoryComposer}

@@ -401,6 +401,37 @@ it("says when more requests are waiting than one page lists, and only then", asy
 
 const pastPage = "More than 200 open requests. Blocked builds past the first 200 are not listed.";
 
+it("lists a builder's question with the way to answer it", async () => {
+  using _environment = installFakeEnvironment([]);
+  const asked = waiting("asked", ProjectId.make("alpha"), t0, "ivy");
+  const operation = {
+    ...asked.operation,
+    intake: "claimed",
+    run: "running",
+    question: { threadId: "builder", askedAtMs: t0, answerByMs: t0 + 60_000 },
+    needsYou: { ...asked.operation.needsYou, kind: "status", reason: "running" },
+  };
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () =>
+    Effect.succeed({ workItems: [asked.item], operations: [operation] }),
+  );
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <NeedsYouInbox
+        principal={principal("ivy")}
+        environmentId={ENVIRONMENT_ID}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  const row = screen.getByTestId("needs-you-asked");
+  await expect.element(row.getByText("The builder has a question")).toBeVisible();
+  await expect.element(row.getByText(/^Answer by .* or this build stops\.$/)).toBeVisible();
+  expect(row.getByRole("link", { name: "Answer" }).element().getAttribute("href")).toBe(
+    `/${ENVIRONMENT_ID}/builder`,
+  );
+});
+
 it("names a blocked build in the board's words, and is empty only when every request was read", async () => {
   using _environment = installFakeEnvironment([]);
   const status = (

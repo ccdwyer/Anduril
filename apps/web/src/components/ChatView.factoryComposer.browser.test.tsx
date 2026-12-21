@@ -4,9 +4,12 @@ import {
   FactoryIntentRevision,
   FactoryStepId,
   MessageId,
+  NodeId,
+  RuntimeRequestId,
   SteeringAuthorId,
   type SteeringSend,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -20,7 +23,9 @@ import type { FactoryComposerConnection } from "~/factory/steering/FactoryCompos
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  dispatchedCommands,
   ENVIRONMENT_ID,
+  type FakeThread,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -129,10 +134,61 @@ const factoryConnection = (
   formatServerDateTime: (ms) => String(ms),
 });
 
+/** A builder's thread whose last turn asked one question. */
+const askingThread = (
+  name: string,
+  status: "pending" | "cancelled",
+  runStatus: "running" | "interrupted",
+): FakeThread => {
+  const thread = threadWithHistory(name, 1);
+  const last = thread.items.at(-1)!;
+  const requestId = RuntimeRequestId.make(`${name}-question`);
+  const nodeId = NodeId.make(`${name}-node`);
+  return {
+    ...thread,
+    runs: thread.runs.map((run) => ({ ...run, status: runStatus })),
+    items: [
+      ...thread.items,
+      {
+        ...last,
+        id: TurnItemId.make(`${name}-ask`),
+        nodeId,
+        ordinal: 2,
+        type: "user_input_request",
+        requestId,
+        questions: [
+          {
+            id: "colour",
+            header: "Colour",
+            question: "Which colour should the button be?",
+            options: [{ label: "Blue", description: "Like the header" }],
+            multiSelect: false,
+          },
+        ],
+      } as FakeThread["items"][number],
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status,
+        responseCapability: { type: "live" } as never,
+        createdAt: last.updatedAt,
+        resolvedAt: status === "pending" ? null : last.updatedAt,
+      },
+    ],
+  };
+};
+
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
 it("swaps the stock composer for the factory composer only while the request is active", async () => {
   const thread = threadWithHistory("thread-factory-composer", 1);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const asking = askingThread("builder-asking", "pending", "running");
+  const lapsed = askingThread("builder-lapsed", "cancelled", "interrupted");
+  using _environment = installFakeEnvironment([thread, asking, lapsed], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -239,4 +295,37 @@ it("swaps the stock composer for the factory composer only while the request is 
   await userEvent.click(factory.getByRole("button", { name: "Steer Main agent" }));
   const corrections = sends.filter((send) => send.content === "Keep the footer");
   expect(corrections.map((send) => send.requestId)).toEqual([parent]);
+
+  // The builder asks: its choices replace the factory composer, which cannot answer them.
+  connection.set({ ...factoryConnection(asking.id, true, sends), requestId: parent });
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: asking.id },
+  });
+  await expect.element(page.getByText("Which colour should the button be?")).toBeVisible();
+  await expect.element(factory).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: /Blue/ }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "runtime-request.respond",
+        threadId: asking.id,
+        requestId: "builder-asking-question",
+      }),
+    ),
+  );
+
+  // Its build ended first: the chat says so instead of taking an answer that goes nowhere.
+  connection.set({ ...factoryConnection(lapsed.id, false, sends), requestId: parent });
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: lapsed.id },
+  });
+  const notice = page.getByTestId("factory-question-lapsed");
+  await expect
+    .element(notice.getByText(/^This build stopped before the builder’s question was answered\./))
+    .toBeVisible();
+  expect(
+    notice.getByRole("link", { name: "Factory board" }).element().getAttribute("href"),
+  ).toContain("request=pm-chat");
 });

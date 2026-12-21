@@ -1240,6 +1240,20 @@ describe("member provider routing", () => {
       message: null,
     },
     {
+      name: "question not answered",
+      status: "interrupted",
+      continued: false,
+      failure: undefined,
+      message: "the builder asked a question that was not answered",
+    },
+    {
+      name: "question answered",
+      status: "interrupted",
+      continued: false,
+      failure: undefined,
+      message: null,
+    },
+    {
       name: "continuation failed",
       status: "failed",
       continued: true,
@@ -1323,8 +1337,19 @@ describe("member provider routing", () => {
           threadId: "thread",
           turnId: "turn",
         });
+        const sql = yield* SqlClient.SqlClient;
+        if (name.startsWith("question")) {
+          yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns(provider_turn_id,thread_id,run_attempt_id)`;
+          yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,provider_turn_id,kind,status)`;
+          yield* sql`CREATE TABLE factory_steering_answers(thread_id,runtime_request_id)`;
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_turns VALUES
+            ('native','thread','attempt'),('earlier','thread','attempt-0')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+            ('q','thread','native','user_input','cancelled'),('q0','thread','earlier','user_input','expired')`;
+          if (name === "question answered")
+            yield* sql`INSERT INTO factory_steering_answers VALUES ('thread','q')`;
+        }
         if (name === "restart limit") {
-          const sql = yield* SqlClient.SqlClient;
           yield* sql`CREATE TABLE orchestration_v2_effect_outbox(effect_id,thread_id,effect_type,status,last_error)`;
           yield* sql`INSERT INTO orchestration_v2_effect_outbox VALUES
             ('effect:restart-continuation:run-2','thread','provider-runtime.continue','succeeded','restart-limit')`;

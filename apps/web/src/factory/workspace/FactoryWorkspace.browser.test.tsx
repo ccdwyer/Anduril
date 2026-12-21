@@ -1,4 +1,5 @@
 import { RemoteChatNotice } from "../FactoryChatTools";
+import { BuilderQuestionStatus } from "../steering/BuilderQuestion";
 import "../../index.css";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -9,6 +10,7 @@ import {
   FactoryAuthoringError,
   type FactoryAuthoringSaveDraftInput,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { ProjectChecks } from "./ProjectCheckSettings";
 import { FactoryAccessIssue, FactoryEntry } from "./FactoryEntry";
@@ -665,6 +667,36 @@ it("tells a member on the open tab that their project role changed until they di
   expect(screen.getByText(changed).query()).toBeNull();
   await screen.rerender(workspace());
   expect(screen.getByText(changed).query()).toBeNull();
+});
+
+it("offers the answer to a builder's question only to people who may answer", async () => {
+  setup();
+  const question = {
+    threadId: ThreadId.make("builder"),
+    askedAtMs: 1,
+    answerByMs: new Date(2026, 11, 20, 20, 17).getTime(),
+  };
+  const environmentId = EnvironmentId.make("env");
+  const strip = (viewed: string) => (
+    <BuilderQuestionStatus
+      environmentId={environmentId}
+      question={question}
+      viewedThreadId={ThreadId.make(viewed)}
+    />
+  );
+  await using screen = await render(strip("pm-chat"));
+  expect(screen.container.textContent).toMatch(
+    /^The builder has a question · Answer · Answer by .*8:17.* or this build stops\.$/,
+  );
+  expect(screen.getByRole("link", { name: "Answer" }).element().getAttribute("href")).toBe(
+    "/env/builder",
+  );
+  // Already there: the question itself shows below.
+  await screen.rerender(strip("builder"));
+  expect(screen.getByRole("link").elements()).toEqual([]);
+  state.allowed = false;
+  await screen.rerender(strip("pm-chat"));
+  expect(screen.container.textContent).toBe("The builder has a question");
 });
 
 it("links a lost builder in chat to settlement for that request", async () => {

@@ -105,6 +105,7 @@ import {
   DEFAULT_MAX_REPAIR_ROUNDS,
   repairLimitRefusal,
 } from "./RepairRounds.ts";
+import { DEFAULT_TURN_TIMEOUT_MS } from "./TurnTimeLimit.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
   LOCAL_COORDINATOR_WORKER_ID,
@@ -912,7 +913,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       ),
     ));
 
-  const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? 300_000);
+  const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS);
   const currentTimeMs = (): Effect.Effect<number> =>
     options.now !== undefined ? Effect.sync(options.now) : Clock.currentTimeMillis;
 

@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   type Acting,
+  classifyOperation,
   personMustAct,
   reasonRole,
   requestRole,
@@ -72,6 +73,13 @@ export function boardWaits(op: Op, steering = true): Wait[] {
       ...(boardKind(reason) === "status" ? { reason } : {}),
     });
   add("charge", op.updatedAtMs, (op.pendingCharges ?? 0) > 0);
+  // Its own kind would be a closed literal older clients cannot read; they show the build's state.
+  if (op.question)
+    waits.push({
+      kind: "status",
+      sinceMs: op.question.askedAtMs,
+      reason: classifyOperation(op).reason,
+    });
   return waits;
 }
 

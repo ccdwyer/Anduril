@@ -4259,6 +4259,10 @@
   "88c21478c28ded33": "Each check runs AI-written code in a disposable copy. Setup can download packages. The sandbox blocks network access during the check and protects your project files. Without it the check stops.",
   "af9f3bea09ed6d21": "Copy commands",
   "1399ce853bac3be0": "Select the commands above and copy them manually.",
+  "5c8b555bec069929": "Answer",
+  "4adbe7d6f1ade387": "The build waits for the answer and stops if it takes too long.",
+  "a0ec2d5a4a081763": ["Answer by ", ["time"], " or this build stops."],
+  "11cccede51709dd6": "This build stopped before the builder’s question was answered. It is too late to answer here: a message sent now does not reach the build. Open the Factory board to start the build again.",
   "eb4338e823bacf4c": "Continuation not confirmed",
   "1f3abd9ae2170073": [
     [
@@ -26241,6 +26245,7 @@
   "6c2a9314018d4e77": "Ask a project owner to grant this permission.",
   "c6bada71bd146587": "A project approver must deliver this build.",
   "641abc6d6aaf8e16": "Undone in your project",
+  "fb8c71d09b0d04b1": "The builder has a question",
   "ca40fc0b2ea325b8": "Approval is on hold. Resolve the outstanding review before continuing.",
   "48206698327a38b9": "Waiting for the project owner to approve this build.",
   "2a84586a41d145c7": "Waiting for a project approver to approve this build.",

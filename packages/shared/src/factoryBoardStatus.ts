@@ -346,6 +346,7 @@ export const boardAttention = (op: Op | null) => {
     lane === "review" ||
     lane === "unknown" ||
     hasEscalation(op) ||
+    op?.question !== undefined ||
     (op?.pendingCharges ?? 0) > 0
   );
 };
