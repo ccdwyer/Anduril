@@ -27,7 +27,7 @@ type Problem = "read" | "save" | "changed" | Refused;
 /** The control that had the focus is gone or disabled by the time these appear. */
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
-/** What starts ticked. After a change, a choice stays only where the reason to hold the file did not change. */
+/** What starts ticked. After a change, choices stay, but a tick never covers a new reason to hold the file. */
 const startTicks = (
   files: ReadonlyArray<FactoryFirstVersionFile>,
   previous?: { readonly listing: Ready; readonly ticked: ReadonlySet<string> },
@@ -35,7 +35,11 @@ const startTicks = (
   const known = new Map(previous?.listing.files.map((file) => [file.path, file.hold]));
   return new Set(
     files.flatMap(({ path, hold }) =>
-      (previous && known.has(path) && known.get(path) === hold ? previous.ticked.has(path) : !hold)
+      (
+        previous && known.has(path)
+          ? previous.ticked.has(path) && (!hold || known.get(path) === hold)
+          : !hold
+      )
         ? path
         : [],
     ),
@@ -107,6 +111,8 @@ export function FirstVersion({
   };
   const run = async (work: () => Promise<void>) => {
     if (waiting) return;
+    // A new alert, so that the same answer is announced again.
+    setProblem(null);
     setBusy(true);
     await work();
     setBusy(false);
@@ -163,7 +169,8 @@ export function FirstVersion({
       </div>
     );
 
-  const { files, leftOut } = listing;
+  const { files, leftOut, moreLeftOut } = listing;
+  const leftOutNames = leftOut.join(", ");
   const secrets = files.filter((file) => file.hold === "secret");
   const large = files.filter((file) => file.hold === "too_large");
   const bytes = files.reduce((sum, file) => sum + (ticked.has(file.path) ? file.bytes : 0), 0);
@@ -175,9 +182,10 @@ export function FirstVersion({
     >
       <h4
         tabIndex={-1}
-        ref={problem ? undefined : focusOnMount}
+        // An alert below mounts after this and takes the focus instead.
+        ref={focusOnMount}
         className="font-medium text-sm outline-none"
-      >{gt`These files will be saved`}</h4>
+      >{gt`Choose the files to save`}</h4>
       {alert}
       <p role="status">
         {gt`${{ selected: ticked.size }} of ${{ total: files.length }} files`} ·{" "}
@@ -197,11 +205,15 @@ export function FirstVersion({
       {[...secrets, ...large].some((file) => !ticked.has(file.path) && !file.keptByIgnore) && (
         <p>{gt`Unticked files that may hold a password, and files larger than 10 MB, stay out of later versions too. None of your files change.`}</p>
       )}
-      {listing.suggestedIgnore && (
+      {listing.suggestedIgnore && ticked.has(".gitignore") && (
         <p>{gt`“.gitignore” is a new file. It keeps folders that can be made again, and “.env” files, out of later versions.`}</p>
       )}
       {leftOut.length > 0 && (
-        <p className="break-all text-muted-foreground">{gt`Left out: ${{ folders: leftOut.join(", ") }}`}</p>
+        <p className="break-all text-muted-foreground">
+          {moreLeftOut
+            ? gt`Left out: ${{ folders: leftOutNames }} and ${{ count: moreLeftOut }} more`
+            : gt`Left out: ${{ folders: leftOutNames }}`}
+        </p>
       )}
       {listing.needsName && (
         <div className="space-y-1">
@@ -311,7 +323,9 @@ function RefusedNotice({ refused }: { refused: Refused }) {
           ? gt`There is another project with its own saved versions in this folder: ${{ folders }}. Choose a folder with one project in it.`
           : refused.reason === "too_many"
             ? gt`There are more than 2,000 files here, most of them in: ${{ folders }}. Name what you do not need in a “.gitignore” file, then try again.`
-            : gt`These files are larger than 200 MB together, most of it in: ${{ folders }}. Name what you do not need in a “.gitignore” file, then try again.`}
+            : refused.reason === "staged"
+              ? gt`Git holds a different, staged copy of: ${{ folders }}. Make the first commit with Git yourself, so that this copy is not lost.`
+              : gt`These files are larger than 200 MB together, most of it in: ${{ folders }}. Name what you do not need in a “.gitignore” file, then try again.`}
     </p>
   );
 }

@@ -504,10 +504,19 @@ export const FactoryFirstVersionFile = Schema.Struct({
   keptByIgnore: Schema.optionalKey(Schema.Literal(true)),
 });
 export type FactoryFirstVersionFile = typeof FactoryFirstVersionFile.Type;
-/** Nothing can be saved: a repository around or inside the folder, or too much in it. */
+/**
+ * Nothing can be saved: a repository around or inside the folder, too much in it, or staged content
+ * that the folder does not hold and a save would drop.
+ */
 const FactoryFirstVersionRefused = Schema.Struct({
   status: Schema.Literal("refused"),
-  reason: Schema.Literals(["inside_repository", "contains_repository", "too_many", "too_big"]),
+  reason: Schema.Literals([
+    "inside_repository",
+    "contains_repository",
+    "too_many",
+    "too_big",
+    "staged",
+  ]),
   folders: Schema.Array(Schema.String),
 });
 export const FactoryFirstVersion = Schema.Union([
@@ -519,6 +528,8 @@ export const FactoryFirstVersion = Schema.Union([
     files: Schema.Array(FactoryFirstVersionFile),
     /** Dependency, build and cache folders, and links that lead outside the folder. */
     leftOut: Schema.Array(Schema.String),
+    /** How many more there are than `leftOut` names. */
+    moreLeftOut: Schema.optionalKey(NonNegativeInt),
     /** The listed `.gitignore` is a suggestion that is not in the folder yet. */
     suggestedIgnore: Schema.Boolean,
     /** Git knows no name for this person on this computer. */

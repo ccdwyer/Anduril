@@ -15163,10 +15163,11 @@
   "4697ad64a101b39a": "Bitte den Administrator um Schreibzugriff auf die Versionsverwaltung und aktualisiere dann die Ansicht.",
   "d70bbb06fcb511a1": "Erste Version speichern",
   "f1ad5ccb4f51da4b": "Erste Version",
-  "9aee0772ac3ad971": "Diese Dateien werden gespeichert",
+  "4032da560f536adb": "Wähle die Dateien zum Speichern aus",
   "d4d3f6a41d093816": [["selected"], " von ", ["total"], " Dateien"],
   "3c2b2d78ef3264c3": "Nicht ausgewählte Dateien, die ein Passwort enthalten könnten, und Dateien über 10 MB bleiben auch aus späteren Versionen heraus. Keine deiner Dateien wird geändert.",
   "05bc15645bad7941": "„.gitignore“ ist eine neue Datei. Sie hält Ordner, die neu erzeugt werden können, und „.env“-Dateien aus späteren Versionen heraus.",
+  "39df15763b6d1f61": ["Ausgelassen: ", ["folders"], " und ", ["count"], " weitere"],
   "b27fe1f72b955135": ["Ausgelassen: ", ["folders"]],
   "c9921b2260e629fa": "Jede Version zeigt, wer sie gespeichert hat. Der Name wird nur für dieses Projekt verwendet.",
   "4e60689cde19adc6": [
@@ -15192,6 +15193,11 @@
     "Hier liegen mehr als 2.000 Dateien, die meisten in: ",
     ["folders"],
     ". Trage in eine „.gitignore“-Datei ein, was du nicht brauchst, und versuche es erneut."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git hält eine andere, vorgemerkte Fassung bereit von: ",
+    ["folders"],
+    ". Mach den ersten Commit selbst mit Git, damit diese Fassung nicht verloren geht."
   ],
   "a6d630fd77c5e03a": [
     "Diese Dateien sind zusammen größer als 200 MB, das meiste davon in: ",

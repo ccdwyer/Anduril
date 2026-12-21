@@ -16186,10 +16186,11 @@
   "4697ad64a101b39a": "Poproś administratora o uprawnienia do wprowadzania zmian w systemie kontroli wersji, a następnie odśwież widok.",
   "d70bbb06fcb511a1": "Zapisz pierwszą wersję",
   "f1ad5ccb4f51da4b": "Pierwsza wersja",
-  "9aee0772ac3ad971": "Te pliki zostaną zapisane",
+  "4032da560f536adb": "Wybierz pliki do zapisania",
   "d4d3f6a41d093816": ["Pliki: ", ["selected"], " z ", ["total"]],
   "3c2b2d78ef3264c3": "Niezaznaczone pliki, które mogą zawierać hasło, oraz pliki większe niż 10 MB nie trafią też do późniejszych wersji. Żaden z Twoich plików się nie zmieni.",
   "05bc15645bad7941": "„.gitignore” to nowy plik. Dzięki niemu foldery, które można utworzyć ponownie, i pliki „.env” nie trafią do późniejszych wersji.",
+  "39df15763b6d1f61": ["Pominięto: ", ["folders"], " i jeszcze ", ["count"]],
   "b27fe1f72b955135": ["Pominięto: ", ["folders"]],
   "c9921b2260e629fa": "Każda wersja pokazuje, kto ją zapisał. Ta nazwa jest używana tylko w tym projekcie.",
   "4e60689cde19adc6": [
@@ -16217,6 +16218,11 @@
     "Jest tu ponad 2000 plików, większość w: ",
     ["folders"],
     ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git ma inną, przygotowaną do zatwierdzenia kopię: ",
+    ["folders"],
+    ". Zrób pierwszy commit samodzielnie w Git, aby ta kopia nie przepadła."
   ],
   "a6d630fd77c5e03a": [
     "Te pliki mają razem ponad 200 MB, większość w: ",

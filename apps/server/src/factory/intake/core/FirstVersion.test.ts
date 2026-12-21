@@ -18,6 +18,9 @@ beforeEach(() => {
   NodeFS.writeFileSync(home + "/gitconfig", "[user]\n name = Robin\n email = robin@example.test\n");
   vi.stubEnv("GIT_CONFIG_GLOBAL", home + "/gitconfig");
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  // What a failed clean-up leaves goes away with this folder.
+  NodeFS.mkdirSync(home + "/tmp");
+  for (const name of ["TMPDIR", "TEMP"]) vi.stubEnv(name, home + "/tmp");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -225,7 +228,8 @@ it("finishes a repository without a commit and leaves its settings alone", async
   write({
     "index.html": "x",
     ".env": "A=1",
-    ".gitattributes": "*.html filter=shout",
+    ".gitattributes": "* text=auto\n*.html filter=shout",
+    "win.txt": "a\r\nb\r\n",
     ".git/hooks/post-commit": "#!/bin/sh\ntouch ran\n",
     ".git/hooks/reference-transaction": "#!/bin/sh\ntouch ran\n",
   });
@@ -237,13 +241,134 @@ it("finishes a repository without a commit and leaves its settings alone", async
   const config = NodeFS.readFileSync(root + "/.git/config", "utf8");
   const listing = await ready();
   assert.deepStrictEqual(await saveFirstVersion(root, ticked(listing)), { status: "saved" });
-  assert.deepStrictEqual(tracked(), [".gitattributes", ".gitignore", "index.html"]);
+  assert.deepStrictEqual(tracked(), [".gitattributes", ".gitignore", "index.html", "win.txt"]);
+  // The person's own rule for line endings, which any other commit would follow too.
+  assert.strictEqual(git("cat-file", "-s", "HEAD:win.txt"), "4");
   assert.strictEqual(git("show", "HEAD:index.html"), "x");
   assert.strictEqual(git("branch", "--show-current"), "trunk");
   assert.strictEqual(git("ls-files", ".env"), "");
   assert.strictEqual(NodeFS.readFileSync(root + "/.git/config", "utf8"), config);
   assert.include(NodeFS.readFileSync(root + "/.git/info/exclude", "utf8"), "\n/.env\n");
   assert.isFalse(NodeFS.existsSync(root + "/ran"));
+});
+
+it("refuses to drop staged content that is nowhere else", async () => {
+  git("init", "-q");
+  write({
+    "a.txt": "first",
+    "gone.txt": "x",
+    "dist/i.js": "x",
+    "win.txt": "a\r\n",
+    "same.txt": "x",
+  });
+  write({ "added.txt": "x" });
+  git("-c", "core.autocrlf=true", "add", "a.txt", "gone.txt", "dist/i.js", "win.txt", "same.txt");
+  git("add", "--intent-to-add", "added.txt");
+  const seen = ticked(await ready());
+  write({ "a.txt": "second", "dist/i.js": "y" });
+  NodeFS.rmSync(root + "/gone.txt");
+  const index = NodeFS.readFileSync(root + "/.git/index");
+  const staged = {
+    status: "refused",
+    reason: "staged",
+    folders: ["a.txt", "dist/i.js", "gone.txt"],
+  };
+  assert.deepStrictEqual(await listFirstVersion(root), staged as never);
+  assert.deepStrictEqual(await saveFirstVersion(root, seen), staged as never);
+  assert.isTrue(index.equals(NodeFS.readFileSync(root + "/.git/index")));
+  assert.isFalse(NodeFS.existsSync(root + "/.gitignore"));
+});
+
+it("leaves a repository as it was when the commit cannot be made", async () => {
+  git("init", "-q", "-b", "trunk");
+  write({ "index.html": "x", ".env": "A=1", ".git/info/exclude": "mine\n" });
+  git("add", "index.html");
+  const kept = ["index", "info/exclude"].map((name) => NodePath.join(root, ".git", name));
+  const before = kept.map((file) => NodeFS.readFileSync(file, "hex"));
+  const input = ticked(await ready());
+  write({ ".git/refs/heads/trunk.lock": "" });
+  const failure = await saveFirstVersion(root, input).catch((error: Error) => error.message);
+  assert.strictEqual(failure, "Git could not update-ref.");
+  assert.deepStrictEqual(
+    kept.map((file) => NodeFS.readFileSync(file, "hex")),
+    before,
+  );
+  assert.isFalse(NodeFS.existsSync(root + "/.gitignore"));
+  assert.isFalse(NodeFS.existsSync(root + "/.git/index.lock"));
+  assert.deepInclude((await ready()).files, { path: ".env", bytes: 3, hold: "secret" });
+
+  // A Git command that is still running owns the index.
+  NodeFS.rmSync(root + "/.git/refs/heads/trunk.lock");
+  write({ ".git/index.lock": "theirs" });
+  assert.isDefined(await saveFirstVersion(root, input).catch((error: Error) => error.message));
+  assert.strictEqual(NodeFS.readFileSync(root + "/.git/index.lock", "utf8"), "theirs");
+  assert.throws(() => git("rev-parse", "--verify", "--quiet", "HEAD"));
+});
+
+it.each(["exclude", "info"])(
+  "does not write through a linked %s out of the project",
+  async (name) => {
+    git("init", "-q");
+    write({ "index.html": "x", ".env": "A=1" });
+    NodeFS.mkdirSync(home + "/info");
+    NodeFS.writeFileSync(home + "/info/exclude", "outside\n");
+    NodeFS.rmSync(root + "/.git/info", { recursive: true, force: true });
+    if (name === "exclude") NodeFS.mkdirSync(root + "/.git/info");
+    const link = name === "info" ? "info" : "info/exclude";
+    NodeFS.symlinkSync(NodePath.join(home, link), NodePath.join(root, ".git", link));
+    const failure = await saveFirstVersion(root, ticked(await ready())).catch(
+      (error: Error) => error.message,
+    );
+    assert.strictEqual(failure, "Git's list of ignored files is a link.");
+    assert.strictEqual(NodeFS.readFileSync(home + "/info/exclude", "utf8"), "outside\n");
+    assert.isFalse(NodeFS.existsSync(root + "/.gitignore"));
+    assert.throws(() => git("rev-parse", "--verify", "--quiet", "HEAD"));
+  },
+);
+
+it("reports a saved version even when the clean-up fails", async () => {
+  write({ "index.html": "x" });
+  const input = ticked(await ready());
+  const rm = vi.spyOn(NodeFS.promises, "rm").mockRejectedValue(new Error("busy"));
+  NodeModule.syncBuiltinESMExports();
+  assert.deepStrictEqual(await saveFirstVersion(root, input), { status: "saved" });
+  assert.strictEqual(rm.mock.calls.length, 2);
+  assert.deepStrictEqual(tracked(), [".gitignore", "index.html"]);
+});
+
+it("removes a half-written ignore file, but never one that appeared meanwhile", async () => {
+  write({ "index.html": "x" });
+  const input = ticked(await ready());
+  const open = NodeFSP.open;
+  let full = true;
+  vi.spyOn(NodeFS.promises, "open").mockImplementation((async (...args: [string, string]) => {
+    if (args[0] !== root + "/.gitignore" || args[1] !== "wx") return open(...args);
+    if (!full) write({ ".gitignore": "theirs" });
+    const handle = await open(...args);
+    handle.writeFile = async () => {
+      await handle.write("node_mod");
+      throw new Error("disk full");
+    };
+    return handle;
+  }) as never);
+  NodeModule.syncBuiltinESMExports();
+  const save = () => saveFirstVersion(root, input).catch((error: Error) => error.message);
+  assert.strictEqual(await save(), "disk full");
+  assert.deepStrictEqual(NodeFS.readdirSync(root), ["index.html"]);
+  full = false;
+  assert.include(await save(), "EEXIST");
+  assert.strictEqual(NodeFS.readFileSync(root + "/.gitignore", "utf8"), "theirs");
+});
+
+it("ties the list to its folder, and says how many folders it does not name", async () => {
+  write(Object.fromEntries(Array.from({ length: 22 }, (_, i) => [`p${i}/dist/i.js`, "x"])));
+  const listing = await ready();
+  assert.strictEqual(listing.leftOut.length, 20);
+  assert.strictEqual(listing.moreLeftOut, 2);
+  NodeFS.cpSync(root, home + "/copy", { recursive: true });
+  assert.deepStrictEqual(await saveFirstVersion(home + "/copy", ticked(listing)), {
+    status: "changed",
+  });
 });
 
 it("removes only what it made when it cannot finish", async () => {

@@ -14788,10 +14788,11 @@
   "4697ad64a101b39a": "Ask the administrator for permission to change source control, then refresh.",
   "d70bbb06fcb511a1": "Save a first version",
   "f1ad5ccb4f51da4b": "First version",
-  "9aee0772ac3ad971": "These files will be saved",
+  "4032da560f536adb": "Choose the files to save",
   "d4d3f6a41d093816": [["selected"], " of ", ["total"], " files"],
   "3c2b2d78ef3264c3": "Unticked files that may hold a password, and files larger than 10 MB, stay out of later versions too. None of your files change.",
   "05bc15645bad7941": "“.gitignore” is a new file. It keeps folders that can be made again, and “.env” files, out of later versions.",
+  "39df15763b6d1f61": ["Left out: ", ["folders"], " and ", ["count"], " more"],
   "b27fe1f72b955135": ["Left out: ", ["folders"]],
   "c9921b2260e629fa": "Every version shows who saved it. It is used for this project only.",
   "4e60689cde19adc6": [
@@ -14817,6 +14818,11 @@
     "There are more than 2,000 files here, most of them in: ",
     ["folders"],
     ". Name what you do not need in a “.gitignore” file, then try again."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git holds a different, staged copy of: ",
+    ["folders"],
+    ". Make the first commit with Git yourself, so that this copy is not lost."
   ],
   "a6d630fd77c5e03a": [
     "These files are larger than 200 MB together, most of it in: ",

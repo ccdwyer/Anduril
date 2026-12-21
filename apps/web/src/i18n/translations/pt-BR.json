@@ -15110,10 +15110,11 @@
   "4697ad64a101b39a": "Peça ao administrador permissão para alterar o controle de versão e atualize a página.",
   "d70bbb06fcb511a1": "Salvar uma primeira versão",
   "f1ad5ccb4f51da4b": "Primeira versão",
-  "9aee0772ac3ad971": "Estes arquivos serão salvos",
+  "4032da560f536adb": "Escolha os arquivos para salvar",
   "d4d3f6a41d093816": [["selected"], " de ", ["total"], " arquivos"],
   "3c2b2d78ef3264c3": "Arquivos não marcados que podem conter uma senha e arquivos maiores que 10 MB também ficam fora das versões futuras. Nenhum dos seus arquivos é alterado.",
   "05bc15645bad7941": "“.gitignore” é um arquivo novo. Ele mantém fora das versões futuras as pastas que podem ser geradas de novo e os arquivos “.env”.",
+  "39df15763b6d1f61": ["Não incluído: ", ["folders"], " e mais ", ["count"]],
   "b27fe1f72b955135": ["Não incluído: ", ["folders"]],
   "c9921b2260e629fa": "Cada versão mostra quem a salvou. O nome é usado somente neste projeto.",
   "4e60689cde19adc6": [
@@ -15140,6 +15141,11 @@
     "Há mais de 2.000 arquivos aqui, a maioria em: ",
     ["folders"],
     ". Indique o que você não precisa em um arquivo “.gitignore” e tente novamente."
+  ],
+  "0de5fe76297a9fd1": [
+    "O Git tem uma cópia preparada diferente de: ",
+    ["folders"],
+    ". Faça você mesmo o primeiro commit com o Git para não perder essa cópia."
   ],
   "a6d630fd77c5e03a": [
     "Estes arquivos somam mais de 200 MB, a maior parte em: ",

@@ -22,7 +22,7 @@ describe("WebSocket RPC contracts", () => {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
     // Keep prior revisions. Add a row when raising the minimum for an incompatible change.
     const revisions: Record<number, string> = {
-      1: "7ad95251cf515f8d19dc06dfc300e6cd8ddabc543e84d83c2d1773983cdc5057",
+      1: "dd5a7ecf333391978008ebe9b580e86c53c370477c2bcaa7cfce6534eeb52313",
     };
     expect(FACTORY_CLIENT_VERSION).toBeGreaterThanOrEqual(MINIMUM_FACTORY_CLIENT_VERSION);
     expect(digest).toBe(revisions[MINIMUM_FACTORY_CLIENT_VERSION]);

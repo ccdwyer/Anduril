@@ -16,7 +16,7 @@ import { scanCheckpointPayload } from "../../fleet/checkpoints/CheckpointSecretS
 import { gitEnvironment, resolveGit } from "../../verification/TrustedTools.ts";
 
 const MB = 1024 * 1024;
-const limits = { files: 2000, file: 10 * MB, total: 200 * MB, scan: MB };
+const limits = { files: 2000, file: 10 * MB, total: 200 * MB, scan: MB / 4, named: 20 };
 
 const OWN_FOLDER = ".git-first-version-";
 /** Never offered: what a tool can make again. */
@@ -77,30 +77,26 @@ const holdsSecret = async (path: string, content: Buffer) => {
   return SECRET_NAME.test(name) || scanned(content);
 };
 const OVERLAP = 16 * 1024;
+/** Searches all of the content, a piece at a time so that the server keeps answering. */
 const scanned = async (content: Buffer) => {
   const order = content.subarray(0, 2).toString("hex");
   const wide = order === "fffe" ? "utf-16le" : order === "feff" ? "utf-16be" : null;
   const text = wide ? Buffer.from(new TextDecoder(wide).decode(content)) : content;
-  if (await search(text)) return true;
-  if (!text.includes(0)) return false;
-  // UTF-16 text without a mark: every other byte of a password is zero.
-  const letters = text.filter((byte) => byte !== 0);
-  return letters.length < text.length * 0.75 && search(letters);
-};
-/** Searches all of the content, a piece at a time so that the server keeps answering. */
-const search = async (text: Uint8Array) => {
   for (let start = 0; start < text.length; start += limits.scan) {
-    const { passed } = scanCheckpointPayload({
-      sourceCommit: "",
-      turnSummary: "",
-      openWaits: [],
-      uncommittedDiffBytes: text.subarray(Math.max(0, start - OVERLAP), start + limits.scan),
-    });
-    if (!passed) return true;
+    const piece = text.subarray(Math.max(0, start - OVERLAP), start + limits.scan);
+    if (hasSecret(piece)) return true;
+    if (piece.includes(0)) {
+      // UTF-16 text without a mark: every other byte of a password is zero.
+      const letters = piece.filter((byte) => byte !== 0);
+      if (letters.length < piece.length * 0.75 && hasSecret(letters)) return true;
+    }
     await NodeTimersPromises.setImmediate();
   }
   return false;
 };
+const hasSecret = (uncommittedDiffBytes: Uint8Array) =>
+  !scanCheckpointPayload({ sourceCommit: "", turnSummary: "", openWaits: [], uncommittedDiffBytes })
+    .passed;
 
 const FLAGS = [
   "-c",
@@ -256,10 +252,42 @@ const listPaths = async ({ root, gitDir }: Place, args: ReadonlyArray<string>) =
   };
 };
 
+const stagedFiles = (root: string) => git(root, ["ls-files", "--stage", "-z"]);
+/** Staged content that a new index would drop for good, because the folder does not hold it. */
+const stagedOnly = async (root: string, staged: string) => {
+  const lost: string[] = [];
+  for (const entry of staged.split("\0").filter(Boolean)) {
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    const id = entry.split(" ")[1]!;
+    if (!(await holds(NodePath.join(root, path), id).catch(() => false))) lost.push(path);
+  }
+  return lost;
+};
+const holds = async (file: string, id: string) => {
+  const blob = (size: number) =>
+    NodeCrypto.createHash(id.length === 64 ? "sha256" : "sha1").update(`blob ${size}\0`);
+  if (id === blob(0).digest("hex")) return true;
+  const stat = await NodeFSP.lstat(file);
+  if (stat.size > limits.file) {
+    const hash = blob(stat.size);
+    for await (const part of NodeFS.createReadStream(file)) hash.update(part);
+    return hash.digest("hex") === id;
+  }
+  const content = stat.isSymbolicLink()
+    ? Buffer.from(await NodeFSP.readlink(file))
+    : await NodeFSP.readFile(file);
+  // Git may have changed the line endings when it staged the file.
+  const lines = Buffer.from(content.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
+  return [content, lines].some((c) => blob(c.length).update(c).digest("hex") === id);
+};
+
 interface Listing {
   readonly fingerprint: Sha256Hex;
   readonly files: ReadonlyArray<FactoryFirstVersionFile>;
   readonly leftOut: ReadonlyArray<string>;
+  readonly moreLeftOut?: number;
+  /** What Git had staged while this was read. */
+  readonly staged: string;
   /** The `.gitignore` to add when the folder has none. */
   readonly suggested: Buffer | null;
 }
@@ -295,12 +323,16 @@ const readFolder = async (
     else if (path.includes("\uFFFD")) leftOut.add(path);
   }
   if (nested.length) return refused("contains_repository", nested.slice(0, 3));
+  const staged = place.gitDir ? await stagedFiles(root) : "";
+  const lost = await stagedOnly(root, staged);
+  if (lost.length) return refused("staged", lost.slice(0, 3));
   const counted = entries.filter((e) => e.stat.isFile() && e.stat.size <= limits.file);
   if (counted.reduce((sum, e) => sum + e.stat.size, 0) > limits.total)
     return refused("too_big", largest(counted.map((e) => [e.path, e.stat.size])));
 
   const hash = NodeCrypto.createHash("sha256");
   const note = (...parts: ReadonlyArray<unknown>) => hash.update(JSON.stringify(parts) + "\n");
+  note("folder", root);
   const files: FactoryFirstVersionFile[] = [];
   const target = async (path: string) => {
     if (!copy?.ticked.has(path)) return undefined;
@@ -370,7 +402,9 @@ const readFolder = async (
     files: files.map((file) =>
       kept.has(file.path) ? { ...file, keptByIgnore: true as const } : file,
     ),
-    leftOut: [...leftOut].toSorted().slice(0, 20),
+    leftOut: [...leftOut].toSorted().slice(0, limits.named),
+    ...(leftOut.size > limits.named ? { moreLeftOut: leftOut.size - limits.named } : {}),
+    staged,
     suggested,
   };
 };
@@ -384,7 +418,7 @@ export const listFirstVersion = async (folder: string): Promise<FactoryFirstVers
   try {
     const listing = await readFolder(place, scratch);
     if ("status" in listing) return listing;
-    const { suggested, ...rest } = listing;
+    const { suggested, staged: _, ...rest } = listing;
     return {
       status: "ready",
       ...rest,
@@ -392,8 +426,13 @@ export const listFirstVersion = async (folder: string): Promise<FactoryFirstVers
       needsName: !(await ownSetting(place.root, "user.name")),
     };
   } finally {
-    await NodeFSP.rm(scratch, { recursive: true, force: true });
+    await inTurn([() => NodeFSP.rm(scratch, { recursive: true, force: true })]);
   }
+};
+
+/** Tries every step. Failing to tidy up must not hide what happened, or stop the next step. */
+const inTurn = async (steps: ReadonlyArray<() => Promise<unknown>>) => {
+  for (const step of steps) await step().catch(() => undefined);
 };
 
 /** One `info/exclude` line that matches exactly this path. */
@@ -418,7 +457,9 @@ export const saveFirstVersion = async (
   const { root } = place;
   const scratch = await scratchFolder();
   let own: string | undefined;
-  let wroteIgnore = false;
+  let lock: string | undefined;
+  let saved = false;
+  const undo: Array<() => Promise<unknown>> = [];
   try {
     const staged = NodePath.join(scratch, "files");
     await NodeFSP.mkdir(staged);
@@ -475,12 +516,34 @@ export const saveFirstVersion = async (
         GIT_COMMITTER_EMAIL: email,
       },
     );
+    const draft = { ...build, GIT_WORK_TREE: root, GIT_INDEX_FILE: NodePath.join(scratch, "new") };
+    await git(root, ["read-tree", commit], draft);
+    // Only so that Git does not have to compare every file again.
+    await tryGit(root, ["update-index", "-q", "--refresh"], draft);
+    // Git's own lock: a Git command in a terminal cannot stage anything until this is done.
+    const next = NodePath.join(gitDir, "index.lock");
+    await NodeFSP.copyFile(draft.GIT_INDEX_FILE, next, NodeFS.constants.COPYFILE_EXCL);
+    lock = next;
+    if (place.gitDir && (await stagedFiles(root)) !== listing.staged) return { status: "changed" };
+
     // Too large counts as well: nothing searched that file.
     const held = listing.files.filter((f) => f.hold && !ticked.has(f.path));
     if (held.length) {
       const exclude = NodePath.resolve(
         root,
         await git(root, ["rev-parse", "--git-path", "info/exclude"], env),
+      );
+      // A copied project can bring its own `.git`, where these may lead to files elsewhere.
+      const kind = (path: string) => NodeFS.lstatSync(path, { throwIfNoEntry: false });
+      const folder = kind(NodePath.dirname(exclude));
+      if (folder?.isDirectory() === false || kind(exclude)?.isFile() === false)
+        throw new Error("Git's list of ignored files is a link.");
+      const before = await NodeFSP.readFile(exclude).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      undo.push(() =>
+        before ? NodeFSP.writeFile(exclude, before) : NodeFSP.rm(exclude, { force: true }),
       );
       await NodeFSP.mkdir(NodePath.dirname(exclude), { recursive: true });
       await NodeFSP.appendFile(
@@ -490,29 +553,37 @@ export const saveFirstVersion = async (
       );
     }
     if (listing.suggested && ticked.has(".gitignore")) {
-      await NodeFSP.writeFile(NodePath.join(root, ".gitignore"), listing.suggested, { flag: "wx" });
-      wroteIgnore = true;
+      const file = NodePath.join(root, ".gitignore");
+      // Fails when somebody made one meanwhile, and only then it is not ours to remove.
+      const handle = await NodeFSP.open(file, "wx");
+      undo.push(() => NodeFSP.rm(file, { force: true }));
+      try {
+        await handle.writeFile(listing.suggested);
+      } finally {
+        await handle.close();
+      }
     }
-    const index = {
-      ...build,
-      GIT_WORK_TREE: root,
-      GIT_INDEX_FILE: NodePath.join(gitDir, "index"),
-    };
-    await git(root, ["read-tree", commit], index);
-    // Only so that Git does not have to compare every file again.
-    await tryGit(root, ["update-index", "-q", "--refresh"], index);
     // An empty old value: refused if the branch got a commit in the meantime.
     await git(
       root,
       ["update-ref", "-m", "commit (initial): First version", "HEAD", commit, ""],
       env,
     );
+    // An existing repository has its first version from here on.
+    saved = !own;
+    await NodeFSP.rename(next, NodePath.join(gitDir, "index"));
+    lock = undefined;
     if (own) await NodeFSP.rename(gitDir, NodePath.join(root, ".git"));
-    wroteIgnore = false;
+    saved = true;
     return { status: "saved" };
   } finally {
-    if (wroteIgnore) await NodeFSP.rm(NodePath.join(root, ".gitignore"), { force: true });
-    if (own) await NodeFSP.rm(own, { recursive: true, force: true });
-    await NodeFSP.rm(scratch, { recursive: true, force: true });
+    const remove = (path: string | undefined) =>
+      path ? [() => NodeFSP.rm(path, { recursive: true, force: true })] : [];
+    await inTurn([
+      ...(saved ? [] : undo.toReversed()),
+      ...remove(lock),
+      ...remove(own),
+      ...remove(scratch),
+    ]);
   }
 };

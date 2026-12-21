@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Real project folders.
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import { projectFolder } from "./RepositorySetup.testSupport.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -13,6 +14,7 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -195,6 +197,66 @@ it.effect("only an owner who may change source control saves a first version", (
     NodeFS.rmSync(config.repoPath + "/.git", { recursive: true });
     auditFails = true;
     assert.strictEqual((yield* rpc.saveFirstVersion(input, saver).pipe(audit)).status, "saved");
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("reads one folder at a time, and the folder the project has by then", () =>
+  Effect.gen(function* () {
+    const { rpc, sql, config } = yield* setup;
+    NodeFS.writeFileSync(config.repoPath + "/index.html", "x");
+    const saver = { ...owner, scopes: [...owner.scopes, AuthSourceControlWriteScope] };
+    const list = rpc.firstVersion({ projectId }, saver);
+    const { mkdtemp, rm } = NodeFS.promises;
+    let open = 0;
+    let most = 0;
+    let started = () => {};
+    let gate = Promise.resolve();
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        vi.spyOn(NodeFS.promises, "mkdtemp").mockImplementation((async (prefix: string) => {
+          most = Math.max(most, ++open);
+          started();
+          await gate;
+          return mkdtemp(prefix);
+        }) as never);
+        vi.spyOn(NodeFS.promises, "rm").mockImplementation(async (...args) => {
+          open--;
+          return rm(...args);
+        });
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          vi.restoreAllMocks();
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
+    const [listing] = yield* Effect.all([list, list, list], { concurrency: 3 });
+    assert.strictEqual(most, 1);
+    if (listing.status !== "ready") return assert.fail(listing.reason);
+
+    // The project moves to a copy while a save waits for its turn.
+    NodeFS.cpSync(config.repoPath, config.repoPath + "-copy", { recursive: true });
+    const input = {
+      projectId,
+      fingerprint: listing.fingerprint,
+      paths: ["index.html"],
+      name: "Kim" as never,
+    };
+    const { promise, resolve: letGo } = Promise.withResolvers<void>();
+    gate = promise;
+    const reading = new Promise<void>((resolve) => (started = resolve));
+    const first = yield* Effect.forkChild(list);
+    yield* Effect.promise(() => reading);
+    const save = yield* Effect.forkChild(rpc.saveFirstVersion(input, saver));
+    for (let i = 0; i < 100; i++) yield* Effect.yieldNow;
+    yield* sql`UPDATE projection_projects SET workspace_root=${config.repoPath + "-copy"}`;
+    letGo();
+    yield* Fiber.join(first);
+    const saved = yield* Fiber.join(save);
+    NodeFS.rmSync(config.repoPath + "-copy", { recursive: true });
+    assert.deepStrictEqual(saved, { status: "changed" });
+    assert.isFalse(NodeFS.existsSync(config.repoPath + "/.git"));
   }).pipe(Effect.scoped, provide, defaults),
 );
 

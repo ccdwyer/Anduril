@@ -1272,10 +1272,18 @@ const make = Effect.gen(function* () {
           message: cause instanceof Error ? cause.message : "Could not read this folder.",
         }),
     });
+  // One at a time: each reads and searches up to 200 MB. The folder and the person's rights are
+  // looked up after the wait, because both can change during it.
+  const reading = yield* Semaphore.make(1);
   const firstVersion: PluginRpc["Service"]["firstVersion"] = Effect.fn("PluginRpc.firstVersion")(
     function* (input, session) {
-      const { folder } = yield* ownedFolder(session, input.projectId);
-      const listing = yield* readFiles(() => listFirstVersion(folder));
+      const listing = yield* reading.withPermits(1)(
+        ownedFolder(session, input.projectId).pipe(
+          Effect.flatMap(({ folder }) =>
+            Effect.uninterruptible(readFiles(() => listFirstVersion(folder))),
+          ),
+        ),
+      );
       return (
         listing ??
         (yield* new FactoryPluginError({
@@ -1285,14 +1293,18 @@ const make = Effect.gen(function* () {
       );
     },
   );
-  const saving = yield* Semaphore.make(1);
   const saveFirstVersion: PluginRpc["Service"]["saveFirstVersion"] = Effect.fn(
     "PluginRpc.saveFirstVersion",
   )(function* (input, session) {
-    const { actorId, folder } = yield* ownedFolder(session, input.projectId);
     // Stopping halfway through would skip the clean-up, so a closed page does not end a save.
-    const result = yield* saving.withPermits(1)(
-      Effect.uninterruptible(readFiles(() => saveFiles(folder, input))),
+    const { actorId, result } = yield* reading.withPermits(1)(
+      ownedFolder(session, input.projectId).pipe(
+        Effect.flatMap(({ actorId, folder }) =>
+          Effect.uninterruptible(readFiles(() => saveFiles(folder, input))).pipe(
+            Effect.map((result) => ({ actorId, result })),
+          ),
+        ),
+      ),
     );
     const auditLog = Option.orElse(
       yield* Effect.serviceOption(AuditLogPort),

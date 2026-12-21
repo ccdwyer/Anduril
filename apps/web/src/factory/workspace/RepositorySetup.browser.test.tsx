@@ -426,7 +426,7 @@ it("saves the ticked files in two clicks and moves on to the repository", async 
   useCommandPaletteStore.setState({ open: false, openIntent: null });
   await userEvent.click(screen.getByRole("button", { name: "Save a first version" }));
   await expect
-    .element(screen.getByRole("heading", { name: "These files will be saved" }))
+    .element(screen.getByRole("heading", { name: "Choose the files to save" }))
     .toHaveFocus();
   expect(state.saveFiles).not.toHaveBeenCalled();
   await expect.element(screen.getByRole("status")).toMatchTextContent(/2 of 5 files · 2\.00 KB/);
@@ -457,6 +457,21 @@ it("saves the ticked files in two clicks and moves on to the repository", async 
   await expect.element(screen.getByRole("button", { name: "Use this repository" })).toHaveFocus();
 });
 
+it("explains the ignore file only while it is chosen, and counts what the list leaves out", async () => {
+  prepare();
+  state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
+  state.list.mockResolvedValue(
+    listing({ files: [file(".gitignore"), file("a.js")], suggestedIgnore: true, moreLeftOut: 3 }),
+  );
+  await using screen = await render(<RepositorySetup {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Save a first version" }));
+  await expect.element(screen.getByText(/node_modules and 3 more/)).toBeVisible();
+  const why = screen.getByText(/is a new file/);
+  await expect.element(why).toBeVisible();
+  await userEvent.click(screen.getByRole("checkbox", { name: /^\.gitignore/ }));
+  expect(why.query()).toBeNull();
+});
+
 it("keeps each choice when the folder changes, and asks again about a file that now looks secret", async () => {
   prepare();
   state.setup = { ...config, projectId, status: "no_commit", expectedUpdatedAtMs: null };
@@ -477,6 +492,7 @@ it("keeps each choice when the folder changes, and asks again about a file that 
         file("new.css"),
         file("src/app.js", "secret"),
         file(".env", "secret"),
+        file("keep.pem"),
       ],
     }),
   );
@@ -496,6 +512,8 @@ it("keeps each choice when the folder changes, and asks again about a file that 
     [/^new\.css/, true],
     [/^src\/app\.js This may hold a password/, false],
     [/^\.env This may hold a password/, true],
+    // Left out before, and no longer marked: still the person's choice.
+    [/^keep\.pem/, false],
   ] as const) {
     const box = screen.getByRole("checkbox", { name });
     await expect.element(box).toHaveAttribute("aria-checked", String(checked));
@@ -544,6 +562,16 @@ it("says why a folder cannot be saved and lets the owner choose another one", as
   refuse("contains_repository", "old");
   await userEvent.click(open);
   await expect.element(screen.getByRole("alert")).toMatchTextContent(/in this folder: old/);
+  await expect.element(screen.getByRole("alert")).toHaveFocus();
+  // The same answer again is announced again.
+  refuse("staged", "notes.txt");
+  await userEvent.click(open);
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/notes\.txt.*with Git/);
+  const first = screen.getByRole("alert").element();
+  refuse("staged", "notes.txt");
+  await userEvent.click(open);
+  await expect.element(screen.getByRole("alert")).toHaveFocus();
+  expect(screen.getByRole("alert").element()).not.toBe(first);
 
   state.failure = new FactoryPluginError({
     reason: "invalid_config",

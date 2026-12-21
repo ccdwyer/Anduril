@@ -14948,10 +14948,11 @@
   "4697ad64a101b39a": "Be administratören om behörighet att ändra i versionshanteringen och uppdatera sedan vyn.",
   "d70bbb06fcb511a1": "Spara en första version",
   "f1ad5ccb4f51da4b": "Första versionen",
-  "9aee0772ac3ad971": "De här filerna sparas",
+  "4032da560f536adb": "Välj filerna som ska sparas",
   "d4d3f6a41d093816": [["selected"], " av ", ["total"], " filer"],
   "3c2b2d78ef3264c3": "Omarkerade filer som kan innehålla ett lösenord och filer större än 10 MB hålls även utanför senare versioner. Ingen av dina filer ändras.",
   "05bc15645bad7941": "”.gitignore” är en ny fil. Den håller mappar som kan skapas på nytt och ”.env”-filer utanför senare versioner.",
+  "39df15763b6d1f61": ["Utelämnat: ", ["folders"], " och ", ["count"], " till"],
   "b27fe1f72b955135": ["Utelämnat: ", ["folders"]],
   "c9921b2260e629fa": "Varje version visar vem som sparade den. Namnet används bara för det här projektet.",
   "4e60689cde19adc6": [
@@ -14977,6 +14978,11 @@
     "Det finns fler än 2 000 filer här, de flesta i: ",
     ["folders"],
     ". Ange det du inte behöver i en ”.gitignore”-fil och försök igen."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git har en annan, köad kopia av: ",
+    ["folders"],
+    ". Gör den första commiten själv med Git så att kopian inte går förlorad."
   ],
   "a6d630fd77c5e03a": [
     "De här filerna är tillsammans större än 200 MB, det mesta i: ",

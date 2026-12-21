@@ -15127,10 +15127,11 @@
   "4697ad64a101b39a": "Demandez à l’administrateur le droit de modifier le dépôt, puis actualisez la page.",
   "d70bbb06fcb511a1": "Enregistrer une première version",
   "f1ad5ccb4f51da4b": "Première version",
-  "9aee0772ac3ad971": "Ces fichiers seront enregistrés",
+  "4032da560f536adb": "Choisissez les fichiers à enregistrer",
   "d4d3f6a41d093816": [["selected"], " fichiers sur ", ["total"]],
   "3c2b2d78ef3264c3": "Les fichiers non cochés susceptibles de contenir un mot de passe et les fichiers de plus de 10 Mo restent aussi en dehors des versions suivantes. Aucun de vos fichiers n’est modifié.",
   "05bc15645bad7941": "« .gitignore » est un nouveau fichier. Il garde les dossiers qui peuvent être recréés et les fichiers « .env » en dehors des versions suivantes.",
+  "39df15763b6d1f61": ["Non inclus : ", ["folders"], " et ", ["count"], " de plus"],
   "b27fe1f72b955135": ["Non inclus : ", ["folders"]],
   "c9921b2260e629fa": "Chaque version indique qui l’a enregistrée. Le nom est utilisé pour ce projet uniquement.",
   "4e60689cde19adc6": [
@@ -15157,6 +15158,11 @@
     "Il y a plus de 2 000 fichiers ici, la plupart dans : ",
     ["folders"],
     ". Indiquez ce dont vous n’avez pas besoin dans un fichier « .gitignore », puis réessayez."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git contient une copie indexée différente de : ",
+    ["folders"],
+    ". Faites vous-même le premier commit avec Git pour ne pas perdre cette copie."
   ],
   "a6d630fd77c5e03a": [
     "Ces fichiers dépassent 200 Mo au total, pour la plupart dans : ",

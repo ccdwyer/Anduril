@@ -15082,10 +15082,11 @@
   "4697ad64a101b39a": "Pide permiso al administrador para modificar el control de versiones y luego actualiza la vista.",
   "d70bbb06fcb511a1": "Guardar una primera versión",
   "f1ad5ccb4f51da4b": "Primera versión",
-  "9aee0772ac3ad971": "Se guardarán estos archivos",
+  "4032da560f536adb": "Elige los archivos que quieres guardar",
   "d4d3f6a41d093816": [["selected"], " de ", ["total"], " archivos"],
   "3c2b2d78ef3264c3": "Los archivos sin marcar que pueden contener una contraseña y los de más de 10 MB también quedan fuera de las versiones posteriores. No se modifica ninguno de tus archivos.",
   "05bc15645bad7941": "«.gitignore» es un archivo nuevo. Deja fuera de las versiones posteriores las carpetas que se pueden volver a generar y los archivos «.env».",
+  "39df15763b6d1f61": ["No incluido: ", ["folders"], " y ", ["count"], " más"],
   "b27fe1f72b955135": ["No incluido: ", ["folders"]],
   "c9921b2260e629fa": "Cada versión muestra quién la guardó. El nombre se usa solo en este proyecto.",
   "4e60689cde19adc6": [
@@ -15112,6 +15113,11 @@
     "Aquí hay más de 2000 archivos, la mayoría en: ",
     ["folders"],
     ". Indica lo que no necesitas en un archivo «.gitignore» e inténtalo de nuevo."
+  ],
+  "0de5fe76297a9fd1": [
+    "Git tiene una copia distinta, ya preparada, de: ",
+    ["folders"],
+    ". Haz tú el primer commit con Git para que esa copia no se pierda."
   ],
   "a6d630fd77c5e03a": [
     "Estos archivos suman más de 200 MB, la mayor parte en: ",
