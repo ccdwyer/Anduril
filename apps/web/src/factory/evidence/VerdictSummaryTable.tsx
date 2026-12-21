@@ -347,7 +347,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Expected:`}</span>{" "}
                     <span>{record?.expectedSummary || criterion.expectationText}</span>
-                    {comparison && record?.verdict === "pass" && <ComparisonNote {...comparison} />}
+                    {comparison && record?.verdict === "pass" && (
+                      <ComparisonNote result={comparison} />
+                    )}
                   </div>
                   <div className="rounded bg-background/80 p-1.5">
                     <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}

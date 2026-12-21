@@ -956,7 +956,13 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const access = (approve: string, actorId = "owner", role = "owner") => ({
       members: [{ actorId, projectId, roles: [role] }],
       requestAccess: { approve, steer: "allowed" },
-      readiness: { actorId, projectId, actions: { publishPreview: "allowed", deliverPr: approve } },
+      readiness: {
+        actorId,
+        projectId,
+        webPreview: true,
+        previewHost: "local",
+        actions: { publishPreview: "allowed", deliverPr: approve },
+      },
     });
     fixture.access = access("allowed");
     const initialDecisions = {
@@ -1584,15 +1590,20 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     const locations = "Built on Studio. Verified on this server. Extra checks on Lab.";
     expect(screen.getByTestId("candidate-review").element().textContent).toContain(locations);
     expect(screen.getByTestId("verdict-summary-table").element().textContent).toContain(locations);
-    expect(screen.getByText(/what this change did/).all()).toHaveLength(3);
+    const already = "This was already true before the build, so the check can't show what changed.";
+    const advice = `${already} Look at the build yourself before you decide.`;
+    // Said once where the build is tried; the proof table keeps the bare fact.
+    expect(screen.getByText(advice, { exact: true }).all()).toHaveLength(1);
+    expect(screen.getByText(already, { exact: true }).all()).toHaveLength(1);
+    expect(screen.getByTestId("build-decision").element().textContent).not.toContain(already);
     await compare("already_true", true);
-    expect(screen.getByText(/what this feature changed/).all()).toHaveLength(3);
+    expect(screen.getByText(advice, { exact: true }).all()).toHaveLength(1);
     await compare("comparing");
     expect(screen.getByText(/Comparing with the starting version/).all()).toHaveLength(1);
     await compare("not_compared");
     expect(screen.getByText(/starting version couldn’t be built/).all()).toHaveLength(1);
     await compare("not_already_true");
-    expect(screen.getByText(/already passed before/).query()).toBeNull();
+    expect(screen.getByText(/already true before/).query()).toBeNull();
     fixture.board = null;
     await expect.element(approve).toBeVisible();
     await expect.element(link).toBeVisible();

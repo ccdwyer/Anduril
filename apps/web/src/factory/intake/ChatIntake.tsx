@@ -234,7 +234,7 @@ export function ChatIntake(props: ChatIntakeProps) {
       {...factoryLocation(environmentId, projectId, "board")}
       hash={verifier ? "factory-web-verifier" : "factory-repository"}
     >
-      {verifier ? gt`Browser check` : gt`Repository and base branch`}
+      {verifier ? gt`Browser check` : gt`Project folder and branch`}
     </Link>
   );
   const controls = queue.data?.controls;

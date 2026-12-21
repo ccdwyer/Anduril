@@ -1891,7 +1891,7 @@ it("offers the approved brief to intake and only opens a correction on request",
     expect(brief.element()).not.toBeVisible();
     await expect.element(screen.getByText(/Secure checkout/)).toBeVisible();
     await expect.element(screen.getByTestId("approved-queue")).toHaveTextContent("a".repeat(64));
-    const revise = screen.getByText("Revise spec", { exact: true }).first();
+    const revise = screen.getByText("Change the request", { exact: true }).first();
     await revise.click();
     await expect.element(screen.getByText(/invalidates the previous approval/)).toBeVisible();
     expect(screen.getByText(/Choose a platform and describe the change/).query()).toBeNull();
@@ -2064,7 +2064,7 @@ it("carries the approved brief into a platform change without replacing a typed 
   fixture.approved = true;
   try {
     await using screen = await render(slot());
-    await screen.getByText("Revise spec", { exact: true }).first().click();
+    await screen.getByText("Change the request", { exact: true }).first().click();
     const brief = screen.getByTestId("factory-ideation-brief");
     const submit = screen.getByTestId("factory-ideation-start-btn");
     const ios = screen.getByRole("radio", { name: "iOS" });
@@ -2104,7 +2104,7 @@ it("keeps an unsent correction tied to its approval when another device revises 
   fixture.approved = true;
   try {
     await using screen = await render(slot());
-    await screen.getByText("Revise spec", { exact: true }).first().click();
+    await screen.getByText("Change the request", { exact: true }).first().click();
     const brief = screen.getByTestId("factory-ideation-brief");
     await brief.fill("Keep the shipping notice");
     await screen.getByRole("radio", { name: "iOS" }).click();

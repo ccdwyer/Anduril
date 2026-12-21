@@ -35,6 +35,8 @@ const state = vi.hoisted(() => ({
   role: "owner",
   actorId: "member",
   canPublish: true,
+  /** Null: no folder for previews is set up. */
+  previewHost: "local" as "local" | "external" | "invalid" | null,
   canOpen: true,
   canMerge: true,
   access: "ready",
@@ -272,6 +274,8 @@ vi.mock(import("../../state/query"), async (original) => ({
               readiness: {
                 actorId: state.actorId,
                 projectId: "alpha",
+                webPreview: state.previewHost !== null,
+                previewHost: state.previewHost ?? "local",
                 actions: {
                   publishPreview: state.canPublish ? "allowed" : "role_required",
                   openPr: state.canOpen ? "allowed" : "role_required",
@@ -530,6 +534,7 @@ describe("Candidate review from chat", () => {
     state.role = "owner";
     state.actorId = "member";
     state.canPublish = true;
+    state.previewHost = "local";
     state.previewReadFailed = false;
     state.reportDenied = false;
     state.canOpen = true;
@@ -1468,6 +1473,27 @@ describe("Candidate review from chat", () => {
     expect(screen.container.textContent).not.toContain("Preview · ready");
   });
 
+  it.each([
+    ["local", "Opens only on the server computer, for 24 hours."],
+    [
+      "external",
+      "Anyone who can open its web address can see it. Anduril doesn’t ask them to sign in.",
+    ],
+    ["invalid", null],
+    [null, null],
+  ] as const)(
+    "says who a published preview reaches before it is pressed (%s)",
+    async (host, reach) => {
+      reset();
+      state.previewHost = host;
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      await expect.element(screen.getByRole("heading", { name: "Try this build" })).toBeVisible();
+      const publish = screen.getByRole("button", { name: "Publish preview" });
+      if (reach === null) expect(publish.query()).toBeNull();
+      else await expect.element(publish).toHaveAccessibleDescription(reach);
+    },
+  );
   it("respects a denied preview permission even for an owner who can deliver", async () => {
     reset();
     state.canPublish = false;

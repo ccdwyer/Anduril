@@ -662,7 +662,7 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
           return yield* new FactoryIntakeError({
             reason: "repository_required",
             message:
-              "Ask a project owner to check Board → Project setup → Repository and base branch before queuing.",
+              "Ask a project owner to check Board → Project setup → Project folder and branch before queuing.",
           });
         }
       }

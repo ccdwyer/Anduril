@@ -634,7 +634,7 @@ describe("phone inbox", () => {
       comparisonCandidateId: "older",
       comparisons: [{ criterionId: "step", state: "already_true" as const }],
     };
-    expect(comparisonFor(operation, "step")?.result.state).toBe("already_true");
+    expect(comparisonFor(operation, "step")?.state).toBe("already_true");
     expect(reviewActions({ ...r, row: { ...r.row, operation } })?.approve).toBe(false);
   });
   it("requires matching visible proof, project authority and all web prerequisites", () => {

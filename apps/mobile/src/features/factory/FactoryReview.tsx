@@ -300,7 +300,7 @@ function Decision({
           <View key={c.criterionId} className="gap-2 rounded-2xl bg-grouped-card p-4">
             <Text className="font-t3-bold">{c.title}</Text>
             <Text>{c.expectationText}</Text>
-            {comparison && comparison.result.state !== "not_already_true" && (
+            {comparison && comparison.state !== "not_already_true" && (
               <Text className="font-t3-medium text-warning-foreground">
                 {comparisonMessage(comparison, gt)}
               </Text>
