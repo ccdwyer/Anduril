@@ -28488,6 +28488,7 @@
   "7d5f3147ea86bbcf": "Os resultados das verificações aparecerão aqui automaticamente.",
   "9a846ab3fcde34c3": "Ainda não verificado",
   "fb07fdb9bde3d245": "Resultado anterior",
+  "5f9b186ebaf8ac4d": "Este resultado é de uma tentativa anterior, não desta compilação.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "Nem todas as verificações passaram",
   "dd34c1e866688727": ["Verificações aprovadas, dispensadas: ", ["waived"]],

@@ -316,113 +316,116 @@ function Checklist({
         </div>
       )}
       {criteria.length > 0 && (
-        <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
-      )}
-      <ol className="list-decimal space-y-3 pl-5">
-        {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
-          const comparison = comparisonFor(operation, id);
-          const scoped =
-            feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
-          const choices = scoped.length ? scoped : (feature?.tickets ?? []);
-          const ticket = choices.length === 1 ? choices[0] : choices.find((t) => t.id === selected);
-          const canRebuild =
-            feature?.canRebuild &&
-            ticket?.rebuilds?.includes(ticket.id) &&
-            !ticket.workflowChangedFrom &&
-            ["verified", "failed", "proof"].includes(ticket.state);
-          return (
-            <li key={id} className="space-y-2">
-              {feature && scopeStepIds.includes("whole-feature") ? (
-                <strong>{gt`Whole feature`}</strong>
-              ) : (
-                scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
-              )}
-              <p>{expectationText}</p>
-              {!unavailable && comparison?.result.state === "already_true" && (
-                <ComparisonNote {...comparison} />
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="compact"
-                  variant={done.includes(id) ? "default" : "outline"}
-                  aria-pressed={done.includes(id)}
-                  onClick={() => {
-                    setDone((previous) =>
-                      previous.includes(id)
-                        ? previous.filter((key) => key !== id)
-                        : [...previous, id],
-                    );
-                    if (problem === id) edit("");
-                  }}
-                >{gt`Works`}</Button>
-                <Button
-                  size="compact"
-                  variant="outline"
-                  aria-pressed={problem === id}
-                  onClick={() => {
-                    setDone((previous) => previous.filter((key) => key !== id));
-                    edit(problem === id ? "" : id);
-                  }}
-                >{gt`Something’s wrong`}</Button>
-              </div>
-              {problem === id &&
-                (confirm && operation && ticket && canRebuild ? (
-                  <FeatureTickets
-                    environmentId={environmentId}
-                    operation={operation}
-                    refresh={refresh}
-                    restart={restart}
-                    report={{ ticketId: ticket.id, note, close: () => edit(""), unavailable }}
-                  />
-                ) : (
-                  <div className="space-y-2">
-                    {choices.length > 1 && (
-                      <div className="flex flex-wrap gap-2">
-                        <span>{gt`Which ticket needs a change?`}</span>
-                        {choices.map((t) => (
-                          <Button
-                            key={t.id}
-                            size="compact"
-                            variant={selected === t.id ? "default" : "outline"}
-                            aria-pressed={selected === t.id}
-                            onClick={() => setSelected(t.id)}
-                          >
-                            {t.title}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    <label>
-                      {gt`What happened?`}
-                      <Input
-                        value={note}
-                        maxLength={1000}
-                        onChange={(e) => setNote(e.currentTarget.value)}
-                      />
-                    </label>
-                    {onAskForFix && (
-                      <Button
-                        size="compact"
-                        disabled={!note.trim() || unavailable}
-                        onClick={() => onAskForFix(note, ticket?.id)}
-                      >{gt`Ask for a fix`}</Button>
-                    )}
-                    {!onAskForFix && canRebuild && note.trim() && (
-                      <Button
-                        size="compact"
-                        disabled={unavailable}
-                        onClick={() => setConfirm(true)}
-                      >{gt`Review rebuild`}</Button>
-                    )}
-                    {!onAskForFix && (!feature || (ticket && !canRebuild)) && (
-                      <p>{gt`Share this note with the project owner before approval.`}</p>
-                    )}
+        <>
+          <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
+          <ol className="list-decimal space-y-3 pl-5">
+            {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
+              const comparison = comparisonFor(operation, id);
+              const scoped =
+                feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
+              const choices = scoped.length ? scoped : (feature?.tickets ?? []);
+              const ticket =
+                choices.length === 1 ? choices[0] : choices.find((t) => t.id === selected);
+              const canRebuild =
+                feature?.canRebuild &&
+                ticket?.rebuilds?.includes(ticket.id) &&
+                !ticket.workflowChangedFrom &&
+                ["verified", "failed", "proof"].includes(ticket.state);
+              return (
+                <li key={id} className="space-y-2">
+                  {feature && scopeStepIds.includes("whole-feature") ? (
+                    <strong>{gt`Whole feature`}</strong>
+                  ) : (
+                    scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
+                  )}
+                  <p>{expectationText}</p>
+                  {!unavailable && comparison?.result.state === "already_true" && (
+                    <ComparisonNote {...comparison} />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="compact"
+                      variant={done.includes(id) ? "default" : "outline"}
+                      aria-pressed={done.includes(id)}
+                      onClick={() => {
+                        setDone((previous) =>
+                          previous.includes(id)
+                            ? previous.filter((key) => key !== id)
+                            : [...previous, id],
+                        );
+                        if (problem === id) edit("");
+                      }}
+                    >{gt`Works`}</Button>
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      aria-pressed={problem === id}
+                      onClick={() => {
+                        setDone((previous) => previous.filter((key) => key !== id));
+                        edit(problem === id ? "" : id);
+                      }}
+                    >{gt`Something’s wrong`}</Button>
                   </div>
-                ))}
-            </li>
-          );
-        })}
-      </ol>
+                  {problem === id &&
+                    (confirm && operation && ticket && canRebuild ? (
+                      <FeatureTickets
+                        environmentId={environmentId}
+                        operation={operation}
+                        refresh={refresh}
+                        restart={restart}
+                        report={{ ticketId: ticket.id, note, close: () => edit(""), unavailable }}
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        {choices.length > 1 && (
+                          <div className="flex flex-wrap gap-2">
+                            <span>{gt`Which ticket needs a change?`}</span>
+                            {choices.map((t) => (
+                              <Button
+                                key={t.id}
+                                size="compact"
+                                variant={selected === t.id ? "default" : "outline"}
+                                aria-pressed={selected === t.id}
+                                onClick={() => setSelected(t.id)}
+                              >
+                                {t.title}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                        <label>
+                          {gt`What happened?`}
+                          <Input
+                            value={note}
+                            maxLength={1000}
+                            onChange={(e) => setNote(e.currentTarget.value)}
+                          />
+                        </label>
+                        {onAskForFix && (
+                          <Button
+                            size="compact"
+                            disabled={!note.trim() || unavailable}
+                            onClick={() => onAskForFix(note, ticket?.id)}
+                          >{gt`Ask for a fix`}</Button>
+                        )}
+                        {!onAskForFix && canRebuild && note.trim() && (
+                          <Button
+                            size="compact"
+                            disabled={unavailable}
+                            onClick={() => setConfirm(true)}
+                          >{gt`Review rebuild`}</Button>
+                        )}
+                        {!onAskForFix && (!feature || (ticket && !canRebuild)) && (
+                          <p>{gt`Share this note with the project owner before approval.`}</p>
+                        )}
+                      </div>
+                    ))}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
     </section>
   );
 }

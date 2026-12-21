@@ -24,6 +24,7 @@ import {
   comparisonMessage,
   deliveryStop,
   checkReportedProof,
+  isResultOfBuild,
   requestCost,
   type Row,
 } from "@t3tools/shared/factoryInbox";
@@ -319,11 +320,13 @@ function Decision({
             <Text className="font-t3-medium">
               {needsUpdate(verdict)
                 ? gt`Update required`
-                : verdict?.verdict === "pass" && parsePersonLook(c.expectationText) !== null
-                  ? lookStatus
-                  : verdict
-                    ? statuses[verdict.verdict]
-                    : gt`Status unavailable`}
+                : verdict
+                  ? !isResultOfBuild(verdict, candidate.manifest)
+                    ? gt`Earlier result`
+                    : verdict.verdict === "pass" && parsePersonLook(c.expectationText) !== null
+                      ? lookStatus
+                      : statuses[verdict.verdict]
+                  : gt`Status unavailable`}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(

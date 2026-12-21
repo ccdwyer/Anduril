@@ -55,7 +55,7 @@ describe("VerdictSummaryTable (B2-3)", () => {
       "blocked",
       false,
       ["proof"],
-      undefined,
+      LOOK_WAITS,
       "The page check has no valid result.",
     ],
   ] as const)(

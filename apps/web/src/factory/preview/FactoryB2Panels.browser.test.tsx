@@ -1956,7 +1956,9 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(screen.getByTestId("verdict-badge-checkout").element().textContent).not.toBe("pass");
       expect(approve.query()).toBeNull();
       expect(link.query()).toBeNull();
-      expect(acceptance.element().textContent).toContain("Not all checks passed");
+      expect(acceptance.element().textContent).toContain(
+        change.manifest === candidate.manifest ? "Not all checks passed" : "Earlier result",
+      );
       await expectRejectable();
     }
     fixture.candidate = candidate;
@@ -2112,6 +2114,30 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       expect(approve.query()).toBeNull();
       await expectRejectable();
     }
+    // A second attempt that stopped halfway leaves the first attempt's failure on the other check.
+    const [own] = report(true, "current").verdicts;
+    fixture.report = {
+      ...failed,
+      accounting: { ...failed.accounting, total: 2, passed: 1, executed: 2 },
+      criteria: [
+        ...failed.criteria,
+        { ...failed.criteria[0], criterionId: "refund", title: "Refund" },
+      ],
+      verdicts: [
+        own,
+        { ...failed.verdicts[0], criterionId: "refund", attemptId: "previous", artifactIds: [] },
+      ],
+    };
+    await screen.rerender(panel());
+    expect(screen.getByTestId("verdict-badge-checkout").element().textContent).toBe("pass");
+    expect(screen.getByTestId("verdict-row-refund").element().textContent).toContain(
+      "No result yet",
+    );
+    expect(screen.getByTestId("verdict-suite-accounting").element().textContent).toContain(
+      "Failed: 0",
+    );
+    expect(approve.query()).toBeNull();
+    await expectRejectable();
     for (const attemptId of ["previous", "attempt"]) {
       fixture.report = {
         ...report(false, "current"),

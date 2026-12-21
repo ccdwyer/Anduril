@@ -28509,6 +28509,7 @@
   "7d5f3147ea86bbcf": "Los resultados aparecerán aquí automáticamente.",
   "9a846ab3fcde34c3": "Aún sin comprobar",
   "fb07fdb9bde3d245": "Resultado anterior",
+  "5f9b186ebaf8ac4d": "Este resultado es de un intento anterior, no de esta compilación.",
   "0aad0f0a003a51b2": "Check settings changed since this result. Verify again before approving.",
   "0d07dc7391a6d86e": "No se superaron todas las comprobaciones",
   "dd34c1e866688727": ["Comprobaciones superadas, ", ["waived"], " con excepción"],

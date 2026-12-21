@@ -85,7 +85,7 @@ const state = vi.hoisted(() => ({
   reverify: undefined as FactoryCandidateReverifyReason | undefined,
   bugfixProof: undefined as FactoryBugfixProofView | undefined,
   detail: undefined as string | undefined,
-  previousReport: false,
+  previousReport: null as "pass" | "fail" | null,
   unreadProof: false,
   proofRefreshing: false,
   sensitivePaths: ["src/auth.ts"],
@@ -227,7 +227,7 @@ vi.mock(import("../../state/query"), async (original) => ({
         acceptance: {
           ...scope,
           accepted:
-            !state.previousReport &&
+            state.previousReport !== "fail" &&
             (state.status === "verified" ||
               (state.looks.length > 0 && state.judged && !state.unreadProof)),
           blockingReasons:
@@ -237,8 +237,8 @@ vi.mock(import("../../state/query"), async (original) => ({
         },
         accounting: {
           total: state.looks.length || 1,
-          passed: state.previousReport ? 0 : state.looks.length || 1,
-          failed: state.previousReport ? 1 : 0,
+          passed: state.previousReport === "fail" ? 0 : state.looks.length || 1,
+          failed: state.previousReport === "fail" ? 1 : 0,
           blocked: 0,
           excepted: 0,
           executed: state.looks.length || 1,
@@ -258,7 +258,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               attemptId: state.previousReport ? "previous" : "attempt",
               headRevision: "abc",
               buildId: "build",
-              verdict: state.previousReport ? "fail" : "pass",
+              verdict: state.previousReport ?? "pass",
               executed: true,
               valid: true,
               invalidatedAtMs: null,
@@ -548,7 +548,7 @@ describe("Candidate review from chat", () => {
     state.reverify = undefined;
     state.bugfixProof = undefined;
     state.detail = undefined;
-    state.previousReport = false;
+    state.previousReport = null;
     state.unreadProof = false;
     state.proofRefreshing = false;
     state.sensitivePaths = ["src/auth.ts"];
@@ -979,7 +979,7 @@ describe("Candidate review from chat", () => {
     ["cannot approve", { canMerge: false }],
     ["looks at a page whose proof is missing", { unreadProof: true }],
     ["looks at a build with changed check settings", { reverify: "settings_changed" as const }],
-    ["looks at a page that failed", { status: "failed", previousReport: true }],
+    ["looks at a page that failed", { status: "failed", previousReport: "fail" }],
   ])("offers no tick and no approval to somebody who %s", async (who, change) => {
     reset();
     state.repo = "";
@@ -2725,13 +2725,13 @@ describe("Candidate review from chat", () => {
       await expect.element(confirm).toBeVisible();
       if (change === "permission") state.canMerge = false;
       if (change === "approval") state.approved = false;
-      if (change === "evidence") state.previousReport = true;
+      if (change === "evidence") state.previousReport = "fail";
       if (change === "manifest") state.status = "missing";
       await screen.rerender(reviewSlot("checking"));
       expect(confirm.query()).toBeNull();
       state.canMerge = true;
       state.approved = true;
-      state.previousReport = false;
+      state.previousReport = null;
       state.status = "verified";
       await screen.rerender(reviewSlot());
       expect(confirm.query()).toBeNull();
@@ -2887,19 +2887,31 @@ describe("Candidate review from chat", () => {
       );
     }
   });
-  it("withholds delivery when only a previous attempt has reported evidence", async () => {
-    reset();
-    state.previousReport = true;
-    await using screen = await render(slot);
-    await userEvent.click(screen.getByTestId("factory-review-build"));
-    const review = screen.getByTestId("candidate-review").element().textContent;
-    expect(review).not.toMatch(/Open a pull request|Review delivery|Publish preview/);
-    expect(review).toContain("access to this build’s proof");
-    expect(review).not.toContain("Failed");
-    state.previousReport = false;
-    await screen.rerender(reviewSlot("checking"));
-    await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
-  });
+  it.each(["fail", "pass"] as const)(
+    "keeps a previous attempt's %s out of this build's result",
+    async (verdict) => {
+      reset();
+      state.previousReport = verdict;
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      // Proof is reread on opening; the old result is only on the page once that has settled.
+      const banner = screen.getByTestId("verdict-acceptance-banner");
+      await expect.element(banner).toBeInTheDocument();
+      expect(banner.element().textContent).toContain("Earlier result");
+      expect(banner.element().textContent).toContain("not from this build");
+      const details = screen.getByTestId("check-details").element() as HTMLDetailsElement;
+      expect(details.open).toBe(false);
+      expect(details.querySelector(".text-success, .text-destructive")).toBeNull();
+      expect(details.textContent).not.toContain("Ask for a fix");
+      const review = screen.getByTestId("candidate-review").element().textContent;
+      expect(review).not.toMatch(/Open a pull request|Review delivery|Publish preview/);
+      expect(review).toContain("access to this build’s proof");
+      expect(review.replace(details.textContent, "")).not.toMatch(/Failed|Checks passed/);
+      state.previousReport = null;
+      await screen.rerender(reviewSlot("checking"));
+      await expect.element(screen.getByRole("button", { name: "Review delivery" })).toBeVisible();
+    },
+  );
   it("blocks stale approvals, absent targets, failed verification and a different request", async () => {
     reset();
     for (const scenario of [
@@ -3077,7 +3089,7 @@ describe("Candidate review from chat", () => {
       state.canSteer = true;
       state.approved = !reverify;
       state.reverify = reverify;
-      state.previousReport = reportBlocked;
+      state.previousReport = reportBlocked ? "fail" : null;
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       const buttons = () =>
