@@ -66,8 +66,8 @@ import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
 import * as FactoryStockSendGate from "../steering/FactoryStockSendGate.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { CONTROLS_UNREADABLE, FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
-import { QUEUED_BY_FACTORY } from "../steering/chatTurns.ts";
-import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
+import { backgroundResultCommandId, QUEUED_BY_FACTORY } from "../steering/chatTurns.ts";
+import { lineageQuery, runStarterQuery, workStartersQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { BUILDER_UNMETERED_TURN } from "./BuilderSessions.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
@@ -547,6 +547,19 @@ interface Chat {
 const agentMade = { createdBy: "agent", creationSource: "mcp" } as const;
 const serverMade = { createdBy: "system", creationSource: "server" } as const;
 
+/** The turn handed work to a helper, whose result is ready to go out. */
+const helperFinished = (chat: string) => ({
+  delegatedCompletion: {
+    disposition: "open" as const,
+    nextGeneration: 2,
+    delivery: {
+      generation: 1,
+      messageId: MessageId.make(`message:${chat}:helper-result`),
+      taskIds: [],
+    },
+  },
+});
+
 const openChat = (chat: Chat) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -563,7 +576,11 @@ const openChat = (chat: Chat) =>
       senderThreadId: chat.made === undefined ? undefined : maker,
       scheduledTaskId: undefined,
     };
-    const run = makeRun(threadId, runId, now, { status: "cancelled", completedAt: now });
+    const run = makeRun(threadId, runId, now, {
+      status: "cancelled",
+      completedAt: now,
+      ...helperFinished(chat.id),
+    });
     yield* sink.write({
       events: [
         threadCreatedEvent(
@@ -747,6 +764,24 @@ const continuation = (chat: string, attempt = "1"): Unpriced => ({
   restartContinuationOfRunId: RunId.make(`run:${chat}`),
 });
 
+/** As ProviderContinuationService reports what a chat's own turn left running. */
+const helperResult = (chat: string, parentRun = `run:${chat}`): MessageDispatch => ({
+  ...message(ThreadId.make(chat), "helper-result", {
+    createdBy: "agent",
+    creationSource: "server",
+  }),
+  commandId: CommandId.make(`helper-result:${parentRun}`),
+  delegatedCompletion: { parentRunId: RunId.make(parentRun), generation: 1, taskIds: [] },
+  dispatchMode: { type: "queue_after_active" },
+});
+const commandResult = (chat: string): MessageDispatch => {
+  const result = message(ThreadId.make(chat), "command-result", {
+    createdBy: "agent",
+    creationSource: "server",
+  });
+  return { ...result, commandId: backgroundResultCommandId(result.messageId) };
+};
+
 /** As the workflow engine asks again for a step's result, or sends a later step to the same chat. */
 const engineTurn = (
   chat: string,
@@ -877,7 +912,7 @@ it.effect(
           message(ThreadId.make(chat), "other", serverMade),
         "background wake": (chat: string) =>
           message(ThreadId.make(chat), "wake", { createdBy: "agent", creationSource: "provider" }),
-        "delegated result or pull-request watch": (chat: string) =>
+        "pull-request watch or linked computer": (chat: string) =>
           message(ThreadId.make(chat), "result", { createdBy: "agent", creationSource: "server" }),
         "usage-limit resume": (chat: string): Unpriced => ({
           ...message(ThreadId.make(chat), "limit", {
@@ -891,6 +926,8 @@ it.effect(
         // once a newer turn exists, so it goes before the answer.
         "restart continuation": (chat: string) => continuation(chat),
         "person's answer": (chat: string) => answerBy(chat, "user"),
+        "own helper's result": (chat: string) => helperResult(chat),
+        "own background command's result": commandResult,
       };
       const taken = (chat: string) =>
         Effect.gen(function* () {
@@ -903,9 +940,14 @@ it.effect(
           }
           return started;
         });
-      const both = ["restart continuation", "person's answer"];
+      const persons = [
+        "restart continuation",
+        "person's answer",
+        "own helper's result",
+        "own background command's result",
+      ];
       for (const chat of ["request", ...own.map(({ id }) => id), "chain-64"])
-        assert.deepStrictEqual(yield* taken(chat), both, chat);
+        assert.deepStrictEqual(yield* taken(chat), persons, chat);
       assert.deepStrictEqual(yield* taken("workflow-chat"), ["workflow engine's turn"]);
       for (const chat of [STEP, ...[...builds, ...unknown].map(({ id }) => id), "chain-65"])
         assert.deepStrictEqual(yield* taken(chat), [], chat);
@@ -1005,7 +1047,7 @@ it.effect(
 );
 
 it.effect(
-  "continues a person's chat only when a person, or an agent of their own chat, began the cut-off turn",
+  "continues a person's chat, and reports finished work to it, only when no build began that turn",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -1051,6 +1093,7 @@ it.effect(
           status: "cancelled",
           completedAt: now,
           restartContinuationOfRunId: RunId.make(`run:${id}`),
+          ...helperFinished(id),
         });
         yield* sink.write({
           events: [
@@ -1071,7 +1114,42 @@ it.effect(
         } as Unpriced);
         if (expected === "started") assert.strictEqual(outcome, "started", name);
         else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
+        // Its helper and its background command are its own; a schedule there is a person's too.
+        const reports = name.endsWith("schedule") ? "started" : expected;
+        for (const result of [helperResult(id, again.id), commandResult(id)])
+          assert.include(
+            yield* send(result),
+            reports === "started" ? "started" : BUILDER_UNMETERED_TURN,
+            `${name}: ${result.commandId}`,
+          );
       }
+
+      // A build's agent wrote to the chat later. A helper names its turn; a command does not.
+      yield* openChat({ id: "both" });
+      const both = ThreadId.make("both");
+      const later = makeRun(both, RunId.make("later:both"), now, {
+        ordinal: 2,
+        status: "cancelled",
+        completedAt: now,
+        ...helperFinished("both"),
+      });
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "later-asked:both",
+            makeMessage(both, later.userMessageId, now, {
+              role: "user",
+              createdBy: "agent",
+              senderThreadId: ThreadId.make(STEP),
+            }),
+          ),
+          runEvent("later:both", "run.created", later),
+        ],
+      });
+      assert.include(yield* send(helperResult("both", later.id)), BUILDER_UNMETERED_TURN);
+      assert.include(yield* send(commandResult("both")), BUILDER_UNMETERED_TURN);
+      assert.include(yield* send(helperResult("both", "run:elsewhere")), BUILDER_UNMETERED_TURN);
+      assert.strictEqual(yield* send(helperResult("both")), "started");
     }).pipe(Effect.provide(bothGates)),
 );
 
@@ -1423,7 +1501,8 @@ it.effect(
               scheduledTaskId: ScheduledTaskId.make("nightly"),
             }),
         ],
-        // Opened under a drain, where only a workflow's step meets Factory's holds.
+        result: [{}, (chat) => waiting(chat, helperResult(chat))],
+        // Opened under a drain, where only a freeze holds, and what nobody typed.
         "engine-outside": [
           outside,
           (chat) => ({
@@ -1454,14 +1533,17 @@ it.effect(
       };
       for (const [sender, [chatOf, make]] of Object.entries(senders))
         for (const [mode, [reason, begin, end]] of Object.entries<Hold>(holds)) {
-          // The other holds are a request's, so one sender in a Factory chat stands for all.
-          if (!["freeze", "drain", "unreadable"].includes(mode) && sender !== "agent") continue;
+          // The other holds are a request's, so two senders in a Factory chat stand for all.
+          if (
+            !["freeze", "drain", "unreadable"].includes(mode) &&
+            !["agent", "result"].includes(sender)
+          )
+            continue;
           // A build has one chat a step, and Factory prices its turns there alone.
           if (sender === "priced" && mode !== "freeze") continue;
           const chat = sender === "priced" ? STEP : `${sender}-${mode}`;
           const threadId = ThreadId.make(chat);
-          const pauses =
-            reason !== null && !["agent-outside", "fork-outside", "priced"].includes(sender);
+          const pauses = reason !== null && !["fork-outside", "priced"].includes(sender);
           if (sender !== "priced") yield* openChat({ id: chat, ...chatOf, workflowRun: chat });
           yield* orchestrator.dispatch(
             message(threadId, "first", { createdBy: "user", creationSource: "web" }),
@@ -1492,7 +1574,7 @@ it.effect(
             })
             .pipe(Effect.exit);
           // An automatic message never joins, and says so itself.
-          if (sender !== "finished-outside")
+          if (sender !== "finished-outside" && sender !== "result")
             assert.deepEqual(
               [
                 (yield* lastRun(chat)).steerWhenReadyRunId,
@@ -1710,22 +1792,23 @@ it.effect.each([
           "ends: Not sent again after a restart, because its request was deferred.",
         ],
       }[mode] as [string, string];
-      const outside = mode === "freeze" || mode === "unreadable" ? ends : "sent 1";
+      const [outside, outsideWaits] =
+        mode === "freeze" || mode === "unreadable" ? [ends, waits] : ["sent 1", "sent 1"];
       assert.deepEqual(result, {
         agent: waits,
         schedule: waits,
         // A planned restart sends a person's own first message, also under a freeze.
         person: "sent 1",
-        "outside-factory": "sent 1",
+        "outside-factory": outsideWaits,
         linked: ends,
         "linked-team": ends,
         // A Stop holds the step it was made on.
         "linked-subagent": mode === "stopped" ? "sent 1" : ends,
-        // Only a freeze holds a step outside Factory.
+        // Only a freeze holds a chat or a step outside Factory.
         "linked-under-a-drain": outside,
         "linked-without-its-root": mode === "stopped" ? "sent 1" : ends,
         "linked-fork": ["stopped", "settled", "deferred"].includes(mode) ? "sent 1" : waits,
-        "before-factory": "sent 1",
+        "before-factory": outsideWaits,
         "build-subagent": "sent 1",
       });
       if (mode !== "freeze") return;
@@ -1795,9 +1878,15 @@ it.effect(
       EXPLAIN QUERY PLAN ${lineageQuery(sql, "chat")}`;
       const starter = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN ${runStarterQuery(sql, "chat", "run")}`;
+      const work = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN ${workStartersQuery(sql, "chat", "run")}`;
+      const everyWork = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN ${workStartersQuery(sql, "chat", null)}`;
       for (const [plan, searches] of [
         [lineage, 7],
         [starter, 3],
+        [work, 5],
+        [everyWork, 5],
       ] as const) {
         const steps = plan.map(({ detail }) => detail);
         assert.deepStrictEqual(steps.filter(unindexed), [], steps.join("\n"));

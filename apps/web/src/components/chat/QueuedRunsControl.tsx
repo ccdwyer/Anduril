@@ -137,6 +137,7 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [resuming, setResuming] = useState(false);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
@@ -203,6 +204,19 @@ export function QueuedRunsControl({
     })),
   ];
 
+  const reportSendFailure = (result: Awaited<ReturnType<typeof resume>> | null) => {
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: messages(msg("Could not send queued message")),
+      description:
+        error instanceof Error
+          ? (thrownErrorMessage(error, messages) ?? error.message)
+          : messages(msg("An error occurred.")),
+    });
+  };
+
   const sendQueuedMessage = async (queuedRunId: RunId) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
@@ -223,17 +237,7 @@ export function QueuedRunsControl({
         : null;
     steerInFlightRef.current = false;
     setBusyRunId(null);
-    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: messages(msg("Could not send queued message")),
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
-            : messages(msg("An error occurred.")),
-      });
-    }
+    reportSendFailure(result);
   };
 
   useImperativeHandle(ref, () => ({
@@ -277,7 +281,18 @@ export function QueuedRunsControl({
     },
   }));
 
-  if (items.length === 0) return null;
+  const waitingCount = items.length + (workflow?.pausedUpdates.length ?? 0);
+  if (waitingCount === 0) return null;
+
+  const resumeQueue = async () => {
+    setResuming(true);
+    const result = await resume({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId },
+    });
+    setResuming(false);
+    reportSendFailure(result);
+  };
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
@@ -312,10 +327,10 @@ export function QueuedRunsControl({
   return (
     <section
       aria-label={gt`${plural(
-        { count: items.length },
+        { count: waitingCount },
         {
-          one: part`${{ count: items.length }} queued message`,
-          other: part`${{ count: items.length }} queued messages`,
+          one: part`${{ count: waitingCount }} queued message`,
+          other: part`${{ count: waitingCount }} queued messages`,
         },
       )}`}
       data-thread-queue="true"
@@ -324,29 +339,31 @@ export function QueuedRunsControl({
     >
       <span className="sr-only" aria-live="polite">
         {gt`${plural(
-          { count: items.length },
+          { count: waitingCount },
           {
-            one: part`${{ count: items.length }} queued`,
-            other: part`${{ count: items.length }} queued`,
+            one: part`${{ count: waitingCount }} queued`,
+            other: part`${{ count: waitingCount }} queued`,
           },
         )}`}
       </span>
       {pause ? (
         <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
-          <p className="text-end">{pause.text}</p>
+          <p className="text-end text-balance">
+            {pause.updates === null ? pause.text : `${pause.updates} ${pause.text}`}
+          </p>
           {pause.byFactory && props.canOperateThread ? (
             <Button
               size="xs"
               variant="ghost"
-              disabled={!canSendRun(false) || busyRunId !== null}
-              onClick={() => void sendQueuedMessage(queued[0]!.run.id)}
+              disabled={props.workspaceMissing === true || resuming || busyRunId !== null}
+              onClick={() => void resumeQueue()}
             >
               <T>Resume</T>
             </Button>
           ) : null}
         </div>
       ) : null}
-      <ol className="flex flex-col items-end gap-3" id={queueListId}>
+      <ol className="flex flex-col items-end gap-3 empty:hidden" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""

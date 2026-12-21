@@ -6,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
+import { makeStartHold } from "../factory/steering/FactoryDrainControl.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -38,6 +39,11 @@ const makeSweep = Effect.gen(function* () {
           Effect.provideService(SqlClient.SqlClient, factoryDatabase.value),
         )
       : Effect.succeed(false);
+  // A due resume stays armed under a freeze, so the first sweep after it sends the resume.
+  const frozen = Option.isSome(factoryDatabase)
+    ? (yield* makeStartHold.pipe(Effect.provideService(SqlClient.SqlClient, factoryDatabase.value)))
+        .reason
+    : Effect.succeed(null);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
@@ -68,6 +74,7 @@ const makeSweep = Effect.gen(function* () {
       // One armed before builders were left out still must not resume.
       if (command === null || (builderThread && command.type === "message.dispatch")) continue;
       acted = true;
+      if (command.type === "message.dispatch" && (yield* frozen) !== null) continue;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({

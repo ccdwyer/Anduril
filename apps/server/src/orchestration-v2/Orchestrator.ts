@@ -223,13 +223,15 @@ import {
 import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
 import {
   chatTurnRefusal,
+  idleMessagePause,
   isPassingWorkflowRefusal,
+  serverTurnRefusal,
   stepFreezeRefusal,
+  typedByPerson,
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
   QUEUED_BY_FACTORY,
   waitingMessagePause,
-  workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -2029,7 +2031,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
-        ? yield* workflowTurnRefusal(command, projectId)
+        ? yield* serverTurnRefusal(command, projectId)
         : yield* chatTurnRefusal(command.threadId, projectId, continued);
     },
     (effect, command) =>
@@ -2052,6 +2054,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Factory holds its own priced turns itself, and nobody could resume one.
       if (yield* isMeteredRun(factoryDatabase, projectId, id, runId)) return null;
       return yield* waitingMessagePause({ ...message, messageId: message.id }, projectId);
+    },
+    Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+    Effect.orElseSucceed(() => UNCHECKED_PAUSE),
+  );
+  const idlePause = Effect.fn("Orchestrator.idlePause")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      projectId: string,
+    ) {
+      if (isBufferedProviderNotification(command) || !(yield* factoryOn)) return null;
+      return yield* idleMessagePause(command, projectId);
     },
     Effect.provideService(SqlClient.SqlClient, factoryDatabase),
     Effect.orElseSucceed(() => UNCHECKED_PAUSE),
@@ -3205,6 +3218,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.queueHeld !== true &&
                   message !== undefined &&
                   (isBufferedProviderNotification(message) ||
+                    // What a person typed is asked about by itself, in the second pass.
+                    (factoryPause !== null &&
+                      typedByPerson(message) &&
+                      queuedMessage !== undefined &&
+                      !typedByPerson(queuedMessage)) ||
                     (run.freshContext === true &&
                       failedTaskId !== undefined &&
                       message.scheduledTaskId === failedTaskId))
@@ -9686,7 +9704,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    const factoryPause =
+      (activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? null) === null &&
+      latestRun !== null
+        ? yield* idlePause(command, projection.thread.projectId)
+        : null;
+    const queueBehindRun =
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      deferredRun ??
+      (factoryPause === null ? undefined : (latestRun ?? undefined));
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9922,6 +9950,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
+        ...factoryPause,
         queuePosition:
           queuedRunStop !== undefined
             ? 1

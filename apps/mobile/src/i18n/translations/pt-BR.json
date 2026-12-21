@@ -3759,6 +3759,7 @@
   "5de8bd442d1af980": "Trabalho",
   "43d4ed1d0f0b2b36": "Abrir thread pai",
   "79439ef13d052933": "Fila pausada",
+  "d7f4958d0b69ea24": "Há atualizações do trabalho em segundo plano aguardando.",
   "9df6e76c54408bf3": "Retomar fila",
   "5ac735f4140f3a07": ["Não foi possível enviar a mensagem na fila. ", ["reason"]],
   "6d49600afc9dede2": "Nenhuma mensagem aguardando nesta fila.",

@@ -306,18 +306,34 @@ describe("thread workflows", () => {
             ordinal: index + 1,
             ...run,
           })),
-          messages: [{ id: "message", text: "Saved message" }],
+          messages: [
+            { id: "message", text: "Saved message" },
+            { id: "result", text: "For the agent", delegatedCompletion: {} },
+          ],
           providerThreads: [],
           providerTurns: [],
           providerSessions: [],
         } as never),
       );
     expect(pause({})).toBeNull();
-    expect(pause({ queueHeld: true })).toEqual({ text: "Queue paused", byFactory: false });
+    expect(pause({ queueHeld: true })).toEqual({
+      text: "Queue paused",
+      byFactory: false,
+      updates: null,
+    });
     // A message sent behind the pause has no reason of its own.
     expect(pause({ queueHeld: true }, { queueHeld: true, queueHeldReason: "frozen" })).toEqual({
       text: "Paused because Factory was frozen. Select Resume to send.",
       byFactory: true,
+      updates: null,
+    });
+    // An update has no row, so the line itself says that one waits.
+    const update = { userMessageId: "result", queueHeld: true };
+    expect(pause(update)).toBeNull();
+    expect(pause({ ...update, queueHeldReason: "builds_off" })).toEqual({
+      text: "Paused because builds were off. Select Resume to send.",
+      byFactory: true,
+      updates: "Updates from background work are waiting.",
     });
   });
 

@@ -49,6 +49,8 @@ export interface QueuedThreadRun {
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
+  /** Updates from background work that Factory paused. They have no row: only Resume applies. */
+  readonly pausedUpdates: ReadonlyArray<Run>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
@@ -177,10 +179,16 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
-export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
-): ReadonlyArray<Run> {
-  if (!projection.runs.some((run) => run.status === "queued")) return [];
+/** What the queue shows as waiting: the user's messages and the updates that Factory paused. */
+export function countWaitingThreadRuns(projection: Pick<Projection, "runs" | "messages">): number {
+  const { queued, pausedUpdates } = partitionQueuedRuns(projection);
+  return queued.length + pausedUpdates.length;
+}
+
+/** An update from background work normally starts by itself, so it shows only once paused. */
+function partitionQueuedRuns(projection: Pick<Projection, "runs" | "messages">) {
+  const waiting = projection.runs.filter((run) => run.status === "queued");
+  if (waiting.length === 0) return { queued: waiting, pausedUpdates: waiting };
 
   const automaticCompletionMessageIds = new Set(
     projection.messages
@@ -190,9 +198,13 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
-  return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
-  );
+  const isUpdate = (run: Run) => automaticCompletionMessageIds.has(run.userMessageId);
+  return {
+    queued: waiting.filter((run) => !isUpdate(run)),
+    pausedUpdates: waiting.filter(
+      (run) => isUpdate(run) && run.queueHeld === true && run.queueHeldReason !== undefined,
+    ),
+  };
 }
 
 export function deriveThreadQueueWorkflowState(
@@ -216,8 +228,9 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const { queued, pausedUpdates } = partitionQueuedRuns(projection);
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    queued,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
@@ -239,6 +252,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
+    pausedUpdates,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
     canSendNow:
       activeRun === null &&
@@ -263,15 +277,19 @@ const QUEUE_HELD_TEXT = {
 
 /** The line above paused messages. It tells the past: a reason may be over while they still wait. */
 export function queuePause(
-  workflow: Pick<ThreadQueueWorkflowState, "isHeld" | "queuedRuns">,
+  workflow: Pick<ThreadQueueWorkflowState, "isHeld" | "queuedRuns" | "pausedUpdates">,
   resolve: M = mSource,
 ) {
-  if (!workflow.isHeld || workflow.queuedRuns.length === 0) return null;
-  const reason = workflow.queuedRuns.find(({ run }) => run.queueHeldReason !== undefined)?.run
-    .queueHeldReason;
+  const runs = [...workflow.queuedRuns.map(({ run }) => run), ...workflow.pausedUpdates];
+  if (!workflow.isHeld || runs.length === 0) return null;
+  const reason = runs.find((run) => run.queueHeldReason !== undefined)?.queueHeldReason;
   return {
     text: resolve(reason === undefined ? msg("Queue paused") : QUEUE_HELD_TEXT[reason]),
     byFactory: reason !== undefined,
+    updates:
+      workflow.pausedUpdates.length === 0
+        ? null
+        : resolve(msg("Updates from background work are waiting.")),
   };
 }
 

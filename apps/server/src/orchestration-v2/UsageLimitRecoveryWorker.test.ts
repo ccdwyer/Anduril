@@ -14,6 +14,7 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -452,8 +453,8 @@ describe("limitRecoveryCommand arming", () => {
 });
 
 // R5: a builder's turns are reserved and priced by Factory, so the sweep never resumes one, even
-// one armed before builders were excluded. An ordinary thread keeps auto-resume.
-it.effect("auto-resumes an ordinary thread but never a factory builder", () =>
+// one armed before builders were excluded. An ordinary thread keeps auto-resume, after a freeze.
+it.effect.each(["open", "freeze"])("auto-resumes a chat, never a builder, after %s", (mode) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     const failedAt = DateTime.makeUnsafe(nowMs - 2 * HOUR_MS);
@@ -465,6 +466,7 @@ it.effect("auto-resumes an ordinary thread but never a factory builder", () =>
       { databaseLayer, runEffectWorker: false, settings },
     );
     const dispatched = yield* Queue.unbounded<string>();
+    const resumes = new Set<string>();
     const observedThreads = Layer.effect(
       ThreadManagement.ThreadManagementService,
       Effect.gen(function* () {
@@ -475,7 +477,14 @@ it.effect("auto-resumes an ordinary thread but never a factory builder", () =>
             Queue.offer(
               dispatched,
               `${command.type}:${"threadId" in command ? command.threadId : ""}`,
-            ).pipe(Effect.andThen(threads.dispatch(command))),
+            ).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (command.type === "message.dispatch") resumes.add(command.commandId);
+                }),
+              ),
+              Effect.andThen(threads.dispatch(command)),
+            ),
         });
       }),
     ).pipe(Layer.provide(baseRuntime));
@@ -546,25 +555,50 @@ it.effect("auto-resumes an ordinary thread but never a factory builder", () =>
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const setMode = (to: string) =>
+        sql`INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+          VALUES (${to}, 'open', 'environment-owner', 'owner', '2026-12-21', 'test')`;
+      // Under a drain a new chat is an ordinary one.
+      yield* setMode("drain");
       yield* seed("thread:builder-armed", true);
       yield* seed("thread:builder-unarmed", false);
       yield* seed("thread:ordinary", true);
       for (const id of ["thread:builder-armed", "thread:builder-unarmed"])
         yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
           VALUES (${id}, 'builder', 'request', ${id}, 'execution', 'server', 0)`;
+      yield* setMode(mode);
 
       yield* Layer.build(UsageLimitRecoveryWorker.layer);
 
+      if (mode === "freeze") {
+        yield* TestClock.adjust("10 minutes");
+        assert.strictEqual(yield* Queue.size(dispatched), 0);
+        yield* setMode("open");
+        yield* TestClock.adjust("30 seconds");
+      }
       assert.equal(yield* Queue.take(dispatched), "message.dispatch:thread:ordinary");
       yield* TestClock.adjust("30 seconds");
       assert.deepEqual(
         (yield* Queue.takeAll(dispatched)).filter((entry) => entry.includes("builder")),
         [],
       );
+      // No provider runs here, so the worker tries again; a repeated command starts one turn.
+      assert.strictEqual(resumes.size, 1);
       const unarmed = yield* orchestrator.getThreadProjection(
         ThreadId.make("thread:builder-unarmed"),
       );
       assert.equal(unarmed.thread.limitRecovery ?? null, null);
-    }).pipe(Effect.provide(workerDeps));
+    }).pipe(
+      Effect.provide(
+        workerDeps.pipe(
+          Layer.provideMerge(
+            Layer.succeed(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+            ),
+          ),
+        ),
+      ),
+    );
   }),
 );

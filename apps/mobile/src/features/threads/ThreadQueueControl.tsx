@@ -182,15 +182,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
+  const waitingCount = queuedRuns.length + (workflow?.pausedUpdates.length ?? 0);
+  const hadQueuedRuns = useRef(waitingCount > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
   useEffect(() => {
-    if (queuedRuns.length > 0) {
+    if (waitingCount > 0) {
       hadQueuedRuns.current = true;
       return;
     }
     if (hadQueuedRuns.current) navigation.goBack();
-  }, [navigation, queuedRuns.length]);
+  }, [navigation, waitingCount]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
@@ -277,10 +278,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     >
       {pause ? (
         <View className="gap-2 px-5 py-3">
-          <Text className="text-sm text-foreground-muted">{pause.text}</Text>
+          <Text className="text-sm text-foreground-muted">
+            {pause.updates === null ? pause.text : `${pause.updates} ${pause.text}`}
+          </Text>
           <Button
             label={gt`Resume queue`}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
               if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
@@ -316,7 +319,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
         <Text className="px-5 py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {waitingCount === 0 ? (
         <Text className="px-5 pt-6 text-center text-sm text-foreground-muted">
           <T>No messages waiting in this queue.</T>
         </Text>

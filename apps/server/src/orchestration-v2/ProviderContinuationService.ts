@@ -1,9 +1,9 @@
 import {
-  CommandId,
   type MessageId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { backgroundResultCommandId, isLastingRefusal } from "../factory/steering/chatTurns.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -59,6 +60,7 @@ export const layer = Layer.effectDiscard(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
     const delayedRetryKeys = yield* Ref.make(new Set<string>());
+    const refusedKeys = new Set<string>();
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
@@ -164,6 +166,8 @@ export const layer = Layer.effectDiscard(
         if (request.delegatedCompletion !== undefined) {
           const completion = request.delegatedCompletion;
           const retryKey = delegatedCompletionRetryKey(request, completion);
+          // The end of the parent's turn and of the helper's each offer the same result.
+          if (refusedKeys.has(retryKey)) return;
           const delivery = currentDelegatedCompletionDelivery(projection, completion);
           if (delivery === undefined) {
             yield* clearRetryAttempt(retryKey);
@@ -270,7 +274,7 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             ordinal: projection.messages.length + 1,
           }));
-        const commandId = CommandId.make(`provider-continuation:${messageId}`);
+        const commandId = backgroundResultCommandId(messageId);
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
@@ -329,6 +333,16 @@ export const layer = Layer.effectDiscard(
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
+              const completed = request.delegatedCompletion;
+              if (completed !== undefined && isLastingRefusal(Cause.squash(cause))) {
+                const retryKey = delegatedCompletionRetryKey(request, completed);
+                refusedKeys.add(retryKey);
+                yield* clearRetryAttempt(retryKey);
+                return yield* Effect.logInfo(
+                  "orchestration-v2.provider-continuation.delegated-completion-refused",
+                  { threadId: request.threadId, providerThreadId: request.providerThreadId },
+                );
+              }
               yield* Effect.logWarning("orchestration-v2.provider-continuation.dispatch-failed", {
                 threadId: request.threadId,
                 providerThreadId: request.providerThreadId,
