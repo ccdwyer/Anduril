@@ -27,6 +27,7 @@ import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { webToolProblemMessage } from "../../components/onboarding/ComputerChecks";
 import { Button } from "../../components/ui/button";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { useAccessUnanswered } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryLocation } from "../workspace/factoryLocation";
 import {
@@ -457,7 +458,8 @@ export function PublishedStarterStatus({
     }),
   );
   const current = access.error ? undefined : projectSetup(access.data, projectId, actorId);
-  if (access.isPending) return <p role="status">{gt`Checking project access…`}</p>;
+  if (useAccessUnanswered(environmentId, JSON.stringify([projectId, actorId]), [access]))
+    return <p role="status">{gt`Checking project access…`}</p>;
   if (current?.workflowVersion !== version)
     return (
       <div role="status" className="space-y-2">

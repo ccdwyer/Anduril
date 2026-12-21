@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
@@ -12,10 +13,12 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import type { EnvironmentQueryView } from "./query";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 export const environmentSessionStatesAtom = environmentAtomList(
@@ -59,6 +62,32 @@ export function useEnvironmentSessionId(environmentId: EnvironmentId | null): st
       ? EMPTY_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(environmentId),
     (result) => AsyncResult.getOrElse(result, () => null)?.sessionId ?? null,
+  );
+}
+
+/**
+ * Whether access checks still have no answer to show. A repeated check keeps its last answer, but
+ * only for the same `subject` on the same connection: a new one may sign in as somebody else.
+ */
+export function useAccessUnanswered(
+  environmentId: EnvironmentId,
+  subject: string,
+  checks: ReadonlyArray<Pick<EnvironmentQueryView<unknown>, "data" | "isPending">>,
+): boolean {
+  const connection = useAtomValue(
+    environmentConnectionAtom(connectionAtomRuntime, environmentId),
+    (result) => {
+      const [state, session] = AsyncResult.getOrElse(result, () => null) ?? [];
+      return state?.phase === "connected" && session ? Option.getOrNull(session) : null;
+    },
+  );
+  const [answered, setAnswered] = useState({ connection, subject: "" });
+  const pending = checks.some((check) => check.isPending);
+  const current = answered.connection === connection && answered.subject === subject;
+  if (!pending && !current) setAnswered({ connection, subject });
+  return (
+    pending &&
+    (!current || !connection || checks.some((check) => check.isPending && check.data === null))
   );
 }
 

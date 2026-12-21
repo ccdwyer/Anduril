@@ -588,6 +588,13 @@ const session: EnvironmentConnectionLease["session"] = {
   closed: Effect.never,
 };
 
+let connectionLost: Deferred.Deferred<never, ConnectionAttemptError>;
+
+/** Ends the app's connection. It opens another by itself. */
+export function dropConnection(reason: ConnectionAttemptError): void {
+  Effect.runSync(Deferred.fail(connectionLost, reason));
+}
+
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
 export const fakeDriver = {
   connect: (
@@ -595,7 +602,7 @@ export const fakeDriver = {
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     // Like the real driver, a connection is not up until its session is ready.
     session.ready.pipe(
-      Effect.as({
+      Effect.map(() => ({
         prepared: {
           environmentId: ENVIRONMENT_ID,
           label: descriptor.label,
@@ -604,9 +611,9 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session,
+        session: { ...session, closed: Deferred.await((connectionLost = Deferred.makeUnsafe())) },
         refusedRouteIds: [],
-      }),
+      })),
     ),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),

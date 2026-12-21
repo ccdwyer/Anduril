@@ -8,6 +8,7 @@ import {
 import { useGT } from "gt-react";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
+import { useAccessUnanswered } from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryLocation } from "../workspace/factoryLocation";
 
@@ -62,7 +63,7 @@ export function MobileVerifierNotice({ actorId, ...target }: Target & { actorId:
     }),
   );
   const member = roster.data?.submission;
-  if (roster.isPending)
+  if (useAccessUnanswered(environmentId, JSON.stringify([projectId, actorId]), [roster]))
     return (
       <p role="status">
         {platform === "ios" ? gt`iOS` : gt`Android`} · {gt`Loading…`}
