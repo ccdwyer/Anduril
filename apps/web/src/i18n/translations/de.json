@@ -5364,10 +5364,6 @@
   "b194c0c461e28712": ["Feedback an OpenAI gesendet.\n\nThread-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Feedback konnte nicht an OpenAI gesendet werden.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ein Fehler ist aufgetreten.",
-  "7c3356f5c9b20257": "<1 Min.",
-  "be0b1613de92e6ea": [["count"], " Min."],
-  "2623428ac6566efa": [["count"], " Std."],
-  "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
@@ -7866,36 +7862,6 @@
   "6201064c845571c1": "Verbinde dich erneut mit der Umgebung und versuche es noch einmal.",
   "973ddef4f49f2163": "Gerät",
   "8d7d4c2cb1e435e6": ["Anbieter wird erneut versucht (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"],
-        "other": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"],
-        "other": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Anbieterfehler nach ", ["progress"], " Versuchen"],
-        "other": ["Anbieterfehler nach ", ["progress"], " Versuchen"]
-      }
-    ]
-  ],
   "aa136a6a72e0aa8b": ["Wiederholung beim Anbieter gestoppt (", ["progress"], ")"],
   "e30ed48a0b98a0ca": ["Neuer Versuch in ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Neuer Versuch in ", ["delay"], " s."],
@@ -11440,7 +11406,6 @@
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
   "3e04fb123bbf31b4": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
   "81709882b9996586": "Dateien anhängen",
-  "4b560e8031503fc3": "Dateien oder einen Ordner anhängen",
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
   "7f8baa751c911108": "Hinweisdetails",
@@ -23278,13 +23243,7 @@
   "dd2e77252c30ab9d": "In dieser Umgebung sind keine MCP-Server konfiguriert.",
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Adresse oder Befehl",
-  "27e7ad8e58037a82": "Das MCP-Gateway ist aus, daher kannst du dich hier nicht anmelden.",
-  "19eb5d33bba23381": "Das MCP-Gateway ist aus, daher nutzen Agenten diese Anmeldungen nicht.",
-  "412211be51fc42c1": "Das MCP-Gateway ist aus. Schalte es unter Labs ein, um Anmeldungen hier zu nutzen.",
   "96a93da2b0cbb58c": "Labs öffnen",
-  "1513719fec2eab1c": "Angemeldet",
-  "09699211838572a5": "Anmeldung erforderlich",
-  "4cfc9c05b5b568d7": "Weitere Server",
   "6d987123acf27897": "Agenten in Anduril laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "9fbf5c8bd5fd3731": "Anduril meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
@@ -25484,10 +25443,6 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",
   "b451c62a2d45932a": "Ultraschnell",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " ordnet dieses Modell zu. Entferne es aus „Anwenden auf“ oder lösche zuerst seine Zuordnung."
-  ],
   "bb2db27d3ed868e3": "Einem anderen Modell zuordnen.",
   "71d97f138542bbf4": [["field"], " ist auf ", ["target"], " erforderlich."],
   "e54f751c41b4342b": "Verwende nicht negative Zahlen für Preise.",
@@ -27604,24 +27559,9 @@
   "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
   "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
   "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
+  "84095872bc9209aa": "Maschine zu Anduril Connect hinzufügen?",
+  "57c0bf1421c14920": "Prüfen",
   "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "37c2f3f55961ca1e": [
-    "Gemeldet: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e68641b96cc3941d": [
     "Gesehen aus ",
     {
@@ -28593,5 +28533,215 @@
   ],
   "08e4f118ba567126": "Warten auf den nächsten Versuch",
   "ddadb39f4b251309": [["count"], "+ Dateien"],
-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "cbf47c59b0ae22c4": "Angemeldet",
+  "a41f942a5d5544d7": "Anmeldung erforderlich",
+  "c7b3ae5f93e6f973": "Weitere Server",
+  "e68dd637d9cfef4e": "Das MCP-Gateway ist aus, daher kannst du dich hier nicht anmelden.",
+  "ebdbdde697bb064d": "Das MCP-Gateway ist aus, daher nutzen Agenten diese Anmeldungen nicht.",
+  "8fe865d8891b046f": "Das MCP-Gateway ist aus. Schalte es unter Labs ein, um Anmeldungen hier zu nutzen.",
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuch)"],
+        "other": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Nutzungslimit nach ", ["progress"], " Versuch erreicht"],
+        "other": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Anbieterfehler nach ", ["progress"], " Versuch"],
+        "other": ["Anbieterfehler nach ", ["progress"], " Versuchen"]
+      }
+    ]
+  ],
+  "b2df1f5aabfaddb7": "Zur Nachricht hinzufügen",
+  "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "cabc718fa1a5c436": "Wert",
+  "34aabf4a37fed1e5": "Secret hinzufügen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
+  "faa1b39d65f7cb62": "Secret…",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
+  "0d195977ad07402c": "Beitrittsanfragen für Anduril Connect",
+  "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
+  "49a7a4ee4cebf518": "Modellzuordnungen dürfen keinen Zyklus bilden.",
+  "479fd7841e2bcf7c": [["field"], " ist erforderlich."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " ordnet dieses Modell zu. Entferne es aus „Anwenden auf“ oder lösche zuerst seine Zuordnung."
+        ],
+        "other": [
+          ["target"],
+          " ordnen dieses Modell zu. Entferne sie aus „Anwenden auf“ oder lösche zuerst ihre Zuordnungen."
+        ]
+      }
+    ]
+  ],
+  "8d152cc8a5489b5d": "Wert",
+  "9f42ea1a264a99bd": [
+    "Geöffnet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Geschlossen ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Aktualisiert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Angefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "gefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "beantwortet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "von dir, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "von ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · gestartet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Ein Gast hat diesem Thread eine Nachricht geschickt. Sieh sie dir an, bevor du den Thread zurückstellst.",
+  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft.",
+  "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
+  "01a419e11bbdf6df": "Maschine hinzufügen",
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "37c2f3f55961ca1e": [
+    "Gemeldet: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ]
 }
