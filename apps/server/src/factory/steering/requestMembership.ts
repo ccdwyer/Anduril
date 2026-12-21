@@ -172,14 +172,15 @@ export const workStartersQuery = (
 
 /**
  * Whether no build began the work a chat's own turn left running. A turn began outside one when a
- * person, a schedule or an agent of a person's own chat sent its message; an agent can only
- * schedule messages to its own chat. An earlier background result passed this same test.
+ * person or an agent of a person's own chat sent its message. A schedule's does not count, since a
+ * build's agent can rewrite its prompt. An earlier background result passed this same test.
  */
 export const workBegunOutsideBuild = Effect.fn("FactoryRequestMembership.workBegunOutsideBuild")(
   function* (threadId: string, runId: string | null) {
     const starters = yield* workStartersQuery(yield* SqlClient.SqlClient, threadId, runId);
     for (const { created_by, source, sender, scheduled, notified_by } of starters) {
-      if (created_by === "user" || scheduled !== null) continue;
+      if (scheduled !== null) return false;
+      if (created_by === "user") continue;
       if (created_by !== "agent") return false;
       if (sender !== null ? yield* isPersonsOwn(sender) : isBackgroundResult(source, notified_by))
         continue;

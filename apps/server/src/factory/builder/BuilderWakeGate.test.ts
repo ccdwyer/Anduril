@@ -1114,12 +1114,10 @@ it.effect(
         } as Unpriced);
         if (expected === "started") assert.strictEqual(outcome, "started", name);
         else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
-        // Its helper and its background command are its own; a schedule there is a person's too.
-        const reports = name.endsWith("schedule") ? "started" : expected;
         for (const result of [helperResult(id, again.id), commandResult(id)])
           assert.include(
             yield* send(result),
-            reports === "started" ? "started" : BUILDER_UNMETERED_TURN,
+            expected === "started" ? "started" : BUILDER_UNMETERED_TURN,
             `${name}: ${result.commandId}`,
           );
       }
