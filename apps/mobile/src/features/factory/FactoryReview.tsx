@@ -1,4 +1,3 @@
-import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -20,7 +19,6 @@ import {
   comparisonMessage,
   deliveryStop,
   checkReportedProof,
-  isResultOfBuild,
   requestCost,
   type Row,
 } from "@t3tools/shared/factoryInbox";
@@ -35,6 +33,7 @@ import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   answered,
+  checkResultText,
   displayableProof,
   proofStatus,
   reviewHeader,
@@ -267,12 +266,6 @@ function Decision({
       onConfirm: () => void submit(action),
     });
   };
-  const statuses = {
-    pass: gt`Passed`,
-    fail: gt`Failed`,
-    blocked: gt`Blocked`,
-    exception: gt`Exception`,
-  };
   const update = reviewUpdate(review);
   const checks = candidate.projectJudgment?.commands ?? candidate.projectChecks ?? [];
   return (
@@ -307,13 +300,7 @@ function Decision({
               </Text>
             )}
             <Text className="font-t3-medium">
-              {needsUpdate(verdict)
-                ? gt`Update required`
-                : verdict
-                  ? isResultOfBuild(verdict, candidate.manifest)
-                    ? statuses[verdict.verdict]
-                    : gt`Earlier result`
-                  : gt`Status unavailable`}
+              {checkResultText(verdict, candidate.manifest, gt)}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(
