@@ -59,6 +59,8 @@ import { runRolesMigrations } from "./RolesMigrations.ts";
 import * as RolesRpc from "./RolesRpc.ts";
 
 const decodeRemoval = Schema.decodeUnknownSync(FactoryRolesRevokeProjectRoleInput);
+const encodeMembers = Schema.encodeEffect(FactoryRolesListProjectMembersResult);
+const decodeMembers = Schema.decodeUnknownEffect(FactoryRolesListProjectMembersResult);
 const decodeGrant = Schema.decodeUnknownSync(FactoryRolesSetProjectRoleInput);
 
 const makeTestLayer = (
@@ -814,7 +816,7 @@ it.effect("offers a website without a build step from the committed files", () =
     yield* store.registerPrincipal({ actorId, subject: session.subject, displayName: "Owner" });
     yield* store.setRole({ actorId, projectId, role: "owner" });
     const { config, init, git } = yield* projectFolder(projectId);
-    const inspect = (confirmed: boolean) =>
+    const answer = (confirmed: boolean) =>
       rpc.listProjectMembers({ projectId, readinessFor: actorId }, session).pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
@@ -826,6 +828,9 @@ it.effect("offers a website without a build step from the committed files", () =
               : {}),
           }),
         ),
+      );
+    const inspect = (confirmed: boolean) =>
+      answer(confirmed).pipe(
         Effect.map(({ readiness }) => ({
           command: readiness?.webBuildCommand,
           plain: readiness?.plainSite,
@@ -903,6 +908,14 @@ it.effect("offers a website without a build step from the committed files", () =
     git("update-ref", "HEAD", first);
     yield* loseTree();
     assert.deepStrictEqual(yield* inspect(true), { ...configured, refusal });
+    // An app from before a new reason still reads the rest of the setup.
+    const wire = yield* encodeMembers(yield* answer(true));
+    const { readiness } = yield* decodeMembers({
+      ...wire,
+      readiness: { ...wire.readiness, plainSiteRefusal: { reason: "from-a-later-server" } },
+    });
+    assert.strictEqual(readiness?.webBuild, "configured");
+    assert.isUndefined(readiness?.plainSiteRefusal);
   }).pipe(
     Effect.scoped,
     Effect.provide(makeTestLayer().pipe(Layer.provideMerge(NodeServices.layer))),
