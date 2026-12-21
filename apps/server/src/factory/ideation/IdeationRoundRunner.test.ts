@@ -1,12 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
-import { SteeringAuthorId } from "@t3tools/contracts";
+import { AuthSessionId, CommandId, SteeringAuthorId } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as FactoryStockSendGate from "../steering/FactoryStockSendGate.ts";
+import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { IdeationEngine } from "./IdeationEngine.ts";
 import {
   json,
@@ -22,12 +29,14 @@ import {
   MALLORY,
   MCP,
   harness,
+  harnessOn,
   markedScreenshot,
   seed,
   outboxRows,
   setProjectCap,
   projectSpend,
   runRound,
+  scopes,
 } from "./IdeationRoundRunner.testSupport.ts";
 
 const ALICE_ID = SteeringAuthorId.make("pm-alice");
@@ -169,6 +178,110 @@ describe("IdeationRoundRunner", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("keeps planning open while the planning step's own chat refuses a message", () => {
+    const { transport, layer } = harnessOn(Sqlite.layerMemory);
+    const gateLayer = FactoryStockSendGate.layer.pipe(
+      Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+      Layer.provideMerge(FactoryCoordinator.layer),
+      Layer.provide(SteeringIdentity.layer),
+      Layer.provideMerge(layer),
+      Layer.provideMerge(Sqlite.layerMemory),
+      Layer.provideMerge(
+        Layer.succeed(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY: true,
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+          }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const engine = yield* IdeationEngine;
+      const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+      let sent = 0;
+      const send = (threadId: string) => {
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:${(sent += 1)}`),
+          threadId,
+        };
+        const session = { sessionId: AuthSessionId.make("session"), subject: "subj-alice", scopes };
+        return gate
+          .guard(
+            command,
+            session,
+          )(Effect.succeed("sent"))
+          .pipe(
+            Effect.catchTags({
+              OrchestrationV2DispatchCommandError: (error) => Effect.succeed(error.message),
+            }),
+          );
+      };
+      const requestId = (yield* engine.getSession(SESSION_ID)).requestId;
+      // The threads a server makes for the request's chat and for the planning step's turn.
+      for (const threadId of [requestId, "planning"]) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (${threadId}, 'proj:alpha', ${threadId}, 'codex', 'full-access', 'default',
+            '2026-12-20', '2026-12-20', '{"lineage":{"relationshipToParent":null}}')`;
+        yield* sql`INSERT INTO factory_thread_roles (
+            thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+          ) VALUES (${threadId}, 'builder', ${requestId}, ${threadId},
+            ${threadId === "planning" ? "server/root" : "web/root"}, 'test', 0)`;
+      }
+      const onlyThePlanningChatRefuses = Effect.gen(function* () {
+        assert.strictEqual(yield* send("planning"), FactoryStockSendGate.FACTORY_STEP_ENDED);
+        assert.strictEqual(yield* send(requestId), "sent");
+      });
+
+      transport.queue.push({ text: json(DISCUSS_WITH_QUESTIONS) });
+      const asked = yield* runRound({
+        sessionId: SESSION_ID,
+        roundKey: "round-1",
+        brief: "Let ops export orders as CSV.",
+      });
+      yield* onlyThePlanningChatRefuses;
+      const answers = asked.session.questions.map(({ questionId }) => ({
+        questionId,
+        answerText: "Yes",
+      }));
+      yield* engine.submitHumanAnswers({
+        sessionId: SESSION_ID,
+        answers,
+        actorId: "pm-alice",
+        actorRole: "owner",
+      });
+      transport.queue.push({ text: json(DISCUSS_BOUNDED) });
+      const changed = yield* runRound({
+        sessionId: SESSION_ID,
+        roundKey: "round-2",
+        revisionReason: "Use the answers",
+      });
+      assert.strictEqual(changed.round.versionNumber, 2);
+      yield* onlyThePlanningChatRefuses;
+      yield* engine.selectShortPath({
+        sessionId: SESSION_ID,
+        offeredVersion: 2,
+        actorId: ALICE_ID,
+      });
+      transport.queue.push({ text: json(SHORT_DRAFT) });
+      const drafted = yield* runRound({ sessionId: SESSION_ID, roundKey: "round-3" });
+      yield* engine.approveDrafts({
+        sessionId: SESSION_ID,
+        versionNumber: drafted.session.currentVersion,
+        selectedDraftIds: ["draft-1"],
+        actorId: ALICE_ID,
+      });
+      // Approved: the short path sends it to its spec review.
+      assert.strictEqual((yield* engine.getSession(SESSION_ID)).stage, "spec_review");
+      yield* onlyThePlanningChatRefuses;
+    }).pipe(Effect.provide(gateLayer));
+  });
 
   it.effect("repairs one malformed output and charges both turns exactly once", () => {
     const { transport, layer } = harness();

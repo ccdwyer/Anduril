@@ -29,6 +29,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   MANUAL_PM_PUSH_OCCURRENCE_KEY,
+  MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PositiveInt,
   ProjectId,
@@ -58,6 +59,7 @@ import {
   canonicalizeJsonValue,
   sha256Hex,
 } from "../authoring/registry/CanonicalSerializer.ts";
+import { FACTORY_STEP_ENDED } from "../steering/FactoryStockSendGate.ts";
 import { LOST_PROOF_DETAIL } from "../evidence/checkCandidateProof.ts";
 import { binaryManifest, zipArchive } from "../plugins/verifiers/android/apkFixture.ts";
 import { MINIMAL_PNG_BYTES } from "../plugins/verifiers/web/WebBrowserDriver.ts";
@@ -6100,6 +6102,22 @@ const deliveredReview = Effect.fn("PublicPath.deliveredReview")(function* (
   assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
 });
 
+const stepThread = (home: string, nodeId: string) => {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const row = db
+      .prepare(
+        "SELECT thread_id FROM factory_dispatch_outbox WHERE node_id=? ORDER BY created_at_ms DESC",
+      )
+      .get(nodeId);
+    return ThreadId.make(String(row?.["thread_id"]));
+  } finally {
+    db.close();
+  }
+};
+
 it.live.each(["reject", "send_back", "restart between corrections"] as const)(
   "sends a review back once or stops it permanently and requires fresh approval for delivery (%s)",
   (action, { task }) =>
@@ -6175,6 +6193,36 @@ it.live.each(["reject", "send_back", "restart between corrections"] as const)(
         assert.lengthOf(server.providerReceipts(), 1);
         return;
       }
+      const builder = stepThread(server.home, "build");
+      const lateSend = yield* Effect.flip(
+        admin["orchestration.dispatchCommand"]({
+          type: "message.dispatch",
+          commandId: CommandId.make("late-message"),
+          messageId: MessageId.make("late-message"),
+          threadId: builder,
+          text: "One more thing",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      );
+      assert.strictEqual(lateSend.message, FACTORY_STEP_ENDED);
+      const { task: scheduled } = yield* admin["scheduledTasks.upsert"]({
+        title: "Check the build",
+        prompt: "Check the build",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        projectId,
+        threadId: builder,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const { task: fired } = yield* admin["scheduledTasks.runNow"]({ id: scheduled.id });
+      assert.strictEqual(fired.lastRunError, FACTORY_STEP_ENDED);
+      assert.lengthOf(server.providerReceipts(), 1);
       yield* Effect.flip(pm["factory.decisions.decide"](fix));
       yield* Effect.flip(
         admin["factory.decisions.decide"]({ ...fix, rationale: "x".repeat(1001) }),

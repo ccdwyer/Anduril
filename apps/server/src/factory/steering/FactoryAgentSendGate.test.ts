@@ -23,6 +23,7 @@ import { isMeteredRun } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import { FACTORY_STEP_ENDED } from "./FactoryStockSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { factorySteerMessageId } from "./SteeringMessageIds.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
@@ -630,6 +631,61 @@ it.effect("refuses a scheduled task's message into a running request (Sol S2, Fa
       ) VALUES (${accepted.commandId}, 'root', 'message.dispatch', '0', 1, 'accepted')
     `;
     assert.isTrue(Exit.isSuccess(yield* fire(accepted)));
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("lets only the Factory start another turn on a step that has ended", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* thread("pm");
+    yield* thread("step");
+    yield* thread("step-child", { id: "step", root: "step" });
+    yield* thread("other");
+    yield* sql`INSERT INTO factory_thread_roles
+      (thread_id,role,request_key,root_thread_id,creation_path,written_by,written_at)
+      VALUES ('pm','builder','pm','pm','web/root','test',0),
+        ('step','builder','pm','step','server/root','test',0),
+        ('step-child','builder','pm','step','provider/subagent','test',0)`;
+    yield* run("step", "completed");
+    for (const target of ["step", "step-child"]) {
+      for (const sender of ["pm", "other", undefined]) {
+        for (const type of ["message.dispatch", "prepared-run.retry", "runtime-request.respond"]) {
+          const command = send(target, type);
+          const refused = yield* sendAs(sender, command).pipe(Effect.flip);
+          assert.strictEqual(refused.cause, FACTORY_STEP_ENDED);
+          assert.deepInclude(yield* recordOf(command), {
+            outcome: "refused",
+            refusal: "build_ended",
+          });
+        }
+      }
+      const scheduled = { ...send(target), scheduledTaskId: "schedule-1" };
+      const refused = yield* fire(scheduled);
+      assert.include(String(Exit.isFailure(refused) && refused.cause), FACTORY_STEP_ENDED);
+      assert.deepEqual(yield* scheduleRefusalOf(scheduled.commandId), [
+        { reason: "build_ended", thread_id: target },
+      ]);
+    }
+    assert.isTrue(yield* allowed("other", send("pm")));
+    assert.isTrue(Exit.isSuccess(yield* fire({ ...send("pm"), scheduledTaskId: "schedule-1" })));
+
+    // The Factory's own turns on that thread: after a restart, and for a correction.
+    yield* step("step", "pm", null);
+    yield* sql`INSERT INTO factory_dispatch_outbox (
+        dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+        thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms
+      ) VALUES ('disp', 'corr', 'build', 'step:step', 'attempt:step', 'codex', 'gpt-5.4',
+        'step', 'run:step', 'dispatched', 'project', 'pm', 'digest', 0, 0)`;
+    for (const own of [
+      {
+        messageId: "message:restart-continuation:run:step",
+        restartContinuationOfRunId: "run:step",
+      },
+      { messageId: `factory-continuation:${encodeURIComponent("attempt:step")}/1` },
+    ]) {
+      const command = { ...send("step"), creationSource: "server", ...own };
+      assert.isTrue(Exit.isSuccess(yield* fire(command)), own.messageId);
+    }
   }).pipe(Effect.provide(layerWith())),
 );
 

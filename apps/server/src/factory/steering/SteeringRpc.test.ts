@@ -2626,6 +2626,8 @@ it.effect("a refused scheduled task shows on its step once (Sol S2, Fable 04:21)
         ('scheduled-task:1', 'schedule-1', ${child.thread}, 'step_stopped',
          '2026-12-07T00:00:00.000Z'),
         ('scheduled-task:2', 'schedule-1', 'thread:unmapped', 'request_running',
+         '2026-12-07T00:00:00.000Z'),
+        ('scheduled-task:3', 'schedule-1', ${child.thread}, 'build_ended',
          '2026-12-07T00:00:00.000Z')
     `;
     yield* guard.sweep;
@@ -2633,8 +2635,10 @@ it.effect("a refused scheduled task shows on its step once (Sol S2, Fable 04:21)
     assert.deepEqual(
       yield* sql`
         SELECT command_id FROM factory_steering_schedule_refusals WHERE surfaced_at IS NULL
+        ORDER BY command_id
       `,
-      [{ command_id: "scheduled-task:2" }],
+      // Older clients cannot decode the reason "build_ended", so it stays out of their events.
+      [{ command_id: "scheduled-task:2" }, { command_id: "scheduled-task:3" }],
     );
     const refused = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).filter(
       (event) => event.payload.type === "schedule.refused",

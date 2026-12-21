@@ -79,7 +79,7 @@ const seed = (options: { readonly frozenOverCap: boolean }) =>
         VALUES (${threadId}, 'project', ${threadId}, 'claudeAgent', 'full-access', 'default', '2026-12-12T00:00:00.000Z', '2026-12-12T00:00:00.000Z', ${JSON.stringify(payload)})`;
     }
     yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
-      VALUES (${BUILDER}, 'builder', 'req-1', ${BUILDER}, 'execution', 'server', 0)`;
+      VALUES (${BUILDER}, 'builder', 'req-1', ${BUILDER}, 'server/root', 'server', 0)`;
     // The builder's metered turn: dispatched, then settled.
     yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
       VALUES (${`run:${BUILDER}`}, ${BUILDER}, 1, 'claudeAgent', 'completed', '2026-12-12T00:00:00.000Z', '{}')`;

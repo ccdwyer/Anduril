@@ -61,6 +61,7 @@ import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
+  OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorThreadMovedError,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -106,6 +107,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isOrchestratorCommandRejectedError = Schema.is(OrchestratorCommandRejectedError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
@@ -428,7 +430,10 @@ function errorMessage(error: unknown): string {
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
-  if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
+  if (
+    (isOrchestratorDispatchError(failure) || isOrchestratorCommandRejectedError(failure)) &&
+    typeof failure.cause === "string"
+  ) {
     return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
   }
   // A launch's string causes are its own short reasons, such as "Project no longer exists.";

@@ -1491,6 +1491,60 @@ it.effect.each([
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a run Factory refuses says why and waits for its next time", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:ended-step");
+    const sends = yield* Ref.make(0);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: (input) =>
+          Ref.update(sends, (count) => count + 1).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new Orchestrator.OrchestratorCommandRejectedError({
+                  commandId: input.commandId,
+                  commandType: "message.dispatch",
+                  cause: "This chat belongs to a Factory step that has ended.",
+                }),
+              ),
+            ),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:ended-step"),
+        title: "Check the build",
+        prompt: "Check the build",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id: task.id });
+      const [stored] = (yield* service.list()).tasks;
+      assert.equal(stored?.lastRunStatus, "failed");
+      assert.equal(stored?.lastRunError, "This chat belongs to a Factory step that has ended.");
+      assert.equal(
+        Date.parse(stored?.nextRunAt ?? "") - Date.parse(stored?.lastRunAt ?? ""),
+        3_600_000,
+      );
+      assert.equal(yield* Ref.get(sends), 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("refuses saving an enabled task above the policy ceiling", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
