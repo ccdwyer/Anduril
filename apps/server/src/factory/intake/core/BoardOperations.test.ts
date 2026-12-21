@@ -200,7 +200,9 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isUndefined((yield* board)[0]?.personLook);
     yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
     assert.deepEqual((yield* board)[0]?.personLook, {});
-    yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:run:review:release','id','alice',1,'["c-1"]')`;
+    yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:run:review:release','id','alice',1,'["crit:other"]')`;
+    assert.deepEqual((yield* board)[0]?.personLook, {}, "A tick for other sentences named a judge");
+    yield* sql`UPDATE factory_project_judgments SET criteria='["c-1"]'`;
     assert.deepEqual((yield* board)[0]?.personLook, { judgedBy: "alice" });
     yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
     yield* sql`DELETE FROM factory_evidence_criteria`;

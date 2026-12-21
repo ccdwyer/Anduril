@@ -955,6 +955,9 @@ describe("Candidate review from chat", () => {
       // The person's own list would ask for the same thing twice.
       expect(review.getByRole("button", { name: "Works" }).query()).toBeNull();
       await expect.element(review.getByText("Try this build")).toBeVisible();
+      await expect
+        .element(review.getByRole("button", { name: "Publish preview" }))
+        .toHaveAccessibleDescription("Opens only on the server computer, for 24 hours.");
       await userEvent.click(first);
       expect(approve.query()).toBeNull();
       await userEvent.click(second);

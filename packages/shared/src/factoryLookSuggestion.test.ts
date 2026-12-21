@@ -63,6 +63,19 @@ it.each([
   'Say "Now in green" under the title',
   "Schreibe „Jetzt in Grün“ unter den Titel",
   "見出しに「緑に」と書いて",
+  "Show 'Green' under the heading",
+  "Show ‘Don’t go green’ under the heading",
+  "Schreibe ‚Jetzt in Grün‘ unter den Titel",
+  "Skriv ’Grön’ under rubriken",
+  "見出しに'緑に'と書いて",
 ])("suggests nothing for %s", (brief) => {
   expect(briefSuggestsLook(brief)).toBeNull();
+});
+
+it.each([
+  "Don't move the menu, make the button green",
+  "Mets l'image et l’icône en vert, s'il te plaît",
+  "Make the customers' logo and the owners' logo green",
+])("does not take the apostrophes in %s for quotes", (brief) => {
+  expect(briefSuggestsLook(brief)).toBe("looks");
 });

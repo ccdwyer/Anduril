@@ -5,6 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -236,6 +237,21 @@ it("leaves the change to a person and still fails a page that is broken or empty
     assert.include(failed.observedSummary, reason);
   }
   assert.strictEqual(check({ screenshotPng: new Uint8Array() }).verdict, "blocked");
+  // Two pixels, white and green: the page shows only a picture.
+  const pixels = NodeZlib.deflateSync(Buffer.from([0, 255, 255, 255, 0, 128, 0]));
+  const picture = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd", "hex"),
+    Buffer.from([0, 0, 0, pixels.length]),
+    Buffer.from("IDAT"),
+    pixels,
+    Buffer.alloc(4),
+  ]);
+  assert.strictEqual(check({ visibleText: "", screenshotPng: picture }).verdict, "pass");
+  const unreadable = { visibleText: "", screenshotPng: picture.subarray(0, 40) };
+  const undecided = check(unreadable);
+  assert.strictEqual(undecided.verdict, "blocked");
+  assert.isFalse(undecided.executed);
+  assert.strictEqual(check({ ...unreadable, httpStatus: 500 }).verdict, "fail");
 });
 
 it.effect("returns blocked (never pass) when target git headRevision mismatches", () => {

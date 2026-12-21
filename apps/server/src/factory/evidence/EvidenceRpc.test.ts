@@ -1322,7 +1322,7 @@ it.effect("a website a person judges reads accepted only after their tick for th
         interpretedRunId: RUN_ID,
         intentRevision: REV_0,
       });
-      yield* ledger.recordCandidateManifest({
+      const build = {
         candidateId: "cand:look",
         baselineFindings: [],
         correlationId,
@@ -1342,15 +1342,35 @@ it.effect("a website a person judges reads accepted only after their tick for th
         buildDigest: "digest-look",
         changedPaths: ["index.html"],
         status: "committed",
-      });
+      } as const;
+      yield* ledger.recordCandidateManifest(build);
       yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed',intent_revision=0`;
       const waiting = yield* read;
       assert.isFalse(waiting.accepted);
       assert.include(waiting.blockingReasons, waits);
+      yield* sql`UPDATE factory_execution_correlations SET pm_thread_id=NULL`;
+      assert.deepStrictEqual((yield* read).blockingReasons, [waits], "a ticket without a chat");
+      yield* sql`UPDATE factory_execution_correlations SET pm_thread_id=${REQUEST_ID}`;
       yield* sql`INSERT INTO factory_project_judgments VALUES ('gate:look','cand:look','owner',1,'["crit:other"]')`;
       assert.isFalse((yield* read).accepted, "A tick for other sentences read accepted");
       yield* sql`UPDATE factory_project_judgments SET criteria='["crit:look"]'`;
       assert.isTrue((yield* read).accepted);
+      // The next attempt has its own build. The report still holds the results of the first.
+      yield* ledger.recordCandidateManifest({
+        ...build,
+        candidateId: "cand:next",
+        attemptId: "attempt:next",
+        headSha: "head-next",
+        buildId: "build:next",
+      });
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed',intent_revision=0`;
+      for (const thread of [REQUEST_ID, null]) {
+        yield* sql`UPDATE factory_execution_correlations SET pm_thread_id=${thread}`;
+        const earlier = yield* read;
+        assert.isFalse(earlier.accepted);
+        assert.lengthOf(earlier.blockingReasons, 1);
+        assert.notInclude(earlier.blockingReasons, waits, `an earlier page, thread ${thread}`);
+      }
     }).pipe(Effect.provide(Ledger.layerWith({ checkBuilds: false })));
   }).pipe(Effect.provide(testLayer)),
 );

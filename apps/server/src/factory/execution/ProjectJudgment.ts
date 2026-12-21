@@ -13,7 +13,7 @@ import { projectCheckConflict } from "../evidence/mobileCoverage.ts";
 import { present, scriptsAt } from "./ProjectCheckSettings.ts";
 import { resolveWorktreeBase, runGitChecked } from "./WorktreeSessionCoordinator.ts";
 import type { CandidateManifestRecord } from "./ExecutionLedgerStore.ts";
-import { personLookCriteria } from "./PersonLook.ts";
+import { judgesLook, personLookCriteria } from "./PersonLook.ts";
 
 const names = ["test", "check", "lint", "build", "typecheck"] as const;
 const Plan = Schema.Struct({
@@ -147,7 +147,11 @@ const readPersonLook = Effect.fn("ProjectJudgment.readPersonLook")(function* (
   const criteria = yield* personLookCriteria(sql, m.requestId, job.revision);
   if (!criteria.length) return;
   const confirmed =
-    job.actor && job.judged === encode(criteria.map((c) => c.id))
+    job.actor &&
+    judgesLook(
+      job.judged,
+      criteria.map((c) => c.id),
+    )
       ? { actor: job.actor, atMs: job.atMs }
       : undefined;
   return {

@@ -2706,20 +2706,22 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       SELECT intent_revision AS intentRevision,status,detail FROM factory_candidate_jobs WHERE candidate_id=${candidateId}
     `;
         if (!job) return undefined;
-        if (job.status === "project_checks_passed") {
-          const [manifest] = yield* sql<{ requestId: string }>`
-            SELECT request_id AS requestId FROM factory_candidate_manifests WHERE candidate_id=${candidateId}`;
-          const criteria = manifest
-            ? yield* personLookCriteria(sql, manifest.requestId, job.intentRevision).pipe(
-                Effect.orElseSucceed(() => []),
-              )
+        const [manifest] =
+          job.status === "project_checks_passed"
+            ? yield* sql<{ requestId: string }>`
+            SELECT request_id AS requestId FROM factory_candidate_manifests WHERE candidate_id=${candidateId}`
             : [];
-          return criteria.length ? { ...job, look: true as const } : job;
-        }
+        const look =
+          !!manifest &&
+          (yield* personLookCriteria(sql, manifest.requestId, job.intentRevision)).length > 0;
         const bugfixProof = yield* readBugfixProof(candidateId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
-        return bugfixProof ? { ...job, bugfixProof } : job;
+        return {
+          ...job,
+          ...(look ? { look: true as const } : {}),
+          ...(bugfixProof ? { bugfixProof } : {}),
+        };
       },
       Effect.mapError(mapStoreError("getCandidateVerification")),
     ),

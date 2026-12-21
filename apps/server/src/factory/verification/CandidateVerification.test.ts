@@ -369,14 +369,18 @@ it.effect("a website a person judges ends as a page check, never as verified", (
     });
     // Lost proof can be made again without a new build. Intact proof cannot be thrown away.
     assert.strictEqual((yield* Effect.flip(rerun("intact"))).reason, "not_blocked");
+    yield* sql`ALTER TABLE factory_evidence_criteria RENAME TO unreadable`;
+    const lost = yield* Effect.flip(ledger.getCandidateVerification(baseCandidate.candidateId));
+    assert.strictEqual(lost._tag, "ExecutionLedgerError");
   }).pipe(Effect.provide(inMemoryLedger)),
 );
 
 it.effect.each([
-  ["proven", "verified", "Bug fix proven"],
-  ["disproven", "failed", "Bug fix disproven"],
-  ["no_test_changes", "blocked", "Bug fix unproven"],
-] as const)("a bug ticket whose fix is %s ends %s", ([scenario, expected, detail]) =>
+  ["proven", "verified", "Bug fix proven", false],
+  ["proven", "project_checks_passed", "Bug fix proven", true],
+  ["disproven", "failed", "Bug fix disproven", false],
+  ["no_test_changes", "blocked", "Bug fix unproven", false],
+] as const)("a bug ticket whose fix is %s ends %s", ([scenario, expected, detail, look]) =>
   Effect.acquireUseRelease(
     Effect.sync(() => makeBugfixRepo(scenario satisfies BugfixScenario)),
     (repo) =>
@@ -405,14 +409,26 @@ it.effect.each([
             request_id, created_at_ms, updated_at_ms, ticket_kind)
           VALUES ('wi', 'project', 'manual', 'totals', 'v1', 'manual', 'key', 'Totals are wrong',
             ${"0".repeat(64)}, 0, 'medium', 0, 0, 1, 'request', 0, 0, 'bug')`;
+        const evaluation = passEvaluation("pass-1", repo.headSha);
+        const [criterion] = evaluation.criteria;
+        const expectationText = look
+          ? TrimmedNonEmptyString.make(lookSentence + "The total is right")
+          : criterion!.expectationText;
+        if (look)
+          yield* sql`INSERT INTO factory_evidence_criteria(criterion_id,request_id,intent_revision,
+            platform,title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+            VALUES('checkout','request',1,'web','Total',${expectationText},${"a".repeat(64)},'["build"]',0)`;
         const status = yield* verifyWith(() =>
           recordPass(sql, "pass-1", 1, repo.headSha).pipe(
-            Effect.as(evidenceFrom(passEvaluation("pass-1", repo.headSha))),
+            Effect.as(
+              evidenceFrom({ ...evaluation, criteria: [{ ...criterion!, expectationText }] }),
+            ),
           ),
         );
         assert.strictEqual(status, expected);
         const job = yield* ledger.getCandidateVerification(candidate.candidateId);
         assert.include(job?.detail ?? "", detail);
+        assert.strictEqual(job?.look ?? false, look);
         assert.strictEqual(job?.bugfixProof?.baseSha, repo.baseSha);
         assert.strictEqual(job?.bugfixProof?.headSha, repo.headSha);
       }),
@@ -1641,6 +1657,10 @@ it.effect.each([true, false])("only the current proof needs comparison (indexed:
     const [first] = yield* pending;
     assert.isDefined(first);
     assert.strictEqual(first.verdict_id, "first");
+    // An open page was always "already true"; a build a person judges must not say so.
+    yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+    assert.isEmpty(yield* pending);
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
     yield* sql`INSERT INTO factory_check_comparisons(candidate_id,criterion_id,verdict_id,preset,state)
       VALUES('candidate','checkout','first',${first.digest},'already_true')`;
     assert.isEmpty(yield* pending);

@@ -692,8 +692,15 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
   const look = parsePersonLook(criterion.expectationText);
   if (look !== null) {
     if (!observation.screenshotPng?.byteLength) return missingScreenshot(criterion);
-    if (!observation.visibleText.trim() && isBlank(observation.screenshotPng) === true)
-      failures.push("the page is empty");
+    if (!observation.visibleText.trim()) {
+      const blank = isBlank(observation.screenshotPng);
+      if (blank) failures.push("the page is empty");
+      if (blank === undefined && !failures.length)
+        return noCheck(
+          criterion,
+          "No check completed. The page shows no text and its screenshot could not be read. Retry.",
+        );
+    }
     return {
       verdict: failures.length ? "fail" : "pass",
       executed: true,

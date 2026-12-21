@@ -4677,6 +4677,7 @@ describe("GitHubPrDeliveryService", () => {
     };
     return Effect.gen(function* () {
       yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
       const sql = yield* SqlClient.SqlClient;
       const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
       const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;

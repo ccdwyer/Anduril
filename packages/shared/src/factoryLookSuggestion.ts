@@ -22,12 +22,18 @@ const lookPhrases = {
   phone: /スマホ|携帯で|手机上|手机端|在手机|휴대폰에서|모바일에서|스마트폰에서/u,
 };
 
+const doubleQuote = /["\u201c\u201d\u201e\u00ab\u00bb\u300c\u300d]/;
+// An apostrophe stands inside a word or right after one; an opening quote does neither. Only
+// scripts that use apostrophes count as words here: Japanese and Chinese put none beside a quote.
+const singleQuoted =
+  /(?<![\p{sc=Latin}\p{sc=Cyrillic}\p{N}])['\u2018\u2019\u201a\u2039](?=\S).+?['\u2018\u2019\u203a](?![\p{sc=Latin}\p{sc=Cyrillic}\p{N}])/u;
+
 /**
  * Whether a request reads like something only a person can judge, and which kind. It preselects an
  * answer and never decides. Quoted words are what the page should say, so a brief with them has none.
  */
 export function briefSuggestsLook(brief: string): "looks" | "phone" | null {
-  if (/["\u201c\u201d\u201e\u00ab\u00bb\u300c\u300d]/.test(brief)) return null;
+  if (doubleQuote.test(brief) || singleQuoted.test(brief)) return null;
   for (const kind of ["phone", "looks"] as const) {
     const words = new RegExp(`(?<![\\p{L}\\p{N}])(?:${lookWords[kind]})(?![\\p{L}\\p{N}])`, "iu");
     if (words.test(brief) || lookPhrases[kind].test(brief)) return kind;

@@ -357,46 +357,37 @@ const make = Effect.gen(function* () {
     const ledger = Option.getOrUndefined(
       Option.orElse(yield* Effect.serviceOption(ExecutionLedgerStore), () => constructedLedger),
     );
-    // Without a release to record it, no judgment exists.
-    const unrecorded = needsPerson(report) ? LOOK_WAITS : true;
-    if (!ledger) return unrecorded;
+    // With no build recorded there is nothing to compare, and nobody can have judged one.
+    const unjudged = needsPerson(report) ? LOOK_WAITS : true;
+    if (!ledger) return unjudged;
     const { requestId, runId, intentRevision } = report.acceptance;
+    const isResultOf = (build: { attemptId: string; headSha: string; buildId: string }) =>
+      report.verdicts.every(
+        (record) =>
+          record.attemptId === build.attemptId &&
+          record.headRevision === build.headSha &&
+          record.buildId === build.buildId,
+      );
     const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
-    if (!corr) return unrecorded;
+    if (!corr) return unjudged;
     if (!corr.pmThreadId) {
-      if (unrecorded !== true) return unrecorded;
       // Board and intake tickets have no release preview, but proof still binds to the latest build.
       const latest = Option.getOrUndefined(
         yield* ledger.getLatestCandidateManifest(corr.correlationId),
       );
-      return (
-        !latest ||
-        latest.runId !== runId ||
-        report.verdicts.every(
-          (record) =>
-            record.attemptId === latest.attemptId &&
-            record.headRevision === latest.headSha &&
-            record.buildId === latest.buildId,
-        )
-      );
+      return !latest || latest.runId !== runId || isResultOf(latest) ? unjudged : false;
     }
     if (corr.interpretedRunId !== runId) return false;
     const current = yield* currentVerifiedPreview(ledger, requestId, runId, "report");
     if (!current || current.revision !== intentRevision || current.manifest.runId !== runId)
       return false;
     const { manifest } = current;
-    if (needsPerson(report)) {
-      const sql = Option.getOrUndefined(
-        Option.orElse(yield* Effect.serviceOption(SqlClient.SqlClient), () => constructedSql),
-      );
-      if (!sql || !(yield* readProjectJudgment(sql, manifest))?.confirmed) return LOOK_WAITS;
-    }
-    return report.verdicts.every(
-      (record) =>
-        record.attemptId === manifest.attemptId &&
-        record.headRevision === manifest.headSha &&
-        record.buildId === manifest.buildId,
+    if (!isResultOf(manifest)) return false;
+    if (unjudged === true) return true;
+    const sql = Option.getOrUndefined(
+      Option.orElse(yield* Effect.serviceOption(SqlClient.SqlClient), () => constructedSql),
     );
+    return sql && (yield* readProjectJudgment(sql, manifest))?.confirmed ? true : LOOK_WAITS;
   });
 
   const getRunReport: EvidenceRpc["Service"]["getRunReport"] = Effect.fn(
