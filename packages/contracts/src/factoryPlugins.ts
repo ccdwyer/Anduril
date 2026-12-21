@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -412,7 +418,7 @@ export const FACTORY_NOTIFICATIONS_PLUGIN = TrimmedNonEmptyString.make(
   "factory.action.notifications",
 );
 export const NotificationRule = Schema.Struct({
-  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered"]),
+  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered", "waiting"]),
   target: TrimmedNonEmptyString,
   workflowId: Schema.optional(TrimmedNonEmptyString),
   nodeId: Schema.optional(TrimmedNonEmptyString),
@@ -420,6 +426,29 @@ export const NotificationRule = Schema.Struct({
 });
 export type NotificationRule = typeof NotificationRule.Type;
 export const FACTORY_PRODUCTS_PLUGIN = TrimmedNonEmptyString.make("factory.project.products");
+/** Saved in place of a build command for a website that needs none. */
+export const PLAIN_SITE = "static";
+export type PlainSiteReason =
+  | "build"
+  | "package"
+  | "server"
+  | "source"
+  | "folder"
+  | "missing"
+  | "link"
+  | "clash"
+  | "large"
+  | "case"
+  | "reserved"
+  | "name"
+  | "unread";
+export const PlainSiteRefusal = Schema.Struct({
+  /** A PlainSiteReason, but open: an app that does not know a newer one still reads the whole answer. */
+  reason: Schema.String,
+  /** The committed file or folder that decided it. */
+  file: Schema.optionalKey(Schema.String),
+});
+export type PlainSiteRefusal = typeof PlainSiteRefusal.Type;
 export const FactoryProducts = Schema.Literals(["web", "phone", "both", "other"]);
 export type FactoryProducts = typeof FactoryProducts.Type;
 
@@ -593,6 +622,9 @@ export const FactoryPluginsListResult = Schema.Struct({
       Schema.Struct({
         id: Schema.String,
         format: Schema.Literals(["generic", "slack"]),
+        /** Without a set `appUrl`, messages to it hold a path instead of a link. Absent on servers
+         * without this setting and the "waiting" trigger. */
+        appUrl: ForwardCompatibleOptional(Schema.Literals(["set", "missing", "invalid"])),
       }),
     ),
   ),

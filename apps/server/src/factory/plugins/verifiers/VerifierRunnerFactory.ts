@@ -91,6 +91,13 @@ import {
   type FreshMobileBuild,
   type MobileBuildRecipe,
 } from "./MobileBuild.ts";
+import {
+  copyPlainSite,
+  isPlainSite,
+  plainSiteNote,
+  plainSiteRefusal,
+  webOutputDir,
+} from "./PlainSite.ts";
 import { parseButtonAction, recordedScreenText, type ScreenText } from "./VerifierAssertions.ts";
 import {
   AndroidEmulatorDriver,
@@ -625,9 +632,8 @@ async function checkTool(binary: string, repo?: string) {
 
 const toolChecks = new Map<string, { expires: number; result: ReturnType<typeof checkTool> }>();
 export function webBuildToolProblem(command: string, cached = false, repo?: string) {
-  const parsed = parseWebBuildCommand(command);
-  if (!parsed) return Promise.resolve("node");
-  const { binary } = parsed;
+  const binary = isPlainSite(command) ? "node" : parseWebBuildCommand(command)?.binary;
+  if (!binary) return Promise.resolve("node");
   const key = JSON.stringify([binary, repo]);
   const previous = toolChecks.get(key);
   if (cached && previous && performance.now() < previous.expires) return previous.result;
@@ -817,6 +823,23 @@ export const restoreWebDependencies = Effect.fn("VerifierRunnerFactory.restoreWe
 );
 const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPresetBuild")(
   function* (repoPath: string, buildCommand: string, outputDir: string, original: string) {
+    if (isPlainSite(buildCommand)) {
+      if (!(yield* Effect.promise(() => isolationAvailable(original))))
+        return blockedStep(isolationProblem);
+      return yield* Effect.tryPromise({
+        try: (signal) => copyPlainSite(repoPath, outputDir, signal),
+        catch: () => null,
+      }).pipe(
+        Effect.map((site) =>
+          "reason" in site
+            ? blockedStep(plainSiteRefusal(site))
+            : { status: "passed" as const, note: plainSiteNote(site) },
+        ),
+        Effect.orElseSucceed(() =>
+          blockedStep("Could not copy the committed website files. Run the check again."),
+        ),
+      );
+    }
     const parsed = parseWebBuildCommand(buildCommand);
     if (!parsed) {
       return blockedStep(
@@ -841,7 +864,15 @@ const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPre
         );
       }
     }
-    return yield* runBuildStep(repoPath, parsed.binary, parsed.args, false, original);
+    const failure = yield* runBuildStep(repoPath, parsed.binary, parsed.args, false, original);
+    return (
+      failure ?? {
+        status: "passed" as const,
+        note:
+          `Build: ${isolationName}, network off.` +
+          (parsed.restore ? " Network enabled for npm ci only." : ""),
+      }
+    );
   },
 );
 
@@ -878,17 +909,18 @@ export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPres
     );
     if (!snapshot)
       return blockedStep("Could not check out the pinned candidate commit for verification.");
-    const buildDir = NodePath.resolve(snapshot, outputDir.trim() || "dist");
+    const output = webOutputDir(buildCommand, outputDir.trim() || "dist");
+    const buildDir = NodePath.resolve(snapshot, output);
     if (buildDir === snapshot || !buildDir.startsWith(`${snapshot}${NodePath.sep}`))
       return blockedStep(
-        `Candidate build output directory "${outputDir}" escapes candidate workspace root.`,
+        `Candidate build output directory "${output}" escapes candidate workspace root.`,
       );
     if (!(yield* isUnusedOutputDir(snapshot, buildDir)))
       return blockedStep(
         "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
       );
-    const failure = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir, repoPath);
-    if (failure) return failure;
+    const build = yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir, repoPath);
+    if (build.status !== "passed") return build;
     if (
       inspect &&
       (yield* Effect.promise(() => NodeFS.promises.realpath(buildDir).catch(() => null))) ===
@@ -2182,7 +2214,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
       let verificationPath = runInput.repoPath;
       let candidateBuildDir: string | undefined;
       let candidateBuildDigest: string | undefined;
-      let didRunCleanBuild = false;
+      let cleanBuildNote: string | undefined;
       if (webOpts.serveImmutableBuildDir !== false) {
         // Finished builds may have their workspace swept; that is not a checkout failure.
         const workspaceRemoved = yield* Effect.promise(() =>
@@ -2197,11 +2229,14 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             "This build’s workspace was removed after it finished, so it cannot be verified again. Start a new build to verify it.",
           );
         const presetRecord = runInput.preset as unknown as Record<string, unknown>;
-        const rawOutputDir =
+        // The web preset's schema requires it.
+        const buildCommand = runInput.preset.buildCommand ?? "";
+        const configuredOutputDir =
           typeof presetRecord.buildOutputDir === "string" &&
           presetRecord.buildOutputDir.trim().length > 0
             ? presetRecord.buildOutputDir.trim()
             : webOpts.buildOutputDir?.trim() || "dist";
+        const rawOutputDir = webOutputDir(buildCommand, configuredOutputDir);
         if (webOpts.runPresetBuildCommand === true) {
           const snapshot = yield* snapshotCandidate(runInput.repoPath, runInput.headRevision).pipe(
             Effect.orElseSucceed(() => null),
@@ -2241,15 +2276,13 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             );
           const buildRes = yield* runValidatedPresetBuild(
             resolvedRepoRoot,
-            // The web preset's schema requires it.
-            runInput.preset.buildCommand ?? "",
+            buildCommand,
             resolvedBuildDir,
             runInput.repoPath,
           );
-          if (buildRes) {
+          if (buildRes.status !== "passed")
             return yield* blockedBuild("build_mismatch", buildRes.detail);
-          }
-          didRunCleanBuild = true;
+          cleanBuildNote = buildRes.note;
         }
 
         const digestInfo = yield* Effect.tryPromise({
@@ -2288,7 +2321,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
                       // verified HEAD, bind the clean build to the manifest buildId. Explicit
                       // `web-build:` manifest IDs continue to require exact dist digest equality.
                       if (
-                        didRunCleanBuild &&
+                        cleanBuildNote !== undefined &&
                         actual.buildId === `web-build:${candidateBuildDigest?.slice(0, 24)}` &&
                         actual.headRevision === runInput.headRevision &&
                         runInput.buildId.startsWith(
@@ -2384,11 +2417,11 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
       }
       return {
         ...output,
-        ...(didRunCleanBuild
+        ...(cleanBuildNote !== undefined
           ? {
               observations: output.observations.map((obs) => ({
                 ...obs,
-                observed: `${obs.observed} Build: ${isolationName}, network off.${runInput.preset.buildCommand?.trim() === "npm ci && npm run build" ? " Network enabled for npm ci only." : ""}`,
+                observed: `${obs.observed} ${cleanBuildNote}`,
               })),
             }
           : {}),

@@ -2,7 +2,12 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionChoice } from "./model.ts";
-import { FactoryProducts, FactoryBuilderProvider, FactoryModelPrice } from "./factoryPlugins.ts";
+import {
+  FactoryProducts,
+  FactoryBuilderProvider,
+  FactoryModelPrice,
+  PlainSiteRefusal,
+} from "./factoryPlugins.ts";
 import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
@@ -263,6 +268,11 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       webBuildCommand: Schema.optionalKey(
         Schema.Literals(["node build.mjs", "npm run build", "npm ci && npm run build"]),
       ),
+      // Set when no build command was found and the committed files are a website as they are.
+      plainSite: Schema.optionalKey(
+        Schema.Struct({ leftOut: NonNegativeInt, leftOutNames: Schema.Array(Schema.String) }),
+      ),
+      plainSiteRefusal: Schema.optionalKey(PlainSiteRefusal),
       webPreview: Schema.Boolean,
       proofStorage: Schema.optionalKey(
         Schema.Literals(["protected", "permissions", "inaccessible", "unavailable"]),

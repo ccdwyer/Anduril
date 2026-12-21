@@ -6,6 +6,7 @@ import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "../../sta
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   FACTORY_REPOSITORY_PLUGIN,
+  PLAIN_SITE,
   PROJECT_CHECKS,
   FactoryPluginError,
   type FactoryRepositorySetup,
@@ -26,6 +27,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { ChooseAnotherFolder, FirstVersion, LargerProject } from "./FirstVersion";
 import { ProjectChecks } from "./ProjectCheckSettings";
+import { type PlainSiteFiles, PlainWebsiteNote } from "./PlainWebsite";
 import { webPreset } from "./WebVerifierRepair";
 
 interface Props {
@@ -38,6 +40,7 @@ interface Props {
   refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
+  plainSite?: PlainSiteFiles | undefined;
   /** Publishes the recommended workflow right after the repository is confirmed. The caller shows its error. */
   publishWorkflow?: (() => Promise<unknown>) | undefined;
 }
@@ -109,6 +112,7 @@ function OwnerSetup({
   projectId,
   refresh,
   webBuildCommand,
+  plainSite,
   simplified,
   publishWorkflow,
 }: Props) {
@@ -191,6 +195,7 @@ function OwnerSetup({
         reload={reload}
         disabled={query.isPending}
         webBuildCommand={webBuildCommand}
+        plainSite={plainSite}
         simplified={!!simplified}
         publishWorkflow={publishWorkflow}
       />
@@ -219,6 +224,7 @@ function RepositoryForm({
   reload,
   disabled,
   webBuildCommand,
+  plainSite,
   simplified,
   publishWorkflow,
 }: {
@@ -229,6 +235,7 @@ function RepositoryForm({
   reload: (saved?: boolean) => void;
   disabled: boolean;
   webBuildCommand: string | undefined;
+  plainSite: PlainSiteFiles | undefined;
   simplified: boolean;
   publishWorkflow: Props["publishWorkflow"];
 }) {
@@ -269,6 +276,7 @@ function RepositoryForm({
   const changed = gt`Repository settings changed. Refresh and review them before saving.`;
   const message = conflict ? changed : saveError;
   const offerWeb = !!webBuildCommand && current.status !== "configured";
+  const plain = webBuildCommand === PLAIN_SITE;
   const enableWeb = async (command: string) => {
     try {
       const result = await saveConnection(registry, environmentId, {
@@ -428,7 +436,8 @@ function RepositoryForm({
           </p>
           {offerWeb && (
             <p>
-              {gt`Browser check`} · <code>{webBuildCommand}</code>
+              {gt`Browser check`} ·{" "}
+              {plain ? <PlainWebsiteNote site={plainSite} /> : <code>{webBuildCommand}</code>}
             </p>
           )}
           <details>
@@ -440,7 +449,14 @@ function RepositoryForm({
           </details>
         </>
       ) : (
-        advanced
+        <>
+          {advanced}
+          {offerWeb && plain && (
+            <p>
+              <PlainWebsiteNote site={plainSite} />
+            </p>
+          )}
+        </>
       )}
       {message && (
         <p role="alert" className="text-destructive">
@@ -457,7 +473,7 @@ function RepositoryForm({
             onClick={() => save(offerWeb)}
           >
             {offerWeb
-              ? compact
+              ? compact || plain
                 ? gt`Use this folder and check builds`
                 : gt`Use this repository and verify web builds with ${{ command: webBuildCommand }}`
               : gt`Use this repository`}

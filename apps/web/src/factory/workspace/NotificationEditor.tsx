@@ -54,6 +54,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
   const targets = (data.notificationTargets ?? []).filter((t) => isAlias(t.id));
   const receipts = data.notificationReceipts ?? [];
   const triggers = {
+    waiting: gt`Someone has to act`,
     needs_attention: gt`Approval requested`,
     blocked: gt`Failed or over budget`,
     done: gt`Run completed`,
@@ -65,6 +66,8 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
     verify_blocked: gt`Verification blocked`,
     turn_runaway: gt`Turn hit its runaway limit`,
     lesson_flagged: gt`Builder lesson flagged`,
+    question_asked: gt`The agent asked a question`,
+    check_paused: gt`A check couldn’t run`,
   };
   const outcomes = new Map([
     ["pending", [gt`Queued`, gt`Waiting for dispatch. Saving rules cancels queued events.`]],
@@ -87,7 +90,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       "held",
       [
         gt`Held`,
-        gt`Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events.`,
+        gt`Not sent. Ask an operator to verify the rule owner's access and destination, then save the rules for future events. If the project couldn’t be read, Factory tries again by itself.`,
       ],
     ],
     [
@@ -118,6 +121,31 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       ...model,
       rules: model.rules.map((rule, index) => (i === index ? { ...rule, ...changes } : rule)),
     });
+  // An older server refuses rules with the "waiting" trigger.
+  const knowsWaiting = targets.some((t) => t.appUrl !== undefined);
+  const sendsWaits = model.rules.some((r) => r.enabled && r.trigger === "waiting");
+  const withAppUrl = (state: "missing" | "invalid") =>
+    targets
+      .filter((t) => t.appUrl === state)
+      .map((t) => t.id)
+      .join(", ");
+  const withoutLink = withAppUrl("missing");
+  const badLink = withAppUrl("invalid");
+  const addRule = (trigger: DraftRule["trigger"]) =>
+    setDraft({
+      ...model,
+      rules: [
+        ...model.rules,
+        {
+          key: randomUUID(),
+          trigger,
+          target: targets[0]!.id,
+          workflowId: "",
+          nodeId: "",
+          enabled: true,
+        },
+      ],
+    });
   const invalid =
     model.rules.some((r) => !isAlias(r.target)) ||
     model.rules.length > 32 ||
@@ -126,6 +154,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
         model.rules.some((r) => r.enabled && !targets.some((t) => t.id === r.target))));
   const stale = draft !== null && draft.base !== (current?.updatedAtMs ?? null);
   const locked = !existing || !canEdit || busy || stale;
+  const canAdd = !locked && targets.length > 0 && model.rules.length < 32;
   const save = async () => {
     if (locked || !draft || invalid) return;
     setBusy(true);
@@ -173,29 +202,20 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
         <Button
           variant="outline"
           size="compact"
-          disabled={locked || !targets.length || model.rules.length >= 32}
+          disabled={!canAdd}
           onClick={() =>
-            setDraft({
-              ...model,
-              rules: [
-                ...model.rules,
-                {
-                  key: randomUUID(),
-                  trigger: "done",
-                  target: targets[0]!.id,
-                  workflowId: "",
-                  nodeId: "",
-                  enabled: true,
-                },
-              ],
-            })
+            addRule(
+              knowsWaiting && !model.rules.some((r) => r.trigger === "waiting")
+                ? "waiting"
+                : "done",
+            )
           }
         >{gt`Add rule`}</Button>
       </div>
       {!targets.length ? (
         <p className="break-words text-muted-foreground">{gt`No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.`}</p>
       ) : (
-        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.`}</p>
+        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs, and the request’s title when a build waits for someone. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.`}</p>
       )}
       <p className="font-medium">
         {draft
@@ -206,6 +226,23 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
             ? gt`Notifications enabled`
             : gt`Notifications paused`}
       </p>
+      {withoutLink && (
+        <p className="break-words text-muted-foreground">{gt`Messages to these destinations can’t link to the request, because the server has no appUrl for them: ${withoutLink}. The server administrator can add it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`}</p>
+      )}
+      {badLink && (
+        <p className="break-words text-destructive">{gt`Messages to these destinations can’t link to the request, because their appUrl can’t be used: ${badLink}. It must be an HTTPS address without a path. The server administrator can correct it in ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`}</p>
+      )}
+      {knowsWaiting && existing && model.enabled && !sendsWaits && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p>{gt`Questions and checks that couldn’t run are not sent.`}</p>
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={!canAdd}
+            onClick={() => addRule("waiting")}
+          >{gt`Send them too`}</Button>
+        </div>
+      )}
       {!existing && (
         <p role="alert">{gt`Cannot read the saved rules. Refresh or ask an administrator to repair the configuration. Editing is locked to prevent data loss.`}</p>
       )}
@@ -222,13 +259,23 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
               <select
                 className={field}
                 value={rule.trigger}
-                onChange={(e) => update(i, { trigger: e.target.value as DraftRule["trigger"] })}
+                onChange={(e) => {
+                  const trigger = e.target.value as DraftRule["trigger"];
+                  update(i, {
+                    trigger,
+                    ...(trigger === "waiting" && { workflowId: "", nodeId: "" }),
+                  });
+                }}
               >
-                {Object.entries(triggers).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                {Object.entries(triggers)
+                  .filter(
+                    ([value]) => knowsWaiting || value !== "waiting" || rule.trigger === "waiting",
+                  )
+                  .map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
               </select>
             </label>
             <label>
@@ -250,24 +297,30 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
                 ))}
               </select>
             </label>
-            <label>
-              {gt`Workflow ID`}
-              <input
-                className={field}
-                value={rule.workflowId}
-                placeholder={gt`Any workflow`}
-                onChange={(e) => update(i, { workflowId: e.target.value })}
-              />
-            </label>
-            <label>
-              {gt`Step ID`}
-              <input
-                className={field}
-                value={rule.nodeId}
-                placeholder={gt`Any step`}
-                onChange={(e) => update(i, { nodeId: e.target.value })}
-              />
-            </label>
+            {rule.trigger === "waiting" ? (
+              <p className="text-muted-foreground md:col-span-2">{gt`Sends the agent’s questions and checks that couldn’t run, from the whole project. The message has the request’s title (up to 120 characters), but not the question or its answers. For approvals, add an “Approval requested” rule. Nothing is sent in quiet hours, so the time to answer can run out before they end.`}</p>
+            ) : (
+              <>
+                <label>
+                  {gt`Workflow ID`}
+                  <input
+                    className={field}
+                    value={rule.workflowId}
+                    placeholder={gt`Any workflow`}
+                    onChange={(e) => update(i, { workflowId: e.target.value })}
+                  />
+                </label>
+                <label>
+                  {gt`Step ID`}
+                  <input
+                    className={field}
+                    value={rule.nodeId}
+                    placeholder={gt`Any step`}
+                    onChange={(e) => update(i, { nodeId: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
           </div>
           {!targets.some((t) => t.id === rule.target) && (
             <p className="text-destructive">
@@ -297,7 +350,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       ))}
       {draft && (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <p className="mr-auto text-muted-foreground">{gt`Saving cancels all queued notifications. Sends already in progress may finish. Only future events follow the new rules.`}</p>
+          <p className="mr-auto text-muted-foreground">{gt`Saving cancels all queued notifications. Sends already in progress may finish. Future events follow the new rules, and so do questions and checks that still wait.`}</p>
           <Button
             size="compact"
             disabled={busy}

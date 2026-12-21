@@ -965,6 +965,8 @@ it.live("opens only the verified site's files and withdraws a replaced build", (
             files: new Map([
               ["checkout/index.html", body],
               ["frame.html", Buffer.from("<p>Inside frame</p>")],
+              ["docs/index.html", Buffer.from('<img src="dot.gif"><p>Docs</p>')],
+              ["docs/dot.gif", Buffer.from("R0lGODlhAQABAAAAACwAAAAAAQABAAA=", "base64")],
               [
                 "worker.js",
                 Buffer.from(`
@@ -1019,6 +1021,14 @@ it.live("opens only the verified site's files and withdraws a replaced build", (
       })()`),
         ["Inside frame", true, [true, true]],
       );
+      const site = new URL(page.url()).origin;
+      for (const from of ["/docs?two#part", "//docs?two#part"]) {
+        await page.goto(site + from).catch(() => undefined);
+        await page.waitForURL(/\/docs\/\?two#part$/);
+        assert.strictEqual(new URL(page.url()).origin, site);
+        await page.getByText("Docs").waitFor();
+        assert.strictEqual(await page.evaluate("document.images[0].naturalWidth"), 1);
+      }
       current = false;
       await page
         .getByText("This build is no longer current. Refresh the board.")

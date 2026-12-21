@@ -52,6 +52,7 @@ it("isolates unsaved project rules and hides invalid destinations while retainin
   await expect.element(screen.getByLabelText("Workflow ID")).toHaveValue("");
   expect(panel.element().innerHTML).not.toContain("private");
   expect(panel.element().textContent).toContain("Factory will not retry");
+  expect(panel.element().textContent).toContain("Factory tries again by itself");
   expect(panel.element().textContent).toContain("Superseded");
   expect(panel.element().textContent).toContain("Quiet hours");
   expect(panel.element().textContent).toContain("Factory will recheck the rule owner");
@@ -111,4 +112,71 @@ it("locks a failed draft when a refresh finds newer rules and recovers on discar
   await expect.element(workflow).toHaveValue("remote");
   await expect.element(workflow).toBeEnabled();
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("offers a rule for builds that wait for a person, and says what such a message holds", async () => {
+  const projectId = ProjectId.make("alpha");
+  const save = vi.fn().mockRejectedValue(new Error("not saved"));
+  const view = (appUrl?: "set" | "missing" | "invalid", usable = true, trigger = "blocked") => (
+    <NotificationEditor
+      projectId={projectId}
+      canEdit
+      onSave={save}
+      binding={{
+        projectId,
+        pluginName: FACTORY_NOTIFICATIONS_PLUGIN,
+        enabled: true,
+        updatedAtMs: 1,
+        secretBindings: {},
+        config: {
+          rules: [
+            {
+              target: "team",
+              trigger,
+              enabled: true,
+              ...(trigger === "blocked" && { nodeId: "gate" }),
+            },
+          ],
+        },
+      }}
+      data={{
+        plugins: [],
+        bindings: [],
+        notificationTargets: usable
+          ? [{ id: "team", format: "slack", ...(appUrl && { appUrl }) }]
+          : [],
+      }}
+    />
+  );
+  // A server that doesn't know the trigger yet would refuse to save it.
+  await using screen = await render(view());
+  const panel = screen.getByTestId("notification-rules");
+  expect(panel.element().textContent).not.toMatch(/Someone has to act|are not sent|appUrl/);
+
+  await screen.rerender(view("missing"));
+  expect(panel.element().textContent).toContain(
+    "can’t link to the request, because the server has no appUrl for them: team.",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Send them too" }));
+  expect(panel.element().textContent).not.toContain("are not sent");
+  expect(panel.element().textContent).toContain("but not the question or its answers");
+  expect(panel.element().textContent).toContain("the time to answer can run out before they end");
+  // The first rule loses its step filter when it changes to a trigger for the whole project.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "When" }).first(), "waiting");
+  expect(screen.getByLabelText("Step ID").query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  const rule = { trigger: "waiting", target: "team", enabled: true };
+  expect(save.mock.calls[0]?.[0].config).toEqual({ rules: [rule, rule] });
+
+  await screen.rerender(view("set"));
+  expect(panel.element().textContent).not.toContain("appUrl");
+  await screen.rerender(view("invalid"));
+  expect(panel.element().textContent).toContain("because their appUrl can’t be used: team.");
+
+  // A saved rule keeps its name while no destination works.
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  await screen.rerender(view(undefined, false, "waiting"));
+  await expect
+    .element(screen.getByRole("combobox", { name: "When" }))
+    .toHaveDisplayValue("Someone has to act");
 });

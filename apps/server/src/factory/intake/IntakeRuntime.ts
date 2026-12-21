@@ -67,6 +67,7 @@ import * as ErrorWatchProposals from "../errorwatch/ErrorWatchProposals.ts";
 
 import * as ErrorWatchRecorder from "../errorwatch/ErrorWatchRecorder.ts";
 
+import { queueWaitAlerts } from "../notifications/OperatorAlerts.ts";
 import { notificationManifest, dispatchNext } from "../notifications/WorkflowNotifications.ts";
 
 import * as PluginRegistry from "../plugins/host/PluginRegistry.ts";
@@ -475,7 +476,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
           const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(
             Effect.orElseSucceed(() => false),
           );
-          if (enabled)
+          if (enabled) {
             yield* Effect.forkScoped(
               dispatchNext().pipe(
                 Effect.catchCause(() =>
@@ -484,6 +485,17 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
                 Effect.repeat(Schedule.spaced(1000)),
               ),
             );
+            yield* Effect.forkScoped(
+              queueWaitAlerts().pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Factory could not look for builds that wait for a person", {
+                    cause,
+                  }),
+                ),
+                Effect.repeat(Schedule.spaced(5000)),
+              ),
+            );
+          }
           // Each loop can pick up new arrivals while the others await long provider turns.
           for (let slot = 0; slot < IntakeOutboxWorker.MAX_PARALLEL_BUILDS; slot++) {
             yield* Effect.forkScoped(outboxLoop);

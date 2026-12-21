@@ -105,9 +105,18 @@ async function installBuildRoutes(context: BrowserContext, build: BuildSnapshot)
     } catch {
       return route.abort();
     }
-    if (!build.files.has(file)) file = file ? file + "/index.html" : "index.html";
+    const folder = !build.files.has(file);
+    if (folder) file = file ? file + "/index.html" : "index.html";
     const body = build.files.get(file);
     if (!body) return route.fulfill({ status: 404, body: "Not found" });
+    // A page in a folder finds its files only below the folder's own address. Playwright sends a
+    // real redirect to the network, which this window does not have, so the page moves itself.
+    if (folder && !url.pathname.endsWith("/") && request.isNavigationRequest())
+      return route.fulfill({
+        body: '<script>const to = new URL(location.href); to.pathname += "/"; location.replace(to);</script>',
+        contentType: "text/html",
+        headers: { "Cache-Control": "no-store" },
+      });
     return route.fulfill({
       body: request.method() === "HEAD" ? "" : body,
       contentType: MIME_TYPES[NodePath.extname(file).toLowerCase()] ?? "application/octet-stream",
