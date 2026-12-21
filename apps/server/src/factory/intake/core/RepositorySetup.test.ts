@@ -1,8 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Real project folders.
+import * as NodeFS from "node:fs";
 import { projectFolder } from "./RepositorySetup.testSupport.ts";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
@@ -14,6 +17,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { readRepositorySetup, repositoryManifest } from "./RepositorySetup.ts";
+import {
+  type AppendAuditEventInput,
+  AuditLogPort,
+  AuditLogPortError,
+} from "../../ops/audit/AuditLogPort.ts";
 import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
 import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
@@ -133,6 +141,71 @@ it.effect("keeps a server-managed folder read-only even before Git initializatio
       status: "not_git",
       managed: true,
     });
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("only an owner who may change source control saves a first version", () =>
+  Effect.gen(function* () {
+    const { rpc, config, git } = yield* setup;
+    NodeFS.writeFileSync(config.repoPath + "/index.html", "x");
+    const saver = { ...owner, scopes: [...owner.scopes, AuthSourceControlWriteScope] };
+    const audited: Array<AppendAuditEventInput> = [];
+    let auditFails = false;
+    const audit = Effect.provideService(AuditLogPort, {
+      append: (event: AppendAuditEventInput) =>
+        auditFails
+          ? Effect.fail(new AuditLogPortError({ reason: "store", message: "audit down" }))
+          : Effect.sync(() => void audited.push(event)).pipe(Effect.as({} as never)),
+    } as never);
+    const listing = yield* rpc.firstVersion({ projectId }, saver);
+    if (listing.status !== "ready") return assert.fail(listing.reason);
+    const { fingerprint } = listing;
+    const input = { projectId, fingerprint, paths: ["index.html"], name: "Kim" as never };
+    for (const session of [owner, { ...saver, subject: "user:bob" }, { ...saver, subject: "x" }]) {
+      const read = yield* rpc.firstVersion({ projectId }, session).pipe(Effect.flip);
+      const save = yield* rpc.saveFirstVersion(input, session).pipe(audit, Effect.flip);
+      assert.deepStrictEqual([read.reason, save.reason], ["not_permitted", "not_permitted"]);
+    }
+    const managed = yield* rpc.saveFirstVersion(input, saver).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: config }),
+        }),
+      ),
+      Effect.flip,
+    );
+    assert.strictEqual(managed.repositoryIssue, "managed");
+    assert.isFalse(NodeFS.existsSync(config.repoPath + "/.git"));
+    assert.deepStrictEqual(audited, []);
+
+    assert.deepStrictEqual(yield* rpc.saveFirstVersion(input, saver).pipe(audit), {
+      status: "saved",
+    });
+    assert.strictEqual(git("ls-tree", "--name-only", "HEAD").toString(), "index.html\n");
+    assert.deepInclude(audited[0], {
+      actorId: SteeringAuthorId.make("alice"),
+      projectId,
+      summary: "Saved a first version with 1 file",
+      payloadSha256: fingerprint,
+    });
+    assert.strictEqual(audited.length, 1);
+
+    // The files are saved by then, so a record that cannot be written does not report a failure.
+    NodeFS.rmSync(config.repoPath + "/.git", { recursive: true });
+    auditFails = true;
+    assert.strictEqual((yield* rpc.saveFirstVersion(input, saver).pipe(audit)).status, "saved");
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("names the larger repository around a project folder", () =>
+  Effect.gen(function* () {
+    const { rpc, sql, init, config } = yield* setup;
+    init();
+    NodeFS.mkdirSync(config.repoPath + "/site");
+    yield* sql`UPDATE projection_projects SET workspace_root=${config.repoPath + "/site"}`;
+    const error = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner).pipe(Effect.flip);
+    assert.deepInclude(error, { repositoryIssue: "checkout", outerFolder: config.repoPath });
   }).pipe(Effect.scoped, provide, defaults),
 );
 

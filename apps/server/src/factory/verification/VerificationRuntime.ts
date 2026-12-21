@@ -180,6 +180,8 @@ const layerRpcGateway = Layer.effect(
       setPluginEnabled: plugins.setPluginEnabled,
       setModelPrice: plugins.setModelPrice,
       setBuilds: plugins.setBuilds,
+      firstVersion: plugins.firstVersion,
+      saveFirstVersion: plugins.saveFirstVersion,
       listPreviewsByRequest: previews.listByRequest,
       openBuild: previews.openBuild,
       publishPreview: previews.publish,

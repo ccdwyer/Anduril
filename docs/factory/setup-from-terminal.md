@@ -54,7 +54,7 @@ The status shows the repository, each verifier the server offers, and the workfl
 anduril factory repository bind
 ```
 
-This confirms the project folder as the repository builds start from. Anduril detects the base branch and puts build worktrees in a `worktrees` folder next to the repository. To change any of these, pass:
+This confirms the project folder as the repository builds start from. The folder needs a commit: create one with Git, or use **Save a first version** on the Board. Anduril detects the base branch and puts build worktrees in a `worktrees` folder next to the repository. To change any of these, pass:
 
 - `--base-branch <branch>`: a local branch with at least one commit.
 - `--worktree-root <folder>`: an absolute folder outside every Git checkout.

@@ -15080,10 +15080,48 @@
   "8ca1e0084af944ae": "El administrador del servidor gestiona la vinculación del repositorio.",
   "ed5b74230605f7c2": "Elegir otra carpeta",
   "4697ad64a101b39a": "Pide permiso al administrador para modificar el control de versiones y luego actualiza la vista.",
-  "23fe393e3c366f16": "Inicializar Git",
-  "febb8a539ec75f8a": "No se pudo confirmar la inicialización de Git. Actualiza la vista para comprobar la carpeta antes de volver a intentarlo.",
+  "d70bbb06fcb511a1": "Guardar una primera versión",
+  "f1ad5ccb4f51da4b": "Primera versión",
+  "9aee0772ac3ad971": "Se guardarán estos archivos",
+  "d4d3f6a41d093816": [["selected"], " de ", ["total"], " archivos"],
+  "91f706c7cb7a6991": "Los archivos que pueden contener una contraseña también quedan fuera de las versiones posteriores, salvo que los marques. No se modifica ninguno de tus archivos.",
+  "05bc15645bad7941": "«.gitignore» es un archivo nuevo. Deja fuera de las versiones posteriores las carpetas que se pueden volver a generar y los archivos «.env».",
+  "b27fe1f72b955135": ["No incluido: ", ["folders"]],
+  "c9921b2260e629fa": "Cada versión muestra quién la guardó. El nombre se usa solo en este proyecto.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardar ", ["count"], " archivo"],
+        "many": ["Guardar ", ["count"], " archivos"],
+        "other": ["Guardar ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Puede contener una contraseña",
+  "8edca143bfc250fa": "Más de 10 MB",
+  "766cff40d6ed286f": "Puede contener una contraseña. Tu archivo «.gitignore» lo conserva, así que una versión posterior puede incluirlo.",
+  "e80e4e8cd5815f9e": ["Esta carpeta forma parte de un proyecto más grande: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "En esta carpeta hay otro proyecto con sus propias versiones guardadas: ",
+    ["folders"],
+    ". Elige una carpeta con un solo proyecto."
+  ],
+  "2f4993ec32c5feec": [
+    "Aquí hay más de 2000 archivos, la mayoría en: ",
+    ["folders"],
+    ". Indica lo que no necesitas en un archivo «.gitignore» e inténtalo de nuevo."
+  ],
+  "a6d630fd77c5e03a": [
+    "Estos archivos suman más de 200 MB, la mayor parte en: ",
+    ["folders"],
+    ". Indica lo que no necesitas en un archivo «.gitignore» e inténtalo de nuevo."
+  ],
+  "ed5b74230605f7c2": "Elegir otra carpeta",
+  "c40243920b89562f": "Usa la carpeta del proyecto completo o una carpeta fuera de él.",
+  "54391d6d5fa9c866": ["Abrir ", ["project"]],
   "76952972b672cc31": "Repositorio guardado. La comprobación en el navegador aún no está activada. Actívala en Comprobación en el navegador.",
-  "9dcdc65ff049253b": "Crea el primer commit en esta carpeta y actualiza la vista.",
   "d27a0fbd784120dc": "Usar esta carpeta y comprobar las compilaciones",
   "aa04e51f972501d1": ["Usar este repositorio y verificar las compilaciones web con ", ["command"]],
   "00eec2afbfeff281": "Usar este repositorio",
@@ -15100,6 +15138,10 @@
   "31e83b96a3b07799": "No hay ninguna observación registrada.",
   "3fec8407d59d72df": ["Esta comprobación usa pasos de ", ["names"], "."],
   "2b80626e54790dcc": "Elige un ticket para volver a compilarlo.",
+  "042a78149fb38967": "No se pudo leer esta carpeta. Actualiza e inténtalo de nuevo.",
+  "43ff3478639b2c6d": "No se pudo confirmar la primera versión. Actualiza para comprobar la carpeta antes de volver a intentarlo.",
+  "293001d9b41826d1": "Algo cambió en esta carpeta. Revisa la nueva lista y guarda de nuevo.",
+  "fce20df752fd6f57": "Esta carpeta aún no tiene ninguna versión guardada. Cada compilación parte de una, así que guarda una primero. Tú eliges los archivos y no se sube nada.",
   "d992ea261c767c2b": [
     "Las compilaciones se ejecutan en este servidor. ",
     ["computer"],

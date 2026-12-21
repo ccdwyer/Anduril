@@ -16184,10 +16184,49 @@
   "8ca1e0084af944ae": "Powiązaniem tego repozytorium zarządza administrator serwera.",
   "ed5b74230605f7c2": "Wybierz inny folder",
   "4697ad64a101b39a": "Poproś administratora o uprawnienia do wprowadzania zmian w systemie kontroli wersji, a następnie odśwież widok.",
-  "23fe393e3c366f16": "Zainicjuj Git",
-  "febb8a539ec75f8a": "Nie udało się potwierdzić inicjalizacji Git. Odśwież widok, aby sprawdzić folder przed ponowną próbą.",
+  "d70bbb06fcb511a1": "Zapisz pierwszą wersję",
+  "f1ad5ccb4f51da4b": "Pierwsza wersja",
+  "9aee0772ac3ad971": "Te pliki zostaną zapisane",
+  "d4d3f6a41d093816": ["Pliki: ", ["selected"], " z ", ["total"]],
+  "91f706c7cb7a6991": "Pliki, które mogą zawierać hasło, nie trafią też do późniejszych wersji, chyba że je zaznaczysz. Żaden z Twoich plików się nie zmieni.",
+  "05bc15645bad7941": "„.gitignore” to nowy plik. Dzięki niemu foldery, które można utworzyć ponownie, i pliki „.env” nie trafią do późniejszych wersji.",
+  "b27fe1f72b955135": ["Pominięto: ", ["folders"]],
+  "c9921b2260e629fa": "Każda wersja pokazuje, kto ją zapisał. Ta nazwa jest używana tylko w tym projekcie.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zapisz ", ["count"], " plik"],
+        "few": ["Zapisz ", ["count"], " pliki"],
+        "many": ["Zapisz ", ["count"], " plików"],
+        "other": ["Zapisz ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Może zawierać hasło",
+  "8edca143bfc250fa": "Większy niż 10 MB",
+  "766cff40d6ed286f": "Może zawierać hasło. Twój plik „.gitignore” go zachowuje, więc może trafić do późniejszej wersji.",
+  "e80e4e8cd5815f9e": ["Ten folder jest częścią większego projektu: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "W tym folderze jest inny projekt z własnymi zapisanymi wersjami: ",
+    ["folders"],
+    ". Wybierz folder z jednym projektem."
+  ],
+  "2f4993ec32c5feec": [
+    "Jest tu ponad 2000 plików, większość w: ",
+    ["folders"],
+    ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
+  ],
+  "a6d630fd77c5e03a": [
+    "Te pliki mają razem ponad 200 MB, większość w: ",
+    ["folders"],
+    ". Wpisz to, czego nie potrzebujesz, do pliku „.gitignore” i spróbuj ponownie."
+  ],
+  "ed5b74230605f7c2": "Wybierz inny folder",
+  "c40243920b89562f": "Użyj folderu całego projektu albo folderu poza nim.",
+  "54391d6d5fa9c866": ["Otwórz ", ["project"]],
   "76952972b672cc31": "Repozytorium zapisane. Sprawdzenie w przeglądarce nie jest jeszcze włączone. Włącz je w sekcji Sprawdzenie w przeglądarce.",
-  "9dcdc65ff049253b": "Utwórz pierwszy commit w tym folderze, a następnie odśwież widok.",
   "d27a0fbd784120dc": "Użyj tego folderu i sprawdź kompilacje",
   "aa04e51f972501d1": ["Użyj tego repozytorium i weryfikuj buildy webowe poleceniem ", ["command"]],
   "00eec2afbfeff281": "Użyj tego repozytorium",
@@ -16204,6 +16243,10 @@
   "31e83b96a3b07799": "Nie zarejestrowano obserwacji.",
   "3fec8407d59d72df": ["Ten test wykorzystuje kroki ze zgłoszeń ", ["names"], "."],
   "2b80626e54790dcc": "Wybierz zgłoszenie do ponownego zbudowania.",
+  "042a78149fb38967": "Nie udało się odczytać tego folderu. Odśwież i spróbuj ponownie.",
+  "43ff3478639b2c6d": "Nie udało się potwierdzić pierwszej wersji. Odśwież, aby sprawdzić folder przed ponowną próbą.",
+  "293001d9b41826d1": "Coś się zmieniło w tym folderze. Sprawdź nową listę i zapisz ponownie.",
+  "fce20df752fd6f57": "Ten folder nie ma jeszcze zapisanej wersji. Każda kompilacja zaczyna się od takiej wersji, więc najpierw ją zapisz. Pliki wybierasz samodzielnie i nic nie jest przesyłane.",
   "d992ea261c767c2b": [
     "Kompilacje działają na tym serwerze. ",
     ["computer"],

@@ -19,8 +19,9 @@ const state = vi.hoisted(() => ({
   setup: {} as Record<string, unknown>,
   failure: null as Error | null,
   save: vi.fn(),
-  init: vi.fn(),
-  canInit: true,
+  list: vi.fn(),
+  saveFiles: vi.fn(),
+  canSaveFiles: true,
   canSave: true,
   canSaveAtom: undefined as Atom.Writable<boolean> | undefined,
   query: vi.fn(),
@@ -38,15 +39,13 @@ vi.mock(import("./connectionRpc"), async (original) => {
     createConnectionsQuery: () => state.query as never,
     connectionQueries: {
       save: { permissionAtom: () => (state.canSave ? (canSave ?? yes) : no) },
+      saveFirstVersion: { permissionAtom: () => (state.canSaveFiles ? yes : no) },
     } as never,
     saveConnection: state.save,
+    readFirstVersion: state.list,
+    saveFirstVersion: state.saveFiles,
   };
 });
-vi.mock(import("../../state/sourceControlActions"), async (original) => ({
-  ...(await original()),
-  useVcsInitAction: () =>
-    ({ run: state.init, isAllowed: state.canInit, isPending: false }) as never,
-}));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
@@ -68,7 +67,7 @@ const config = {
 const props = { projectId, environmentId, actorId: "alice", canManage: true, refresh: vi.fn() };
 function prepare() {
   vi.clearAllMocks();
-  state.canInit = true;
+  state.canSaveFiles = true;
   state.canSave = true;
   state.failure = null;
   state.setup = { ...config, projectId, status: "unbound", expectedUpdatedAtMs: null };
@@ -160,7 +159,7 @@ it.each([
     expect(screen.container.textContent).not.toContain(config.repoPath);
     await screen.getByRole("button", { name: "Refresh" }).click();
     expect(state.refresh).toHaveBeenCalledTimes(1);
-    expect(state.init).not.toHaveBeenCalled();
+    expect(state.list).not.toHaveBeenCalled();
     expect(state.save).not.toHaveBeenCalled();
   },
 );
@@ -361,77 +360,204 @@ it("requires review after another owner changes the repository during editing", 
   expect(state.save).not.toHaveBeenCalled();
 });
 
-it("does not initialize an administrator's folder from the owner checklist", async () => {
+const file = (path: string, hold?: string) => ({ path, bytes: 1024, ...(hold ? { hold } : {}) });
+const listing = (over: object = {}) =>
+  AsyncResult.success({
+    status: "ready",
+    fingerprint: "a".repeat(64),
+    files: [
+      file("index.html"),
+      file("src/app.js"),
+      file(".env", "secret"),
+      file("a.mov", "too_large"),
+      { ...file("keep.pem", "secret"), keptByIgnore: true },
+    ],
+    leftOut: ["node_modules"],
+    suggestedIgnore: false,
+    needsName: false,
+    ...over,
+  });
+const saved = () => state.saveFiles.mock.calls.at(-1)?.[3];
+
+it("does not save an administrator's folder from the owner checklist", async () => {
   prepare();
   state.setup = { projectId, repoPath: config.repoPath, status: "not_git", managed: true };
   await using screen = await render(<RepositorySetup {...props} />);
-  expect(screen.getByRole("button", { name: "Initialize Git" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Save a first version" }).query()).toBeNull();
   expect(screen.container.textContent).toContain("not a Git checkout");
   expect(screen.container.textContent).toContain("server administrator");
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(state.refresh).toHaveBeenCalledTimes(1);
-  expect(state.init).not.toHaveBeenCalled();
+  expect(state.list).not.toHaveBeenCalled();
 });
 
 it("explains missing Git access and can refresh after setup elsewhere", async () => {
   prepare();
-  state.canInit = false;
+  state.canSaveFiles = false;
   state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
   await using screen = await render(<RepositorySetup {...props} />);
-  await expect.element(screen.getByRole("button", { name: "Initialize Git" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Save a first version" })).toBeDisabled();
   expect(screen.container.textContent).toContain(
     "Ask the administrator for permission to change source control",
   );
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(state.refresh).toHaveBeenCalledTimes(1);
-  expect(state.init).not.toHaveBeenCalled();
+  expect(state.list).not.toHaveBeenCalled();
   expect(state.save).not.toHaveBeenCalled();
 });
 
-it("rechecks the folder after a lost Git confirmation without initializing twice", async () => {
+it("saves the ticked files in two clicks and moves on to the repository", async () => {
   prepare();
   state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
-  state.init.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Disconnected"))));
-  await using screen = await render(<RepositorySetup {...props} />);
-  await userEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
-  expect(state.refresh).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("alert").query()?.textContent).toContain("Refresh");
-  state.setup = { ...config, projectId, status: "no_commit", expectedUpdatedAtMs: null };
-  await screen.rerender(<RepositorySetup {...props} />);
-  expect(screen.getByRole("alert").query()).toBeNull();
-  expect(screen.container.textContent).toContain("Create the first commit");
-  expect(state.init).toHaveBeenCalledTimes(1);
-  expect(state.save).not.toHaveBeenCalled();
-});
-
-it("offers Initialize Git before binding and shows no paths or actions to nonowners", async () => {
-  prepare();
-  state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
-  state.init.mockResolvedValue(AsyncResult.success({}));
+  state.list.mockResolvedValue(listing());
+  state.saveFiles.mockResolvedValue(AsyncResult.success({ status: "saved" }));
   await using viewer = await render(<RepositorySetup {...props} canManage={false} />);
   expect(viewer.container.textContent).not.toContain(config.repoPath);
   expect(viewer.container.querySelector("button")).toBeNull();
   expect(state.query).not.toHaveBeenCalled();
   await viewer.unmount();
   await using screen = await render(<RepositorySetup {...props} />);
-  expect(screen.container.textContent).toContain("not a Git checkout");
+  expect(screen.container.textContent).toContain("no saved version yet");
   await userEvent.click(screen.getByRole("button", { name: "Choose another folder" }));
   expect(useCommandPaletteStore.getState().openIntent).toMatchObject({
     kind: "team-project",
     environmentId: props.environmentId,
   });
   useCommandPaletteStore.setState({ open: false, openIntent: null });
-  await userEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
-  expect(state.init).toHaveBeenCalledTimes(1);
-  expect(state.refresh).toHaveBeenCalled();
-  expect(state.save).not.toHaveBeenCalled();
-  state.setup = { ...config, projectId, status: "no_commit", expectedUpdatedAtMs: null };
-  await screen.rerender(<RepositorySetup {...props} />);
-  const refresh = screen.getByRole("button", { name: "Refresh" });
-  await expect.element(refresh).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Save a first version" }));
   await expect
-    .element(refresh)
-    .toHaveAccessibleDescription("Create the first commit in this folder, then refresh.");
+    .element(screen.getByRole("heading", { name: "These files will be saved" }))
+    .toHaveFocus();
+  expect(state.saveFiles).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole("status")).toMatchTextContent(/2 of 5 files · 2\.00 KB/);
+  await expect.element(screen.getByRole("checkbox", { name: /^index\.html/ })).toBeChecked();
+  const secret = screen.getByRole("checkbox", { name: /^\.env This may hold a password/ });
+  await expect.element(secret).not.toBeChecked();
+  await expect
+    .element(screen.getByRole("checkbox", { name: /^a\.mov Larger than 10 MB/ }))
+    .toBeDisabled();
+  await expect
+    .element(screen.getByRole("checkbox", { name: /^keep\.pem.*a later version can include it/ }))
+    .not.toBeChecked();
+  expect(screen.container.textContent).toContain("Left out: node_modules");
+  expect(screen.container.textContent).toContain("stay out of later versions");
+  await userEvent.click(screen.getByRole("button", { name: "Save 2 files" }));
+  expect(state.saveFiles.mock.calls).toEqual([
+    [
+      expect.anything(),
+      environmentId,
+      config.repoPath,
+      { projectId, fingerprint: "a".repeat(64), paths: ["index.html", "src/app.js"] },
+    ],
+  ]);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.save).not.toHaveBeenCalled();
+  state.setup = { ...config, projectId, status: "unbound", expectedUpdatedAtMs: null };
+  await screen.rerender(<RepositorySetup {...props} />);
+  await expect.element(screen.getByRole("button", { name: "Use this repository" })).toHaveFocus();
+});
+
+it("keeps each choice when the folder changes, and asks again about a file that now looks secret", async () => {
+  prepare();
+  state.setup = { ...config, projectId, status: "no_commit", expectedUpdatedAtMs: null };
+  state.list.mockResolvedValueOnce(listing({ needsName: true }));
+  state.saveFiles.mockResolvedValueOnce(AsyncResult.success({ status: "changed" }));
+  await using screen = await render(<RepositorySetup {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Save a first version" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: /^index\.html/ }));
+  await userEvent.click(screen.getByRole("checkbox", { name: /^\.env This may hold a password/ }));
+  const save = screen.getByRole("button", { name: "Save 2 files" });
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(screen.getByLabelText("Your name"), " Kim ");
+  state.list.mockResolvedValueOnce(
+    listing({
+      fingerprint: "b".repeat(64),
+      files: [
+        file("index.html"),
+        file("new.css"),
+        file("src/app.js", "secret"),
+        file(".env", "secret"),
+      ],
+    }),
+  );
+  await userEvent.click(save);
+  expect(saved()).toEqual({
+    projectId,
+    fingerprint: "a".repeat(64),
+    paths: ["src/app.js", ".env"],
+    name: "Kim",
+  });
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/Something in this folder changed/);
+  await expect.element(screen.getByRole("alert")).toHaveFocus();
+  for (const [name, checked] of [
+    [/^index\.html/, false],
+    [/^new\.css/, true],
+    [/^src\/app\.js This may hold a password/, false],
+    [/^\.env This may hold a password/, true],
+  ] as const) {
+    const box = screen.getByRole("checkbox", { name });
+    await expect.element(box).toHaveAttribute("aria-checked", String(checked));
+  }
+  state.saveFiles.mockResolvedValueOnce(AsyncResult.success({ status: "saved" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save 2 files" }));
+  expect(saved()).toEqual({
+    projectId,
+    fingerprint: "b".repeat(64),
+    paths: ["new.css", ".env"],
+  });
+});
+
+it("rechecks the folder after a lost confirmation without saving twice", async () => {
+  prepare();
+  state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
+  state.list.mockResolvedValue(listing());
+  state.saveFiles.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Disconnected"))));
+  await using screen = await render(<RepositorySetup {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Save a first version" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save 2 files" }));
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/Refresh/);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  state.setup = { ...config, projectId, status: "unbound", expectedUpdatedAtMs: null };
+  await screen.rerender(<RepositorySetup {...props} />);
+  expect(screen.getByRole("alert").query()).toBeNull();
+  expect(state.saveFiles).toHaveBeenCalledTimes(1);
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("says why a folder cannot be saved and lets the owner choose another one", async () => {
+  prepare();
+  state.setup = { projectId, repoPath: config.repoPath, status: "not_git" };
+  const refuse = (reason: string, folder: string) =>
+    state.list.mockResolvedValueOnce(
+      AsyncResult.success({ status: "refused", reason, folders: [folder] }),
+    );
+  await using screen = await render(<RepositorySetup {...props} />);
+  const open = screen.getByRole("button", { name: "Save a first version" });
+  refuse("too_big", "video");
+  await userEvent.click(open);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/larger than 200 MB together, most of it in: video/);
+  await expect.element(screen.getByRole("alert")).toHaveFocus();
+  refuse("contains_repository", "old");
+  await userEvent.click(open);
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/in this folder: old/);
+
+  state.failure = new FactoryPluginError({
+    reason: "invalid_config",
+    repositoryIssue: "checkout",
+    outerFolder: "/dev/everything",
+    message: "x",
+  });
+  await screen.rerender(<RepositorySetup {...props} />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/This folder is part of a larger project: \/dev\/everything/);
+  await userEvent.click(screen.getByRole("button", { name: "Choose another folder" }));
+  expect(useCommandPaletteStore.getState().openIntent).toMatchObject({ kind: "team-project" });
+  useCommandPaletteStore.setState({ open: false, openIntent: null });
 });
 
 it("confirms the repository and web verification in one action when a build command is detected", async () => {

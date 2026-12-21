@@ -128,7 +128,11 @@ On one machine, local build capacity counts as ready before the first build: the
 
 ## Connect the repository
 
-In **Board → Project setup → Repository and base branch**, review the detected project folder, base branch and worktree directory. Select **Use this repository** to confirm. Adding a folder alone leaves the repository check open. Choose a local branch with at least one commit. A tag with the same name cannot replace the branch. If the repository has an origin, check that it has one push URL matching the saved repository. Factory builds from the base branch as origin has it, and refuses to start while the server checkout has unpushed commits on that branch. A project without a remote can build locally. Ask the server administrator to change a server-managed binding.
+In **Board → Project setup → Repository and base branch**, review the detected project folder, base branch and worktree directory. Select **Use this repository** to confirm.
+
+If the folder has no Git history yet, choose **Save a first version**. Anduril lists the files, and nothing is saved until you confirm the list. Text files that may hold a password start unticked (Anduril does not look inside pictures, databases and other binary files), and Git keeps ignoring the ones you leave out on this computer. If your own `.gitignore` names such a file with a `!` line, that line wins. A folder inside a larger Git project is refused: use the folder of the whole project.
+
+Adding a folder alone leaves the repository check open. Choose a local branch with at least one commit. A tag with the same name cannot replace the branch. If the repository has an origin, check that it has one push URL matching the saved repository. Factory builds from the base branch as origin has it, and refuses to start while the server checkout has unpushed commits on that branch. A project without a remote can build locally. Ask the server administrator to change a server-managed binding.
 
 ## Give a PM submission access
 

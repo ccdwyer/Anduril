@@ -15108,10 +15108,48 @@
   "8ca1e0084af944ae": "O administrador do servidor gerencia o vínculo com este repositório.",
   "ed5b74230605f7c2": "Escolher outra pasta",
   "4697ad64a101b39a": "Peça ao administrador permissão para alterar o controle de versão e atualize a página.",
-  "23fe393e3c366f16": "Inicializar Git",
-  "febb8a539ec75f8a": "Não foi possível confirmar a inicialização do Git. Atualize a página para verificar a pasta antes de tentar novamente.",
+  "d70bbb06fcb511a1": "Salvar uma primeira versão",
+  "f1ad5ccb4f51da4b": "Primeira versão",
+  "9aee0772ac3ad971": "Estes arquivos serão salvos",
+  "d4d3f6a41d093816": [["selected"], " de ", ["total"], " arquivos"],
+  "91f706c7cb7a6991": "Arquivos que podem conter uma senha também ficam fora das versões futuras, a menos que você os marque. Nenhum dos seus arquivos é alterado.",
+  "05bc15645bad7941": "“.gitignore” é um arquivo novo. Ele mantém fora das versões futuras as pastas que podem ser geradas de novo e os arquivos “.env”.",
+  "b27fe1f72b955135": ["Não incluído: ", ["folders"]],
+  "c9921b2260e629fa": "Cada versão mostra quem a salvou. O nome é usado somente neste projeto.",
+  "4e60689cde19adc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Salvar ", ["count"], " arquivo"],
+        "many": ["Salvar ", ["count"], " arquivos"],
+        "other": ["Salvar ", ["count"], " arquivos"]
+      }
+    ]
+  ],
+  "ebd73be6f588481b": "Pode conter uma senha",
+  "8edca143bfc250fa": "Maior que 10 MB",
+  "766cff40d6ed286f": "Pode conter uma senha. Seu arquivo “.gitignore” o mantém, então uma versão futura pode incluí-lo.",
+  "e80e4e8cd5815f9e": ["Esta pasta faz parte de um projeto maior: ", ["folders"]],
+  "bac86ebb3a2fbf69": [
+    "Há outro projeto com suas próprias versões salvas nesta pasta: ",
+    ["folders"],
+    ". Escolha uma pasta com um só projeto."
+  ],
+  "2f4993ec32c5feec": [
+    "Há mais de 2.000 arquivos aqui, a maioria em: ",
+    ["folders"],
+    ". Indique o que você não precisa em um arquivo “.gitignore” e tente novamente."
+  ],
+  "a6d630fd77c5e03a": [
+    "Estes arquivos somam mais de 200 MB, a maior parte em: ",
+    ["folders"],
+    ". Indique o que você não precisa em um arquivo “.gitignore” e tente novamente."
+  ],
+  "ed5b74230605f7c2": "Escolher outra pasta",
+  "c40243920b89562f": "Use a pasta do projeto inteiro ou uma pasta fora dele.",
+  "54391d6d5fa9c866": ["Abrir ", ["project"]],
   "76952972b672cc31": "Repositório salvo. A verificação no navegador ainda não está ativada. Ative-a em Verificação no navegador.",
-  "9dcdc65ff049253b": "Crie o primeiro commit nesta pasta e atualize a página.",
   "d27a0fbd784120dc": "Usar esta pasta e verificar os builds",
   "aa04e51f972501d1": ["Usar este repositório e verificar builds web com ", ["command"]],
   "00eec2afbfeff281": "Usar este repositório",
@@ -15128,6 +15166,10 @@
   "31e83b96a3b07799": "Nenhuma observação registrada.",
   "3fec8407d59d72df": ["Esta verificação usa etapas de ", ["names"], "."],
   "2b80626e54790dcc": "Escolha um ticket para recompilar.",
+  "042a78149fb38967": "Não foi possível ler esta pasta. Atualize e tente novamente.",
+  "43ff3478639b2c6d": "Não foi possível confirmar a primeira versão. Atualize para verificar a pasta antes de tentar novamente.",
+  "293001d9b41826d1": "Algo mudou nesta pasta. Confira a nova lista e salve novamente.",
+  "fce20df752fd6f57": "Esta pasta ainda não tem uma versão salva. Cada build parte de uma, então salve uma primeiro. Você escolhe os arquivos, e nada é enviado.",
   "d992ea261c767c2b": [
     "Os builds rodam neste servidor. ",
     ["computer"],
