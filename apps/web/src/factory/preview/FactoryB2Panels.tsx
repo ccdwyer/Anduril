@@ -121,6 +121,15 @@ export interface FactoryB2PanelsProps {
  * `AmbientSnapshotsStrip`, and `DecisionRecordDrawer` to the Wave 0 WS RPCs and pre-populates
  * the existing `FactoryComposerSlot` draft when the PM clicks "Request revision".
  */
+/** A ticket reads "[web] words: checks". A check is titled with the person's own words. */
+const requested = (
+  ticket: string | null | undefined,
+  checks: ReadonlyArray<{ readonly title: string }> | undefined,
+) => {
+  const text = ticket?.replace(/^\[(?:(?:web|ios|android)(?:, )?)+\] /, "");
+  return checks?.find(({ title }) => title.trim() && text?.startsWith(`${title}: `))?.title ?? text;
+};
+
 export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -1258,7 +1267,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           environmentId={environmentId}
           projectId={projectId}
           requestId={requestId}
-          request={props.request}
+          request={requested(props.request, judgment?.criteria ?? report?.criteria)}
           drawer={drawer}
           fillCorrection={fillCorrection}
           waived={report?.acceptance.accepted ? report.accounting.excepted : 0}

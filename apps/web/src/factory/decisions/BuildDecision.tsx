@@ -90,7 +90,7 @@ export function BuildDecision(props: BuildDecisionProps) {
     <section
       aria-label={gt`Your decision`}
       data-testid="build-decision"
-      className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
+      className="flex flex-col gap-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
     >
       <h4 className="font-semibold">{gt`Your decision`}</h4>
       {props.confirmations}
@@ -274,6 +274,7 @@ export function BuildDecision(props: BuildDecisionProps) {
       {next && (
         // Mounts after the actions above, so the next one can take over the pressed button's focus.
         <span
+          hidden
           ref={(node) => {
             if (!node || submitted.current !== key) return;
             setSubmitted(null);

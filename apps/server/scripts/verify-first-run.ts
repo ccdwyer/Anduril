@@ -168,6 +168,9 @@ function serve(
 
 // The walks share no port, home, temp folder or browser. Each limit stays under the CI step's, so a
 // stuck walk still reports its name and steps.
+const READY =
+  "Your change is built and passed its checks. Try it, then approve it or send it back.";
+
 NodeTest.describe("first web build", { concurrency: true }, () => {
   NodeTest.test(
     "a first owner can request, review and add a checked change to the project",
@@ -362,7 +365,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           await page.getByPlaceholder("Write your answer…").fill("Secure checkout");
           await text("Accept and queue").click();
           enter("Review the verified change");
-          await text("Review this build for delivery?").waitFor({ timeout: 60_000 });
+          await text(READY).waitFor({ timeout: 60_000 });
           await text("Review build").click();
           await text("Verified").waitFor({ timeout: 60_000 });
           const review = page.getByTestId("candidate-review");
@@ -412,7 +415,10 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
           NodeAssert.equal(NodeFS.readFileSync(receipts, "utf8").trim().split("\n").length, 1);
           enter("Undo the local change from the phone without rewriting history");
           await review.getByRole("button", { name: "Undo this change" }).click();
-          await review.getByText("index.html", { exact: true }).last().waitFor();
+          await page
+            .getByTestId("build-decision")
+            .getByText("index.html", { exact: true })
+            .waitFor();
           await review.getByRole("button", { name: "Confirm undo" }).click();
           await review.getByText("Undone in your project", { exact: true }).waitFor();
           NodeAssert.equal(git("rev-parse", "main^"), approvedHead);
@@ -475,7 +481,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
             "New request",
             "Continue to questions",
             "Accept and queue",
-            "Review this build for delivery?",
+            READY,
             "Review build",
             "Verified",
             "Passed: 1",
@@ -687,7 +693,7 @@ NodeTest.describe("first web build", { concurrency: true }, () => {
         NodeAssert.equal(await answer.inputValue(), "Secure checkout");
         await text("Accept and queue").click();
         enter("Build on the chosen computer");
-        await text("Review this build for delivery?").waitFor({ timeout: 120_000 });
+        await text(READY).waitFor({ timeout: 120_000 });
         NodeAssert.equal(NodeFS.readFileSync(builderReceipts, "utf8").trim().split("\n").length, 1);
         NodeAssert.equal(NodeFS.existsSync(receipts), false);
       } catch (error) {

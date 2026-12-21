@@ -1092,6 +1092,8 @@ export function CandidateReview({
     );
   };
   const next = approval && deliveryStep();
+  // The decision place already says it, or offers the button for it.
+  const holdShown = !movedBase && !!hold && (!!next || (!!main && hold === prompt));
   const delivery = (
     <>
       {trustedLink && prUrl ? (
@@ -1238,7 +1240,7 @@ export function CandidateReview({
       {ready && receipt?.checked ? (
         <p role="status">{gt`Checks and reviews passed for this build.`}</p>
       ) : null}
-      {ready ? (
+      {ready && !holdShown ? (
         <div className="flex flex-wrap items-center gap-2">
           {movedBase ? (
             <RebuildLocalChange
@@ -1269,9 +1271,7 @@ export function CandidateReview({
               />
             </>
           ) : hold ? (
-            next || (main && hold === prompt) ? null : (
-              <p className="min-w-0 wrap-anywhere">{holdLine}</p>
-            )
+            <p className="min-w-0 wrap-anywhere">{holdLine}</p>
           ) : approval ? (
             confirming ? (
               <div className="space-y-2">

@@ -618,12 +618,12 @@ describe("Candidate review from chat", () => {
     state.waiver = "first";
     state.extraCard = "deploy_open";
     await using screen = await render(
-      <FactoryB2Slot {...slot.props} request="Make checkout secure" />,
+      <FactoryB2Slot {...slot.props} request="[web] Checkout: Shows Secure" />,
     );
     await userEvent.click(screen.getByTestId("factory-review-build"));
     const text = screen.getByTestId("candidate-review").element().textContent;
     const order = [
-      "Make checkout secure",
+      "You asked forCheckoutVerification",
       "Verified",
       "Another decision is open: ",
       "Try this build",
