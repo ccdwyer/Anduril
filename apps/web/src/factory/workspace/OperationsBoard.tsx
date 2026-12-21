@@ -658,6 +658,7 @@ function TicketPanel({
             <Button
               type="button"
               size="sm"
+              variant={op.question ? "outline" : "default"}
               onClick={() => {
                 close();
                 onInspect(request);

@@ -255,6 +255,13 @@ export function NeedsYouInbox({
                   )}
                   {requestId && (
                     <>
+                      {op?.question && (
+                        <AnswerButton
+                          environmentId={environmentId}
+                          question={op.question}
+                          size="compact"
+                        />
+                      )}
                       {(!op?.feature || op.runId) && (
                         <Button
                           size="compact"
@@ -263,13 +270,6 @@ export function NeedsYouInbox({
                         >
                           {gt`Inspect run`}
                         </Button>
-                      )}
-                      {op?.question && (
-                        <AnswerButton
-                          environmentId={environmentId}
-                          question={op.question}
-                          size="compact"
-                        />
                       )}
                       <Button
                         size="compact"
