@@ -671,7 +671,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       WHERE project_id IN ${queue.in([...new Set(rows.map((row) => row.projectId))])}
         AND request_id IN ${queue.in([...new Set(rows.flatMap((row) => (row.requestId ? [row.requestId] : [])))])}
         AND run_id IN ${queue.in(runs)} AND worker_id IS NOT NULL AND action_id!='review.codex'
-        AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL))
+        AND (state IN ('running','passed') OR (state='indeterminate' AND indeterminate_reason IS NULL AND check_not_run_reason IS NULL))
       ORDER BY created_at_ms,job_id`;
     const jobs = yield* queue === sql
       ? readJobs.pipe(Effect.mapError(storeError))

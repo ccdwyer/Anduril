@@ -94,6 +94,33 @@ it("loads on demand and shows read-only states, revision and receipt without log
   await expect.element(screen.getByText("Cancel check")).not.toBeInTheDocument();
 });
 
+it("says a check couldn’t run, why, and never calls it failed or unknown", async () => {
+  http.mockReset();
+  const notRun = (id: string, checkNotRun: object) => ({
+    ...view("indeterminate"),
+    job: { ...view("indeterminate").job, jobId: id, actionId: id },
+    checkNotRun,
+  });
+  http.mockResolvedValueOnce(
+    Response.json({
+      ...snapshot,
+      jobs: [
+        notRun("lint", { reason: "check_tool_missing", program: "bwrap" }),
+        notRun("later", { reason: "a_reason_this_client_predates" }),
+      ],
+    }),
+  );
+  await using screen = await render(<RemoteChecks {...scope} />);
+  await userEvent.click(screen.getByText("Remote workflow checks"));
+  await expect.element(screen.getByText("Couldn’t run", { exact: true }).first()).toBeVisible();
+  await expect
+    .element(screen.getByText(/^The check stopped because “bwrap” was not found/))
+    .toBeVisible();
+  await expect.element(screen.getByText(/^This worker could not run the check\./)).toBeVisible();
+  expect(screen.getByText(/Then start a new run\.$/).elements()).toHaveLength(2);
+  expect(screen.getByText(/Failed|Indeterminate|Result unknown/).elements()).toHaveLength(0);
+});
+
 it("shows missed renewals by computer without declaring failure", async () => {
   http.mockReset();
   http.mockResolvedValueOnce(

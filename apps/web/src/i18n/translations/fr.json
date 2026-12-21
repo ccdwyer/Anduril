@@ -15106,6 +15106,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Aucun worker attribué",
   "cf66ca041da12a41": "SHA-256 de la sortie",
+  "c8ff0cef3182cf7a": "Le code n’a pas été évalué. Corrigez ce problème, ou mettez ce worker en pause dans Connexions → Workers pour qu’un autre prenne la vérification. Démarrez ensuite une nouvelle exécution.",
   "142d6940669c9686": "Rien n’a été exécuté : l’instantané du projet a échoué au contrôle d’intégrité. Le propriétaire du serveur doit vérifier la copie de cette révision sur le serveur, ainsi que Git et l’espace disque libre du worker. Relancer cette étape ne servira à rien. Démarrez une nouvelle exécution.",
   "56ef97d848f5e89d": "Rien n’a été exécuté : l’instantané du projet extrairait plus de 256 Mio. Cette vérification ne peut pas réussir avec cette configuration, donc ni relancer ni démarrer une nouvelle exécution ne servira. Le propriétaire du serveur doit utiliser un dépôt provisionné ou réduire l’arborescence.",
   "5768cb49b6b81546": "Rien n’a été exécuté : le coordinateur n’a préparé aucun instantané pour cette tâche, car sa route n’en envoie pas alors que l’action du worker en attend un. Le propriétaire du serveur peut activer « Envoyer l’instantané de chaque révision de ce serveur » pour cette vérification dans Connexions → Workers, ou retirer syncFrom du manifeste du worker. Relancer cette étape ne servira à rien. Démarrez ensuite une nouvelle exécution.",
@@ -15126,6 +15127,23 @@
   "61a284211b9eee68": "Aucune transition de job pour l’instant.",
   "d8b0bbfb77d272d0": "Historique des nouvelles tentatives",
   "7c0c54fa345474f0": "Charger les 100 suivantes",
+  "30f266862820cb60": "Le fichier de la vérification sur ce worker est absent, modifié ou illisible. Restaurez-le, ou retirez le worker et ajoutez-le à nouveau.",
+  "38eb78b537ce1061": "Ce worker n’a pas pu récupérer cette version du projet. Vérifiez son Git, son accès au dépôt et son espace disque libre.",
+  "31aff6abb3c516ef": "Cette version du projet contient un fichier spécial, ou un lien qui ne mène à rien à l’intérieur du projet. Un worker ne les exécute pas. Retirez-le du projet.",
+  "2cdaba2915f9b250": "Ce worker n’a pas pu préparer la vérification. Vérifiez son espace disque libre et ses autorisations. La préparation a peut-être aussi pris trop de temps.",
+  "0cd9e89ad13892be": [
+    "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne, « ",
+    ["program"],
+    " », y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur."
+  ],
+  "c4a526f2f9b9481c": "Ce worker n’a pas pu démarrer la vérification. Le programme indiqué sur sa première ligne y est peut-être absent, ou le fichier de la vérification est destiné à un autre type d’ordinateur.",
+  "ffcc51d65ea7f6cb": [
+    "La vérification s’est arrêtée car « ",
+    ["program"],
+    " » est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet."
+  ],
+  "33c9f85adf5441df": "La vérification s’est arrêtée car un programme dont elle a besoin est introuvable ou n’a pas pu être exécuté. Il est peut-être absent de ce worker, ou cette modification l’a peut-être retiré du projet.",
+  "a70574060b1ba3fd": "Ce worker n’a pas pu exécuter la vérification.",
   "be3c38104ac9dff9": ["Dossier enregistré : ", ["folder"]],
   "a2b6a9bf7a33afb7": "Changer le dossier du projet",
   "b7c1f38432a9bb7b": "Vérification du dépôt…",

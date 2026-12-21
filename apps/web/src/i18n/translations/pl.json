@@ -16165,6 +16165,7 @@
   "6f7c6b8430cddf45": ["Agent roboczy ", ["worker"]],
   "5f2d3c0d78d48f41": "Nie przypisano agenta roboczego",
   "cf66ca041da12a41": "SHA-256 wyniku",
+  "c8ff0cef3182cf7a": "Kod nie został oceniony. Usuń problem albo wstrzymaj ten agent roboczy w Połączenia → Agenty robocze, aby sprawdzenie przejął inny. Następnie rozpocznij nowe uruchomienie.",
   "142d6940669c9686": "Nic nie zostało uruchomione: migawka projektu nie przeszła kontroli integralności. Właściciel serwera powinien sprawdzić kopię tej rewizji na serwerze oraz Gita i wolne miejsce na dysku workera. Ponowienie tego kroku nie pomoże. Rozpocznij nowe uruchomienie.",
   "56ef97d848f5e89d": "Nic nie zostało uruchomione: migawka projektu po wypakowaniu zajęłaby ponad 256 MiB. Przy tej konfiguracji to sprawdzenie nie może się powieść, więc ani ponowienie, ani nowe uruchomienie nie pomoże. Właściciel serwera powinien użyć przygotowanego repozytorium lub zmniejszyć drzewo.",
   "5768cb49b6b81546": "Nic nie zostało uruchomione: koordynator nie przygotował migawki dla tego zadania, ponieważ jego trasa jej nie wysyła, a akcja workera jej oczekuje. Właściciel serwera może włączyć „Wysyłaj migawkę każdej wersji z tego serwera” dla tego sprawdzenia w sekcji Połączenia → Agenty robocze albo usunąć syncFrom z manifestu workera. Ponowienie tego kroku nie pomoże. Następnie rozpocznij nowe uruchomienie.",
@@ -16185,6 +16186,23 @@
   "61a284211b9eee68": "Brak przejść zadań.",
   "d8b0bbfb77d272d0": "Historia ponowień",
   "7c0c54fa345474f0": "Wczytaj kolejne 100",
+  "30f266862820cb60": "Plik sprawdzenia na tym agencie roboczym nie istnieje, został zmieniony albo nie można go odczytać. Przywróć go albo usuń agent roboczy i dodaj go ponownie.",
+  "38eb78b537ce1061": "Ten agent roboczy nie mógł pobrać tej wersji projektu. Sprawdź jego Gita, dostęp do repozytorium i wolne miejsce na dysku.",
+  "31aff6abb3c516ef": "Ta wersja projektu zawiera plik specjalny albo link, który nie prowadzi do niczego wewnątrz projektu. Agent roboczy ich nie uruchamia. Usuń to z projektu.",
+  "2cdaba2915f9b250": "Ten agent roboczy nie mógł przygotować sprawdzenia. Sprawdź jego wolne miejsce na dysku i uprawnienia. Mogło to też trwać zbyt długo.",
+  "0cd9e89ad13892be": [
+    "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza, „",
+    ["program"],
+    "”, albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera."
+  ],
+  "c4a526f2f9b9481c": "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera.",
+  "ffcc51d65ea7f6cb": [
+    "Sprawdzenie zostało przerwane, ponieważ nie znaleziono programu „",
+    ["program"],
+    "” lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu."
+  ],
+  "33c9f85adf5441df": "Sprawdzenie zostało przerwane, ponieważ nie znaleziono potrzebnego programu lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu.",
+  "a70574060b1ba3fd": "Ten agent roboczy nie mógł uruchomić sprawdzenia.",
   "be3c38104ac9dff9": ["Zapisany folder: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Zmień folder projektu",
   "b7c1f38432a9bb7b": "Sprawdzanie repozytorium…",

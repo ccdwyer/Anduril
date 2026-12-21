@@ -15089,6 +15089,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Nenhum worker atribuído",
   "cf66ca041da12a41": "SHA-256 da saída",
+  "c8ff0cef3182cf7a": "O código não foi avaliado. Corrija isso ou pause este worker em Conexões → Workers para que outro assuma a verificação. Depois, inicie uma nova execução.",
   "142d6940669c9686": "Nada foi executado: o snapshot do projeto falhou na verificação de integridade. O proprietário do servidor deve conferir o checkout desta revisão no servidor, além do Git e do espaço livre em disco do worker. Tentar esta etapa de novo não vai resolver. Inicie uma nova execução.",
   "56ef97d848f5e89d": "Nada foi executado: o snapshot do projeto ocuparia mais de 256 MiB no checkout. Esta verificação não pode passar com essa configuração, então nem tentar de novo nem iniciar uma nova execução vai resolver. O proprietário do servidor deve usar um repositório provisionado ou reduzir a árvore.",
   "5768cb49b6b81546": "Nada foi executado: o coordenador não preparou nenhum snapshot para este job porque a rota dele não envia um, enquanto a ação do worker espera um. O proprietário do servidor pode ativar “Enviar o snapshot de cada revisão deste servidor” para esta verificação em Conexões → Workers, ou remover syncFrom do manifesto do worker. Tentar esta etapa de novo não vai resolver. Depois, inicie uma nova execução.",
@@ -15109,6 +15110,23 @@
   "61a284211b9eee68": "Nenhuma transição de job ainda.",
   "d8b0bbfb77d272d0": "Histórico de tentativas",
   "7c0c54fa345474f0": "Carregar as próximas 100",
+  "30f266862820cb60": "O arquivo da verificação neste worker está ausente, foi alterado ou não pode ser lido. Restaure-o ou remova o worker e adicione-o novamente.",
+  "38eb78b537ce1061": "Este worker não conseguiu obter esta versão do projeto. Verifique o Git, o acesso ao repositório e o espaço livre em disco dele.",
+  "31aff6abb3c516ef": "Esta versão do projeto contém um arquivo especial ou um link que não leva a nada dentro do projeto. Um worker não executa isso. Remova-o do projeto.",
+  "2cdaba2915f9b250": "Este worker não conseguiu preparar a verificação. Verifique o espaço livre em disco e as permissões dele. Também pode ter demorado demais.",
+  "0cd9e89ad13892be": [
+    "Este worker não conseguiu iniciar a verificação. O programa indicado na primeira linha, “",
+    ["program"],
+    "”, pode não existir nele, ou o arquivo da verificação é para outro tipo de computador."
+  ],
+  "c4a526f2f9b9481c": "Este worker não conseguiu iniciar a verificação. O programa indicado na primeira linha pode não existir nele, ou o arquivo da verificação é para outro tipo de computador.",
+  "ffcc51d65ea7f6cb": [
+    "A verificação parou porque “",
+    ["program"],
+    "” não foi encontrado ou não pôde ser executado. Ele pode não existir neste worker, ou esta alteração pode tê-lo removido do projeto."
+  ],
+  "33c9f85adf5441df": "A verificação parou porque um programa necessário não foi encontrado ou não pôde ser executado. Ele pode não existir neste worker, ou esta alteração pode tê-lo removido do projeto.",
+  "a70574060b1ba3fd": "Este worker não conseguiu executar a verificação.",
   "be3c38104ac9dff9": ["Pasta registrada: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
   "b7c1f38432a9bb7b": "Verificando o repositório…",

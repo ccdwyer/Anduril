@@ -14927,6 +14927,7 @@
   "6f7c6b8430cddf45": ["Arbetare ", ["worker"]],
   "5f2d3c0d78d48f41": "Ingen arbetare tilldelad",
   "cf66ca041da12a41": "Utdatans SHA-256",
+  "c8ff0cef3182cf7a": "Koden bedömdes inte. Åtgärda detta eller pausa den här arbetsnoden under Anslutningar → Arbetsnoder så att en annan tar kontrollen. Starta sedan en ny körning.",
   "142d6940669c9686": "Inget kördes: projektets ögonblicksbild klarade inte integritetskontrollen. Serverägaren bör kontrollera serverns utcheckning av den här revisionen samt workerns Git och lediga diskutrymme. Att köra steget igen hjälper inte. Starta en ny körning.",
   "56ef97d848f5e89d": "Inget kördes: projektets ögonblicksbild skulle checka ut mer än 256 MiB. Kontrollen kan inte gå igenom med den här inställningen, så varken ett nytt försök eller en ny körning hjälper. Serverägaren bör använda ett förberett repository eller minska trädet.",
   "5768cb49b6b81546": "Inget kördes: koordinatorn förberedde ingen ögonblicksbild för det här jobbet eftersom dess route inte skickar någon, medan workerns åtgärd förväntar sig en. Serverägaren kan slå på ”Skicka den här serverns ögonblicksbild av varje revision” för den här kontrollen under Anslutningar → Arbetsnoder, eller ta bort syncFrom från workerns manifest. Att köra steget igen hjälper inte. Starta sedan en ny körning.",
@@ -14947,6 +14948,23 @@
   "61a284211b9eee68": "Inga jobbövergångar än.",
   "d8b0bbfb77d272d0": "Historik över nya försök",
   "7c0c54fa345474f0": "Läs in nästa 100",
+  "30f266862820cb60": "Kontrollens fil på den här arbetsnoden saknas, har ändrats eller kan inte läsas. Återställ den, eller ta bort arbetsnoden och lägg till den igen.",
+  "38eb78b537ce1061": "Den här arbetsnoden kunde inte hämta den här versionen av projektet. Kontrollera dess Git, dess åtkomst till repot och dess lediga diskutrymme.",
+  "31aff6abb3c516ef": "Den här versionen av projektet innehåller en specialfil eller en länk som inte leder till något inuti projektet. En arbetsnod kör inte sådana. Ta bort den från projektet.",
+  "2cdaba2915f9b250": "Den här arbetsnoden kunde inte förbereda kontrollen. Kontrollera dess lediga diskutrymme och behörigheter. Det kan också ha tagit för lång tid.",
+  "0cd9e89ad13892be": [
+    "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad, ”",
+    ["program"],
+    "”, kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator."
+  ],
+  "c4a526f2f9b9481c": "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator.",
+  "ffcc51d65ea7f6cb": [
+    "Kontrollen avbröts eftersom ”",
+    ["program"],
+    "” inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet."
+  ],
+  "33c9f85adf5441df": "Kontrollen avbröts eftersom ett program som den behöver inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet.",
+  "a70574060b1ba3fd": "Den här arbetsnoden kunde inte köra kontrollen.",
   "be3c38104ac9dff9": ["Registrerad mapp: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Byt projektmapp",
   "b7c1f38432a9bb7b": "Kontrollerar kodarkivet…",

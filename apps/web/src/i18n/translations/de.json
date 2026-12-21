@@ -15142,6 +15142,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Kein Worker zugewiesen",
   "cf66ca041da12a41": "Ausgabe-SHA-256",
+  "c8ff0cef3182cf7a": "Der Code wurde nicht beurteilt. Behebe das oder pausiere diesen Worker unter Verbindungen → Worker, damit ein anderer die Prüfung übernimmt. Starte dann einen neuen Lauf.",
   "142d6940669c9686": "Nichts wurde ausgeführt: Der Projekt-Snapshot hat die Integritätsprüfung nicht bestanden. Der Serverbesitzer sollte den Checkout dieser Revision auf dem Server sowie Git und freien Speicherplatz auf dem Worker prüfen. Diesen Schritt zu wiederholen hilft nicht. Starte einen neuen Lauf.",
   "56ef97d848f5e89d": "Nichts wurde ausgeführt: Der Projekt-Snapshot würde mehr als 256 MiB auschecken. Diese Prüfung kann so nie bestanden werden, daher helfen weder eine Wiederholung noch ein neuer Lauf. Der Serverbesitzer sollte ein bereitgestelltes Repository verwenden oder den Baum verkleinern.",
   "5768cb49b6b81546": "Nichts wurde ausgeführt: Der Koordinator hat für diesen Job keinen Snapshot bereitgestellt, weil seine Route keinen sendet, die Aktion des Workers aber einen erwartet. Der Serverbesitzer kann für diese Prüfung unter Verbindungen → Worker „Den Snapshot dieses Servers von jeder Revision senden“ einschalten oder syncFrom aus dem Manifest des Workers entfernen. Diesen Schritt zu wiederholen hilft nicht. Starte danach einen neuen Lauf.",
@@ -15162,6 +15163,23 @@
   "61a284211b9eee68": "Noch keine Job-Übergänge.",
   "d8b0bbfb77d272d0": "Wiederholungsverlauf",
   "7c0c54fa345474f0": "Nächste 100 laden",
+  "30f266862820cb60": "Die Datei der Prüfung auf diesem Worker fehlt, wurde geändert oder ist nicht lesbar. Stelle sie wieder her oder entferne den Worker und füge ihn neu hinzu.",
+  "38eb78b537ce1061": "Dieser Worker konnte diese Version des Projekts nicht abrufen. Prüfe sein Git, seinen Zugriff auf das Repository und seinen freien Speicherplatz.",
+  "31aff6abb3c516ef": "Diese Version des Projekts enthält eine Spezialdatei oder einen Link, der nicht zu etwas innerhalb des Projekts führt. Ein Worker führt so etwas nicht aus. Entferne das aus dem Projekt.",
+  "2cdaba2915f9b250": "Dieser Worker konnte die Prüfung nicht vorbereiten. Prüfe seinen freien Speicherplatz und seine Berechtigungen. Möglicherweise hat es auch zu lange gedauert.",
+  "0cd9e89ad13892be": [
+    "Dieser Worker konnte die Prüfung nicht starten. Das in ihrer ersten Zeile genannte Programm „",
+    ["program"],
+    "“ fehlt dort möglicherweise, oder die Datei der Prüfung ist für eine andere Art von Computer."
+  ],
+  "c4a526f2f9b9481c": "Dieser Worker konnte die Prüfung nicht starten. Das in ihrer ersten Zeile genannte Programm fehlt dort möglicherweise, oder die Datei der Prüfung ist für eine andere Art von Computer.",
+  "ffcc51d65ea7f6cb": [
+    "Die Prüfung brach ab, weil „",
+    ["program"],
+    "“ nicht gefunden wurde oder nicht ausgeführt werden konnte. Möglicherweise fehlt es auf diesem Worker, oder diese Änderung hat es aus dem Projekt entfernt."
+  ],
+  "33c9f85adf5441df": "Die Prüfung brach ab, weil ein benötigtes Programm nicht gefunden wurde oder nicht ausgeführt werden konnte. Möglicherweise fehlt es auf diesem Worker, oder diese Änderung hat es aus dem Projekt entfernt.",
+  "a70574060b1ba3fd": "Dieser Worker konnte die Prüfung nicht ausführen.",
   "be3c38104ac9dff9": ["Gespeicherter Ordner: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Projektordner ändern",
   "b7c1f38432a9bb7b": "Repository wird geprüft…",

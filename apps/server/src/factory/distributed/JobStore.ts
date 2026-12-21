@@ -9,7 +9,9 @@ import type { Fragment } from "effect/sql/Statement";
 import {
   ActionPin,
   type Claim,
+  CheckNotRunReason,
   IndeterminateReason,
+  ProgramName,
   JobSpec,
   type JobView,
   Receipt,
@@ -52,6 +54,8 @@ const isJobStoreError = Schema.is(JobStoreError);
 const isJobSpec = Schema.is(JobSpec);
 const isReceipt = Schema.is(Receipt);
 const isIndeterminateReason = Schema.is(IndeterminateReason);
+const isCheckNotRunReason = Schema.is(CheckNotRunReason);
+const isProgramName = Schema.is(ProgramName);
 const isWorkerOffer = Schema.is(WorkerOffer);
 const inputJson = Schema.fromJsonString(ReviewInput);
 const resultJson = Schema.fromJsonString(
@@ -97,6 +101,8 @@ interface Row {
   exit_code: number | null;
   output_sha256: string | null;
   indeterminate_reason?: IndeterminateReason | null;
+  check_not_run_reason?: CheckNotRunReason | null;
+  check_not_run_program?: string | null;
 }
 const spec = (r: Row): JobSpec => ({
   jobId: r.job_id,
@@ -122,6 +128,14 @@ const view = (r: Row): JobView => ({
       ? null
       : { ok: r.ok === 1, exitCode: r.exit_code, outputSha256: r.output_sha256 },
   ...(r.indeterminate_reason ? { indeterminateReason: r.indeterminate_reason } : {}),
+  ...(r.check_not_run_reason
+    ? {
+        checkNotRun: {
+          reason: r.check_not_run_reason,
+          ...(r.check_not_run_program ? { program: r.check_not_run_program } : {}),
+        },
+      }
+    : {}),
 });
 
 // Expiry is durable on observation. Neither a lost worker nor an unavailable worker
@@ -683,6 +697,34 @@ export const abandon = Effect.fn("JobStore.abandon")(
  AND lease_digest=${digest(leaseToken)} AND lease_until_ms>${now}
  AND deadline_ms>${now} RETURNING *`;
     if (!row) return yield* invalidLease();
+    return view(row);
+  },
+  atomic,
+  sanitize,
+);
+
+// A worker's word that a check has no verdict. It ends the job like abandon and never passes it.
+export const reportNotRun = Effect.fn("JobStore.reportNotRun")(
+  function* (
+    workerId: string,
+    jobId: string,
+    leaseToken: string,
+    reason: CheckNotRunReason,
+    program?: string,
+  ) {
+    if (!isCheckNotRunReason(reason) || (program !== undefined && !isProgramName(program)))
+      return yield* refused("conflict", "Unknown reason for a check that did not run.");
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* queueTime;
+    const [row] = yield* sql<Row>`UPDATE factory_distributed_jobs
+ SET state='indeterminate',check_not_run_reason=${reason},check_not_run_program=${program ?? null},
+ lease_digest=NULL,updated_at_ms=${now}
+ WHERE job_id=${jobId} AND worker_id=${workerId} AND state='running'
+ AND lease_digest=${digest(leaseToken)} AND lease_until_ms>${now}
+ AND deadline_ms>${now} RETURNING *`;
+    if (!row) return yield* invalidLease();
+    if (isAgent(row.action_id))
+      return yield* refused("conflict", "Only a check can report that it did not run.");
     return view(row);
   },
   atomic,

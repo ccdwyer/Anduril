@@ -15061,6 +15061,7 @@
   "6f7c6b8430cddf45": ["Worker ", ["worker"]],
   "5f2d3c0d78d48f41": "Ningún worker asignado",
   "cf66ca041da12a41": "SHA-256 de la salida",
+  "c8ff0cef3182cf7a": "No se evaluó el código. Corrige esto o pausa este trabajador en Conexiones → Trabajadores para que otro se encargue de la comprobación. Después, inicia una nueva ejecución.",
   "142d6940669c9686": "No se ejecutó nada: la instantánea del proyecto no superó la comprobación de integridad. El propietario del servidor debe revisar la copia de esta revisión en el servidor, así como Git y el espacio libre en disco del worker. Reintentar este paso no servirá. Inicia una nueva ejecución.",
   "56ef97d848f5e89d": "No se ejecutó nada: la instantánea del proyecto extraería más de 256 MiB. Esta comprobación no puede superarse con esta configuración, así que ni reintentar ni iniciar una nueva ejecución servirá. El propietario del servidor debe usar un repositorio aprovisionado o reducir el árbol.",
   "5768cb49b6b81546": "No se ejecutó nada: el coordinador no preparó ninguna instantánea para este trabajo porque su ruta no envía ninguna, mientras que la acción del worker espera una. El propietario del servidor puede activar «Enviar la instantánea de cada revisión de este servidor» para esta comprobación en Conexiones → Trabajadores, o quitar syncFrom del manifiesto del worker. Reintentar este paso no servirá. Después, inicia una nueva ejecución.",
@@ -15081,6 +15082,23 @@
   "61a284211b9eee68": "Todavía no hay transiciones del trabajo.",
   "d8b0bbfb77d272d0": "Historial de reintentos",
   "7c0c54fa345474f0": "Cargar las 100 siguientes",
+  "30f266862820cb60": "El archivo de la comprobación en este trabajador falta, ha cambiado o no se puede leer. Restáuralo, o elimina el trabajador y vuelve a añadirlo.",
+  "38eb78b537ce1061": "Este trabajador no pudo obtener esta versión del proyecto. Revisa su Git, su acceso al repositorio y su espacio libre en disco.",
+  "31aff6abb3c516ef": "Esta versión del proyecto contiene un archivo especial o un enlace que no lleva a nada dentro del proyecto. Un trabajador no los ejecuta. Quítalo del proyecto.",
+  "2cdaba2915f9b250": "Este trabajador no pudo preparar la comprobación. Revisa su espacio libre en disco y sus permisos. También puede que haya tardado demasiado.",
+  "0cd9e89ad13892be": [
+    "Este trabajador no pudo iniciar la comprobación. Puede que falte allí el programa que indica su primera línea, «",
+    ["program"],
+    "», o que el archivo de la comprobación sea para otro tipo de equipo."
+  ],
+  "c4a526f2f9b9481c": "Este trabajador no pudo iniciar la comprobación. Puede que falte allí el programa que indica su primera línea, o que el archivo de la comprobación sea para otro tipo de equipo.",
+  "ffcc51d65ea7f6cb": [
+    "La comprobación se detuvo porque no se encontró «",
+    ["program"],
+    "» o no se pudo ejecutar. Puede que falte en este trabajador o que este cambio lo haya quitado del proyecto."
+  ],
+  "33c9f85adf5441df": "La comprobación se detuvo porque no se encontró un programa que necesita o no se pudo ejecutar. Puede que falte en este trabajador o que este cambio lo haya quitado del proyecto.",
+  "a70574060b1ba3fd": "Este trabajador no pudo ejecutar la comprobación.",
   "be3c38104ac9dff9": ["Carpeta registrada: ", ["folder"]],
   "a2b6a9bf7a33afb7": "Cambiar carpeta del proyecto",
   "b7c1f38432a9bb7b": "Comprobando el repositorio…",
