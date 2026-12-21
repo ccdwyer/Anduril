@@ -167,7 +167,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
   useEffect(() => {
     if (!resume) return;
     void navigate({ ...factoryLocation(environmentId, projectId), replace: true });
-    openComputerSetup({ environmentId, projectId, onClose: refreshRoster });
+    openComputerSetup({ environmentId, projectId, onClose: refreshRoster, onlyIfNeeded: true });
   }, [resume, environmentId, projectId, navigate, refreshRoster]);
   const requestAccess = boardRoster.data?.requestAccess;
   const requestBlocked =

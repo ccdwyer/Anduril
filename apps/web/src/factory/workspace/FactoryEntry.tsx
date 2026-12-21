@@ -58,6 +58,7 @@ import { TechnicalDetails } from "../TechnicalDetails";
 import { BuildsSetup } from "./BuildsSetup";
 import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
+import { IdleBuilderNotice } from "./IdleBuilderNotice";
 
 const isRolesError = Schema.is(FactoryRolesError);
 
@@ -691,11 +692,17 @@ function ProjectSetup({
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const checks = projectChecks(roster);
   const commandsReady = checks.commandsReady && !setup.isolationProblem && !setup.webToolProblem;
-  const workflowChecks =
-    !!checks.choice &&
-    (!checks.other || commandsReady) &&
-    (!checks.web || webReady) &&
-    (!checks.phone || checks.phoneReady);
+  const offeredWebBuild =
+    checks.web &&
+    canSaveConnection &&
+    setup.webVerifier &&
+    browserReady &&
+    setup.webBuild === "missing"
+      ? setup.webBuildCommand
+      : undefined;
+  const otherChecksReady =
+    !!checks.choice && (!checks.other || commandsReady) && (!checks.phone || checks.phoneReady);
+  const workflowChecks = otherChecksReady && (!checks.web || webReady);
   const products = (
     <ProjectProductsSetup
       environmentId={environmentId}
@@ -819,14 +826,12 @@ function ProjectSetup({
             requiredChecks={checks.other}
             simplified={simplified && !setup.repository}
             refresh={refresh}
-            webBuildCommand={
-              checks.web &&
-              canSaveConnection &&
-              setup.webVerifier &&
-              browserReady &&
-              setup.webBuild === "missing"
-                ? setup.webBuildCommand
-                : undefined
+            webBuildCommand={offeredWebBuild}
+            publishWorkflow={
+              author &&
+              setup.workflowVersion === null &&
+              otherChecksReady &&
+              (!checks.web || webReady || !!offeredWebBuild)
             }
           />
         </>
@@ -1461,6 +1466,13 @@ function ProjectSetup({
     return (
       <>
         {checklist}
+        {roster.idleBuilder && (
+          <IdleBuilderNotice
+            environmentId={environmentId}
+            projectId={setup.projectId}
+            computer={roster.idleBuilder}
+          />
+        )}
         {setup.repository && setup.localRepository && (
           <p className="text-muted-foreground">{gt`After approval, choose “Add to my project” to update this folder.`}</p>
         )}

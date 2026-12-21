@@ -11,6 +11,7 @@ import {
   type FactoryRolesWhoamiInput,
   type FactoryRolesWhoamiResult,
 } from "@t3tools/contracts";
+import { idleBuilder } from "../distributed/BuilderChoice.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,8 @@ const make = Effect.gen(function* () {
   const roles = yield* ProjectRoleStore;
   const guard = yield* ProjectAccessGuard;
   const sql = yield* SqlClient.SqlClient;
+  const waitingBuilder = (projectId: string) =>
+    idleBuilder(sql, projectId).pipe(Effect.orElseSucceed(() => undefined));
   const workers = yield* WorkerRegistryPort;
   const checkBoardBrowser = yield* makeBoardBrowserCheck;
   const checkPhone = yield* makeBoardPhoneCheck;
@@ -318,8 +321,10 @@ const make = Effect.gen(function* () {
       const choosesModel =
         principal.rolesByProject[input.projectId]?.includes("owner") ||
         session.scopes.includes(AuthEnvironmentMaintainScope);
+      const waiting = yield* waitingBuilder(input.projectId);
       return {
         members,
+        ...(waiting ? { idleBuilder: waiting } : {}),
         ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         ...(phoneChecks ? { phoneChecks } : {}),
@@ -365,8 +370,10 @@ const make = Effect.gen(function* () {
         approve: yield* permission(initial, "approve"),
       };
       yield* checkMember;
+      const waiting = yield* waitingBuilder(input.projectId);
       return {
         members,
+        ...(waiting ? { idleBuilder: waiting } : {}),
         ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
         requestAccess,

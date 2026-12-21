@@ -560,7 +560,14 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         expect(picker().textContent).not.toContain(workerId);
       };
       checkWidth();
-      await userEvent.click(screen.getByRole("button", { name: "Workshop" }));
+      // A ready computer is offered with what choosing it means, not chosen for the owner.
+      expect(picker().textContent).toContain("Workshop is ready. Build this project there?");
+      expect(picker().textContent).toContain(
+        "Each build sends the files of this project from this server to Workshop and uses demo-model with the Codex sign-in on Workshop, which pays for it.",
+      );
+      expect(choose).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Workshop", exact: true }).query()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Build on Workshop" }));
       expect(choose).toHaveBeenCalledWith(workerId);
       for (const status of ["offline", "setup", "model", "login", "removed"] as const) {
         await screen.rerender(view(status));
@@ -660,7 +667,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       />,
     );
     expect(screen.getByRole("region", { name: "Where should builds run?" }).query()).toBeNull();
-    await userEvent.click(screen.getByText("Set up a builder"));
+    // With no builder yet, the setup is open without a click.
+    await expect
+      .element(screen.getByRole("button", { name: "Add builder and copy command" }))
+      .toBeVisible();
     expect(screen.container.textContent).not.toContain("Replace unused command");
     expect(screen.container.textContent).toContain("You sign in to Codex once on that computer.");
     await userEvent.click(screen.getByRole("button", { name: "Add builder and copy command" }));

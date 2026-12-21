@@ -24,6 +24,16 @@ const state = vi.hoisted(() => ({
   canSaveAtom: undefined as Atom.Writable<boolean> | undefined,
   query: vi.fn(),
   refresh: vi.fn(),
+  publish: vi.fn(),
+}));
+vi.mock(import("../authoring/IntakeStarter"), async (original) => ({
+  ...(await original()),
+  useRecommendedWorkflow: () => ({
+    publish: state.publish,
+    busy: false,
+    error: undefined,
+    pending: false,
+  }),
 }));
 vi.mock(import("./connectionRpc"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -73,6 +83,7 @@ function prepare() {
   state.save.mockImplementation((_registry, _env, input) =>
     Promise.resolve(AsyncResult.success({ binding: { ...input, enabled: true, updatedAtMs: 42 } })),
   );
+  state.publish.mockResolvedValue(true);
 }
 
 it("does not promise local delivery for an unconfirmed folder", async () => {
@@ -451,10 +462,32 @@ it("confirms the repository and web verification in one action when a build comm
   expect(screen.getByRole("alert").query()).toBeNull();
 });
 
+it("publishes the recommended workflow with the repository and browser check in one action", async () => {
+  prepare();
+  await using screen = await render(
+    <RepositorySetup {...props} simplified publishWorkflow webBuildCommand="node build.mjs" />,
+  );
+  await expect
+    .element(
+      screen.getByText("Also turns on the recommended build steps. You can change them later."),
+    )
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Use this folder and check builds" }));
+  await vi.waitFor(() => expect(state.publish).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls.map((call) => call[2].pluginName)).toEqual([
+    FACTORY_REPOSITORY_PLUGIN,
+    "factory.verifier.web",
+  ]);
+  expect(state.publish.mock.invocationCallOrder[0]).toBeGreaterThan(
+    state.save.mock.invocationCallOrder[1]!,
+  );
+  expect(props.refresh).toHaveBeenCalledWith(true);
+});
+
 it("keeps choosing the repository without web verification", async () => {
   prepare();
   await using screen = await render(
-    <RepositorySetup {...props} simplified webBuildCommand="node build.mjs" />,
+    <RepositorySetup {...props} simplified publishWorkflow webBuildCommand="node build.mjs" />,
   );
   expect(screen.getByRole("textbox", { name: "Base branch" }).query()).toBeNull();
   await userEvent.click(screen.getByText("Advanced", { exact: true }));
@@ -466,6 +499,8 @@ it("keeps choosing the repository without web verification", async () => {
   expect(state.save.mock.calls.map((call) => call[2].pluginName)).toEqual([
     FACTORY_REPOSITORY_PLUGIN,
   ]);
+  // Without the browser check the recommended workflow could not run, so it is not published.
+  expect(state.publish).not.toHaveBeenCalled();
 });
 
 it("says when the repository saved but web verification did not", async () => {

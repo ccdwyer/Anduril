@@ -27,6 +27,7 @@ import { useVcsInitAction } from "../../state/sourceControlActions";
 import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
 import { ProjectChecks } from "./ProjectCheckSettings";
 import { webPreset } from "./WebVerifierRepair";
+import { useRecommendedWorkflow } from "../authoring/IntakeStarter";
 
 interface Props {
   environmentId: EnvironmentId;
@@ -38,6 +39,8 @@ interface Props {
   refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
   webBuildCommand?: string | undefined;
+  /** Publish the recommended workflow right after the repository is confirmed. */
+  publishWorkflow?: boolean | undefined;
 }
 
 const isPluginError = Schema.is(FactoryPluginError);
@@ -105,9 +108,11 @@ function OwnerSetup({
   requiredChecks,
   environmentId,
   projectId,
+  actorId,
   refresh,
   webBuildCommand,
   simplified,
+  publishWorkflow,
 }: Props) {
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
@@ -188,6 +193,9 @@ function OwnerSetup({
         disabled={query.isPending}
         webBuildCommand={webBuildCommand}
         simplified={!!simplified}
+        projectId={projectId}
+        actorId={actorId}
+        publishWorkflow={!!publishWorkflow}
       />
       {!requiredChecks && query.data?.projectScripts && !query.error && (
         <ProjectChecks
@@ -270,6 +278,9 @@ function RepositoryForm({
   disabled,
   webBuildCommand,
   simplified,
+  projectId,
+  actorId,
+  publishWorkflow,
 }: {
   environmentId: EnvironmentId;
   setup: Checkout;
@@ -279,9 +290,13 @@ function RepositoryForm({
   disabled: boolean;
   webBuildCommand: string | undefined;
   simplified: boolean;
+  projectId: ProjectId;
+  actorId: string;
+  publishWorkflow: boolean;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
+  const recommended = useRecommendedWorkflow(environmentId, projectId, actorId, publishWorkflow);
   const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
   const instructions = useId();
   const [edit, setEdit] = useState<Checkout | null>(null);
@@ -376,6 +391,7 @@ function RepositoryForm({
           });
           setEdit(null);
           if (verify && webBuildCommand) await enableWeb(webBuildCommand);
+          if (publishWorkflow && (verify || !webBuildCommand)) await recommended.publish();
           reload(true);
           return true;
         }
@@ -504,6 +520,11 @@ function RepositoryForm({
           {message}
         </p>
       )}
+      {recommended.error && (
+        <p role="alert" className="text-destructive">
+          {recommended.error}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {!managed && (
           <Button
@@ -521,6 +542,9 @@ function RepositoryForm({
           </Button>
         )}
         {!compact && moreActions}
+        {publishWorkflow && !configured && (
+          <span className="basis-full text-muted-foreground">{gt`Also turns on the recommended build steps. You can change them later.`}</span>
+        )}
       </div>
     </div>
   );

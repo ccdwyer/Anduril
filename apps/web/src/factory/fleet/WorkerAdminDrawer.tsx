@@ -71,6 +71,7 @@ export interface WorkerAdminDrawerProps {
   readonly localWorkerScript?: string | undefined;
   readonly coordinatorOs?: ExecutionEnvironmentPlatformOs | undefined;
   readonly builder?: FactoryFleetListWorkersResult["builder"];
+  readonly projectTitle?: string | undefined;
   readonly onChooseBuilder?: (workerId: WorkerDescriptor["workerId"] | null) => Promise<boolean>;
   readonly checkSetup?: FactoryFleetListWorkersResult["checkSetup"];
   readonly held?: NonNullable<FactoryFleetListWorkersResult["health"]>["held"];
@@ -848,6 +849,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
               {builder && (
                 <BuilderPicker
                   builder={builder}
+                  project={props.projectTitle}
                   nameOf={nameOf}
                   workers={workers}
                   disabled={mutationsDisabled}
@@ -1526,6 +1528,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
 function BuilderPicker({
   nameOf,
   builder,
+  project,
   workers,
   disabled,
   choose,
@@ -1536,6 +1539,7 @@ function BuilderPicker({
 }: {
   nameOf: (worker: WorkerDescriptor) => string;
   builder: NonNullable<WorkerAdminDrawerProps["builder"]>;
+  project: string | undefined;
   workers: readonly WorkerDescriptor[];
   disabled: boolean;
   choose: (id: WorkerDescriptor["workerId"] | null) => Promise<void>;
@@ -1548,6 +1552,12 @@ function BuilderPicker({
   const { selected, choices, setupModel, fixed } = builder;
   const current = choices.find((c) => c.workerId === selected?.workerId);
   const waiting = selected && (current?.status !== "ready" || selected.needsConfirmation);
+  const offered = selected
+    ? undefined
+    : choices
+        .filter((c) => c.status === "ready")
+        .map((c) => workers.find((w) => w.workerId === c.workerId))
+        .find((w) => w !== undefined);
   const reason = (status: (typeof choices)[number]["status"]) => {
     switch (status) {
       case "ready":
@@ -1574,7 +1584,7 @@ function BuilderPicker({
   };
   const setup =
     setupModel || choices.length === 0 ? (
-      <details className="space-y-2">
+      <details className="space-y-2" open={!!setupModel && choices.length === 0 && !selected}>
         <summary className="cursor-pointer text-info">{gt`Set up a builder`}</summary>
         <p>{gt`The computer receives the project files. You sign in to Codex once on that computer.`}</p>
         {!setupModel ? (
@@ -1624,6 +1634,15 @@ function BuilderPicker({
                   : gt`Builds are waiting for ${{ computer: selected.name }}.`}
             </p>
           )}
+          {offered && (
+            <BuilderOffer
+              computer={nameOf(offered)}
+              project={project}
+              model={setupModel}
+              disabled={disabled}
+              choose={() => void choose(offered.workerId)}
+            />
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -1638,7 +1657,7 @@ function BuilderPicker({
             </Button>
             {choices.map(({ workerId, status }) => {
               const worker = workers.find((w) => w.workerId === workerId);
-              if (!worker || status !== "ready") return null;
+              if (!worker || status !== "ready" || worker === offered) return null;
               const active = selected?.workerId === workerId;
               const confirm = active && selected.needsConfirmation;
               return (
@@ -1709,5 +1728,36 @@ function BuilderPicker({
         </>
       )}
     </section>
+  );
+}
+
+/** Choosing a builder sends the project's files to that computer, so the choice names what it means. */
+function BuilderOffer({
+  computer,
+  project,
+  model,
+  disabled,
+  choose,
+}: {
+  computer: string;
+  project: string | undefined;
+  model: string | undefined;
+  disabled: boolean;
+  choose: () => void;
+}) {
+  const gt = useGT();
+  const name = project ?? gt`this project`;
+  return (
+    <div role="status" className="space-y-2 rounded-md border border-info/40 bg-info/5 p-2">
+      <p className="font-medium text-foreground">{gt`${{ computer }} is ready. Build ${{ project: name }} there?`}</p>
+      <p className="text-muted-foreground">
+        {model
+          ? gt`Each build sends the files of ${{ project: name }} from this server to ${{ computer }} and uses ${{ model }} with the Codex sign-in on ${{ computer }}, which pays for it.`
+          : gt`Each build sends the files of ${{ project: name }} from this server to ${{ computer }} and uses the Codex sign-in on ${{ computer }}, which pays for it.`}
+      </p>
+      <Button type="button" size="sm-multiline" disabled={disabled} onClick={choose}>
+        {gt`Build on ${{ computer }}`}
+      </Button>
+    </div>
   );
 }
