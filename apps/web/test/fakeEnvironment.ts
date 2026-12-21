@@ -324,7 +324,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.runs.length > 0 ? AT : null,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,

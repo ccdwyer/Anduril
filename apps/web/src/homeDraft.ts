@@ -7,12 +7,20 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  type EnvironmentId,
+  isListedThreadLineage,
+  type ProjectPrincipal,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
+import { AsyncResult } from "effect/reactivity";
 
 import { hasPendingKeys } from "./components/chat/pendingKeys";
 import { sortScopedProjectsForSidebar } from "./components/Sidebar.logic";
-import { composerDraftHasUserContent, useComposerDraftStore } from "./composerDraftStore";
+import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "./composerDraftStore";
+import { factoryRolesEnvironment } from "./factory/fleet/fleetRpc";
+import { readFactoryLocation } from "./factory/workspace/factoryLocation";
 import { getClientSettings } from "./hooks/useSettings";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readProjects, readThreadShell, readVisibleThreadShells } from "./state/entities";
@@ -47,10 +55,52 @@ export function pickHomeProject(input: {
   return availableProject ?? recentProjects[0] ?? null;
 }
 
-/** Whether the open page is the empty draft that the home page would open. */
-export function isHomeDraftOpen(router: AnyRouter): boolean {
+/**
+ * A chat somebody wrote in, or text they have not sent yet. Factory's own chats do not count: a
+ * request's chat takes its answers outside the conversation, so it holds no message.
+ */
+export function hasOrdinaryChat(
+  project: Pick<EnvironmentProject, "environmentId" | "id">,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): boolean {
+  const { draftThreadsByThreadKey, getComposerDraft } = useComposerDraftStore.getState();
+  return (
+    threads.some(
+      (thread) =>
+        thread.environmentId === project.environmentId &&
+        thread.projectId === project.id &&
+        thread.archivedAt === null &&
+        isListedThreadLineage(thread.lineage) &&
+        !isBuilderThread(thread.id) &&
+        (thread.latestUserMessageAt !== null ||
+          composerDraftHasUserContent(
+            getComposerDraft(scopeThreadRef(thread.environmentId, thread.id)),
+          )),
+    ) ||
+    Object.entries(draftThreadsByThreadKey).some(
+      ([key, draft]) =>
+        draft.environmentId === project.environmentId &&
+        draft.projectId === project.id &&
+        draft.promotedTo == null &&
+        composerDraftHasUserContent(getComposerDraft(DraftId.make(key))),
+    )
+  );
+}
+
+/** Only a project owner gives out roles, so a role also says that the project has an owner. */
+export const seesFactoryBoard = (
+  principal: ProjectPrincipal | undefined,
+  project: Pick<EnvironmentProject, "id">,
+): boolean => (principal?.rolesByProject[project.id]?.length ?? 0) > 0;
+
+/** Whether the open page is the Board or the empty draft that the home page would open. */
+export function isHomeOpen(router: AnyRouter): boolean {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  if (target?.kind !== "draft") return false;
+  const board =
+    router.state.location.pathname === "/workflows"
+      ? readFactoryLocation(router.state.location.search)
+      : null;
+  if (target?.kind !== "draft" && board?.section !== "board") return false;
   const primaryId = readPrimaryEnvironmentId();
   const project = pickHomeProject({
     projects: readProjects(),
@@ -59,6 +109,19 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
     primary: primaryId === null ? null : readEnvironment(primaryId),
   });
   if (project === null) return false;
+  const identity = appAtomRegistry.get(
+    factoryRolesEnvironment.whoami({ environmentId: project.environmentId, input: {} }),
+  );
+  const opensBoard =
+    !hasOrdinaryChat(project, readVisibleThreadShells()) &&
+    seesFactoryBoard(AsyncResult.getOrElse(identity, () => null)?.principal, project);
+  if (target?.kind !== "draft")
+    return (
+      opensBoard &&
+      board?.factoryProject === project.id &&
+      router.state.location.search.env === project.environmentId
+    );
+  if (opensBoard) return false;
   const { getComposerDraft, getDraftSessionByLogicalProjectKey } = useComposerDraftStore.getState();
   const draft = getDraftSessionByLogicalProjectKey(
     deriveLogicalProjectKeyFromSettings(
