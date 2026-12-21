@@ -2010,7 +2010,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (reserved !== undefined) return null;
       return continued === undefined && !personAnswer
         ? yield* workflowTurnRefusal(command, projectId)
-        : yield* chatTurnRefusal(command.threadId, projectId, continued);
+        : yield* chatTurnRefusal(command.threadId, projectId, continued, personAnswer);
     },
     (effect, command) =>
       effect.pipe(

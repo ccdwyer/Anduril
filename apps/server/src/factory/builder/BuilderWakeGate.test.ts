@@ -8,6 +8,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -59,6 +61,8 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "../steering/FactoryAgentSendGate.ts";
 import { CONTROLS_UNREADABLE } from "../steering/chatTurns.ts";
+import * as FactoryStockSendGate from "../steering/FactoryStockSendGate.ts";
+import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
 import { lineageQuery, runStarterQuery } from "../steering/requestMembership.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
@@ -863,6 +867,9 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* openBuild;
+      // Without an owner a person's answer asks for no switch.
+      yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+        VALUES ('project', 'owner', 'owner', 0)`;
       const collab = (column: string) => ({
         on: (chat: string) =>
           sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)}) VALUES ('project', ${chat}, 1)`,
@@ -1015,6 +1022,182 @@ it.effect(
         else assert.include(outcome, BUILDER_UNMETERED_TURN, name);
       }
     }).pipe(Effect.provide(bothGates)),
+);
+
+it.effect(
+  "takes a person's messages in their own chat without the Build switch while nobody owns the project",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const clients = yield* FactoryStockSendGate.FactoryStockSendGate;
+      yield* openBuild;
+      yield* sql`DELETE FROM factory_builds_switches`;
+      const NOT_ALLOWED = "Builds are not allowed on this server";
+      const session = {
+        sessionId: AuthSessionId.make("session"),
+        subject: "desktop",
+        scopes: [AuthOrchestrationOperateScope],
+      };
+      /** As the app sends it: the client gate, then the server's stamp and the orchestrator. */
+      const type = (chat: string, key = "typed") =>
+        Effect.gen(function* () {
+          const command = message(ThreadId.make(chat), key, {
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const exit = yield* clients
+            .guard(
+              command,
+              session,
+            )(orchestrator.dispatch(command))
+            .pipe(Effect.exit);
+          return Exit.isSuccess(exit) ? "started" : Cause.pretty(exit.cause);
+        });
+      const own: ReadonlyArray<Chat> = [
+        { id: "ordinary" },
+        { id: "ordinary-fork", parent: ["ordinary", "fork"] },
+        { id: "ordinary-spawned", made: agentMade, spawner: "ordinary" },
+      ];
+      const others: ReadonlyArray<Chat> = [
+        { id: "step-fork", parent: [STEP, "fork"] },
+        { id: "step-spawned", made: agentMade, spawner: STEP },
+        { id: "agent-fork", made: agentMade, parent: ["ordinary", "fork"] },
+        { id: "imported-session", made: serverMade },
+        { id: "workflow-chat", made: serverMade, workflow: "review" },
+        { id: "team-request", made: serverMade, workflow: TEAM_REQUEST_WORKFLOW },
+      ];
+      yield* Effect.forEach([...own, ...others], openChat);
+      for (const { id } of others) assert.include(yield* type(id), NOT_ALLOWED, id);
+      assert.include(yield* type(STEP), "has ended");
+      for (const { id } of own) assert.strictEqual(yield* type(id), "started", id);
+
+      // Every other hold still refuses, and the same message goes through once it is lifted.
+      const owner = (projectId: string) =>
+        sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+          VALUES (${projectId}, 'person', 'owner', 1)`;
+      const nobody = sql`DELETE FROM factory_project_memberships`;
+      const settled = (column: string, chat: string) =>
+        sql`INSERT INTO factory_collab_shared (project, request, ${sql(column)}) VALUES ('project', ${chat}, 1)`;
+      const rename = (from: string, to: string) =>
+        sql`ALTER TABLE factory_project_memberships RENAME COLUMN ${sql(from)} TO ${sql(to)}`;
+      const holds: ReadonlyArray<
+        readonly [
+          string,
+          string,
+          (chat: string) => Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+          Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+        ]
+      > = [
+        ["frozen", FACTORY_FROZEN, () => setDrain("freeze"), setDrain("drain")],
+        [
+          "settled",
+          "was settled",
+          (chat) => settled("settled_through", chat),
+          sql`DELETE FROM factory_collab_shared`,
+        ],
+        [
+          "deferred",
+          "is deferred",
+          (chat) => settled("deferred_at_ms", chat),
+          sql`DELETE FROM factory_collab_shared`,
+        ],
+        [
+          "stopped",
+          "This step was stopped",
+          (chat) =>
+            Effect.all([
+              sql`INSERT INTO factory_threads (thread_id, request_id, step_id, label)
+                VALUES (${chat}, ${chat}, 'step:chat', 'chat')`,
+              sql`INSERT INTO factory_steering_stops (command_id, payload_json, request_id, attempt_id, state, received_at)
+                VALUES ('stop', '{}', ${chat}, 'attempt', 'delivered', '0')`,
+              sql`INSERT INTO factory_steering_stop_holds (command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state)
+                VALUES ('stop', ${chat}, 'step:chat', '0', 'attempt', 1, 'holding')`,
+            ]),
+          sql`DELETE FROM factory_steering_stop_holds`,
+        ],
+        // A project that gets an owner follows their switch from the next message on.
+        ["owned", NOT_ALLOWED, () => owner(project), nobody],
+        [
+          "owner-unread",
+          CONTROLS_UNREADABLE,
+          () => rename("role", "unread"),
+          rename("unread", "role"),
+        ],
+        [
+          "project-unknown",
+          NOT_ALLOWED,
+          () => sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_remove(payload_json, '$.projectId') WHERE thread_id = 'project-unknown'`,
+          sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.projectId', ${project}) WHERE thread_id = 'project-unknown'`,
+        ],
+      ];
+      for (const [id] of holds) yield* openChat({ id });
+      yield* owner("another-project");
+      for (const [id, reason, hold, lift] of holds) {
+        yield* hold(id);
+        assert.include(yield* type(id), reason, id);
+        yield* lift;
+        assert.strictEqual(yield* type(id), "started", id);
+      }
+
+      yield* setDrain("open");
+      // The first message asks for no switch either, so one set to off changes nothing.
+      const pinnedOff = ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
+      yield* openChat({ id: "pinned-off" });
+      assert.strictEqual(
+        yield* type("pinned-off").pipe(
+          Effect.provideService(ConfigProvider.ConfigProvider, pinnedOff),
+        ),
+        "started",
+      );
+
+      // An answer is typed too; nobody typed the others, so they meet what they met before.
+      yield* openChat({ id: "asked" });
+      yield* askQuestion("asked");
+      assert.include(yield* send(continuation("asked")), NOT_ALLOWED);
+      assert.include(yield* send(answerBy("asked", "agent")), BUILDER_UNMETERED_TURN);
+      yield* owner(project);
+      assert.include(yield* send(answerBy("asked", "user", "question", "owned")), NOT_ALLOWED);
+      yield* nobody;
+      assert.strictEqual(yield* send(answerBy("asked", "user")), "started");
+      yield* openChat({ id: "untyped", made: serverMade, workflow: "review" });
+      assert.include(yield* send(engineTurn("untyped")), NOT_ALLOWED);
+
+      // Trying a failed start again sends the run's own message, whoever wrote it.
+      const retry = (chat: string) =>
+        clients
+          .guard(
+            {
+              type: "prepared-run.retry",
+              commandId: CommandId.make(`retry:${chat}`),
+              threadId: chat,
+              runId: `run:${chat}`,
+            } as never,
+            session,
+          )(Effect.void)
+          .pipe(Effect.exit, Effect.map(Exit.isSuccess));
+      yield* openChat({ id: "retried" });
+      yield* openChat({
+        id: "retried-schedule",
+        startedBy: { createdBy: "user", scheduledTaskId: "nightly" },
+      });
+      yield* openChat({
+        id: "retried-agent",
+        startedBy: { createdBy: "agent", senderThreadId: "ordinary" },
+      });
+      assert.isTrue(yield* retry("retried"));
+      assert.isFalse(yield* retry("retried-agent"));
+      assert.isFalse(yield* retry("retried-schedule"));
+    }).pipe(
+      Effect.provide(
+        FactoryStockSendGate.layer.pipe(
+          Layer.provide(SteeringIdentity.layer),
+          Layer.provideMerge(bothGates),
+        ),
+      ),
+    ),
 );
 
 it.effect("starts one turn when two answers to a question arrive at once", () =>
