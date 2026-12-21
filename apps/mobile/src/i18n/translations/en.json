@@ -3784,6 +3784,7 @@
     ["reason"],
     " Look again before deciding."
   ],
+  "4e81f1c24265bb8f": "Your note (optional if you approve)",
   "67054b57b644e471": "Why, in a sentence. It is recorded with your decision.",
   "07e1ec06abd2c4fd": "Send",
   "e99e4f88c2647948": "Send or dismiss pending guest messages in the thread before creating a new link.",
@@ -14743,6 +14744,7 @@
   "6efde225033848b8": ["Reviewed by ", ["reviewer"]],
   "e431748811d66f0f": "The second review did not finish",
   "d195c7eea67b4856": ["Version ", ["version"], ", after your note: ", ["note"]],
+  "2fd528aec7ef5929": "Anything other than approving needs a short note first.",
   "d6aebd4b4c352ac5": "Your note: what should change, or why you approve or stop",
   "62be2daf8c01a23c": "The second review may have been charged. Its cost is still being checked.",
   "84fbf542252a3481": "A project owner settled this turn at its estimated cost.",

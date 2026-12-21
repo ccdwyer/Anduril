@@ -10,6 +10,7 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   remoteProofText,
+  needsDecisionNote,
   reviewDecisionText,
   reviewTicket,
   reviewMessage,
@@ -194,10 +195,18 @@ function Decision({
     review.row.operation?.deliveryTarget === "local"
       ? gt`Approval lets a project approver add this build to your project.`
       : gt`A project approver must deliver this build.`;
+  const missingNote = (action: FactoryDecisionsDecideInput["action"]) =>
+    !note.trim() && (!actions || needsDecisionNote(actions.decision, action));
+  const noteOptional = !!actions?.approve && !needsDecisionNote(actions.decision, "approve");
+  const noteLabel = noteOptional
+    ? gt`Your note (optional if you approve)`
+    : gt`Decision rationale (required)`;
   const disabled = (action: FactoryDecisionsDecideInput["action"]) =>
-    busy || !note.trim() || (!!submitted && (state === "unknown" || submitted.action !== action));
+    busy ||
+    missingNote(action) ||
+    (!!submitted && (state === "unknown" || submitted.action !== action));
   const submit = async (action: FactoryDecisionsDecideInput["action"]) => {
-    if (!active.current || busy || !note.trim()) return;
+    if (!active.current || busy || missingNote(action)) return;
     setState("checking");
     let current: Review | null = null;
     const result = await attempt(
@@ -399,14 +408,18 @@ function Decision({
             <Text className="font-t3-medium">{gt`Version ${{ version: fix.version }}, after your note: ${{ note: fix.previousNote }}`}</Text>
           )}
           {actions.approve && <Text>{approval}</Text>}
-          <Text>{gt`Your note: what should change, or why you approve or stop`}</Text>
+          <Text>
+            {noteOptional
+              ? gt`Anything other than approving needs a short note first.`
+              : gt`Your note: what should change, or why you approve or stop`}
+          </Text>
           <TextInput
             multiline
             editable={!busy && !submitted}
             value={note}
             onChangeText={setNote}
-            placeholder={gt`Decision rationale (required)`}
-            accessibilityLabel={gt`Decision rationale (required)`}
+            placeholder={noteLabel}
+            accessibilityLabel={noteLabel}
           />
           {state === "unknown" && submitted && (
             <>

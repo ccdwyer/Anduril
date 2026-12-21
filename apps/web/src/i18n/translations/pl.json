@@ -28150,6 +28150,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Twoja uwaga (opcjonalna, jeśli zatwierdzasz)",
   "714d205e12775737": "Zakończ tutaj zamyka zlecenie bez dostarczenia tej wersji i bez tworzenia nowej.",
   "d6aebd4b4c352ac5": "Twoja uwaga: co zmienić lub dlaczego zatwierdzasz albo zatrzymujesz kompilację",
   "93f9be41e2f5687a": "Uzasadnienie decyzji (wymagane)",
@@ -28157,6 +28158,7 @@
   "f0132ea739145319": "Odrzucone alternatywy (jedna w wierszu)",
   "23b21c68bed5b585": "Niewybrana alternatywa",
   "760e2aaf4dde177f": "Zapisywanie decyzji…",
+  "2fd528aec7ef5929": "Wszystko poza zatwierdzeniem wymaga najpierw krótkiej uwagi.",
   "cf76c7aa33cde40a": "Najpierw napisz krótką uwagę.",
   "b7991fc888de06db": "Zatwierdź tę kompilację",
   "4e4b070ee8414b3f": "Odeślij z uwagą",
@@ -28166,6 +28168,7 @@
   "54fd846b27575c7a": "Zastąpione",
   "7b0aa21dde485b57": "Otwórz",
   "4c6b119476946c31": "Zatwierdzono (nieaktualne)",
+  "e55df338d7aec912": "Zatwierdzono bez uwagi",
   "8da1ae2854366fac": "Migawki w tle",
   "6ffcef4b540956a6": "Migawka w tle: nie stanowi dowodu",
   "37cd486c69d44377": "Rób migawki w tle dla tego projektu",

@@ -26537,6 +26537,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Deine Notiz (optional, wenn du genehmigst)",
   "714d205e12775737": "Hier beenden schließt die Anfrage ohne Auslieferung oder neuen Build ab.",
   "d6aebd4b4c352ac5": "Deine Notiz: Was soll sich ändern oder warum genehmigst oder stoppst du den Build?",
   "93f9be41e2f5687a": "Begründung der Entscheidung (erforderlich)",
@@ -26544,6 +26545,7 @@
   "f0132ea739145319": "Verworfene Alternativen (eine pro Zeile)",
   "23b21c68bed5b585": "Nicht gewählte Alternative",
   "760e2aaf4dde177f": "Entscheidung wird erfasst…",
+  "2fd528aec7ef5929": "Für alles außer der Genehmigung brauchst du zuerst eine kurze Notiz.",
   "cf76c7aa33cde40a": "Schreibe zuerst eine kurze Notiz.",
   "b7991fc888de06db": "Diesen Build genehmigen",
   "4e4b070ee8414b3f": "Mit Anmerkung zurücksenden",
@@ -26553,6 +26555,7 @@
   "54fd846b27575c7a": "Ersetzt",
   "7b0aa21dde485b57": "Öffnen",
   "4c6b119476946c31": "Genehmigt (veraltet)",
+  "e55df338d7aec912": "Ohne Notiz genehmigt",
   "8da1ae2854366fac": "Hintergrund-Snapshots",
   "6ffcef4b540956a6": "Hintergrund-Snapshot: kein Nachweis",
   "37cd486c69d44377": "Hintergrund-Snapshots für dieses Projekt aufnehmen",

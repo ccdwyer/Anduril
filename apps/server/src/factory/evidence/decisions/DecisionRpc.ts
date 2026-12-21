@@ -1,5 +1,6 @@
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import {
+  APPROVED_WITHOUT_NOTE,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CHAT_RELEASE_STEP_ID,
@@ -12,6 +13,8 @@ import {
   type FactoryDecisionsListForRequestInput,
   type FactoryDecisionsListForRequestResult,
   type FactoryRequestId,
+  FactoryRunId,
+  type DecisionRecordView,
   isChatReleaseDecisionId,
   meetsGateRole,
   decisionGateRole,
@@ -177,6 +180,8 @@ const makeDecisionReadPort = Effect.gen(function* () {
 /** Live Wave 0 `DecisionReadPort` layer backed by `SteeringDecisions`. */
 export const decisionReadPortLayer = Layer.effect(DecisionReadPort, makeDecisionReadPort);
 
+const isWaiver = (decisionId: string) =>
+  decisionId.startsWith("waiver-v2:") || decisionId.startsWith("waiver-v3:");
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isProjectRole = Schema.is(FactoryProjectRole);
 
@@ -282,6 +287,38 @@ const makeRpc = Effect.gen(function* () {
     }
   });
 
+  // Tells clients whether to ask for a note. `decide` checks the whole proof again.
+  const passedEveryCheck = Effect.fn("DecisionRpc.passedEveryCheck")(function* (
+    card: DecisionRecordView,
+  ) {
+    if (
+      Option.isNone(verdicts) ||
+      card.state !== "open" ||
+      !card.permittedActions.includes("approve") ||
+      isWaiver(card.decisionId) ||
+      !card.build ||
+      !card.headRevision
+    )
+      return false;
+    const [candidate] = yield* sql<{ run_id: string }>`
+      SELECT m.run_id FROM factory_candidate_manifests m
+      JOIN factory_candidate_jobs j ON j.candidate_id = m.candidate_id
+      WHERE m.request_id = ${card.requestId} AND m.project_id = ${card.project}
+        AND m.head_sha = ${card.headRevision} AND m.build_id = ${card.build}
+        AND j.status = 'verified' AND j.intent_revision = ${card.intentRevision}
+      ORDER BY m.created_at_ms DESC LIMIT 1`;
+    if (!candidate) return false;
+    const { acceptance } = yield* verdicts.value.evaluateRun({
+      requestId: card.requestId,
+      runId: FactoryRunId.make(candidate.run_id),
+      expectedIntentRevision: card.intentRevision,
+      expectedHeadRevision: card.headRevision,
+      expectedBuildId: card.build,
+      disallowExceptions: true,
+    });
+    return acceptance.accepted;
+  });
+
   const listDecisionsForRequest: DecisionRpc["Service"]["listDecisionsForRequest"] = Effect.fn(
     "DecisionRpc.listDecisionsForRequest",
   )(function* (input, session) {
@@ -292,9 +329,15 @@ const makeRpc = Effect.gen(function* () {
     yield* requireRequestRead(input.requestId, session);
     return {
       decisions: yield* Effect.forEach(decisions, (card) =>
-        reviewTarget(sql, card, budget).pipe(
-          Effect.map((target) => (target ? { ...card, sendBack: target.view } : card)),
-          Effect.orElseSucceed(() => card),
+        Effect.all([
+          reviewTarget(sql, card, budget).pipe(Effect.orElseSucceed(() => undefined)),
+          passedEveryCheck(card).pipe(Effect.orElseSucceed(() => false)),
+        ]).pipe(
+          Effect.map(([target, approvalNoteOptional]) => ({
+            ...card,
+            ...(target ? { sendBack: target.view } : {}),
+            ...(approvalNoteOptional ? { approvalNoteOptional } : {}),
+          })),
         ),
       ),
     };
@@ -513,7 +556,7 @@ const makeRpc = Effect.gen(function* () {
           reason: "stale_binding",
           message: "Review this build and confirm each unchecked criterion individually.",
         });
-      return { candidateId: candidate.candidateId, ids };
+      return { judged: { candidateId: candidate.candidateId, ids }, passedEveryCheck: false };
     }
     if (Option.isNone(artifacts) || Option.isNone(verdicts)) return yield* stale();
     const { required } = yield* mobileCoverage(
@@ -568,6 +611,7 @@ const makeRpc = Effect.gen(function* () {
         reason: "stale_binding",
         message: unchecked.detail,
       });
+    return { judged: undefined, passedEveryCheck: proof.waivedCriteriaCount === 0 };
   });
 
   const decide: DecisionRpc["Service"]["decide"] = Effect.fn("DecisionRpc.decide")(
@@ -642,8 +686,7 @@ const makeRpc = Effect.gen(function* () {
               message: `Principal ${actor} is not permitted to decide gates for request ${found.value.requestId}.`,
             });
           }
-          const waiver =
-            input.decisionId.startsWith("waiver-v2:") || input.decisionId.startsWith("waiver-v3:");
+          const waiver = isWaiver(input.decisionId);
           // The PM who asked for a waiver may withdraw it; that is recorded as their own rejection.
           const withdrawal = waiver && input.action === "reject" && found.value.owner === actor;
           // The card's role is checked before anything about its build is read, so a refusal never
@@ -707,6 +750,7 @@ const makeRpc = Effect.gen(function* () {
           });
         }
       }
+      const withoutNote = input.action === "approve" && !input.rationale.trim();
       const command = {
         commandId: input.commandId,
         decisionId: input.decisionId,
@@ -714,9 +758,16 @@ const makeRpc = Effect.gen(function* () {
         action: input.action === "send_back" ? ("reject" as const) : input.action,
         seenBinding: input.seenBinding,
         ...(input.projectJudgment ? { projectJudgment: input.projectJudgment } : {}),
-        rationale: input.rationale,
+        rationale: withoutNote ? APPROVED_WITHOUT_NOTE : input.rationale,
         alternativesConsidered: input.alternativesConsidered,
       };
+      const noteRequired = () =>
+        new FactoryDecisionError({
+          decisionId: input.decisionId,
+          reason: "rationale_required",
+          message:
+            "Write a short note first. Only a build that passed every check can be approved without one.",
+        });
       if (input.action === "send_back") {
         if (!port.validateDecision || !input.decisionId.startsWith("gate:"))
           return yield* new FactoryDecisionError({
@@ -755,20 +806,18 @@ const makeRpc = Effect.gen(function* () {
 
       const workflowGate = input.decisionId.startsWith("gate:");
       // Waiver approval authorizes grantException for a check, never a workflow resume.
-      if (
-        input.decisionId.startsWith("waiver-v2:") ||
-        input.decisionId.startsWith("waiver-v3:") ||
-        (!workflowGate && input.action !== "approve")
-      )
-        return yield* settle;
+      if (isWaiver(input.decisionId) || (!workflowGate && input.action !== "approve"))
+        return yield* withoutNote ? noteRequired() : settle;
 
       // Rejection also needs to wake the waiting interpreter. Drain only after both writes commit.
       const ledger = Option.getOrUndefined(yield* resolveExecutionLedger());
       const { result, projectId } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const judgment =
+            const release =
               input.action === "approve" ? yield* requireReleaseProof(input, actor) : undefined;
+            if (withoutNote && !release?.passedEveryCheck) return yield* noteRequired();
+            const judgment = release?.judged;
             const result = yield* settle;
             if (result.duplicate) return { result, projectId: null };
             if (judgment)

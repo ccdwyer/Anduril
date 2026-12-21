@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
   CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -19,6 +20,7 @@ import {
   SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
+  waiverDecisionId as makeWaiverDecisionId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -910,6 +912,122 @@ const verifiedRelease = (
       projectId,
     };
   });
+
+it.effect.each(["passed", "excepted", "waiver", "reject"] as const)(
+  "asks for a note unless the approved build passed every check (%s)",
+  (kind) =>
+    Effect.gen(function* () {
+      const { decisions, verdicts, decisionId, rpc, criterion, manifest, proof, projectId, runId } =
+        yield* verifiedRelease(OWNER);
+      yield* waitingRun("review", decisionId);
+      const session = {
+        subject: "user:owner",
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      };
+      const binding = {
+        intentRevision: REV_0,
+        headRevision: TrimmedNonEmptyString.make(manifest.headSha),
+        build: TrimmedNonEmptyString.make(manifest.buildId),
+      };
+      const waive = CommandId.make("cmd:waive");
+      const failed =
+        kind === "excepted"
+          ? yield* verdicts.submit({
+              criterionId: criterion.criterionId,
+              requestId: REQUEST_ID,
+              runId,
+              attemptId: ATTEMPT_1,
+              intentRevision: REV_0,
+              headRevision: manifest.headSha,
+              buildId: manifest.buildId,
+              pluginName: "factory.verifier.web",
+              pluginVersion: "1.0.0",
+              verdict: "fail",
+              executed: true,
+              expectedSummary: criterion.expectationText,
+              observedSummary: "Checkout is missing",
+              artifactIds: [proof.artifactId],
+            })
+          : undefined;
+      const waiverId = makeWaiverDecisionId({
+        ...(failed ? { verdictId: failed.verdictId } : {}),
+        runId,
+        criterionId: criterion.criterionId,
+        commandId: waive,
+      });
+      if (kind === "excepted" || kind === "waiver")
+        yield* decisions.open({
+          decisionId: waiverId,
+          requestId: REQUEST_ID,
+          projectId: TrimmedNonEmptyString.make(projectId),
+          stepId: criterion.scopeStepIds[0],
+          sourceThreadId: ThreadId.make(REQUEST_ID),
+          title: TrimmedNonEmptyString.make("Skip the checkout check"),
+          owner: OWNER,
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: criterion.scopeStepIds,
+          binding,
+          supersedes: null,
+        });
+      if (kind === "excepted") {
+        yield* decisions.decide({
+          commandId: SteeringCommandId.make("cmd:approve-waiver"),
+          decisionId: waiverId,
+          actor: OWNER,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Checked by hand",
+          alternativesConsidered: [],
+        });
+        yield* verdicts.grantException({
+          commandId: waive,
+          requestId: REQUEST_ID,
+          runId,
+          criterionId: criterion.criterionId,
+          actor: OWNER,
+          decisionId: waiverId,
+          headRevision: binding.headRevision,
+          buildId: binding.build,
+          rationale: "Checked by hand",
+          alternativesConsidered: [],
+        });
+      }
+      const decided = kind === "waiver" ? waiverId : decisionId;
+      const decide = (rationale: string) =>
+        rpc.decide(
+          {
+            commandId: SteeringCommandId.make("cmd:no-note"),
+            decisionId: decided,
+            action: kind === "reject" ? "reject" : "approve",
+            seenBinding: binding,
+            rationale,
+            alternativesConsidered: [],
+          },
+          session,
+        );
+      const listed = yield* rpc.listDecisionsForRequest({ requestId: REQUEST_ID }, session);
+      assert.strictEqual(
+        listed.decisions.find((card) => card.decisionId === decided)?.approvalNoteOptional,
+        kind === "passed" || kind === "reject" ? true : undefined,
+      );
+      if (kind !== "passed") {
+        assert.strictEqual((yield* Effect.flip(decide("  "))).reason, "rationale_required");
+        assert.strictEqual(
+          (yield* decide("Checked by hand")).decision.rationale,
+          "Checked by hand",
+        );
+        return;
+      }
+      const { decision } = yield* decide("  ");
+      assert.strictEqual(decision.rationale, "Approved without a note");
+      assert.strictEqual(decision.action, "approve");
+      assert.strictEqual(decision.decidedBy, OWNER);
+      assert.isNotNull(decision.decidedAt);
+      assert.strictEqual(decision.headRevision, manifest.headSha);
+      assert.strictEqual(decision.build, manifest.buildId);
+      assert.isTrue((yield* decide("  ")).duplicate);
+    }).pipe(Effect.provide(proofLayer)),
+);
 
 it.effect(
   "a caller's identical replay of its committed approval stays a duplicate after the build moves on",

@@ -315,6 +315,25 @@ describe("DecisionRecordDrawer (B2-11)", () => {
     await expect.element(approve).toBeEnabled();
     expect(screen.container.textContent).not.toContain("Write a short note first.");
   });
+  it("asks for a note only to reject when the build passed every check", async () => {
+    const onDecide = vi.fn();
+    await using screen = await render(
+      <DecisionRecordDrawer
+        decisions={[{ ...openDecision, approvalNoteOptional: true }]}
+        onDecide={onDecide}
+      />,
+    );
+    const reject = screen.getByTestId("decision-reject-button-dec:2");
+    await expect.element(reject).toBeDisabled();
+    await expect
+      .element(reject)
+      .toHaveAccessibleDescription("Anything other than approving needs a short note first.");
+    await userEvent.click(screen.getByTestId("decision-approve-button-dec:2"));
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "approve", rationale: "" }),
+    );
+  });
+
   it("moves keyboard focus to the linked decision in both directions", async () => {
     await using screen = await render(
       <DecisionRecordDrawer decisions={[supersededDecision, openDecision]} />,

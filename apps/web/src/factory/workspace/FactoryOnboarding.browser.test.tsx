@@ -26,7 +26,8 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { OrgOperatorPanels } from "../org/OrgOperatorPanels";
 import {
   ENVIRONMENT_ID,
@@ -395,6 +396,10 @@ it("updates the open Board and Team when another client changes PM access and po
         rolesByProject: member ? { [PROJECT_ID]: ["pm"] } : {},
       },
     }),
+  );
+  // The app keeps the owner's answer from the previous test until its next 10-second check.
+  appAtomRegistry.refresh(
+    factoryRolesEnvironment.whoami({ environmentId: ENVIRONMENT_ID, input: {} }),
   );
   const router = getRouter(
     createMemoryHistory({

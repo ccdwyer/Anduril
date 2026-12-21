@@ -26572,6 +26572,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Votre note (facultative si vous approuvez)",
   "714d205e12775737": "Arrêter ici clôt la demande sans livrer cette version ni en lancer une autre.",
   "d6aebd4b4c352ac5": "Votre note : que faut-il changer ou pourquoi approuvez-vous ou arrêtez-vous cette version ?",
   "93f9be41e2f5687a": "Justification de la décision (obligatoire)",
@@ -26579,6 +26580,7 @@
   "f0132ea739145319": "Alternatives rejetées (une par ligne)",
   "23b21c68bed5b585": "Alternative non retenue",
   "760e2aaf4dde177f": "Enregistrement de la décision…",
+  "2fd528aec7ef5929": "Pour toute autre action qu’une approbation, écrivez d’abord une courte note.",
   "cf76c7aa33cde40a": "Écrivez d’abord une courte note.",
   "b7991fc888de06db": "Approuver cette version",
   "4e4b070ee8414b3f": "Renvoyer avec une note",
@@ -26588,6 +26590,7 @@
   "54fd846b27575c7a": "Remplacée",
   "7b0aa21dde485b57": "Ouvrir",
   "4c6b119476946c31": "Approuvé (obsolète)",
+  "e55df338d7aec912": "Approuvé sans note",
   "8da1ae2854366fac": "Instantanés d’ambiance",
   "6ffcef4b540956a6": "Instantané d’ambiance : pas une preuve",
   "37cd486c69d44377": "Capturer des instantanés d’ambiance pour ce projet",

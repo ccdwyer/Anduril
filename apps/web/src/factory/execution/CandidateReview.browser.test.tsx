@@ -1,5 +1,6 @@
 import "../../index.css";
 import {
+  APPROVED_WITHOUT_NOTE,
   EnvironmentId,
   FactoryExecutionError,
   FactoryRequestId,
@@ -22,6 +23,8 @@ const state = vi.hoisted(() => ({
   manifest: vi.fn(() => "manifest"),
   decide: vi.fn(),
   approved: true,
+  /** The build passed every check, so approving it needs no note. */
+  noteOptional: false,
   deliver: vi.fn(),
   addLocal: vi.fn(),
   restart: vi.fn(),
@@ -457,7 +460,10 @@ vi.mock(import("../../state/query"), async (original) => ({
                               approvalValid: state.approved,
                               supersededBy: null,
                               title: "Update checkout",
-                              rationale: "Reviewed checkout",
+                              rationale: state.noteOptional
+                                ? APPROVED_WITHOUT_NOTE
+                                : "Reviewed checkout",
+                              ...(state.noteOptional ? { approvalNoteOptional: true } : {}),
                               scopeStepIds: ["step"],
                               alternativesConsidered: [],
                               permittedActions: ["approve"],
@@ -534,6 +540,7 @@ describe("Candidate review from chat", () => {
     state.updatedAtMs = 1;
     state.savedUrl = "https://github.com/org/demo/pull/8";
     state.approved = true;
+    state.noteOptional = false;
     state.merged = null;
     state.missingMethod = false;
     state.observation = undefined;
@@ -710,6 +717,55 @@ describe("Candidate review from chat", () => {
       }
     },
   );
+  it("approves a build that passed every check beside it, without a note", async () => {
+    reset();
+    state.repo = "";
+    state.approved = false;
+    state.noteOptional = true;
+    state.decide
+      .mockResolvedValueOnce(
+        AsyncResult.failure(
+          Cause.fail(
+            new FactoryExecutionError({ reason: "execution_failed", message: "Not recorded" }),
+          ),
+        ),
+      )
+      .mockResolvedValueOnce(AsyncResult.success({}));
+    await using screen = await render(slot);
+    await userEvent.click(screen.getByTestId("factory-review-build"));
+    const drawer = screen.getByTestId("decision-record-drawer");
+    await userEvent.click(screen.getByTestId("decision-drawer-toggle"));
+    expect(screen.container.textContent).not.toContain("Approve this build in Decisions");
+    const approve = screen
+      .getByTestId("candidate-review")
+      .getByRole("button", { name: "Approve this build", exact: true });
+    await userEvent.click(approve);
+    await expect.element(drawer.getByRole("alert")).toBeInViewport();
+    await userEvent.click(approve);
+    expect(state.decide).toHaveBeenCalledTimes(2);
+    expect(state.decide).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        decisionId: "gate:run:approve_pr:decision-7",
+        action: "approve",
+        rationale: "",
+        seenBinding: { intentRevision: 2, headRevision: "abc", build: "build" },
+      }),
+    );
+    state.approved = true;
+    await screen.rerender(reviewSlot("checking"));
+    await expect.element(drawer.getByText("Approved without a note")).toBeVisible();
+    const add = screen.getByRole("button", { name: "Add to my project" });
+    await expect.element(add).toHaveFocus();
+    state.addLocal.mockResolvedValueOnce(AsyncResult.success({}));
+    await userEvent.click(add);
+    expect(state.addLocal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ summary: "Update checkout" }),
+    );
+  });
   it.each([false, true])(
     "requires the person's recorded judgment for local delivery (confirmed %s)",
     async (confirmed) => {

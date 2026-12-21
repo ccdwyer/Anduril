@@ -26508,6 +26508,7 @@
     ["count"],
     "."
   ],
+  "4e81f1c24265bb8f": "Tu nota (opcional si apruebas)",
   "714d205e12775737": "Terminar aquí cierra la solicitud sin entregar la compilación ni iniciar otra.",
   "d6aebd4b4c352ac5": "Tu nota: qué debería cambiar o por qué apruebas o detienes la compilación",
   "93f9be41e2f5687a": "Justificación de la decisión (obligatoria)",
@@ -26515,6 +26516,7 @@
   "f0132ea739145319": "Alternativas descartadas (una por línea)",
   "23b21c68bed5b585": "Alternativa no elegida",
   "760e2aaf4dde177f": "Registrando la decisión…",
+  "2fd528aec7ef5929": "Para todo lo que no sea aprobar, escribe antes una nota breve.",
   "cf76c7aa33cde40a": "Escribe primero una nota breve.",
   "b7991fc888de06db": "Aprobar esta compilación",
   "4e4b070ee8414b3f": "Devolver con una nota",
@@ -26524,6 +26526,7 @@
   "54fd846b27575c7a": "Reemplazada",
   "7b0aa21dde485b57": "Abrir",
   "4c6b119476946c31": "Aprobada (obsoleta)",
+  "e55df338d7aec912": "Aprobado sin nota",
   "8da1ae2854366fac": "Instantáneas de fondo",
   "6ffcef4b540956a6": "Instantánea de fondo: no es una prueba",
   "37cd486c69d44377": "Capturar instantáneas de fondo para este proyecto",

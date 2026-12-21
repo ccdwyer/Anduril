@@ -3865,6 +3865,7 @@
     ["reason"],
     " Vérifiez à nouveau avant de décider."
   ],
+  "4e81f1c24265bb8f": "Votre note (facultative si vous approuvez)",
   "67054b57b644e471": "Pourquoi, en une phrase. C’est enregistré avec votre décision.",
   "07e1ec06abd2c4fd": "Envoyer",
   "e99e4f88c2647948": "Envoyez ou ignorez les messages de l'invité en attente dans le fil avant de créer un nouveau lien.",
@@ -15047,6 +15048,7 @@
   "6efde225033848b8": ["Examiné par ", ["reviewer"]],
   "e431748811d66f0f": "Le second examen n’a pas abouti",
   "d195c7eea67b4856": ["Version ", ["version"], " après votre remarque : ", ["note"]],
+  "2fd528aec7ef5929": "Pour toute autre action qu’une approbation, écrivez d’abord une courte note.",
   "d6aebd4b4c352ac5": "Votre note : que faut-il changer ou pourquoi approuvez-vous ou arrêtez-vous cette version ?",
   "62be2daf8c01a23c": "Le second examen a peut-être été facturé. Son coût est en cours de vérification.",
   "84fbf542252a3481": "Un propriétaire du projet a réglé ce tour au coût estimé.",

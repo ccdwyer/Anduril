@@ -1,9 +1,10 @@
-import { reviewTicket, reviewDecisionText } from "@t3tools/shared/factoryInbox";
-import type {
-  DecisionRecordView,
-  SteeringDecisionAction,
-  SteeringDecisionBinding,
-  SteeringDecisionId,
+import { needsDecisionNote, reviewTicket, reviewDecisionText } from "@t3tools/shared/factoryInbox";
+import {
+  APPROVED_WITHOUT_NOTE,
+  type DecisionRecordView,
+  type SteeringDecisionAction,
+  type SteeringDecisionBinding,
+  type SteeringDecisionId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -77,6 +78,9 @@ const draftKey = (d: DecisionRecordView) =>
 
 type Translate = ReturnType<typeof useGT>;
 
+export const recordedReason = (rationale: string | null, gt: Translate) =>
+  rationale === APPROVED_WITHOUT_NOTE ? gt`Approved without a note` : rationale;
+
 export interface DecisionActionDraft {
   readonly decisionId: SteeringDecisionId;
   readonly action: SteeringDecisionAction | "send_back";
@@ -92,6 +96,8 @@ export interface DecisionRecordDrawerProps {
     (decision: DecisionRecordView, note: string, ticket?: string) => void
   >;
   readonly focusReason?: Ref<(id: SteeringDecisionId) => void>;
+  /** Approves from outside the drawer, with whatever note is already typed here. */
+  readonly approve?: Ref<(id: SteeringDecisionId) => Promise<void>>;
   readonly approvalNote?: (decision: DecisionRecordView) => ReactNode;
   readonly nextStep?:
     | {
@@ -234,7 +240,10 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
-    if (!rationale || (action === "send_back" && decision.sendBack?.tickets.length && !ticketId))
+    if (
+      (!rationale && needsDecisionNote(decision, action)) ||
+      (action === "send_back" && decision.sendBack?.tickets.length && !ticketId)
+    )
       return;
     setSubmitted(action === "approve" ? key : null);
     setFailure(null);
@@ -271,6 +280,16 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
     }
     setBusyDecisionId(null);
   };
+  const approvedOutside = useRef<string | null>(null);
+  useImperativeHandle(props.approve, () => async (id) => {
+    const decision = byId.get(id);
+    if (!decision || !available(decision, "approve") || needsDecisionNote(decision, "approve"))
+      return;
+    approvedOutside.current = draftKey(decision);
+    setDrawerOpen(true);
+    setExpandedId(id);
+    await handleDecide(decision, "approve");
+  });
 
   return (
     <section
@@ -315,6 +334,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
             const fix = canReject ? decision.sendBack : undefined;
             const ticket = reviewTicket(fix, ticketById[key]);
             const draft = rationaleById[key] ?? "";
+            const noted = !!draft.trim();
+            const mayApprove = noted || !needsDecisionNote(decision, "approve");
             const isBusy = busyDecisionId === decision.decisionId;
 
             return (
@@ -394,7 +415,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                             className="mt-0.5 whitespace-pre-wrap"
                           >
                             {decision.rationale && decision.rationale.trim().length > 0
-                              ? decision.rationale
+                              ? recordedReason(decision.rationale, gt)
                               : gt`No rationale recorded yet.`}
                           </p>
                         </div>
@@ -454,7 +475,15 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       </p>
                     ) : null}
                     {pending && failure?.key === key ? (
-                      <p role="alert">
+                      <p
+                        role="alert"
+                        ref={(node) => {
+                          if (node && approvedOutside.current === key) {
+                            approvedOutside.current = null;
+                            node.scrollIntoView({ block: "center" });
+                          }
+                        }}
+                      >
                         {failure.message ??
                           gt`Could not confirm the decision. Refresh to check its status before trying again.`}
                       </p>
@@ -494,9 +523,11 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                         )}
                         <label className="block space-y-1">
                           <span className="text-muted-foreground">
-                            {fix
-                              ? gt`Your note: what should change, or why you approve or stop`
-                              : gt`Decision rationale (required)`}
+                            {canApprove && !needsDecisionNote(decision, "approve")
+                              ? gt`Your note (optional if you approve)`
+                              : fix
+                                ? gt`Your note: what should change, or why you approve or stop`
+                                : gt`Decision rationale (required)`}
                           </span>
                           <Textarea
                             size="sm"
@@ -510,7 +541,7 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               }
                             }}
                             data-testid={`decision-rationale-input-${decision.decisionId}`}
-                            required
+                            required={!canApprove || needsDecisionNote(decision, "approve")}
                             rows={2}
                             maxLength={fix ? 1000 : undefined}
                             value={draft}
@@ -547,11 +578,15 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                         {canApprove && props.approvalNote?.(decision)}
                         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
                           {isBusy ? <span role="status">{gt`Recording decision…`}</span> : null}
-                          {rationaleById[key]?.trim() ? null : (
+                          {noted || (mayApprove && !canReject) ? null : (
                             <span
                               id={`decision-rationale-hint-${decision.decisionId}`}
                               className="text-muted-foreground"
-                            >{gt`Write a short note first.`}</span>
+                            >
+                              {canApprove && mayApprove
+                                ? gt`Anything other than approving needs a short note first.`
+                                : gt`Write a short note first.`}
+                            </span>
                           )}
                           {canApprove ? (
                             <Button
@@ -559,11 +594,11 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               size="sm"
                               data-testid={`decision-approve-button-${decision.decisionId}`}
                               aria-describedby={
-                                rationaleById[key]?.trim()
+                                mayApprove
                                   ? undefined
                                   : `decision-rationale-hint-${decision.decisionId}`
                               }
-                              disabled={busyDecisionId !== null || !rationaleById[key]?.trim()}
+                              disabled={busyDecisionId !== null || !mayApprove}
                               onClick={() => void handleDecide(decision, "approve")}
                             >
                               {decision.build && !decision.decisionId.startsWith("waiver-")
@@ -580,8 +615,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                                 busyDecisionId !== null ||
                                 !available(decision, "send_back") ||
                                 (fix.tickets.length > 0 && !ticket) ||
-                                !rationaleById[key]?.trim() ||
-                                rationaleById[key]!.length > 1000
+                                !noted ||
+                                draft.length > 1000
                               }
                               onClick={() => void handleDecide(decision, "send_back", ticket?.id)}
                             >
@@ -595,11 +630,9 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                               size="sm"
                               data-testid={`decision-reject-button-${decision.decisionId}`}
                               aria-describedby={
-                                rationaleById[key]?.trim()
-                                  ? undefined
-                                  : `decision-rationale-hint-${decision.decisionId}`
+                                noted ? undefined : `decision-rationale-hint-${decision.decisionId}`
                               }
-                              disabled={busyDecisionId !== null || !rationaleById[key]?.trim()}
+                              disabled={busyDecisionId !== null || !noted}
                               onClick={() => void handleDecide(decision, "reject")}
                             >
                               {fix ? text.stop : gt`Reject`}

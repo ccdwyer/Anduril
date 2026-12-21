@@ -3826,6 +3826,7 @@
     ["reason"],
     " Sieh es dir erneut an, bevor du entscheidest."
   ],
+  "4e81f1c24265bb8f": "Deine Notiz (optional, wenn du genehmigst)",
   "67054b57b644e471": "Warum, in einem Satz. Es wird mit deiner Entscheidung gespeichert.",
   "07e1ec06abd2c4fd": "Senden",
   "e99e4f88c2647948": "Sende oder verwirf ausstehende Gastnachrichten im Thread, bevor du einen neuen Link erstellst.",
@@ -15030,6 +15031,7 @@
   "6efde225033848b8": ["Geprüft von ", ["reviewer"]],
   "e431748811d66f0f": "Die zweite Prüfung wurde nicht abgeschlossen",
   "d195c7eea67b4856": ["Version ", ["version"], " nach deiner Anmerkung: ", ["note"]],
+  "2fd528aec7ef5929": "Für alles außer der Genehmigung brauchst du zuerst eine kurze Notiz.",
   "d6aebd4b4c352ac5": "Deine Notiz: Was soll sich ändern oder warum genehmigst oder stoppst du den Build?",
   "62be2daf8c01a23c": "Die zweite Prüfung wurde möglicherweise berechnet. Die Kosten werden noch geprüft.",
   "84fbf542252a3481": "Ein Projektinhaber hat den geschätzten Betrag für diesen Durchgang abgerechnet.",

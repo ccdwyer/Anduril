@@ -3848,6 +3848,7 @@
     ["reason"],
     " Vuelve a revisarlo antes de decidir."
   ],
+  "4e81f1c24265bb8f": "Tu nota (opcional si apruebas)",
   "67054b57b644e471": "Por qué, en una frase. Se guarda con tu decisión.",
   "07e1ec06abd2c4fd": "Enviar",
   "e99e4f88c2647948": "Envía o descarta los mensajes pendientes del invitado en el hilo antes de crear un enlace nuevo.",
@@ -15006,6 +15007,7 @@
   "6efde225033848b8": ["Revisado por ", ["reviewer"]],
   "e431748811d66f0f": "La segunda revisión no terminó",
   "d195c7eea67b4856": ["Versión ", ["version"], " tras tu nota: ", ["note"]],
+  "2fd528aec7ef5929": "Para todo lo que no sea aprobar, escribe antes una nota breve.",
   "d6aebd4b4c352ac5": "Tu nota: qué debería cambiar o por qué apruebas o detienes la compilación",
   "62be2daf8c01a23c": "Es posible que se haya cobrado la segunda revisión. Se está comprobando el coste.",
   "84fbf542252a3481": "Un propietario del proyecto liquidó este turno por su coste estimado.",
