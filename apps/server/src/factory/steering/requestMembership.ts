@@ -42,7 +42,9 @@ export const makeRequestOf = Effect.gen(function* () {
       ),
       root AS (
         SELECT up.thread_id, role.request_key,
-          role.creation_path = 'server/root' AND role.thread_id <> role.request_key AS factory_step,
+          -- A workflow step's chat is created the same way, but Factory does not run it.
+          role.creation_path = 'server/root' AND role.thread_id <> role.request_key
+            AND json_extract(up.payload_json, '$.lineage.workflowStep') IS NOT 1 AS factory_step,
           CASE WHEN json_extract(payload_json, '$.lineage.workflowStep') = 1
             THEN json_extract(payload_json, '$.workflowRun.runId') END AS workflow_run_id
         FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id

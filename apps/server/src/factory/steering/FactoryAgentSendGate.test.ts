@@ -666,8 +666,20 @@ it.effect("lets only the Factory start another turn on a step that has ended", (
         { reason: "build_ended", thread_id: target },
       ]);
     }
-    assert.isTrue(yield* allowed("other", send("pm")));
-    assert.isTrue(Exit.isSuccess(yield* fire({ ...send("pm"), scheduledTaskId: "schedule-1" })));
+    // A workflow step's chat has the same kind of role row, but no Factory step runs in it.
+    yield* thread("workflow-step");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'),
+        '$.workflowRun', json('{"runId":"wf"}')) WHERE thread_id = 'workflow-step'`;
+    yield* sql`INSERT INTO factory_thread_roles
+      (thread_id,role,request_key,root_thread_id,creation_path,written_by,written_at)
+      VALUES ('workflow-step','builder','workflow:wf','workflow-step','server/root','test',0)`;
+    yield* run("workflow-step", "completed");
+    for (const chat of ["pm", "workflow-step"]) {
+      assert.isTrue(yield* allowed("other", send(chat)), chat);
+      const scheduled = yield* fire({ ...send(chat), scheduledTaskId: "schedule-1" });
+      assert.isTrue(Exit.isSuccess(scheduled), chat);
+    }
 
     // The Factory's own turns on that thread: after a restart, and for a correction.
     yield* step("step", "pm", null);
