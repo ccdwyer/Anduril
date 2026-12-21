@@ -596,6 +596,62 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     }
   });
 
+  it("says what a choice means before switching, picking another ready computer or confirming", async () => {
+    const computer = (name: string) => ({
+      ...sampleWorker,
+      hostName: TrimmedNonEmptyString.make(name),
+      workerId: WorkerId.make(name.toLowerCase()),
+      labels: { dispatch: TrimmedNonEmptyString.make("distributed") },
+      allowedProjectIds: [ProjectId.make("demo")],
+    });
+    const workshop = computer("Workshop");
+    const studio = computer("Studio");
+    const choose = vi.fn().mockResolvedValue(true);
+    const view = (selected: { needsConfirmation?: true } | null) => (
+      <WorkerAdminDrawer
+        projectId={ProjectId.make("demo")}
+        onChooseBuilder={choose}
+        canManageFleet
+        defaultOpen
+        coordinatorUrl="https://factory.example.org"
+        workers={[workshop, studio]}
+        builder={{
+          fixed: false,
+          setupModel: "demo-model",
+          selected: selected && { workerId: workshop.workerId, name: "Workshop", ...selected },
+          choices: [workshop, studio].map(({ workerId }) => ({ workerId, status: "ready" })),
+        }}
+      />
+    );
+    const meaning = (name: string) =>
+      `Each build sends the files of this project from this server to ${name} and uses demo-model with the Codex sign-in on ${name}, which pays for it.`;
+    await using screen = await render(view(null));
+    const text = () =>
+      screen.getByRole("region", { name: "Where should builds run?" }).element().textContent;
+    const other = screen.getByRole("button", { name: "Studio", exact: true });
+
+    expect(text()).toContain(meaning("Workshop"));
+    await userEvent.click(other);
+    expect(text()).toContain(meaning("Studio"));
+    expect(text()).not.toContain(meaning("Workshop"));
+    await userEvent.click(other);
+    expect(text()).toContain(meaning("Workshop"));
+
+    await screen.rerender(view({}));
+    expect(text()).not.toContain("Each build sends");
+    await userEvent.click(other);
+    expect(text()).toContain(meaning("Studio"));
+    expect(choose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Build on Studio" }));
+    expect(choose).toHaveBeenCalledExactlyOnceWith(studio.workerId);
+
+    await userEvent.click(other);
+    await screen.rerender(view({ needsConfirmation: true }));
+    expect(text()).toContain(meaning("Workshop"));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm Workshop" }));
+    expect(choose).toHaveBeenLastCalledWith(workshop.workerId);
+  });
+
   it("offers a local repair only for an existing builder and keeps its enrollment private", async () => {
     using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     const view = (status: "setup" | "login", repairProfile?: string) => (
@@ -728,6 +784,15 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     };
     await using screen = await render(
       <WorkerAdminDrawer {...props} checkSetup={{ reason: "no_routes" }} />,
+    );
+    // Someone who can't choose where builds run isn't told how to set a builder up.
+    expect(screen.getByRole("link", { name: "Set up a builder" }).query()).toBeNull();
+    await screen.rerender(
+      <WorkerAdminDrawer
+        {...props}
+        onChooseBuilder={vi.fn()}
+        checkSetup={{ reason: "no_routes" }}
+      />,
     );
     expect(screen.getByLabelText("Worker administration").element().textContent).toContain(
       "Ready workers can run assigned checks. Builds run on the server unless an administrator sets up a specific worker for this project.",

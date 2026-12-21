@@ -49,6 +49,15 @@ export const ProjectPrincipal = Schema.Struct({
 });
 export type ProjectPrincipal = typeof ProjectPrincipal.Type;
 
+/**
+ * Choosing a build computer sends the project's files to it and may spend from its account, so it
+ * takes both the server owner's and the project owner's authority.
+ */
+export const canChooseBuilder = (
+  principal: Pick<ProjectPrincipal, "globalOperator" | "rolesByProject">,
+  projectId: ProjectId,
+) => principal.globalOperator && !!principal.rolesByProject[projectId]?.includes("owner");
+
 export const ProjectAccessCheck = Schema.Struct({
   actorId: SteeringAuthorId,
   projectId: ProjectId,

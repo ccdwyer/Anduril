@@ -23046,6 +23046,8 @@
   "c08417b1c9741e80": "The computer receives the project files. You sign in to Codex once on that computer.",
   "3344e3f27ad04784": "On the Board, confirm the repository. Then choose a Codex model with default effort under Board → Project setup → Default model.",
   "64ac3bd203d46f97": "Where should builds run?",
+  "2488bbfb84657b41": "Only an owner of this project can send its files to another computer. Ask one to add you.",
+  "a185ad33d55adaeb": "Ask the server owner to choose this.",
   "696fd68faa5169e0": "The server administrator has fixed where builds run.",
   "aeb1b0ab160ae519": "Changing this stops builds that no computer has picked up yet. Nothing is charged, and a project owner can start them again. Builds already picked up stay where they are.",
   "a33c74ab851a7dcd": [["computer"], " was removed. Choose a computer to resume builds."],

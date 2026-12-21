@@ -10,6 +10,9 @@ import {
   type FactoryRolesSetProjectRoleResult,
   type FactoryRolesWhoamiInput,
   type FactoryRolesWhoamiResult,
+  canChooseBuilder,
+  type ProjectId,
+  type ProjectPrincipal,
 } from "@t3tools/contracts";
 import { idleBuilder } from "../distributed/BuilderChoice.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -80,11 +83,11 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Only someone who can choose the builder learns that one is waiting, as in the fleet's picker.
   const waitingBuilder = (
-    projectId: string,
-    principal: { readonly globalOperator: boolean },
+    projectId: ProjectId,
+    principal: ProjectPrincipal,
     session: C1RpcSession,
   ) =>
-    principal.globalOperator && session.scopes.includes(AuthOrchestrationOperateScope)
+    canChooseBuilder(principal, projectId) && session.scopes.includes(AuthOrchestrationOperateScope)
       ? idleBuilder(sql, projectId).pipe(Effect.orElseSucceed(() => undefined))
       : Effect.undefined;
   const workers = yield* WorkerRegistryPort;

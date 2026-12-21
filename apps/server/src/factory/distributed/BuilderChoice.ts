@@ -126,6 +126,18 @@ export const usesRemoteBuilder = Effect.fn("BuilderChoice.usesRemoteBuilder")(fu
     : setting?.some((r) => r.projectId === project);
 });
 
+/** The computer chosen in the app for the builds pinned to this executable, even after removal. */
+export const chosenWorker = Effect.fn("BuilderChoice.chosenWorker")(function* (
+  sql: Sql,
+  project: string,
+  contentSha256: string,
+) {
+  const [choice] = yield* sql<{ worker_id: string }>`
+    SELECT worker_id FROM factory_builder_choices
+    WHERE project_id=${project} AND json_extract(route,'$.contentSha256')=${contentSha256}`;
+  return choice?.worker_id;
+});
+
 /** Names a builder the picker would show as ready for this project while builds still run here. */
 export const idleBuilder = Effect.fn("BuilderChoice.idleBuilder")(function* (
   sql: Sql,

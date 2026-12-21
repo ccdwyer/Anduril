@@ -24891,6 +24891,8 @@
   "c08417b1c9741e80": "Komputer otrzyma pliki projektu. Zaloguj się na nim raz do Codex.",
   "3344e3f27ad04784": "Potwierdź repozytorium na tablicy. Następnie w sekcji Tablica → Konfiguracja projektu → Model domyślny wybierz model Codex z domyślnym poziomem wysiłku.",
   "64ac3bd203d46f97": "Gdzie kompilować?",
+  "2488bbfb84657b41": "Tylko właściciel tego projektu może wysyłać jego pliki na inny komputer. Poproś jednego z właścicieli, aby cię dodał.",
+  "a185ad33d55adaeb": "Poproś właściciela serwera o dokonanie tego wyboru.",
   "696fd68faa5169e0": "Administrator serwera ustalił miejsce kompilacji.",
   "aeb1b0ab160ae519": "Zmiana zatrzymuje kompilacje, których żaden komputer jeszcze nie odebrał. Nic nie zostanie naliczone, a właściciel projektu może uruchomić je ponownie. Odebrane już kompilacje pozostają na miejscu.",
   "a33c74ab851a7dcd": ["Usunięto ", ["computer"], ". Wybierz komputer, aby wznowić kompilacje."],

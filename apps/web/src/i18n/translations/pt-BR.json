@@ -23390,6 +23390,8 @@
   "c08417b1c9741e80": "O computador recebe os arquivos do projeto. Entre no Codex uma vez nesse computador.",
   "3344e3f27ad04784": "Confirme o repositório no quadro. Depois, em Quadro → Configuração do projeto → Modelo padrão, escolha um modelo Codex com o esforço padrão.",
   "64ac3bd203d46f97": "Onde executar as compilações?",
+  "2488bbfb84657b41": "Só um proprietário deste projeto pode enviar os arquivos dele para outro computador. Peça a um deles que adicione você.",
+  "a185ad33d55adaeb": "Peça ao proprietário do servidor que faça essa escolha.",
   "696fd68faa5169e0": "O administrador do servidor fixou o local das compilações.",
   "aeb1b0ab160ae519": "Mudar isto interrompe as compilações que nenhum computador recebeu ainda. Nada é cobrado, e um proprietário do projeto pode iniciá-las novamente. As compilações já recebidas permanecem onde estão.",
   "a33c74ab851a7dcd": [

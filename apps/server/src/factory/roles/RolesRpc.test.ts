@@ -942,16 +942,18 @@ it.effect("names a waiting builder only to someone who can choose where builds r
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("alpha");
     const serverOwner = SteeringAuthorId.make("server-owner");
+    const serverOnly = SteeringAuthorId.make("server-only");
     const projectOwner = SteeringAuthorId.make("project-owner");
     const pm = SteeringAuthorId.make("pm");
-    for (const actorId of [serverOwner, projectOwner, pm])
+    for (const actorId of [serverOwner, serverOnly, projectOwner, pm])
       yield* store.registerPrincipal({
         actorId,
         subject: actorId,
         displayName: actorId,
-        globalOperator: actorId === serverOwner,
+        globalOperator: actorId === serverOwner || actorId === serverOnly,
       });
-    yield* store.setRole({ projectId, actorId: projectOwner, role: "owner" });
+    for (const actorId of [serverOwner, projectOwner])
+      yield* store.setRole({ projectId, actorId, role: "owner" });
     yield* store.setRole({ projectId, actorId: pm, role: "pm" });
     yield* sql`INSERT INTO factory_fleet_workers(worker_id,host_name,os,labels_json,allowed_project_ids_json,
       capabilities_json,interactive_slots_total,headless_slots_total,status,isolation_mode,enrolled_at_ms)
@@ -972,6 +974,7 @@ it.effect("names a waiting builder only to someone who can choose where builds r
     for (const result of yield* read(serverOwner))
       assert.strictEqual(result.idleBuilder, "workshop");
     for (const hidden of [
+      yield* read(serverOnly),
       yield* read(projectOwner),
       yield* read(pm),
       yield* read(serverOwner, false),

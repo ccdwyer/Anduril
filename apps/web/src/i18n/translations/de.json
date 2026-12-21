@@ -23402,6 +23402,8 @@
   "c08417b1c9741e80": "Der Computer erhält die Projektdateien. Du meldest dich dort einmal bei Codex an.",
   "3344e3f27ad04784": "Bestätige das Repository auf dem Board. Wähle dann unter Board → Projekteinrichtung → Standardmodell ein Codex-Modell mit Standardaufwand aus.",
   "64ac3bd203d46f97": "Wo sollen Builds laufen?",
+  "2488bbfb84657b41": "Nur Inhaber dieses Projekts können seine Dateien an einen anderen Computer senden. Bitte einen davon, dich hinzuzufügen.",
+  "a185ad33d55adaeb": "Bitte den Serverinhaber, das auszuwählen.",
   "696fd68faa5169e0": "Der Serveradministrator hat den Build-Ort festgelegt.",
   "aeb1b0ab160ae519": "Eine Änderung stoppt Builds, die noch kein Computer übernommen hat. Dafür wird nichts berechnet, und ein Projektinhaber kann sie erneut starten. Bereits übernommene Builds bleiben, wo sie sind.",
   "a33c74ab851a7dcd": [["computer"], " wurde entfernt. Zum Fortsetzen einen Computer wählen."],
