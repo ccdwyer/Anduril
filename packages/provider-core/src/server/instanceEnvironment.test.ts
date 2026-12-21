@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { factorySecretNames } from "@t3tools/shared/testing/factorySecretNames";
 
 import {
   mergeProviderInstanceEnvironment,
@@ -26,15 +27,18 @@ describe("mergeProviderInstanceEnvironment", () => {
   it.effect("drops Factory secrets from agent inheritance and configured overrides", () =>
     Effect.gen(function* () {
       const host = {
-        FACTORY_LIVE_SFU_TOKEN: "canary",
-        T3CODE_FACTORY_OIDC: "canary",
+        ...Object.fromEntries(factorySecretNames.map((name) => [name, "canary"])),
         PATH: "keep",
       };
       expect(yield* mergeProviderInstanceEnvironment(undefined, host)).toEqual({ PATH: "keep" });
       expect(
         yield* mergeProviderInstanceEnvironment(
           [
-            { name: "factory_worker_signing_secret", value: "canary", sensitive: true },
+            ...factorySecretNames.map((name) => ({
+              name: name.toLowerCase(),
+              value: "canary",
+              sensitive: true,
+            })),
             { name: "PROVIDER_TOKEN", value: "provider", sensitive: true },
           ],
           host,

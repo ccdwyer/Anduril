@@ -25,6 +25,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { factorySecretNames } from "@t3tools/shared/testing/factorySecretNames";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -2251,7 +2252,7 @@ it.layer(
           ANDURIL_ENV_ADOPTED: "1",
           ANDURIL_HOME: "/home/user/.anduril",
           ANDURIL_DEV_AUTH_TOKEN: "canary",
-          FACTORY_LIVE_SFU_TOKEN: "canary",
+          ...Object.fromEntries(factorySecretNames.map((name) => [name, "canary"])),
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -2267,7 +2268,7 @@ it.layer(
           env: {
             TMUX_PANE: "%9",
             T3CODE_THREAD_ID: "client-thread",
-            factory_worker_signing_secret: "canary",
+            ...Object.fromEntries(factorySecretNames.map((name) => [name, "canary"])),
           },
         }),
       );
@@ -2277,8 +2278,9 @@ it.layer(
 
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
-      expect(spawnInput.env.FACTORY_LIVE_SFU_TOKEN).toBeUndefined();
-      expect(ptyAdapter.spawnInputs[1]?.env.factory_worker_signing_secret).toBeUndefined();
+      expect(ptyAdapter.spawnInputs).toHaveLength(2);
+      for (const { env } of ptyAdapter.spawnInputs)
+        expect(Object.keys(env).filter((name) => env[name] === "canary")).toEqual([]);
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
       // `anduril` started in the terminal adopts its env again and maps the thread back.
       expect(spawnInput.env.ANDURIL_ENV_ADOPTED).toBeUndefined();

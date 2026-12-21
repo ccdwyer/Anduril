@@ -9,6 +9,9 @@ export function serverValue(name: string): string | undefined {
   return privateValues.get(name) ?? process.env[name];
 }
 
+/** For masking text. The names are gone from the environment, so a mask cannot find them there. */
+export const factoryPrivateValues = () => Object.fromEntries(privateValues);
+
 // The server CLI strips secrets before resolving the home, then builds its
 // provider with the saved choices. Other commands must still pass them on.
 export function isolateFactoryEnvironment(

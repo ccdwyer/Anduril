@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { factoryPrivateValues } from "../../ServerEnvironment.ts";
 import { ensureCandidateDirectory } from "../../verification/CandidateIsolation.ts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -180,6 +181,7 @@ export const scrubBuildText = (text: string, options: ScrubOptions): string => {
     ...Object.entries(options.env).flatMap(([name, value]) =>
       value && value.length >= 8 && SECRET_NAME.test(name) ? [value] : [],
     ),
+    ...Object.values(factoryPrivateValues()).filter((value) => value.length >= 8),
     ...(options.secrets ?? []).filter((value) => value.length >= 4),
   ].sort((a, b) => b.length - a.length);
   for (const secret of secrets) scrubbed = scrubbed.split(secret).join("[redacted]");
