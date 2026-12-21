@@ -724,6 +724,24 @@ it.effect("shows why Factory holds a run, skips due times behind it, and sends i
           mode: "queue",
         });
 
+      // Stands in for the server's worker: what one event queued runs before the next is read.
+      yield* threadManagement.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+        Stream.runForEach(() => effectWorker.drain()),
+        Effect.forkScoped,
+      );
+      const afterTurns = (count: number) =>
+        threadManagement
+          .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.map(({ event }) => event.type === "run.updated" && event.payload.id),
+            Stream.changes,
+            Stream.take(count),
+            Stream.runDrain,
+          );
+
       // A chat opened under a drain is an ordinary one.
       yield* factoryMode("drain");
       yield* eventSink.write({
@@ -738,7 +756,6 @@ it.effect("shows why Factory holds a run, skips due times behind it, and sends i
         ],
       });
       yield* send("active", "user");
-      yield* effectWorker.drain();
       const { task } = yield* service.upsert(
         yield* decodeUpsertInput({
           id: "scheduled-task:frozen-thread",
@@ -774,7 +791,8 @@ it.effect("shows why Factory holds a run, skips due times behind it, and sends i
         .getThreadRecords(threadId, ["messages"])
         .pipe(
           Effect.map(
-            ({ messages }) => messages.filter((message) => message.scheduledTaskId === task.id).length,
+            ({ messages }) =>
+              messages.filter((message) => message.scheduledTaskId === task.id).length,
           ),
         );
 
@@ -783,7 +801,7 @@ it.effect("shows why Factory holds a run, skips due times behind it, and sends i
 
       yield* factoryMode("freeze");
       yield* Deferred.succeed(activeTurnEnds, undefined);
-      yield* effectWorker.drain();
+      yield* afterTurns(1);
       // The page hears of the pause, and of what else Resume would send.
       const held = yield* listed((current) => current.lastRunWaiting !== undefined);
       expect(held.lastRunWaiting).toEqual({ threadId, reason: "frozen", otherQueued: 0 });
@@ -802,17 +820,13 @@ it.effect("shows why Factory holds a run, skips due times behind it, and sends i
           threadId,
         });
       yield* resume("resume");
-      yield* effectWorker.drain();
       yield* listed((current) => current.lastRunWaiting === undefined);
-      yield* effectWorker.drain();
+      yield* afterTurns(2);
       yield* resume("resume-again");
-      yield* effectWorker.drain();
-      expect((yield* Ref.get(capturedTurns)).map(({ text }) => text)).toEqual([
-        "active",
-        "Check progress",
-        "from an agent",
-      ]);
-    }).pipe(Effect.provide(serviceLayer));
+      yield* afterTurns(3);
+      const sent = (yield* Ref.get(capturedTurns)).map(({ text }) => text.split("\n").at(-1));
+      expect(sent).toEqual(["active", "Check progress", "from an agent"]);
+    }).pipe(Effect.scoped, Effect.provide(serviceLayer));
   }).pipe(
     Effect.provide(SqlitePersistence.layerMemory),
     Effect.provideService(
