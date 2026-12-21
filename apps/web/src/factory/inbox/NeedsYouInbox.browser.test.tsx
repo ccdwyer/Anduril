@@ -12,12 +12,16 @@ import {
   ProjectId,
   Sha256Hex,
   SteeringAuthorId,
+  ThreadId,
   TrimmedNonEmptyString,
   WorkItemId,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { AnyRouter } from "@tanstack/react-router";
 import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
 import { RegistryContext } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Effect from "effect/Effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
@@ -33,12 +37,17 @@ import { factoryInboxTitleAtom } from "./inboxTitle";
 import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { NeedsYouInbox } from "./NeedsYouInbox";
+import { startWaitNotifications } from "./waitNotifications";
+import { toastManager } from "../../components/ui/toast";
+import { environmentThreadShells } from "../../state/threads";
+import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -842,4 +851,170 @@ it("names a blocked build in the board's words, and is empty only when every req
   await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();
   await expect.element(inboxes.nth(2).getByText(pastPage)).toBeVisible();
   expect(inboxes.nth(2).element().textContent).not.toContain(empty);
+});
+
+it("notifies once when a build waits for my approval or a check couldn't run, in and outside the app", async () => {
+  // Chats with this tag are hidden, so "secret" and a chat this window doesn't know stay quiet.
+  using _environment = installFakeEnvironment(
+    ["later", "asleep", "paused", "open", "inside", "secret"].map((id) => ({
+      id: ThreadId.make(`req-${id}`),
+      title: id,
+      runs: [],
+      items: [],
+      ...(id === "secret" && { tags: ["private"] }),
+    })),
+    { settings: { hideTaggedThreads: true, hiddenThreadTags: ["private"] } },
+  );
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const alpha = ProjectId.make("alpha");
+  // An operator who also reviews: another person's approval is not theirs to be called for.
+  using _whoami = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+    Effect.succeed({ principal: { ...principal("olga"), globalOperator: true } }),
+  );
+  const approval = (id: string, needsYou: Partial<FactoryNeedsYou> = {}, project = alpha) => {
+    const { item, operation } = waiting(id, project, t0, "olga");
+    return {
+      item,
+      operation: {
+        ...operation,
+        pendingApprovals: NonNegativeInt.make(1),
+        approvalOpenedAtMs: NonNegativeInt.make(t0),
+        needsYou: { ...operation.needsYou, kind: "approval" as const, owner: null, ...needsYou },
+      },
+    };
+  };
+  const mine = { deciders: ["olga", "zed"] };
+  const later = approval("later", mine, PROJECT_ID);
+  const paused = waiting("paused", alpha, t0, "olga");
+  const check = {
+    ...paused,
+    operation: {
+      ...paused.operation,
+      checkPause: {
+        runId: "run",
+        nodeId: "check",
+        check: "lint",
+        waiting: true,
+        presses: 0,
+        pressesLeft: 9,
+        endsAtMs: t0,
+        hostName: "Studio",
+        reason: null,
+        approvalWaiting: false,
+        canRerun: true,
+      },
+      needsYou: {
+        ...paused.operation.needsYou,
+        kind: "status" as const,
+        reason: "paused" as const,
+      },
+    },
+  };
+  let rows: { item: unknown; operation: unknown }[] = [approval("early", mine)];
+  const reads = vi.fn();
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, () => {
+    reads();
+    return Effect.succeed({
+      workItems: rows.map((row) => row.item),
+      operations: rows.map((row) => row.operation),
+    });
+  });
+  let ticks!: Queue.Enqueue<FactoryInboxChange>;
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<FactoryInboxChange>((queue) =>
+      Effect.sync(() => {
+        ticks = queue;
+      }),
+    ),
+  );
+  const serverSends = async (next: typeof rows) => {
+    rows = next;
+    const before = reads.mock.calls.length;
+    Queue.offerUnsafe(ticks, { serverNow: NonNegativeInt.make(before) });
+    await expect.poll(() => reads.mock.calls.length).toBeGreaterThan(before);
+  };
+
+  const sent: { title: string; body: string | undefined; close: () => void; click: () => void }[] =
+    [];
+  class TestNotification extends EventTarget {
+    static permission = "granted";
+    close = vi.fn();
+    constructor(title: string, options: NotificationOptions) {
+      super();
+      const click = () => this.dispatchEvent(new Event("click"));
+      sent.push({ title, body: options.body, close: this.close, click });
+    }
+  }
+  using _notification = stubGlobal("Notification", TestNotification);
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  using _focusWindow = vi.spyOn(window, "focus").mockImplementation(() => undefined);
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  using closeToast = vi.spyOn(toastManager, "close").mockImplementation(() => undefined);
+  stack.defer(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const navigate = vi.fn();
+  const location = { search: {} as Record<string, unknown> };
+  const chat = environmentThreadShells.threadShellAtom(
+    scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("req-later")),
+  );
+  stack.defer(registry.mount(chat));
+  await expect.poll(() => registry.get(chat)).not.toBeNull();
+  stack.defer(
+    startWaitNotifications(registry, {
+      state: { matches: [], location },
+      navigate,
+    } as unknown as AnyRouter),
+  );
+  expect(reads).not.toHaveBeenCalled();
+  await persistClientSettingsPatch({ notificationMode: "notifications" }, async () => {});
+  await expect.poll(() => reads.mock.calls.length).toBe(1);
+
+  const asleep = approval("asleep", { ...mine, heldUntilMs: NonNegativeInt.make(t0) });
+  const others = approval("others", { deciders: ["zed"] });
+  const quiet = [approval("secret", mine, PROJECT_ID), approval("unknown", mine)];
+  await serverSends([approval("early", mine), ...quiet, later, others, asleep]);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ title: "Ready to approve", body: "Summary later" });
+  sent[0]!.click();
+  expect(navigate).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: "req-later" },
+    hash: "factory-review-build",
+  });
+
+  // Quiet hours end, and the same approval leaves the list and returns to it.
+  await serverSends([approval("asleep", mine)]);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]?.body).toBe("Summary asleep");
+  await serverSends([later]);
+  await expect.poll(() => sent[1]?.close).toHaveBeenCalled();
+  await serverSends([later, check]);
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2]).toMatchObject({ title: "A check couldn’t run", body: "Summary paused" });
+  sent[2]!.click();
+  expect(navigate).toHaveBeenLastCalledWith({
+    to: "/workflows",
+    search: {
+      env: ENVIRONMENT_ID,
+      factoryProject: "alpha",
+      section: "board",
+      request: "req-paused",
+    },
+  });
+  expect(toast).not.toHaveBeenCalled();
+
+  // In the open app it is a message there, except on that ticket's own page.
+  await persistClientSettingsPatch({ inAppNotificationsEnabled: true }, async () => {});
+  focus.mockReturnValue(true);
+  location.search = { request: "req-open" };
+  await serverSends([approval("open", mine), approval("inside", mine)]);
+  await expect.poll(() => toast.mock.calls.length).toBe(1);
+  expect(toast.mock.calls[0]?.[0]).toMatchObject({
+    title: "Ready to approve",
+    description: "Summary inside",
+  });
+  await serverSends([]);
+  await expect.poll(() => closeToast.mock.calls).toEqual([["toast"]]);
+  expect(sent).toHaveLength(3);
 });

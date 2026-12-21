@@ -3932,6 +3932,8 @@
     ["plugin"],
     " für dieses Projekt einzurichten und zu aktivieren."
   ],
+  "a894444ba1913ef0": "Bereit zur Genehmigung",
+  "85409ca587990be9": "Board öffnen",
   "3fa8404846aa8ae9": "Ein Projektinhaber sieht den Grund auf dem Projektboard und kann den Build erneut starten.",
   "d7830182a8830235": "Wenn es weiterhin fehlschlägt, sieht ein Projektinhaber den Grund im Projekt-Board.",
   "8947e6e113497177": "Behebe die Ursache, der nächste Versuch übernimmt die Änderung.",

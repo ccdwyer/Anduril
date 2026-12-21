@@ -10,19 +10,20 @@ import { useEnvironmentQuery } from "../../state/query";
 import { factoryInboxEnvironment } from "./inboxRpc";
 import { factoryInboxTitleAtom } from "./inboxTitle";
 
+/** One read for the badge, the list and the notifications. */
+export const inboxQuery = (
+  environmentId: EnvironmentId,
+  inboxActorId: ProjectPrincipal["actorId"],
+) =>
+  factoryInboxEnvironment.list({
+    environmentId,
+    input: { inboxActorId, includeOperations: true, limit: PositiveInt.make(PAGE + 1) },
+  });
+
 export function useInboxRows(environmentId: EnvironmentId, principal: ProjectPrincipal) {
   const connected = useConnectedEnvironmentIds().includes(environmentId);
   const query = useEnvironmentQuery(
-    connected
-      ? factoryInboxEnvironment.list({
-          environmentId,
-          input: {
-            inboxActorId: principal.actorId,
-            includeOperations: true,
-            limit: PositiveInt.make(PAGE + 1),
-          },
-        })
-      : null,
+    connected ? inboxQuery(environmentId, principal.actorId) : null,
   );
   const rows = query.data && !query.error ? inboxRows(query.data) : [];
   const count = rows.filter((row) =>

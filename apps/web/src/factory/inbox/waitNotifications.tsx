@@ -1,0 +1,226 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { AnyRouter } from "@tanstack/react-router";
+import type { EnvironmentId, ProjectPrincipal, ThreadId } from "@t3tools/contracts";
+import { inboxRows, type Row } from "@t3tools/shared/factoryInbox";
+import { personalWait } from "@t3tools/shared/factoryInboxCount";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { getMessages, msg } from "gt-react";
+import { CircleAlertIcon, ShieldQuestionIcon } from "lucide-react";
+
+import { toastManager } from "../../components/ui/toast";
+import { getClientSettings, subscribeClientSettings } from "../../hooks/useSettings";
+import { environmentSummaries } from "../../state/presentation";
+import { environmentThreadShells } from "../../state/threads";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+  threadNotificationTag,
+} from "../../threadNotifications";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { factoryLocation, isFactoryRoot, REVIEW_BUILD_HASH } from "../workspace/factoryLocation";
+import { inboxQuery } from "./InboxBadge";
+
+const requestOf = ({ item, operation }: Row) => operation?.requestId ?? item.requestId ?? undefined;
+
+/** The approval or the check this row waits for. Its key lasts as long as that one wait. */
+function waitOf(environmentId: EnvironmentId, { item, operation, needsYou }: Row) {
+  if (needsYou.kind === "approval")
+    return {
+      kind: "approval" as const,
+      key: `${environmentId}:${item.workItemId}:approval:${operation?.approvalOpenedAtMs ?? needsYou.sinceMs}`,
+    };
+  const pause = operation?.checkPause;
+  return pause?.waiting
+    ? { kind: "check" as const, key: `${environmentId}:${pause.runId}:${pause.nodeId}` }
+    : null;
+}
+
+/** Tells the person once when a build waits for their approval, or when a check couldn't run. */
+export function startWaitNotifications(
+  registry: AtomRegistry.AtomRegistry,
+  router: AnyRouter,
+): () => void {
+  const watched = new Map<EnvironmentId, () => void>();
+  /** Every wait each person has seen here, so one that comes back into the list stays quiet. */
+  const seenBy = new Map<string, Set<string>>();
+  /** Closes what is on screen for a wait. */
+  const shown = new Map<string, () => void>();
+
+  const close = (ended: (key: string) => boolean) => {
+    for (const [key, closeShown] of shown) {
+      if (!ended(key)) continue;
+      closeShown();
+      shown.delete(key);
+    }
+  };
+
+  const present = async (
+    environmentId: EnvironmentId,
+    row: Row,
+    { kind, key }: NonNullable<ReturnType<typeof waitOf>>,
+  ) => {
+    const { item } = row;
+    const m = await getMessages();
+    // The wait can end while the messages load.
+    if (!shown.has(key)) return;
+    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    if (hasNotificationSound(mode))
+      void playNotificationSound("input", () =>
+        hasNotificationSound(getClientSettings().notificationMode),
+      );
+    const title = kind === "approval" ? m(msg("Ready to approve")) : m(msg("A check couldn’t run"));
+    const requestId = requestOf(row);
+    const open = () => {
+      const chat = requestId && scopeThreadRef(environmentId, requestId);
+      const thread = chat ? registry.get(environmentThreadShells.threadShellAtom(chat)) : null;
+      // An approval is given in the request's chat. The board has the button to run a check again.
+      void router.navigate(
+        kind === "approval" &&
+          chat &&
+          isFactoryRoot(thread, environmentId, item.projectId, requestId)
+          ? {
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(chat),
+              hash: REVIEW_BUILD_HASH,
+            }
+          : factoryLocation(environmentId, item.projectId, "board", requestId),
+      );
+    };
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      const { threadId } = (router.state.matches.at(-1)?.params ?? {}) as { threadId?: string };
+      const reading =
+        requestId !== undefined &&
+        (threadId === requestId || router.state.location.search.request === requestId);
+      if (!inAppNotificationsEnabled || reading) return;
+      const Icon = kind === "approval" ? ShieldQuestionIcon : CircleAlertIcon;
+      const toastId = toastManager.add({
+        type: "warning",
+        title,
+        description: item.redactedSummary,
+        data: {
+          hideCopyButton: true,
+          leadingIcon: <Icon aria-hidden className="size-4 text-warning-foreground" />,
+        },
+        actionProps: {
+          children: kind === "approval" ? m(msg("Review build")) : m(msg("Open board")),
+          onClick: () => {
+            toastManager.close(toastId);
+            open();
+          },
+        },
+      });
+      shown.set(key, () => toastManager.close(toastId));
+      return;
+    }
+    if (
+      !hasDesktopNotifications(mode) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    try {
+      const notification = new Notification(title, {
+        body: item.redactedSummary,
+        tag: threadNotificationTag(environmentId, key as ThreadId),
+        silent: true,
+      });
+      shown.set(key, () => notification.close());
+      notification.addEventListener("click", () => {
+        notification.close();
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        open();
+      });
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+    }
+  };
+
+  const observe = (
+    environmentId: EnvironmentId,
+    rows: readonly Row[],
+    me: ProjectPrincipal,
+    isHidden: (row: Row) => boolean,
+  ) => {
+    const waits = rows.flatMap((row) => {
+      const wait = waitOf(environmentId, row);
+      // The rule behind "Waiting on you": an operator could act for anyone, but isn't asked to.
+      const mine = personalWait(row.needsYou, { ...me, globalOperator: false }, row.item.projectId);
+      return wait && mine ? [{ row, wait, hidden: isHidden(row) }] : [];
+    });
+    const open = new Set(waits.flatMap(({ wait, hidden }) => (hidden ? [] : [wait.key])));
+    close((key) => key.startsWith(`${environmentId}:`) && !open.has(key));
+    const person = `${environmentId}:${me.actorId}`;
+    // What already waited when the app opened is in the list and its count.
+    const first = !seenBy.has(person);
+    const seen = seenBy.get(person) ?? new Set();
+    seenBy.set(person, seen);
+    for (const { row, wait, hidden } of waits) {
+      // Quiet hours only delay it, so it still counts as new when they end.
+      if (seen.has(wait.key) || row.needsYou.heldUntilMs !== undefined) continue;
+      seen.add(wait.key);
+      if (first || hidden) continue;
+      shown.set(wait.key, () => {});
+      void present(environmentId, row, wait);
+    }
+  };
+
+  const watch = (environmentId: EnvironmentId) => {
+    const waits = Atom.make((get) => {
+      const identity = get(factoryRolesEnvironment.whoami({ environmentId, input: {} }));
+      if (!AsyncResult.isSuccess(identity)) return null;
+      const { principal } = identity.value;
+      const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
+      // While chats are hidden by tag, a request whose chat isn't known here can't be judged.
+      const known = get(environmentThreadShells.anyEnvironmentHidingAtom)
+        ? new Set(get(environmentThreadShells.threadRefsAtom).map(threadKey))
+        : null;
+      const isHidden = (row: Row) => {
+        const threadId = requestOf(row);
+        const key = threadId && threadKey({ environmentId, threadId });
+        return key ? hiddenKeys.has(key) || known?.has(key) === false : known !== null;
+      };
+      return { principal, isHidden, list: get(inboxQuery(environmentId, principal.actorId)) };
+    });
+    return registry.subscribe(
+      waits,
+      (value) => {
+        if (value && AsyncResult.isSuccess(value.list))
+          observe(environmentId, inboxRows(value.list.value), value.principal, value.isHidden);
+      },
+      { immediate: true },
+    );
+  };
+
+  const sync = () => {
+    const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
+    const enabled = notificationMode !== "off" || inAppNotificationsEnabled;
+    const connected = new Set(
+      enabled ? registry.get(environmentSummaries.connectedEnvironmentIdsAtom) : [],
+    );
+    for (const [environmentId, stop] of watched) {
+      if (connected.has(environmentId)) continue;
+      stop();
+      watched.delete(environmentId);
+    }
+    for (const environmentId of connected)
+      if (!watched.has(environmentId)) watched.set(environmentId, watch(environmentId));
+    if (!enabled) {
+      close(() => true);
+      seenBy.clear();
+    }
+  };
+  const stops = [
+    subscribeClientSettings(sync),
+    registry.subscribe(environmentSummaries.connectedEnvironmentIdsAtom, sync),
+  ];
+  sync();
+
+  return () => {
+    for (const stop of [...stops, ...watched.values()]) stop();
+    close(() => true);
+  };
+}

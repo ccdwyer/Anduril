@@ -1,4 +1,5 @@
 import { factoryInboxTitleAtom } from "./factory/inbox/inboxTitle";
+import { startWaitNotifications } from "./factory/inbox/waitNotifications";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -303,6 +304,7 @@ export function startAppServices(): AppRouter {
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
   startThreadNotifications(appAtomRegistry, router);
+  startWaitNotifications(appAtomRegistry, router);
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
