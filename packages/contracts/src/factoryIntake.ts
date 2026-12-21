@@ -294,7 +294,11 @@ const FactoryBuilderQuestion = Schema.Struct({
   threadId: ThreadId,
   askedAtMs: NonNegativeInt,
   answerByMs: Schema.optionalKey(NonNegativeInt),
+  /** When to remind the person once. Absent if no reminder is due for this question, or in a freeze. */
+  remindAtMs: Schema.optionalKey(NonNegativeInt),
 });
+/** With less time than this left, a reminder comes too late to act on. */
+export const QUESTION_REMINDER_MIN_LEFT_MS = 2 * 60_000;
 export type FactoryBuilderQuestion = typeof FactoryBuilderQuestion.Type;
 
 export const FactoryWorkItemOperation = Schema.Struct({

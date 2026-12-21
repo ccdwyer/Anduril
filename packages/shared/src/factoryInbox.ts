@@ -774,7 +774,8 @@ export const answerText = (gt: Translate) =>
   gt({ context: "verb, opens the builder's question to answer it" })`Answer`;
 
 /**
- * Working time stops while the question is open, but the wait for an answer has its own limit.
+ * Working time stops while the builder waits, but the wait for an answer has its own limit. Some
+ * builders work on while their question is open, so the text doesn't say that the build waits.
  * Null for people who may not answer; they get no Answer button either.
  * `ahead` names the asking build where the reader looks at a request that waits for it.
  */
@@ -789,10 +790,10 @@ export function answerDeadlineText(
   if (ahead !== undefined)
     return question.answerByMs === undefined
       ? null
-      : gt`Answer by ${{ time: formatTime(question.answerByMs) }} or “${{ title: ahead }}” stops.`;
+      : gt`Answer by ${{ time: formatTime(question.answerByMs) }}. After that, “${{ title: ahead }}” stops if it still waits for the answer.`;
   if (question.answerByMs === undefined)
-    return gt`The build waits for the answer and stops if it takes too long.`;
-  return gt`Answer by ${{ time: formatTime(question.answerByMs) }} or this build stops.`;
+    return gt`Answer while the builder is still working. After that the question closes.`;
+  return gt`Answer by ${{ time: formatTime(question.answerByMs) }}. After that, this build stops if it still waits for the answer.`;
 }
 
 export const questionLapsedText = (gt: Translate) =>

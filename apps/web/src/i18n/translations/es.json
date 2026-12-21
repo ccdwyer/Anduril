@@ -4455,10 +4455,20 @@
   "88c21478c28ded33": "Cada comprobación ejecuta código de IA en una copia temporal. La preparación puede descargar paquetes. El entorno aislado protege tus archivos y bloquea el acceso a la red durante la comprobación. Sin él, la comprobación se detiene.",
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecciona los comandos de arriba y cópialos manualmente.",
+  "a5b99c718d949f88": [
+    "Responde antes de las ",
+    ["time"],
+    ". Después, «",
+    ["title"],
+    "» se detendrá si sigue esperando la respuesta."
+  ],
+  "c12de0e071dcf317": "Responde mientras el builder siga trabajando. Después, la pregunta se cierra.",
+  "cbd2cb4971af0921": [
+    "Responde antes de las ",
+    ["time"],
+    ". Después, esta compilación se detendrá si sigue esperando la respuesta."
+  ],
   "5c8b555bec069929": "Responder",
-  "4c0cef8cc8a229d9": ["Responde antes de las ", ["time"], " o «", ["title"], "» se detendrá."],
-  "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
-  "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
   "11cccede51709dd6": "Esta compilación se detuvo antes de que se respondiera la pregunta del builder. Ya es tarde para responder aquí: un mensaje enviado ahora no llega a la compilación. Abre el tablero de Factory para iniciarla de nuevo.",
   "eb4338e823bacf4c": "Continuación sin confirmar",
   "1f3abd9ae2170073": [
@@ -14953,7 +14963,10 @@
   "93da8d85caa86e26": "El turno alcanzó su límite de descontrol",
   "de460dca26ea15e3": "Lección del builder marcada",
   "f3ab122854d248f8": "El agente hizo una pregunta",
+  "6030e264a592f543": "Queda poco tiempo para responder",
   "25bcfc6cfc85beab": "Una comprobación no pudo ejecutarse",
+  "084a68fa504c8200": ["La pregunta del builder se cierra a las ", ["time"]],
+  "ffe0532160547771": "Después, la compilación se detiene si sigue esperando la respuesta. Empezarla de nuevo cuesta otro turno.",
   "5fd3e9d8430ef53c": "En cola",
   "c68d50bb8456ebf9": "No se pudo ejecutar",
   "3296f834984e55a2": "Esta compilación modificó sus propias comprobaciones",
@@ -20281,9 +20294,12 @@
     }
   ],
   "d8e7bb0afbffbb41": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras Anduril está abierto.",
-  "8f3543ce0f2efc8f": "Las notificaciones requieren un navegador compatible con HTTPS, o la app de escritorio. Solo sonido sigue disponible.",
-  "ef17f1556922239b": "Las notificaciones no están disponibles en este navegador. Solo sonido sigue disponible.",
-  "9ee6f063bf6f5ed6": "Permite las notificaciones en los ajustes del navegador o del sistema y vuelve a elegir esta opción. Solo sonido sigue disponible.",
+  "988e73647d3fe2c4": "Si no aparecen notificaciones, comprueba que los ajustes de tu ordenador las permitan para Anduril.",
+  "485bb80c2ee32954": "Tu navegador bloquea las notificaciones de Anduril, así que no se muestra ninguna. En los ajustes del navegador para este sitio, cambia Notificaciones a Permitir. En la mayoría de los navegadores se abren con el icono junto a la dirección web.",
+  "eb332e76e44b38d1": "Las notificaciones necesitan una dirección segura que empiece por https://. La de esta página no lo es, así que no se muestra ninguna. Abre Anduril en una dirección segura o en la app de escritorio.",
+  "2ee9a7deab08f785": "Este navegador no puede mostrar notificaciones aquí. Usa otro navegador o la app de escritorio.",
+  "dd3ce5f9451a733f": "Tu navegador aún no ha permitido las notificaciones de Anduril, así que no se muestra ninguna.",
+  "62a827437ac8f8f7": "Permitir notificaciones",
   "492e983fffbd2d95": "Notificaciones de hilos",
   "6fecb28c9edcca49": [
     "La solicitud del manifiesto de licencias falló con el estado ",

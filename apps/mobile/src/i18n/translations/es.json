@@ -11526,9 +11526,19 @@
   "9f5803fbf9c4c9f2": "Prueba a cargar de nuevo la vista del diff.",
   "6303d25312581389": "Reintentar diff",
   "ea9110feed1fe2c3": "Tablero de Factory",
-  "4c0cef8cc8a229d9": ["Responde antes de las ", ["time"], " o «", ["title"], "» se detendrá."],
-  "4adbe7d6f1ade387": "La compilación espera la respuesta y se detiene si tarda demasiado.",
-  "a0ec2d5a4a081763": ["Responde antes de las ", ["time"], " o esta compilación se detendrá."],
+  "a5b99c718d949f88": [
+    "Responde antes de las ",
+    ["time"],
+    ". Después, «",
+    ["title"],
+    "» se detendrá si sigue esperando la respuesta."
+  ],
+  "c12de0e071dcf317": "Responde mientras el builder siga trabajando. Después, la pregunta se cierra.",
+  "cbd2cb4971af0921": [
+    "Responde antes de las ",
+    ["time"],
+    ". Después, esta compilación se detendrá si sigue esperando la respuesta."
+  ],
   "5c8b555bec069929": "Responder",
   "11cccede51709dd6": "Esta compilación se detuvo antes de que se respondiera la pregunta del builder. Ya es tarde para responder aquí: un mensaje enviado ahora no llega a la compilación. Abre el tablero de Factory para iniciarla de nuevo.",
   "053322d31afcd8d2": "Abriendo en el visor de archivos...",

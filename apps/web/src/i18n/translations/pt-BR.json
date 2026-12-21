@@ -4453,10 +4453,20 @@
   "88c21478c28ded33": "Cada verificação executa código escrito por IA em uma cópia temporária. A preparação pode baixar pacotes. O ambiente isolado protege seus arquivos e bloqueia a rede durante a verificação. Sem ele, a verificação é interrompida.",
   "af9f3bea09ed6d21": "Copiar comandos",
   "1399ce853bac3be0": "Selecione os comandos acima e copie-os manualmente.",
+  "a5b99c718d949f88": [
+    "Responda até ",
+    ["time"],
+    ". Depois disso, “",
+    ["title"],
+    "” será interrompido se ainda estiver aguardando a resposta."
+  ],
+  "c12de0e071dcf317": "Responda enquanto o builder ainda estiver trabalhando. Depois disso, a pergunta é encerrada.",
+  "cbd2cb4971af0921": [
+    "Responda até ",
+    ["time"],
+    ". Depois disso, este build será interrompido se ainda estiver aguardando a resposta."
+  ],
   "5c8b555bec069929": "Responder",
-  "4c0cef8cc8a229d9": ["Responda até ", ["time"], " ou “", ["title"], "” será interrompido."],
-  "4adbe7d6f1ade387": "O build aguarda a resposta e será interrompido se demorar demais.",
-  "a0ec2d5a4a081763": ["Responda até ", ["time"], " ou este build será interrompido."],
   "11cccede51709dd6": "Este build parou antes de a pergunta do builder ser respondida. É tarde demais para responder aqui: uma mensagem enviada agora não chega ao build. Abra o quadro do Factory para iniciar o build novamente.",
   "eb4338e823bacf4c": "Continuação não confirmada",
   "1f3abd9ae2170073": [
@@ -14981,7 +14991,10 @@
   "93da8d85caa86e26": "O turno atingiu o limite de descontrole",
   "de460dca26ea15e3": "Lição do builder sinalizada",
   "f3ab122854d248f8": "O agente fez uma pergunta",
+  "6030e264a592f543": "Resta pouco tempo para responder",
   "25bcfc6cfc85beab": "Não foi possível executar uma verificação",
+  "084a68fa504c8200": ["A pergunta do builder será encerrada às ", ["time"]],
+  "ffe0532160547771": "Depois disso, o build será interrompido se ainda estiver aguardando a resposta. Começar de novo custa mais um turno.",
   "5fd3e9d8430ef53c": "Na fila",
   "c68d50bb8456ebf9": "Não foi possível executar",
   "3296f834984e55a2": "Esta compilação alterou as próprias verificações",
@@ -20304,9 +20317,12 @@
     }
   ],
   "d8e7bb0afbffbb41": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o Anduril está aberto.",
-  "8f3543ce0f2efc8f": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
-  "ef17f1556922239b": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
-  "9ee6f063bf6f5ed6": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",
+  "988e73647d3fe2c4": "Se nenhuma notificação aparecer, verifique se as configurações do computador as permitem para o Anduril.",
+  "485bb80c2ee32954": "Seu navegador bloqueia as notificações do Anduril, por isso nenhuma é exibida. Nas configurações do navegador para este site, defina Notificações como Permitir. Na maioria dos navegadores, o ícone ao lado do endereço da página abre essas configurações.",
+  "eb332e76e44b38d1": "As notificações precisam de um endereço seguro que comece com https://. O endereço desta página não é assim, por isso nenhuma é exibida. Abra o Anduril em um endereço seguro ou no app desktop.",
+  "2ee9a7deab08f785": "Este navegador não consegue mostrar notificações aqui. Use outro navegador ou o app desktop.",
+  "dd3ce5f9451a733f": "Seu navegador ainda não permitiu as notificações do Anduril, por isso nenhuma é exibida.",
+  "62a827437ac8f8f7": "Permitir notificações",
   "492e983fffbd2d95": "Notificações de threads",
   "6fecb28c9edcca49": [
     "A requisição do manifesto de licenças falhou com o status ",
