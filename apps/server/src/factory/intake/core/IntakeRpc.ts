@@ -66,6 +66,8 @@ import type { C2RpcSession } from "../IntakeGateways.ts";
 import { IntakeOutboxWorker, MAX_PARALLEL_BUILDS } from "./IntakeOutboxWorker.ts";
 import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
 import { ManualPmPushService } from "../manual/ManualPmPushPlugin.ts";
+import { nameRequestChat } from "./RequestName.ts";
+import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { IntakePollerScheduler, type IntakePollerError } from "./IntakePollerScheduler.ts";
 
 /**
@@ -139,6 +141,7 @@ const make = Effect.gen(function* () {
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const bridge = yield* Effect.serviceOption(WorkflowExecutionBridge);
   const constructedQueue = yield* Effect.serviceOption(QueueClient);
+  const threads = yield* Effect.serviceOption(ThreadManagementService);
   const coordinator = yield* Effect.serviceOption(FactoryCoordinator);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
@@ -757,7 +760,10 @@ const make = Effect.gen(function* () {
         excludedChat: true,
         message: "This chat is outside Factory. Approve your brief in a new request.",
       });
-    return yield* manualPush.submit(input, { pmActorId: principal.actorId });
+    const queued = yield* manualPush.submit(input, { pmActorId: principal.actorId });
+    if (!queued.deduplicated && Option.isSome(threads))
+      yield* nameRequestChat(sql.value, threads.value, input.projectId, input.requestId);
+    return queued;
   });
 
   const listCursors: IntakeRpc["Service"]["listCursors"] = Effect.fn("IntakeRpc.listCursors")(

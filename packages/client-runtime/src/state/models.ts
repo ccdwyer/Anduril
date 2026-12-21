@@ -196,6 +196,8 @@ export interface EnvironmentThreadShell {
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
+  /** Its Factory request waits for this person. Only list rows show it. */
+  readonly needsYou?: boolean | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;

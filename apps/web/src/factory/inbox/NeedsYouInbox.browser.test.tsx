@@ -45,6 +45,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { NeedsYouInbox } from "./NeedsYouInbox";
+import { chatListShownAtom } from "./waitingChats";
 import { startWaitNotifications } from "./waitNotifications";
 import { toastManager } from "../../components/ui/toast";
 import { environmentSummaries } from "../../state/presentation";
@@ -992,6 +993,12 @@ it("notifies once when a build waits for my approval or a check couldn't run, in
   expect(sent[1]?.body).toBe("Summary asleep");
   await serverSends([later]);
   await expect.poll(() => sent[1]?.close).toHaveBeenCalled();
+  // The chat list marks that chat, from the read the notifications already make.
+  const readsBefore = reads.mock.calls.length;
+  expect(registry.get(chat)?.needsYou).toBe(false);
+  stack.defer(registry.mount(chatListShownAtom));
+  await expect.poll(() => registry.get(chat)?.needsYou).toBe(true);
+  expect(reads).toHaveBeenCalledTimes(readsBefore);
   await serverSends([later, check]);
   await expect.poll(() => sent.length).toBe(3);
   expect(sent[2]).toMatchObject({ title: "A check couldn’t run", body: "Summary paused" });
@@ -1019,6 +1026,7 @@ it("notifies once when a build waits for my approval or a check couldn't run, in
   });
   await serverSends([]);
   await expect.poll(() => closeToast.mock.calls).toEqual([["toast"]]);
+  expect(registry.get(chat)?.needsYou).toBe(false);
   expect(sent).toHaveLength(3);
 });
 

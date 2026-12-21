@@ -178,6 +178,8 @@ With a build script and a `package-lock.json`, the suggested command installs lo
 
 Open **Team workspace** on a request or current run. People with the workspace open and visible appear in project activity. Handoffs and mentions appear in **Team → My requests**. The assignment is for human coordination and leaves execution authority and billing unchanged. Shared notes and assignments use revision checks. A conflicting save leaves the draft available for review. Save drafts before closing the workspace. Private notes are scoped to a member on the server and are readable by anyone with direct database access.
 
+When a request is queued from a chat, the chat takes the first line of the request as its name, and the builder's chat is called **Build:** and that line. Everyone who can see the project's chats sees the name in their chat list, and so does a guest you share the chat with. Passwords and keys that Factory recognizes are replaced in the name, as they are in the builder's chat. Rename the chat first to choose your own name. A chat keeps the name of its first request. In the list on the web, desktop and phone, **Needs you** marks the chat only for a person who can act on the request, and goes away once it's answered.
+
 For live viewing, follow the [sharing guide](lv/live-viewing-runbook.md). Removing a viewer from a share ends that session. Revoke run access to prevent future viewing.
 
 Builders read the repository's `AGENTS.md` and `CLAUDE.md` files, nested ones included, as they were in the commit the work started from. Changes a builder makes to them apply only to later requests. Builders also see the project's recorded decisions that the requester is allowed to read, unless decision memory is turned off for the project.

@@ -662,6 +662,7 @@ const layerFactoryC2 = C2Runtime.layer.pipe(
       layerFactoryOutboundDispatcher,
       layerFactoryWorkflowBridge,
       layerFactoryExecutionLedger,
+      layerThreadManagementProvided,
     ),
   ),
 );

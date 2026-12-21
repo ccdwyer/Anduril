@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
@@ -32,7 +33,11 @@ import {
   usePrimaryEnvironment,
 } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
-import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
+import {
+  expectsPrimaryEnvironment,
+  liveShellEnvironmentIdsAtom,
+  useEnvironmentShellHasSnapshot,
+} from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 /** A slow server opens the chat instead of leaving the page empty. */
@@ -108,8 +113,11 @@ function IndexDraftLanding() {
   const boardTimedOut = useDeadlinePassed(boardDeadline);
   const opensBoard =
     mayOpenBoard && !boardTimedOut && seesFactoryBoard(identity.data?.principal, mostRecentProject);
+  // A saved copy can miss a chat that the server has.
+  const liveIds = useAtomValue(liveShellEnvironmentIdsAtom);
   const waitingForBoard =
-    mayOpenBoard && !boardTimedOut && identity.data === null && identity.error === null;
+    (opensBoard && !liveIds.has(mostRecentProject.environmentId)) ||
+    (mayOpenBoard && !boardTimedOut && identity.data === null && identity.error === null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the most recent project, on its Board or in a draft thread, while still on the index
   useEffect(() => {

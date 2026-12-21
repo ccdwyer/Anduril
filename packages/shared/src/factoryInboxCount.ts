@@ -27,6 +27,22 @@ export function personalWait(
   }
 }
 
+/**
+ * Requests that wait for this person. An operator could act for anyone, but isn't asked to, and a
+ * wait this app can't read is no reason to call somebody.
+ */
+export const requestsWaitingFor = (rows: readonly Row[], principal: ProjectPrincipal) =>
+  needsUpdate(principal)
+    ? []
+    : rows.flatMap(({ item, operation, needsYou }) => {
+        const requestId = operation?.requestId ?? item.requestId;
+        return requestId &&
+          !needsUpdate(needsYou) &&
+          personalWait(needsYou, { ...principal, globalOperator: false }, item.projectId)
+          ? [requestId]
+          : [];
+      });
+
 export type InboxTotal = { count: number; partial: boolean };
 
 export function inboxCount(total: InboxTotal | null, gt: GT) {

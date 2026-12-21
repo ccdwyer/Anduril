@@ -6,12 +6,14 @@ import {
   type SupervisorConnectionState,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   EnvironmentId,
   FACTORY_INBOX_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   SteeringAuthorId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -32,7 +34,26 @@ it.effect(
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const registry = AtomRegistry.make();
       try {
-        const reads = vi.fn(() => Effect.succeed({ workItems: [], operations: [] }));
+        const item = {
+          projectId: "shop",
+          requestId: "chat",
+          workItemId: "ticket",
+          source: "manual",
+        };
+        const needsYou = {
+          kind: "approval",
+          sinceMs: 10,
+          owner: null,
+          deciders: ["reader"],
+          also: [],
+          sla: { state: "unknown", ageMs: null, dueAtMs: null, changesAtMs: null },
+        };
+        let fails = false;
+        const reads = vi.fn(() =>
+          fails
+            ? Effect.fail("unreachable" as const)
+            : Effect.succeed({ workItems: [item], operations: [{ ...item, needsYou }] }),
+        );
         const ticks = yield* Queue.unbounded<{ serverNow: number }>();
         const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
           target: new PrimaryConnectionTarget({
@@ -90,9 +111,15 @@ it.effect(
             ],
           ]),
         );
-        const { perServer, homeInboxCountAtom } = createInboxLists(runtime, access);
+        const { perServer, homeInboxCountAtom, waitingChatsAtom } = createInboxLists(
+          runtime,
+          access,
+        );
         yield* Effect.promise(async () => {
           const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+          // The chat list stays mounted behind other screens; it must not read on its own.
+          const list = registry.mount(waitingChatsAtom);
+          const waiting = () => [...registry.get(waitingChatsAtom)];
           const blur = registry.mount(homeInboxCountAtom(false, true));
           const background = registry.mount(homeInboxCountAtom(true, false));
           await advance(60_000);
@@ -100,6 +127,9 @@ it.effect(
           const leave = registry.mount(homeInboxCountAtom(true, true));
           await advance(10_000);
           expect(reads).toHaveBeenCalledTimes(1);
+          expect(waiting()).toEqual([
+            threadKey({ environmentId: id, threadId: ThreadId.make("chat") }),
+          ]);
           Queue.offerUnsafe(ticks, { serverNow: 1 });
           await advance(0);
           expect(reads).toHaveBeenCalledTimes(2);
@@ -108,6 +138,7 @@ it.effect(
           leave();
           await advance(60_000);
           expect(reads).toHaveBeenCalledTimes(3);
+          expect(waiting()).toEqual([]);
           const close = registry.mount(perServer(id));
           await advance(10_000);
           expect(reads).toHaveBeenCalledTimes(4);
@@ -121,12 +152,20 @@ it.effect(
           const back = registry.mount(homeInboxCountAtom(true, true));
           await advance(0);
           expect(reads).toHaveBeenCalledTimes(7);
+          expect(waiting()).toHaveLength(1);
+          fails = true;
+          Queue.offerUnsafe(ticks, { serverNow: 3 });
+          await advance(0);
+          expect(reads).toHaveBeenCalledTimes(8);
+          expect(waiting()).toEqual([]);
+          fails = false;
           back();
           await advance(1_000);
           const quickReturn = registry.mount(homeInboxCountAtom(true, true));
           await advance(0);
-          expect(reads).toHaveBeenCalledTimes(8);
+          expect(reads).toHaveBeenCalledTimes(9);
           quickReturn();
+          list();
           background();
           blur();
         });

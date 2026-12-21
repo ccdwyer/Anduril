@@ -1,16 +1,14 @@
-import { requiresFactoryUpdate } from "@t3tools/client-runtime/connection";
-import { createInboxLists, inboxQuery } from "./inboxLists";
+import { access, perServer } from "./inboxAccess";
+import { inboxQuery } from "./inboxLists";
 import { needsUpdate, personalWait } from "@t3tools/shared/factoryInboxCount";
 import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
-  createEnvironmentRpcQueryAtomFamily,
   createRuntimeCommand,
   runEnvironmentRpcCommand as rpc,
 } from "@t3tools/client-runtime/state/runtime";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import {
-  AuthOrchestrationReadScope,
   type EnvironmentId,
   FACTORY_ROLES_WS_METHODS as roles,
   FACTORY_INTAKE_WS_METHODS as intake,
@@ -21,22 +19,15 @@ import {
   type VerificationArtifact,
 } from "@t3tools/contracts";
 import { inboxRows, bySince, type Row } from "@t3tools/shared/factoryInbox";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { Base64, Hex } from "effect/encoding";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import * as Crypto from "expo-crypto";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentProjects } from "../../state/projects";
 import { environmentPresentations } from "../../state/presentation";
-import { environmentSession, sessionHasScope } from "../../state/session";
-import { displayableProof, inboxAccess, serverState, type Review } from "./inboxModel";
+import { displayableProof, inboxAccess, type Review } from "./inboxModel";
 
-export const identity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "factory:identity",
-  tag: roles.whoami,
-  refreshIntervalMs: 30000,
-});
 export const decisionReceipt = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "factory:receipt",
   tag: decisions.getDecision,
@@ -45,37 +36,6 @@ export const decide = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "factory:decide",
   tag: decisions.decide,
 });
-
-const access = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const server = get(environmentPresentations.presentationAtom(environmentId));
-    if (!server?.entry.enabled) return "hidden";
-    const session = get(environmentSession.sessionStateAtom(environmentId));
-    if (AsyncResult.isSuccess(session) && !sessionHasScope(session, AuthOrchestrationReadScope))
-      return "hidden";
-    if (server.connection.phase !== "connected")
-      return serverState(false, null, requiresFactoryUpdate(server.connection));
-    const who = get(identity({ environmentId, input: {} }));
-    if (!AsyncResult.isSuccess(who))
-      return serverState(true, AsyncResult.isFailure(who) ? Cause.squash(who.cause) : null);
-    const { principal } = who.value;
-    if (!inboxAccess(principal)) return "hidden";
-    return principal;
-  }),
-);
-
-export const inboxAccessAtom = Atom.make(
-  (get) =>
-    new Map(
-      [...get(environmentPresentations.presentationsAtom).keys()].map(
-        (id) => [id, get(access(id))] as const,
-      ),
-    ),
-);
-
-const { perServer, homeInboxCountAtom } = createInboxLists(connectionAtomRuntime, inboxAccessAtom);
-
-export { homeInboxCountAtom };
 
 export const inboxAtom = Atom.make((get) => {
   const servers = [...get(environmentPresentations.presentationsAtom)].flatMap(

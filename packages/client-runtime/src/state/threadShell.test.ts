@@ -16,13 +16,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { threadKey } from "./entities.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -52,6 +53,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const threadFamilyAtom = (familyEnvironmentId: EnvironmentId, threadId: ThreadId) =>
     familyAtom(JSON.stringify([familyEnvironmentId, threadId]));
   const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const needsYouAtom = Atom.make(new Set<string>());
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -78,6 +80,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     shellStateAtom,
     threadFamilyAtom,
     threadGroupsEnabledAtom,
+    needsYouAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
@@ -86,6 +89,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       threadFamilyAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
       threadGroupsEnabledAtom,
+      needsYouAtom,
     }),
   };
 }
@@ -113,6 +117,30 @@ describe("v2 thread shell lists", () => {
 
     registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
     expect(groups()).toEqual([group, group]);
+  });
+
+  it("marks only the row of a chat whose request waits for this person, until it is answered", () => {
+    const { registry, threads, snapshotAtom, needsYouAtom } = makeHarness();
+    const other = { ...v2ThreadShell, id: ThreadId.make("somebody-elses-turn") };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [v2ThreadShell, other],
+    });
+    registry.mount(threads.navigationThreadShellsAtom);
+    const rows = () => registry.get(threads.navigationThreadShellsAtom);
+    const mine = () => rows().find((row) => row.id === v2ThreadShell.id)!;
+    const before = resolveThreadListRowStatus(mine());
+    expect(before).not.toBe("action");
+
+    registry.set(needsYouAtom, new Set([threadKey({ environmentId, threadId: v2ThreadShell.id })]));
+    expect(rows().filter((row) => resolveThreadListRowStatus(row) === "action")).toEqual([mine()]);
+    // Notifications read this one; the waiting list sends its own.
+    expect(resolveThreadListStatus(mine())).toBe(before);
+    // The agent's own question comes first.
+    expect(resolveThreadListRowStatus({ ...mine(), hasPendingApprovals: true })).toBe("approval");
+
+    registry.set(needsYouAtom, new Set<string>());
+    expect(resolveThreadListRowStatus(mine())).toBe(before);
   });
 
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {

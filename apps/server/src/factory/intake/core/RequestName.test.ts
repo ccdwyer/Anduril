@@ -1,0 +1,138 @@
+import { assert, describe, it } from "@effect/vitest";
+import { FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import { layer as sqliteLayer } from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
+import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
+import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
+import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
+import { nameRequestChat, readRequestName, requestName } from "./RequestName.ts";
+
+const projectId = ProjectId.make("shop");
+const requestId = FactoryRequestId.make("chat");
+
+const seed = Effect.gen(function* () {
+  yield* runFactoryIdeationMigrations();
+  yield* runFactoryEvidenceMigrations();
+  yield* runFactoryFeatureMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO factory_ideation_sessions
+    (session_id,project_id,request_id,stage,intent_revision,created_at_ms,updated_at_ms)
+    VALUES ('s',${projectId},${requestId},'ready_for_build',1,1,1)`;
+  for (const [revision, brief] of [
+    [0, "An older wording"],
+    [1, "Let people pay with a gift card\nDetails follow"],
+  ] as const)
+    yield* sql`INSERT INTO factory_ideation_questions
+      (question_id,session_id,stage,text,audience,why_it_matters,created_at_ms,updated_at_ms)
+      VALUES (${`visible-web-${revision}`},'s','discuss','Which words?','product',${brief},1,1)`;
+  return sql;
+});
+
+describe("requestName", () => {
+  it("keeps the first line and cuts it between words and whole characters", () => {
+    const family = "👨‍👩‍👧";
+    const cases: ReadonlyArray<readonly [string, string | null]> = [
+      ["\n  Add a   blue button\r\nWith details", "Add a blue button"],
+      ["Two\u2028lines", "Two"],
+      [
+        "Show the customer the total price including tax before they confirm the order",
+        "Show the customer the total price including tax before they…",
+      ],
+      [`A${family.repeat(80)}`, `A${family.repeat(59)}…`],
+      ["e\u0301".repeat(61), `${"e\u0301".repeat(60)}…`],
+      ["購".repeat(61), `${"購".repeat(60)}…`],
+      // Arabic keeps its order; an override that would turn the rest of the list around goes.
+      ["\u202Eأضف زر\u200Fًا أزرق", "أضف زرًا أزرق"],
+      ["می\u200Cخواهم", "می\u200Cخواهم"],
+      ["Pay\u200B with\u2060 a\u200Dcard", "Pay with acard"],
+      [`x${"\u0301".repeat(700)}`, null],
+      ["  \n ", null],
+      ["--- ✨ ---\nAdd a button", null],
+      ["\u3164\u2800", null],
+    ];
+    for (const [text, name] of cases) assert.strictEqual(requestName(text), name, text);
+  });
+
+  it("shows what redaction put there, also for a secret split by hidden characters or the cut", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    for (const text of [
+      `Use ${token} for the login`,
+      `Use ghp_\u200B${token.slice(4)} for the login`,
+      "Send the receipt to person@example.com",
+    ]) {
+      const name = requestName(text)!;
+      assert.notInclude(name, "a1B2");
+      assert.notInclude(name, "person@");
+      assert.include(name, "[REDACTED");
+    }
+    const cut = requestName(`Let the shop page call the payment service with the key ${token}`)!;
+    assert.notInclude(cut, "ghp");
+  });
+});
+
+describe("readRequestName", () => {
+  it.effect("uses the feature's own current words for its chat and a ticket's own title", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed;
+      yield* sql`INSERT INTO factory_feature_children
+        (child_key,feature_id,project_id,ticket_id,revision,ordinal,request_id,workflow_name,
+          ticket_digest,depends_on_json,content_json,status,created_at_ms,updated_at_ms)
+        VALUES ('k','f',${projectId},'A',1,0,'ticket','build',${"a".repeat(64)},'[]','{}','planned',1,1)`;
+      for (const request of [requestId, "ticket"])
+        yield* sql`INSERT INTO factory_evidence_criteria
+          (criterion_id,request_id,intent_revision,platform,title,expectation_text,text_sha256,scope_step_ids_json,created_at_ms)
+          VALUES (${`c-${request}`},${request},0,'web','Add the gift card field','Shows it',${"a".repeat(64)},'["build"]',1)`;
+      assert.strictEqual(
+        yield* readRequestName(sql, projectId, requestId),
+        "Let people pay with a gift card",
+      );
+      assert.strictEqual(
+        yield* readRequestName(sql, projectId, "ticket"),
+        "Add the gift card field",
+      );
+      assert.isNull(yield* readRequestName(sql, projectId, "unknown"));
+    }).pipe(Effect.provide(sqliteLayer({ filename: ":memory:" }))),
+  );
+});
+
+describe("nameRequestChat", () => {
+  it.effect("keeps a name somebody chose and never fails the queued request", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed;
+      const sent: unknown[] = [];
+      let titleRenamed: boolean | undefined;
+      let refuse = false;
+      const threads = {
+        getThreadRecords: () => Effect.succeed({ thread: { titleRenamed } }),
+        dispatch: (command: unknown) =>
+          Effect.suspend(() => {
+            if (refuse) return Effect.die("refused");
+            sent.push(command);
+            return Effect.void;
+          }),
+      } as unknown as ThreadManagementService["Service"];
+      const name = nameRequestChat(sql, threads, projectId, requestId);
+
+      titleRenamed = true;
+      yield* name;
+      assert.deepStrictEqual(sent, []);
+      titleRenamed = undefined;
+      refuse = true;
+      yield* name;
+      refuse = false;
+      yield* name;
+      yield* name;
+      const command = {
+        type: "thread.metadata.update",
+        commandId: `factory-request-name:${requestId}`,
+        threadId: requestId,
+        title: "Let people pay with a gift card",
+      };
+      // One ID for the chat: its receipt turns the second into a replay that changes nothing.
+      assert.deepStrictEqual(sent, [command, command]);
+    }).pipe(Effect.provide(sqliteLayer({ filename: ":memory:" }))),
+  );
+});

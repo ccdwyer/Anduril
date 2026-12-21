@@ -20,6 +20,7 @@ import {
   type ProjectPrincipal,
   type ThreadId,
 } from "@t3tools/contracts";
+import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
 import * as Schema from "effect/Schema";
 import { part, plural, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -507,7 +508,9 @@ export function FactoryChatTools(props: Props) {
     ) : running ? (
       <>
         {checking ? gt`Checking` : gt`Building`}
-        {target && target.label !== "Factory builder" && <> · {target.label}</>} ·{" "}
+        {target?.role === "child" && !isBuilderThread(target.threadId) && (
+          <> · {target.label}</>
+        )} ·{" "}
         {action(gt`View progress`, PROGRESS_CARD)}
       </>
     ) : step ? (

@@ -1776,6 +1776,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (
       revisions,
     },
   });
+  const chatNames = new Map<string, string>();
   const submit = Effect.fn("PublicPath.submit")(function* (
     text: string,
     reviseFrom?: string,
@@ -1996,6 +1997,9 @@ const setup = Effect.fn("PublicPath.setup")(function* (
       ),
     );
     assert.isFalse(accepted.deduplicated);
+    // The chat takes the request's words, also for several tickets, and keeps the first ones.
+    if (!chatNames.has(requestId)) chatNames.set(requestId, brief);
+    assert.strictEqual(chatTitles(server.home).get(requestId), chatNames.get(requestId));
     const { client: reconnected } = yield* connect(server, selected ? owner : actorId);
     if (starter) {
       const { session: reopened } = yield* reconnected["factory.ideation.getSession"]({
@@ -2446,6 +2450,10 @@ it.live(
       });
       assert.strictEqual(verified.verification?.status, "verified");
       assert.lengthOf(server.providerReceipts(), 1);
+      assert.sameMembers(
+        [...chatTitles(server.home).values()],
+        ["Add a checkout banner", "Build: Add a checkout banner"],
+      );
       record(verified, yield* pm["factory.execution.getRunTrace"]({ projectId, requestId }));
       const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
       const gate = decisions.find((decision) => decision.state === "open");
@@ -3590,6 +3598,25 @@ it.live.each(["ios", "android"] as const)(
       assert.isEmpty(server.providerReceipts());
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
+
+function chatTitles(home: string) {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"), {
+    readOnly: true,
+    timeout: 5000,
+  });
+  try {
+    return new Map(
+      db
+        .prepare(
+          "SELECT thread_id AS id,json_extract(payload_json,'$.title') AS title FROM orchestration_v2_projection_threads",
+        )
+        .all()
+        .map(({ id, title }) => [String(id), String(title)]),
+    );
+  } finally {
+    db.close();
+  }
+}
 
 // Seed a later owner choice without exposing the fourth choice on the public binding yet.
 function changeProduct(home: string, choice: "web" | "phone" | "both" | "other") {
