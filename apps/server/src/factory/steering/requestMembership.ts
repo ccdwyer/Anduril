@@ -48,12 +48,15 @@ export const lineageQuery = (sql: SqlClient.SqlClient, threadId: string) =>
   SELECT (SELECT role FROM factory_thread_roles WHERE thread_id = ${threadId}) AS role,
     MAX(up.next_id IS NULL AND json_extract(up.payload_json, '$.createdBy') = 'user'
         AND COALESCE(role.request_key = up.thread_id, 1))
-      AND NOT MAX(COALESCE(${stepThread(sql, "up.payload_json")}, 0))
-      -- An agent's fork records only its source, not who made it. No thread has two origins.
-      AND NOT MAX(json_extract(up.payload_json, '$.lineage.relationshipToParent') IS 'fork'
+      AND NOT MAX(COALESCE(${stepThread(sql, "up.payload_json")}, 0)
+        -- A build could have started the workflow; nothing records it.
+        OR json_extract(up.payload_json, '$.lineage.workflowStep') IS 1
+        -- An agent's fork records only its source, not who made it.
+        OR (json_extract(up.payload_json, '$.lineage.relationshipToParent') IS 'fork'
           AND json_extract(up.payload_json, '$.createdBy') IS NOT 'user')
-      AND NOT MAX(json_extract(up.payload_json, '$.lineage.parentThreadId') IS NOT NULL
-          AND s.thread_id IS NOT NULL) AS own
+        -- Two origins contradict each other.
+        OR (json_extract(up.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+          AND s.thread_id IS NOT NULL)) AS own
   FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id
   LEFT JOIN factory_thread_spawners s ON s.thread_id = up.thread_id
 `;
