@@ -38,6 +38,12 @@ function refusalText(refused: string, gt: ReturnType<typeof useGT>) {
   }
 }
 
+/** The waiting check an owner can still start again, if there is one. */
+export function rerunOffer(operation: FactoryWorkItemOperation | null | undefined) {
+  const pause = operation?.checkPause;
+  return pause?.waiting && pause.canRerun && pause.pressesLeft !== 0 ? pause : null;
+}
+
 /** Runs a check that no computer could run again, on the same build and at no cost. Owners only. */
 export function RerunCheck({
   environmentId,
@@ -58,8 +64,8 @@ export function RerunCheck({
   // The offer that was taken stays off until the server sends the next one.
   const [taken, setTaken] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ offer: string; text: string } | null>(null);
-  const pause = operation?.checkPause;
-  if (!pause?.waiting || !pause.canRerun || !allowed || pause.pressesLeft === 0) return null;
+  const pause = rerunOffer(operation);
+  if (!pause || !allowed) return null;
   const { runId, nodeId, presses } = pause;
   const offer = JSON.stringify([runId, nodeId, presses]);
   async function run() {

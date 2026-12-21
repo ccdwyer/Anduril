@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { answerDeadlineText } from "@t3tools/shared/factoryInbox";
+import { answerDeadlineText, waitText } from "@t3tools/shared/factoryInbox";
 import { getGT } from "gt-react-native";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,6 +17,27 @@ it("gives the server's deadline only to people who may answer", async () => {
   expect(answerDeadlineText(question, true, gt, time)).toBe(
     "The build waits for the answer and stops if it takes too long.",
   );
+});
+
+it("says how long a request has waited, and never that an unknown wait is short", async () => {
+  const gt = await getGT();
+  const wait = (state: "on_track" | "due_soon" | "overdue" | "unknown", minutes: number | null) =>
+    waitText(
+      {
+        state,
+        ageMs: minutes === null ? null : minutes * 60_000,
+        dueAtMs: null,
+        changesAtMs: null,
+      },
+      gt,
+    );
+  expect(wait("on_track", 0)).toEqual({ long: false, text: "Just now" });
+  expect(wait("on_track", 5)).toEqual({ long: false, text: "Waiting 5m" });
+  expect(wait("due_soon", 12)).toEqual({ long: true, text: "Waiting 12m" });
+  expect(wait("overdue", 130)).toEqual({ long: true, text: "Waiting 2h" });
+  expect(wait("overdue", 3 * 1440)).toEqual({ long: true, text: "Waiting 3d" });
+  expect(wait("unknown", 90)).toEqual({ long: false, text: "Waiting 1h" });
+  expect(wait("unknown", null)).toEqual({ long: false, text: "Waiting time unknown" });
 });
 
 it("drops an opened question once it is answered, then holds the review that follows", () => {
