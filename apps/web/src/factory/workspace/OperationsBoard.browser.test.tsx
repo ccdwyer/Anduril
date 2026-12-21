@@ -85,6 +85,7 @@ const state = vi.hoisted(() => ({
   },
   refresh: vi.fn(),
   restart: vi.fn(),
+  rerun: vi.fn(),
   setKind: vi.fn(),
   error: null as string | null,
   rosters: new Set<string>(),
@@ -134,8 +135,10 @@ vi.mock(import("../execution/executionRpc"), async (original) => {
   const denied = Atom.make(false);
   return {
     ...actual,
+    rerunFactoryWorkerCheck: state.rerun,
     factoryExecutionEnvironment: {
       ...actual.factoryExecutionEnvironment,
+      rerunWorkerCheck: { permissionAtom: () => allowed },
       verifyHead: { permissionAtom: () => (state.verify ? allowed : denied) },
     },
   } as never;
@@ -745,7 +748,7 @@ describe("Factory operations board", () => {
       const row = screen.getByTestId("board-item-queued");
       await userEvent.click(row);
       const ticket = page.getByTestId("board-ticket");
-      expect(row.element().textContent).toContain("Owner");
+      expect(row.element().textContent).toContain("Waiting on a project owner");
       expect(ticket.element().textContent).toContain("Project budget");
       expect(ticket.element().textContent).toContain("Turn limit reached");
       expect(ticket.element().textContent).toContain("pinned");
@@ -769,13 +772,13 @@ describe("Factory operations board", () => {
       ] as const) {
         state.queued = { ...running, budgetHold: hold, budgetHoldScope: scope };
         await screen.rerender(view());
-        expect.soft(row.element().textContent).toContain("Owner");
+        expect.soft(row.element().textContent).toContain("Waiting on a project owner");
         expect.soft(ticket.element().textContent).toContain("Inspect run → Accept estimated cost");
         expect.soft(ticket.element().textContent).not.toContain("raise the limit");
       }
       state.queued = { ...running, budgetHold: "owner_required", budgetHoldScope: "member" };
       await screen.rerender(view());
-      expect(row.element().textContent).toContain("Owner");
+      expect(row.element().textContent).toContain("Waiting on a project owner");
       expect(ticket.element().textContent).toContain("confirm who requested this work");
       state.queued = { ...running, intake: "dispatched" };
       await screen.rerender(view());
@@ -809,13 +812,13 @@ describe("Factory operations board", () => {
       expect(ticket.element().textContent).toContain("This build will resume automatically");
       expect(ticket.element().querySelector('a[href$="#factory-web-verifier"]')).not.toBeNull();
       expect(ticket.element().textContent).not.toContain("can be verified again");
-      expect(row.element().textContent).toContain("Owner");
+      expect(row.element().textContent).toContain("Waiting on a project owner");
       state.queued = { ...state.queued, webVerifierHold: "server" };
       await screen.rerender(view());
       expect(ticket.element().textContent).toContain(
         "enable the web verifier and restart the server",
       );
-      expect(row.element().textContent).toContain("Server administrator");
+      expect(row.element().textContent).toContain("Waiting on a server administrator");
       state.queued = {
         ...pending,
         verification: "blocked",
@@ -824,7 +827,7 @@ describe("Factory operations board", () => {
       };
       await screen.rerender(view());
       expect(ticket.element().textContent).toContain("Android");
-      expect(row.element().textContent).toContain("Server administrator");
+      expect(row.element().textContent).toContain("Waiting on a server administrator");
       const setup = ticket
         .element()
         .querySelector<HTMLAnchorElement>('a[href$="#factory-android-verifier"]');
@@ -836,7 +839,7 @@ describe("Factory operations board", () => {
       await userEvent.click(row);
       state.queued = { ...pending, repositoryHold: true };
       await screen.rerender(view());
-      expect(row.query()?.textContent).toContain("Owner");
+      expect(row.query()?.textContent).toContain("Waiting on a project owner");
       expect(ticket.query()?.textContent).toContain("restore the original repository");
       for (const [controlHold, reason] of [
         ["drain", "New requests paused"],
@@ -845,7 +848,7 @@ describe("Factory operations board", () => {
         state.queued = { ...pending, controlHold };
         await screen.rerender(view());
         expect(row.query()?.textContent).toContain(reason);
-        expect(row.element().textContent).toContain("Owner");
+        expect(row.element().textContent).toContain("Waiting on a project owner");
         // Only a global operator can lift a drain or freeze (SteeringRpc.setControl).
         expect(ticket.element().textContent).toContain(
           "A global operator resumes Factory for every project on this server",
@@ -957,7 +960,7 @@ describe("Factory operations board", () => {
       const rows = () => screen.container.querySelectorAll('[data-testid="board-item-queued"]');
       expect(rows()).toHaveLength(2);
       expect(rows()[0]?.textContent).toContain("Activity paused");
-      expect(rows()[0]?.textContent).toContain("Owner");
+      expect(rows()[0]?.textContent).toContain("Waiting on a project owner");
       await userEvent.click(boards.first().getByTestId("board-item-queued"));
       await userEvent.click(page.getByRole("button", { name: "Repair and release" }));
       expect(released).toEqual([
@@ -999,8 +1002,8 @@ describe("Factory operations board", () => {
     );
     await userEvent.click(screen.getByTestId("board-item-queued"));
     const ticket = page.getByTestId("board-ticket");
-    await expect.element(ticket.getByText("#12")).toBeVisible();
-    const link = ticket.getByRole("link", { name: "#12" });
+    await expect.element(ticket.getByText("#12").first()).toBeVisible();
+    const link = ticket.getByRole("link", { name: "#12" }).first();
     if (linked) {
       expect(link.element().getAttribute("href")).toBe(prUrl);
       expect(link.element().getAttribute("rel")).toBe("noreferrer");
@@ -1035,6 +1038,8 @@ describe("Factory operations board", () => {
       );
       await userEvent.click(screen.getByTestId("board-item-queued"));
       const ticket = page.getByTestId("board-ticket");
+      await userEvent.click(ticket.getByText("Details", { exact: true }));
+      onTestFinished(() => window.localStorage.removeItem("factory.ticket.details"));
       await expect.element(ticket.getByText("#101")).toBeVisible();
       const link = ticket.getByRole("link", { name: "#101" });
       if (linked) expect(link.element().getAttribute("href")).toBe(revertPrUrl);
@@ -1308,7 +1313,7 @@ describe("Factory operations board", () => {
       expect(ticket.getByRole("button", { name: "Reopen build" }).query()).toBeNull();
       state.queued = { intake: "claimed", settlementRevision: null };
       await screen.rerender(view());
-      await expect.element(ticket.getByText("Starting workflow")).toBeVisible();
+      await expect.element(ticket.getByText("Starting", { exact: true })).toBeVisible();
       expect(ticket.getByRole("button", { name: /Settle build|Reopen build/ }).query()).toBeNull();
     } finally {
       state.queued = null;
@@ -1382,7 +1387,13 @@ describe("Factory operations board", () => {
       expect(card.element().textContent).toContain(reason);
       const owner = operations[index]?.requester ? "Requester" : "Project manager";
       expect(card.element().textContent).not.toContain("Morgan");
-      expect(card.element().textContent).toContain(owner);
+      if (execution === "pr_pending_checks")
+        // Nobody has to act, so an account without a name adds nothing.
+        expect(card.element().textContent).not.toMatch(/Requester|Waiting on/);
+      else
+        expect(card.element().textContent).toContain(
+          owner === "Requester" ? "Waiting on the requester" : "Waiting on a project manager",
+        );
       await userEvent.click(card);
       const detail = page.getByTestId("board-ticket").element().textContent;
       expect(detail).toContain(next);
@@ -1459,7 +1470,7 @@ describe("Factory operations board", () => {
                   ? "Rollback · Stopped by a conflict"
                   : "Rollback · No pull request opened",
         );
-        expect(card.element().textContent).toContain("Operator");
+        expect(card.element().textContent).toContain("Waiting on an operator");
         await userEvent.click(card);
         const detail = page.getByTestId("board-ticket").element().textContent;
         expect(detail).toContain("Waiting onOperator");
@@ -1656,7 +1667,7 @@ describe("Factory operations board", () => {
       );
       await using screen = await render(board());
       const card = screen.getByTestId("board-item-checkout");
-      expect(card.element().textContent).toContain("Waiting at gate");
+      expect(card.element().textContent).toContain("Waiting for approval");
       await userEvent.click(card);
       const ticket = page.getByTestId("board-ticket");
       expect(ticket.element().textContent).toContain(
@@ -1757,6 +1768,79 @@ describe("Factory operations board", () => {
       Object.assign(op, before);
     }
   });
+  it("offers a check that couldn’t run again to an owner, and to others only says who can", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const saved = { ...checkout };
+    const checkPause = {
+      runId: "run-1",
+      nodeId: "check",
+      check: "lint",
+      waiting: true,
+      presses: 0,
+      pressesLeft: 10,
+      endsAtMs: 0,
+      hostName: "Studio",
+      reason: "check_tool_missing",
+      approvalWaiting: false,
+      canRerun: true,
+    };
+    state.rerun.mockReset().mockResolvedValue(AsyncResult.success({}));
+    try {
+      for (const [pause, words, offered] of [
+        [checkPause, "It uses the same build and costs nothing.", true],
+        [
+          { ...checkPause, canRerun: false },
+          "A project owner can fix this and run the check again.",
+          false,
+        ],
+        [{ ...checkPause, presses: 3, pressesLeft: 7 }, "Tried again: 3 of 10.", true],
+        [
+          { ...checkPause, presses: 10, pressesLeft: 0 },
+          "That was the last try, so the build ends.",
+          false,
+        ],
+        [{ ...checkPause, waiting: false }, "Waiting for a computer to run the check again", false],
+      ] as const) {
+        Object.assign(checkout, {
+          run: "running",
+          intake: "dispatched",
+          verification: "verified",
+          pendingApprovals: 0,
+          checkPause: pause,
+        });
+        await using screen = await render(
+          <OperationsBoard
+            environmentId={env}
+            projectId={alpha}
+            onInspect={vi.fn()}
+            onOpenChat={vi.fn()}
+          />,
+        );
+        await userEvent.click(screen.getByTestId("board-item-checkout"));
+        const ticket = page.getByTestId("board-ticket");
+        await expect.element(ticket).toMatchTextContent(words);
+        // The build's own proof came first. It is not the result of the check that waits.
+        expect(ticket.element().textContent).toContain(
+          "VerificationThe build’s own checks passed. A later check has not run yet.",
+        );
+        expect(ticket.element().textContent).not.toContain("Verified build");
+        const button = ticket.getByRole("button", { name: "Run the check again" });
+        expect(button.all()).toHaveLength(offered ? 1 : 0);
+        if (offered) await userEvent.click(button);
+      }
+      expect(state.rerun.mock.calls.map((call) => call[2])).toEqual([
+        { runId: "run-1", nodeId: "check", presses: 0 },
+        { runId: "run-1", nodeId: "check", presses: 3 },
+      ]);
+    } finally {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved);
+    }
+  });
+
   it("directs a failed build to changes rather than approval", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")!;
     checkout.verification = "failed";
@@ -1940,6 +2024,11 @@ describe("Factory operations board", () => {
 
       checkout.kindEditable = true;
       await screen.rerender(board());
+      await userEvent.click(ticket.getByText("Details", { exact: true }));
+      onTestFinished(() => window.localStorage.removeItem("factory.ticket.details"));
+      await expect
+        .element(ticket.getByText(/tests fail without the fix and pass with it/))
+        .toBeVisible();
       expect(ticket.getByRole("status").last().element().textContent).toBe("Bug (GitHub label)");
       expect(ticket.getByRole("button", { name: "Automatic" }).element()).toHaveAttribute(
         "aria-pressed",
@@ -2209,14 +2298,14 @@ describe("Factory operations board", () => {
       for (const board of [boards.first(), boards.last()]) {
         const card = board.getByTestId("board-item-checkout");
         expect(card.query()?.textContent).toContain("Build result unknown");
-        expect(card.element().textContent).toContain("Owner");
+        expect(card.element().textContent).toContain("Waiting on a project owner");
       }
       operations[0] = Object.assign({}, checkout, { approvalResumeFailedAtMs: 456 });
       await screen.rerender(view());
       for (const board of [boards.first(), boards.last()]) {
         const card = board.getByTestId("board-item-checkout");
         expect(card.query()?.textContent).toContain("Could not resume after review");
-        expect(card.element().textContent).toContain("Operator");
+        expect(card.element().textContent).toContain("Waiting on an operator");
         expect(board.getByRole("button", { name: "Open decisions 0" }).query()).not.toBeNull();
       }
       await boards.first().getByTestId("board-item-checkout").click();
@@ -2254,7 +2343,7 @@ describe("Factory operations board", () => {
       await vi.waitFor(() => expect(card("private")).toContain("Pat PM"));
       expect(card("private")).not.toContain("Original PM");
       expect(card("blocked")).toContain("Bo Dev");
-      expect(card("checkout")).toContain("Approver");
+      expect(card("checkout")).toContain("Waiting on an approver");
       expect(card("checkout")).not.toContain("Casey");
       expect([...state.rosters].toSorted()).toEqual([alpha, "other-project"]);
     } finally {
@@ -2610,10 +2699,13 @@ describe("Factory operations board", () => {
     );
     await expect.element(screen.getByTestId("board-item-blocked")).not.toBeInTheDocument();
     await userEvent.click(screen.getByTestId("board-item-private"));
-    await expect.element(page.getByTestId("board-ticket").getByText("Morgan Lee")).toBeVisible();
     await expect
-      .element(page.getByTestId("board-ticket").getByText("Account", { exact: true }))
+      .element(page.getByTestId("board-ticket").getByText("Morgan Lee").first())
       .toBeVisible();
+    // An account the roster does not list has no name to show on top, only a row in Details.
+    expect(
+      page.getByTestId("board-ticket").getByText("Account", { exact: true }).all(),
+    ).toHaveLength(1);
     expect(page.getByTestId("board-ticket").element().textContent).not.toContain("Original PM");
     await userEvent.click(page.getByRole("button", { name: "Inspect run" }));
     expect(inspect).toHaveBeenCalledWith("other-root", "other-project");
@@ -2675,7 +2767,7 @@ describe("Factory operations board", () => {
       await expect
         .element(lane.getByText(`Deferred until ${when}. It starts by itself then.`))
         .toBeVisible();
-      expect(lane.element().textContent).not.toContain("Awaiting dispatch");
+      expect(lane.element().textContent).not.toContain("Waiting to start");
       state.queued = { intake: "pending", settlementRevision: 0, deferral: { untilMs: null } };
       await screen.rerender(
         <OperationsBoard
@@ -2731,7 +2823,7 @@ describe("Factory operations board", () => {
     await userEvent.fill(screen.getByRole("searchbox"), "Casey");
     expect(screen.container.textContent).not.toContain("Change invoice");
     await userEvent.click(screen.getByTestId("board-item-checkout"));
-    await expect.element(page.getByTestId("board-ticket").getByText(/4.32/)).toBeVisible();
+    await expect.element(page.getByTestId("board-ticket").getByText(/4.32/).first()).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Inspect run" }));
     expect(inspect).toHaveBeenCalledWith(root);
     await userEvent.click(screen.getByTestId("board-item-checkout"));
@@ -2786,7 +2878,9 @@ describe("Factory operations board", () => {
       .element(screen.getByRole("option", { name: /Add checkout banner/ }))
       .toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByTestId("board-ticket").getByText(/4.32/)).toBeVisible();
+    await userEvent.click(page.getByTestId("board-ticket").getByText("Details", { exact: true }));
+    onTestFinished(() => window.localStorage.removeItem("factory.ticket.details"));
+    await expect.element(page.getByTestId("board-ticket").getByText(/4.32/).first()).toBeVisible();
     await expect
       .element(
         page
@@ -2806,6 +2900,137 @@ describe("Factory operations board", () => {
     await expect.element(page.getByTestId("board-ticket")).not.toBeInTheDocument();
     expect(screen.container.textContent).not.toContain("Casey");
   });
+  it("fills one button at most, for the next step a ticket has", async () => {
+    const question = { threadId: "builder", askedAtMs: 0, answerByMs: 1 };
+    const checkPause = {
+      runId: "run-1",
+      nodeId: "check",
+      check: "lint",
+      waiting: true,
+      presses: 0,
+      pressesLeft: 10,
+      endsAtMs: 0,
+      hostName: "Studio",
+      reason: "check_tool_missing",
+      approvalWaiting: false,
+      canRerun: true,
+    };
+    const wait = "You don’t need to do anything now.";
+    const running = { run: "running", intake: "dispatched", verification: null, approver: null };
+    const quiet = { ...running, pendingApprovals: 0, settlementRevision: 0 };
+    const reopen = { reviewOpen: true, restartable: "run" };
+    const checkout = operations[0]! as Record<string, unknown>;
+    const saved = { ...checkout };
+    onTestFinished(() => {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved);
+    });
+    for (const [state, filled, alone] of [
+      [{ ...quiet, intake: "pending", run: null, runId: null }, [], false],
+      [quiet, [], true],
+      [{ ...quiet, verification: "running" }, [], true],
+      [{ ...quiet, reviewedAtMs: 1 }, [], false],
+      [{ ...quiet, question, ...reopen }, ["Answer"], false],
+      [{ ...quiet, checkPause, ...reopen }, ["Run the check again"], false],
+      [{ ...saved, settlementRevision: 0, reviewOpen: true }, ["Review build"], false],
+      [{ ...quiet, run: "failed", ...reopen }, ["Review build"], false],
+      [{ ...quiet, run: "failed", restartable: "run" }, ["Try starting again"], false],
+      [{ ...quiet, intake: "settled" }, [], false],
+      [{ ...quiet, run: "completed", execution: "merged" }, [], false],
+    ] as const) {
+      for (const key of Object.keys(checkout)) delete checkout[key];
+      Object.assign(checkout, saved, state);
+      await using screen = await render(
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          actorId={SteeringAuthorId.make("alice")}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      await expect.element(ticket.getByRole("button", { name: "Open chat" })).toBeVisible();
+      const actions = [...ticket.element().querySelectorAll("a, button")];
+      expect(
+        actions
+          .filter((node) => node.classList.contains("bg-primary"))
+          .map((node) => node.textContent),
+        JSON.stringify(state),
+      ).toEqual(filled);
+      expect(ticket.element().textContent.includes(wait), JSON.stringify(state)).toBe(alone);
+    }
+  });
+
+  it("keeps the plain facts on top and every other row in Details, which stays as it was left", async () => {
+    onTestFinished(() => window.localStorage.removeItem("factory.ticket.details"));
+    const checkout = operations[0]!;
+    operations[0] = Object.assign({}, checkout, { requester: "Morgan" });
+    state.members = [
+      { projectId: alpha, actorId: "Morgan", displayName: "Morgan Lee", roles: ["developer"] },
+      { projectId: alpha, actorId: "Casey", displayName: "Casey Ray", roles: ["owner"] },
+    ];
+    onTestFinished(() => {
+      operations[0] = checkout;
+      state.members = [];
+    });
+    const labels = (root: Element | null) =>
+      [...(root?.querySelectorAll("dt") ?? [])].map((node) => node.textContent);
+    for (const open of [false, true, false]) {
+      await using screen = await render(
+        <OperationsBoard
+          environmentId={env}
+          projectId={alpha}
+          actorId={SteeringAuthorId.make("Casey")}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />,
+      );
+      // Its own words for the reader, and nothing for an ordinary source or priority.
+      const card = (id: string) => screen.getByTestId(`board-item-${id}`).element().textContent;
+      expect(card("checkout")).toContain("Waiting on you");
+      expect(card("checkout")).toContain("High priority");
+      expect(card("checkout")).not.toContain("manual");
+      expect(card("queued")).toMatch(/^SentryRepair avatar upload/);
+
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      const details = ticket.element().querySelector("details");
+      expect(details?.open).toBe(open);
+      expect(labels(ticket.element().querySelector("dl"))).toEqual([
+        "Waiting on",
+        "Requested by",
+        "Last activity",
+        "Request spend",
+      ]);
+      expect(ticket.element().querySelector("dl")?.textContent).toBe(
+        "Waiting onYouRequested byMorgan LeeLast activity5m agoRequest spend$4.32",
+      );
+      expect(labels(details)).toEqual([
+        "Ticket",
+        "Project",
+        "Source",
+        "Request",
+        "Workflow status",
+        "Priority",
+        "Received",
+        "Last activity",
+        "Requested by",
+        "Workflow",
+        "Run",
+        "Step",
+        "Verification",
+        "Open decisions",
+        "Approval requested",
+        "Waiting on",
+        "Request spend",
+      ]);
+      await userEvent.click(ticket.getByText("Details", { exact: true }));
+      await vi.waitFor(() => expect(details?.open).toBe(!open));
+    }
+  });
+
   it("hides retained results on an authorization failure", async () => {
     state.error = "Access revoked";
     try {

@@ -110,6 +110,7 @@ export function Checklist({
   const changing =
     busy === "install-browser" ||
     busy === "web-checks" ||
+    busy === "building-off" ||
     busy === "prepare" ||
     busy === "install-git" ||
     busy === "disable";
@@ -122,7 +123,7 @@ export function Checklist({
     agentsCurrent &&
     checkedAgents === signedIn &&
     info.webChecks?.building !== false &&
-    info.webChecks?.saved === info.webChecks?.enabled &&
+    !state.restarting &&
     !info.webChecksOptIn &&
     !info.webVerifierDisabledBy &&
     !info.isolationProblem &&

@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { queuedRunMoves, queuePause } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -185,12 +185,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
   };
 
+  const pause = workflow && queuePause(workflow, m);
   return (
     <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24} background={theme.sheet}>
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
+      {pause ? (
         <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
           <Text fontSize={14} color={theme.muted}>
-            {m(msg("Queue paused"))}
+            {pause.text}
           </Text>
           <Button
             label={m(msg("Resume queue"))}

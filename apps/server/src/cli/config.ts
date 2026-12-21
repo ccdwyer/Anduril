@@ -221,6 +221,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
   options?: {
     readonly startupPresentation?: ServerConfig.StartupPresentation;
+    /** Tried first when no port is configured. */
+    readonly preferredPort?: number | undefined;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
     readonly prepareDirectories?: boolean;
@@ -441,7 +443,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
         if (mode === "desktop") {
           return Effect.succeed(ServerConfig.DEFAULT_PORT);
         }
-        return selectAutomaticPort(ServerConfig.DEFAULT_PORT, host);
+        return selectAutomaticPort(options?.preferredPort ?? ServerConfig.DEFAULT_PORT, host);
       },
     },
   );

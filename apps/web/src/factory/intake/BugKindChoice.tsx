@@ -86,7 +86,13 @@ export function BugKindChoice({
     refresh();
   }
   return (
-    <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+    <div className="flex w-full flex-wrap items-center gap-2 py-2.5 text-xs">
+      <div className="w-full space-y-1">
+        <p className="font-medium">{gt`Bug-fix proof`}</p>
+        <p className="text-muted-foreground">
+          {gt`For a bug, the build only passes if its new or changed tests fail without the fix and pass with it. Automatic decides from the GitHub bug label or the error tracker.`}
+        </p>
+      </div>
       <ToggleGroup
         aria-label={gt`Bug-fix proof`}
         disabled={pending}

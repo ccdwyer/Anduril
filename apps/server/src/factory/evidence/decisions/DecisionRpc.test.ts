@@ -524,6 +524,14 @@ it.effect.each(["approve", "reject"] as const)(
           { subject: "user:owner", scopes: [AuthOrchestrationOperateScope] },
         );
       });
+      // A run that is still running, such as one stopped at a check, has nothing to approve or reject.
+      for (const pending of ["gate:run:new:a:ship", null]) {
+        yield* sql`UPDATE factory_interpreter_runs SET status='running',pending_decision_id=${pending}`;
+        assert.strictEqual((yield* Effect.flip(decide("new"))).reason, "stale_binding");
+      }
+      yield* sql`UPDATE factory_interpreter_runs
+        SET status='waiting_approval',pending_decision_id='gate:run:new:a:ship'`;
+      assert.isEmpty(yield* sql`SELECT decision_id FROM factory_approval_wakeups`);
       const settled = yield* decide("new");
       assert.strictEqual(settled.decision.action, action);
       assert.strictEqual(settled.decision.approvalValid, action === "approve");
@@ -1010,6 +1018,13 @@ it.effect.each(["passed", "excepted", "waiver", "reject"] as const)(
         listed.decisions.find((card) => card.decisionId === decided)?.approvalNoteOptional,
         kind === "passed" || kind === "reject" ? true : undefined,
       );
+      if (kind === "passed") {
+        // The run went back to a check, so even a fully passed build can't be approved without a note.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
+        assert.strictEqual((yield* Effect.flip(decide("  "))).reason, "stale_binding");
+        yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
+      }
       if (kind !== "passed") {
         assert.strictEqual((yield* Effect.flip(decide("  "))).reason, "rationale_required");
         assert.strictEqual(

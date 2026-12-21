@@ -641,7 +641,7 @@ const make = Effect.gen(function* () {
       FROM factory_steering_schedule_refusals r
       JOIN factory_threads t ON t.thread_id = r.thread_id
       -- These refusals remain auditable until the wire supports their reasons.
-      WHERE r.surfaced_at IS NULL AND r.reason NOT IN ('frozen', 'build_ended', 'request_settled', 'request_deferred')
+      WHERE r.surfaced_at IS NULL AND r.reason NOT IN ('frozen', 'build_ended', 'request_settled', 'request_deferred', 'builds_off')
       ORDER BY r.refused_at, r.command_id
     `;
     let surfaced = 0;

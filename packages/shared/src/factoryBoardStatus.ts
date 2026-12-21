@@ -86,6 +86,8 @@ export function classifyOperation(op: Op | null): {
   if (op.run === "cancelled" || op.execution === "cancelled") return status("done", "cancelled");
   if (op.run === "budget_exceeded" || op.execution === "budget_exceeded")
     return status("blocked", "budget");
+  // The inbox sends this reason to older clients too, so it stays one they know.
+  if (op.checkPause?.waiting) return status("blocked", "paused");
   if (op.approvalResumeFailedAtMs != null || op.dispatchHold) return status("blocked", "reconcile");
   if (op.controlHold || op.workerPaused) return status("blocked", "paused");
   if (op.budgetHold) return status("blocked", "budget");
@@ -129,7 +131,8 @@ export function classifyOperation(op: Op | null): {
   if (op.checkingResult) return status("verifying", "checking");
   if (op.run === "waiting_approval")
     return op.reviewedAtMs != null ? status("active", "answered") : status("review", "waiting");
-  if (op.verification === "verified" && op.reviewedAtMs == null)
+  // The build's own proof says nothing about a workflow check that still has to run.
+  if (op.verification === "verified" && op.reviewedAtMs == null && !op.checkPause)
     return status("review", "verified");
   if (op.run === "completed") return status("done", "completed");
   if (op.run === "running" || op.execution === "running") return status("active", "running");

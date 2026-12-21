@@ -12,6 +12,8 @@ const decodeThreadIds = Schema.decodeUnknownEffect(
 export interface ThreadRequest {
   readonly requestId: string;
   readonly running: boolean;
+  /** `running` for more than a paused queue, which starts nothing until a person resumes it. */
+  readonly working: boolean;
   /** The thread is a Factory step's own, or a subagent under one, not a person's chat. */
   readonly factoryStep: boolean;
   readonly threadIds: ReadonlyArray<string>;
@@ -141,6 +143,7 @@ export const makeRequestOf = Effect.gen(function* () {
     const [row] = yield* sql<{
       readonly request_id: string;
       readonly running: number;
+      readonly working: number;
       readonly factory_step: number | null;
       readonly thread_ids: string;
     }>`
@@ -189,6 +192,12 @@ export const makeRequestOf = Effect.gen(function* () {
           WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
             AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
         ) AS running,
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
+            AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
+            AND NOT (r.status = 'queued' AND json_extract(r.payload_json, '$.queueHeld') IS 1)
+        ) AS working,
         root.factory_step,
         (SELECT json_group_array(thread_id) FROM request_threads) AS thread_ids
       FROM root
@@ -203,6 +212,7 @@ export const makeRequestOf = Effect.gen(function* () {
     return {
       requestId: row.request_id,
       running: row.running === 1,
+      working: row.working === 1,
       factoryStep: row.factory_step === 1,
       threadIds,
     } satisfies ThreadRequest;

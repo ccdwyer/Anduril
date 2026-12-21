@@ -208,6 +208,8 @@ export function isFactoryServerOnlyKey(name: string): boolean {
       key,
     ) ||
     (key !== full &&
+      /^(?:BITBUCKET_(?:ACCESS|API)_TOKEN|DEV_AUTH_TOKEN|OTLP_HEADERS)$/.test(key)) ||
+    (key !== full &&
       key.startsWith("FACTORY_") &&
       /_(?:TOKEN|SECRET|PASSWORD|KEY|OIDC|VAULT_KV_V2|SNAPSHOT_S3|NOTIFICATION_TARGETS_JSON|QUEUE_POSTGRES_URL|REDIS_URL|NATS_URL|LIVE_VIEWING_RELAY_URL)$/.test(
         key,

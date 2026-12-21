@@ -270,6 +270,15 @@ describe("board and inbox parity", () => {
     }
   });
 
+  it("counts a build whose check runs again as running, also when its own proof has passed", () => {
+    const checkPause = { waiting: false } as NonNullable<Op["checkPause"]>;
+    const again = opOf({ ...running, verification: "verified", checkPause });
+    assert.deepStrictEqual(classifyOperation(again), { lane: "active", reason: "running" });
+    assert.isNull(needsYouRow(again, t0, policy));
+    const stopped = opOf({ ...again, checkPause: { ...checkPause, waiting: true } });
+    assert.strictEqual(needsYouRow(stopped, t0, policy)?.reason, "paused");
+  });
+
   it("lists steering waits and pending charges the board counts", () => {
     const steering: Partial<Op>[] = [
       { holdSinceMs: t0 },

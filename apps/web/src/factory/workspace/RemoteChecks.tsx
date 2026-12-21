@@ -343,7 +343,7 @@ function Queue({ environmentId, projectId, actorId, workers, serverOffsetMs = 0 
                 {checkNotRun && (
                   <p className="break-normal">
                     {notRunText(checkNotRun, gt)}{" "}
-                    {gt`The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. Then start a new run.`}
+                    {gt`The code was not judged. Fix this, or pause this worker in Connections → Workers so another one takes the check. If the request still waits for this check, run it again there. Otherwise start a new run.`}
                   </p>
                 )}
                 {state === "indeterminate" && !checkNotRun && (

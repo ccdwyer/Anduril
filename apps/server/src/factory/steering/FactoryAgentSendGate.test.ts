@@ -17,12 +17,14 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { TEAM_REQUEST_WORKFLOW } from "../../workflows/WorkflowAgents.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import { isMeteredRun } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import { CONTROLS_UNREADABLE, FACTORY_DRAINING, FACTORY_FROZEN } from "./FactoryDrainControl.ts";
 import { FACTORY_STEP_ENDED } from "./FactoryStockSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { factorySteerMessageId } from "./SteeringMessageIds.ts";
@@ -631,6 +633,184 @@ it.effect("refuses a scheduled task's message into a running request (Sol S2, Fa
       ) VALUES (${accepted.commandId}, 'root', 'message.dispatch', '0', 1, 'accepted')
     `;
     assert.isTrue(Exit.isSuccess(yield* fire(accepted)));
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("holds an agent's and a schedule's message to the Build switch, as a typed one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // A person's chat, and one an agent opened for itself.
+    yield* thread("chat");
+    yield* thread("agents-chat", undefined, { createdBy: "agent", creationSource: "mcp" });
+    yield* thread("sender");
+    const chats = ["chat", "agents-chat"];
+    const pin = (value: string) =>
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: value }),
+      );
+    /** Both senders meet the same answer in both chats: null starts the turn. */
+    const answer = Effect.gen(function* () {
+      const answers = new Set<string | null>();
+      for (const chat of chats) {
+        const message = send(chat);
+        const scheduled = { ...send(chat), scheduledTaskId: "schedule-1" };
+        const refusals = [
+          yield* sendAs("sender", message).pipe(Effect.flip, Effect.option),
+          yield* sendAs(undefined, send(chat)).pipe(Effect.flip, Effect.option),
+          yield* Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+            gate.guard(scheduled)(Effect.void),
+          ).pipe(Effect.flip, Effect.option),
+        ].map((refusal) => (refusal._tag === "Some" ? String(refusal.value.cause) : null));
+        refusals.forEach((refusal) => answers.add(refusal));
+        const refused = refusals[0] !== null;
+        assert.deepInclude(yield* recordOf(message), {
+          outcome: refused ? "refused" : "allowed",
+          refusal: refused ? "builds_off" : null,
+        });
+        assert.deepEqual(
+          yield* scheduleRefusalOf(scheduled.commandId),
+          refused ? [{ reason: "builds_off", thread_id: chat }] : [],
+        );
+      }
+      assert.lengthOf([...answers], 1);
+      return [...answers][0] ?? null;
+    });
+    const says = (reason: string) =>
+      Effect.map(answer, (refusal) => assert.include(refusal ?? "started", reason));
+    const starts = Effect.map(answer, (refusal) => assert.isNull(refusal));
+    const builds = (server: number, project: number) => sql`
+      INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', ${server}, 'owner', 1), ('project:project', ${project}, 'owner', 1)
+      ON CONFLICT (scope) DO UPDATE SET enabled = excluded.enabled`;
+    const own = (projectId: string) => sql`
+      INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES (${projectId}, 'person', 'owner', 1)`;
+
+    yield* own("project");
+    // The first turn of a chat runs, as when a person opens it.
+    yield* starts;
+    for (const chat of chats) yield* run(chat, "completed");
+    yield* says("Builds are not allowed on this server");
+    yield* builds(1, 0);
+    yield* says("Builds are switched off for this project");
+    yield* pin("0")(says("Builds are switched off for every project"));
+    yield* builds(1, 1);
+    yield* starts;
+    yield* builds(0, 0);
+    yield* pin("1")(starts);
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unread`;
+    yield* says("could not be checked");
+    yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN unread TO enabled`;
+
+    // A turn that is running may finish, with what its own agent sends into it.
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE thread_id = 'chat'`;
+    assert.isTrue(yield* allowed("chat", send("chat")));
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+
+    // Nobody can turn builds on where nobody owns the project.
+    yield* sql`UPDATE factory_project_memberships SET project_id = 'another-project'`;
+    yield* starts;
+    yield* pin("0")(starts);
+    // An unknown project may have an owner, and an unread owner is no missing one.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = ''`;
+    yield* says("Builds are not allowed on this server");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = 'project'`;
+    yield* sql`ALTER TABLE factory_project_memberships RENAME COLUMN role TO unread`;
+    for (const chat of chats) {
+      assert.isFalse(yield* allowed("sender", send(chat)));
+      assert.isTrue(Exit.isFailure(yield* fire({ ...send(chat), scheduledTaskId: "schedule-1" })));
+    }
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("holds a linked computer's later turn in its own chat like that chat's first one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Opened under a drain, these are no factory requests. The last one is.
+    const chats = { plain: null, step: "fix", team: TEAM_REQUEST_WORKFLOW, request: "fix" };
+    for (const [chat, workflow] of Object.entries(chats)) {
+      yield* thread(chat);
+      yield* run(chat, "completed");
+      if (workflow !== null)
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+          json_set(payload_json, '$.workflowRun', json(${JSON.stringify({ workflow })}))
+          WHERE thread_id = ${chat}`;
+      if (chat !== "request")
+        yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES (${chat}, 0)`;
+    }
+    /** What the other computer is told, or null where its command passes. */
+    const answer = (command: ReturnType<typeof send>, linked = true) =>
+      Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+        gate.guard(command)(Effect.void),
+      ).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope(undefined),
+          client: { sessionId: "peer", label: "Peer", access: "full-access", linked },
+        }),
+        Effect.flip,
+        Effect.option,
+        Effect.map((refusal) => (refusal._tag === "Some" ? String(refusal.value.cause) : null)),
+      );
+    const setMode = (mode: string) => sql`
+      INSERT INTO factory_steering_control_changes (
+        mode, previous_mode, set_by, role, set_at, reason
+      ) VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-06', 'test')`;
+    /** A message in each way it can be sent, and a queued one that is changed or started. */
+    const turns = (chat: string) => [
+      ...["queue_after_active", "steer_active", "restart_active"].map((type) => ({
+        ...send(chat),
+        dispatchMode: { type },
+      })),
+      send(chat, "queued-run.edit"),
+      send(chat, "queued-run.start"),
+      send(chat, "queue.resume"),
+    ];
+    const answers = (chat: string) =>
+      Effect.map(
+        Effect.forEach(turns(chat), (command) => answer(command)),
+        (all) => [...new Set(all)],
+      );
+
+    assert.deepEqual(yield* answers("step"), [null]);
+    assert.deepEqual(yield* answers("team"), [null]);
+
+    yield* setMode("freeze");
+    assert.deepEqual(yield* answers("step"), [FACTORY_FROZEN]);
+    assert.deepEqual(yield* answers("team"), [FACTORY_FROZEN]);
+    assert.equal(yield* answer(send("step", "runtime-request.respond")), FACTORY_FROZEN);
+    // Stopping always works, and a chat no workflow opened is not the other computer's work.
+    for (const type of ["queued-run.cancel", "run.interrupt"])
+      assert.isNull(yield* answer(send("step", type)));
+    assert.deepEqual(yield* answers("plain"), [null]);
+    assert.isNull(yield* answer(send("step"), false));
+
+    yield* setMode("drain");
+    assert.deepEqual(yield* answers("step"), [null]);
+    assert.deepEqual(yield* answers("team"), [FACTORY_DRAINING]);
+    assert.isNull(yield* answer(send("team", "runtime-request.respond")));
+    const recorded = send("request");
+    assert.isNull(yield* answer(recorded));
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json, '$.workflowRun.workflow', ${TEAM_REQUEST_WORKFLOW})
+      WHERE thread_id = 'request'`;
+    const refused = send("request");
+    assert.equal(yield* answer(refused), FACTORY_DRAINING);
+    assert.deepInclude(yield* recordOf(refused), {
+      outcome: "refused",
+      refusal: "linked_start_held",
+    });
+
+    // Builds are off on a new server. That counts once somebody owns the project.
+    yield* setMode("open");
+    assert.deepEqual(yield* answers("team"), [null]);
+    yield* sql`INSERT INTO factory_project_memberships (project_id, actor_id, role, updated_at_ms)
+      VALUES ('project', 'person', 'owner', 1)`;
+    assert.include((yield* answers("team"))[0], "Builds are not allowed on this server");
+    assert.deepEqual(yield* answers("step"), [null]);
+
+    yield* sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`;
+    assert.deepEqual(yield* answers("step"), [CONTROLS_UNREADABLE]);
   }).pipe(Effect.provide(layerWith())),
 );
 

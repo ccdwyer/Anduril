@@ -14,9 +14,10 @@ import {
   STOCK_SEND_DEFERRED,
   STOCK_SEND_SETTLED,
   STOCK_SEND_STOPPED,
+  takesTypedMessage,
 } from "./chatTurns.ts";
 import { CONTROLS_UNREADABLE, FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
-import { begunByPerson, makeRequestOf } from "./requestMembership.ts";
+import { begunByPerson, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
@@ -46,6 +47,10 @@ const STOCK_SENDS = new Set([
 /** Shown to the client as is; it points the PM to the factory composer. */
 export const STOCK_SEND_REFUSED =
   "This thread belongs to a running factory request. Send corrections from the factory composer.";
+
+/** Shown as is. An app sends here only where it shows no factory composer. */
+export const AGENT_STILL_WORKING =
+  "An agent is still working on this request, so your message was not sent. Send it again when the agent has finished.";
 
 export { STOCK_SEND_STOPPED };
 
@@ -114,20 +119,41 @@ export const layer = Layer.effect(
       return request?.running === true ? { threadId, requestId: request.requestId } : null;
     });
 
+    const projectOf = (threadId: string) =>
+      Effect.map(
+        sql<{ readonly project_id: string | null }>`
+          SELECT json_extract(payload_json, '$.projectId') AS project_id
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`,
+        ([thread]) => thread?.project_id ?? "",
+      );
+
     const answers = yield* Semaphore.make(1);
     // A send to a Factory request's thread starts an agent turn, so it waits for builds too.
     const buildsOff = Effect.fn("FactoryStockSendGate.buildsOff")(
       function* (command: ClientCommand, threadId: string) {
-        const [thread] = yield* sql<{ readonly project_id: string | null }>`
-        SELECT json_extract(payload_json, '$.projectId') AS project_id
-        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
-        // The client path stamps every message a person's. A retry sends the run's own message.
+        // The client path stamps every message a person's, and a queued one is theirs to change or
+        // start. A retry sends the run's own message, and a delegation is no message.
         const typed =
-          command.type === "message.dispatch" ||
-          (command.type === "prepared-run.retry" &&
-            "runId" in command &&
-            (yield* begunByPerson(threadId, String(command.runId))));
-        return yield* buildsRefusal(threadId, thread?.project_id ?? "", typed);
+          command.type === "prepared-run.retry"
+            ? "runId" in command && (yield* begunByPerson(threadId, String(command.runId)))
+            : command.type !== "delegated_task.request";
+        return yield* buildsRefusal(
+          threadId,
+          yield* projectOf(threadId),
+          typed ? "person" : "server",
+        );
+      },
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
+    const agentWorks = Effect.fn("FactoryStockSendGate.agentWorks")(
+      function* (command: ClientCommand, threadId: string, request: ThreadRequest) {
+        if (!request.running) return null;
+        if (
+          command.type !== "delegated_task.request" &&
+          (yield* takesTypedMessage(threadId, yield* projectOf(threadId), request.working))
+        )
+          return null;
+        return request.factoryStep ? STOCK_SEND_REFUSED : AGENT_STILL_WORKING;
       },
       Effect.provideService(SqlClient.SqlClient, sql),
     );
@@ -230,6 +256,8 @@ export const layer = Layer.effect(
         const held = yield* heldThreadOf(target);
         const request = held === null ? yield* requestOf(target) : null;
         const pause = request === null ? null : yield* requestPause(sql, request.requestId);
+        const busy =
+          request === null || pause !== null ? null : yield* agentWorks(command, target, request);
         const reason =
           held !== null
             ? STOCK_SEND_STOPPED
@@ -239,13 +267,17 @@ export const layer = Layer.effect(
                 ? pause === "settled"
                   ? STOCK_SEND_SETTLED
                   : STOCK_SEND_DEFERRED
-                : request?.running
-                  ? STOCK_SEND_REFUSED
+                : busy !== null
+                  ? busy
                   : request !== null && (yield* readControlMode(sql)) === "freeze"
                     ? FACTORY_FROZEN
                     : request !== null
                       ? yield* buildsOff(command, target)
                       : null;
+        // Judged here, so the scan for messages that went past this gate must not list it.
+        if (reason === null && request?.running && "messageId" in command)
+          yield* sql`INSERT INTO factory_steering_unheld_seen (message_id)
+            VALUES (${String(command.messageId)}) ON CONFLICT (message_id) DO NOTHING`;
         if (reason === null || LAUNCH_ON_REPLAY.has(command.type)) return reason;
         const replay = yield* sql`
           SELECT 1 FROM orchestration_v2_command_receipts

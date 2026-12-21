@@ -204,6 +204,33 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("resumes messages Factory paused from the line that says why", async () => {
+  setup();
+  const held = (reason: object) => ({
+    activeRun: null,
+    canSendNow: true,
+    isHeld: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued", queueHeld: true, ...reason },
+        text: "Run the tests next",
+        attachments: [],
+      },
+    ],
+  });
+  state.workflow = held({ queueHeldReason: "frozen" });
+  await using _screen = await renderQueue();
+  await expect
+    .element(page.getByText("Paused because Factory was frozen. Select Resume to send."))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  expect(state.commandCalls).toBe(1);
+
+  state.workflow = held({});
+  await using _other = await renderQueue({ canOperateThread: false });
+  await expect.element(page.getByText("Queue paused")).toBeVisible();
+});
+
 it("shows a queued code fragment with its first line's indentation", async () => {
   setup();
   const fragment = "  retries: 3\n  timeout: 30";

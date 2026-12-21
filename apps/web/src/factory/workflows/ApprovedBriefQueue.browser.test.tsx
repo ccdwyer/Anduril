@@ -639,17 +639,17 @@ it("restores only the current author's approved receipt when the chat reopens", 
     "owner-1",
   );
   for (const [status, label] of [
-    [{ run: "running" }, "Workflow running"],
+    [{ run: "running" }, "Working on it"],
     [{ run: "running", currentNode: "build" }, "Building"],
     [{ run: "running", currentNode: "verify" }, "Verifying build"],
     [{ run: "running", currentNode: "spec_review" }, "Reviewing spec"],
-    [{ run: "running", currentNode: "custom_lint_42" }, "Workflow running"],
+    [{ run: "running", currentNode: "custom_lint_42" }, "Working on it"],
     [{ verification: "pending" }, "See Review build for the latest check results."],
     [{ verification: "running" }, "See Review build for the latest check results."],
     [{ run: "waiting_approval", reviewedAtMs: 1 }, "Review submitted"],
     [{ verification: "verified" }, "See Review build for the latest check results."],
     [{ execution: "pr_opened" }, "Pull request open"],
-    [{ run: "completed" }, "Workflow completed"],
+    [{ run: "completed" }, "Finished"],
     [
       {
         run: "completed",
@@ -804,7 +804,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
   }
   state.operations = [{ ...stopped, intake: "claimed", runId: "run:one", run: "running" }];
   await screen.rerender(view());
-  expect.soft(receipt.element().textContent).toContain("Workflow running");
+  expect.soft(receipt.element().textContent).toContain("Working on it");
   expect.soft(receipt.element().textContent).not.toContain("Starting the build");
   state.operations = [{ ...stopped, intake: "dispatched", runId: "run:one" }];
   await screen.rerender(view());
@@ -887,6 +887,28 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
     [{ intake: "dispatched", execution: "failed" }, "Check the failed step"],
     [{ intake: "retry_pending", run: "timed_out" }, "Check the failed step"],
     [{ intake: "retry_pending", execution: "failed" }, "Workflow failed"],
+    [{ intake: "retry_pending", execution: "failed", checkNotRun: true }, "Check couldn’t run"],
+    [
+      {
+        intake: "dispatched",
+        run: "running",
+        checkPause: {
+          runId: "run",
+          nodeId: "check",
+          check: "lint",
+          waiting: true,
+          presses: 0,
+          pressesLeft: 10,
+          endsAtMs: 1,
+          hostName: "Studio",
+          reason: "check_tool_missing",
+          program: "pnpm",
+          approvalWaiting: true,
+          canRerun: false,
+        },
+      },
+      "The approval opens after this check has passed. The build waits until",
+    ],
     [{ intake: "retry_pending", execution: "cancelled" }, "Cancelled"],
     [{ intake: "dispatched", run: "budget_exceeded" }, "Ask the project owner to review"],
     [{ intake: "dispatched", execution: "budget_exceeded" }, "Budget reached"],
@@ -1102,7 +1124,7 @@ it("moves an owner's receipt with the request's activity and keeps it through a 
   state.checkingQueue = false;
   state.operations = [{ ...ticket, intake: "dispatched", runId: "run:one", run: "running" }];
   await screen.rerender(view());
-  expect(receipt.element().textContent).toContain("Workflow running");
+  expect(receipt.element().textContent).toContain("Working on it");
   state.role = "pm";
   state.operations = [{ ...ticket, intake: "pending" }];
   await screen.rerender(view());

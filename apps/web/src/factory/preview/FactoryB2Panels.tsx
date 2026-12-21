@@ -25,6 +25,7 @@ import {
   type VerificationArtifact,
 } from "@t3tools/contracts";
 import {
+  approvalWaitsForCheck,
   remoteProofText,
   checkReportedProof,
   matchesAcceptedChecks,
@@ -94,6 +95,8 @@ export interface FactoryB2PanelsProps {
   readonly offline?: boolean | undefined;
   readonly expectedRunId?: string | null | undefined;
   readonly notice?: string | null | undefined;
+  /** A check of this run has not run, so none of its approvals can be given. */
+  readonly waitsForCheck?: boolean | undefined;
   readonly progress?: RequestProgress;
   readonly refreshProgress?: (() => void) | undefined;
   readonly environmentId: EnvironmentId;
@@ -175,6 +178,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const progress = props.progress ?? null;
   const wrongRun =
     !!props.expectedRunId && matchesRequest && props.expectedRunId !== correlation.interpretedRunId;
+  const waitsForCheck = !wrongRun && props.waitsForCheck;
   const readOnly =
     progress === "stopped" ||
     (!wrongRun &&
@@ -877,9 +881,11 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (currentCandidate && (job === "pending" || job === "running"));
   const visibleDecisions = readOnly
     ? decisions.filter((d) => d.state !== "open")
-    : checking || awaitingReplacement
-      ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
-      : decisions;
+    : props.waitsForCheck
+      ? decisions.filter((d) => !approvalWaitsForCheck(true, d))
+      : checking || awaitingReplacement
+        ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
+        : decisions;
   const drawer: DecisionRecordDrawerProps = {
     approvalNote: (decision) =>
       candidate &&
@@ -1118,6 +1124,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               shownReport.verdicts.length < shownReport.criteria.length)))) ? (
         <VerdictSummaryTable
           earlierSettings={earlierSettings && !approved}
+          waitsForCheck={waitsForCheck}
           progress={progress}
           key={JSON.stringify([reviewerKey, effectiveRunId, shownReport.acceptance.intentRevision])}
           operation={operation}
@@ -1228,6 +1235,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         <CandidateReview
           location={location}
           notice={wrongRun ? null : props.notice}
+          waitsForCheck={waitsForCheck}
           key={JSON.stringify([reviewerKey, effectiveRunId, target?.decisionId])}
           environmentId={environmentId}
           projectId={projectId}

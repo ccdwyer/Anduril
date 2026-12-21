@@ -1,6 +1,8 @@
 import { restoredBuildReason } from "@t3tools/shared/factoryBoardStatus";
 import {
   needsDecisionNote,
+  checkApprovalWaitsText,
+  earlierChecksPassedText,
   requestProgressText,
   reviewDecisionText,
 } from "@t3tools/shared/factoryInbox";
@@ -68,6 +70,8 @@ interface CandidateReviewProps {
   readOnly: boolean;
   building: boolean;
   notice?: string | null | undefined;
+  /** A later check of this run still has to run. */
+  waitsForCheck?: boolean | undefined;
   progress?: RequestProgress;
   canOpen: boolean;
   approvalAccess: "loading" | "failed" | "ready";
@@ -107,6 +111,7 @@ export function CandidateReview({
   building,
   readOnly,
   notice,
+  waitsForCheck,
   progress,
   canOpen,
   approvalAccess,
@@ -613,28 +618,29 @@ export function CandidateReview({
   const approvalPrompt = localBuild
     ? gt`Approve this build in Decisions before adding it.`
     : gt`Approve this build in Decisions before merging.`;
-  const prompt =
-    approvalAccess === "loading" ? (
-      gt`Checking permissions…`
-    ) : approvalAccess === "failed" ? (
-      gt`Could not check approval access. Refresh to try again.`
-    ) : approveHere ? (
-      approveHere
-    ) : pending ? (
-      <Button
-        size="sm-multiline"
-        variant="outline"
-        onClick={() => focusReason.current?.(pending.decisionId)}
-      >
-        {approvalPrompt}
-      </Button>
-    ) : releaseGate && decisionGateRole(releaseGate) === "owner" ? (
-      gt`Waiting for the project owner to approve this build.`
-    ) : !drawer.onDecide || releaseGate?.state === "open" ? (
-      gt`Waiting for a project approver to approve this build.`
-    ) : (
-      approvalPrompt
-    );
+  const prompt = waitsForCheck ? (
+    checkApprovalWaitsText(gt)
+  ) : approvalAccess === "loading" ? (
+    gt`Checking permissions…`
+  ) : approvalAccess === "failed" ? (
+    gt`Could not check approval access. Refresh to try again.`
+  ) : approveHere ? (
+    approveHere
+  ) : pending ? (
+    <Button
+      size="sm-multiline"
+      variant="outline"
+      onClick={() => focusReason.current?.(pending.decisionId)}
+    >
+      {approvalPrompt}
+    </Button>
+  ) : releaseGate && decisionGateRole(releaseGate) === "owner" ? (
+    gt`Waiting for the project owner to approve this build.`
+  ) : !drawer.onDecide || releaseGate?.state === "open" ? (
+    gt`Waiting for a project approver to approve this build.`
+  ) : (
+    approvalPrompt
+  );
   const localPermission = gt`Approved. Ask a project approver to add it to your project.`;
   const deliveryHold = () => {
     if (invalidLink)
@@ -1001,24 +1007,26 @@ export function CandidateReview({
             ? gt`Build superseded`
             : judgment && verification?.status === "blocked"
               ? gt`Project checks did not pass`
-              : projectPassed
-                ? gt`Project checks passed`
-                : verification?.status === "failed"
-                  ? gt`Failed`
-                  : verification?.status === "blocked"
-                    ? gt`Blocked`
-                    : notice &&
-                        (verification?.status === "pending" || verification?.status === "running")
-                      ? notice
-                      : verification?.status === "pending"
-                        ? progress === "resuming"
-                          ? requestProgressText("resuming", gt)
-                          : gt`Queued for verification`
-                        : verification?.status === "running"
-                          ? gt`Verifying`
-                          : verification?.status === "verified"
-                            ? gt`Verified`
-                            : gt`Unknown`}{" "}
+              : waitsForCheck && (projectPassed || verification?.status === "verified")
+                ? earlierChecksPassedText(gt)
+                : projectPassed
+                  ? gt`Project checks passed`
+                  : verification?.status === "failed"
+                    ? gt`Failed`
+                    : verification?.status === "blocked"
+                      ? gt`Blocked`
+                      : notice &&
+                          (verification?.status === "pending" || verification?.status === "running")
+                        ? notice
+                        : verification?.status === "pending"
+                          ? progress === "resuming"
+                            ? requestProgressText("resuming", gt)
+                            : gt`Queued for verification`
+                          : verification?.status === "running"
+                            ? gt`Verifying`
+                            : verification?.status === "verified"
+                              ? gt`Verified`
+                              : gt`Unknown`}{" "}
           {!judgment && verification?.detail && blockedDetail(verification.detail)}
         </span>
         {refreshButton}

@@ -15,6 +15,8 @@ import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";
 import * as Meter from "../../execution/ProviderMeteredDispatcher.ts";
 import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
+import * as JobStore from "../../distributed/JobStore.ts";
+import { readOpenChecks } from "../../distributed/PausedChecks.ts";
 import { localUndoView } from "../../execution/LocalDelivery.ts";
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
 import { retryCheck } from "../../verification/ProjectChecks.ts";
@@ -303,6 +305,7 @@ const decisions = {
     factory_org_project_policy_overrides
     factory_org_request_budgets
     factory_org_role_policies
+    factory_paused_checks
     factory_placement_history
     factory_plugins
     factory_project_admissions
@@ -447,6 +450,19 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { root, db, target } = yield* fixture;
+      const offer = {
+        workerId: "runner",
+        slots: 1,
+        actions: [
+          {
+            projectId: "project",
+            actionId: "test",
+            version: 1,
+            contentSha256: "0".repeat(64),
+            capabilities: ["lint"],
+          },
+        ],
+      };
       const old = NodePath.join(root, "checkout");
       NodeFS.mkdirSync(old);
       const canary = NodePath.join(old, "untouched");
@@ -464,6 +480,18 @@ it.effect(
         VALUES ('outer','build',1,'first','running',1);
       INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms,pending_decision_id)
         VALUES('run','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','first','waiting_approval','[]','{}',1,1,1,'decision');
+      INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES('paused','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','second','running','check','[]','{}',1,1,1);
+      INSERT INTO factory_paused_checks(run_id,node_id,project_id,request_id,action_id,revision,attempt,message,paused_at_ms,ends_at_ms)
+        VALUES('paused','check','project','waiting','test','head',1,'did not run',1,9999999999999);
+      INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES('pressed','project','build',1,hex(zeroblob(32)),'[]','[]','{}','{}','third','running','check','[]','{}',1,1,1);
+      INSERT INTO factory_paused_checks(run_id,node_id,project_id,request_id,action_id,revision,attempt,presses,message,paused_at_ms,ends_at_ms)
+        VALUES('pressed','check','project','pressed','test','head',2,1,'did not run',NULL,9999999999999);
+      INSERT INTO factory_approval_wakeups(wakeup_id,decision_id,correlation_id,interpreted_run_id,gate_id,intent_revision,status,created_at_ms)
+        VALUES('press','check:pressed:check:1','corr','pressed','check:check',1,'pending',1);
+      INSERT INTO factory_distributed_jobs(job_id,project_id,request_id,run_id,step_id,action_id,content_sha256,revision,capability,version,timeout_ms,state,deadline_ms,created_at_ms,updated_at_ms)
+        VALUES('${"2".repeat(64)}','project','pressed','pressed','check#2','test',hex(zeroblob(32)),hex(zeroblob(20)),'lint',1,30000,'queued',9999999999999,1,1);
       INSERT INTO factory_steering_decisions(decision_id,card_json,state,opened_at) VALUES('decision','{}','open','now');
       UPDATE factory_execution_correlations SET outer_run_id='outer',interpreted_run_id='run';
       INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,status,created_at_ms,updated_at_ms,base_branch,base_sha,landed_base_sha,merge_commit_sha,intent_revision,local_delivery)
@@ -483,7 +511,13 @@ it.effect(
         const [starter] =
           yield* sql`SELECT status,error_message FROM factory_workflow_starter_runs`;
         assert.deepEqual({ ...starter }, { status: "failed", error_message: detachedReason });
-        const [run] = yield* sql`SELECT status FROM factory_interpreter_runs`;
+        assert.strictEqual((yield* readOpenChecks(sql, ["paused", "pressed"])).size, 0);
+        // The check someone ran again on the old computer never starts from the copy.
+        assert.isNull(yield* JobStore.claim(offer));
+        assert.isEmpty(
+          yield* sql`SELECT 1 FROM factory_approval_wakeups WHERE status IN ('pending','claimed')`,
+        );
+        const [run] = yield* sql`SELECT status FROM factory_interpreter_runs WHERE run_id='run'`;
         assert.equal(run?.status, "failed");
         const undo = Option.getOrThrow(yield* ledger.getCorrelationById("undo"));
         assert.isTrue(undo.localDelivery);
@@ -506,6 +540,11 @@ it.effect(
         assert.deepEqual(yield* retryCheck(sql, "candidate", "test"), []);
         assert.equal((yield* ledger.getCandidateVerification("candidate"))?.status, "blocked");
       }).pipe(Effect.provide(Layer.mergeAll(sqlite, Ledger.layer.pipe(Layer.provide(sqlite)))));
+      const source = NodeSqliteClient.layer({
+        filename: NodePath.join(root, "userdata/statev2.sqlite"),
+      });
+      const claimed = yield* JobStore.claim(offer).pipe(Effect.provide(source));
+      assert.strictEqual(claimed?.job.jobId, "2".repeat(64));
       assert.equal(NodeFS.readFileSync(canary, "utf8"), "safe");
       db.exec(
         "INSERT INTO factory_candidate_job_history(candidate_id,status,rerun_command_id,rerun_by,rerun_at_ms) VALUES('other','blocked','restore:candidate','system:restore',1)",
