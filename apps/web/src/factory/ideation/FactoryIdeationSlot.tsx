@@ -29,7 +29,11 @@ import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import {
+  useAccessUnanswered,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { ChatIntake, shownQueueRefusal } from "../intake/ChatIntake";
 import { submitManualPmPush } from "../intake/intakeRpc";
@@ -363,6 +367,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         })
       : null,
   );
+  const accessUnanswered = useAccessUnanswered(
+    environmentId,
+    JSON.stringify([projectId, requestId, props.actorId]),
+    [roster],
+  );
   const member = roster.data?.submission;
   const access = roster.data?.requestAccess;
   // Same rule as the server (IdeationPlatforms.choosesPlatform): with a mobile verifier set up,
@@ -688,15 +697,18 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             type="button"
             data-testid="factory-ideation-start-btn"
             disabled={
-              busy ||
+              !writable ||
               !trimmedBrief ||
               briefTooLong ||
               outdated ||
               !!requestHold ||
-              roster.isPending ||
+              accessUnanswered ||
               !platform
             }
-            onClick={() =>
+            // Disabling the pressed button would drop keyboard focus.
+            aria-disabled={pending || undefined}
+            onClick={() => {
+              if (pending) return;
               void runAction(() =>
                 startFactoryIdeationSession(registry, environmentId, {
                   projectId,
@@ -705,8 +717,8 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                   ...(platform ? { platform } : {}),
                   ...(reviseFrom ? { reviseFrom } : {}),
                 }),
-              )
-            }
+              );
+            }}
           >
             {pending ? gt`Starting…` : reviseFrom ? gt`Revise spec` : gt`Continue to questions`}
           </Button>

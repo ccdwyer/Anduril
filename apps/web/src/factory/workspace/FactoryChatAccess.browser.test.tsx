@@ -5,7 +5,9 @@ import {
   type FactoryIdeationSessionView,
   FactoryRequestId,
   FactoryRolesError,
+  FactoryIdeationError,
   FACTORY_IDEATION_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   SteeringAuthorId,
 } from "@t3tools/contracts";
@@ -33,7 +35,9 @@ import {
 import { act, render } from "../../../test/render";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { PublishedStarterStatus } from "../authoring/IntakeStarter";
+import { FactoryIdeationSlot } from "../ideation/FactoryIdeationSlot";
 import { ChatIntake } from "../intake/ChatIntake";
+import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { MobileVerifierNotice } from "../intake/MobileVerifierNotice";
 
 vi.mock(
@@ -95,19 +99,74 @@ it("reaches Factory sign-in from an existing chat in one action and retains the 
 const alice = SteeringAuthorId.make("alice");
 const bob = SteeringAuthorId.make("bob");
 
+/** Replies that wait while held. */
+function gate() {
+  const reply = { held: null as Promise<void> | null, waiting: 0 };
+  return {
+    reply,
+    answer: <A,>(value: () => A) =>
+      Effect.promise(async () => {
+        reply.waiting++;
+        await reply.held;
+        reply.waiting--;
+        return value();
+      }),
+    hold: () => {
+      const held = Promise.withResolvers<void>();
+      reply.held = held.promise;
+      return async () => {
+        reply.held = null;
+        await act(() => held.resolve());
+        await vi.waitFor(() => expect(reply.waiting).toBe(0));
+      };
+    },
+  };
+}
+
+const approvedSession = (id: string): FactoryIdeationSessionView => ({
+  sessionId: `ideation:${id}`,
+  projectId: PROJECT_ID,
+  requestId: id,
+  ownerActorId: alice,
+  stage: "ready_for_build",
+  currentVersion: 1,
+  intentRevision: 1,
+  shortPathOfferedVersion: null,
+  shortPathReason: null,
+  shortPathSelected: false,
+  yoloEnabled: false,
+  yeetEnabled: false,
+  yoloBuilt: false,
+  yeetBuilt: false,
+  yoloSensitive: [],
+  ownerWaitStartedAtMs: null,
+  updateWaitStartedAtMs: null,
+  approvedDraftIds: [],
+  frozenCriteria: [
+    {
+      platform: "web",
+      criterionId: "greeting",
+      title: "Welcome banner",
+      setup: "",
+      steps: [],
+      expectedObservations: ["Welcome back"],
+    },
+  ],
+  frozenCriteriaSha256: "a".repeat(64),
+  createdAtMs: 0,
+  updatedAtMs: 0,
+  questions: [],
+  versions: [],
+  engineerNotes: [],
+  annotations: [],
+});
+
 /** An open "New work item" form, filled from the brief Alice approved. Drafts outlive a test. */
 async function approvedForm(chat: string) {
   await using stack = new AsyncDisposableStack();
   const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
   const person = { id: alice, access: "allowed" as "allowed" | "role_required" | null };
-  const reply = { held: null as Promise<void> | null, waiting: 0 };
-  const answer = <A,>(value: () => A) =>
-    Effect.promise(async () => {
-      reply.waiting++;
-      await reply.held;
-      reply.waiting--;
-      return value();
-    });
+  const { reply, answer, hold } = gate();
   stack.use(installFakeEnvironment([]));
   stack.use(
     answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
@@ -134,46 +193,9 @@ async function approvedForm(chat: string) {
       ),
     ),
   );
-  const session = (id: string): FactoryIdeationSessionView => ({
-    sessionId: `ideation:${id}`,
-    projectId: PROJECT_ID,
-    requestId: id,
-    ownerActorId: alice,
-    stage: "ready_for_build",
-    currentVersion: 1,
-    intentRevision: 1,
-    shortPathOfferedVersion: null,
-    shortPathReason: null,
-    shortPathSelected: false,
-    yoloEnabled: false,
-    yeetEnabled: false,
-    yoloBuilt: false,
-    yeetBuilt: false,
-    yoloSensitive: [],
-    ownerWaitStartedAtMs: null,
-    updateWaitStartedAtMs: null,
-    approvedDraftIds: [],
-    frozenCriteria: [
-      {
-        platform: "web",
-        criterionId: "greeting",
-        title: "Welcome banner",
-        setup: "",
-        steps: [],
-        expectedObservations: ["Welcome back"],
-      },
-    ],
-    frozenCriteriaSha256: "a".repeat(64),
-    createdAtMs: 0,
-    updatedAtMs: 0,
-    questions: [],
-    versions: [],
-    engineerNotes: [],
-    annotations: [],
-  });
   stack.use(
     answerRpc(FACTORY_IDEATION_WS_METHODS.getSession, (input: { readonly requestId: string }) =>
-      answer(() => ({ session: session(input.requestId) })),
+      answer(() => ({ session: approvedSession(input.requestId) })),
     ),
   );
   const chatForm = (id: string) => (
@@ -192,15 +214,6 @@ async function approvedForm(chat: string) {
   await title.fill("Greet people");
   const field = title.element();
   expect(document.activeElement).toBe(field);
-  const hold = () => {
-    const held = Promise.withResolvers<void>();
-    reply.held = held.promise;
-    return async () => {
-      reply.held = null;
-      await act(() => held.resolve());
-      await vi.waitFor(() => expect(reply.waiting).toBe(0));
-    };
-  };
   const resources = stack.move();
   return {
     screen,
@@ -349,4 +362,213 @@ it("never shows one member's form while a new connection checks who is signed in
     expect(form.screen.container.textContent).toContain("Only the person who started this brief"),
   );
   expect(form.title.query()).toBeNull();
+});
+
+/** A new request with a brief typed, focused on "Continue to questions". */
+async function typedBrief(chat: string) {
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const { reply, answer, hold } = gate();
+  const permission = { access: "allowed" as "allowed" | "role_required" | null };
+  const start = vi.fn(() =>
+    answer(() => null).pipe(
+      Effect.andThen(
+        Effect.fail(new FactoryIdeationError({ reason: "store", message: "Not saved" })),
+      ),
+    ),
+  );
+  stack.use(installFakeEnvironment([]));
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+      Effect.succeed({
+        principal: {
+          actorId: alice,
+          displayName: alice,
+          rolesByProject: { [PROJECT_ID]: ["pm"] },
+          globalOperator: false,
+        },
+      }),
+    ),
+  );
+  stack.use(
+    answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+      answer(() => ({
+        members: [],
+        submission: { actorId: alice, projectId: PROJECT_ID, access: "allowed" },
+        requestAccess: { steer: permission.access, approve: permission.access },
+      })).pipe(
+        Effect.filterOrFail(
+          () => permission.access !== null,
+          () => new FactoryRolesError({ reason: "store", message: "Roles are unavailable" }),
+        ),
+      ),
+    ),
+  );
+  stack.use(
+    answerRpc(FACTORY_IDEATION_WS_METHODS.getSession, () =>
+      Effect.fail(new FactoryIdeationError({ reason: "not_found", message: "No request" })),
+    ),
+  );
+  stack.use(answerRpc(FACTORY_IDEATION_WS_METHODS.startSession, start));
+  const screen = stack.use(
+    await render(
+      <RegistryContext value={registry}>
+        <FactoryIdeationSlot
+          environmentId={ENVIRONMENT_ID}
+          projectId={PROJECT_ID}
+          requestId={FactoryRequestId.make(chat)}
+          defaultOpen
+        />
+      </RegistryContext>,
+    ),
+  );
+  await screen.getByTestId("factory-ideation-brief").fill("Greet returning customers");
+  const button = screen.getByTestId("factory-ideation-start-btn");
+  await expect.element(button).toBeEnabled();
+  const element = button.element();
+  if (!(element instanceof HTMLElement)) throw new Error("Not focusable");
+  element.focus();
+  const resources = stack.move();
+  return {
+    button,
+    element,
+    permission,
+    start,
+    reply,
+    hold,
+    recheck: async () => {
+      const release = hold();
+      await act(() =>
+        registry.refresh(
+          factoryRolesEnvironment.listProjectMembers({
+            environmentId: ENVIRONMENT_ID,
+            input: { projectId: PROJECT_ID, submissionFor: alice },
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(reply.waiting).toBe(1));
+      return release;
+    },
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+it("keeps “Continue to questions” focused and enabled while access is checked again", async () => {
+  await using brief = await typedBrief("continue");
+  const release = await brief.recheck();
+  expect(brief.element).toBeEnabled();
+  expect(document.activeElement).toBe(brief.element);
+  await release();
+  expect(document.activeElement).toBe(brief.element);
+});
+
+it.for([
+  { end: "says no", access: "role_required" },
+  { end: "fails", access: null },
+] as const)(
+  "disables “Continue to questions” when a repeated access check $end",
+  async ({ end, access }) => {
+    await using brief = await typedBrief(`continue ${end}`);
+    const release = await brief.recheck();
+    brief.permission.access = access;
+    await release();
+    await expect.element(brief.button).toBeDisabled();
+  },
+);
+
+it("disables “Continue to questions” until a new connection has checked access", async () => {
+  await using brief = await typedBrief("continue reconnect");
+  const release = brief.hold();
+  dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Dropped" }));
+  await vi.waitFor(() => expect(brief.reply.waiting).toBe(1));
+  await expect.element(brief.button).toBeDisabled();
+  await release();
+  await expect.element(brief.button).toBeEnabled();
+});
+
+it("sends one request for repeated presses and keeps focus while it is sent", async () => {
+  await using brief = await typedBrief("continue twice");
+  const release = brief.hold();
+  await userEvent.keyboard("{Enter}{Enter} ");
+  expect(document.activeElement).toBe(brief.element);
+  expect(brief.element.getAttribute("aria-disabled")).toBe("true");
+  await release();
+  await vi.waitFor(() => expect(brief.element.getAttribute("aria-disabled")).toBeNull());
+  expect(brief.start).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(brief.element);
+});
+
+it("keeps the receipt's “Refresh” focused through reloads, and reloads once per press", async () => {
+  using _environment = installFakeEnvironment([]);
+  using stack = new DisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+  const { reply, answer, hold } = gate();
+  const requestId = FactoryRequestId.make("receipt");
+  using _whoami = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+    Effect.succeed({
+      principal: {
+        actorId: alice,
+        displayName: alice,
+        rolesByProject: { [PROJECT_ID]: ["pm"] },
+        globalOperator: false,
+      },
+    }),
+  );
+  using _members = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+    Effect.succeed({
+      members: [],
+      submission: { actorId: alice, projectId: PROJECT_ID, access: "allowed" },
+    }),
+  );
+  using _session = answerRpc(FACTORY_IDEATION_WS_METHODS.getSession, () =>
+    Effect.succeed({ session: approvedSession(requestId) }),
+  );
+  const reads = vi.fn(() => answer(() => ({ workItems: [], operations: [] })));
+  using _list = answerRpc(FACTORY_INTAKE_WS_METHODS.listWorkItems, reads);
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <ChatIntake
+        environmentId={ENVIRONMENT_ID}
+        projectId={PROJECT_ID}
+        requestId={requestId}
+        quick={{
+          sessionId: `ideation:${requestId}`,
+          revision: 1,
+          hash: "a".repeat(64),
+          queuedWorkItemId: "wi:one",
+        }}
+      />
+    </RegistryContext>,
+  );
+  const button = screen.getByTestId("refresh-approved-work");
+  await expect.element(button).toBeEnabled();
+  const element = button.element();
+  if (!(element instanceof HTMLElement)) throw new Error("Not focusable");
+  element.focus();
+  const settled = reads.mock.calls.length;
+
+  const reloaded = hold();
+  await act(() =>
+    registry.refresh(
+      factoryIntakeEnvironment.listWorkItems({
+        environmentId: ENVIRONMENT_ID,
+        input: { projectId: PROJECT_ID, requestId, includeOperations: true, controlsFor: alice },
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(reply.waiting).toBe(1));
+  expect(element).toBeEnabled();
+  expect(element.getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(element);
+  await reloaded();
+
+  const pressed = hold();
+  await userEvent.keyboard("{Enter}{Enter} ");
+  await vi.waitFor(() => expect(reply.waiting).toBe(1));
+  expect(element.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(element);
+  await pressed();
+  await vi.waitFor(() => expect(element.getAttribute("aria-disabled")).toBeNull());
+  expect(reads).toHaveBeenCalledTimes(settled + 2);
+  expect(document.activeElement).toBe(element);
 });
