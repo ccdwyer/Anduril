@@ -48,52 +48,65 @@ export const pauseWhenNotRun =
     inner: TrustedActionHandler,
   ): TrustedActionHandler =>
   (context) =>
-    inner(context).pipe(
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          const { runId, node, definition } = context;
-          const row = yield* readPausedCheck(options.stateSql, runId, node.nodeId);
-          const attempt = row?.attempt ?? 1;
-          const nowMs = yield* Clock.currentTimeMillis;
-          // This version of the project can never run on a worker, so another try can't help.
-          if (didNotRun(error) && error.notRun?.reason !== "source_refused") {
-            const request = yield* pausableRequest(options.stateSql, runId);
-            if (!request) return yield* error;
-            // No computer took this try: keep what the last computer reported.
-            const last = error.notRun ?? row;
+    Effect.gen(function* () {
+      const { runId, node, definition } = context;
+      const row = yield* readPausedCheck(options.stateSql, runId, node.nodeId).pipe(
+        Effect.mapError(storeFailed),
+      );
+      const attempt = row?.attempt ?? 1;
+      return yield* inner(context).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            // This version of the project can never run on a worker, so another try can't help.
+            if (didNotRun(error) && error.notRun?.reason !== "source_refused") {
+              const request = yield* pausableRequest(options.stateSql, runId);
+              if (!request) return yield* error;
+              // No computer took this try: keep what the last computer reported.
+              const last = error.notRun ?? row;
+              yield* pauseCheck(options.stateSql, {
+                run_id: runId,
+                node_id: node.nodeId,
+                project_id: definition.projectId,
+                request_id: request.request_id,
+                action_id: node.trustedAction.actionId,
+                revision: error.revision,
+                attempt,
+                presses: row?.presses ?? 0,
+                reason: last?.reason ?? null,
+                program: last?.program ?? null,
+                host_name: error.hostName ?? row?.host_name ?? null,
+                message: error.message,
+                note: error.note,
+                nowMs,
+              });
+              return yield* paused({ action_id: node.trustedAction.actionId });
+            }
+            if (!row || error.reason === "builds_disabled") return yield* error;
+            // The first job proves nothing ran. While this try has no job of its own, that still holds,
+            // so whatever kept it from being queued must not end the build.
+            const queued = yield* JobStore.status(checkJob(runId, node.nodeId, attempt).jobId).pipe(
+              Effect.provideService(SqlClient.SqlClient, options.sql),
+            );
+            if (queued || !(yield* pausableRequest(options.stateSql, runId))) return yield* error;
             yield* pauseCheck(options.stateSql, {
-              run_id: runId,
-              node_id: node.nodeId,
-              project_id: definition.projectId,
-              request_id: request.request_id,
-              action_id: node.trustedAction.actionId,
-              revision: error.revision,
-              attempt,
-              reason: last?.reason ?? null,
-              program: last?.program ?? null,
-              host_name: error.hostName ?? row?.host_name ?? null,
-              message: error.notRun || !row ? error.message : row.message,
-              note: error.notRun ? null : error.message,
+              ...row,
+              message: `Check “${row.action_id}” could not be started again: ${error.message}`,
+              note: error.message,
               nowMs,
             });
-            return yield* paused({ action_id: node.trustedAction.actionId });
-          }
-          if (!row || error.reason === "builds_disabled") return yield* error;
-          // The first job proves nothing ran. While this try has no job of its own, that still holds,
-          // so whatever kept it from being queued must not end the build.
-          const queued = yield* JobStore.status(checkJob(runId, node.nodeId, attempt).jobId).pipe(
-            Effect.provideService(SqlClient.SqlClient, options.sql),
-          );
-          if (queued || !(yield* pausableRequest(options.stateSql, runId))) return yield* error;
-          yield* pauseCheck(options.stateSql, { ...row, note: error.message, nowMs });
-          return yield* paused(row);
-        }).pipe(
-          Effect.mapError((failure) =>
-            failure._tag === "FactoryAuthoringError" ? failure : storeFailed(),
+            return yield* paused(row);
+          }).pipe(
+            Effect.mapError((failure) =>
+              failure._tag === "FactoryAuthoringError" ? failure : storeFailed(),
+            ),
           ),
         ),
-      ),
-    );
+      );
+    });
+
+const waitIsOver = (row: PausedCheckRow, nowMs: number) =>
+  row.presses >= MAX_CHECK_RERUNS || nowMs >= row.ends_at_ms;
 
 /** Keeps a paused check where it is, or ends it. It goes before the lookup of the check itself. */
 export const holdPausedCheck =
@@ -103,12 +116,22 @@ export const holdPausedCheck =
       const row = yield* readPausedCheck(stateSql, runId, nodeId);
       if (!row || row.paused_at_ms === null) return;
       const off = yield* buildsDecision(stateSql, projectId);
-      if (buildsConfirmedOff(off))
+      if (buildsConfirmedOff(off)) {
+        // The switch ends the build here, not the check.
+        yield* stateSql`UPDATE factory_paused_checks SET paused_at_ms=NULL
+          WHERE run_id=${runId} AND node_id=${nodeId}`;
         return yield* new StepFailed({ reason: "builds_disabled", message: buildsOffMessage(off) });
-      if ((yield* Clock.currentTimeMillis) >= row.ends_at_ms)
+      }
+      if (waitIsOver(row, yield* Clock.currentTimeMillis))
         return yield* new StepFailed({
           reason: "store",
-          message: `${row.message} Nobody ran it again within 7 days.`,
+          message: `${row.message} ${
+            row.presses >= MAX_CHECK_RERUNS
+              ? `It was tried again ${MAX_CHECK_RERUNS} times.`
+              : row.presses > 0
+                ? "It did not run within 7 days."
+                : "Nobody ran it again within 7 days."
+          }`,
         });
       return yield* paused(row);
     }).pipe(Effect.catchTags({ SqlError: () => Effect.fail(storeFailed()) }));
@@ -133,12 +156,25 @@ export const rerunCheck = Effect.fn("CheckRerun.rerunCheck")(function* (
   presses: number,
 ) {
   const refuse = (refused: FactoryCheckRerunRefusal): FactoryCheckRerunResult => ({ refused });
+  const binding = sql<{ correlation_id: string; intent_revision: number }>`
+    SELECT c.correlation_id,c.intent_revision FROM factory_execution_correlations c
+    JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id
+    JOIN factory_paused_checks p ON ${openCheck(sql)}
+    WHERE p.run_id=${seen.run_id} AND p.node_id=${seen.node_id}
+      AND c.status IN ('running','waiting_approval')`;
+  const held = Effect.gen(function* () {
+    if ((yield* readInstalledControlMode(sql)) === "freeze") return "frozen" as const;
+    const off = yield* buildsDecision(sql, seen.project_id);
+    if (off === "unreadable" || off === "unchecked") return "unavailable" as const;
+    if (off) return "builds_off" as const;
+    return waitIsOver(seen, yield* Clock.currentTimeMillis) ? ("expired" as const) : null;
+  });
+  if (!(yield* binding).length) return refuse("ended");
   // An earlier press already took this offer.
   if (seen.presses > presses) return {};
-  if ((yield* readInstalledControlMode(sql)) === "freeze") return refuse("frozen");
-  if (yield* buildsDecision(sql, seen.project_id)) return refuse("builds_off");
-  if (seen.presses >= MAX_CHECK_RERUNS) return refuse("limit");
-  if ((yield* Clock.currentTimeMillis) >= seen.ends_at_ms) return refuse("expired");
+  if (seen.presses < presses || seen.paused_at_ms === null) return refuse("stale");
+  const early = yield* held;
+  if (early) return refuse(early);
   const changed = yield* rerunRefusal(sql, seen);
   if (changed) return refuse(changed);
   const last = yield* JobStore.status(checkJob(seen.run_id, seen.node_id, seen.attempt).jobId).pipe(
@@ -149,13 +185,11 @@ export const rerunCheck = Effect.fn("CheckRerun.rerunCheck")(function* (
     last !== null && (!!last.checkNotRun || (last.state === "cancelled" && last.workerId === null));
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const [bound] = yield* sql<{ correlation_id: string; intent_revision: number }>`
-        SELECT c.correlation_id,c.intent_revision FROM factory_execution_correlations c
-        JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id
-        JOIN factory_paused_checks p ON ${openCheck(sql)}
-        WHERE p.run_id=${seen.run_id} AND p.node_id=${seen.node_id}
-          AND c.status IN ('running','waiting_approval')`;
+      const [bound] = yield* binding;
       if (!bound) return refuse("ended");
+      // Reading Git and the queue takes time, and any of this can change meanwhile.
+      const late = yield* held;
+      if (late) return refuse(late);
       const [taken] = yield* sql<PausedCheckRow>`UPDATE factory_paused_checks
         SET attempt=${seen.attempt + (ranNothing ? 1 : 0)},presses=presses+1,paused_at_ms=NULL,note=NULL
         WHERE run_id=${seen.run_id} AND node_id=${seen.node_id} AND presses=${presses}
@@ -177,8 +211,8 @@ export const rerunCheck = Effect.fn("CheckRerun.rerunCheck")(function* (
 const WAKEUP_GAP_MS = 10 * 60_000;
 
 /**
- * Ends paused checks whose time is over or whose builds were switched off, and gives the button back
- * when a press could not be carried out. A freeze only holds: nothing ends or starts under it.
+ * Ends paused checks whose time or tries are used up or whose builds were switched off, and gives the
+ * button back when a press could not be carried out. A freeze only holds: nothing ends or starts under it.
  */
 export const sweepPausedChecks = Effect.fn("CheckRerun.sweepPausedChecks")(function* ({
   sql,
@@ -214,7 +248,7 @@ export const sweepPausedChecks = Effect.fn("CheckRerun.sweepPausedChecks")(funct
   for (const row of waiting) {
     if (!off.has(row.project_id))
       off.set(row.project_id, buildsConfirmedOff(yield* buildsDecision(sql, row.project_id)));
-    if (!off.get(row.project_id) && nowMs < row.ends_at_ms) continue;
+    if (!off.get(row.project_id) && !waitIsOver(row, nowMs)) continue;
     yield* ledger.enqueueApprovalWakeup({
       decisionId: wakeupId(row, `end:${nowMs}`),
       correlationId: row.correlation_id,

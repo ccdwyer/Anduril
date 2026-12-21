@@ -11793,23 +11793,26 @@
   "0ebc3a7fd7185e43": "Kontroller väntar",
   "094c3250d2163d3e": "Datorn som byggde detta tappade kontakten, så resultatet är okänt. Det kan redan ha debiterats. Inget nytt startades, och bygget fortsätter inte om datorn ansluts igen. En projektägare kan öppna Körningsdetaljer, godta den uppskattade kostnaden och sedan starta igen. Att starta igen kan kosta en andra gång.",
   "72933a17c88bf617": "Okänt resultat. Arbetet kan redan ha utförts. Be serverägaren kontrollera vad som hände innan du startar igen.",
-  "30f266862820cb60": "Kontrollens fil på den här arbetsnoden saknas, har ändrats eller kan inte läsas. Återställ den, eller ta bort arbetsnoden och lägg till den igen.",
-  "38eb78b537ce1061": "Den här arbetsnoden kunde inte hämta den här versionen av projektet. Kontrollera dess Git, dess åtkomst till repot och dess lediga diskutrymme.",
-  "31aff6abb3c516ef": "Den här versionen av projektet innehåller en specialfil eller en länk som inte leder till något inuti projektet. En arbetsnod kör inte sådana. Ta bort den från projektet.",
-  "2cdaba2915f9b250": "Den här arbetsnoden kunde inte förbereda kontrollen. Kontrollera dess lediga diskutrymme och behörigheter. Det kan också ha tagit för lång tid.",
-  "0cd9e89ad13892be": [
-    "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad, ”",
+  "e99796ef18f22598": "Kontrollens fil på den datorn saknas, har ändrats eller kan inte läsas.",
+  "ede21f366deda66a": "Återställ den, eller ta bort arbetsnoden under Anslutningar → Arbetsnoder och lägg till den igen. Kör sedan kontrollen igen.",
+  "56a6e676163bbac0": "Den datorn kunde inte hämta den här versionen av projektet.",
+  "82157a7b88e9f66e": "Kontrollera dess Git, dess åtkomst till repot och dess lediga diskutrymme och kör sedan kontrollen igen.",
+  "a20356061f790908": [
+    "Programmet som startar kontrollen, ”",
     ["program"],
-    "”, kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator."
+    "”, saknas på den datorn eller kan inte startas, eller så är kontrollens fil avsedd för en annan typ av dator."
   ],
-  "c4a526f2f9b9481c": "Den här arbetsnoden kunde inte starta kontrollen. Programmet som anges på dess första rad kan saknas där, eller så är kontrollens fil avsedd för en annan typ av dator.",
-  "ffcc51d65ea7f6cb": [
-    "Kontrollen avbröts eftersom ”",
+  "940837a76cb29fef": "Programmet som startar kontrollen saknas på den datorn eller kan inte startas, eller så är kontrollens fil avsedd för en annan typ av dator.",
+  "c81ee5698135e25b": "Installera eller reparera det där, eller pausa arbetsnoden under Anslutningar → Arbetsnoder så att en annan dator tar kontrollen. Kör sedan kontrollen igen.",
+  "00b63aed8f408897": [
+    "Programmet ”",
     ["program"],
-    "” inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet."
+    "” saknas på den datorn eller kan inte startas."
   ],
-  "33c9f85adf5441df": "Kontrollen avbröts eftersom ett program som den behöver inte hittades eller inte kunde köras. Det kan saknas på den här arbetsnoden, eller så kan ändringen ha tagit bort det från projektet.",
-  "a70574060b1ba3fd": "Den här arbetsnoden kunde inte köra kontrollen.",
+  "5d874bde9d84ce9e": "Ett program som kontrollen behöver saknas på den datorn eller kan inte startas.",
+  "eaa2737d1aed1481": "Installera eller reparera det där och kör sedan kontrollen igen.",
+  "464a6b978464ac12": "Den datorn kunde inte förbereda kontrollen eller tog för lång tid på sig.",
+  "a28f6986c7a2148b": "Kontrollera dess lediga diskutrymme och behörigheter och kör sedan kontrollen igen.",
   "646f1ed251d83a4f": "Det finns inget att godkänna än. Godkännandet öppnas när den här kontrollen är godkänd.",
   "26323b7aa6213dd0": [
     [
@@ -14637,20 +14640,25 @@
     ["check"],
     "” startar när en dator som kan köra den är ledig."
   ],
-  "f0106c0cb2d910dd": [
+  "1e3fa0bc87a147ce": [
     "Kontrollen ”",
     ["check"],
-    "” kördes inte på ",
+    "” kunde inte köras på ",
     ["computer"],
-    ", så inget bedömdes."
+    ", så din kod har inte kontrollerats än."
   ],
-  "57939eac5286ab58": ["Kontrollen ”", ["check"], "” kördes inte, så inget bedömdes."],
+  "0bda10d6102471c1": [
+    "Kontrollen ”",
+    ["check"],
+    "” kunde inte köras, så din kod har inte kontrollerats än."
+  ],
+  "38b471b9d3539140": "Det var det sista försöket, så bygget avslutas.",
+  "431355f5fc2c85a0": "En projektägare kan åtgärda detta och köra kontrollen igen.",
+  "529ed00a124dc5f7": "Den använder samma bygge och kostar inget.",
   "19bf6632ec007178": ["Det senaste försöket startade inte: ", ["note"]],
   "f5a3b835b438d55a": ["Nya försök: ", ["count"], " av ", ["max"], "."],
-  "153f31441707d869": "En projektägare kan köra den igen på samma bygge.",
-  "f51cf1b7a59775a0": "Åtgärda detta och kör sedan kontrollen igen. Den använder samma bygge och kostar inget.",
-  "eec7b06ff699cc54": "Den kan inte köras igen: alla försök är förbrukade. Pausa bygget på tavlan eller låt det avslutas.",
   "46b80005ef41d892": ["Bygget väntar till ", ["time"], " och avslutas sedan."],
+  "96305d548d25bbde": "Om den här begäran tog bort programmet från projektet hjälper det inte: pausa bygget och starta ett nytt.",
   "3f661cf6f276edfa": "Håll ned",
   "f0e1a3c479431623": "Blockerat kommando",
   "5d683d82779e7fbb": "Arbetet återupptogs efter stopp",

@@ -3755,24 +3755,25 @@
     ["check"],
     " » démarre dès qu’un ordinateur capable de l’exécuter est libre."
   ],
-  "f0106c0cb2d910dd": [
+  "1e3fa0bc87a147ce": [
     "La vérification « ",
     ["check"],
-    " » ne s’est pas exécutée sur ",
+    " » n’a pas pu s’exécuter sur ",
     ["computer"],
-    ", donc rien n’a été évalué."
+    ", votre code n’a donc pas encore été vérifié."
   ],
-  "57939eac5286ab58": [
+  "0bda10d6102471c1": [
     "La vérification « ",
     ["check"],
-    " » ne s’est pas exécutée, donc rien n’a été évalué."
+    " » n’a pas pu s’exécuter, votre code n’a donc pas encore été vérifié."
   ],
+  "38b471b9d3539140": "C’était le dernier essai, le build se termine donc.",
+  "431355f5fc2c85a0": "Un propriétaire du projet peut corriger cela et relancer la vérification.",
+  "529ed00a124dc5f7": "Elle utilise le même build et ne coûte rien.",
   "19bf6632ec007178": ["Le dernier essai n’a pas démarré : ", ["note"]],
   "f5a3b835b438d55a": ["Nouvelles tentatives : ", ["count"], " sur ", ["max"], "."],
-  "153f31441707d869": "Un propriétaire du projet peut la relancer sur le même build.",
-  "f51cf1b7a59775a0": "Corrigez cela, puis relancez la vérification. Elle utilise le même build et ne coûte rien.",
-  "eec7b06ff699cc54": "Impossible de la relancer : tous les essais sont épuisés. Suspendez ce build sur le tableau ou laissez-le se terminer.",
   "46b80005ef41d892": ["Le build attend jusqu’au ", ["time"], ", puis se termine."],
+  "96305d548d25bbde": "Si cette demande a retiré le programme du projet, cela ne suffira pas : suspendez ce build et lancez-en un nouveau.",
   "a39d1717eed5df03": "La vérification n’a pas pu s’exécuter",
   "956329bd07a56d00": "Build terminé. Factory récupérera le résultat à la réouverture.",
   "8fec585293bd9bb3": "Build terminé. Les vérifications attendent la réouverture de Factory.",
@@ -3828,6 +3829,26 @@
     ["builderModel"],
     " et le niveau d’effort par défaut. Modifiez ces paramètres dans Tableau → Configuration du projet → Modèle par défaut ou choisissez un autre ordinateur dans Connexions → Workers."
   ],
+  "e99796ef18f22598": "Le fichier de la vérification sur cet ordinateur est absent, modifié ou illisible.",
+  "ede21f366deda66a": "Restaurez-le, ou retirez ce worker dans Connexions → Workers et ajoutez-le à nouveau. Relancez ensuite la vérification.",
+  "56a6e676163bbac0": "Cet ordinateur n’a pas pu récupérer cette version du projet.",
+  "82157a7b88e9f66e": "Vérifiez son Git, son accès au dépôt et son espace disque libre, puis relancez la vérification.",
+  "a20356061f790908": [
+    "Le programme qui démarre la vérification, « ",
+    ["program"],
+    " », est absent de cet ordinateur ou ne peut pas démarrer, ou le fichier de la vérification est destiné à un autre type d’ordinateur."
+  ],
+  "940837a76cb29fef": "Le programme qui démarre la vérification est absent de cet ordinateur ou ne peut pas démarrer, ou le fichier de la vérification est destiné à un autre type d’ordinateur.",
+  "c81ee5698135e25b": "Installez-le ou réparez-le sur place, ou mettez ce worker en pause dans Connexions → Workers pour qu’un autre ordinateur prenne la vérification. Relancez ensuite la vérification.",
+  "00b63aed8f408897": [
+    "Le programme « ",
+    ["program"],
+    " » est absent de cet ordinateur ou ne peut pas démarrer."
+  ],
+  "5d874bde9d84ce9e": "Un programme nécessaire à la vérification est absent de cet ordinateur ou ne peut pas démarrer.",
+  "eaa2737d1aed1481": "Installez-le ou réparez-le sur place, puis relancez la vérification.",
+  "464a6b978464ac12": "Cet ordinateur n’a pas pu préparer la vérification, ou a mis trop de temps.",
+  "a28f6986c7a2148b": "Vérifiez son espace disque libre et ses autorisations, puis relancez la vérification.",
   "72933a17c88bf617": "Résultat inconnu. Le travail a peut-être déjà été effectué. Demandez au propriétaire du serveur de vérifier ce qui s’est passé avant de relancer.",
   "e121151a772965f8": "Remplacé par une exécution ultérieure",
   "a298ec443239b14e": "Trouvez la dernière révision de la demande et vérifiez son build avant de la passer en revue.",
@@ -3945,9 +3966,10 @@
   "5b02d703ac9244b3": "Seul un propriétaire du projet peut relancer cette vérification.",
   "3b8264afc89862cf": "Factory est gelé, donc rien n’a démarré. Le build continue d’attendre. Relancez la vérification une fois Factory relancé par un opérateur global.",
   "8358d93feb3b6e33": "Les builds sont désactivés pour ce projet, donc rien n’a démarré. La configuration du projet indique qui peut les activer.",
-  "5050a72e2f7421c1": "Le délai pour relancer cette vérification est écoulé, donc le build se termine.",
-  "97c690a64a4bfcbb": "Cette vérification a été modifiée ou supprimée après le démarrage du build, elle ne peut donc pas s’exécuter pour ce build. Restaurez-la ou lancez un nouveau build.",
-  "9162ddd4cff67036": "La branche du build a changé depuis la demande de vérification, donc rien n’a démarré. Restaurez la branche ou lancez un nouveau build.",
+  "a0c13563bb8cb240": "Factory n’a pas pu lire un réglage ou les fichiers du build, donc rien n’a démarré. Le build attend toujours. Réessayez dans un instant.",
+  "94cc1c0a4ac47077": "Le délai pour relancer cette vérification est écoulé, donc rien n’a démarré. Le build se termine sous peu.",
+  "d28c28eb4ebf3ea4": "Cette vérification a été modifiée ou supprimée après le démarrage du build, ou elle n’est plus envoyée à un worker, donc rien n’a démarré. Restaurez-la ou lancez un nouveau build.",
+  "a0359e06d8e55136": "La branche ou ses fichiers ont changé après ce build, donc rien n’a démarré. Restaurez-les ou lancez un nouveau build.",
   "f89505bf00830978": "Ce build n’attend plus la vérification.",
   "10f6d846e0d5c020": "Impossible de modifier le ticket. Actualisez et réessayez.",
   "5e31dfb15809685e": "Seul un propriétaire du projet peut décider si un ticket est un bug.",
@@ -15292,7 +15314,7 @@
   "fe4e0f5ac42a1099": "Voir la décision en attente",
   "5b0a554718245884": "Vérifiez les limites du projet et de la demande avant de lancer une autre tentative.",
   "00ebadb1fb3a0d8d": "Cette étape s’est arrêtée. Inspectez l’activité et les preuves avant de réessayer depuis le chat.",
-  "c1c319fa2eadb6da": "Cette vérification ne s’est pas exécutée, donc rien n’a été évalué. Relancez-la depuis le tableau ou le chat.",
+  "9649292ea1e29877": "Cette vérification n’a pas pu s’exécuter, votre code n’a donc pas encore été vérifié. Le tableau et le chat montrent comment corriger cela.",
   "6cd2333cf1811a0e": "Les entrées de branche affichent leur propre progression. La jonction confirme que toutes les branches sont terminées.",
   "226b9a39db13b99c": " · Coût inconnu",
   "3b6c6200b0393926": " (estimation)",
@@ -26518,6 +26540,7 @@
   "195bec0ea8d187b4": "Approuver ce build ?",
   "9005c0d003408916": "Échec de l’envoi des annotations de la capture d’écran.",
   "d6ede84fe50a80b8": "Vérifier la compilation",
+  "9a86a98edcef257b": "Voir comment corriger",
   "ad2359de20238601": "Relancer la vérification",
   "14d64803e12bc236": "Nouvel élément de travail",
   "460f9b15f3e18ed9": "Espace d’équipe",

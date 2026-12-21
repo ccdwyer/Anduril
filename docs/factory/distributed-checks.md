@@ -158,11 +158,11 @@ A worker that can't run a check says so instead of failing it. Nothing was judge
 
 Fix the cause, or pause that worker so another one takes the check. Then a project owner chooses **Run the check again**. The check runs on the same build, no agent starts and nothing is charged. If no computer can take it, the build goes on waiting and says so. After the check passes, the build continues as usual.
 
-- The build waits for 7 days, and the check can be run again 10 times. Then the build ends with the same reason.
+- The build waits for 7 days. In that time the check can be run again 10 times. When the time is up, or the tenth try could not run either, the build ends and still says that the check couldn't run.
 - To stop waiting, choose **Settle build** on the Board. Switching builds off for the project also ends the wait. While Factory is frozen, the build waits and the button starts nothing.
-- The button refuses when the build's branch or the check itself changed after the build started.
+- The button starts nothing, and says why, when the build's branch or its files changed after the build, or when the check itself was changed, removed or no longer goes to a worker. You can send the same check to another worker.
 - Other builds in the project go on while one waits.
-- A build with an approval in another branch of its workflow opens that approval only after the check has passed.
+- An approval in another branch of the workflow can be given only after the check has passed.
 
 Some builds don't wait. They end, and you start a new run:
 

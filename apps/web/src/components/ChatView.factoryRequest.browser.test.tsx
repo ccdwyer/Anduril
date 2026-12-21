@@ -145,7 +145,7 @@ const blockedRequests = (
     [{ controlHold: "drain" }, "New requests paused", "section=board"],
     [{ workerPaused: true }, "Paused on this server", "section=connections"],
     [{ budgetHold: "max_cost_usd" }, "Request spending limit reached", "Budgets & Outcomes"],
-    [{ run: "running", checkPause }, "Check couldn’t run", "Run the check again"],
+    [{ run: "running", checkPause }, "Check couldn’t run", "See how to fix it"],
   ] as const
 ).map(([fields, label, destination], index) => {
   const thread = threadWithHistory("blocked-" + index, 0);

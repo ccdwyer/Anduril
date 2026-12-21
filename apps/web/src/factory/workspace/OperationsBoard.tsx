@@ -554,7 +554,7 @@ function TicketPanel({
           <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {item.redactedSummary || item.incidentKey}
           </SheetDescription>
-          {guidance ? <p className="text-xs leading-5">{guidance}</p> : null}
+          {guidance ? <p className="text-xs leading-5 whitespace-pre-line">{guidance}</p> : null}
           {op?.question && (
             <p className="text-xs leading-5">
               <AnswerDeadline environmentId={environmentId} question={op.question} />

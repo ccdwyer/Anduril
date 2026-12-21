@@ -6,6 +6,10 @@ import type { CheckNotRunReason } from "./Protocol.ts";
 export const RERUN_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_CHECK_RERUNS = 10;
 
+/** The queue holds one job for each step of a run, so a later try needs its own step. */
+export const tryStep = (nodeId: string, attempt: number) =>
+  attempt === 1 ? nodeId : `${nodeId}#${attempt}`;
+
 /**
  * Worker checks that did not run and can run again on the same build. The rows stay after the run
  * goes on: a check is paused only while its run is still `running` at it and `paused_at_ms` is set.
@@ -74,6 +78,22 @@ export const openCheck = (sql: SqlClient.SqlClient) =>
   sql`p.run_id=r.run_id AND r.status='running'
     AND p.node_id NOT IN (SELECT value FROM json_each(r.completed_node_ids_json))`;
 
+const waitingFirst = (sql: SqlClient.SqlClient) =>
+  sql`ORDER BY p.paused_at_ms IS NULL,p.paused_at_ms,p.node_id`;
+
+/** The check this run stopped at, without the decisions, which a server may not have yet. */
+export const readOpenCheck = Effect.fn("PausedChecks.readOpenOne")(function* (
+  sql: SqlClient.SqlClient,
+  runId: string,
+) {
+  if (!(yield* present(sql))) return null;
+  const [row] = yield* sql<Pick<PausedCheckRow, "node_id" | "paused_at_ms">>`
+    SELECT p.node_id,p.paused_at_ms FROM factory_paused_checks p
+    JOIN factory_interpreter_runs r ON ${openCheck(sql)}
+    WHERE p.run_id=${runId} ${waitingFirst(sql)} LIMIT 1`;
+  return row ?? null;
+});
+
 /** The check each of these runs stopped at. One still waiting for a person comes first. */
 export const readOpenChecks = Effect.fn("PausedChecks.readOpen")(function* (
   sql: SqlClient.SqlClient,
@@ -87,22 +107,25 @@ export const readOpenChecks = Effect.fn("PausedChecks.readOpen")(function* (
       AND instr(d.decision_id,'gate:'||p.run_id||':')=1) AS approval_waiting
     FROM factory_paused_checks p JOIN factory_interpreter_runs r ON ${openCheck(sql)}
     WHERE p.run_id IN ${sql.in(runIds)}
-    ORDER BY p.paused_at_ms IS NULL,p.paused_at_ms,p.node_id`;
+    ${waitingFirst(sql)}`;
   for (const row of rows) if (!open.has(row.run_id)) open.set(row.run_id, row);
   return open;
 });
 
-/** The step a run waits at for someone to run its check again. */
-export const readPausedNode = Effect.fn("PausedChecks.readPausedNode")(function* (
+/**
+ * The checks these failed runs stopped at. One that is still marked as paused ended its run because
+ * it never ran. A try that failed, or builds that went off, leaves no mark.
+ */
+export const readLastTries = Effect.fn("PausedChecks.readLastTries")(function* (
   sql: SqlClient.SqlClient,
-  runId: string,
+  runIds: readonly string[],
 ) {
-  if (!(yield* present(sql))) return null;
-  const [row] = yield* sql<{ readonly node_id: string }>`SELECT p.node_id
-    FROM factory_paused_checks p JOIN factory_interpreter_runs r ON ${openCheck(sql)}
-    WHERE p.run_id=${runId} AND p.paused_at_ms IS NOT NULL
-    ORDER BY p.paused_at_ms,p.node_id LIMIT 1`;
-  return row?.node_id ?? null;
+  if (!runIds.length || !(yield* present(sql))) return new Map<string, PausedCheckRow>();
+  const rows = yield* sql<PausedCheckRow>`SELECT p.* FROM factory_paused_checks p
+    JOIN factory_interpreter_runs r ON r.run_id=p.run_id AND r.status='failed'
+      AND r.current_node_id=p.node_id
+    WHERE p.run_id IN ${sql.in(runIds)}`;
+  return new Map(rows.map((row) => [row.run_id, row]));
 });
 
 /**
@@ -124,10 +147,13 @@ export const pausableRequest = Effect.fn("PausedChecks.pausableRequest")(functio
   return row ?? null;
 });
 
-/** Saves the pause, or refreshes it. The end stays seven days after the first one. */
+/**
+ * Saves the pause, or refreshes it. The end stays seven days after the first one. `presses` is the
+ * count before the try started, so its result can't undo a press that came later.
+ */
 export const pauseCheck = (
   sql: SqlClient.SqlClient,
-  input: Omit<PausedCheckRow, "presses" | "ends_at_ms" | "paused_at_ms"> & {
+  input: Omit<PausedCheckRow, "ends_at_ms" | "paused_at_ms"> & {
     readonly nowMs: number;
   },
 ) =>
@@ -139,4 +165,5 @@ export const pauseCheck = (
       ${input.host_name},${input.message},${input.note},${input.nowMs},${input.nowMs + RERUN_WAIT_MS})
     ON CONFLICT(run_id,node_id) DO UPDATE SET reason=excluded.reason,program=excluded.program,
       host_name=excluded.host_name,message=excluded.message,note=excluded.note,
-      paused_at_ms=excluded.paused_at_ms`;
+      paused_at_ms=excluded.paused_at_ms
+    WHERE factory_paused_checks.presses=${input.presses}`;

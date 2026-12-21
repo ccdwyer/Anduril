@@ -18,7 +18,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as SqlClient from "effect/sql/SqlClient";
-import { MAX_CHECK_RERUNS, readOpenChecks } from "../../distributed/PausedChecks.ts";
+import {
+  MAX_CHECK_RERUNS,
+  readLastTries,
+  readOpenChecks,
+  tryStep,
+} from "../../distributed/PausedChecks.ts";
 import { queueWriterProblem } from "../../distributed/QueueOwnership.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
@@ -644,11 +649,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     sql,
     rows.flatMap((row) => (row.runId && row.run === "running" ? [row.runId] : [])),
   ).pipe(Effect.mapError(storeError));
+  const lastTries = yield* readLastTries(
+    sql,
+    rows.flatMap((row) => (row.runId && row.run === "failed" ? [row.runId] : [])),
+  ).pipe(Effect.mapError(storeError));
   const pauses = new Map<string, NonNullable<FactoryWorkItemOperation["checkPause"]>>();
   const didNotRun = new Set<string>();
   for (const row of rows) {
-    const check = row.runId && openChecks.get(row.runId);
-    if (!check || row.intake === "settled") continue;
+    if (!row.runId || row.intake === "settled") continue;
+    if (lastTries.get(row.runId)?.paused_at_ms != null) didNotRun.add(row.workItemId);
+    const check = openChecks.get(row.runId);
+    if (!check) continue;
     const owner = row.kindEditable === 1;
     pauses.set(row.workItemId, {
       runId: FactoryRunId.make(check.run_id),
@@ -742,13 +753,15 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             .get(id)
             ?.filter((j) => j.project_id === row.projectId && j.request_id === row.requestId) ?? [];
         const checks = matching(row.runId).filter((j) => j.action_id !== "build.codex");
-        // A check that was run again has one job for each try. The last one counts.
-        const node = pauses.get(row.workItemId)?.nodeId ?? row.currentNode;
-        const current = checks.findLast(
-          (j) => j.step_id === node || j.step_id.startsWith(`${node}#`),
-        );
-        const ranNothing = current?.check_not_run_reason != null;
-        if (ranNothing && row.run === "failed") didNotRun.add(row.workItemId);
+        // A check that was run again has one job for each try. Only the last one counts.
+        const again = openChecks.get(row.runId) ?? lastTries.get(row.runId);
+        const step = again ? tryStep(again.node_id, again.attempt) : row.currentNode;
+        const current = checks.find((j) => j.step_id === step);
+        const reason = current?.check_not_run_reason;
+        const ranNothing = reason != null;
+        // No try can run a version that a worker refused, so that build ends without a wait.
+        if (row.run === "failed" && (again ? reason === "source_refused" : ranNothing))
+          didNotRun.add(row.workItemId);
         const builders = matching(row.correlationId).filter((j) => j.action_id === "build.codex");
         const builder = builders.find(
           (j) => j.step_id === row.builderDispatch && j.state === "passed",

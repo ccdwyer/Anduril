@@ -93,6 +93,8 @@ export const FactoryExecutionGetRunTraceResult = Schema.Struct({
   completed: Schema.Array(Schema.String),
   /** The run is stopped at this worker check, which did not run and can run again. */
   pausedCheck: Schema.optionalKey(Schema.String),
+  /** That check waits or runs again, so no approval of this run can be given. */
+  waitsForCheck: Schema.optionalKey(Schema.Boolean),
   checkpoints: Schema.Array(
     Schema.Struct({
       seq: Schema.Number,
@@ -165,11 +167,12 @@ export type FactoryCheckRerunInput = typeof FactoryCheckRerunInput.Type;
 export const FactoryCheckRerunRefusal = Schema.Literals([
   "frozen",
   "builds_off",
-  "limit",
+  "unavailable",
   "expired",
   "check_changed",
   "build_changed",
   "ended",
+  "stale",
 ]);
 export type FactoryCheckRerunRefusal = typeof FactoryCheckRerunRefusal.Type;
 /**

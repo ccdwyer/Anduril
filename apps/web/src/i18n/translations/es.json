@@ -3733,24 +3733,25 @@
     ["check"],
     "» empieza cuando quede libre un equipo que pueda ejecutarla."
   ],
-  "f0106c0cb2d910dd": [
+  "1e3fa0bc87a147ce": [
     "La comprobación «",
     ["check"],
-    "» no se ejecutó en ",
+    "» no pudo ejecutarse en ",
     ["computer"],
-    ", así que no se evaluó nada."
+    ", así que tu código aún no se ha comprobado."
   ],
-  "57939eac5286ab58": [
+  "0bda10d6102471c1": [
     "La comprobación «",
     ["check"],
-    "» no se ejecutó, así que no se evaluó nada."
+    "» no pudo ejecutarse, así que tu código aún no se ha comprobado."
   ],
+  "38b471b9d3539140": "Ese fue el último intento, así que la compilación termina.",
+  "431355f5fc2c85a0": "Un propietario del proyecto puede solucionarlo y volver a ejecutar la comprobación.",
+  "529ed00a124dc5f7": "Usa la misma compilación y no cuesta nada.",
   "19bf6632ec007178": ["El último intento no empezó: ", ["note"]],
   "f5a3b835b438d55a": ["Reintentos: ", ["count"], " de ", ["max"], "."],
-  "153f31441707d869": "Un propietario del proyecto puede volver a ejecutarla en la misma compilación.",
-  "f51cf1b7a59775a0": "Soluciónalo y vuelve a ejecutar la comprobación. Usa la misma compilación y no cuesta nada.",
-  "eec7b06ff699cc54": "No se puede volver a ejecutar: ya no quedan intentos. Aparta esta compilación en el tablero o deja que termine.",
   "46b80005ef41d892": ["La compilación espera hasta ", ["time"], " y después termina."],
+  "96305d548d25bbde": "Si esta solicitud quitó el programa del proyecto, eso no servirá: aparta esta compilación e inicia una nueva.",
   "a39d1717eed5df03": "No se pudo ejecutar la comprobación",
   "956329bd07a56d00": "Compilación terminada. Factory recogerá el resultado cuando se reactive.",
   "8fec585293bd9bb3": "Compilación terminada. Las comprobaciones esperan a que se reactive Factory.",
@@ -3806,6 +3807,26 @@
     ["builderModel"],
     " y el esfuerzo predeterminado. Ajusta estos valores en Tablero → Configuración del proyecto → Modelo predeterminado o elige otro equipo en Conexiones → Trabajadores."
   ],
+  "e99796ef18f22598": "El archivo de la comprobación en ese equipo falta, ha cambiado o no se puede leer.",
+  "ede21f366deda66a": "Restáuralo, o elimina ese trabajador en Conexiones → Trabajadores y vuelve a añadirlo. Después, vuelve a ejecutar la comprobación.",
+  "56a6e676163bbac0": "Ese equipo no pudo obtener esta versión del proyecto.",
+  "82157a7b88e9f66e": "Revisa su Git, su acceso al repositorio y su espacio libre en disco, y vuelve a ejecutar la comprobación.",
+  "a20356061f790908": [
+    "El programa que inicia la comprobación, «",
+    ["program"],
+    "», falta en ese equipo o no se puede iniciar, o el archivo de la comprobación es para otro tipo de equipo."
+  ],
+  "940837a76cb29fef": "El programa que inicia la comprobación falta en ese equipo o no se puede iniciar, o el archivo de la comprobación es para otro tipo de equipo.",
+  "c81ee5698135e25b": "Instálalo o repáralo allí, o pausa ese trabajador en Conexiones → Trabajadores para que otro equipo se encargue de la comprobación. Después, vuelve a ejecutar la comprobación.",
+  "00b63aed8f408897": [
+    "El programa «",
+    ["program"],
+    "» falta en ese equipo o no se puede iniciar."
+  ],
+  "5d874bde9d84ce9e": "Un programa que necesita la comprobación falta en ese equipo o no se puede iniciar.",
+  "eaa2737d1aed1481": "Instálalo o repáralo allí y vuelve a ejecutar la comprobación.",
+  "464a6b978464ac12": "Ese equipo no pudo preparar la comprobación o tardó demasiado.",
+  "a28f6986c7a2148b": "Revisa su espacio libre en disco y sus permisos, y vuelve a ejecutar la comprobación.",
   "72933a17c88bf617": "Resultado desconocido. Es posible que el trabajo ya se haya realizado. Pide al propietario del servidor que compruebe qué ocurrió antes de volver a empezar.",
   "e121151a772965f8": "Reemplazado por una ejecución posterior",
   "a298ec443239b14e": "Busca la revisión más reciente de la solicitud y comprueba su compilación antes de revisar.",
@@ -3923,9 +3944,10 @@
   "5b02d703ac9244b3": "Solo un propietario del proyecto puede volver a ejecutar esta comprobación.",
   "3b8264afc89862cf": "Factory está en pausa, así que no se inició nada. La compilación sigue esperando. Vuelve a ejecutar la comprobación cuando un operador global reanude Factory.",
   "8358d93feb3b6e33": "Las compilaciones están desactivadas para este proyecto, así que no se inició nada. La configuración del proyecto muestra quién puede activarlas.",
-  "5050a72e2f7421c1": "El plazo para volver a ejecutar esta comprobación terminó, así que la compilación termina.",
-  "97c690a64a4bfcbb": "Esta comprobación se cambió o se quitó después de que empezara la compilación, así que no puede ejecutarse para ella. Restáurala o inicia una compilación nueva.",
-  "9162ddd4cff67036": "La rama de la compilación cambió desde que se pidió la comprobación, así que no se inició nada. Restaura la rama o inicia una compilación nueva.",
+  "a0c13563bb8cb240": "Factory no pudo leer un ajuste o los archivos de la compilación, así que no se inició nada. La compilación sigue esperando. Inténtalo de nuevo en un momento.",
+  "94cc1c0a4ac47077": "Se acabó el tiempo para volver a ejecutar esta comprobación, así que no se inició nada. La compilación terminará en breve.",
+  "d28c28eb4ebf3ea4": "Esta comprobación se cambió o se quitó después de que empezara la compilación, o ya no se envía a un trabajador, así que no se inició nada. Restáurala o inicia una compilación nueva.",
+  "a0359e06d8e55136": "La rama o sus archivos cambiaron después de esta compilación, así que no se inició nada. Restáuralos o inicia una compilación nueva.",
   "f89505bf00830978": "Esta compilación ya no espera la comprobación.",
   "10f6d846e0d5c020": "No se pudo cambiar el ticket. Actualiza e inténtalo de nuevo.",
   "5e31dfb15809685e": "Solo un propietario del proyecto puede decidir si un ticket es un error.",
@@ -15247,7 +15269,7 @@
   "fe4e0f5ac42a1099": "Ver la decisión pendiente",
   "5b0a554718245884": "Revisa los límites del proyecto y de la solicitud antes de iniciar otro intento.",
   "00ebadb1fb3a0d8d": "Este paso se detuvo. Inspecciona la actividad y la evidencia antes de volver a intentarlo desde el chat.",
-  "c1c319fa2eadb6da": "Esta comprobación no se ejecutó, así que no se evaluó nada. Vuelve a ejecutarla desde el tablero o el chat.",
+  "9649292ea1e29877": "Esta comprobación no pudo ejecutarse, así que tu código aún no se ha comprobado. El tablero y el chat muestran cómo solucionarlo.",
   "6cd2333cf1811a0e": "Las entradas de las ramas muestran su propio progreso. La unión confirma que todas las ramas terminaron.",
   "226b9a39db13b99c": " · Coste desconocido",
   "3b6c6200b0393926": " (estimación)",
@@ -26447,6 +26469,7 @@
   "195bec0ea8d187b4": "¿Aprobar esta compilación?",
   "9005c0d003408916": "No se pudieron enviar las anotaciones de la captura de pantalla.",
   "d6ede84fe50a80b8": "Revisar compilación",
+  "9a86a98edcef257b": "Ver cómo solucionarlo",
   "ad2359de20238601": "Volver a ejecutar la comprobación",
   "14d64803e12bc236": "Nuevo elemento de trabajo",
   "460f9b15f3e18ed9": "Espacio del equipo",

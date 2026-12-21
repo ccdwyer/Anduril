@@ -631,7 +631,9 @@ it("runs a waiting check again once per offer and shows each answer without a re
   );
   const row = screen.getByTestId("needs-you-paused");
   await expect.element(row.getByText("Check couldn’t run", { exact: true })).toBeVisible();
-  await expect.element(row.getByText(/on Studio, so nothing was judged.*“pnpm”/)).toBeVisible();
+  await expect
+    .element(row.getByText(/could not run on Studio, so your code.*“pnpm”/))
+    .toBeVisible();
   await expect.element(row.getByText(/There is nothing to approve yet\./)).toBeVisible();
   const button = row.getByRole("button", { name: "Run the check again" });
   await userEvent.click(button);
@@ -653,7 +655,9 @@ it("runs a waiting check again once per offer and shows each answer without a re
   await expect.element(button).toBeEnabled();
   await serverSends({ ...pause, presses: 3, pressesLeft: 7, canRerun: false });
   await expect.element(button).not.toBeInTheDocument();
-  await expect.element(row.getByText(/A project owner can run it again/)).toBeVisible();
+  await expect
+    .element(row.getByText(/A project owner can fix this and run the check again/))
+    .toBeVisible();
 });
 
 it("names a blocked build in the board's words, and is empty only when every request was read", async () => {

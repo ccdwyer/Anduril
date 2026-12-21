@@ -23,14 +23,14 @@ function refusalText(refused: string, gt: ReturnType<typeof useGT>) {
       return gt`Factory is frozen, so nothing was started. The build keeps waiting. Run the check again after a global operator resumes Factory.`;
     case "builds_off":
       return gt`Builds are switched off for this project, so nothing was started. Project setup shows who can switch them on.`;
-    case "limit":
-      return gt`It can’t be run again: every try is used up. Settle this build on the Board, or let it end.`;
+    case "unavailable":
+      return gt`Factory could not read a setting or the build’s files, so nothing was started. The build keeps waiting. Try again in a moment.`;
     case "expired":
-      return gt`The time to run this check again is over, so the build ends.`;
+      return gt`The time to run this check again is over, so nothing was started. The build ends shortly.`;
     case "check_changed":
-      return gt`This check was changed or removed after the build started, so it can’t run for this build. Restore it, or start a new build.`;
+      return gt`This check was changed or removed after the build started, or it no longer goes to a worker, so nothing was started. Restore it, or start a new build.`;
     case "build_changed":
-      return gt`The build’s branch has changed since the check was asked for, so nothing was started. Restore the branch, or start a new build.`;
+      return gt`The branch or its files changed after this build, so nothing was started. Restore them, or start a new build.`;
     case "ended":
       return gt`This build no longer waits for the check.`;
     default:

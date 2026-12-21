@@ -248,7 +248,11 @@ export function NeedsYouInbox({
                     </p>
                   )}
                   {needsYou.kind === "budget" && op?.budgetHold && <p>{budgetNextStep(op, gt)}</p>}
-                  {op?.checkPause?.waiting && <p>{checkPauseText(op.checkPause, gt).action}</p>}
+                  {op?.checkPause?.waiting && (
+                    <p className="whitespace-pre-line">
+                      {checkPauseText(op.checkPause, gt).action}
+                    </p>
+                  )}
                   {op && failed === "run" && <p>{failedRunNextStep(op, gt)}</p>}
                   {op && failed === "start" && <p>{startFailureNextStep(op, gt)}</p>}
                   {op?.mobileVerifierPlatform && op.mobileVerifierHold && (

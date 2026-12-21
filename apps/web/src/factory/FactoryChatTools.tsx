@@ -330,7 +330,7 @@ export function FactoryChatTools(props: Props) {
         );
       if (checkPause?.waiting)
         return action(
-          checkPause.canRerun && writable ? gt`Run the check again` : gt`View progress`,
+          checkPause.canRerun && writable ? gt`See how to fix it` : gt`View progress`,
           '[data-testid="approved-work-receipt"]',
         );
       if (ticket?.reason === "paused" && operation?.workerPaused && !operation.controlHold)

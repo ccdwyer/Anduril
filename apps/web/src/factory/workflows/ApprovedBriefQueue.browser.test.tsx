@@ -907,7 +907,7 @@ it("shows a stopped dispatch on the approved receipt and clears the warning afte
           canRerun: false,
         },
       },
-      "The approval opens after this check has passed. A project owner can run it again",
+      "The approval opens after this check has passed. The build waits until",
     ],
     [{ intake: "retry_pending", execution: "cancelled" }, "Cancelled"],
     [{ intake: "dispatched", run: "budget_exceeded" }, "Ask the project owner to review"],

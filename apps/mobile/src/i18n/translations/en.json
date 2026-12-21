@@ -11698,23 +11698,26 @@
   "0ebc3a7fd7185e43": "Checks pending",
   "094c3250d2163d3e": "The computer building this lost contact, so the result is unknown. It may already have been charged. Nothing new was started, and reconnecting won’t continue it. A project owner can open Run detail, accept the estimated cost, then start again. Starting again can cost a second time.",
   "72933a17c88bf617": "Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.",
-  "30f266862820cb60": "The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.",
-  "38eb78b537ce1061": "This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.",
-  "31aff6abb3c516ef": "This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.",
-  "2cdaba2915f9b250": "This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.",
-  "0cd9e89ad13892be": [
-    "This worker could not start the check. The program its first line names, “",
+  "e99796ef18f22598": "The check’s file on that computer is missing, changed or can’t be read.",
+  "ede21f366deda66a": "Restore it, or remove that worker in Connections → Workers and add it again. Then run the check again.",
+  "56a6e676163bbac0": "That computer could not get this version of the project.",
+  "82157a7b88e9f66e": "Check its Git, its access to the repository and its free disk space, then run the check again.",
+  "a20356061f790908": [
+    "The program that starts the check, “",
     ["program"],
-    "”, may be missing there, or the check’s file is for another kind of computer."
+    "”, is missing on that computer or can’t be started, or the check’s file is for another kind of computer."
   ],
-  "c4a526f2f9b9481c": "This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.",
-  "ffcc51d65ea7f6cb": [
-    "The check stopped because “",
+  "940837a76cb29fef": "The program that starts the check is missing on that computer or can’t be started, or the check’s file is for another kind of computer.",
+  "c81ee5698135e25b": "Install or repair it there, or pause that worker in Connections → Workers so another computer takes the check. Then run the check again.",
+  "00b63aed8f408897": [
+    "The program “",
     ["program"],
-    "” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project."
+    "” is missing on that computer or can’t be started."
   ],
-  "33c9f85adf5441df": "The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.",
-  "a70574060b1ba3fd": "This worker could not run the check.",
+  "5d874bde9d84ce9e": "A program the check needs is missing on that computer or can’t be started.",
+  "eaa2737d1aed1481": "Install or repair it there, then run the check again.",
+  "464a6b978464ac12": "That computer could not prepare the check, or took too long.",
+  "a28f6986c7a2148b": "Check its free disk space and permissions, then run the check again.",
   "646f1ed251d83a4f": "There is nothing to approve yet. The approval opens after this check has passed.",
   "26323b7aa6213dd0": [
     [
@@ -14554,20 +14557,25 @@
     ["check"],
     "” starts when a computer that can run it is free."
   ],
-  "f0106c0cb2d910dd": [
+  "1e3fa0bc87a147ce": [
     "The check “",
     ["check"],
-    "” did not run on ",
+    "” could not run on ",
     ["computer"],
-    ", so nothing was judged."
+    ", so your code has not been checked yet."
   ],
-  "57939eac5286ab58": ["The check “", ["check"], "” did not run, so nothing was judged."],
+  "0bda10d6102471c1": [
+    "The check “",
+    ["check"],
+    "” could not run, so your code has not been checked yet."
+  ],
+  "38b471b9d3539140": "That was the last try, so the build ends.",
+  "431355f5fc2c85a0": "A project owner can fix this and run the check again.",
+  "529ed00a124dc5f7": "It uses the same build and costs nothing.",
   "19bf6632ec007178": ["The last try did not start: ", ["note"]],
   "f5a3b835b438d55a": ["Tried again: ", ["count"], " of ", ["max"], "."],
-  "153f31441707d869": "A project owner can run it again on the same build.",
-  "f51cf1b7a59775a0": "Fix this, then run the check again. It uses the same build and costs nothing.",
-  "eec7b06ff699cc54": "It can’t be run again: every try is used up. Settle this build on the Board, or let it end.",
   "46b80005ef41d892": ["The build waits until ", ["time"], " and then ends."],
+  "96305d548d25bbde": "If this request removed the program from the project, that won’t help: settle this build and start a new one.",
   "3f661cf6f276edfa": "Hold",
   "f0e1a3c479431623": "Blocked command",
   "5d683d82779e7fbb": "Work restarted after Stop",

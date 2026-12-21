@@ -54,6 +54,7 @@ it.effect("reads only the pinned workflow and scoped receipts under query_only",
         );
         assert.deepStrictEqual(trace.activity, []);
         assert.isUndefined(trace.pausedCheck);
+        assert.isUndefined(trace.waitsForCheck);
         assert.strictEqual(trace.dispatches[0]?.pendingDebitDispatchId, "1");
         assert.notInclude(JSON.stringify(trace), "private");
         yield* sql`PRAGMA query_only = OFF`;
@@ -62,16 +63,17 @@ it.effect("reads only the pinned workflow and scoped receipts under query_only",
     yield* sql`INSERT INTO factory_paused_checks (run_id,node_id,project_id,request_id,action_id,
         revision,attempt,message,paused_at_ms,ends_at_ms)
       VALUES ('run','build','alpha','root','test','head',1,'did not run',1,2)`;
-    const readPaused = readRunTrace(
+    const readCheck = readRunTrace(
       sql,
       input,
       correlation,
       () => false,
       () => null,
-    ).pipe(Effect.map((trace) => trace.pausedCheck));
-    assert.strictEqual(yield* readPaused, "build");
+    ).pipe(Effect.map((trace) => [trace.pausedCheck, trace.waitsForCheck]));
+    assert.deepStrictEqual(yield* readCheck, ["build", true]);
     yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL`;
-    assert.isUndefined(yield* readPaused);
+    // It runs again, so there is still nothing to approve.
+    assert.deepStrictEqual(yield* readCheck, [undefined, true]);
     yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0,turn_id='accepted',tariff_json='{"effort":"high"}' WHERE dispatch_id='1'`;
     const settled = yield* readRunTrace(
       sql,

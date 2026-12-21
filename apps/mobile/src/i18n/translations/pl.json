@@ -12898,23 +12898,26 @@
   "0ebc3a7fd7185e43": "Kontrole oczekują",
   "094c3250d2163d3e": "Komputer wykonujący tę kompilację stracił kontakt, więc wynik jest nieznany. Koszt mógł już zostać naliczony. Nic nowego nie uruchomiono, a ponowne połączenie jej nie wznowi. Właściciel projektu może otworzyć Szczegóły uruchomienia, zaakceptować szacowany koszt, a potem uruchomić ponownie. Ponowne uruchomienie może kosztować drugi raz.",
   "72933a17c88bf617": "Wynik nieznany. Praca mogła już zostać wykonana. Przed ponownym uruchomieniem poproś właściciela serwera o sprawdzenie, co się stało.",
-  "30f266862820cb60": "Plik sprawdzenia na tym agencie roboczym nie istnieje, został zmieniony albo nie można go odczytać. Przywróć go albo usuń agent roboczy i dodaj go ponownie.",
-  "38eb78b537ce1061": "Ten agent roboczy nie mógł pobrać tej wersji projektu. Sprawdź jego Gita, dostęp do repozytorium i wolne miejsce na dysku.",
-  "31aff6abb3c516ef": "Ta wersja projektu zawiera plik specjalny albo link, który nie prowadzi do niczego wewnątrz projektu. Agent roboczy ich nie uruchamia. Usuń to z projektu.",
-  "2cdaba2915f9b250": "Ten agent roboczy nie mógł przygotować sprawdzenia. Sprawdź jego wolne miejsce na dysku i uprawnienia. Mogło to też trwać zbyt długo.",
-  "0cd9e89ad13892be": [
-    "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza, „",
+  "e99796ef18f22598": "Plik sprawdzenia na tym komputerze nie istnieje, został zmieniony albo nie można go odczytać.",
+  "ede21f366deda66a": "Przywróć go albo usuń ten agent roboczy w Połączenia → Agenty robocze i dodaj go ponownie. Potem uruchom sprawdzenie ponownie.",
+  "56a6e676163bbac0": "Ten komputer nie mógł pobrać tej wersji projektu.",
+  "82157a7b88e9f66e": "Sprawdź jego Gita, dostęp do repozytorium i wolne miejsce na dysku, a potem uruchom sprawdzenie ponownie.",
+  "a20356061f790908": [
+    "Programu, który uruchamia sprawdzenie, „",
     ["program"],
-    "”, albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera."
+    "”, brakuje na tym komputerze lub nie można go uruchomić albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera."
   ],
-  "c4a526f2f9b9481c": "Ten agent roboczy nie mógł uruchomić sprawdzenia. Może tam brakować programu z pierwszego wiersza albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera.",
-  "ffcc51d65ea7f6cb": [
-    "Sprawdzenie zostało przerwane, ponieważ nie znaleziono programu „",
+  "940837a76cb29fef": "Programu, który uruchamia sprawdzenie, brakuje na tym komputerze lub nie można go uruchomić albo plik sprawdzenia jest przeznaczony dla innego rodzaju komputera.",
+  "c81ee5698135e25b": "Zainstaluj lub napraw go tam albo wstrzymaj ten agent roboczy w Połączenia → Agenty robocze, aby sprawdzenie przejął inny komputer. Potem uruchom sprawdzenie ponownie.",
+  "00b63aed8f408897": [
+    "Programu „",
     ["program"],
-    "” lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu."
+    "” brakuje na tym komputerze lub nie można go uruchomić."
   ],
-  "33c9f85adf5441df": "Sprawdzenie zostało przerwane, ponieważ nie znaleziono potrzebnego programu lub nie można go uruchomić. Może go brakować na tym agencie roboczym albo ta zmiana mogła usunąć go z projektu.",
-  "a70574060b1ba3fd": "Ten agent roboczy nie mógł uruchomić sprawdzenia.",
+  "5d874bde9d84ce9e": "Programu potrzebnego do sprawdzenia brakuje na tym komputerze lub nie można go uruchomić.",
+  "eaa2737d1aed1481": "Zainstaluj lub napraw go tam, a potem uruchom sprawdzenie ponownie.",
+  "464a6b978464ac12": "Ten komputer nie mógł przygotować sprawdzenia albo trwało to zbyt długo.",
+  "a28f6986c7a2148b": "Sprawdź jego wolne miejsce na dysku i uprawnienia, a potem uruchom sprawdzenie ponownie.",
   "646f1ed251d83a4f": "Nie ma jeszcze nic do zatwierdzenia. Zatwierdzenie otworzy się, gdy to sprawdzenie zakończy się powodzeniem.",
   "26323b7aa6213dd0": [
     [
@@ -15913,24 +15916,25 @@
     ["check"],
     "” rozpocznie się, gdy zwolni się komputer, który może je uruchomić."
   ],
-  "f0106c0cb2d910dd": [
+  "1e3fa0bc87a147ce": [
     "Sprawdzenie „",
     ["check"],
-    "” nie uruchomiło się na komputerze ",
+    "” nie mogło uruchomić się na komputerze ",
     ["computer"],
-    ", więc nic nie zostało ocenione."
+    ", więc Twój kod nie został jeszcze sprawdzony."
   ],
-  "57939eac5286ab58": [
+  "0bda10d6102471c1": [
     "Sprawdzenie „",
     ["check"],
-    "” nie uruchomiło się, więc nic nie zostało ocenione."
+    "” nie mogło się uruchomić, więc Twój kod nie został jeszcze sprawdzony."
   ],
+  "38b471b9d3539140": "To była ostatnia próba, więc kompilacja się kończy.",
+  "431355f5fc2c85a0": "Właściciel projektu może to naprawić i uruchomić sprawdzenie ponownie.",
+  "529ed00a124dc5f7": "Używa tej samej kompilacji i nic nie kosztuje.",
   "19bf6632ec007178": ["Ostatnia próba się nie rozpoczęła: ", ["note"]],
   "f5a3b835b438d55a": ["Ponowne próby: ", ["count"], " z ", ["max"], "."],
-  "153f31441707d869": "Właściciel projektu może uruchomić je ponownie na tej samej kompilacji.",
-  "f51cf1b7a59775a0": "Napraw to, a potem uruchom sprawdzenie ponownie. Używa tej samej kompilacji i nic nie kosztuje.",
-  "eec7b06ff699cc54": "Nie można uruchomić go ponownie: wykorzystano wszystkie próby. Wstrzymaj tę kompilację na tablicy albo pozwól jej się zakończyć.",
   "46b80005ef41d892": ["Kompilacja czeka do ", ["time"], ", a potem się kończy."],
+  "96305d548d25bbde": "Jeśli to zlecenie usunęło program z projektu, to nie pomoże: wstrzymaj tę kompilację i rozpocznij nową.",
   "3f661cf6f276edfa": "Przytrzymanie",
   "f0e1a3c479431623": "Zablokowane polecenie",
   "5d683d82779e7fbb": "Praca została wznowiona po zatrzymaniu",

@@ -1783,9 +1783,17 @@ describe("Factory operations board", () => {
     try {
       for (const [pause, words, offered] of [
         [checkPause, "It uses the same build and costs nothing.", true],
-        [{ ...checkPause, canRerun: false }, "A project owner can run it again", false],
-        [{ ...checkPause, presses: 3, pressesLeft: 7 }, "Tried again: 3 of 10. Fix this", true],
-        [{ ...checkPause, presses: 10, pressesLeft: 0 }, "every try is used up", false],
+        [
+          { ...checkPause, canRerun: false },
+          "A project owner can fix this and run the check again.",
+          false,
+        ],
+        [{ ...checkPause, presses: 3, pressesLeft: 7 }, "Tried again: 3 of 10.", true],
+        [
+          { ...checkPause, presses: 10, pressesLeft: 0 },
+          "That was the last try, so the build ends.",
+          false,
+        ],
         [{ ...checkPause, waiting: false }, "Waiting for a computer to run the check again", false],
       ] as const) {
         Object.assign(checkout, {

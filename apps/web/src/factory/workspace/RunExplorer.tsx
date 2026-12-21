@@ -622,7 +622,7 @@ function LiveRun({
           activeThreadId={trace.requestId}
           composerConnection={null}
           reviewOpen
-          waitsForCheck={!!pausedCheck}
+          waitsForCheck={model.waitsForCheck}
           onRequestRevision={(context) => {
             const target = scopeThreadRef(environmentId, trace.requestId);
             if (!readComposerDraftPrompt(target)) {
@@ -675,7 +675,7 @@ function LiveRun({
                     </p>
                   )}
                 {node.nodeId === pausedCheck && (
-                  <p className="text-warning">{gt`This check did not run, so nothing was judged. Run it again from the Board or the chat.`}</p>
+                  <p className="text-warning">{gt`This check could not run, so your code has not been checked yet. The Board and the chat show how to fix it.`}</p>
                 )}
                 {node.kind === "fanout" && (
                   <p className="text-muted-foreground">{gt`Branch entries show their own progress. The join confirms that all branches finished.`}</p>

@@ -472,30 +472,38 @@ export function remoteUnknownText(gt: Translate) {
   return gt`Result unknown. Work may already have run. Ask the server owner to check what happened before starting again.`;
 }
 
-/** Why a worker could not run a check. `reason` is what the worker reported. */
-export function checkNotRunText(
-  { reason, program }: { readonly reason: string; readonly program?: string },
-  gt: Translate,
-) {
+/** What stopped a paused check on that computer, and what its owner does about it. */
+function checkProblem({ reason, program }: CheckPause, gt: Translate) {
   switch (reason) {
     case "check_changed":
-      return gt`The check’s file on this worker is missing, changed or can’t be read. Restore it, or remove the worker and add it again.`;
+      return {
+        problem: gt`The check’s file on that computer is missing, changed or can’t be read.`,
+        fix: gt`Restore it, or remove that worker in Connections → Workers and add it again. Then run the check again.`,
+      };
     case "source_unavailable":
-      return gt`This worker could not get this version of the project. Check its Git, its access to the repository and its free disk space.`;
-    case "source_refused":
-      return gt`This version of the project contains a special file, or a link that does not lead to something inside it. A worker does not run those. Remove it from the project.`;
-    case "worker_problem":
-      return gt`This worker could not prepare the check. Check its free disk space and permissions. It may also have taken too long.`;
+      return {
+        problem: gt`That computer could not get this version of the project.`,
+        fix: gt`Check its Git, its access to the repository and its free disk space, then run the check again.`,
+      };
     case "check_not_started":
-      return program
-        ? gt`This worker could not start the check. The program its first line names, “${{ program }}”, may be missing there, or the check’s file is for another kind of computer.`
-        : gt`This worker could not start the check. The program its first line names may be missing there, or the check’s file is for another kind of computer.`;
+      return {
+        problem: program
+          ? gt`The program that starts the check, “${{ program }}”, is missing on that computer or can’t be started, or the check’s file is for another kind of computer.`
+          : gt`The program that starts the check is missing on that computer or can’t be started, or the check’s file is for another kind of computer.`,
+        fix: gt`Install or repair it there, or pause that worker in Connections → Workers so another computer takes the check. Then run the check again.`,
+      };
     case "check_tool_missing":
-      return program
-        ? gt`The check stopped because “${{ program }}” was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`
-        : gt`The check stopped because a program it needs was not found or could not be run. It may be missing on this worker, or this change may have removed it from the project.`;
+      return {
+        problem: program
+          ? gt`The program “${{ program }}” is missing on that computer or can’t be started.`
+          : gt`A program the check needs is missing on that computer or can’t be started.`,
+        fix: gt`Install or repair it there, then run the check again.`,
+      };
     default:
-      return gt`This worker could not run the check.`;
+      return {
+        problem: gt`That computer could not prepare the check, or took too long.`,
+        fix: gt`Check its free disk space and permissions, then run the check again.`,
+      };
   }
 }
 
@@ -512,34 +520,50 @@ export const approvalWaitsForCheck = (
 
 /** A build that waits because a worker could not run its check, or runs that check again. */
 export function checkPauseText(pause: CheckPause, gt: Translate) {
-  const { check, hostName, reason, program, note } = pause;
+  const { check, hostName, note } = pause;
   if (!pause.waiting)
     return {
       label: gt`Waiting for a computer to run the check again`,
       action: gt`The check “${{ check }}” starts when a computer that can run it is free.`,
     };
-  const until = DateTime.toDateUtc(DateTime.makeUnsafe(pause.endsAtMs)).toLocaleString();
+  const until = DateTime.toDateUtc(DateTime.makeUnsafe(pause.endsAtMs)).toLocaleString(undefined, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const { problem, fix } = checkProblem(pause, gt);
+  const over = pause.pressesLeft === 0;
+  const again = pause.canRerun && !over;
+  const main = [
+    hostName
+      ? gt`The check “${{ check }}” could not run on ${{ computer: hostName }}, so your code has not been checked yet.`
+      : gt`The check “${{ check }}” could not run, so your code has not been checked yet.`,
+    problem,
+    again
+      ? fix
+      : over
+        ? gt`That was the last try, so the build ends.`
+        : gt`A project owner can fix this and run the check again.`,
+    over ? null : gt`It uses the same build and costs nothing.`,
+    note ? gt`The last try did not start: ${{ note }}` : null,
+    pause.approvalWaiting ? checkApprovalWaitsText(gt) : null,
+    pause.presses > 0
+      ? gt`Tried again: ${{ count: pause.presses }} of ${{ max: pause.presses + pause.pressesLeft }}.`
+      : null,
+    over ? null : gt`The build waits until ${{ time: until }} and then ends.`,
+  ]
+    .filter((text) => text !== null)
+    .join(" ");
+  // The one case where another try can't help. It has its own line, so the usual way reads in one go.
+  const removed =
+    again && pause.reason === "check_tool_missing"
+      ? gt`If this request removed the program from the project, that won’t help: settle this build and start a new one.`
+      : null;
   return {
     label: checkDidNotRunLabel(gt),
-    action: [
-      hostName
-        ? gt`The check “${{ check }}” did not run on ${{ computer: hostName }}, so nothing was judged.`
-        : gt`The check “${{ check }}” did not run, so nothing was judged.`,
-      reason ? checkNotRunText({ reason, ...(program ? { program } : {}) }, gt) : null,
-      note ? gt`The last try did not start: ${{ note }}` : null,
-      pause.approvalWaiting ? checkApprovalWaitsText(gt) : null,
-      pause.presses > 0
-        ? gt`Tried again: ${{ count: pause.presses }} of ${{ max: pause.presses + pause.pressesLeft }}.`
-        : null,
-      !pause.canRerun
-        ? gt`A project owner can run it again on the same build.`
-        : pause.pressesLeft > 0
-          ? gt`Fix this, then run the check again. It uses the same build and costs nothing.`
-          : gt`It can’t be run again: every try is used up. Settle this build on the Board, or let it end.`,
-      gt`The build waits until ${{ time: until }} and then ends.`,
-    ]
-      .filter((text) => text !== null)
-      .join(" "),
+    action: removed ? `${main}\n${removed}` : main,
   };
 }
 

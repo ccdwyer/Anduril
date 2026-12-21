@@ -267,7 +267,7 @@ export function stoppedRunGuidance(ticket: Ticket | undefined, gt: Translate, no
       const stop = ticket && deliveryStop(ticket, gt);
       return stop ? (
         <>
-          {stop.label} · {stop.action}
+          {stop.label} · <span className="whitespace-pre-line">{stop.action}</span>
         </>
       ) : null;
     }
