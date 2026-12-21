@@ -841,7 +841,7 @@ function ProjectSetup({
   const required = [
     {
       id: "factory-repository",
-      label: gt`Repository and base branch`,
+      label: gt`Project folder and branch`,
       why: gt`The code Factory changes, and the branch each change starts from.`,
       blocksQueue: true,
       ready: setup.repository,

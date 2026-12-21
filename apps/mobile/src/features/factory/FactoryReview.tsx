@@ -1,16 +1,19 @@
-import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
   CommandId,
+  isPersonLook,
+  parsePersonLook,
   type FactoryDecisionsDecideInput,
   type EnvironmentId,
   type VerificationArtifact,
 } from "@t3tools/contracts";
+import { memberDisplayName } from "@t3tools/client-runtime/state/factory-collaboration";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   remoteProofText,
   needsDecisionNote,
+  personLookText,
   reviewDecisionText,
   reviewTicket,
   reviewMessage,
@@ -34,6 +37,7 @@ import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   answered,
+  checkResultText,
   displayableProof,
   proofStatus,
   reviewHeader,
@@ -266,13 +270,14 @@ function Decision({
       onConfirm: () => void submit(action),
     });
   };
-  const statuses = {
-    pass: gt`Passed`,
-    fail: gt`Failed`,
-    blocked: gt`Blocked`,
-    exception: gt`Exception`,
-  };
   const update = reviewUpdate(review);
+  const judgment = candidate.projectJudgment;
+  const look = !!judgment && isPersonLook(judgment);
+  const lookStatus = personLookText(
+    judgment?.confirmed ? { judgedBy: judgment.confirmed.actor } : {},
+    gt,
+    (id) => memberDisplayName(review.access.members, id),
+  );
   const checks = candidate.projectJudgment?.commands ?? candidate.projectChecks ?? [];
   return (
     <>
@@ -300,17 +305,18 @@ function Decision({
           <View key={c.criterionId} className="gap-2 rounded-2xl bg-grouped-card p-4">
             <Text className="font-t3-bold">{c.title}</Text>
             <Text>{c.expectationText}</Text>
-            {comparison && comparison.result.state !== "not_already_true" && (
+            {comparison && comparison.state !== "not_already_true" && (
               <Text className="font-t3-medium text-warning-foreground">
                 {comparisonMessage(comparison, gt)}
               </Text>
             )}
             <Text className="font-t3-medium">
-              {needsUpdate(verdict)
-                ? gt`Update required`
-                : verdict
-                  ? statuses[verdict.verdict]
-                  : gt`Status unavailable`}
+              {checkResultText(
+                verdict,
+                candidate.manifest,
+                gt,
+                parsePersonLook(c.expectationText) === null ? undefined : lookStatus,
+              )}
             </Text>
             {verdict?.observedSummary ? <Text>{verdict.observedSummary}</Text> : null}
             {verdict?.artifactIds.some(
@@ -333,11 +339,15 @@ function Decision({
         );
       })}
       {!report && <Text>{gt`Status unavailable`}</Text>}
-      {candidate.projectJudgment?.criteria.map((c) => (
-        <Text key={c.id}>
-          {c.title} · {c.expectation}
-        </Text>
-      ))}
+      {look && !judgment.confirmed && (
+        <Text className="font-t3-medium">{gt`Open the web app to look at this build. You can tick what you see and approve it there.`}</Text>
+      )}
+      {!look &&
+        judgment?.criteria.map((c) => (
+          <Text key={c.id}>
+            {c.title} · {c.expectation}
+          </Text>
+        ))}
       {checks.map((check) => {
         const changedCount = "changedCount" in check ? check.changedCount : check.changed.length;
         return (

@@ -13,6 +13,7 @@ import { projectCheckConflict } from "../evidence/mobileCoverage.ts";
 import { present, scriptsAt } from "./ProjectCheckSettings.ts";
 import { resolveWorktreeBase, runGitChecked } from "./WorktreeSessionCoordinator.ts";
 import type { CandidateManifestRecord } from "./ExecutionLedgerStore.ts";
+import { judgesLook, personLookCriteria } from "./PersonLook.ts";
 
 const names = ["test", "check", "lint", "build", "typecheck"] as const;
 const Plan = Schema.Struct({
@@ -123,6 +124,45 @@ export const projectPlan = Effect.fn("ProjectJudgment.plan")(function* (
   return row.valid && plan?.commands.length && plan.criteria.length ? plan : null;
 });
 
+/**
+ * A website build whose sentences a person judges. Its page check has ordinary verdicts and proof,
+ * so approval and delivery need both those and the judgment. Project commands have neither.
+ */
+const readPersonLook = Effect.fn("ProjectJudgment.readPersonLook")(function* (
+  sql: SqlClient.SqlClient,
+  m: CandidateManifestRecord,
+  decisionId?: string,
+) {
+  const [job] = yield* sql<{
+    status: string;
+    revision: number;
+    actor: string | null;
+    atMs: number;
+    judged: string | null;
+  }>`SELECT j.status,j.intent_revision AS revision,d.actor,d.at_ms AS atMs,d.criteria AS judged
+    FROM factory_candidate_jobs j LEFT JOIN factory_project_judgments d ON d.candidate_id=j.candidate_id
+      AND (${decisionId ?? null} IS NULL OR d.decision_id=${decisionId ?? null})
+    WHERE j.candidate_id=${m.candidateId}`;
+  if (!job) return;
+  const criteria = yield* personLookCriteria(sql, m.requestId, job.revision);
+  if (!criteria.length) return;
+  const confirmed =
+    job.actor &&
+    judgesLook(
+      job.judged,
+      criteria.map((c) => c.id),
+    )
+      ? { actor: job.actor, atMs: job.atMs }
+      : undefined;
+  return {
+    look: true as const,
+    passed: job.status === "project_checks_passed",
+    commands: [],
+    criteria,
+    ...(confirmed ? { confirmed } : {}),
+  };
+});
+
 export const readProjectJudgment = Effect.fn("ProjectJudgment.read")(
   function* (sql: SqlClient.SqlClient, m: CandidateManifestRecord, decisionId?: string) {
     const [row] = yield* sql<{
@@ -137,7 +177,7 @@ export const readProjectJudgment = Effect.fn("ProjectJudgment.read")(
     FROM factory_project_results r JOIN factory_candidate_jobs j ON j.candidate_id=r.candidate_id AND j.intent_revision=r.revision
     LEFT JOIN factory_project_judgments d ON d.candidate_id=r.candidate_id AND (${decisionId ?? null} IS NULL OR d.decision_id=${decisionId ?? null})
     WHERE r.candidate_id=${m.candidateId} AND r.head=${m.headSha} AND r.build_id=${m.buildId}`;
-    if (!row) return;
+    if (!row) return yield* readPersonLook(sql, m, decisionId);
     const plan = yield* projectPlan(sql, m, row.revision);
     if (!plan) return;
     const commands = decodeCommands(row.commands);
@@ -152,7 +192,13 @@ export const readProjectJudgment = Effect.fn("ProjectJudgment.read")(
       row.actor && row.criteria === encode(plan.criteria.map((c) => c.id))
         ? { actor: row.actor, atMs: row.atMs }
         : undefined;
-    return { passed, commands, criteria: plan.criteria, ...(confirmed ? { confirmed } : {}) };
+    return {
+      look: false as const,
+      passed,
+      commands,
+      criteria: plan.criteria,
+      ...(confirmed ? { confirmed } : {}),
+    };
   },
   Effect.catchCause(() => Effect.undefined),
 );

@@ -101,6 +101,28 @@ describe("decision card", () => {
     expect(view.releases).toBe(true);
   });
 
+  it.each([
+    ["the release", releaseCard(), ["reject"]],
+    ["an earlier step", card({ requiredRole: "owner" }), ["reject"]],
+    ["a card without a build", card({ requiredRole: "owner", build: null }), ["approve", "reject"]],
+  ] as const)(
+    "offers no approval of %s before a person has looked on the web",
+    (_name, decision, actions) => {
+      const view = presentDecisionCard({
+        decision,
+        viewer: member(["owner"]),
+        settled: false,
+        queued: undefined,
+        needsLook: true,
+      });
+      expect(view.state).toEqual({
+        kind: "decide",
+        actions,
+        ...(decision.build === null ? {} : { looksOnWeb: true }),
+      });
+    },
+  );
+
   it("never presents a PM's specification approval as releasing the build", () => {
     const view = presentDecisionCard({
       decision: card(),

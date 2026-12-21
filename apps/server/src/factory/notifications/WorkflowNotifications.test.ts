@@ -20,6 +20,7 @@ import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
+import { readOpenQuestions } from "../inbox/OpenQuestions.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRoleError, ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -871,8 +872,10 @@ personWaitTest(
       assert.deepStrictEqual(sent[0]?.alert, {
         kind: "question_asked",
         subject: "Sort the wine list",
-        reason: "Answer by 2 Oct 2096, 07:37 UTC or the build stops.",
+        reason:
+          "Answer by 2 Oct 2096, 07:37 UTC. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.",
         dueAtMs: Date.parse("2096-10-02T07:37:00.000Z"),
+        dueAt: "2096-10-02T07:37:00.000Z",
         requestId: "req-alpha-asks",
         repeated: false,
         link: "/workflows?factoryProject=alpha&section=run&request=req-alpha-asks",
@@ -882,6 +885,7 @@ personWaitTest(
         subject: "req-alpha-checks",
         reason: "Run the check again by 9 Oct 2096, 14:30 UTC or the build ends.",
         dueAtMs: Date.parse("2096-10-09T14:30:00.000Z"),
+        dueAt: "2096-10-09T14:30:00.000Z",
         requestId: "req-alpha-checks",
         repeated: false,
         link: "/workflows?factoryProject=alpha&section=run&request=req-alpha-checks",
@@ -889,7 +893,8 @@ personWaitTest(
       assert.deepStrictEqual(
         sent[1]?.blocks.map((block: any) => block.text.text),
         [
-          "Factory · The agent asked a question\nSort the wine list · alpha\nAnswer by 2 Oct 2096, 07:37 UTC or the build stops.",
+          "Factory · The agent asked a question\nSort the wine list · alpha",
+          "Answer by <!date^4000001820^{time} {date_short_pretty}|2 Oct 2096, 07:37 UTC>. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.",
           "<https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks|Open the request>",
         ],
       );
@@ -906,6 +911,162 @@ personWaitTest(
         configured: false,
         undeliveredAlerts: 0,
       });
+    }),
+);
+
+interface ReminderCase {
+  readonly name: string;
+  /** What happens at these minutes past seven, before that pass looks and sends. */
+  readonly events?: Readonly<
+    Record<number, "answer" | "freeze" | "open" | "rule on" | "rule off" | "answer after the look">
+  >;
+  /** What the receiver replies, in order; then always 200. */
+  readonly replies?: readonly (200 | 404 | 429 | "lost")[];
+  readonly retryAfter?: string;
+  readonly sent: readonly string[];
+}
+const inTime = ["07:10 question_asked", "07:27 question_reminder"];
+const reminderCases: readonly ReminderCase[] = [
+  { name: "nobody answers", sent: inTime },
+  { name: "answered before", events: { 20: "answer" }, sent: ["07:10 question_asked"] },
+  {
+    name: "answered between due and sent",
+    events: { 27: "answer after the look" },
+    sent: ["07:10 question_asked"],
+  },
+  {
+    name: "first alert sent at the second try",
+    replies: [429],
+    sent: ["07:10 question_asked", "07:11 question_asked", "07:27 question_reminder"],
+  },
+  {
+    name: "first alert held back by the receiver until after the reminder time",
+    replies: [429],
+    retryAfter: "1200",
+    sent: ["07:10 question_asked", "07:30 question_asked"],
+  },
+  { name: "first alert refused", replies: [404], sent: inTime },
+  { name: "first alert unconfirmed", replies: ["lost"], sent: inTime },
+  {
+    name: "reminder sent at the second try",
+    replies: [200, 429],
+    sent: [...inTime, "07:28 question_reminder"],
+  },
+  { name: "reminder refused", replies: [200, 404], sent: inTime },
+  { name: "reminder unconfirmed", replies: [200, "lost"], sent: inTime },
+  {
+    name: "a freeze before the reminder time",
+    events: { 10: "freeze", 20: "open" },
+    sent: ["07:20 question_asked", "07:27 question_reminder"],
+  },
+  {
+    name: "a freeze that held back the first alert too",
+    events: { 10: "freeze", 28: "open" },
+    sent: ["07:28 question_asked"],
+  },
+  {
+    name: "a freeze over the reminder time",
+    events: { 25: "freeze", 30: "open" },
+    sent: ["07:10 question_asked", "07:30 question_reminder"],
+  },
+  {
+    name: "a freeze until it is too late to answer",
+    events: { 25: "freeze", 36: "open" },
+    sent: ["07:10 question_asked"],
+  },
+  { name: "the rule is switched off", events: { 20: "rule off" }, sent: ["07:10 question_asked"] },
+  {
+    name: "the rule is added late",
+    events: { 10: "rule off", 30: "rule on" },
+    sent: ["07:30 question_asked"],
+  },
+];
+for (const { name, events = {}, replies = [], retryAfter, sent: expected } of reminderCases)
+  personWaitTest(`reminds once, ten minutes before a question closes: ${name}`, () =>
+    Effect.gen(function* () {
+      const sql = yield* seedPersonWaits();
+      yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL`;
+      yield* installPolicy({ rules: [waitingRule("ops")] });
+      const sent: string[] = [];
+      const reminderKeys = new Set<string>();
+      const left = [...replies];
+      const setMode = (mode: "freeze" | "open") =>
+        sql`INSERT INTO factory_steering_control_changes(mode,previous_mode,set_by,role,reason,set_at)
+            VALUES (${mode},'open','owner','owner','test','now')`;
+      const answer = sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
+      const twice = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.all([effect, effect], { concurrency: "unbounded" });
+      for (let minute = 10; minute < 40; minute++) {
+        yield* TestClock.setTime(Date.parse(`2096-10-02T07:${minute}:00.000Z`));
+        const event = events[minute];
+        if (event === "answer") yield* answer;
+        if (event === "freeze" || event === "open") yield* setMode(event);
+        if (event === "rule on" || event === "rule off")
+          yield* installPolicy({
+            rules: [
+              event === "rule on" ? waitingRule("ops") : { ...waitingRule("ops"), trigger: "done" },
+            ],
+          });
+        yield* twice(queueWaitAlerts());
+        if (event === "answer after the look") yield* answer;
+        const send = Effect.fnUntraced(function* (_url: string, text: string, key: string) {
+          const { alert } = JSON.parse(text);
+          sent.push(`07:${minute} ${alert.kind}`);
+          if (alert.kind === "question_reminder") reminderKeys.add(key);
+          const status = left.shift() ?? 200;
+          return status === "lost"
+            ? yield* Effect.fail("unknown" as const)
+            : { status, retryAfter };
+        });
+        yield* twice(dispatchNext(send));
+        yield* twice(dispatchNext(send));
+      }
+      assert.deepStrictEqual(sent, expected);
+      // A second try carries the first one's key, so a receiver can tell that it is the same.
+      assert.isAtMost(reminderKeys.size, 1);
+    }),
+  );
+
+personWaitTest(
+  "says in a reminder until when to answer, and reminds nobody after a restart",
+  (dispatch) =>
+    Effect.gen(function* () {
+      const sql = yield* seedPersonWaits();
+      yield* sql`UPDATE factory_paused_checks SET paused_at_ms=NULL`;
+      yield* setTitle("req-alpha-asks", "Sort the wine list");
+      yield* installPolicy({ rules: [waitingRule("ops"), waitingRule("slack")] });
+      yield* queueWaitAlerts();
+      yield* dispatch;
+      yield* dispatch;
+      const at = (time: string) => Date.parse(`2096-10-02T${time}:00.000Z`);
+      yield* TestClock.setTime(at("07:27"));
+      yield* queueWaitAlerts();
+      const sent = [yield* dispatch, yield* dispatch];
+      assert.isNull(yield* dispatch);
+      assert.deepStrictEqual(sent[0]?.alert, {
+        kind: "question_reminder",
+        subject: "Sort the wine list",
+        reason:
+          "Answer by 2 Oct 2096, 07:37 UTC. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.",
+        dueAtMs: at("07:37"),
+        dueAt: "2096-10-02T07:37:00.000Z",
+        requestId: "req-alpha-asks",
+        repeated: false,
+        link: "/workflows?factoryProject=alpha&section=run&request=req-alpha-asks",
+      });
+      assert.deepStrictEqual(
+        sent[1]?.blocks.slice(0, 2).map((block: any) => block.text.text),
+        [
+          "Factory · Little time left to answer\nSort the wine list · alpha",
+          "Answer by <!date^4000001820^{time} {date_short_pretty}|2 Oct 2096, 07:37 UTC>. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.",
+        ],
+      );
+      assert.notInclude(JSON.stringify(sent), "secret question");
+      const remindAt = Effect.fnUntraced(function* (serverStartedAtMs: number) {
+        return (yield* readOpenQuestions(sql, serverStartedAtMs, ["alpha"]))[0]?.remindAtMs;
+      });
+      assert.strictEqual(yield* remindAt(at("07:06")), at("07:27"));
+      assert.isNull(yield* remindAt(at("07:08")));
     }),
 );
 
@@ -944,7 +1105,7 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
     yield* queueWaitAlerts();
     const slack = yield* dispatch;
     assert.deepStrictEqual(slack, {
-      text: "Factory · The agent asked a question · alpha · Answer by 2 Oct 2096, 07:37 UTC or the build stops. · https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks",
+      text: "Factory · The agent asked a question · alpha · Answer by 2 Oct 2096, 07:37 UTC. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn. · https://factory.example.invalid/workflows?factoryProject=alpha&amp;section=run&amp;request=req-alpha-asks",
       mrkdwn: false,
       unfurl_links: false,
       unfurl_media: false,
@@ -954,7 +1115,15 @@ personWaitTest("shows a title from outside as plain text in Slack", (dispatch) =
           text: {
             type: "plain_text",
             emoji: false,
-            text: "Factory · The agent asked a question\n‹!channel› ‹@U123› ‹https://evil.invalid|Open› ＆ https://evil.invalid @here gnp end · alpha\nAnswer by 2 Oct 2096, 07:37 UTC or the build stops.",
+            text: "Factory · The agent asked a question\n‹!channel› ‹@U123› ‹https://evil.invalid|Open› ＆ https://evil.invalid @here gnp end · alpha",
+          },
+        },
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            verbatim: true,
+            text: "Answer by <!date^4000001820^{time} {date_short_pretty}|2 Oct 2096, 07:37 UTC>. After that the question closes, and the build stops if it still waits for the answer. Starting it again costs another turn.",
           },
         },
         {

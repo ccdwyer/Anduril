@@ -1000,7 +1000,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       });
       await userEvent.click(submit);
       const error = screen.getByTestId("manual-push-error").element();
-      expect(error.textContent).toMatch(/project owner.*Repository and base branch/i);
+      expect(error.textContent).toMatch(/project owner.*Project folder and branch/i);
       const location = new URL(error.querySelector("a")!.href);
       expect(location.hash).toBe("#factory-repository");
       expect(location.searchParams.get("factoryProject")).toBe(projectId);

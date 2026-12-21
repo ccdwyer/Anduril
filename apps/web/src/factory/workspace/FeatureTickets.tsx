@@ -207,7 +207,7 @@ export function FeatureTickets({
                   >{gt`Open proof`}</a>
                 )}
                 {t.state === "verified" && check.comparison && (
-                  <ComparisonNote result={check.comparison} scope="ticket" />
+                  <ComparisonNote result={check.comparison} />
                 )}
               </p>
             ))}

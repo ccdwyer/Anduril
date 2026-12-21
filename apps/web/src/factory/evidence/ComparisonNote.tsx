@@ -2,25 +2,24 @@ import { comparisonMessage } from "@t3tools/shared/factoryInbox";
 import type { FactoryCheckComparison } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
-type Scope = "ticket" | "feature" | "change";
 export function ComparisonNote({
   result,
-  scope,
+  canOpen,
 }: {
   result: FactoryCheckComparison;
-  scope: Scope;
+  canOpen?: boolean;
 }) {
   const gt = useGT();
   if (result.state === "not_already_true") return null;
   if (result.state === "already_true")
     return (
       <span className="block font-medium text-foreground">
-        {comparisonMessage({ result, scope }, gt)}
+        {comparisonMessage(result, gt, canOpen)}
       </span>
     );
   return (
     <span className="block text-xs text-muted-foreground">
-      {comparisonMessage({ result, scope }, gt)}
+      {comparisonMessage(result, gt, canOpen)}
     </span>
   );
 }

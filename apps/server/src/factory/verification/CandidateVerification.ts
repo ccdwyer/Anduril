@@ -3,6 +3,8 @@ import {
   type FactoryLeaseFence,
   type LeaseId,
   LOCAL_COORDINATOR_WORKER_ID,
+  LOOK_WAITS,
+  parsePersonLook,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -517,6 +519,8 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
           if (missing) return yield* finish("blocked", missing.detail);
           if (bugfix.status !== "verified") return yield* finish(bugfix.status, bugfix.note);
           const notes = bugfix.note ? [...coverage.notes, bugfix.note] : coverage.notes;
+          if (criteria.some((criterion) => parsePersonLook(criterion.expectationText) !== null))
+            return yield* finish("project_checks_passed", [LOOK_WAITS, ...notes].join(" "));
           return yield* finish("verified", notes.join(" ") || null);
         }),
       );

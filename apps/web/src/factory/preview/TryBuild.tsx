@@ -2,6 +2,7 @@ import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   projectCommand,
+  parsePersonLook,
   projectScripts,
   FactoryRequestId,
   FactoryRunId,
@@ -14,6 +15,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { pageCheckReport } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
@@ -37,6 +39,18 @@ export function ticketBuildRenderer(environmentId: EnvironmentId | undefined) {
     );
 }
 
+function useBuildAccess(environmentId: EnvironmentId, requestId: string) {
+  const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
+  const previews = useEnvironmentQuery(
+    factoryPreviewEnvironment.listByRequest({
+      environmentId,
+      input: { requestId: FactoryRequestId.make(requestId) },
+    }),
+  );
+  const remote = !previews.error && previews.data?.localViewer === false;
+  return { allowed, remote, canOpen: allowed && !!previews.data && !previews.error && !remote };
+}
+
 function OpenBuild({
   environmentId,
   requestId,
@@ -54,14 +68,7 @@ function OpenBuild({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const allowed = useAtomValue(factoryPreviewEnvironment.openBuild.permissionAtom(environmentId));
-  const previews = useEnvironmentQuery(
-    factoryPreviewEnvironment.listByRequest({
-      environmentId,
-      input: { requestId: FactoryRequestId.make(requestId) },
-    }),
-  );
-  const remote = !previews.error && previews.data?.localViewer === false;
+  const { allowed, remote } = useBuildAccess(environmentId, requestId);
   const report = useEnvironmentQuery(
     remote && firstPlatform && runId
       ? factoryEvidenceEnvironment.getRunReport({
@@ -121,7 +128,8 @@ function OpenBuild({
     if (!firstPlatform) return null;
     const proof =
       !report.error &&
-      report.data?.acceptance.accepted &&
+      report.data &&
+      pageCheckReport(report.data).acceptance.accepted &&
       report.data.acceptance.runId === runId &&
       report.data.acceptance.requestId === requestId
         ? [
@@ -211,6 +219,7 @@ export function TryBuild({
   preview: React.ReactNode;
   onAskForFix?: TryStepsProps["onAskForFix"];
 }) {
+  const { canOpen } = useBuildAccess(environmentId, requestId);
   const query = useEnvironmentQuery(
     factoryIntakeEnvironment.listWorkItems({
       environmentId,
@@ -228,12 +237,13 @@ export function TryBuild({
       );
   return (
     <TrySteps
+      canOpen={canOpen}
       onAskForFix={onAskForFix}
       unavailable={!query.isSuccess}
       environmentId={environmentId}
       operation={operation}
       refresh={query.refresh}
-      criteria={criteria}
+      criteria={criteria.filter((c) => parsePersonLook(c.expectationText) === null)}
     >
       {[...new Set(criteria.map((c) => c.platform))].map((platform, index) => (
         <OpenBuild
@@ -252,6 +262,7 @@ export function TryBuild({
 }
 
 interface TryStepsProps {
+  canOpen?: boolean;
   onAskForFix?: ((note: string, ticket?: string) => void) | undefined;
   unavailable?: boolean;
   restart?: React.ComponentProps<typeof FeatureTickets>["restart"];
@@ -280,6 +291,7 @@ export function TrySteps(props: TryStepsProps) {
 }
 
 function Checklist({
+  canOpen = false,
   onAskForFix,
   environmentId,
   operation,
@@ -312,112 +324,117 @@ function Checklist({
           <Button size="compact" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
-      <ol className="list-decimal space-y-3 pl-5">
-        {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
-          const comparison = comparisonFor(operation, id);
-          const scoped =
-            feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
-          const choices = scoped.length ? scoped : (feature?.tickets ?? []);
-          const ticket = choices.length === 1 ? choices[0] : choices.find((t) => t.id === selected);
-          const canRebuild =
-            feature?.canRebuild &&
-            ticket?.rebuilds?.includes(ticket.id) &&
-            !ticket.workflowChangedFrom &&
-            ["verified", "failed", "proof"].includes(ticket.state);
-          return (
-            <li key={id} className="space-y-2">
-              {feature && scopeStepIds.includes("whole-feature") ? (
-                <strong>{gt`Whole feature`}</strong>
-              ) : (
-                scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
-              )}
-              <p>{expectationText}</p>
-              {!unavailable && comparison?.result.state === "already_true" && (
-                <ComparisonNote {...comparison} />
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="compact"
-                  variant={done.includes(id) ? "default" : "outline"}
-                  aria-pressed={done.includes(id)}
-                  onClick={() => {
-                    setDone((previous) =>
-                      previous.includes(id)
-                        ? previous.filter((key) => key !== id)
-                        : [...previous, id],
-                    );
-                    if (problem === id) edit("");
-                  }}
-                >{gt`Works`}</Button>
-                <Button
-                  size="compact"
-                  variant="outline"
-                  aria-pressed={problem === id}
-                  onClick={() => {
-                    setDone((previous) => previous.filter((key) => key !== id));
-                    edit(problem === id ? "" : id);
-                  }}
-                >{gt`Something’s wrong`}</Button>
-              </div>
-              {problem === id &&
-                (confirm && operation && ticket && canRebuild ? (
-                  <FeatureTickets
-                    environmentId={environmentId}
-                    operation={operation}
-                    refresh={refresh}
-                    restart={restart}
-                    report={{ ticketId: ticket.id, note, close: () => edit(""), unavailable }}
-                  />
-                ) : (
-                  <div className="space-y-2">
-                    {choices.length > 1 && (
-                      <div className="flex flex-wrap gap-2">
-                        <span>{gt`Which ticket needs a change?`}</span>
-                        {choices.map((t) => (
-                          <Button
-                            key={t.id}
-                            size="compact"
-                            variant={selected === t.id ? "default" : "outline"}
-                            aria-pressed={selected === t.id}
-                            onClick={() => setSelected(t.id)}
-                          >
-                            {t.title}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    <label>
-                      {gt`What happened?`}
-                      <Input
-                        value={note}
-                        maxLength={1000}
-                        onChange={(e) => setNote(e.currentTarget.value)}
-                      />
-                    </label>
-                    {onAskForFix && (
-                      <Button
-                        size="compact"
-                        disabled={!note.trim() || unavailable}
-                        onClick={() => onAskForFix(note, ticket?.id)}
-                      >{gt`Ask for a fix`}</Button>
-                    )}
-                    {!onAskForFix && canRebuild && note.trim() && (
-                      <Button
-                        size="compact"
-                        disabled={unavailable}
-                        onClick={() => setConfirm(true)}
-                      >{gt`Review rebuild`}</Button>
-                    )}
-                    {!onAskForFix && (!feature || (ticket && !canRebuild)) && (
-                      <p>{gt`Share this note with the project owner before approval.`}</p>
-                    )}
+      {criteria.length > 0 && (
+        <>
+          <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
+          <ol className="list-decimal space-y-3 pl-5">
+            {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
+              const comparison = comparisonFor(operation, id);
+              const scoped =
+                feature?.tickets.filter((t) => scopeStepIds.some((step) => step === t.id)) ?? [];
+              const choices = scoped.length ? scoped : (feature?.tickets ?? []);
+              const ticket =
+                choices.length === 1 ? choices[0] : choices.find((t) => t.id === selected);
+              const canRebuild =
+                feature?.canRebuild &&
+                ticket?.rebuilds?.includes(ticket.id) &&
+                !ticket.workflowChangedFrom &&
+                ["verified", "failed", "proof"].includes(ticket.state);
+              return (
+                <li key={id} className="space-y-2">
+                  {feature && scopeStepIds.includes("whole-feature") ? (
+                    <strong>{gt`Whole feature`}</strong>
+                  ) : (
+                    scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
+                  )}
+                  <p>{expectationText}</p>
+                  {!unavailable && comparison?.state === "already_true" && (
+                    <ComparisonNote result={comparison} canOpen={canOpen} />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="compact"
+                      variant={done.includes(id) ? "default" : "outline"}
+                      aria-pressed={done.includes(id)}
+                      onClick={() => {
+                        setDone((previous) =>
+                          previous.includes(id)
+                            ? previous.filter((key) => key !== id)
+                            : [...previous, id],
+                        );
+                        if (problem === id) edit("");
+                      }}
+                    >{gt`Works`}</Button>
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      aria-pressed={problem === id}
+                      onClick={() => {
+                        setDone((previous) => previous.filter((key) => key !== id));
+                        edit(problem === id ? "" : id);
+                      }}
+                    >{gt`Something’s wrong`}</Button>
                   </div>
-                ))}
-            </li>
-          );
-        })}
-      </ol>
+                  {problem === id &&
+                    (confirm && operation && ticket && canRebuild ? (
+                      <FeatureTickets
+                        environmentId={environmentId}
+                        operation={operation}
+                        refresh={refresh}
+                        restart={restart}
+                        report={{ ticketId: ticket.id, note, close: () => edit(""), unavailable }}
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        {choices.length > 1 && (
+                          <div className="flex flex-wrap gap-2">
+                            <span>{gt`Which ticket needs a change?`}</span>
+                            {choices.map((t) => (
+                              <Button
+                                key={t.id}
+                                size="compact"
+                                variant={selected === t.id ? "default" : "outline"}
+                                aria-pressed={selected === t.id}
+                                onClick={() => setSelected(t.id)}
+                              >
+                                {t.title}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                        <label>
+                          {gt`What happened?`}
+                          <Input
+                            value={note}
+                            maxLength={1000}
+                            onChange={(e) => setNote(e.currentTarget.value)}
+                          />
+                        </label>
+                        {onAskForFix && (
+                          <Button
+                            size="compact"
+                            disabled={!note.trim() || unavailable}
+                            onClick={() => onAskForFix(note, ticket?.id)}
+                          >{gt`Ask for a fix`}</Button>
+                        )}
+                        {!onAskForFix && canRebuild && note.trim() && (
+                          <Button
+                            size="compact"
+                            disabled={unavailable}
+                            onClick={() => setConfirm(true)}
+                          >{gt`Review rebuild`}</Button>
+                        )}
+                        {!onAskForFix && (!feature || (ticket && !canRebuild)) && (
+                          <p>{gt`Share this note with the project owner before approval.`}</p>
+                        )}
+                      </div>
+                    ))}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
     </section>
   );
 }

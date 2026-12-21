@@ -561,7 +561,7 @@ it("pauses the previous approval during a correction without losing its receipt"
   state.step = 4;
   await using screen = await render(<FactoryIdeationSlot {...chat} defaultOpen />);
   const submit = screen.getByTestId("queue-approved-work");
-  const revise = screen.getByText("Revise spec", { exact: true }).first();
+  const revise = screen.getByText("Change the request", { exact: true }).first();
   const brief = screen.getByTestId("factory-ideation-brief");
   await revise.click();
   await expect.element(submit).toBeEnabled();
@@ -1293,7 +1293,7 @@ it("lets an owner start a failed build again from the receipt, once per click", 
   ];
   await screen.rerender(view());
   expect(receipt.element().textContent).toContain("<b>Conflicting checks</b>");
-  expect(receipt.element().textContent).toContain("Revise spec");
+  expect(receipt.element().textContent).toContain("Change the request");
   expect(receipt.element().textContent).not.toContain("no_commit_advance");
   await expect
     .element(screen.getByRole("button", { name: "Retry unchanged (paid build)" }))

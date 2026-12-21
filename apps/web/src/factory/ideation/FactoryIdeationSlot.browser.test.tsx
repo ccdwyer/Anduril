@@ -1202,6 +1202,56 @@ it("freezes the exact ordered steps for a removal request", async () => {
   }
 });
 
+it("suggests that a person looks, says why, and freezes their sentence instead of words to find", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.unanswered = true;
+  fixture.brief = "Make the order button green";
+  fixture.submit
+    .mockClear()
+    .mockResolvedValueOnce(AsyncResult.success({ session: { currentVersion: 1 } }));
+  fixture.accept.mockClear().mockResolvedValueOnce(AsyncResult.success({ session: {} }));
+  try {
+    await using screen = await render(slot());
+    const looks = screen.getByRole("radio", { name: "I’ll look at it myself" });
+    const words = screen.getByRole("radio", { name: "Text on the start screen" });
+    const input = screen.getByTestId("question-input-visible-web-1");
+    const why = screen.getByText(/^Suggested because this is about how it looks\./);
+    expect(looks.element()).toBeChecked();
+    await expect.element(why).toBeVisible();
+    // Nothing is frozen on the suggestion alone, and one click takes another check instead.
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await words.click();
+    expect(why.query()).toBeNull();
+    await input.fill("Order now");
+    await looks.click();
+    await expect.element(input).toHaveValue("");
+    await input.fill('The "Order" button is green');
+    await words.click();
+    await expect.element(input).toHaveValue("Order now");
+    await looks.click();
+    await expect.element(input).toHaveValue('The "Order" button is green');
+    await expect.element(screen.getByRole("button", { name: "Add ticket" })).toBeDisabled();
+    await expect
+      .element(screen.getByText("A change you look at yourself has to be its own request for now."))
+      .toBeVisible();
+    const expected =
+      'The page opens without errors. A person looks for: The "Order" button is green';
+    await expect
+      .element(screen.getByTestId("guided-criterion"))
+      .toHaveTextContent(`${fixture.brief} · web · ${expected}`);
+    await screen.getByTestId("submit-answers-btn").click();
+    await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
+    expect(fixture.accept.mock.calls[0]![2].shownCriterion).toMatchObject({
+      steps: ["Open the start screen."],
+      expectedObservations: [expected],
+    });
+  } finally {
+    fixture.unanswered = false;
+    fixture.brief = "Welcome returning customers above the sign-in button.";
+  }
+});
+
 it("freezes the web button action the brief names, exactly as shown", async () => {
   fixture.actor = "alice";
   fixture.failure = "";
@@ -1891,7 +1941,7 @@ it("offers the approved brief to intake and only opens a correction on request",
     expect(brief.element()).not.toBeVisible();
     await expect.element(screen.getByText(/Secure checkout/)).toBeVisible();
     await expect.element(screen.getByTestId("approved-queue")).toHaveTextContent("a".repeat(64));
-    const revise = screen.getByText("Revise spec", { exact: true }).first();
+    const revise = screen.getByText("Change the request", { exact: true }).first();
     await revise.click();
     await expect.element(screen.getByText(/invalidates the previous approval/)).toBeVisible();
     expect(screen.getByText(/Choose a platform and describe the change/).query()).toBeNull();
@@ -2064,7 +2114,7 @@ it("carries the approved brief into a platform change without replacing a typed 
   fixture.approved = true;
   try {
     await using screen = await render(slot());
-    await screen.getByText("Revise spec", { exact: true }).first().click();
+    await screen.getByText("Change the request", { exact: true }).first().click();
     const brief = screen.getByTestId("factory-ideation-brief");
     const submit = screen.getByTestId("factory-ideation-start-btn");
     const ios = screen.getByRole("radio", { name: "iOS" });
@@ -2104,7 +2154,7 @@ it("keeps an unsent correction tied to its approval when another device revises 
   fixture.approved = true;
   try {
     await using screen = await render(slot());
-    await screen.getByText("Revise spec", { exact: true }).first().click();
+    await screen.getByText("Change the request", { exact: true }).first().click();
     const brief = screen.getByTestId("factory-ideation-brief");
     await brief.fill("Keep the shipping notice");
     await screen.getByRole("radio", { name: "iOS" }).click();

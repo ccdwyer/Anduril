@@ -3,6 +3,7 @@ import {
   buildReadyText,
   checkFailedText,
   earlierChecksPassedText,
+  personLookText,
   remoteOutcome,
   statusText,
 } from "@t3tools/shared/factoryInbox";
@@ -198,8 +199,17 @@ function useRoster(environmentId: EnvironmentId, projectId: ProjectId | null) {
 type Roster = ReturnType<typeof useRoster>;
 
 // The server records "verified" only when every criterion passed; skipped or empty runs are "blocked".
-function verificationLabel(operation: Ticket["operation"] | undefined, gt: Translate) {
+function verificationLabel(
+  operation: Ticket["operation"] | undefined,
+  gt: Translate,
+  roster: Roster,
+) {
   const { verification, checkPause } = operation ?? {};
+  if (operation?.personLook)
+    return personLookText(operation.personLook, gt, (id) => {
+      const member = roster.find(id);
+      return member && memberDisplayName(member);
+    });
   if (checkPause && (verification === "verified" || verification === "project_checks_passed"))
     return earlierChecksPassedText(gt);
   switch (verification) {
@@ -601,7 +611,7 @@ function TicketPanel({
     [gt`Build commit`, op?.head],
     [
       gt`Verification`,
-      restoredApproval(op) || op?.deliveryUndone ? null : verificationLabel(op, gt),
+      restoredApproval(op) || op?.deliveryUndone ? null : verificationLabel(op, gt, roster),
     ],
     [gt`Open decisions`, op?.pendingApprovals],
     [

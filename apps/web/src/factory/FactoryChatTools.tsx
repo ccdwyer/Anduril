@@ -63,6 +63,9 @@ interface Props {
   offline: boolean;
 }
 
+const REVIEW_BUTTON = '[data-testid="factory-review-build"]';
+const PROGRESS_CARD = '[data-testid="factory-activity-panel"]';
+
 export function RemoteChatNotice({
   environmentId,
   projectId,
@@ -98,8 +101,10 @@ export function FactoryChatTools(props: Props) {
   const [saved, save] = useLocalStorage("factory.chat.tools", false, Schema.Boolean);
   const [direct, setDirect] = useState<boolean>();
   const open = saved || direct === true;
+  // What shows on its own while the other tools stay closed.
+  const [view, setView] = useState<"progress" | "review">();
   // The New request page shows only setup steps and the request box until the request is queued.
-  const planning = props.planning && !open && direct === undefined;
+  const planning = props.planning && !open && direct === undefined && !view;
   const panel = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const writable = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -137,7 +142,7 @@ export function FactoryChatTools(props: Props) {
   const ticket =
     tickets.find((t) => t.operation?.runId && t.operation.runId === run?.interpretedRunId) ??
     tickets[0];
-  if (planning && ticket) setDirect(true);
+  if (planning && ticket) setView("progress");
   const operation = ticket?.operation ?? null;
   const question = props.offline ? undefined : operation?.question;
   const current = requestProgress(operation, status ? run : null, runs.data?.localUndo?.completed);
@@ -258,9 +263,17 @@ export function FactoryChatTools(props: Props) {
     !!Object.keys(projection?.activeTurns ?? {}).length ||
     progress === "building" ||
     (!progress && status === "running");
+  // The progress card says it all while nothing waits for this person.
+  const quiet =
+    !stopped &&
+    !mine.length &&
+    (running || (progress === "queued" && !operation?.queueWait)) &&
+    !mismatch;
   const target = snapshot?.targets.find((t) => t.role === "child") ?? snapshot?.targets[0];
   const show = (selector?: string, focusReceipt = false) => {
-    setDirect(true);
+    if (selector === REVIEW_BUTTON) setView("review");
+    else if (selector === PROGRESS_CARD) setView("progress");
+    else setDirect(true);
     requestAnimationFrame(() => {
       const root = panel.current;
       if (!root) return;
@@ -290,7 +303,7 @@ export function FactoryChatTools(props: Props) {
   };
   const hash = useLocation({ select: (location) => location.hash });
   const openLinked = useEffectEvent((target: string) => {
-    if (target === REVIEW_BUILD_HASH) show('[data-testid="factory-review-build"]');
+    if (target === REVIEW_BUILD_HASH) show(REVIEW_BUTTON);
     if (target === BUDGETS_HASH) show('[data-testid="factory-org-toggle-panels"]');
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A Board link names the panel to open; the panels exist only after this mounts.
@@ -321,7 +334,7 @@ export function FactoryChatTools(props: Props) {
         {label}
       </button>
     );
-    const review = action(gt`Review build`, '[data-testid="factory-review-build"]');
+    const review = action(gt`Review build`, REVIEW_BUTTON);
     const resolution = () => {
       const pr = ticket?.reason.startsWith("pr") && sourceLink(operation?.prUrl ?? null);
       if (pr)
@@ -495,7 +508,7 @@ export function FactoryChatTools(props: Props) {
       <>
         {checking ? gt`Checking` : gt`Building`}
         {target && target.label !== "Factory builder" && <> · {target.label}</>} ·{" "}
-        {action(gt`View progress`, '[data-testid="factory-activity-panel"]')}
+        {action(gt`View progress`, PROGRESS_CARD)}
       </>
     ) : step ? (
       !step.id ? (
@@ -538,8 +551,31 @@ export function FactoryChatTools(props: Props) {
       </span>
     );
   };
+  const reviewing = view === "review";
+  const showsProgress =
+    open ||
+    view === "progress" ||
+    (reviewing && (quiet || progress === "stopped" || progress === "rebuild"));
+  const showsReview = open || reviewing || (view === "progress" && decidable);
+  const tools = (
+    <button
+      type="button"
+      ref={toggle}
+      aria-controls={view ? id : `${id}-build ${id}`}
+      aria-expanded={open}
+      className="text-left font-medium text-muted-foreground hover:text-foreground"
+      onClick={() => {
+        setDirect(ticket ? false : undefined);
+        if (open && view === "progress") setView(undefined);
+        save(!open);
+        requestAnimationFrame(() => toggle.current?.focus());
+      }}
+    >
+      {gt`More factory tools`} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+    </button>
+  );
   return (
-    <div className="min-w-0 text-xs">
+    <div className="min-w-0 text-xs" ref={panel}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1">
         {question ? (
           <BuilderQuestionStatus
@@ -550,6 +586,8 @@ export function FactoryChatTools(props: Props) {
         ) : (
           !open &&
           !planning &&
+          !reviewing &&
+          !(view === "progress" && (quiet || decidable)) &&
           (canPlan ? (
             <ChatProjectSetup
               environmentId={environmentId}
@@ -561,24 +599,10 @@ export function FactoryChatTools(props: Props) {
             summary()
           ))
         )}
-        <button
-          type="button"
-          ref={toggle}
-          aria-controls={id}
-          aria-expanded={open}
-          className="text-left font-medium text-muted-foreground hover:text-foreground"
-          onClick={() => {
-            setDirect(ticket ? false : undefined);
-            save(!open);
-            toggle.current?.focus();
-          }}
-        >
-          {gt`More factory tools`} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-        </button>
+        {!view && tools}
       </div>
-      <div id={id} ref={panel} hidden={!open && !planning} className="space-y-2 pb-2">
-        <FactoryEntry {...scope} />
-        <div hidden={!open} className="space-y-2">
+      <div id={`${id}-build`} hidden={!open && !view} className="space-y-2 pb-2">
+        <div hidden={!showsProgress} className="space-y-2">
           <FactoryActivityPanel
             notice={
               notice ??
@@ -611,9 +635,17 @@ export function FactoryChatTools(props: Props) {
             </details>
           )}
           {checkPause?.approvalWaiting && <p>{checkApprovalWaitsText(gt)}</p>}
+        </div>
+        <div hidden={!showsReview} className="space-y-2">
           <FactoryB2Slot
             waitsForCheck={!!checkPause}
             decidable={decidable}
+            request={ticket?.item.redactedSummary}
+            buttonOnly={!open}
+            onReviewToggle={(reviewOpen) => {
+              setView(reviewOpen ? "review" : undefined);
+              if (!reviewOpen && !open) requestAnimationFrame(() => toggle.current?.focus());
+            }}
             notice={notice}
             progress={progress}
             offline={props.offline}
@@ -624,6 +656,10 @@ export function FactoryChatTools(props: Props) {
             composerConnection={composerConnection}
           />
         </div>
+      </div>
+      {view && <div className="py-1">{tools}</div>}
+      <div id={id} hidden={!open && !planning} className="space-y-2 pb-2">
+        <FactoryEntry {...scope} />
         <FactoryIdeationSlot {...scope} />
         <div hidden={!open} className="space-y-2">
           <FactoryC2Slot {...scope} />

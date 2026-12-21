@@ -166,7 +166,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
   await expect.element(screen.getByText("Waiting for Checkout, Tax")).toBeVisible();
   await expect.element(screen.getByText(/Displays "Payment" · Passed/)).toBeVisible();
-  await expect.element(screen.getByText(/what this ticket changed/)).toBeVisible();
+  await expect.element(screen.getByText(/already true before the build/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Open proof" }).element().getAttribute("href")).toBe(
     "/api/factory/evidence/proof%3Abilling/content",
   );
@@ -332,7 +332,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       <span>Checkout</span>
     </TrySteps>,
   );
-  await expect.element(screen.getByText(/what this ticket changed/)).toBeVisible();
+  await expect.element(screen.getByText(/already true before the build/)).toBeVisible();
   await expect.element(screen.getByText("Billing", { exact: true })).toBeVisible();
   expect(screen.getByText("Whole feature", { exact: true }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Works" }).all()).toHaveLength(1);

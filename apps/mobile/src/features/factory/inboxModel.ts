@@ -16,9 +16,29 @@ import {
   needsDecisionNote,
   reviewTicket,
   checkReportedProof,
+  isResultOfBuild,
   matchesAcceptedChecks,
   type Row,
 } from "@t3tools/shared/factoryInbox";
+import type { useGT } from "gt-react-native";
+
+/** `passed` replaces "Passed" where a passing page check doesn't show the change. */
+export function checkResultText(
+  record: FactoryEvidenceGetRunReportResult["verdicts"][number] | undefined,
+  build: Review["candidate"]["manifest"],
+  gt: ReturnType<typeof useGT>,
+  passed = gt`Passed`,
+) {
+  if (needsUpdate(record)) return gt`Update required`;
+  if (!record) return gt`Status unavailable`;
+  if (!isResultOfBuild(record, build)) return gt`Earlier result`;
+  return {
+    pass: passed,
+    fail: gt`Failed`,
+    blocked: gt`Blocked`,
+    exception: gt`Exception`,
+  }[record.verdict];
+}
 
 export function inboxAccess(principal: ProjectPrincipal) {
   return (

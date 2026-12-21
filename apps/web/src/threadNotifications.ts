@@ -21,6 +21,29 @@ export function hasDesktopNotifications(mode: NotificationMode) {
   return mode === "notifications" || mode === "notifications-and-sound";
 }
 
+/** Whether system notifications can show here. "ask" only where asking opens the browser's prompt. */
+export function readNotificationAccess() {
+  // Electron always reports "granted", also when the computer's settings block the app.
+  if (window.desktopBridge) return "desktop";
+  // Browsers report "denied" here, but no browser setting would help.
+  if (!window.isSecureContext) return "insecure";
+  if (typeof Notification === "undefined") return "unsupported";
+  if (Notification.permission === "granted") return "allowed";
+  return Notification.permission === "denied" ? "blocked" : "ask";
+}
+
+export function subscribeNotificationAccess(onChange: () => void) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  // For browsers that don't report the change itself.
+  window.addEventListener("focus", onChange, { signal });
+  void navigator.permissions
+    ?.query({ name: "notifications" })
+    .then((status) => status.addEventListener("change", onChange, { signal }))
+    .catch(() => undefined);
+  return () => controller.abort();
+}
+
 const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
 const TAG_HASH_PRIME = 0x100000001b3n;
 const TAG_HASH_MASK = 0xffffffffffffffffn;

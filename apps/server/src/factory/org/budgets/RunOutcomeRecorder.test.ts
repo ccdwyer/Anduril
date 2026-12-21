@@ -189,6 +189,28 @@ describe("RunOutcomeRecorder", () => {
     }).pipe(Effect.provide(interpreterWith(step)));
   });
 
+  it.effect("a build a person judges does not count as a builder's passed check", () =>
+    Effect.gen(function* () {
+      yield* migrate;
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* RunOutcomeLedger;
+      const run = FactoryRunId.make("run-look");
+      yield* dispatched(sql, run, 1, "codex", "gpt-6", 0.5);
+      yield* verdict(sql, run, "look", "pass", "opened");
+      yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,
+        run_id,step_id,attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,
+        workspace_path,build_id,build_digest,changed_paths_json,status,created_at_ms)
+        VALUES('look','corr',${PROJECT},${REQUEST},${run},'step','run:build','worker','lease',1,'base',
+          'head','branch','path','build','digest','[]','committed',10)`;
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+      yield* endedRun(sql, run, JSON.stringify({ requestId: REQUEST }));
+      assert.strictEqual(yield* recordTerminalRunOutcome(sql, run), "skipped");
+      assert.isTrue(Option.isNone(yield* ledger.getRunOutcomeByRunId(run)));
+      yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+      assert.strictEqual(yield* recordTerminalRunOutcome(sql, run), "recorded");
+    }).pipe(Effect.provide(interpreterWith({ current: () => Effect.succeed({}) }))),
+  );
+
   it.effect("a resumed or retried run records no second outcome", () => {
     const step: { current: Step } = { current: () => Effect.succeed({}) };
     return Effect.gen(function* () {
