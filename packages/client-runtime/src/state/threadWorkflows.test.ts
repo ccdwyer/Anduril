@@ -5,6 +5,8 @@ import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   queuePause,
+  scheduledTaskPause,
+  scheduledTaskToggleLabel,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -339,6 +341,47 @@ describe("thread workflows", () => {
       byFactory: true,
       updates: "Updates from background work are waiting.",
     });
+  });
+
+  it("says why a scheduled task waits, and what else happens meanwhile", () => {
+    const text = (
+      waiting: { reason?: string; otherQueued?: number } | null,
+      task: { enabled?: boolean; threadId?: string | null; type?: string } = {},
+    ) =>
+      scheduledTaskPause({
+        enabled: true,
+        threadId: "chat",
+        ...task,
+        schedule: { type: task.type ?? "interval" },
+        ...(waiting === null
+          ? {}
+          : { lastRunWaiting: { threadId: "chat", reason: "frozen", otherQueued: 0, ...waiting } }),
+      } as never)?.text;
+    const frozen = "Paused because Factory was frozen. Select Resume to send.";
+    const skipped = "Runs due while it waits are skipped.";
+    expect(text(null)).toBeUndefined();
+    expect(text({})).toBe(`${frozen} ${skipped}`);
+    expect(text({ otherQueued: 2 })).toBe(
+      `${frozen} This also sends 2 other waiting messages. ${skipped}`,
+    );
+    expect(text({ reason: "from a newer server" }, { type: "fixed_time" })).toBe(
+      `Paused by Factory. Select Resume to send. ${skipped}`,
+    );
+    for (const task of [
+      { type: "once" },
+      { type: "webhook" },
+      { enabled: false },
+      { threadId: "moved-to-another-chat" },
+      { threadId: null },
+    ])
+      expect(text({}, task)).toBe(frozen);
+  });
+
+  it("offers no second plain Resume beside Resume queue", () => {
+    const lastRunWaiting = { threadId: "chat", reason: "frozen", otherQueued: 0 } as never;
+    expect(scheduledTaskToggleLabel({ enabled: false, lastRunWaiting })).toBe("Resume schedule");
+    expect(scheduledTaskToggleLabel({ enabled: false })).toBe("Resume");
+    expect(scheduledTaskToggleLabel({ enabled: true, lastRunWaiting })).toBe("Pause");
   });
 
   it("hides automatic completion delivery from the visible queue", () => {

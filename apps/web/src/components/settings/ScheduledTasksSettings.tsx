@@ -94,6 +94,7 @@ import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { scheduledTaskPause } from "@t3tools/client-runtime/state/thread-workflows";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
@@ -113,7 +114,7 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
-import { threadFamilies } from "../../state/threads";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -954,6 +955,7 @@ function ScheduledTaskRow({
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
   const runStatus = reportedScheduledRunStatus(task);
+  const pause = scheduledTaskPause(task, messages);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -963,7 +965,10 @@ function ScheduledTaskRow({
   const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, {
     label: "scheduled task delete",
   });
-  const act = async (action: "toggle" | "run" | "delete") => {
+  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+    label: "scheduled task resume queue",
+  });
+  const act = async (action: "toggle" | "run" | "delete" | "resume") => {
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     if (action === "delete") {
       const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
@@ -978,13 +983,16 @@ function ScheduledTaskRow({
         ? await toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } })
         : action === "run"
           ? await run({ environmentId, input: { id: task.id } })
-          : await remove({ environmentId, input: { id: task.id } });
+          : action === "delete"
+            ? await remove({ environmentId, input: { id: task.id } })
+            : pause && (await resume({ environmentId, input: { threadId: pause.threadId } }));
     setBusy(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not update scheduled task`,
+          title:
+            action === "resume" ? gt`Could not resume queue` : gt`Could not update scheduled task`,
           description: atomCommandFailureMessage(result, await getMessages()),
         }),
       );
@@ -1020,7 +1028,9 @@ function ScheduledTaskRow({
               gt`Not scheduled`
             )}
           </span>
-          {runStatus === "queued" ? (
+          {pause ? (
+            <Badge variant="warning">{gt({ context: "scheduled task run status" })`Waiting`}</Badge>
+          ) : runStatus === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
           ) : runStatus !== "never" ? (
             <Badge variant={statusVariant(runStatus)}>
@@ -1030,7 +1040,21 @@ function ScheduledTaskRow({
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
-          {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {pause ? (
+            <>
+              <span>{pause.text}</span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy || !canOperate}
+                onClick={() => void act("resume")}
+              >
+                <T>Resume queue</T>
+              </Button>
+            </>
+          ) : task.lastRunError ? (
+            <span className="text-destructive">{task.lastRunError}</span>
+          ) : null}
         </div>
       }
       control={

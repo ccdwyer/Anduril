@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   ProjectId,
   ScheduledTaskId,
@@ -276,6 +277,15 @@ export function scheduledTaskEffectiveSendMode(
   return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
 }
 
+export const ScheduledTaskWaitingRun = Schema.Struct({
+  /** Where the message waits. A schedule can be moved to another chat meanwhile. */
+  threadId: ThreadId,
+  /** A run's `queueHeldReason`, or a reason only a newer server knows. */
+  reason: Schema.String,
+  /** The chat's other queued messages, which Resume sends too. */
+  otherQueued: Schema.Int,
+});
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -303,6 +313,8 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   /** The last run's message still waits in the thread queue, so the agent has not read it. */
   lastRunQueued: Schema.optional(Schema.Boolean),
+  /** Set only in the task list, while Factory holds that message until someone resumes its queue. */
+  lastRunWaiting: ForwardCompatibleOptional(ScheduledTaskWaitingRun),
   /** The last run was sent and its turn has not ended, so its status is not final yet. */
   lastRunInProgress: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
