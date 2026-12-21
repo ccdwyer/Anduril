@@ -284,6 +284,7 @@ describe("ManualPushComposer (C2-2)", () => {
           findReceipt: () => undefined,
           statusUnavailable: false,
           statusPending: false,
+          statusUnanswered: false,
           refresh: vi.fn(),
           queueFailure,
         }}
